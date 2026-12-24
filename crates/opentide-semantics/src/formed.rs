@@ -93,6 +93,12 @@ pub open spec fn positive(c: Choice<int>) -> bool {
     always(c, |n: int| n > 0)
 }
 
+/// Whether a number is 1 or more, whatever it is.
+#[verifier::opaque]
+pub open spec fn at_least_one(c: Choice<nat>) -> bool {
+    always(c, |n: nat| n > 0)
+}
+
 /// Whether a step leads to a next point.
 pub open spec fn leads_on(v: Value) -> bool {
     (v is Int || v is Real || v is Duration) && fraction(v).0 > 0
@@ -281,7 +287,10 @@ pub open spec fn plan_well(m: Module, p: Plan) -> bool {
 /// Of a step.
 pub open spec fn step_well(s: Step) -> bool {
     &&& s.within is Some ==> s.edge is Some
-    &&& s.ties is Some ==> s.forbid
+    &&& s.ties is Some
+        ==> s.forbid
+    // "`times` (1 by default, and never less)."
+    &&& at_least_one(s.times)
 }
 
 /// Of a predicate.

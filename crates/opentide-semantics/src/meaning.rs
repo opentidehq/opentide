@@ -641,6 +641,62 @@ pub open spec fn step(w: World, s: Step, at: Scope) -> Fate<StepOf>
     }
 }
 
+/// How many steps one stands for: "`times` (1 by default, and never less)",
+/// so an environment that names 0, which `times` does not take, names nothing.
+pub open spec fn often(e: Env, times: Choice<nat>) -> nat {
+    let n = taken(e, times);
+    if n > 0 {
+        n
+    } else {
+        1
+    }
+}
+
+/// A sequence, its options taken, over what its steps, its `order` and its
+/// `until` are.
+#[verifier::opaque]
+pub open spec fn sequence_of(
+    e: Env,
+    p: Plan,
+    steps: Seq<StepOf>,
+    order: Seq<By>,
+    until: Option<(Table, Seq<Reads>, Edges)>,
+    missing: MissingKey,
+) -> SequenceOf {
+    match p {
+        Plan::Sequence {
+            steps: of,
+            in_order,
+            reuse,
+            ties,
+            within,
+            edge,
+            settled,
+            pick,
+            list,
+            ..
+        } => SequenceOf {
+            steps,
+            times: of.map_values(|s: Step| often(e, s.times)),
+            order,
+            in_order: taken(e, in_order),
+            reuse: taken(e, reuse),
+            ties: taken(e, ties),
+            within: match within {
+                Some(within) => Some(Value::Duration(taken(e, within))),
+                None => None,
+            },
+            edge: taken_if(e, edge),
+            until,
+            settled: taken_if(e, settled) == Some(true),
+            pick: taken(e, pick),
+            missing,
+            list: taken(e, list),
+        },
+        _ => arbitrary(),
+    }
+}
+
 /// The steps of a scan, by what they read.
 pub open spec fn moves(w: World, of: Seq<(Predicate, Seq<(Text, Term)>)>) -> Seq<(Says, Sets)>
     decreases w.left, of,
@@ -696,6 +752,35 @@ pub open spec fn added(v: Value, names: Option<Seq<Text>>) -> Record {
     }
 }
 
+/// The rows a box gives from all of its inputs together.
+pub open spec fn said_of_all(says: Reply, inputs: Seq<Table>) -> Fate<Table> {
+    match says {
+        Reply::Gives(v) => Ok(
+            present_rows(v).map_values(
+                |r: Value| Tuple { row: added(r, None), behind: behind(inputs.flatten()) },
+            ),
+        ),
+        Reply::Fails(OnFailure::Fail) => Err(Stop::Run),
+        Reply::Fails(_) => Ok(Seq::empty()),
+    }
+}
+
+/// What a box makes of one row; `may_drop` where it "may drop" one.
+pub open spec fn said_of_one(
+    says: Reply,
+    may_drop: bool,
+    names: Option<Seq<Text>>,
+    t: Tuple,
+) -> Fate<Table> {
+    match says {
+        Reply::Gives(Value::Missing) if may_drop => Ok(Seq::empty()),
+        Reply::Gives(v) => Ok(seq![Tuple { row: over(t.row, added(v, names)), ..t }]),
+        Reply::Fails(OnFailure::Missing) => Ok(seq![t]),
+        Reply::Fails(OnFailure::Drop) => Ok(Seq::empty()),
+        Reply::Fails(OnFailure::Fail) => Err(Stop::Run),
+    }
+}
+
 /// The table of a box. "With `rows: each` or `some` it answers row by row: a
 /// row keeps its columns and its events and gains `sets`, and `some` may leave
 /// rows out", by an answer that is `missing`. "A box's row [has] any of its
@@ -713,15 +798,10 @@ pub open spec fn answered(
     if rows is Any || inputs.len() == 0 {
         match arguments(w, call.args, at) {
             Err(stop) => Err(stop),
-            Ok(args) => match reply(w.env, Ask { call, args, inputs, site: at.site }) {
-                Reply::Gives(v) => Ok(
-                    present_rows(v).map_values(
-                        |r: Value| Tuple { row: added(r, None), behind: behind(inputs.flatten()) },
-                    ),
-                ),
-                Reply::Fails(OnFailure::Fail) => Err(Stop::Run),
-                Reply::Fails(_) => Ok(Seq::empty()),
-            },
+            Ok(args) => said_of_all(
+                reply(w.env, Ask { call, args, inputs, site: at.site }),
+                inputs,
+            ),
         }
     } else {
         each_row(
@@ -732,18 +812,12 @@ pub open spec fn answered(
                     let here = at.on(i as nat, t.row);
                     match arguments(w, call.args, here) {
                         Err(stop) => Err(stop),
-                        Ok(args) => match reply(
-                            w.env,
-                            Ask { call, args, inputs, site: here.site },
-                        ) {
-                            Reply::Gives(Value::Missing) if rows is Some => Ok(Seq::empty()),
-                            Reply::Gives(v) => Ok(
-                                seq![Tuple { row: over(t.row, added(v, names)), ..t }],
-                            ),
-                            Reply::Fails(OnFailure::Missing) => Ok(seq![t]),
-                            Reply::Fails(OnFailure::Drop) => Ok(Seq::empty()),
-                            Reply::Fails(OnFailure::Fail) => Err(Stop::Run),
-                        },
+                        Ok(args) => said_of_one(
+                            reply(w.env, Ask { call, args, inputs, site: here.site }),
+                            rows is Some,
+                            names,
+                            t,
+                        ),
                     }
                 },
         )
@@ -1013,20 +1087,7 @@ pub open spec fn table(w: World, p: Plan, at: Scope) -> Fate<Table>
                 )
             },
         },
-        Plan::Sequence {
-            steps: of,
-            order,
-            in_order,
-            reuse,
-            ties,
-            within,
-            edge,
-            until,
-            settled,
-            pick,
-            missing,
-            list,
-        } => match (
+        Plan::Sequence { steps: of, order, until, missing, .. } => match (
             steps(w, of, at.part(0)),
             match until {
                 None => Ok(None),
@@ -1040,24 +1101,7 @@ pub open spec fn table(w: World, p: Plan, at: Scope) -> Fate<Table>
             (_, Err(stop)) => Err(stop),
             (Ok(found), Ok(until)) => sequence(
                 e,
-                SequenceOf {
-                    steps: found,
-                    times: of.map_values(|s: Step| taken(e, s.times)),
-                    order: ordering(w, order),
-                    in_order: taken(e, in_order),
-                    reuse: taken(e, reuse),
-                    ties: taken(e, ties),
-                    within: match within {
-                        Some(within) => Some(Value::Duration(taken(e, within))),
-                        None => None,
-                    },
-                    edge: taken_if(e, edge),
-                    until,
-                    settled: taken_if(e, settled) == Some(true),
-                    pick: taken(e, pick),
-                    missing: missing_key(w, missing),
-                    list: taken(e, list),
-                },
+                sequence_of(e, p, found, ordering(w, order), until, missing_key(w, missing)),
                 w.run,
                 own,
             ),

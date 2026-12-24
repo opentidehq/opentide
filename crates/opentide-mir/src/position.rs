@@ -428,12 +428,12 @@ proof fn lemma_complete(
         r == (a == b),
 )]
 fn is_same(a: Role, b: Role) -> bool {
-    match (a, b) {
+    matches!(
+        (a, b),
         (Role::Branch, Role::Branch)
-        | (Role::Optional, Role::Optional)
-        | (Role::Forbidden, Role::Forbidden) => true,
-        _ => false,
-    }
+            | (Role::Optional, Role::Optional)
+            | (Role::Forbidden, Role::Forbidden)
+    )
 }
 
 /// Whether two lists of roles are one.

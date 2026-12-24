@@ -255,6 +255,48 @@ pub(crate) fn positive(of: &Choice<i64>) -> bool {
     }
 }
 
+/// Whether a number is 1 or more, whatever it is.
+#[verus_spec(r =>
+    ensures
+        r == formed::at_least_one(limit_of(*of)),
+)]
+pub(crate) fn at_least_one(of: &Choice<u64>) -> bool {
+    proof! { reveal(formed::at_least_one); }
+    match of {
+        Choice::Set(it) => *it > 0,
+        Choice::Open(open) => {
+            let Some(all) = &open.candidates else {
+                return true;
+            };
+            let mut i: usize = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= all@.len(),
+                    *of == Choice::Open(*open),
+                    open.candidates == Some(*all),
+                    forall|k: int| 0 <= k < i ==> ((#[trigger] all@[k]) > 0),
+                decreases all@.len() - i,
+            ))]
+            while i < all.len() {
+                let it = &all[i];
+                if *it == 0 {
+                    proof! {
+                        reveal(formed::at_least_one);
+                        let c = limit_of(*of); assert(open_limit_of(*open).candidates == Some(counts_of(*all))); assert(c->Open_0.candidates == Some(counts_of(*all))); let f = |n: nat| n > 0; assert(formed::at_least_one(c) == formed::always(c, f));
+                        let bad = counts_of(*all)[i as int];
+                        lemma_always(c, f, i as int);
+                        assert(!(bad > 0));
+                    }
+                    return false;
+                }
+                i += 1;
+            }
+            proof! { reveal(formed::at_least_one); let c = limit_of(*of); assert(open_limit_of(*open).candidates == Some(counts_of(*all))); assert(c->Open_0.candidates == Some(counts_of(*all))); let f = |n: nat| n > 0; assert(formed::at_least_one(c) == formed::always(c, f));  }
+            true
+        }
+    }
+}
+
 /// Whether a step leads to a next point, whatever it is.
 #[verus_spec(r =>
     ensures

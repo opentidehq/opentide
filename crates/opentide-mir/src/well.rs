@@ -549,6 +549,7 @@ fn step(of: &Step) -> Verdict {
     rules! {
         (of.within.is_none() || of.edge.is_some()), "a longest time without `edge`";
         (of.ties.is_none() || of.forbid), "`ties` is for a forbidden step";
+        at_least_one(&of.times), "a step's `times` is at least 1";
     }
     Ok(())
 }

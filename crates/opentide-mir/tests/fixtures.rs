@@ -47,7 +47,7 @@ fn told(text: &str, problems: &[Problem]) -> String {
 #[test]
 fn every_valid_module_is_read() {
     let all = fixtures("valid");
-    assert!(all.len() >= 132, "{} fixtures", all.len());
+    assert!(all.len() >= 133, "{} fixtures", all.len());
     for (name, (text, _)) in all {
         if let Err(problems) = read(&text) {
             panic!("{name}: {}", told(&text, &problems));
@@ -58,7 +58,7 @@ fn every_valid_module_is_read() {
 #[test]
 fn every_invalid_module_is_refused_where_it_is_wrong() {
     let all = fixtures("invalid");
-    assert!(all.len() >= 24, "{} fixtures", all.len());
+    assert!(all.len() >= 25, "{} fixtures", all.len());
     let refused: Vec<String> = all
         .into_iter()
         .map(|(name, (text, _))| match read(&text) {

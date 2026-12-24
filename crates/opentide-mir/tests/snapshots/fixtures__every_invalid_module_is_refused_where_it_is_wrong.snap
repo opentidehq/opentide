@@ -20,6 +20,7 @@ open-without-reason: a key is missing `reason`: {"id":"x","open":[1,2]},
 parameter-of-nothing: a plan reads a name that nothing gives it `who`: {"input":{"name":"events
 pending-any-order: `pending` needs `in_order` and no `reuse`: {"in_order":false,"node"
 side-outside-a-join: a plan reads a name that nothing gives it `left`: {"input":{"kind":"inner"
+step-of-no-rows: a step's `times` is at least 1: {"edge":"stays","node":"
 tokenizer: no tokenizer has this name: {"input":{"name":"events
 two-terms: this key has no place here: 1,"field":"a"}]]}},"prof
 unknown-key: this key has no place here: 5,"name":"events","node"

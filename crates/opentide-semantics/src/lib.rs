@@ -55,10 +55,13 @@ pub mod same_plan;
 #[cfg(verus_keep_ghost)]
 pub mod same_term;
 pub mod sequence;
+pub mod spent;
 pub mod still;
+pub mod strict;
 pub mod test;
 pub mod text;
 pub mod truth;
+pub mod unfilled;
 pub mod value;
 pub mod words;
 pub mod written;
