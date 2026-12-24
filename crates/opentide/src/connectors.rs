@@ -47,9 +47,9 @@ pub use jiff::Timestamp;
 /// sorts them), as the tenant returned it.
 pub use opentide_compile::Json;
 pub use opentide_connectors::connector::{
-    DEFAULT_LIMIT, DEFAULT_QUERY_TIMEOUT, DeployError, DeployEvent, DeployFailure, DeployOutcome,
-    DeployRequest, DeployScope, DeployWarning, LiveCheck, MAX_QUERY_LIMIT, Operation, QueryColumn,
-    QueryOutcome, QueryRequest, Row, TimeWindow,
+    Completeness, DEFAULT_LIMIT, DEFAULT_QUERY_TIMEOUT, DeployError, DeployEvent, DeployFailure,
+    DeployOutcome, DeployRequest, DeployScope, DeployWarning, LiveCheck, MAX_QUERY_LIMIT,
+    Operation, QueryColumn, QueryOutcome, QueryRequest, Row, TimeWindow,
 };
 /// A Sysdig binding as deployment state records it beside the rule id
 /// ([`DeployRequest::recorded`], [`DeployOutcome::sysdig`]): the rule's

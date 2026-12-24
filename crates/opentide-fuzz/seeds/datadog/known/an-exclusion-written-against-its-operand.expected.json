@@ -1,0 +1,35 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "-@a:b -service:web !@c:d",
+    "diagnostics": [
+      {
+        "code": "datadog_symbol_operator",
+        "severity": "warning",
+        "range": "0:19-0:20",
+        "message": "`!` is read as an operator, but Datadog's docs list it among the characters to escape, not the operators: write `NOT` or `-`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 operator",
+      "0:1-0:3 property",
+      "0:3-0:4 operator",
+      "0:4-0:5 string",
+      "0:6-0:7 operator",
+      "0:7-0:14 property",
+      "0:14-0:15 operator",
+      "0:15-0:18 string",
+      "0:19-0:20 operator",
+      "0:20-0:22 property",
+      "0:22-0:23 operator",
+      "0:23-0:24 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

@@ -2355,7 +2355,7 @@ impl InClause {
     }
 }
 
-/// `TermClause = 'TERM' '(' TermText? ')'?`
+/// `TermClause = 'TERM' '(' (TermText | MacroCall)? ')'?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TermClause {
     syntax: SyntaxNode,
@@ -2383,6 +2383,11 @@ impl TermClause {
             self.term_text(),
             &[SyntaxKind::TERM_TEXT as u16],
         );
+        probe.node(
+            "macro_call",
+            self.macro_call(),
+            &[SyntaxKind::MACRO_CALL as u16],
+        );
         probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
     }
     /// The token child.
@@ -2397,13 +2402,17 @@ impl TermClause {
     pub fn term_text(&self) -> Option<TermText> {
         support::child(&self.syntax)
     }
+    /// The `MacroCall` child.
+    pub fn macro_call(&self) -> Option<MacroCall> {
+        support::child(&self.syntax)
+    }
     /// The token child.
     pub fn r_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![')'])
     }
 }
 
-/// `CaseClause = 'CASE' '(' TermText? ')'?`
+/// `CaseClause = 'CASE' '(' (TermText | MacroCall)? ')'?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CaseClause {
     syntax: SyntaxNode,
@@ -2431,6 +2440,11 @@ impl CaseClause {
             self.term_text(),
             &[SyntaxKind::TERM_TEXT as u16],
         );
+        probe.node(
+            "macro_call",
+            self.macro_call(),
+            &[SyntaxKind::MACRO_CALL as u16],
+        );
         probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
     }
     /// The token child.
@@ -2443,6 +2457,10 @@ impl CaseClause {
     }
     /// The `TermText` child.
     pub fn term_text(&self) -> Option<TermText> {
+        support::child(&self.syntax)
+    }
+    /// The `MacroCall` child.
+    pub fn macro_call(&self) -> Option<MacroCall> {
         support::child(&self.syntax)
     }
     /// The token child.
@@ -3056,7 +3074,7 @@ impl TermText {
     }
 }
 
-/// `PrefixClause = 'PREFIX' '(' TermText? ')'?`
+/// `PrefixClause = 'PREFIX' '(' (TermText | MacroCall)? ')'?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PrefixClause {
     syntax: SyntaxNode,
@@ -3084,6 +3102,11 @@ impl PrefixClause {
             self.term_text(),
             &[SyntaxKind::TERM_TEXT as u16],
         );
+        probe.node(
+            "macro_call",
+            self.macro_call(),
+            &[SyntaxKind::MACRO_CALL as u16],
+        );
         probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
     }
     /// The token child.
@@ -3096,6 +3119,10 @@ impl PrefixClause {
     }
     /// The `TermText` child.
     pub fn term_text(&self) -> Option<TermText> {
+        support::child(&self.syntax)
+    }
+    /// The `MacroCall` child.
+    pub fn macro_call(&self) -> Option<MacroCall> {
         support::child(&self.syntax)
     }
     /// The token child.
@@ -6615,22 +6642,28 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::TERM_CLAUSE as u16,
         name: "TermClause",
-        text: "'TERM' '(' TermText? ')'?",
+        text: "'TERM' '(' (TermText | MacroCall)? ')'?",
         rule: Rule::Seq(&[
             Rule::Kind(T![TERM] as u16),
             Rule::Kind(T!['('] as u16),
-            Rule::Opt(&Rule::Kind(SyntaxKind::TERM_TEXT as u16)),
+            Rule::Opt(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::TERM_TEXT as u16),
+                Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+            ])),
             Rule::Opt(&Rule::Kind(T![')'] as u16)),
         ]),
     },
     NodeRule {
         kind: SyntaxKind::CASE_CLAUSE as u16,
         name: "CaseClause",
-        text: "'CASE' '(' TermText? ')'?",
+        text: "'CASE' '(' (TermText | MacroCall)? ')'?",
         rule: Rule::Seq(&[
             Rule::Kind(T![CASE] as u16),
             Rule::Kind(T!['('] as u16),
-            Rule::Opt(&Rule::Kind(SyntaxKind::TERM_TEXT as u16)),
+            Rule::Opt(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::TERM_TEXT as u16),
+                Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+            ])),
             Rule::Opt(&Rule::Kind(T![')'] as u16)),
         ]),
     },
@@ -6764,11 +6797,14 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::PREFIX_CLAUSE as u16,
         name: "PrefixClause",
-        text: "'PREFIX' '(' TermText? ')'?",
+        text: "'PREFIX' '(' (TermText | MacroCall)? ')'?",
         rule: Rule::Seq(&[
             Rule::Kind(T![PREFIX] as u16),
             Rule::Kind(T!['('] as u16),
-            Rule::Opt(&Rule::Kind(SyntaxKind::TERM_TEXT as u16)),
+            Rule::Opt(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::TERM_TEXT as u16),
+                Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+            ])),
             Rule::Opt(&Rule::Kind(T![')'] as u16)),
         ]),
     },

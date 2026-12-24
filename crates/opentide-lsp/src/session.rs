@@ -3,7 +3,8 @@
 //! analyses already run, and the messages waiting to be written.
 
 use crate::checks::{
-    Buffers, Findings, RootChecks, Stub, configuration_issues, engine_diagnostics, validate_files,
+    Buffers, Findings, RootChecks, Stub, configuration_issues, engine_diagnostics,
+    object_diagnostics, validate_files,
 };
 use crate::server::{collect_objects, workspace_root};
 use crate::uri::uri_to_path;
@@ -1270,6 +1271,11 @@ pub(crate) struct Session {
     /// The Tide field catalogs the engine has installed: the ones the models
     /// generate for the root of the last request ([`Session::host`]).
     installed_catalog: RefCell<Option<Arc<opentide_analysis::Catalog>>>,
+    /// The fields of the catalog last installed for each root, by its place
+    /// among the roots, kept built until the root has another or the folders
+    /// change: requests that alternate between roots install each root's in
+    /// turn, and parse neither again.
+    held_fields: RefCell<HashMap<Option<usize>, opentide_highlight::TideFieldsHold>>,
     /// The catalog each root last had installed for it ([`install_field_catalog`](Self::install_field_catalog)).
     sightings: RefCell<CatalogSightings>,
 }
@@ -1829,6 +1835,11 @@ impl Session {
         let Some(catalog) = own.or_else(crate::models::default_catalog_if_ready) else {
             return;
         };
+        self.use_field_catalog(root, catalog);
+    }
+
+    /// Install `catalog`, which is `root`'s ([`install_field_catalog`](Self::install_field_catalog)).
+    fn use_field_catalog(&self, root: Option<usize>, catalog: Arc<opentide_analysis::Catalog>) {
         // What an analysis reads changes when a root's own catalog does, not
         // when the catalog installed is another root's.
         match self.sightings.borrow_mut().saw(
@@ -1843,10 +1854,12 @@ impl Session {
         let mut installed = self.installed_catalog.borrow_mut();
         if let Some(known) = installed.as_ref() {
             if Arc::ptr_eq(known, &catalog) {
+                self.hold_fields(root);
                 return;
             }
             if known.fields == catalog.fields {
                 *installed = Some(catalog);
+                self.hold_fields(root);
                 return;
             }
         }
@@ -1859,10 +1872,19 @@ impl Session {
                 // ready, after the declarations were installed.
                 self.active.set(None);
                 installed.replace(catalog);
+                self.hold_fields(root);
             }
             Err(err) => self.log_warning(&format!(
                 "opentide-lsp: the generated field catalog does not install: {err}"
             )),
+        }
+    }
+
+    /// Keep the fields installed now, which are `root`'s, in place of the ones
+    /// it had.
+    fn hold_fields(&self, root: Option<usize>) {
+        if let Some(fields) = opentide_highlight::installed_tide_fields() {
+            self.held_fields.borrow_mut().insert(root, fields);
         }
     }
 
@@ -2325,9 +2347,8 @@ impl Session {
         let response = match doc.language {
             LanguageId::TideYaml => {
                 let _span = crate::timing::Span::new("analysis: the object's findings");
-                let found = self.object_findings(uri, doc);
                 let mut response = AnalyzeResponse::clone(&engine);
-                response.diagnostics.splice(0..0, found);
+                response.diagnostics = self.object_findings(uri, doc, &engine.diagnostics);
                 Arc::new(response)
             }
             LanguageId::Config => {
@@ -2396,8 +2417,14 @@ impl Session {
     /// supplied) in place of their files, checked for every open Tide
     /// document of the root at once. A document outside every root, or
     /// outside the root's object folders, has none (`validate` checks no such
-    /// file either).
-    fn object_findings(&self, uri: &str, doc: &Document) -> Vec<opentide_core::Diagnostic> {
+    /// file either). The engine's `analysis` of the document follows, a
+    /// fault both find once ([`object_diagnostics`]).
+    fn object_findings(
+        &self,
+        uri: &str,
+        doc: &Document,
+        analysis: &[opentide_core::Diagnostic],
+    ) -> Vec<opentide_core::Diagnostic> {
         let path = workspace_path(&uri_to_path(uri));
         let files: Vec<PathBuf> = {
             let mut files: Vec<PathBuf> = self
@@ -2431,7 +2458,7 @@ impl Session {
                     (found, key, failure, root)
                 } else {
                     let Some((found, key, failure)) = self.standalone_findings(uri, None) else {
-                        return Vec::new();
+                        return analysis.to_vec();
                     };
                     (found, key, failure, PathBuf::from(VIRTUAL_ROOT))
                 }
@@ -2442,9 +2469,9 @@ impl Session {
                 "{}: the configuration does not resolve, so objects are not checked: {failure}",
                 root.display()
             ));
-            return Vec::new();
+            return analysis.to_vec();
         }
-        engine_diagnostics(&doc.text, found.get(&key))
+        object_diagnostics(&doc.text, found.get(&key), analysis)
     }
 
     /// `validate`'s findings for the Tide documents outside every root that
@@ -2503,29 +2530,34 @@ impl Session {
     }
 
     /// `validate`'s findings on the Tide text of an `opentide/analyze`
-    /// request for `uri`, placed in `text`: an open document's, when the
-    /// text is the document's; a text outside every root and `objects/`
-    /// folder, checked on its own ([`Self::standalone_findings`]); none for
-    /// another text of a workspace.
-    pub(crate) fn analyze_findings(&self, uri: &str, text: &str) -> Vec<opentide_core::Diagnostic> {
+    /// request for `uri`, placed in `text`, then the engine's `analysis` of
+    /// it: an open document's, when the text is the document's; a text
+    /// outside every root and `objects/` folder, checked on its own
+    /// ([`Self::standalone_findings`]); none for another text of a workspace.
+    pub(crate) fn analyze_findings(
+        &self,
+        uri: &str,
+        text: &str,
+        analysis: &[opentide_core::Diagnostic],
+    ) -> Vec<opentide_core::Diagnostic> {
         if let Some(doc) = self.docs.get(uri) {
             return if doc.language == LanguageId::TideYaml && doc.text == text {
-                self.object_findings(uri, doc)
+                self.object_findings(uri, doc, analysis)
             } else {
-                Vec::new()
+                analysis.to_vec()
             };
         }
         let path = workspace_path(&uri_to_path(uri));
         if self.root_for(&path.display().to_string()).is_some() || objects_root(&path).is_some() {
-            return Vec::new();
+            return analysis.to_vec();
         }
         let Some((found, key, failure)) = self.standalone_findings(uri, Some(text)) else {
-            return Vec::new();
+            return analysis.to_vec();
         };
         if failure.is_some() {
-            return Vec::new();
+            return analysis.to_vec();
         }
-        engine_diagnostics(text, found.get(&key))
+        object_diagnostics(text, found.get(&key), analysis)
     }
 
     /// What `validate` reports on every object of root `root`, or `None`
@@ -2629,12 +2661,8 @@ impl Session {
                 entries.push(entry);
                 continue;
             }
-            let mut diagnostics = engine_diagnostics(&file.text, found.get(key));
-            diagnostics.extend(
-                self.closed_analysis(root, path, &file.text, host)
-                    .iter()
-                    .cloned(),
-            );
+            let analysis = self.closed_analysis(root, path, &file.text, host);
+            let diagnostics = object_diagnostics(&file.text, found.get(key), &analysis);
             // A duplicate's finding points at the other file's lines: not kept.
             let stable = !diagnostics
                 .iter()
@@ -3117,6 +3145,8 @@ impl Session {
                 .map(|(_, r)| r),
         );
         self.roots = roots;
+        // The roots' places changed.
+        self.held_fields.borrow_mut().clear();
         // A document of a folder that went is outside every folder now: its
         // root is found around it, as when it is opened there.
         let mut paths: Vec<String> = self.docs.keys().map(|uri| uri_to_path(uri)).collect();
@@ -4420,6 +4450,44 @@ mod tests {
         // As if they arrived only now, once the declarations were installed.
         session.installed_catalog.borrow_mut().take();
         assert_eq!(codes(&session), ["kql_table_not_declared"]);
+    }
+
+    /// #4795: a session keeps built the fields of each root's own catalog, so
+    /// roots that alternate parse neither again, and no other: not the one a
+    /// root had before, whichever root installed the new one first, nor those
+    /// of folders that went.
+    #[test]
+    fn a_session_holds_the_fields_of_each_roots_catalog_alone() {
+        let _turn = super::installation::turn();
+        let catalog = |version: &str| {
+            Arc::new(opentide_analysis::Catalog {
+                fields: Some(format!(
+                    r#"{{"opentide": "{version}", "fields": [{{"schema": "rule", "path": "é😀", "name": "é😀"}}]}}"#
+                )),
+                visibility: None,
+            })
+        };
+        let mut session = Session::default();
+        let held =
+            |session: &Session, root: usize| session.held_fields.borrow()[&Some(root)].clone();
+        let install = |session: &Session, root: usize, version: &str| {
+            session.use_field_catalog(Some(root), catalog(version));
+            let installed = opentide_highlight::installed_tide_fields().expect("installed");
+            assert!(held(session, root) == installed, "root {root}, {version}");
+            installed
+        };
+        let first = install(&session, 0, "a");
+        let second = install(&session, 1, "b");
+        assert!(first != second);
+        assert!(install(&session, 0, "a") == first, "not built again");
+        // Both move to one catalog, the second when it is installed already.
+        let third = install(&session, 0, "c");
+        assert!(install(&session, 1, "c") == third);
+        assert_eq!(session.held_fields.borrow().len(), 2);
+        session.set_folders(Vec::new());
+        assert!(session.held_fields.borrow().is_empty());
+        opentide_analysis::install_catalog(&opentide_analysis::Catalog::default())
+            .expect("the bundled catalog");
     }
 
     #[test]

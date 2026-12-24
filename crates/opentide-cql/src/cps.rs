@@ -49,6 +49,16 @@
 //! `array<field>` takes (`groupBy(field=[process.nmae])`). Anything else, a
 //! free-text word or a value, is not a field.
 //!
+//! # Subqueries
+//!
+//! A subquery that `join`, `defineTable` or `correlate` runs reads its own
+//! data ([`READS_ITS_OWN`]): its pins say what that data is, and nothing of
+//! the query around it, whose pins say nothing of it. Any other subquery
+//! (`selfJoin(where=[{...}])`, an aggregate's `function={...}`) reads the
+//! rows of the query it is in. Each is read up to its own first step that
+//! brings in fields: the call it is an argument of changes the fields after
+//! the call, not the ones inside it, nor the ones its `field=` reads (#4775).
+//!
 //! # Names the query makes
 //!
 //! A name the query itself assigns is never reported: `x := ...` (also inside
@@ -98,14 +108,23 @@ fn spells_scope_tag(source: &str) -> bool {
     })
 }
 
+/// The functions whose subquery reads its own data, not the rows of the query it is in.
+const READS_ITS_OWN: &[&str] = &["join", "defineTable", "correlate"];
+
 /// How many names the query makes before [`Schema::report`] indexes them instead of searching a list.
 const MAX_LISTED: usize = 8;
 
 /// A name the query reads as a field, borrowed from the source.
 struct Reference<'s> {
     name: &'s str,
+    /// The [`Frame`] it is read in.
+    frame: usize,
     /// Where it stands in the text.
     range: TextRange,
+    /// The steps that start before this one read the rows first: the name's own place, or the
+    /// start of the call that brings in fields and reads the name from the rows it is given
+    /// (`join({...}, field=aid)`).
+    until: u32,
 }
 
 /// What the walk leaves for [`Schema::report`] to read, in the order it met it: whether a name
@@ -113,18 +132,59 @@ struct Reference<'s> {
 /// the query is in a scope, so the walk keeps the node and no more.
 enum Read<'s> {
     /// A name a filter reads, and where it stands.
-    Name { name: &'s str, range: TextRange },
-    /// A function call.
-    Call(SyntaxNode),
+    Name {
+        name: &'s str,
+        range: TextRange,
+        frame: usize,
+    },
+    /// A function call, and the [`Frame`] it is in.
+    Call(SyntaxNode, usize),
     /// An assignment (`x := ...`).
     Assignment(SyntaxNode),
 }
 
-/// What the walk gathers; [`Schema::report`] judges it once the query is read.
+/// What the query, or a subquery that is an argument of a call that brings in fields, says of
+/// the data it reads. The query's is the first.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "one flag per kind of pin the scope rule reads, set by the walk"
 )]
+#[derive(Default)]
+struct Frame<'s> {
+    /// The frame around this one, and where the call it is an argument of starts: a subquery
+    /// that reads the rows of that frame. None for the query, and for one that reads its own.
+    outer: Option<(usize, u32)>,
+    /// Where the subquery ends.
+    end: u32,
+    /// The `not`s above the subquery, which negate what the call says and no pin inside it.
+    negations: usize,
+    /// The start of the first step that brings in fields of names the query
+    /// does not spell.
+    dynamic_from: Option<u32>,
+    vendor_pin: bool,
+    module_pin: bool,
+    foreign_repo_pin: bool,
+    /// It names `#event_simpleName` or `event_simpleName` somewhere.
+    falcon_event: bool,
+    /// The values of the positive `#event_simpleName=` filters.
+    pinned_events: Vec<&'s str>,
+}
+
+/// What a name read in a [`Frame`] is checked against.
+enum Scope<'c> {
+    /// CPS data: the ECS fields.
+    Cps,
+    /// Falcon events: the fields seen with the pinned ones, prepared for the first name that
+    /// needs a near miss, and used for every one after it.
+    Events {
+        fields: Vec<&'c str>,
+        prepared: Option<Candidates>,
+    },
+    /// Data nothing is known of.
+    Unknown,
+}
+
+/// What the walk gathers; [`Schema::report`] judges it once the query is read.
 pub(crate) struct Schema<'s> {
     /// Whether the query can fall in a scope at all ([`spells_scope_tag`]): when it cannot,
     /// the walk gathers nothing and [`Schema::report`] has nothing to judge.
@@ -135,16 +195,12 @@ pub(crate) struct Schema<'s> {
     references: Vec<Reference<'s>>,
     /// The names the query makes; few, so a list, indexed only when [`Schema::report`] judges.
     assigned: Vec<&'s str>,
-    /// The start of the first step that brings in fields of names the query
-    /// does not spell.
-    dynamic_from: Option<u32>,
-    vendor_pin: bool,
-    module_pin: bool,
-    foreign_repo_pin: bool,
-    /// The query names `#event_simpleName` or `event_simpleName` somewhere.
-    falcon_event: bool,
-    /// The values of the positive `#event_simpleName=` filters.
-    pinned_events: Vec<&'s str>,
+    /// What the query itself says, by far the most often all there is.
+    query: Frame<'s>,
+    /// The subqueries with a [`Frame`] of their own, in the order of the walk: frame `i + 1`.
+    subqueries: Vec<Frame<'s>>,
+    /// The frames of the subqueries the walk is in, the innermost last.
+    open: Vec<usize>,
 }
 
 impl<'s> Schema<'s> {
@@ -156,13 +212,71 @@ impl<'s> Schema<'s> {
             pending: Vec::new(),
             references: Vec::new(),
             assigned: Vec::new(),
-            dynamic_from: None,
-            vendor_pin: false,
-            module_pin: false,
-            foreign_repo_pin: false,
-            falcon_event: false,
-            pinned_events: Vec::new(),
+            query: Frame::default(),
+            subqueries: Vec::new(),
+            open: Vec::new(),
         }
+    }
+
+    fn frame(&self, frame: usize) -> &Frame<'s> {
+        frame
+            .checked_sub(1)
+            .and_then(|i| self.subqueries.get(i))
+            .unwrap_or(&self.query)
+    }
+
+    fn frame_mut(&mut self, frame: usize) -> &mut Frame<'s> {
+        match frame.checked_sub(1) {
+            Some(i) if i < self.subqueries.len() => &mut self.subqueries[i],
+            _ => &mut self.query,
+        }
+    }
+
+    /// The frame of `node`, which the walk just entered: the innermost subquery it is in.
+    fn enter(&mut self, node: &SyntaxNode) -> usize {
+        if self.open.is_empty() {
+            return 0;
+        }
+        let start = u32::from(node.text_range().start());
+        while let Some(&last) = self.open.last()
+            && self.frame(last).end <= start
+        {
+            self.open.pop();
+        }
+        self.open.last().copied().unwrap_or(0)
+    }
+
+    /// Opens a [`Frame`] for a subquery that is an argument of a call that brings in fields.
+    /// Any other one (an aggregate's) is read as part of the query it is in.
+    fn subquery(
+        &mut self,
+        node: &SyntaxNode,
+        ancestors: &[SyntaxNode],
+        negations: usize,
+        around: usize,
+        source: &'s str,
+        catalog: &Catalog,
+    ) {
+        let Some(call) = ancestors
+            .iter()
+            .rev()
+            .take_while(|a| a.kind() != K::SUBQUERY)
+            .find_map(|a| ast::FunctionCall::cast(a.clone()))
+        else {
+            return;
+        };
+        let name = crate::check::call_name(&call, source);
+        if !catalog.function_and_dynamic(name).1 {
+            return;
+        }
+        let own = READS_ITS_OWN.iter().any(|f| f.eq_ignore_ascii_case(name));
+        self.subqueries.push(Frame {
+            outer: (!own).then(|| (around, u32::from(call.syntax().text_range().start()))),
+            end: u32::from(node.text_range().end()),
+            negations,
+            ..Frame::default()
+        });
+        self.open.push(self.subqueries.len());
     }
 
     /// Whether [`Schema::see`] reads a node of this kind.
@@ -176,6 +290,7 @@ impl<'s> Schema<'s> {
                     | K::REGEX
                     | K::STRING
                     | K::SAVED_QUERY
+                    | K::SUBQUERY
             )
     }
 
@@ -193,50 +308,52 @@ impl<'s> Schema<'s> {
             && is_event_name_field(text(node, source))
             && !broken(node)
         {
-            self.falcon_event = true;
+            let frame = self.enter(node);
+            self.frame_mut(frame).falcon_event = true;
         }
     }
 
-    /// Reads one node of the walk; `negated` when a `not` filter or a negated
-    /// call stands above it (the walk's summary, so no node scans its ancestors).
+    /// Reads one node of the walk; `negations` is how many `not` filters and negated calls
+    /// stand above it (the walk's summary, so no node scans its ancestors).
     pub(crate) fn see(
         &mut self,
         node: &SyntaxNode,
-        negated: bool,
+        ancestors: &[SyntaxNode],
+        negations: usize,
         source: &'s str,
         catalog: &Catalog,
     ) {
         if !self.enabled {
             return;
         }
+        let frame = self.enter(node);
         match node.kind() {
             K::FIELD_FILTER => {
                 if let Some(filter) = ast::FieldFilter::cast(node.clone()) {
-                    self.filter(&filter, negated, source, catalog);
+                    let negated = negations > self.frame(frame).negations;
+                    self.filter(&filter, frame, negated, source, catalog);
                 }
             }
-            K::FUNCTION_CALL => self.pending.push(Read::Call(node.clone())),
+            K::SUBQUERY => self.subquery(node, ancestors, negations, frame, source, catalog),
+            K::FUNCTION_CALL => self.pending.push(Read::Call(node.clone(), frame)),
             K::ASSIGNMENT => self.pending.push(Read::Assignment(node.clone())),
             K::REGEX => self.named_groups(text(node, source)),
             K::STRING => {
                 let t = text(node, source);
                 self.named_groups(t);
-                self.mention(unquote(t));
+                if is_event_name_field(unquote(t)) {
+                    self.frame_mut(frame).falcon_event = true;
+                }
             }
-            K::SAVED_QUERY => self.dynamic(node),
+            K::SAVED_QUERY => self.dynamic(node, frame),
             _ => {}
         }
     }
 
-    fn mention(&mut self, name: &str) {
-        if is_event_name_field(name) {
-            self.falcon_event = true;
-        }
-    }
-
-    fn dynamic(&mut self, node: &SyntaxNode) {
+    fn dynamic(&mut self, node: &SyntaxNode, frame: usize) {
         let at = u32::from(node.text_range().start());
-        self.dynamic_from = Some(self.dynamic_from.map_or(at, |d| d.min(at)));
+        let frame = self.frame_mut(frame);
+        frame.dynamic_from = Some(frame.dynamic_from.map_or(at, |d| d.min(at)));
     }
 
     /// `(?<name>` groups: the fields a regex extracts.
@@ -264,6 +381,7 @@ impl<'s> Schema<'s> {
     fn filter(
         &mut self,
         filter: &ast::FieldFilter,
+        frame: usize,
         negated: bool,
         source: &'s str,
         catalog: &Catalog,
@@ -277,26 +395,34 @@ impl<'s> Schema<'s> {
             ast::FilterOperand::Tag(_) | ast::FilterOperand::String(_) if name.starts_with('#') => {
                 // Only a pin reads the operator: a filter on a plain field does not look for it.
                 if !negated && filter.operator().is_some_and(|t| t.kind() == K::EQ) {
-                    self.pin(name, filter, source, catalog);
+                    self.pin(name, filter, frame, source, catalog);
                 }
             }
             ast::FilterOperand::FieldName(_) | ast::FilterOperand::String(_) => {
                 if is_event_name_field(name) {
                     // `event_simpleName=X`: the FDR field, the same data.
-                    self.falcon_event = true;
+                    self.frame_mut(frame).falcon_event = true;
                 } else {
-                    self.refer(name, node, false);
+                    self.refer(name, node, frame, None, false);
                 }
             }
             _ => {}
         }
     }
 
-    fn pin(&mut self, tag: &str, filter: &ast::FieldFilter, source: &'s str, catalog: &Catalog) {
+    fn pin(
+        &mut self,
+        tag: &str,
+        filter: &ast::FieldFilter,
+        frame: usize,
+        source: &'s str,
+        catalog: &Catalog,
+    ) {
+        let frame = self.frame_mut(frame);
         let value = filter.value().map(|v| unquote(text(v.syntax(), source)));
         match tag {
-            "#Vendor" => self.vendor_pin = true,
-            "#event.module" => self.module_pin = true,
+            "#Vendor" => frame.vendor_pin = true,
+            "#event.module" => frame.module_pin = true,
             "#repo" => {
                 let managed = catalog
                     .field("#repo")
@@ -307,13 +433,13 @@ impl<'s> Schema<'s> {
                     && !managed
                     && !VIEWS.contains(&v)
                 {
-                    self.foreign_repo_pin = true;
+                    frame.foreign_repo_pin = true;
                 }
             }
             "#event_simpleName" => {
-                self.falcon_event = true;
+                frame.falcon_event = true;
                 if let Some(v) = value {
-                    self.pinned_events.push(v);
+                    frame.pinned_events.push(v);
                 }
             }
             _ => {}
@@ -322,7 +448,14 @@ impl<'s> Schema<'s> {
 
     /// A name read as a field: kept for [`Schema::report`] in the order of the walk, with the
     /// calls' (`now`: the call's own, already being read).
-    fn refer(&mut self, name: &'s str, node: &SyntaxNode, now: bool) {
+    fn refer(
+        &mut self,
+        name: &'s str,
+        node: &SyntaxNode,
+        frame: usize,
+        until: Option<u32>,
+        now: bool,
+    ) {
         // An array element (`CommandLine[0]`, `related.user[1]`) is read
         // through a name that is not the field's own.
         if name.is_empty() || name.starts_with(['#', '@', '$', '?']) || name.contains('[') {
@@ -330,9 +463,14 @@ impl<'s> Schema<'s> {
         }
         let range = node.text_range();
         if now {
-            self.references.push(Reference { name, range });
+            self.references.push(Reference {
+                name,
+                frame,
+                range,
+                until: until.unwrap_or(range.start().into()),
+            });
         } else {
-            self.pending.push(Read::Name { name, range });
+            self.pending.push(Read::Name { name, range, frame });
         }
     }
 
@@ -341,10 +479,17 @@ impl<'s> Schema<'s> {
     fn read_pending(&mut self, source: &'s str, catalog: &Catalog) {
         for read in std::mem::take(&mut self.pending) {
             match read {
-                Read::Name { name, range } => self.references.push(Reference { name, range }),
-                Read::Call(node) => {
+                Read::Name { name, range, frame } => {
+                    self.references.push(Reference {
+                        name,
+                        frame,
+                        range,
+                        until: range.start().into(),
+                    });
+                }
+                Read::Call(node, frame) => {
                     if let Some(call) = ast::FunctionCall::cast(node) {
-                        self.call(&call, source, catalog);
+                        self.call(&call, frame, source, catalog);
                     }
                 }
                 Read::Assignment(node) => {
@@ -358,11 +503,11 @@ impl<'s> Schema<'s> {
         }
     }
 
-    fn call(&mut self, call: &ast::FunctionCall, source: &'s str, catalog: &Catalog) {
+    fn call(&mut self, call: &ast::FunctionCall, frame: usize, source: &'s str, catalog: &Catalog) {
         let name = crate::check::call_name(call, source);
         let (function, dynamic) = catalog.function_and_dynamic(name);
         if dynamic {
-            self.dynamic(call.syntax());
+            self.dynamic(call.syntax(), frame);
         }
         let mut unnamed_taken = false;
         for (arg_name, value) in arguments(call) {
@@ -394,7 +539,11 @@ impl<'s> Schema<'s> {
                 self.assigned.push(unquote(text(&value, source)));
             }
             if matches!(parameter.ty.as_str(), "field" | "array<field>") {
-                self.field_argument(&value, source);
+                // `join`'s `field=` and `parseJson`'s are of the rows the call is given;
+                // `key=` and `include=` are of the subquery's, or of a file.
+                let before = (dynamic && parameter.name.eq_ignore_ascii_case("field"))
+                    .then(|| call.syntax().text_range().start().into());
+                self.field_argument(&value, frame, before, source);
             }
         }
     }
@@ -402,21 +551,33 @@ impl<'s> Schema<'s> {
     /// The names a `field` parameter's value holds: a bare name, a string, or
     /// an array of them. A pair inside the array (`rename(field=[[old, new]])`)
     /// reads its first name and makes the second.
-    fn field_argument(&mut self, value: &SyntaxNode, source: &'s str) {
+    fn field_argument(
+        &mut self,
+        value: &SyntaxNode,
+        frame: usize,
+        until: Option<u32>,
+        source: &'s str,
+    ) {
         let is_name =
             |n: &SyntaxNode| matches!(n.kind(), K::FIELD_NAME | K::ARGUMENT_NAME | K::STRING);
         match value.kind() {
             K::FIELD_NAME | K::ARGUMENT_NAME | K::STRING => {
-                self.refer(unquote(text(value, source)), value, true);
+                self.refer(unquote(text(value, source)), value, frame, until, true);
             }
             K::ARRAY => {
                 for element in value.children() {
                     if is_name(&element) {
-                        self.refer(unquote(text(&element, source)), &element, true);
+                        self.refer(
+                            unquote(text(&element, source)),
+                            &element,
+                            frame,
+                            until,
+                            true,
+                        );
                     } else if element.kind() == K::ARRAY {
                         let mut names = element.children().filter(is_name);
                         if let Some(read) = names.next() {
-                            self.refer(unquote(text(&read, source)), &read, true);
+                            self.refer(unquote(text(&read, source)), &read, frame, until, true);
                         }
                         for made in names {
                             self.assigned.push(unquote(text(&made, source)));
@@ -428,9 +589,73 @@ impl<'s> Schema<'s> {
         }
     }
 
-    /// Whether the query reads CPS data (see the module documentation).
-    fn cps_scope(&self) -> bool {
-        (self.vendor_pin || self.module_pin || self.foreign_repo_pin) && !self.falcon_event
+    /// The frame and the ones whose rows it reads, innermost first.
+    fn rows_of(&self, frame: usize) -> impl Iterator<Item = &Frame<'s>> {
+        std::iter::successors(Some(self.frame(frame)), |f| {
+            f.outer.map(|(around, _)| self.frame(around))
+        })
+    }
+
+    /// Whether the frame reads CPS data (see the module documentation).
+    fn cps_scope(&self, frame: usize) -> bool {
+        self.rows_of(frame)
+            .any(|f| f.vendor_pin || f.module_pin || f.foreign_repo_pin)
+            && !self.rows_of(frame).any(|f| f.falcon_event)
+    }
+
+    /// The frame whose scope is the frame's: itself, or, for a subquery that says nothing of the
+    /// rows it reads, the nearest one around it that does. So each frame's pins are read once.
+    fn speaker(&self, mut frame: usize) -> usize {
+        loop {
+            let f = self.frame(frame);
+            let says = f.vendor_pin
+                || f.module_pin
+                || f.foreign_repo_pin
+                || f.falcon_event
+                || !f.pinned_events.is_empty();
+            match f.outer {
+                Some((around, _)) if !says => frame = around,
+                _ => return frame,
+            }
+        }
+    }
+
+    /// What a name read in the frame is checked against, from the frame's own events: a
+    /// subquery's `#event_simpleName=` narrows the rows of the query it is in.
+    fn scope<'c>(&self, frame: usize, catalog: &'c Catalog) -> Scope<'c> {
+        if self.cps_scope(frame) {
+            return Scope::Cps;
+        }
+        let events = self.pinned_catalogued_events(frame, catalog);
+        if events.is_empty() {
+            return Scope::Unknown;
+        }
+        Scope::Events {
+            fields: events
+                .iter()
+                .flat_map(|e| e.fields.iter())
+                .chain(&catalog.common_fields)
+                .map(String::as_str)
+                .collect(),
+            prepared: None,
+        }
+    }
+
+    /// Whether a name in the frame may be one a step that starts before `until` brought in: a
+    /// step of the frame, or one of the frames around it before the call the subquery is in.
+    fn after_a_dynamic_step(&self, frame: usize, until: u32) -> bool {
+        let mut until = until;
+        let mut frame = self.frame(frame);
+        loop {
+            if frame.dynamic_from.is_some_and(|from| from < until) {
+                return true;
+            }
+            let Some((around, call)) = frame.outer else {
+                return false;
+            };
+            until = call;
+            frame = self.frame(around);
+        }
     }
 
     /// The findings, once the whole query is read.
@@ -438,25 +663,17 @@ impl<'s> Schema<'s> {
         if !self.enabled {
             return;
         }
-        let cps = self.cps_scope();
-        let events = self.pinned_catalogued_events(catalog);
-        if !cps && events.is_empty() {
+        let mut query = self.scope(0, catalog);
+        let mut subqueries: Vec<Scope<'_>> = (1..=self.subqueries.len())
+            .map(|frame| self.scope(frame, catalog))
+            .collect();
+        if std::iter::once(&query)
+            .chain(&subqueries)
+            .all(|scope| matches!(scope, Scope::Unknown))
+        {
             return;
         }
         self.read_pending(source, catalog);
-        // The fields of the pinned events, which only the Falcon check reads.
-        let fields: Vec<&str> = if cps {
-            Vec::new()
-        } else {
-            events
-                .iter()
-                .flat_map(|e| e.fields.iter())
-                .chain(&catalog.common_fields)
-                .map(String::as_str)
-                .collect()
-        };
-        // Prepared for the first name that needs a near miss, and used for every one after it.
-        let mut prepared: Option<Candidates> = None;
         // A few names are searched as a list; many are indexed.
         let indexed: Option<HashSet<&str>> =
             (self.assigned.len() > MAX_LISTED).then(|| self.assigned.iter().copied().collect());
@@ -466,28 +683,38 @@ impl<'s> Schema<'s> {
         };
         for reference in &self.references {
             let name = reference.name;
-            if u32::from(reference.range.start()) >= self.dynamic_from.unwrap_or(u32::MAX)
+            let scope = match self.speaker(reference.frame).checked_sub(1) {
+                Some(i) => subqueries.get_mut(i),
+                None => Some(&mut query),
+            };
+            let Some(scope) = scope.filter(|scope| !matches!(scope, Scope::Unknown)) else {
+                continue;
+            };
+            if self.after_a_dynamic_step(reference.frame, reference.until)
                 || name.starts_with("Vendor.")
                 || assigned(name)
             {
                 continue;
             }
-            if cps {
-                if let Some(d) = cps_finding(reference, source, catalog) {
-                    out.push(d);
+            out.extend(match scope {
+                Scope::Cps => cps_finding(reference, source, catalog),
+                Scope::Events { fields, prepared } => {
+                    event_finding(reference, fields, prepared, source, catalog)
                 }
-            } else if let Some(d) =
-                event_finding(reference, &fields, &mut prepared, source, catalog)
-            {
-                out.push(d);
-            }
+                Scope::Unknown => None,
+            });
         }
     }
 
-    /// The catalogued events every pinned `#event_simpleName=` names: none when
-    /// the query pins no event, or one the catalog lacks (its fields are unknown).
-    fn pinned_catalogued_events<'c>(&self, catalog: &'c Catalog) -> Vec<&'c crate::catalog::Event> {
+    /// The catalogued events every pinned `#event_simpleName=` of the frame names: none
+    /// when it pins no event, or one the catalog lacks (its fields are unknown).
+    fn pinned_catalogued_events<'c>(
+        &self,
+        frame: usize,
+        catalog: &'c Catalog,
+    ) -> Vec<&'c crate::catalog::Event> {
         let events: Option<Vec<_>> = self
+            .frame(frame)
             .pinned_events
             .iter()
             .map(|&name| (!name.contains('*')).then(|| catalog.event(name)).flatten())

@@ -50,8 +50,8 @@ mod yara;
 use opentide_core::tree::{Node, NodeRef, Value};
 use opentide_core::{ByteSpan, Diagnostic, LanguageId, Range, span_to_range};
 use opentide_highlight::{
-    HighlightSpec, HighlightToken, Profile, Setting, TideField, highlight_markdown_line,
-    tide_field_at, tokens_from_spans,
+    HighlightSpec, HighlightToken, Profile, Setting, TideField, TideFieldRef,
+    highlight_markdown_line, tide_field_at, tokens_from_spans,
 };
 use opentide_schema::platforms::PlatformId;
 use regex::Regex;
@@ -1906,7 +1906,7 @@ fn push_span(
     spans.insert(at, (ByteSpan::new(start, end), capture));
 }
 
-fn lookup_field(schema: &str, path: &str) -> Option<&'static TideField> {
+fn lookup_field(schema: &str, path: &str) -> Option<TideFieldRef> {
     if path.is_empty() {
         return None;
     }
@@ -1918,7 +1918,7 @@ fn lookup_field(schema: &str, path: &str) -> Option<&'static TideField> {
         .filter_map(|family| tide_field_at(family, path))
         .collect();
     match matches.as_slice() {
-        [field] => Some(*field),
+        [field] => Some(field.clone()),
         _ => None,
     }
 }
@@ -2116,7 +2116,7 @@ impl EntryScan<'_> {
             self.skip,
             key_start,
             colon_at,
-            tide_key_capture_at_or(field),
+            tide_key_capture_at_or(field.as_deref()),
         );
         push_span(
             self.spans,
@@ -2127,7 +2127,7 @@ impl EntryScan<'_> {
         );
         let value = self.value(byte, body, item_at + key.len() + 1, &path, item_at);
         if value == Opens::Block {
-            self.block.start(item_indent, field, &path, key);
+            self.block.start(item_indent, field.as_deref(), &path, key);
         }
         if value != Opens::Nothing {
             self.stack.push((item_indent, key.to_string(), true));
@@ -2250,7 +2250,7 @@ fn highlight_tide(spec: &HighlightSpec, source: &str, skip: &[ByteSpan]) -> Vec<
                 skip,
                 byte + key_start,
                 byte + key_end,
-                tide_key_capture_at_or(field),
+                tide_key_capture_at_or(field.as_deref()),
             );
             let colon_at = byte + key_end;
             push_span(
@@ -2262,7 +2262,7 @@ fn highlight_tide(spec: &HighlightSpec, source: &str, skip: &[ByteSpan]) -> Vec<
             );
             let value = scan.value(byte, body, key_end + 1, &path, key_start);
             if value == Opens::Block {
-                scan.block.start(indent, field, &path, key);
+                scan.block.start(indent, field.as_deref(), &path, key);
             }
             if value != Opens::Nothing {
                 scan.stack.push((indent, key.to_string(), false));

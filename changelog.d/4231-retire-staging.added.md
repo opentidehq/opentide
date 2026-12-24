@@ -1,6 +1,0 @@
-- **`opentide deploy retire-staging` deletes closed pull requests' staging copies** ([#4228](https://github.com/opentidehq/opentide/issues/4228)). It reads every inflight id record on a checkout of the fetched default-branch tip, takes the changes `--closed-unmerged` (with `--forge` outside CI) and `--change-states` name closed without merging out of every list, and deletes each binding no open or merged change holds, and every `displaced` and `duplicates` id, once the ownership check holds. An id a shard or another record binds, or one the default branch deploys on a tenant that accepts `RELEASE`, is left. Each record is written as the deletes leave it.
-  - `staging_retired`: an id deleted, or left with its reason
-  - `staging_retire_failed`: a delete the tenant refused, or a record that could not be read; the entry is kept for the next run, exit `1`
-  - `staging_tip_unread`: the checkout is not the default-branch tip, or has uncommitted changes to the shards, configuration or rules; nothing is read or deleted
-  - `change_merged`, `change_open`: the GitHub Actions event or `--change-states` says a `--closed-unmerged` change merged or is open; nothing is read or deleted
-  - Every built-in platform makes the ownership check: a platform plugin that cannot has its entries kept and logged as left (`ownership check not available`)

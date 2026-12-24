@@ -1,1 +1,0 @@
-- **A rule adopted just before its tenant fails is logged as adopted** ([#4323](https://github.com/opentidehq/opentide/issues/4323)). `opentide deploy` recorded the id it had found but logged no `<platform>_rule_adopted` when the tenant then refused the key or stopped answering.

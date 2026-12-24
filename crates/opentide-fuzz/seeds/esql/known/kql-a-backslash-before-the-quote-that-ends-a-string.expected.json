@@ -1,0 +1,39 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "elastic",
+      "profile": "file"
+    },
+    "text": "FROM logs-endpoint.events.process-* METADATA _id\n| WHERE KQL(\"\"\"process.name:\"C:\\\\\" and message:\"x\\\\y\" \"\"\")",
+    "diagnostics": [
+      {
+        "code": "kuery_parse_error",
+        "severity": "error",
+        "range": "1:31-1:33",
+        "message": "Elasticsearch reads the `\"` after a backslash as part of the string, even after `\\\\`, so this string runs on to a later quote; write the last backslash as `\\u005C`",
+        "suggestion": "\\u005C"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:35 type",
+      "0:36-0:44 keyword",
+      "0:45-0:48 constant",
+      "1:0-1:1 operator.pipe",
+      "1:2-1:7 keyword",
+      "1:8-1:11 function.builtin",
+      "1:11-1:12 punctuation.bracket",
+      "1:12-1:15 string",
+      "1:15-1:27 property",
+      "1:27-1:28 operator",
+      "1:28-1:48 string",
+      "1:48-1:52 string",
+      "1:54-1:57 string",
+      "1:57-1:58 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

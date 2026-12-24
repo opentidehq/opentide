@@ -14,9 +14,12 @@
 
 use std::collections::BTreeSet;
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use toml::{Table, Value};
 use xtask_verus::unsafe_gate;
+
+#[path = "../../crates/testdata/gate.rs"]
+mod gate;
 
 /// The members that copy the lint table with `unsafe_code = "deny"`, and why. Keep it minimal:
 /// FFI, the symbols a binding must export, and the one module of Verus specifications.
@@ -307,6 +310,211 @@ fn no_too_many_lines_suppression_defers_its_split() -> TestResult {
         "a `too_many_lines` suppression whose reason says \"{DEFERRED}\": split the \
          function, or give the reason it is long (#1959):\n{}",
         found.join("\n")
+    );
+    Ok(())
+}
+
+/// A test never passes while checking nothing: it reports a missing input
+/// through `crates/testdata/gate.rs`, and walks a corpus through
+/// `crates/testdata/corpus_files.rs`, which panics on an empty one. An unset variable
+/// is `tests/test_ci/test_rust_env_skips.py`'s.
+#[test]
+fn no_rust_test_returns_early_on_its_own() -> TestResult {
+    let root = repo();
+    let mut bad = Vec::new();
+    for path in rust_tests(&root)? {
+        let text = std::fs::read_to_string(&path)?;
+        for found in silent_returns(&text) {
+            bad.push(format!("{}:{found}", path.strip_prefix(&root)?.display()));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "return early without `gate`:\n{}",
+        bad.join("\n")
+    );
+    Ok(())
+}
+
+/// The lines of *text* that leave a test (or its corpus walk) without saying so
+/// through the gate.
+fn silent_returns(text: &str) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let mut bad = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        let next = lines.get(at + 1).copied().unwrap_or("");
+        let after = lines.get(at + 2).copied().unwrap_or("");
+        let opens = line.starts_with("let ") && line.ends_with("else {");
+        let absent =
+            opens && line.contains("read_dir") && (next == "return;" || after == "return;");
+        let says = (line.starts_with("println!(") || line.starts_with("eprintln!("))
+            && line.contains("skipped:")
+            && next == "return;";
+        if absent || says {
+            bad.push(format!("{}: {line}", at + 1));
+        }
+    }
+    bad
+}
+
+#[test]
+fn the_silent_return_check_finds_both_shapes() {
+    let walk = "let Ok(entries) = std::fs::read_dir(dir) else {\n    return;\n};\n";
+    let says = "eprintln!(\"skipped: no strace\");\nreturn;\n";
+    for planted in [walk, says] {
+        assert_eq!(silent_returns(planted).len(), 1, "{planted}");
+    }
+    assert!(silent_returns("if !skip::run(have, &[], \"x\") {\n    return;\n}\n").is_empty());
+}
+
+/// Every `.rs` under a `tests/` folder of a crate or binding, and the one
+/// source file whose own tests use the gate.
+fn rust_tests(root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    let mut pending = vec![
+        root.join("crates"),
+        root.join("bindings"),
+        root.join("xtask/tests"),
+    ];
+    let mut found = vec![root.join("crates/opentide-cli/src/commands/deploy_promote.rs")];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs")
+                && path
+                    .strip_prefix(root)?
+                    .components()
+                    .any(|c| c.as_os_str() == "tests")
+            {
+                found.push(path);
+            }
+        }
+    }
+    assert!(found.len() > 200, "{} test files", found.len());
+    Ok(found)
+}
+
+fn repo() -> PathBuf {
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
+}
+
+/// A job the gate names exists: a renamed job would turn a failure into a skip.
+#[test]
+fn every_job_the_gate_names_exists() -> TestResult {
+    let root = repo();
+    let mut jobs = BTreeSet::new();
+    for entry in std::fs::read_dir(root.join(".github/workflows"))? {
+        let path = entry?.path();
+        let file = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        for line in std::fs::read_to_string(&path)?.lines() {
+            if let Some(job) = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':')) {
+                jobs.insert(format!("{file}:{job}"));
+            }
+        }
+    }
+    let mut named = 0;
+    for path in rust_tests(&root)? {
+        let text = std::fs::read_to_string(&path)?;
+        for job in text.split('"') {
+            let workflow = job.split_once(".yml:").map(|(name, _)| name);
+            if workflow.is_some_and(|w| {
+                !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+            }) {
+                named += 1;
+                assert!(jobs.contains(job), "{}: no job {job}", path.display());
+            }
+        }
+    }
+    assert!(named > 0, "no test names a job");
+    Ok(())
+}
+
+#[test]
+fn the_gate_runs_fails_in_its_job_and_skips_elsewhere() {
+    let jobs = &["ci.yml:rust-tests"];
+    assert_eq!(
+        gate::verdict(true, Some("rust-tests"), jobs),
+        gate::Verdict::Run
+    );
+    assert_eq!(
+        gate::verdict(false, Some("rust-tests"), jobs),
+        gate::Verdict::Fail
+    );
+    assert_eq!(
+        gate::verdict(false, Some("python"), jobs),
+        gate::Verdict::Skip
+    );
+    assert_eq!(gate::verdict(false, None, jobs), gate::Verdict::Skip);
+    assert_eq!(
+        gate::verdict(false, Some("rust-tests"), &[]),
+        gate::Verdict::Skip
+    );
+}
+
+/// Every recorded cassette is replayed by some test: its `<platform>/<name>` is
+/// written in a test or in the snapshot cases, or a test reads its platform's
+/// folder and names it.
+#[test]
+fn every_cassette_is_read_by_a_test() -> TestResult {
+    let root = repo();
+    let mut sources = vec![std::fs::read_to_string(
+        root.join("tests/golden/cases.toml"),
+    )?];
+    for path in rust_tests(&root)? {
+        sources.push(std::fs::read_to_string(path)?);
+    }
+    for dir in ["tests", "tests/test_sdk", "tests/test_docs"] {
+        for entry in std::fs::read_dir(root.join(dir))? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|e| e == "py") {
+                sources.push(std::fs::read_to_string(path)?);
+            }
+        }
+    }
+    let mut unread = Vec::new();
+    let mut seen = 0;
+    for folder in std::fs::read_dir(root.join("tests/cassettes"))? {
+        let folder = folder?.path();
+        if !folder.is_dir() {
+            continue;
+        }
+        let name = folder
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        for file in std::fs::read_dir(&folder)? {
+            let file = file?.path();
+            if file.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            seen += 1;
+            let stem = file
+                .file_stem()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            let scenario = format!("{name}/{stem}");
+            let read = sources.iter().any(|text| {
+                text.contains(&format!("\"{scenario}\""))
+                    || text.contains(&format!("cassettes/{scenario}.json"))
+                    || (text.contains(&format!("cassettes/{name}"))
+                        && text.contains(&format!("\"{stem}\"")))
+            });
+            if !read {
+                unread.push(scenario);
+            }
+        }
+    }
+    assert!(seen > 50, "{seen} cassettes");
+    unread.sort();
+    assert!(
+        unread.is_empty(),
+        "cassettes no test replays (add a test, or delete them): {unread:?}"
     );
     Ok(())
 }

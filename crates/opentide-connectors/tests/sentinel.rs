@@ -182,7 +182,7 @@ fn sentinel_query_sends_the_documented_requests() {
             "TimeGenerated=2026-10-27T07:52:00.000Z,Computer=ws-2.contoso.example,EventID=4690",
         ]
     );
-    assert!(first.truncated && !first.partial);
+    assert!(first.truncated && first.completeness.is_complete());
     assert_eq!(
         first.sent.as_deref(),
         Some(
@@ -190,7 +190,7 @@ fn sentinel_query_sends_the_documented_requests() {
         )
     );
     let partial = outcomes[1].as_ref().unwrap();
-    assert!(partial.partial && !partial.truncated);
+    assert!(!partial.completeness.is_complete() && !partial.truncated);
     assert_eq!(partial.rows.len(), 2);
     assert_eq!(
         partial.warnings,

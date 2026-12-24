@@ -880,11 +880,26 @@ impl Retiring<'_> {
                     .any(|peer| deploys(&peer.tenant)))
     }
 
-    /// Whether the tip deploys *copy* of the rule *uuid* to the tenant.
+    /// Whether the tip deploys *copy* of the rule *uuid* to the tenant. But
+    /// for a Sysdig rule told by its name, that is asked while no shard binds
+    /// the rule there: a status that disables it then deploys nothing, since
+    /// that run never creates a rule, so a copy is not production's (#4773).
     fn deploys(&self, uuid: &str, at: (&str, &str), copy: TipCopy<'_>) -> Answer {
+        let runs = |sent: &Rule| -> Answer {
+            let status = (sent.block(at.0))
+                .and_then(opentide_compile::deploy::status)
+                .unwrap_or_default();
+            let strategy = self.compile.statuses.strategy(&status);
+            strategy
+                .map(|strategy| strategy != StatusStrategy::Disablement)
+                .map_err(|_| format!("the {} status {status:?} maps to no strategy", at.0))
+        };
         match copy {
-            TipCopy::Any => self.routes(uuid, at, StatusStrategy::Release),
-            TipCopy::YaraFile => self.routes_yara(uuid, at),
+            TipCopy::Any => self.routes_as(uuid, at, runs),
+            TipCopy::YaraFile => self.routes_as(uuid, at, |sent| {
+                let kind = opentide_compile::harfanglab::Kind::of(sent);
+                Ok(kind == Some(opentide_compile::harfanglab::Kind::Yara) && runs(sent)?)
+            }),
             TipCopy::SysdigRule { name, tuning } => self.routes_named(uuid, at, (name, tuning)),
         }
     }

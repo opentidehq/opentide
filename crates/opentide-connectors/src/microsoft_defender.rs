@@ -344,21 +344,33 @@ impl MicrosoftDefender {
             return Err(hunting_failure(&answer, tenant));
         }
         let Some((columns, rows)) = result_of(&answer) else {
-            return Err(ConnectorError::refused(
+            return Err(crate::completeness::not_understood(
                 PLATFORM,
                 tenant,
-                Some(answer.status),
                 format!("Graph did not answer the hunting query on {tenant} with JSON"),
                 answer.not_json_detail(),
             ));
         };
+        crate::completeness::listing(&answer.body, "/results", serde_json::Value::is_object)
+            .or_else(|| {
+                crate::completeness::listing(&answer.body, "/Results", serde_json::Value::is_object)
+            })
+            .ok_or_else(|| crate::completeness::unanswered(PLATFORM, tenant, "Graph"))?;
+        let mut warnings = Vec::new();
+        let completeness = crate::completeness::error_beside_rows(
+            serde_json::from_slice::<Json>(&answer.body)
+                .ok()
+                .as_ref()
+                .and_then(|body| body.get("error")),
+        )
+        .warn(&mut warnings);
         let truncated = rows.len() > request.limit;
         Ok(QueryOutcome {
             columns,
             rows: rows.into_iter().take(request.limit).collect(),
             truncated,
-            partial: false,
-            warnings: Vec::new(),
+            completeness,
+            warnings,
             vendor_query_id: None,
             sent: (sent != request.text.trim()).then_some(sent),
             language: Some("kql".into()),
@@ -1282,6 +1294,7 @@ impl Deployer for MicrosoftDefender {
             Ok(DeployOutcome {
                 id_change: None,
                 sysdig: None,
+                sysdig_beside: None,
                 events: vec![event],
                 remote_id: matches!(sent, Sent::Created | Sent::Updated | Sent::Unchanged)
                     .then_some(id),

@@ -75,6 +75,14 @@ pub struct SysdigBinding {
     pub recorded: Recorded,
 }
 
+/// Whether the binding object *binding* names the rule *id*: as its own, or as
+/// the one it still replaces, which is on the tenant until that is finished.
+pub(super) fn names(binding: &Value, id: &str) -> bool {
+    ["id", "replaces"]
+        .iter()
+        .any(|key| binding.get(key).and_then(Value::as_str) == Some(id))
+}
+
 /// The rules a Sysdig deploy took off the tenant, or found missing there: what
 /// the writer of the inflight id record need not list for a cleanup
 /// (deployment-state 1.39).

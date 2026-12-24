@@ -1,2 +1,0 @@
-#### `opentide-compile`
-- **`harfanglab::compile` refuses a Sigma rule whose `name` is over 100 characters** ([#4370](https://github.com/opentidehq/opentide/issues/4370); [harfanglab-1.0](https://github.com/opentidehq/specifications/blob/main/specs/platforms/harfanglab-1.0.md#constraints)). The rule fails with `compile_failed`, the `harfanglab_sigma_name` message, at `name`, so it has no body. Until now only the rule model's check, which `validate` runs, reported it.
