@@ -73,19 +73,19 @@ impl Lowering<'_, '_> {
             ) else {
                 continue;
             };
-            let Some(zero) = zero.term(self.profile) else {
-                continue;
+            let column = Term::field(&format!("$ph.{name}"), None).at(place, &[]);
+            let test = match (&zero, zero.term(self.profile)) {
+                (_, Some(zero)) => Predicate::test(
+                    column,
+                    Op::Eq(None),
+                    vec![zero.at(place, &[])],
+                    Truth::False,
+                )
+                .negated(),
+                (fields::Zero::EnumOpen(_), None) => Predicate::present(column),
+                _ => continue,
             };
-            let column = format!("$ph.{name}");
-            let test = Predicate::test(
-                Term::field(&column, None).at(place, &[]),
-                Op::Eq(None),
-                vec![zero.at(place, &[])],
-                Truth::False,
-            )
-            .negated()
-            .from(From::Engine)
-            .at(place, &[]);
+            let test = test.from(From::Engine).at(place, &[]);
             if let Some(filters) = events.filters.get_mut(input) {
                 filters.push(test);
             }
@@ -148,14 +148,16 @@ impl Lowering<'_, '_> {
         let Some(one) = self.inputs.get(input) else {
             return plan;
         };
-        if !matches!(
-            one.source,
-            Source::Events | Source::Detections | Source::Stage(_)
-        ) {
+        if !self.has_time(input) {
             return plan;
         }
         let at = self.session.place(window.at);
-        let time = Term::field("$time", None).at(at, &[]);
+        // The rows of a stage are where its own windows start.
+        let time = match one.source {
+            Source::Stage(_) => "window_start",
+            _ => "$time",
+        };
+        let time = Term::field(time, None).at(at, &[]);
         match window.kind {
             WindowKind::Tumbling => {
                 // The page's blocks of an hour and of ten minutes start on the
@@ -498,11 +500,9 @@ impl Lowering<'_, '_> {
             .iter()
             .filter(|(_, found)| shared(found))
             .map(|(name, _)| {
-                let column = format!("$ph.{name}");
-                (
-                    Term::field(&column, None).at(at, &[]),
-                    Term::field(&column, None).at(at, &[]),
-                )
+                let key = Term::field(&format!("$ph.{name}"), None).at(at, &[]);
+                let key = self.search_key(key, self.typed_placeholder(name), at);
+                (key.again(), key)
             })
             .collect()
     }
@@ -530,11 +530,17 @@ impl Lowering<'_, '_> {
 
     pub(super) fn has_time(&self, input: usize) -> bool {
         self.inputs.get(input).is_some_and(|i| {
-            matches!(
-                i.source,
-                Source::Events | Source::Detections | Source::Stage(_)
-            )
+            matches!(i.source, Source::Events | Source::Detections)
+                || self.stage_window(i).flatten().is_some()
         })
+    }
+
+    /// The window of the stage an input reads, as [`super::query::Stage`] has it.
+    pub(super) fn stage_window(&self, input: &fields::Input) -> Option<Option<i64>> {
+        match &input.source {
+            Source::Stage(name) => self.stages.get(name)?.window,
+            _ => None,
+        }
     }
 
     /// A key read over an input's own columns, under the variable's name.

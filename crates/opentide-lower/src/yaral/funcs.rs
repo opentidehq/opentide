@@ -10,13 +10,14 @@ use opentide_yaral::SyntaxKind as K;
 use opentide_yaral::ast::{self, Expr};
 
 use super::expr::{regex_literal, unparen};
+use super::kinds::put_case;
 use super::{Ctx, Lowering, NEST, decode, span};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Json, Limit, Order,
-    Predicate, Term, Why,
+    Predicate, Term, Value, Why,
 };
 use crate::profile::{Given, Lowers, asks};
-use crate::words::{Case, Dir, Method, OfOne, Over, Place, Truth};
+use crate::words::{Dir, Method, OfOne, Over, Place, Truth};
 
 /// The functions that make one value of many rows.
 pub(super) const AGGREGATES: &[&str] = &[
@@ -62,7 +63,7 @@ pub(super) fn call_name(call: &ast::FunctionCall) -> String {
 }
 
 /// The arguments of a call, with the names of the named ones.
-fn arguments(call: &ast::FunctionCall) -> Vec<(Option<String>, Expr)> {
+pub(super) fn arguments(call: &ast::FunctionCall) -> Vec<(Option<String>, Expr)> {
     let Some(all) = call.arguments() else {
         return Vec::new();
     };
@@ -78,7 +79,7 @@ fn arguments(call: &ast::FunctionCall) -> Vec<(Option<String>, Expr)> {
 }
 
 /// The text of a string literal.
-fn string_of(expr: &Expr) -> Option<String> {
+pub(super) fn string_of(expr: &Expr) -> Option<String> {
     let Expr::Literal(literal) = unparen(expr.clone()) else {
         return None;
     };
@@ -105,13 +106,9 @@ fn groups(pattern: &str) -> usize {
             '[' => class = true,
             ']' => class = false,
             '(' if !class => {
-                // `(?:`, `(?i)` capture nothing; `(?P<name>` does.
-                let mut rest = chars.clone();
-                if rest.next() == Some('?') {
-                    if rest.next() == Some('P') && rest.next() == Some('<') {
-                        count += 1;
-                    }
-                } else {
+                // `(?:`, `(?i)` capture nothing; `(?P<name>` and `(?<name>` do.
+                let rest: String = chars.clone().take(3).collect();
+                if !rest.starts_with('?') || rest == "?P<" || rest.starts_with("?<") {
                     count += 1;
                 }
             }
@@ -247,19 +244,24 @@ impl Lowering<'_, '_> {
         let Lowers::Test(template) = &row.lowers else {
             return None;
         };
-        let given = self.givens(call, name, &asks(template).tests, ctx, depth);
-        let mut made = Predicate::from_json(row.fill(&given)?);
-        if call.nocase_token().is_some() {
-            made = made.with(
-                "case",
-                Choice::open(
-                    &self.profile.unknown("case_folding"),
-                    Case::Ascii,
-                    Case::Simple,
-                ),
-            );
-        }
         let at = span(expr.syntax());
+        let nocase = call.nocase_token().is_some();
+        let args = arguments(call);
+        if name == "re.regex"
+            && let [(_, of), (_, pattern)] = args.as_slice()
+            && let Some(pattern) = pattern_of(pattern)
+        {
+            let of = self.value(of, ctx, depth + 1);
+            let made = self.pattern(of, &pattern, nocase, at);
+            return Some(made.at(self.session.place(at), self.session.via()));
+        }
+        let given = self.givens(call, name, &asks(template).tests, ctx, depth);
+        let mut filled = row.fill(&given)?;
+        let with = args.get(1).and_then(|(_, a)| string_of(a));
+        if let Some(case) = self.case_of(nocase, with.as_deref()) {
+            filled = put_case(filled, &case.json());
+        }
+        let made = Predicate::from_json(filled);
         Some(made.at(self.session.place(at), self.session.via()))
     }
 
@@ -379,17 +381,9 @@ impl Lowering<'_, '_> {
                     return None;
                 }
                 let of = self.value(of, ctx, depth + 1);
-                let case = if call.nocase_token().is_some() {
-                    Choice::open(
-                        &self.profile.unknown("case_folding"),
-                        Case::Ascii,
-                        Case::Simple,
-                    )
-                } else {
-                    Choice::of(Case::Exact)
-                };
+                let (pattern, case) = self.case_of_pattern(&pattern, call.nocase_token().is_some());
                 let found = call_of("capture", vec![of])
-                    .with("pattern", pattern.as_str())
+                    .with("pattern", pattern)
                     .with("dialect", "re2")
                     .with("case", case)
                     .with("group", u32::try_from(count).unwrap_or(0))
@@ -407,7 +401,10 @@ impl Lowering<'_, '_> {
                 let pattern = pattern_of(pattern)?;
                 let with = replacement(&string_of(with)?);
                 let of = self.value(of, ctx, depth + 1);
-                call_of("replace", vec![of, text(&pattern), text(&with)]).with("dialect", "re2")
+                let (pattern, case) = self.case_of_pattern(&pattern, call.nocase_token().is_some());
+                call_of("replace", vec![of, text(pattern), text(&with)])
+                    .with("dialect", "re2")
+                    .with("case", case)
             }
             "strings.concat" => {
                 let parts = args

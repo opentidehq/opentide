@@ -5,7 +5,7 @@
 //! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
 //! of it is what `crate::seal` lets through
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
@@ -15,6 +15,7 @@ use opentide_yaral::{SyntaxKind as K, SyntaxNode};
 use super::clauses::written_of;
 use super::expr::{accessors, chain, unparen};
 use super::fields::{self, Raw, Source};
+use super::kinds::Typed;
 use super::{Ctx, Lowering, span};
 use crate::form::{Aggregate, Plan, Predicate, Term};
 use crate::seal::Connective;
@@ -276,7 +277,7 @@ pub(super) fn root0(first: Option<&Raw>) -> Option<Root0> {
 
 impl Lowering<'_, '_> {
     /// Finds every event variable, table and bare field, and makes its input.
-    pub(super) fn scan(&mut self, parts: &Parts, stages: &BTreeSet<String>) {
+    pub(super) fn scan(&mut self, parts: &Parts) {
         let mut found: Vec<(String, Option<Root0>)> = Vec::new();
         for statement in &parts.statements {
             variables_of(statement.syntax(), &mut found);
@@ -309,7 +310,7 @@ impl Lowering<'_, '_> {
         }
         let mut names: Vec<(String, Source)> = Vec::new();
         for (name, root) in found {
-            let source = if stages.contains(&name) {
+            let source = if self.stages.contains_key(&name) {
                 Source::Stage(name.clone())
             } else {
                 match root {
@@ -395,9 +396,19 @@ pub(super) fn bare_variable(expr: &Expr) -> Option<String> {
     }
 }
 
-/// The plan of a query, whose parts `session` is told of as they are read.
-pub(super) fn assemble(l: &mut Lowering<'_, '_>, parts: &Parts, stages: &BTreeSet<String>) -> Plan {
-    l.scan(parts, stages);
+/// What later stages have to know of a stage.
+pub(super) struct Stage {
+    /// Its columns' types, by name.
+    pub(super) columns: BTreeMap<String, Typed>,
+    /// Its window, if it has one: the seconds of a tumbling one, whose rows
+    /// are each inside one block of a longer one.
+    pub(super) window: Option<Option<i64>>,
+}
+
+/// The plan of a query, whose parts `session` is told of as they are read, and
+/// what a later stage has to know of it.
+pub(super) fn assemble(l: &mut Lowering<'_, '_>, parts: &Parts) -> (Plan, Stage) {
+    l.scan(parts);
     let match_names = l.match_names(parts);
     for statement in &parts.outcome {
         if let ast::Statement::Expr(Expr::Comparison(c)) = statement
@@ -415,7 +426,27 @@ pub(super) fn assemble(l: &mut Lowering<'_, '_>, parts: &Parts, stages: &BTreeSe
         parts,
         !rest.keys.is_empty() || !outcomes.aggregates.is_empty(),
     );
-    l.materialize(parts, events, rest, outcomes, condition)
+    let window = rest
+        .window
+        .as_ref()
+        .map(|w| (w.kind == WindowKind::Tumbling).then_some(w.seconds))
+        .or_else(|| {
+            parts
+                .matched
+                .iter()
+                .any(|(_, m)| m.match_window().is_some())
+                .then_some(None)
+        });
+    let mut columns = std::mem::take(&mut l.defined);
+    for (name, expr) in &match_names {
+        let typed = match expr {
+            Some(expr) => l.typed(expr),
+            None => l.typed_placeholder(name),
+        };
+        columns.insert(name.clone(), typed);
+    }
+    let plan = l.materialize(parts, events, rest, outcomes, condition);
+    (plan, Stage { columns, window })
 }
 
 /// The inputs' filters, and the order in which they are joined.
@@ -603,6 +634,7 @@ impl Lowering<'_, '_> {
                             .and_then(|x| self.placeholders.get(&x))
                             .and_then(|p| p.zero.clone()),
                     };
+                    let typed = self.typed(&other);
                     let value = self.value(&other, Ctx::Below(input), 0);
                     let at = span(conjunct.syntax());
                     if let Some(bound) = out.bound.get_mut(input) {
@@ -611,6 +643,7 @@ impl Lowering<'_, '_> {
                     let entry = self.placeholders.entry(name).or_default();
                     entry.inputs.push(input);
                     entry.made |= made;
+                    entry.typed.get_or_insert(typed);
                     if entry.zero.is_none() {
                         entry.zero = zero;
                     }

@@ -125,7 +125,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 [[row]]
 of = "function"
 names = ["arrays.contains"]
-test = '{"some": {"arg": 0}, "as": "$item", "where": {"test": {"element": "$item"}, "op": "eq", "values": [{"arg": 1}], "missing": false}}'
+test = '{"some": {"arg": 0}, "as": "$item", "where": {"test": {"element": "$item"}, "op": "eq", "values": [{"arg": 1}], "missing": false, "case": "exact"}}'
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 

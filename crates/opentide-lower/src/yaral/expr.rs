@@ -169,8 +169,13 @@ impl Lowering<'_, '_> {
 
     /// A test nobody here lowers.
     pub(super) fn boxed_truth(&mut self, expr: &Expr, ctx: Ctx) -> Predicate {
+        self.boxed_as(expr, "yaral", ctx)
+    }
+
+    /// A test nobody here lowers, whose reason has a name.
+    pub(super) fn boxed_as(&mut self, expr: &Expr, name: &str, ctx: Ctx) -> Predicate {
         let at = span(expr.syntax());
-        let term = self.boxed_term(expr, "yaral", Why::Unsupported, ctx);
+        let term = self.boxed_term(expr, name, Why::Unsupported, ctx);
         Predicate::truth(term).at(self.session.place(at), self.session.via())
     }
 
@@ -406,19 +411,25 @@ impl Lowering<'_, '_> {
             if let Some((name, seconds)) = special {
                 let column = self.named(input, name, ctx).at(place, self.session.via());
                 return if seconds {
-                    Term::call("cast", vec![column])
-                        .with("to", "int")
-                        .with("unit", "1s")
-                        .at(place, self.session.via())
+                    epoch_seconds(column).at(place, self.session.via())
                 } else {
                     column
                 };
             }
         }
         if let Source::Stage(_) = one.source {
-            return self
+            let bound = matches!(written.as_str(), "window_start" | "window_end");
+            let windowed = self.stage_window(one).is_some();
+            self.inputs[input].table.insert(written.clone());
+            let column = self
                 .named(input, &written, ctx)
                 .at(place, self.session.via());
+            return if bound && windowed {
+                // The page: whole seconds since the epoch.
+                epoch_seconds(column).at(place, self.session.via())
+            } else {
+                column
+            };
         }
         let name = match one.source {
             // A reference has the columns the query reads.
@@ -652,6 +663,13 @@ impl Lowering<'_, '_> {
             .descendants()
             .any(|n| n.kind() == K::QUANTIFIED_FIELD)
     }
+}
+
+/// A time as whole seconds since the epoch.
+fn epoch_seconds(time: Term) -> Term {
+    Term::call("cast", vec![time])
+        .with("to", "int")
+        .with("unit", "1s")
 }
 
 /// The raw steps of the accessors of a path.

@@ -9,6 +9,8 @@ use opentide_yaral::ast::{self, Expr};
 
 use super::expr::{is_literal, regex_literal, unparen};
 use super::fields::{self, Raw};
+use super::funcs::string_of;
+use super::kinds::Typed;
 use super::{Ctx, Lowering, decode, span};
 use crate::form::{Choice, Constant, Op, Predicate, Term, list, text};
 use crate::words::{As, Case, Dialect, Span, Truth};
@@ -98,25 +100,6 @@ impl Lowering<'_, '_> {
         self.call_truth_of(expr, of, ctx, depth)
     }
 
-    /// The case a comparison of text ignores, or does not.
-    pub(super) fn case_of(&self, nocase: bool, text_compared: bool) -> Option<Choice<Case>> {
-        if nocase {
-            Some(Choice::open(
-                &self.profile.unknown("case_folding"),
-                Case::Ascii,
-                Case::Simple,
-            ))
-        } else if self.search && text_compared {
-            Some(Choice::open(
-                &self.profile.unknown("search_case"),
-                Case::Exact,
-                Case::Simple,
-            ))
-        } else {
-            None
-        }
-    }
-
     pub(super) fn comparison_of(
         &mut self,
         expr: &Expr,
@@ -157,12 +140,17 @@ impl Lowering<'_, '_> {
             std::mem::swap(&mut left, &mut right);
             op = op.swapped();
         }
-        let textual = matches!(unparen(right.clone()), Expr::Literal(l) if l.string_token().is_some() || l.raw_string_token().is_some());
+        let textual = string_of(&right).is_some();
         let bounds_a_window = matches!(unparen(left.clone()), Expr::WindowBound(_));
+        let enums = [&left, &right].map(|side| matches!(self.typed(side), Typed::Enum(_)));
+        if enums.contains(&true) && !matches!(op, Compare::Eq | Compare::Ne) {
+            // They compare by the numbers of the values, which the catalogue
+            // does not have.
+            return self.boxed_as(expr, "yaral.enum_order", ctx);
+        }
+        let case = self.case_between(nocase, &left, &right);
         let left = self.value(&left, ctx, depth + 1);
         let right = self.value(&right, ctx, depth + 1);
-        // A time is compared as a time, whatever the case setting.
-        let case = self.case_of(nocase, textual && !bounds_a_window);
         let negated = op == Compare::Ne;
         let test = match op {
             Compare::Eq | Compare::Ne => Op::Eq(case),
@@ -171,7 +159,13 @@ impl Lowering<'_, '_> {
             Compare::Gt => Op::Gt,
             Compare::Ge => Op::Ge,
         };
-        let mut made = Predicate::test(left, test, vec![right], Truth::False);
+        // What is still missing here is a zero value without a name, which is
+        // no other value.
+        let missing = if negated { Truth::True } else { Truth::False };
+        let mut made = Predicate::test(left, test, vec![right], missing);
+        if enums == [true, true] {
+            made = made.both_missing(if negated { Truth::False } else { Truth::True });
+        }
         // The page compares the bounds of a window with a timestamp's text.
         if bounds_a_window && textual {
             made = made.converted(As::Time);
@@ -187,16 +181,7 @@ impl Lowering<'_, '_> {
         nocase: bool,
         at: ByteSpan,
     ) -> Predicate {
-        let (pattern, inline) = match pattern.strip_prefix("(?i)") {
-            Some(rest) => (rest, true),
-            None => (pattern, false),
-        };
-        let case = if inline {
-            Choice::of(Case::Simple)
-        } else {
-            self.case_of(nocase, true)
-                .unwrap_or_else(|| Choice::of(Case::Exact))
-        };
+        let (pattern, case) = self.case_of_pattern(pattern, nocase);
         let pattern = Term::text(pattern).at(self.session.place(at), self.session.via());
         Predicate::test(
             of,
@@ -250,7 +235,7 @@ impl Lowering<'_, '_> {
                 let made = self.inputs[input].quantified(self.profile, &path, place);
                 let mut body = Predicate::test(
                     made.leaf,
-                    Op::Eq(self.case_of(nocase, true)),
+                    Op::Eq(self.case_of(nocase, Some(&value))),
                     vec![Term::text(&value).at(place, &[])],
                     Truth::False,
                 )
@@ -266,7 +251,7 @@ impl Lowering<'_, '_> {
             tests.push(
                 Predicate::test(
                     column,
-                    Op::Eq(self.case_of(nocase, true)),
+                    Op::Eq(self.case_of(nocase, Some(&value))),
                     vec![Term::text(&value).at(place, &[])],
                     Truth::False,
                 )
@@ -314,6 +299,10 @@ impl Lowering<'_, '_> {
         };
         let kind = of.kind().map(|t| t.text().to_ascii_lowercase());
         let nocase = of.nocase_token().is_some();
+        let case = match self.typed(&left) {
+            Typed::Text => self.case_of(nocase, None),
+            Typed::Plain | Typed::Enum(_) => None,
+        };
         let tested = self.value(&left, ctx, depth + 1);
         let place = self.session.place(at);
         let via = self.session.via().to_vec();
@@ -323,7 +312,7 @@ impl Lowering<'_, '_> {
             Some("cidr") => Predicate::test(given, Op::Cidr, vec![item], Truth::False),
             Some("regex") => {
                 let case = self
-                    .case_of(nocase, true)
+                    .case_of(nocase, None)
                     .unwrap_or_else(|| Choice::of(Case::Exact));
                 Predicate::test(
                     given,
@@ -332,12 +321,7 @@ impl Lowering<'_, '_> {
                     Truth::False,
                 )
             }
-            _ => Predicate::test(
-                given,
-                Op::Eq(self.case_of(nocase, true)),
-                vec![item],
-                Truth::False,
-            ),
+            _ => Predicate::test(given, Op::Eq(case), vec![item], Truth::False),
         }
         .at(place, &via);
         let count = crate::form::Aggregate::new("n", crate::form::Agg::Rows).at(place, &via);

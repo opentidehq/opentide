@@ -35,10 +35,12 @@ pub(super) enum Zero {
     Int,
     Real,
     Bool,
-    /// The enum's first value, where it says it is unspecified or unknown.
-    Enum(String),
-    /// An enum whose first value does not say so.
-    EnumOpen,
+    /// An enum's first value, which says that it is unspecified or unknown. All
+    /// its values are here.
+    Enum(&'static [String]),
+    /// An enum none of whose values on the page has the number 0. The value
+    /// stays missing, which like that value is none of the listed ones.
+    EnumOpen(&'static [String]),
     /// A message, such as a whole `principal`: left as it is.
     Message,
     /// The catalogue does not have the field.
@@ -52,10 +54,9 @@ impl Zero {
             Self::Int => Term::constant(Constant::Int(0)),
             Self::Real => Term::constant(Constant::Real(0.0)),
             Self::Bool => Term::constant(Constant::Bool(false)),
-            Self::Enum(first) => Term::text(first),
-            Self::EnumOpen => Term::any(&profile.unknown("enum_zero")),
+            Self::Enum(names) => Term::text(names.first().map_or("", String::as_str)),
             Self::Open => Term::any(&profile.unknown("uncatalogued_type")),
-            Self::Message => return None,
+            Self::Message | Self::EnumOpen(_) => return None,
         })
     }
 }
@@ -166,9 +167,9 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
         Some(TypeKind::Scalar(_)) => Zero::Int,
         Some(TypeKind::Enum(_, values)) => match values.first() {
             Some(first) if first.contains("UNSPECIFIED") || first.contains("UNKNOWN") => {
-                Zero::Enum(first.clone())
+                Zero::Enum(values)
             }
-            _ => Zero::EnumOpen,
+            _ => Zero::EnumOpen(values),
         },
         Some(TypeKind::Message(_)) => Zero::Message,
         Some(TypeKind::Free) | None => Zero::Open,

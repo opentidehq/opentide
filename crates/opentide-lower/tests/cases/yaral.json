@@ -4922,5 +4922,358 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "a search of two fields may ignore the case",
+  "query": "principal.hostname = target.hostname",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/search-joins",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "Web",
+     "target.hostname": "web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "Web",
+     "target.hostname": "db"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:search_case": 1
+   }
+  }
+ },
+ {
+  "name": "a search of two fields may keep the case",
+  "query": "principal.hostname = target.hostname",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/search-joins",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "Web",
+     "target.hostname": "web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "web",
+     "target.hostname": "web"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "yaral:search_case": 0
+   }
+  }
+ },
+ {
+  "name": "a match variable of a search that ignores case is in lower case",
+  "query": "$h = principal.hostname\nmatch:\n  $h\noutcome:\n  $n = count(metadata.id)\n  $d = count_distinct(principal.hostname)",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/search-joins",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "Web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "Web"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "web",
+    "n": 3,
+    "d": 2
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:search_case": 1
+   }
+  }
+ },
+ {
+  "name": "a match variable of a search that keeps case",
+  "query": "match:\n  principal.hostname\noutcome:\n  $n = count(metadata.id)",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/search-joins",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "Web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "Web"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.hostname": "Web",
+    "n": 2
+   },
+   {
+    "principal.hostname": "web",
+    "n": 1
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:search_case": 0
+   }
+  }
+ },
+ {
+  "name": "a function of a search may ignore the case",
+  "query": "strings.starts_with(principal.hostname, \"we\")",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/search-joins",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "Web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "db"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "yaral:search_case": 1
+   }
+  }
+ },
+ {
+  "name": "a number and an enum have no case in a search",
+  "query": "metadata.event_type = \"USER_LOGIN\" and target.port = 22 and principal.ip != \"\"",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/search-joins",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "USER_LOGIN",
+     "target.port": 22,
+     "principal.ip": [
+      "1.1.1.1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "USER_LOGIN",
+     "target.port": 22
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a named group is captured, however it is written",
+  "query": "rule r {\n  events:\n    re.capture($e.principal.hostname, `^w(?<rest>.+)$`) = \"eb\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "eb"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "an entity without a type is of none of the listed types",
+  "query": "graph.metadata.entity_type != \"ASSET\"\noutcome:\n  $h = graph.entity.hostname",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax",
+  "events": [],
+  "rows": [
+   {
+    "h": "b",
+    "entity.hostname": "b",
+    "metadata.entity_type": "USER"
+   },
+   {
+    "h": "c",
+    "entity.hostname": "c"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.entity_type": "ASSET",
+      "entity.hostname": "a"
+     },
+     {
+      "metadata.entity_type": "USER",
+      "entity.hostname": "b"
+     },
+     {
+      "entity.hostname": "c"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "the bounds of a stage's window are seconds",
+  "query": "stage s {\n  $h = principal.hostname\n  $h != \"\"\n  match:\n    $h by hour\n  outcome:\n    $b = sum(network.sent_bytes)\n}\n$date = timestamp.get_date($s.window_start)\nmatch:\n  $date\noutcome:\n  $hours = count_distinct($s.window_start)\n  $last = max($s.window_end)",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral",
+  "now": "2026-01-03T00:00:00Z",
+  "events": [
+   {
+    "time": "2026-01-01T00:10:00Z",
+    "fields": {
+     "principal.hostname": "x",
+     "network.sent_bytes": 1
+    }
+   },
+   {
+    "time": "2026-01-01T00:20:00Z",
+    "fields": {
+     "principal.hostname": "x",
+     "network.sent_bytes": 2
+    }
+   },
+   {
+    "time": "2026-01-01T05:00:00Z",
+    "fields": {
+     "principal.hostname": "x",
+     "network.sent_bytes": 3
+    }
+   },
+   {
+    "time": "2026-01-02T05:00:00Z",
+    "fields": {
+     "principal.hostname": "x",
+     "network.sent_bytes": 10
+    }
+   }
+  ],
+  "rows": [
+   {
+    "date": "2026-01-01",
+    "hours": 2,
+    "last": 1767247200
+   },
+   {
+    "date": "2026-01-02",
+    "hours": 1,
+    "last": 1767333600
+   }
+  ]
+ },
+ {
+  "name": "the hours of a stage by the day",
+  "query": "stage s {\n  $h = principal.hostname\n  $h != \"\"\n  match:\n    $h by hour\n  outcome:\n    $b = sum(network.sent_bytes)\n}\n$h = $s.h\nmatch:\n  $h by day\noutcome:\n  $most = max($s.b)",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral",
+  "now": "2026-01-03T00:00:00Z",
+  "events": [
+   {
+    "time": "2026-01-01T00:10:00Z",
+    "fields": {
+     "principal.hostname": "x",
+     "network.sent_bytes": 1
+    }
+   },
+   {
+    "time": "2026-01-01T00:20:00Z",
+    "fields": {
+     "principal.hostname": "x",
+     "network.sent_bytes": 2
+    }
+   },
+   {
+    "time": "2026-01-01T05:00:00Z",
+    "fields": {
+     "principal.hostname": "x",
+     "network.sent_bytes": 3
+    }
+   },
+   {
+    "time": "2026-01-02T05:00:00Z",
+    "fields": {
+     "principal.hostname": "x",
+     "network.sent_bytes": 10
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "x",
+    "most": 3,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-02T00:00:00Z"
+   },
+   {
+    "h": "x",
+    "most": 10,
+    "window_start": "2026-01-02T00:00:00Z",
+    "window_end": "2026-01-03T00:00:00Z"
+   }
+  ]
  }
 ]

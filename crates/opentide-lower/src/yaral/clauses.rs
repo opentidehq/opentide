@@ -36,14 +36,21 @@ impl Lowering<'_, '_> {
         rest.at = Some(*at);
         self.session.stage(*at);
         for (name, expr) in names {
+            let place = self.session.place(*at);
             let term = match expr {
-                Some(expr) => self.value(expr, Ctx::Above, 0),
+                Some(expr) => {
+                    let typed = self.typed(expr);
+                    let key = self.value(expr, Ctx::Above, 0);
+                    self.search_key(key, typed, place)
+                }
                 None => match self.placeholders.get(name) {
                     Some(found) => {
                         let input = found.inputs.first().copied().unwrap_or(0);
                         let column = format!("$ph.{name}");
-                        self.named(input, &column, Ctx::Above)
-                            .at(self.session.place(*at), self.session.via())
+                        let key = self
+                            .named(input, &column, Ctx::Above)
+                            .at(place, self.session.via());
+                        self.search_key(key, self.typed_placeholder(name), place)
                     }
                     None => Term::boxed(Boxed::new(
                         "yaral.match",
@@ -96,9 +103,22 @@ impl Lowering<'_, '_> {
                 _ => None,
             };
             // A window over rows that hold for an interval puts them in
-            // several blocks, which is not lowered.
+            // several blocks, which is not lowered: the entity graph's, and a
+            // stage's own windows unless each is inside one block.
             let timed = (0..self.inputs.len()).any(|i| self.has_time(i));
-            match (number.filter(|n| *n > 0 && timed), kind) {
+            let split = self
+                .inputs
+                .iter()
+                .any(|input| match self.stage_window(input) {
+                    None => false,
+                    Some(block) => {
+                        let inside = block.zip(number).is_some_and(|(block, n)| {
+                            block > 0 && n % block == 0 && 86_400 % block == 0
+                        });
+                        !(inside && kind == Some(WindowKind::Tumbling))
+                    }
+                });
+            match (number.filter(|n| *n > 0 && timed && !split), kind) {
                 (Some(seconds), Some(kind)) => {
                     rest.window = Some(Window {
                         seconds,
@@ -157,6 +177,7 @@ impl Lowering<'_, '_> {
                 continue;
             };
             self.tell(&value, 0);
+            let typed = self.typed(&value);
             let at = span(statement.syntax());
             let place = self.session.place(at);
             if aggregating && Self::aggregates_in(&value) {
@@ -183,7 +204,7 @@ impl Lowering<'_, '_> {
                 let term = self.value(&value, Ctx::Above, 0);
                 out.rows.push((name.clone(), term, at));
             }
-            self.defined.insert(name);
+            self.defined.insert(name, typed);
         }
         out
     }

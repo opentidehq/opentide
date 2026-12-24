@@ -14,6 +14,7 @@ mod compare;
 mod expr;
 mod fields;
 mod funcs;
+mod kinds;
 mod plans;
 mod query;
 mod shape;
@@ -25,6 +26,9 @@ use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
 use opentide_yaral::ast;
 use opentide_yaral::{SyntaxKind as K, SyntaxNode};
+
+use kinds::Typed;
+use query::Stage;
 
 use crate::form::{Aggregate, Argument, Boxed, Plan, Term, Why};
 use crate::profile::{Profile, Wrong};
@@ -72,6 +76,8 @@ pub(super) struct Placeholder {
     made: bool,
     /// The zero value of what binds it, where a test can name it.
     zero: Option<fields::Zero>,
+    /// Its type, once something binds it.
+    typed: Option<Typed>,
 }
 
 /// One query at work: a rule, a search, or a stage of one.
@@ -83,9 +89,11 @@ pub(super) struct Lowering<'a, 'q> {
     search: bool,
     inputs: Vec<fields::Input>,
     placeholders: BTreeMap<String, Placeholder>,
-    /// The outcome names, and those lowered so far.
+    /// The stages before this one.
+    stages: &'a BTreeMap<String, Stage>,
+    /// The outcome names, and the types of those lowered so far.
     outcomes: BTreeSet<String>,
-    defined: BTreeSet<String>,
+    defined: BTreeMap<String, Typed>,
     /// The names `match` groups by.
     keys: BTreeSet<String>,
     /// The aggregates of the outcome being lowered, when it has any.
@@ -99,7 +107,11 @@ pub(super) struct Lowering<'a, 'q> {
 }
 
 impl<'a, 'q> Lowering<'a, 'q> {
-    pub(super) fn new(session: &'a mut Session<'q>, search: bool) -> Self {
+    fn new(
+        session: &'a mut Session<'q>,
+        search: bool,
+        stages: &'a BTreeMap<String, Stage>,
+    ) -> Self {
         let profile = session.profile;
         Self {
             session,
@@ -108,7 +120,8 @@ impl<'a, 'q> Lowering<'a, 'q> {
             inputs: Vec::new(),
             placeholders: BTreeMap::new(),
             outcomes: BTreeSet::new(),
-            defined: BTreeSet::new(),
+            defined: BTreeMap::new(),
+            stages,
             keys: BTreeSet::new(),
             aggregating: None,
             made: 0,
@@ -181,6 +194,7 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
             || s.sections().next().is_some()
     });
     let mut session = Session::new(profile, query);
+    let mut stages: BTreeMap<String, Stage> = BTreeMap::new();
     let main = match (rules.as_slice(), &search) {
         ([], None) => return Err(Refused::Empty),
         ([rule], None) => {
@@ -188,32 +202,28 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
             if parts.is_empty() {
                 return Err(Refused::Empty);
             }
-            query::assemble(
-                &mut Lowering::new(&mut session, false),
-                &parts,
-                &BTreeSet::new(),
-            )
+            query::assemble(&mut Lowering::new(&mut session, false, &stages), &parts).0
         }
         ([], Some(search)) => {
-            let mut stages = BTreeSet::new();
             for stage in search.stages() {
                 let Some(name) = stage.stage_name().and_then(|n| n.ident_token()) else {
                     continue;
                 };
                 let name = name.text().to_owned();
                 let parts = query::Parts::of_stage(&stage);
-                let plan = query::assemble(&mut Lowering::new(&mut session, true), &parts, &stages);
+                let mut lowering = Lowering::new(&mut session, true, &stages);
+                let (plan, made) = query::assemble(&mut lowering, &parts);
                 let at = span(stage.syntax());
                 session.stage(at);
                 let plan = plan.at(session.place(at), session.via());
                 session.plan(&format!("stage::{name}"), plan, false);
-                stages.insert(name);
+                stages.insert(name, made);
             }
             let parts = query::Parts::of_search(search);
             if parts.is_empty() {
                 return Err(Refused::Empty);
             }
-            query::assemble(&mut Lowering::new(&mut session, true), &parts, &stages)
+            query::assemble(&mut Lowering::new(&mut session, true, &stages), &parts).0
         }
         // Several rules, or a rule with a search beside it, are not one query.
         _ => {

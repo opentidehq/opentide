@@ -12,13 +12,13 @@ language = "yaral"
 
 [[answer]]
 to = "letter case"
-says = "A rule compares text with its letter case. `nocase` ignores case in a string or regular expression comparison and not in an enum comparison. Keywords ignore case. A map key is read as written. Which case folding `nocase` uses is open. Whether Search compares case-sensitively depends on a setting of the screen, so its comparisons are open."
+says = "A rule compares text with its letter case. `nocase` ignores case in a string or regular expression comparison and not in an enum comparison. Keywords ignore case. A map key is read as written. Which case folding `nocase` uses is open, except beside a text that both fold alike. Search ignores case by default, and a setting of the screen changes it, so its comparisons of text, the text variables of `match` and those that join events are open; an outcome variable keeps its case."
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions; https://docs.cloud.google.com/chronicle/docs/detection/yara-l-issues"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions; https://docs.cloud.google.com/chronicle/docs/investigation/search-joins"
 
 [[answer]]
 to = "missing"
-says = "An absent field reads as the zero value of its type: \"\" for text, 0 for a number, false for a boolean, and the first value of an enum. A test therefore never sees a missing value, so `and`, `or` and `not` are two-valued. A rule drops a detection whose match variable has a zero value, unless `allow_zero_values` is on or the variable is assigned from a function; Search does not."
+says = "An absent field reads as the zero value of its type: \"\" for text, 0 for a number, false for a boolean, and the value numbered 0 of an enum. An entity's type is the one enum whose page lists no such value: an absent one stays missing, which is none of the listed values. A test therefore never sees a missing value, so `and`, `or` and `not` are two-valued. A rule drops a detection whose match variable has a zero value, unless `allow_zero_values` is on or the variable is assigned from a function; Search does not."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax; https://docs.cloud.google.com/chronicle/docs/detection/yara-l-best-practices"
 
@@ -30,7 +30,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields; h
 
 [[answer]]
 to = "conversion"
-says = "Fields have the types of the UDM schema. An enum compares by its name. `timestamp.seconds` is a number of seconds. The `cast` functions convert, and each failed conversion gives the zero value of the result."
+says = "Fields have the types of the UDM schema. An enum compares by its value; what is before or after one goes by numbers the catalogue does not have, and is a box. `timestamp.seconds` is a number of seconds. The `cast` functions convert, and each failed conversion gives the zero value of the result."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions; https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
 
@@ -79,10 +79,6 @@ reason = "No page says whether `nocase` and the case functions fold only A to Z 
 [[open]]
 name = "search_case"
 reason = "Search compares case-insensitively by default on one page and case-sensitively on another, and a setting of the screen changes it."
-
-[[open]]
-name = "enum_zero"
-reason = "The zero value of an enum is its first value, and no page says it for an enum that has no unspecified or unknown value."
 
 [[open]]
 name = "uncatalogued_type"
@@ -146,6 +142,15 @@ reason = "No page says which way `math.round` takes a half."
 of = "operator"
 names = ["=", "!=", "<", "<=", ">", ">="]
 code = "A test of the two sides; an absent field has its zero value by then."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
+
+# `>=` on an enum compares the numbers of its values (15000 to 15014 in the
+# page's example), which `data/catalogs/yaral/udm.toml` does not have.
+[[row]]
+of = "operator"
+names = ["enum order"]
+box = { why = "unsupported" }
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
 
