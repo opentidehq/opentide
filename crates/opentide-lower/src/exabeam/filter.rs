@@ -522,6 +522,9 @@ impl Lowering<'_> {
             return self.unread_term("IN", Why::Unsupported, at);
         };
         let key = names.next();
+        if names.next().is_some() || table.is_empty() || key.as_deref() == Some("") {
+            return self.unread_term("IN", Why::Unsupported, at);
+        }
         let column = self.column(name.text());
         self.table(&table, key.as_deref(), at);
         // Without a column it is the key column of the table, which whoever

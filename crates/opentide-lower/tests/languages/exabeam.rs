@@ -70,6 +70,7 @@ fn what_is_not_read_is_a_box() {
         ("user:RGX(\"(?=a)\")", Runs::Search, "RGX"),
         ("RGX_EXTRACT(user, \"a\")", Runs::Search, "RGX_EXTRACT"),
         ("RGX(\"^adm\")", Runs::Rule, "RGX"),
+        ("SELECT user AS x, host AS x", Runs::Search, "SELECT"),
         ("WLDi(\"adm*\")", Runs::Rule, "WLDI"),
         ("user:\"a `B` c\"", Runs::Search, "`"),
         ("\"a `B` c\"", Runs::Search, "`"),
@@ -179,4 +180,56 @@ fn corpus() {
             .any(|(name, q)| q == query && name.contains(".rule."));
         lower(query, if rule { Runs::Rule } else { Runs::Search })
     });
+}
+
+#[test]
+fn an_odd_value_or_name_has_a_module() {
+    for query in [
+        "user IN \"\"",
+        "user IN \"T\".\"\"",
+        "user:\"\"",
+        "user:\"``\"",
+        "user:\"`\"",
+        "user:\"*\"",
+        "user:\"//\"",
+        "user:\"_-\"",
+        "user:\" * \"",
+        "user:\"\\\\\"",
+        "user:WLD(\"\")",
+        "user:WLDi(\"\\\\*\")",
+        "user:RGX(\"\")",
+        "user:RGX(\"\\\\\\\\\")",
+        "\"\"",
+        "\"é?\"",
+        "\"``\"",
+        "time:[* TO *]",
+        "time > 99999999999999999999",
+        "time > 1",
+        "bytes_in > 99999999999999999999999",
+        "bytes_in:1.5",
+        "user:($a, \"b\")",
+        "SELECT user, user",
+        "SELECT user AS x, host AS x",
+        "SELECT user, host AS user",
+        "SELECT *, host AS user",
+        "SELECT *, *",
+        "SELECT COUNT(*) AS n, COUNT(user) AS n",
+        "SELECT COUNT(*) AS user, user GROUP-BY user",
+        "SELECT RGX_EXTRACT(user, \"a\") AS n, RGX_EXTRACT(user, \"b\") AS n",
+        "SELECT RGX_EXTRACT(\"a\"), COUNT(*)",
+        "SELECT DISTINCT user, user",
+        "GROUP-BY user, user",
+        "GROUP-BY user, USER",
+        "ORDER-BY user, user LIMIT 1",
+        "SELECT user ORDER-BY host, host DESC LIMIT 1",
+        "SELECT user LIMIT 99999999999",
+        "SELECT user | FOREACH host [ user: @host ]",
+        "x | FOREACH host [ SELECT user LIMIT 1 ] LIMIT 2 | GROUP-BY host",
+    ] {
+        match lower(query, Runs::Search) {
+            Ok(lowered) => assert_eq!(lowered.gave_up, None, "{query}"),
+            Err(Refused::Syntax(..)) => println!("refused: {query}"),
+            Err(refused) => panic!("{query}: {refused}"),
+        }
+    }
 }

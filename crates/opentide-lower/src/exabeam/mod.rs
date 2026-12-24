@@ -66,8 +66,8 @@ struct Lowering<'q> {
     /// The columns a stage gave the result at hand, by their names in lower
     /// case.
     names: HashMap<String, Column>,
-    /// Why a name that is not in `names` may have no value, where the result
-    /// at hand has the columns of a `SELECT` only.
+    /// Whether the result at hand has the columns of a `SELECT` only, so that
+    /// nobody says what a name not in `names` gives.
     closed: bool,
     /// The context tables read, with the column and the place each is first
     /// read at.

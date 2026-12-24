@@ -2149,7 +2149,7 @@
  },
  {
   "name": "select_star_keeps_every_column",
-  "query": "SELECT *, user AS account WHERE outcome:\"success\"",
+  "query": "SELECT *, user AS who WHERE outcome:\"success\"",
   "covers": [
    "keyword::SELECT"
   ],
@@ -2196,7 +2196,65 @@
     "user": "ann",
     "outcome": "success",
     "bytes_in": 100,
-    "account": "ann"
+    "who": "ann"
+   }
+  ]
+ },
+ {
+  "name": "an_alias_beside_a_star_0",
+  "query": "SELECT *, user AS host",
+  "covers": [
+   "keyword::SELECT",
+   "keyword::AS"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "ann",
+     "host": "host1"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:alias_beside_star": 0
+   }
+  },
+  "rows": [
+   {
+    "user": "ann",
+    "host": "ann"
+   }
+  ]
+ },
+ {
+  "name": "an_alias_beside_a_star_1",
+  "query": "SELECT *, user AS host",
+  "covers": [
+   "keyword::SELECT",
+   "keyword::AS"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "ann",
+     "host": "host1"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:alias_beside_star": 1
+   }
+  },
+  "rows": [
+   {
+    "user": "ann",
+    "host": "host1"
    }
   ]
  },
@@ -4391,6 +4449,64 @@
   "ids": [
    "a",
    "b"
+  ]
+ },
+ {
+  "name": "a_sort_of_distinct_by_what_it_does_not_have",
+  "query": "SELECT DISTINCT user WHERE user:\"joe\" ORDER-BY bytes_in LIMIT 1",
+  "covers": [
+   "keyword::DISTINCT",
+   "keyword::ORDER-BY"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 10
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "fail",
+     "bytes_in": 5
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "success",
+     "bytes_in": 100
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 30
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:not_selected:bytes_in": {
+     "value": null
+    }
+   }
+  },
+  "rows": [
+   {
+    "user": "joe"
+   }
   ]
  }
 ]

@@ -16,4 +16,5 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box FROM (unresolved)
      1  box GROUP-BY (unsupported)
      1  open exabeam:adjacent
+     1  open exabeam:alias_beside_star
      1  open exabeam:braces

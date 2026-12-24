@@ -3,6 +3,8 @@
 //! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
 //! of it is what `crate::seal` lets through
 
+use std::collections::{HashMap, HashSet};
+
 use opentide_core::ByteSpan;
 use opentide_exabeam::ast::{self, Expr, Part, Query};
 use opentide_parse::ast::AstNode;
@@ -274,6 +276,11 @@ impl Lowering<'_> {
             });
             of.select = Some((columns.collect(), false, *at));
         }
+        if !self.one_of_a_name(&mut of) {
+            self.forget_order();
+            self.forget_names();
+            return self.unread_stage("SELECT", Why::Unsupported, plan, at);
+        }
         if of.grouped() && !self.groups(&of) {
             self.forget_order();
             self.forget_names();
@@ -333,6 +340,42 @@ impl Lowering<'_> {
             self.named = Some((name, at));
         }
         plan
+    }
+
+    /// Whether no two columns of the result share a name, which a row cannot
+    /// hold. A column or a key written twice is one.
+    fn one_of_a_name(&self, of: &mut Clauses) -> bool {
+        if let Some((keys, _)) = &mut of.group {
+            let mut seen = HashSet::new();
+            keys.retain(|key| seen.insert(self.column(key).name.to_ascii_lowercase()));
+        }
+        let Some((columns, ..)) = &mut of.select else {
+            return true;
+        };
+        // Each name, with the field it is where it is one.
+        let mut names: HashMap<String, Option<String>> = HashMap::new();
+        let mut clash = false;
+        columns.retain(|column| {
+            let field = match &column.what {
+                What::Star => return true,
+                What::Field(written) => Some(self.column(written).name.to_ascii_lowercase()),
+                What::Aggregated(..) | What::Extract(..) => None,
+            };
+            let Some(name) = column.alias.as_ref().or(match &column.what {
+                What::Field(written) => Some(written),
+                _ => None,
+            }) else {
+                return true;
+            };
+            let name = name.to_ascii_lowercase();
+            if let Some(before) = names.get(&name) {
+                clash |= field.is_none() || *before != field;
+                return false;
+            }
+            names.insert(name, field);
+            true
+        });
+        !clash
     }
 
     /// Nothing is known of the columns after a box.
@@ -537,7 +580,7 @@ impl Lowering<'_> {
             if shown.counted.contains(name) || (*name == from.name && from.unsaid.is_none()) {
                 keep.push(name.clone());
             } else {
-                set.push((name.clone(), from.term()));
+                set.push((name.clone(), self.beside_star(star, name, from)));
             }
         }
         // The columns a group has, which is every row's where there is none.
@@ -552,7 +595,8 @@ impl Lowering<'_> {
         if let Some((order, _)) = order
             && !star
         {
-            self.carry(order, &shown.out, grouped.then_some(&keys), &mut set);
+            let only = (grouped || *distinct).then_some(&keys);
+            self.carry(order, &shown.out, only, &mut set);
         }
         let plan = if grouped {
             let group_at = of.group.as_ref().map_or(at, |(_, at)| *at);
@@ -601,8 +645,8 @@ impl Lowering<'_> {
     }
 
     /// A sort by a column that the result does not show keeps it under a name
-    /// of the module's own. `keys` are those of a group, which has no other
-    /// columns.
+    /// of the module's own. `keys` are those of a group, or of a
+    /// DISTINCT, which has no other columns.
     fn carry(
         &self,
         order: &mut [(String, Option<Dir>)],
@@ -632,6 +676,20 @@ impl Lowering<'_> {
             let kept = format!("$s{place}");
             set.push((kept.clone(), from.term()));
             *name = kept;
+        }
+    }
+
+    /// The value of a column under the name `AS` gives it. Where `*` has a
+    /// column of that name too, no page says whose value stays.
+    fn beside_star(&self, star: bool, name: &str, from: &Column) -> Term {
+        let there = self.column(name);
+        let known =
+            there.holds != Holds::Unknown || self.names.contains_key(&name.to_ascii_lowercase());
+        if star && known {
+            let why = self.profile.unknown("alias_beside_star");
+            Term::open(&why, from.term(), there.term())
+        } else {
+            from.term()
         }
     }
 
