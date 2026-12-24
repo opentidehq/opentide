@@ -605,12 +605,20 @@ fn expectation(
     };
     match found {
         Ok(rule) => {
+            // The ids the run went by, as its reads do ([`Tenants::read`]).
+            let records = super::records_inflight(
+                v.workspace.root(),
+                v.runs,
+                v.args.persist_state_externally,
+                v.cx.env,
+            );
             row.expected = Some(drift::with_compiled(
                 rule,
                 v.workspace,
                 v.owned,
                 tenants.registry,
                 &tenants.versions,
+                records,
             ));
         }
         Err(reason) => row.verdict = Some(Verdict::Unreadable(reason)),
