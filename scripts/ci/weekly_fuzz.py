@@ -209,6 +209,13 @@ UNREACHED: tuple[Unreached, ...] = (
         "kept (the `gate` check calls them)",
     ),
     Unreached(
+        "crates/opentide-yara/src/lib.rs",
+        ("paren_pairs",),
+        "the crate's own range and long-run tests; the engine calls `cst::paren_pairs`, and "
+        "the targets pair parentheses themselves (`findings/yara.rs`), apart from the code "
+        "they check",
+    ),
+    Unreached(
         "crates/opentide-exabeam/src/parser.rs",
         ("debug_parse",),
         "the crate's own tests (the tree snapshots, the long runs)",
