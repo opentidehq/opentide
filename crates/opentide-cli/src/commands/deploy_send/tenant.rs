@@ -345,6 +345,7 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
             platform: self.platform.to_owned(),
             tenant: self.tenant.to_owned(),
             change,
+            beside: self.sender.sysdig_staging(self.platform, self.tenant),
         })))
     }
 
@@ -544,7 +545,6 @@ impl Sender<'_, '_> {
     /// Empty on any other platform; a file that does not read refused the
     /// rule before.
     fn policies_known(&self, platform: &str, tenant: &str, uuid: &str) -> Vec<(String, Recorded)> {
-        use opentide_compile::backend::{Holds, staging_peers};
         use opentide_workspace::state::{inflight::DeploymentRecord, shard::Shard};
         if platform != opentide_workspace::state::sysdig::PLATFORM {
             return Vec::new();
@@ -560,12 +560,25 @@ impl Sender<'_, '_> {
             return known;
         };
         known.extend(record.sysdig_known(tenant));
-        if record.exists && self.with_planning(|planning| planning.persists()) {
-            let env = |name: &str| self.cx.env.get(name).map(str::to_owned);
-            let peers = staging_peers(self.compile.config, platform, tenant, Holds::Rules, &env);
+        if record.exists {
+            let peers = self.sysdig_staging(platform, tenant);
             known.extend(peers.iter().flat_map(|peer| record.sysdig_known(peer)));
         }
         known
+    }
+
+    /// The tenants of *tenant*'s Sysdig backend that pull requests deploy to,
+    /// whose rules a run that persists state takes over; none in any other run
+    /// and on any other platform.
+    fn sysdig_staging(&self, platform: &str, tenant: &str) -> Vec<String> {
+        use opentide_compile::backend::{Holds, staging_peers};
+        if platform != opentide_workspace::state::sysdig::PLATFORM
+            || !self.with_planning(|planning| planning.persists())
+        {
+            return Vec::new();
+        }
+        let env = |name: &str| self.cx.env.get(name).map(str::to_owned);
+        staging_peers(self.compile.config, platform, tenant, Holds::Rules, &env)
     }
 
     /// The Sysdig tunings another tenant that certainly is of *tenant*'s
@@ -927,25 +940,25 @@ mod tests {
             ids.dedup();
             ids
         };
-        for staging in [true, false] {
-            let bound = bound_on(ws.path(), "sysdig", "lab", (staging, false));
-            assert_eq!(bound.unknown, None);
-            assert_eq!(bound.retiring_ids(), ["43", "44", "45", "46", "47"]);
-            assert_eq!(others(&bound, ONE), ["44", "45", "46", "47"]);
-            assert_eq!(others(&bound, TWO), ["43", "44", "45", "47"]);
-            assert_eq!(bound.own_displaced(ONE), []);
-        }
-        // A run that persists state takes its own displaced rule too, by its
-        // name whatever its marker.
-        let bound = bound_on(ws.path(), "sysdig", "lab", (false, true));
+        let bound = bound_on(ws.path(), "sysdig", "lab", (false, false));
+        assert_eq!(bound.unknown, None);
         assert_eq!(bound.retiring_ids(), ["43", "44", "45", "46", "47"]);
-        assert_eq!(others(&bound, ONE), ["44", "46", "47"]);
-        assert_eq!(others(&bound, TWO), ["43", "44", "45"]);
-        let displaced =
-            |id: &str| vec![(id.to_owned(), super::Recorded::new(format!("N{id}"), []))];
-        assert_eq!(bound.own_displaced(ONE), displaced("45"));
-        assert_eq!(bound.own_displaced(TWO), displaced("47"));
-        assert_eq!(bound.own_tunings(ONE, false), []);
+        assert_eq!(others(&bound, ONE), ["44", "45", "46", "47"]);
+        assert_eq!(others(&bound, TWO), ["43", "44", "45", "47"]);
+        assert_eq!(bound.own_displaced(ONE), []);
+        // A run that writes the shard, or the record (#4785), takes its own
+        // displaced rule too, by its name whatever its marker.
+        for (staging, persists) in [(false, true), (true, false)] {
+            let bound = bound_on(ws.path(), "sysdig", "lab", (staging, persists));
+            assert_eq!(bound.retiring_ids(), ["43", "44", "45", "46", "47"]);
+            assert_eq!(others(&bound, ONE), ["44", "46", "47"]);
+            assert_eq!(others(&bound, TWO), ["43", "44", "45"]);
+            let displaced =
+                |id: &str| vec![(id.to_owned(), super::Recorded::new(format!("N{id}"), []))];
+            assert_eq!(bound.own_displaced(ONE), displaced("45"));
+            assert_eq!(bound.own_displaced(TWO), displaced("47"));
+            assert_eq!(bound.own_tunings(ONE, false), []);
+        }
         record(ONE, Some("48"), &["43", "44"], "45");
         let bound = bound_on(ws.path(), "sysdig", "lab", (false, false));
         assert_eq!(others(&bound, ONE), ["44", "45", "46", "47"]);
@@ -956,7 +969,10 @@ mod tests {
         std::fs::write(&path, text.replace("N48", "N43")).unwrap();
         for staging in [true, false] {
             let bound = bound_on(ws.path(), "sysdig", "lab", (staging, false));
-            assert_eq!(others(&bound, ONE), bound.retiring_ids());
+            let mut left = bound.retiring_ids();
+            // The displaced one, which has another name, is still taken back.
+            left.retain(|id| !staging || *id != "45");
+            assert_eq!(others(&bound, ONE), left);
         }
         // Listed as tunings, they are named: by their own rule's record only.
         std::fs::write(
@@ -992,7 +1008,9 @@ mod tests {
             assert_eq!(bound.unknown, None);
             assert_eq!(bound.retiring_ids(), ["43", "45", "46", "47"]);
             assert_eq!(bound.tunings, ["44"]);
-            assert_eq!(bound.own_tunings(ONE, false), []);
+            let own = [("45".to_owned(), "N45".to_owned())];
+            let taken = if staging { &own[..] } else { &[] };
+            assert_eq!(bound.own_tunings(ONE, false), taken);
         }
     }
 

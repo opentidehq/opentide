@@ -1,0 +1,1 @@
+- **YARA: a hex string with a jump above 200 gets the slow-pattern warning** ([#4761](https://github.com/opentidehq/opentide/issues/4761)). `{ 41 42 43 44 [300] 00 00 }` was not reported, though libyara warns that it may slow down scanning.

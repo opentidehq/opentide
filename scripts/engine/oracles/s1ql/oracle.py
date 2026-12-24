@@ -98,6 +98,9 @@ from typing import Any, NamedTuple
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+from compared import compared  # noqa: E402
+
 CORPUS = ROOT / "crates/testdata/corpus/s1ql"
 SEARCH_CORPUS = ROOT / "crates/testdata/corpus/s1ql-search"
 EXTERNAL = ROOT / "crates/testdata/conformance/external/s1ql"
@@ -818,6 +821,9 @@ def main() -> int:
     if unlisted:
         print("\nTOML to start from:")
         print(toml_for(unlisted))
+    compared("oracle.s1ql.rules", len(rule) - notes.get("unparsed", 0))
+    compared("oracle.s1ql.hunts", len(on_probes))
+    compared("oracle.s1ql.live", len(on_live))
     return 1 if unlisted or stale or unexercised else 0
 
 

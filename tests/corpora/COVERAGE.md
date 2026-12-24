@@ -353,7 +353,7 @@ corpus coverage: 355 codes in scope, 318 with a fault kind, 37 with no fault kin
 | `yaral_option` | validation, query | `yaral-option` | 5 |
 | `yaral_outcome_aggregation` | query | `yaral-outcome-aggregation` | 5 |
 | `yaral_outcome_limit` | query | `yaral-outcome-limit` | 5 |
-| `yaral_parse_error` | query | `google-secops-rule-name`, `google-secops-meta-key`, `yaral-parse-error` | 15 |
+| `yaral_parse_error` | query | `yaral-parse-error` | 5 |
 | `yaral_reference_list_deprecated` | query | `yaral-reference-list-deprecated` | 5 |
 | `yaral_reference_list_limit` | query | `yaral-reference-list-limit` | 5 |
 | `yaral_regex` | query | `yaral-regex` | 5 |

@@ -6,7 +6,7 @@
 //! were.
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -276,14 +276,6 @@ impl<'o> Call<'o> {
             && listed(&was.record, self.platform, self.tenant).any(|held| id_of(held) == self.id)
     }
 
-    /// Whether it is a production run's write of a Sysdig rule where the
-    /// record names policies a rule joined: the shard names them now.
-    fn settles(&self, was: &State) -> bool {
-        self.act == Act::Release
-            && self.platform == sysdig::PLATFORM
-            && !joined(&was.record, self.tenant).is_empty()
-    }
-
     /// Whether it writes a tuning under an id the record lists as a rule with
     /// policies. An id is of one kind on a tenant, so no run meets it; the
     /// binding would be a tuning with those policies, which no file may hold.
@@ -338,7 +330,8 @@ pub(super) fn run(draw: &mut Draw<'_, '_>) {
 
 /// A write that fails changes neither file and says so; a pull request's run
 /// never writes the shard, nor a production run the record, unless it takes a
-/// rule back or records what the rule joined; a write that succeeds binds what it says there and changes no other place.
+/// rule back; a write that succeeds binds what it says there and changes no
+/// other place.
 fn written(
     call: &Call<'_>,
     before: &Files,
@@ -369,7 +362,7 @@ fn written(
         format!("a full disk was written: {}", show())
     })?;
     let kept = if call.production() {
-        let takes = (before.state()).is_some_and(|was| call.takes_back(&was) || call.settles(&was));
+        let takes = (before.state()).is_some_and(|was| call.takes_back(&was));
         takes || before.record == after.record
     } else {
         before.shard == after.shard
@@ -551,31 +544,53 @@ fn displaced_left(call: &Call<'_>, was: &State, now: &State) -> Verdict {
     })
 }
 
-/// The policies the record names beside the shard: those of the shard's rule
-/// that a pull request's run which went by it was given and the shard does
-/// not name; none once a production run recorded its binding; else as before
-/// (deployment-state 1.52).
+/// The policies the record names beside the shard's binding of a rule, on
+/// whichever tenant that is (deployment-state 1.53). A pull request's run that
+/// goes by the shard's rule leaves those it was given and no binding of the
+/// shard names. One that binds a rule keeps what the record said of any other
+/// the shard binds. No other write changes them: production settles them once
+/// the rule is deployed whole.
 fn joined_left(call: &Call<'_>, was: &State, now: &State) -> Verdict {
+    type Policies = BTreeMap<String, BTreeSet<i64>>;
+    let read = |entries: &[Value]| -> Policies {
+        (entries.iter().filter_map(|entry| sysdig::read(entry).ok()))
+            .map(|(id, held)| (id, held.policies.into_iter().collect()))
+            .collect()
+    };
+    let shards: Vec<SysdigBinding> = (TENANTS.iter())
+        .filter_map(|tenant| was.shard.sysdig_binding(tenant))
+        .collect();
+    let bound = |id: &str| shards.iter().any(|shard| shard.id == id);
+    let beside = |id: &str, policies: &[i64]| -> BTreeSet<i64> {
+        let named = |policy: &i64| {
+            (shards.iter()).any(|shard| shard.id == id && shard.recorded.policies.contains(policy))
+        };
+        (policies.iter().copied())
+            .filter(|policy| !named(policy))
+            .collect()
+    };
     for tenant in TENANTS {
-        let mut expected = joined(&was.record, tenant).to_vec();
-        if call.platform == sysdig::PLATFORM && tenant == call.tenant {
-            let shards = was.shard.sysdig_binding(tenant);
-            let of_shards = was
-                .record
-                .replaces_shards(&was.shard, call.platform, tenant);
-            let used = (call.sysdig()).filter(|_| call.act == Act::Keep && !of_shards);
-            if let Some((shards, used)) = shards.zip(used).filter(|(a, b)| a.id == b.id) {
-                let mut policies = used.recorded.policies;
-                policies.retain(|policy| !shards.recorded.policies.contains(policy));
-                let entry = sysdig::Recorded::new(used.recorded.name, policies);
-                let one = (!entry.policies.is_empty()).then(|| sysdig::object(&used.id, &entry));
-                expected = one.into_iter().collect();
+        let mut expected = read(joined(&was.record, tenant));
+        let binds = matches!(call.act, Act::Create | Act::Keep) && tenant == call.tenant;
+        if let Some(given) = call.sysdig().filter(|_| binds) {
+            let by_shard = call.act == Act::Keep
+                && was.shard.get(call.platform, tenant).is_some()
+                && !(was.record).replaces_shards(&was.shard, call.platform, tenant);
+            if !by_shard {
+                let ended = call.ended();
+                for (id, held) in was.record.sysdig_known(tenant) {
+                    if bound(&id) && id != given.id && !ended.holds(&id) {
+                        let left = beside(&id, &held.policies);
+                        expected.entry(id).or_default().extend(left);
+                    }
+                }
+            } else if bound(&given.id) {
+                let left = beside(&given.id, &given.recorded.policies);
+                expected.insert(given.id, left);
             }
-            if call.act == Act::Release {
-                expected.clear();
-            }
+            expected.retain(|_, policies| !policies.is_empty());
         }
-        let has = joined(&now.record, tenant);
+        let has = read(joined(&now.record, tenant));
         ensure(has == expected, || {
             format!("{tenant} joined {has:?}, not {expected:?}")
         })?;

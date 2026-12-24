@@ -459,6 +459,16 @@ reason = "A modifier of the Sigma specification that HarfangLab's closed list le
 paths = ["crates/testdata/conformance/sigma/invalid/sigma_modifier_unsupported.harfanglab.sigma"]
 
 [[sigma]]
+id = "sigma-harfanglab-unknown-names"
+check = "engine_stricter"
+error_codes = ["sigma_unknown_field", "sigma_unknown_logsource"]
+reason = "HarfangLab's tenant refuses a field or a log source it does not know (#4196); pySigma, which knows no dialect, loads both."
+paths = [
+    "crates/testdata/conformance/sigma/invalid/sigma_unknown_field.harfanglab.sigma",
+    "crates/testdata/conformance/sigma/invalid/sigma_unknown_logsource.harfanglab.sigma",
+]
+
+[[sigma]]
 id = "sigma-harfanglab-comparison-decimal"
 check = "engine_stricter"
 error_codes = ["sigma_comparison_decimal"]

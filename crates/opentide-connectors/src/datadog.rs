@@ -1245,7 +1245,8 @@ pub const NEW_VALUE_DEFAULTS: [(&str, i64); 2] = [
 
 /// The compiled body with the defaults Datadog holds for what it leaves out
 /// written in (RFC §8.2, "absent equals default"): every query's
-/// `hasOptionalGroupByFields: false`, `groupSignalsBy: []`, an impossible
+/// `hasOptionalGroupByFields: false`, `groupSignalsBy: []`,
+/// `schedulingOptions: null`, `calculatedFields: []`, an impossible
 /// travel rule's `detectIpTransition: false`, an anomaly rule's
 /// [`ANOMALY_DEFAULTS`] and a new value rule's [`NEW_VALUE_DEFAULTS`], each
 /// with `instantaneousBaseline: false`. The comparison reads it, so a value
@@ -1290,14 +1291,15 @@ pub fn with_defaults(compiled: &Json) -> Json {
             }
         }
     }
-    // A `PUT` that leaves a schedule out keeps it: a rule without one clears
-    // it (RFC 0031, probed).
-    if !fields.contains_key("schedulingOptions") {
-        fields.insert("schedulingOptions".to_owned(), Json::Null);
-        fields
-            .entry("calculatedFields".to_owned())
-            .or_insert_with(|| Json::Array(Vec::new()));
-    }
+    // A `PUT` keeps what it leaves out (RFC 0031, probed on a schedule): a
+    // rule without a schedule, or without calculated fields, clears each,
+    // whether or not it has the other (#4778).
+    fields
+        .entry("schedulingOptions".to_owned())
+        .or_insert(Json::Null);
+    fields
+        .entry("calculatedFields".to_owned())
+        .or_insert_with(|| Json::Array(Vec::new()));
     fields
         .entry("groupSignalsBy".to_owned())
         .or_insert_with(|| Json::Array(Vec::new()));

@@ -80,7 +80,7 @@ pub struct Fixed {
 /// - take no tuning's copy (`copied_tunings`, `deploy_send/tenant.rs`);
 /// - join a tuning to the policies like a rule (`finish`, `sysdig.rs`);
 /// - list no unfinished rename (`list_unfinished`, `state/fold.rs`).
-pub const FIXED: [Fixed; 34] = [
+pub const FIXED: [Fixed; 40] = [
     Fixed {
         bug: "The daily cleanup deleted a merged rule whose production job had failed (#4643).",
         platforms: &[&ELASTIC, &SPLUNK],
@@ -436,5 +436,97 @@ pub const FIXED: [Fixed; 34] = [
                   merge 1
                   push 1: rename 2 a
                   push 1: rename 3 a",
+    },
+    Fixed {
+        bug: "Where the staging and production entries name one tenant, the binding \
+              of a closed pull request went with the policies it alone named: the \
+              rule stayed in them and a disable did not stop it (#4780).",
+        platforms: &[&SYSDIG],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  merge 1
+                  push 1: edit a
+                  close 1
+                  daily cleanup
+                  daily cleanup
+                  push 1: disable a
+                  merge 1",
+    },
+    Fixed {
+        bug: "The same, through the names a rename left behind (#4780).",
+        platforms: &[&SYSDIG],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  merge 1
+                  push 2: edit a
+                  push 2: rename 2 a
+                  push 2: rename 1 a
+                  close 2
+                  push 1: disable a
+                  merge 1",
+    },
+    Fixed {
+        bug: "A policy took the rule, the tenant refused the read that confirms it \
+              and then the next one, and no state named the policy (#4783).",
+        platforms: &[&SYSDIG],
+        layout: Layout::Shared,
+        history: "push 1: new a
+                  merge 1
+                  next job: request 3 refused
+                  push 2: edit a
+                  next job: request 4 refused
+                  run again
+                  close 2
+                  push 1: disable a
+                  merge 1",
+    },
+    Fixed {
+        bug: "A run that failed after it put the rule back under its former name \
+              forgot the policies it had learnt of (#4783).",
+        platforms: &[&SYSDIG],
+        layout: Layout::Shared,
+        history: "push 1: new a
+                  merge 1
+                  push 2: rename 2 a
+                  push 2: edit a
+                  next job: request 7 refused
+                  push 2: rename 1 a
+                  close 2
+                  push 1: disable a
+                  merge 1",
+    },
+    Fixed {
+        bug: "A production run that the tenant refused half-way forgot the policies \
+              the pull request's record named, and the rule stayed in them (#4781).",
+        platforms: &[&SYSDIG],
+        layout: Layout::Shared,
+        history: "push 1: new a
+                  push 1: edit live a
+                  merge 1
+                  push 1: rename 2 a
+                  next job: request 0 refused
+                  merge 1
+                  push 2: edit a
+                  close 2
+                  push 1: edit live a
+                  push 1: edit live a
+                  next job: request 5 refused
+                  merge 1
+                  push 1: disable a
+                  merge 1",
+    },
+    Fixed {
+        bug: "Production's `--prune` deleted a deleted file's saved search, and with \
+              it the copy an open pull request had staged under another name \
+              (#4794).",
+        platforms: &[&SPLUNK],
+        layout: Layout::Shared,
+        history: "push 1: new a
+                  merge 1
+                  push 1: retire a
+                  merge 1
+                  push 2: rename 2 a
+                  push 1: delete file a
+                  merge 1",
     },
 ];

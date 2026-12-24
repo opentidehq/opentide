@@ -569,6 +569,9 @@ pub struct Client<'a> {
     /// Whether the last [`Client::edit_policy`] sent a write that landed, or
     /// may have: a join that then fails is recorded all the same.
     policy_written: Arc<std::sync::atomic::AtomicBool>,
+    /// The policies this deploy put a rule in, or may have, as the policy's id
+    /// and the rule's name: deployment state records those (#4783).
+    put_in: Arc<Mutex<BTreeSet<(String, String)>>>,
     /// Whether a `401` or `403` is returned as the answer it is, not as the
     /// tenant's refusal: the read-back reports its status
     /// ([`Client::auditing`]).
@@ -643,6 +646,7 @@ impl<'a> Client<'a> {
             landed: Arc::default(),
             unanswered: Arc::default(),
             policy_written: Arc::default(),
+            put_in: Arc::default(),
             raw_refusals: false,
             elsewhere: None,
             retiring: BTreeSet::new(),
@@ -869,7 +873,12 @@ impl<'a> Client<'a> {
         let reset = header("x-ratelimit-reset");
         let content_type = header("content-type");
         let status = response.status().as_u16();
-        let body = self.cx.http.bytes(response, self.cx.cancel).await?;
+        // A status with no whole body is no answer either: the tenant may have
+        // taken the request.
+        let body = self.cx.http.bytes(response, self.cx.cancel).await;
+        self.unanswered
+            .store(body.is_err(), std::sync::atomic::Ordering::Relaxed);
+        let body = body?;
         Ok(Reply {
             answer: Answer::new(status, content_type, body, elapsed, &credentials),
             retry_after,
@@ -1209,6 +1218,15 @@ impl<'a> Client<'a> {
         (self.policy_written).load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    fn joins(&self) -> MutexGuard<'_, BTreeSet<(String, String)>> {
+        self.put_in.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether this deploy put the rule *name* in the policy *id*, or may have.
+    fn has_put_in(&self, id: i64, name: &str) -> bool {
+        self.joins().contains(&(id.to_string(), name.to_owned()))
+    }
+
     /// Applies *edit* to the policy *id*: read just before the `PUT` (with
     /// the `version` read), read back after. A read-back without the edit, or
     /// a `409`, is tried once more, then [`POLICY_WRITE_CONFLICT`]. Nothing is
@@ -1247,6 +1265,9 @@ impl<'a> Client<'a> {
             };
             if may_have_landed {
                 wrote(true);
+                if let Edit::Join(rule) = edit {
+                    self.joins().insert((id.to_owned(), rule.to_owned()));
+                }
             }
             match put? {
                 Put::Stale => seen = Some("the tenant refused the version read (HTTP 409)"),
@@ -1657,6 +1678,8 @@ impl Client<'_> {
             beside: None,
         };
         self.take_landed();
+        (self.policy_written).store(false, std::sync::atomic::Ordering::SeqCst);
+        self.joins().clear();
         let ran = run(self, rule, stance, &mut outcome).await;
         outcome.landed = self.take_landed();
         // A run that keeps the old rule can come back to it (a rename taken
@@ -1682,10 +1705,13 @@ impl Client<'_> {
                 Ok(outcome)
             }
             // The tenant failed after a write of the rule landed (a create,
-            // whose id is kept, or an update): the rule's failure, a partial
+            // whose id is kept, or an update), or as a policy's may have
+            // (#4783): the rule's failure, a partial
             // deploy; the tenant stops at the next rule's first request.
             Err(Failure::Tenant(error))
-                if matches!(outcome.state, IdChange::Record(_)) || !outcome.landed.is_empty() =>
+                if matches!(outcome.state, IdChange::Record(_))
+                    || !outcome.landed.is_empty()
+                    || self.wrote_policy() =>
             {
                 outcome.failure = Some(ApiError {
                     code: tenant_code(&error).unwrap_or(REQUEST_FAILED),
@@ -2757,7 +2783,7 @@ async fn take_back(
             let joined = client
                 .edit_policy(&id.to_string(), policy, Edit::Join(&rule.name))
                 .await;
-            if joined.is_ok() || client.wrote_policy() {
+            if client.has_put_in(*id, &rule.name) {
                 held.insert(*id);
                 outcome.beside = beside(&held);
             }
@@ -3232,12 +3258,13 @@ impl Switch<'_> {
         steps: &mut Steps,
         outcome: &mut RuleOutcome,
     ) -> Result<(), Failure> {
+        let adopts = !of_the_shard(client, rule, outcome);
         for (id, policy) in self.targets {
             let joined = client
                 .edit_policy(&id.to_string(), policy, Edit::Join(self.name))
                 .await;
             // As in `reconcile`: recorded once the write may have landed.
-            if joined.is_ok() || client.wrote_policy() {
+            if client.has_put_in(*id, self.name) || (joined.is_ok() && adopts) {
                 self.held.insert(*id);
                 outcome.binding = Some(binding_named(self.name, rule, self.held.clone()));
             }
@@ -3368,7 +3395,8 @@ fn binding_named(name: &str, rule: &RuleDeploy, held: BTreeSet<i64>) -> Recorded
 ///
 /// - a rule to run joins each desired policy that lacks it, then leaves
 ///   each policy *recorded* and no longer desired; it records the desired
-///   ones, adopting a membership made by hand;
+///   ones, adopting a membership made by hand (but for the shard's rule in a
+///   run that cannot write the shard, [`of_the_shard`]);
 /// - a rule to disable leaves every policy recorded or desired, and records
 ///   none;
 /// - a policy that holds the rule and is neither recorded nor desired was
@@ -3398,6 +3426,9 @@ async fn reconcile(
         let known = policies_of(client, rule, outcome);
         recorded.iter().copied().chain(known).collect()
     };
+    // A membership a person made in the shard's rule is production's to adopt:
+    // the change may close, and the rule must then stay in the policy.
+    let adopts = !of_the_shard(client, rule, outcome);
     let mut held = recorded.clone();
     outcome.binding = Some(binding(rule, held.clone()));
     let leaving: BTreeSet<i64> = if rule.disable {
@@ -3409,7 +3440,7 @@ async fn reconcile(
                 .await;
             // Recorded whether the read that confirms it answered or not: the
             // write may have landed (#4783).
-            if joined.is_ok() || client.wrote_policy() {
+            if client.has_put_in(*id, &rule.name) || (joined.is_ok() && adopts) {
                 held.insert(*id);
                 outcome.binding = Some(binding(rule, held.clone()));
             }
@@ -3436,6 +3467,16 @@ async fn reconcile(
         unrecorded(client, rule, &known, outcome).await?;
     }
     Ok(())
+}
+
+/// Whether the rule that *rule* is now is the one the shard binds, in a run
+/// that cannot write the shard.
+fn of_the_shard(client: &Client<'_>, rule: &RuleDeploy, outcome: &RuleOutcome) -> bool {
+    let ((IdChange::Record(id), _) | (_, Action::Update(id))) = (&outcome.state, &rule.action)
+    else {
+        return false;
+    };
+    client.kept.is_some() && client.shard_bound.as_ref() == Some(id)
 }
 
 /// The policies deployment state knows the rule that *rule* is now to be in,

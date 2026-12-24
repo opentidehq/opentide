@@ -1,0 +1,29 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "rule"
+    },
+    "text": "@ip:fc00::/7",
+    "diagnostics": [
+      {
+        "code": "datadog_unescaped_colon",
+        "severity": "error",
+        "range": "0:8-0:9",
+        "message": "an unescaped `:` in a value, which Datadog refuses (only a field's `:` stands unescaped): escape it (`\\:`)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:3 property",
+      "0:3-0:4 operator",
+      "0:4-0:8 string",
+      "0:8-0:9 string",
+      "0:9-0:10 string",
+      "0:10-0:12 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

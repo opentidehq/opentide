@@ -1,0 +1,53 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n  strings:\n    $a = \"text\"\n  condition:\n    $a in (((1) - 5) .. ((1) - 7))\n}\n",
+    "diagnostics": [
+      {
+        "code": "yara_number_out_of_range",
+        "severity": "error",
+        "range": "4:11-4:33",
+        "message": "invalid value in condition: a range lower bound can not be negative"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:9 keyword",
+      "1:9-1:10 punctuation.delimiter",
+      "2:4-2:6 variable",
+      "2:7-2:8 operator",
+      "2:9-2:15 string",
+      "3:2-3:11 keyword",
+      "3:11-3:12 punctuation.delimiter",
+      "4:4-4:6 variable",
+      "4:7-4:9 keyword",
+      "4:10-4:11 punctuation.bracket",
+      "4:11-4:12 punctuation.bracket",
+      "4:12-4:13 punctuation.bracket",
+      "4:13-4:14 number",
+      "4:14-4:15 punctuation.bracket",
+      "4:16-4:17 operator",
+      "4:18-4:19 number",
+      "4:19-4:20 punctuation.bracket",
+      "4:21-4:23 operator",
+      "4:24-4:25 punctuation.bracket",
+      "4:25-4:26 punctuation.bracket",
+      "4:26-4:27 number",
+      "4:27-4:28 punctuation.bracket",
+      "4:29-4:30 operator",
+      "4:31-4:32 number",
+      "4:32-4:33 punctuation.bracket",
+      "4:33-4:34 punctuation.bracket",
+      "5:0-5:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

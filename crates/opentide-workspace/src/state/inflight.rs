@@ -421,10 +421,12 @@ pub struct DeploymentRecord {
     pub displaced: IndexMap<String, IndexMap<String, Vec<Value>>>,
     /// Bindings found in conflict, in the same form.
     pub duplicates: IndexMap<String, IndexMap<String, Vec<Value>>>,
-    /// The policies that runs which could not write the shard put the Sysdig
-    /// rule it binds in, by platform and tenant (#4780): each entry a binding
-    /// of the rule's id and name, with those policies alone. The next
-    /// production run records them in the shard, or takes the rule out.
+    /// The policies that a Sysdig rule was put in and that the binding which
+    /// now names the rule does not, by platform and tenant (#4780): a run
+    /// that could not write the shard put them in, or the entry that named
+    /// them went. Each entry is a binding of the rule's id and name, with
+    /// those policies alone. The next production run records them in the
+    /// shard, or takes the rule out.
     pub joined: IndexMap<String, IndexMap<String, Vec<Value>>>,
     /// Root keys this version does not read, kept as written.
     pub extra: Map<String, Value>,
@@ -1086,6 +1088,72 @@ impl DeploymentRecord {
             .flatten()
             .filter_map(|entry| sysdig::read(entry).ok());
         bound.into_iter().chain(listed).collect()
+    }
+
+    /// Keeps under `joined` the policies *recorded* names for the Sysdig rule
+    /// *id* that no binding of *shard* for that rule does, when an entry of
+    /// *tenant* that named them goes while the rule stays on the tenant
+    /// (#4780): the next run that persists state counts them, and takes the
+    /// rule out of those it no longer wants. A tuning is in no policy.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::set_joined`].
+    pub fn keep_joined(
+        &mut self,
+        tenant: &str,
+        (id, recorded): (&str, &sysdig::Recorded),
+        shard: &Map<String, Value>,
+    ) -> Result<(), StateError> {
+        let named: Vec<i64> = shard
+            .values()
+            .filter_map(|bound| sysdig::read(bound).ok())
+            .filter(|(bound, _)| bound == id)
+            .flat_map(|(_, bound)| bound.policies)
+            .collect();
+        let mut entries: Vec<(String, sysdig::Recorded)> = self
+            .joined
+            .get(sysdig::PLATFORM)
+            .and_then(|tenants| tenants.get(tenant_key(tenant)))
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| sysdig::read(entry).ok())
+            .collect();
+        let at = entries.binary_search_by(|(held, _)| held.as_str().cmp(id));
+        let held = at.map_or(&[][..], |at| entries[at].1.policies.as_slice());
+        let beside: Vec<i64> = (recorded.policies.iter().copied())
+            .filter(|policy| !named.contains(policy) && !held.contains(policy))
+            .collect();
+        if recorded.tuning || beside.is_empty() {
+            return Ok(());
+        }
+        let policies = held.iter().copied().chain(beside).collect::<Vec<i64>>();
+        let entry = (
+            id.to_owned(),
+            sysdig::Recorded::new(recorded.name.clone(), policies),
+        );
+        match at {
+            Ok(at) => entries[at] = entry,
+            Err(at) => entries.insert(at, entry),
+        }
+        let entries = (entries.iter())
+            .map(|(id, recorded)| sysdig::object(id, recorded))
+            .collect();
+        self.set_joined(tenant, entries)
+    }
+
+    /// Whether the record binds or lists the Sysdig rule *id*, on any tenant.
+    #[must_use]
+    pub fn names_sysdig(&self, id: &str) -> bool {
+        let bound = self.platforms.get(sysdig::PLATFORM);
+        let lists = [&self.displaced, &self.duplicates];
+        bound.is_some_and(|tenants| tenants.values().any(|held| held == id))
+            || lists
+                .into_iter()
+                .filter_map(|section| section.get(sysdig::PLATFORM))
+                .flat_map(IndexMap::values)
+                .flatten()
+                .any(|entry| entry.get("id").and_then(Value::as_str) == Some(id))
     }
 
     fn set_bindings(

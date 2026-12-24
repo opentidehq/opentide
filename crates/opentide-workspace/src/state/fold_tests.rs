@@ -519,6 +519,24 @@ fn a_sysdig_rule_production_took_back_is_not_displaced_by_a_stale_binding() {
     }
 }
 
+/// A merged change that bound the rule the shard binds already leaves the
+/// policies it alone put the rule in known: the production run after the fold
+/// takes the rule out of those its file does not name (#4781).
+#[test]
+fn a_confirmed_sysdig_binding_leaves_its_policies_known() {
+    let of = |policies: &[i64]| SysdigBinding::new("42", Recorded::new("A", policies));
+    let mut record = record();
+    record.bind_sysdig(T, &of(&[7, 8]), change(1, 2)).unwrap();
+    let mut shard = shard();
+    shard.set_sysdig(T, &of(&[7])).unwrap();
+    let answers = [(1, Merged::MergedIntoDefault)];
+    run(&mut record, &mut shard, &answers, true, None);
+    assert_eq!(shard.sysdig_binding(T), Some(of(&[7])));
+    assert_eq!(record.get(sysdig::PLATFORM, T), None);
+    let left = json!({"id": "42", "name": "A", "policies": [8]});
+    assert_eq!(record.joined[sysdig::PLATFORM][T], [left]);
+}
+
 /// A rule the shard binds and the record lists as displaced, as a fold whose
 /// shard did not save leaves it (or production, once it took the rule back):
 /// a merged binding of the name production deploys still displaces it, and

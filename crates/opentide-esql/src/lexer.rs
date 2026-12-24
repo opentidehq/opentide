@@ -147,6 +147,9 @@ enum Mode {
     Policy,
     /// The text of a command the grammar does not know.
     Unknown,
+    /// The same inside parentheses, where a `)` may end the command: each
+    /// parenthesis is a token of its own.
+    UnknownNested,
     /// `PROMQL` text.
     Promql,
     /// After `LOOKUP`, `LEFT`, `RIGHT` or `FULL`: `JOIN` comes next.
@@ -488,6 +491,16 @@ impl Modes<'_> {
         let mut kind = kind;
         match kind {
             K::PIPE => self.set(START_COMMAND),
+            // The text's own parentheses are text; the first `)` that closes
+            // none of them closes the subquery or the branch.
+            K::L_PAREN if mode == Mode::UnknownNested => {
+                kind = K::UNKNOWN_WORD;
+                self.frame.parens = self.frame.parens.saturating_add(1);
+            }
+            K::R_PAREN if mode == Mode::UnknownNested && self.frame.parens > 0 => {
+                kind = K::UNKNOWN_WORD;
+                self.frame.parens -= 1;
+            }
             K::SEMI if self.stack.is_empty() => self.set(START_QUERY),
             K::L_PAREN => self.open(was_in),
             K::R_PAREN => {
@@ -507,16 +520,14 @@ impl Modes<'_> {
                         self.set(frame);
                     }
                     None => self.set(Frame {
-                        mode: Mode::Unknown,
+                        mode: if self.stack.is_empty() {
+                            Mode::Unknown
+                        } else {
+                            Mode::UnknownNested
+                        },
                         cmd: Cmd::Other,
                         parens: 0,
                     }),
-                }
-            }
-            K::UNKNOWN_WORD if text == ")" && !self.stack.is_empty() => {
-                kind = K::R_PAREN;
-                if let Some(frame) = self.stack.pop() {
-                    self.set(frame);
                 }
             }
             K::POLICY_PART if self.seen > 1 && (word("on") || word("with")) => {
@@ -1893,6 +1904,11 @@ fn text_token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (K, usize) 
             let end = take_text(s, pos, b"|\"", true);
             (K::UNKNOWN_WORD, end)
         }
+        Mode::UnknownNested => {
+            proof_with! { Tracked(&mut taken) }
+            let end = take_text(s, pos, b"|()\"", true);
+            (K::UNKNOWN_WORD, end)
+        }
         Mode::Promql => {
             proof_with! { Tracked(&mut taken) }
             let end = take_text(s, pos, b"|()\"", true);
@@ -2778,10 +2794,19 @@ mod tests {
         assert_eq!(kinds("FROM a, (SET b)")[4].0, K::COMMAND_WORD);
     }
 
-    /// A `)` standing alone after an unknown command's text closes the
-    /// subquery it is in; at the top level it is the command's text.
+    /// The first `)` after an unknown command's text that closes none of the
+    /// text's own parentheses closes the subquery it is in, with a space
+    /// before it or not (#4810); at the top level it is the command's text.
     #[test]
-    fn a_lone_parenthesis_closes_an_unknown_command_s_subquery() {
+    fn a_parenthesis_closes_an_unknown_command_s_subquery() {
+        for text in ["x == 1", "f(x)", "f(x, (y))", "\"a)\""] {
+            let query = format!("FROM a | FORK (WHER {text}) (KEEP y)");
+            let got = kinds(&query);
+            let close = got.iter().rposition(|k| k.0 == K::R_PAREN).unwrap();
+            assert_eq!(got[close - 3].1, "(", "{text}: {got:?}");
+            assert_eq!(got[close - 2], (K::WORD, "KEEP"), "{text}: {got:?}");
+            assert_eq!(got[close - 4], (K::R_PAREN, ")"), "{text}: {got:?}");
+        }
         let got = kinds("FROM a, (FROM b | FOO x ) | WHERE y");
         assert_eq!(
             &got[8..],
@@ -2795,7 +2820,7 @@ mod tests {
         );
         let got = kinds("FOO x ) | WHERE y");
         assert_eq!(&got[1..3], [(K::UNKNOWN_WORD, "x"), (K::UNKNOWN_WORD, ")")]);
-        // Only a `)` alone: `(` is text there too.
+        // `(` is text there too, and a pipe forgets one that is open.
         let got = kinds("FROM a, (FROM b | FOO x ( | WHERE y)");
         assert_eq!(got[9], (K::UNKNOWN_WORD, "("));
     }

@@ -174,6 +174,9 @@ pub struct Plan {
     /// The changes the caller reported closed that the record marks merged,
     /// by platform and tenant: kept, and for the caller to log.
     pub merged: Vec<(String, String, Change)>,
+    /// The shard's Sysdig bindings by tenant: [`settle`] keeps the policies an
+    /// entry it forgets names for a rule one of them binds.
+    shard: serde_json::Map<String, Value>,
 }
 
 /// Which copy of a rule the tip would have to deploy to a tenant for the
@@ -568,7 +571,7 @@ pub fn plan(
             ),
         ));
     }
-    let mut next = with_live_joined(shard, record)?;
+    let mut next = record.clone();
     let mut retirements = Vec::new();
     let mut merged = Vec::new();
     for (platform, tenants) in &record.changes {
@@ -610,16 +613,10 @@ pub fn plan(
             let binding = record
                 .binding_json(platform, tenant, &id)
                 .map_err(|error| unread(record, (platform, tenant, &id), error.to_string()))?;
-            if let Some(retirement) = replaced_retirement(
-                facts,
-                shard,
-                record,
-                (platform, tenant),
-                &binding,
-                Held::Binding,
-            )? {
-                add(&mut retirements, retirement);
-            }
+            let place = (platform.as_str(), tenant.as_str());
+            replaced_retirement(facts, shard, record, place, &binding, Held::Binding)?
+                .into_iter()
+                .for_each(|retirement| add(&mut retirements, retirement));
             let action = action(facts, shard, record, (platform, tenant, &id), Held::Binding)?;
             let replaces = replaced(&binding).map(|(replaces, _)| replaces);
             let replaces = replaces.into_iter().collect();
@@ -647,25 +644,31 @@ pub fn plan(
         record: next,
         retirements: replaced_first(retirements),
         merged,
+        shard: shard.sysdig.clone(),
     })
 }
 
-/// *record* without the `joined` entries of rules the shard no longer binds:
-/// production replaced or deleted each, which left every policy that held it.
-fn with_live_joined(
-    shard: &Shard,
-    record: &DeploymentRecord,
-) -> Result<DeploymentRecord, StateError> {
-    let mut next = record.clone();
-    let tenants = next.joined.get(sysdig::PLATFORM).cloned();
+/// Takes out of *record* the `joined` entries of rules that neither *shard*
+/// (its Sysdig bindings, by tenant) nor the record names any more: each was
+/// deleted, which took it out of every policy that held it.
+fn keep_live_joined(
+    shard: &serde_json::Map<String, Value>,
+    record: &mut DeploymentRecord,
+) -> Result<(), StateError> {
+    let tenants = record.joined.get(sysdig::PLATFORM).cloned();
     for (tenant, entries) in tenants.unwrap_or_default() {
-        let bound = shard.get(sysdig::PLATFORM, &tenant);
         let kept = (entries.into_iter())
-            .filter(|entry| bound == Some(id_of(entry)))
+            .filter(|entry| named(shard, record, id_of(entry)))
             .collect();
-        next.set_joined(&tenant, kept)?;
+        record.set_joined(&tenant, kept)?;
     }
-    Ok(next)
+    Ok(())
+}
+
+/// Whether *shard* (its Sysdig bindings, by tenant) binds the rule *id*, or
+/// *record* names it.
+fn named(shard: &serde_json::Map<String, Value>, record: &DeploymentRecord, id: &str) -> bool {
+    shard.values().any(|bound| id_of(bound) == id) || record.names_sysdig(id)
 }
 
 /// *retirements* without the listed ids a production run is about to take
@@ -1000,7 +1003,17 @@ pub fn settle(plan: &Plan, outcomes: &[Outcome]) -> Result<DeploymentRecord, Sta
             let list = without(list, &retirement.id);
             record.set_duplicates(platform, tenant, list)?;
         }
+        // Left on the tenant as the rule another entry names: that one takes
+        // over the policies it does not know of (#4780).
+        if platform == sysdig::PLATFORM
+            && retirement.action == Action::Leave(Left::OwnedElsewhere)
+            && named(&plan.shard, &record, &retirement.id)
+            && let Ok((id, recorded)) = sysdig::read(&retirement.binding)
+        {
+            record.keep_joined(tenant, (&id, &recorded), &plan.shard)?;
+        }
     }
+    keep_live_joined(&plan.shard, &mut record)?;
     Ok(record)
 }
 

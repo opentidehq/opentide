@@ -723,7 +723,6 @@ impl<'a> Reader<'a> {
     fn value(&mut self) -> Read<()> {
         self.ws();
         match self.rest().chars().next() {
-            Some('"' | '\'') => return self.string(),
             Some('(') => return self.list_value(),
             Some('[' | '{') => return self.range_value(),
             _ => {}

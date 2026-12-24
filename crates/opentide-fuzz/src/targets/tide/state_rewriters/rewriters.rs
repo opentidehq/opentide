@@ -29,6 +29,7 @@ use opentide_connectors::elastic::{esql_with_limit, mask_query};
 use opentide_connectors::harfanglab::{TELEMETRY_SOURCES, parse_telemetry_query};
 use opentide_connectors::sentinel_one::powerquery_with_limit;
 use opentide_connectors::splunk::spl_search;
+use opentide_core::text::foreign_space;
 use opentide_kql::{Exclusion, LetValue, compile_kql_query};
 
 use crate::input::text;
@@ -465,14 +466,14 @@ fn limited_ran(query: &str, limit: usize, kind: Kind) -> Option<Ran> {
         .iter()
         .all(|quote| query.matches(*quote).count() % 2 == 0)
         && query.matches("/*").count() == query.matches("*/").count();
-    // Elasticsearch reads four characters as white space. Another one in front
-    // is a part of the first command's name, an unknown command and no syntax
-    // error, and the rewriter trims it: what it writes is another query.
-    let unread_lead = kind == Kind::Esql
-        && query.trim_start() != query.trim_start_matches([' ', '\t', '\n', '\r']);
     let well_formed = match language {
+        // Elasticsearch refuses a form feed and the like. At the start of a
+        // text the engine reads one as a command's name, not as a syntax
+        // error, and the rewriter trims it.
         Some(language) => {
-            balanced && !unread_lead && oracles::syntax_errors(language, query).is_empty()
+            balanced
+                && oracles::syntax_errors(language, query).is_empty()
+                && (language != LanguageId::Esql || foreign_space(query).is_none())
         }
         None => {
             !query.contains(['\'', '"', '`', '/', '#'])
@@ -917,16 +918,6 @@ mod tests {
         assert!(!cql_trailing_pipe("a //\n|x"));
         assert!(!cql_trailing_pipe("a //\r|x"));
         limited("a //\r|", 10, Kind::Cql);
-    }
-
-    /// A form feed in front is part of an ES|QL command's name (#4808), no
-    /// syntax error, and the rewriter trims it: the answer need not parse.
-    #[test]
-    fn an_esql_text_behind_a_form_feed_is_not_held_to_parse() {
-        let ran = |query: &str| limited_ran(query, 10, Kind::Esql).expect("it was taken");
-        assert!(!ran("\u{c}]").well_formed);
-        assert!(!ran("\u{a0}FROM t").well_formed);
-        assert!(ran(" \t\r\nFROM t").reparsed);
     }
 
     /// #3058: a text whose last statement is a `let` has no query to limit,
@@ -1443,6 +1434,9 @@ mod tests {
             }
         );
         assert_eq!(ran("FROM t | where a == \"/**/\"", Kind::Esql), all);
+        for query in ["\u{c}]\u{10}", "\u{c}FROM t"] {
+            assert_eq!(ran(query, Kind::Esql), none, "{query:?}");
+        }
         // A control command is kept as written, in KQL alone.
         let control = Ran {
             expected: false,

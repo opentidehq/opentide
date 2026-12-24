@@ -134,7 +134,6 @@ pub fn record_sysdig(
         let _writing = writing();
         let mut shard = Shard::load(fs, workspace, object_uuid).map_err(WriteError::State)?;
         if shard.sysdig_binding(tenant).as_ref() == Some(binding) && shard.exists {
-            settle_joined(fs, workspace, object_uuid, tenant)?;
             return Ok(binding.id.clone());
         }
         // A rule taken back from the record's `duplicates` or `displaced`: the
@@ -167,7 +166,6 @@ pub fn record_sysdig(
                 .save(fs)
                 .map_err(|error| WriteError::Io { error, path })?;
         }
-        settle_joined(fs, workspace, object_uuid, tenant)?;
         Ok(stored)
     })();
     written.map_err(|error| {
@@ -401,8 +399,9 @@ pub fn inflight_sysdig(
 ) -> Result<String, StateError> {
     // A shard that cannot be read binds nothing here: the run's own read of
     // it refused the rule first.
-    let shards = Shard::load(fs, workspace, object_uuid)
-        .ok()
+    let shard = Shard::load(fs, workspace, object_uuid).ok();
+    let shards = shard
+        .as_ref()
         .and_then(|shard| shard.sysdig_binding(tenant));
     inflight_write(fs, workspace, object_uuid, |record| {
         let former = record.sysdig_binding(tenant);
@@ -432,6 +431,16 @@ pub fn inflight_sysdig(
                 && let Err(at) = list.binary_search_by(|listed| id_of(listed).cmp(&left.id))
             {
                 list.insert(at, super::sysdig::object(&left.id, &left.recorded));
+            }
+        }
+        // An entry of a rule the shard binds, on whatever tenant, may go, with
+        // what it knew of the rule's policies and the shard does not.
+        if let Some(shard) = &shard {
+            for (id, recorded) in record.sysdig_known(tenant) {
+                let bound = shard.sysdig.values().any(|bound| id_of(bound) == id);
+                if bound && id != binding.id && !ended.holds(&id) {
+                    record.keep_joined(tenant, (&id, &recorded), &shard.sysdig)?;
+                }
             }
         }
         record.set_duplicates(super::sysdig::PLATFORM, tenant, list)?;
@@ -661,29 +670,50 @@ pub fn inflight_sysdig_used(
     inflight_sysdig(fs, workspace, object_uuid, tenant, binding, ended, change).map(|_| ())
 }
 
-/// Drops what the *tenant*'s Sysdig rules were put in beside the shard
-/// ([`DeploymentRecord::joined`]): a run that persists state counted those
-/// policies as recorded, so the binding it has just written names each one the
-/// rule is still in. A record that cannot be read refused the rule before.
-fn settle_joined(
+/// Drops from the record's `joined` ([`DeploymentRecord::joined`]) what it
+/// says of the rules *settled* on *tenants*, after a run that persists state
+/// deployed the rule whole: it counted those policies as recorded, so the
+/// binding it wrote names each one the rule is still in, and a rule it ended is
+/// in none. A run that failed part-way settles nothing: it may not have come to
+/// them. A record that cannot be read refused the rule before.
+///
+/// # Errors
+///
+/// `deployment_state_write_failed`: the record cannot be written.
+pub fn settle_joined(
     fs: &dyn WriteFs,
     workspace: &Path,
     object_uuid: &str,
-    tenant: &str,
-) -> Result<(), WriteError> {
-    let Ok(mut record) = DeploymentRecord::load(fs, workspace, object_uuid) else {
-        return Ok(());
-    };
-    if sysdig_joined(&record, tenant).is_empty() {
-        return Ok(());
-    }
-    record
-        .set_joined(tenant, Vec::new())
-        .map_err(WriteError::State)?;
-    let path = record.path.clone();
-    record
-        .save(fs)
-        .map_err(|error| WriteError::Io { error, path })
+    tenants: &[&str],
+    settled: &dyn Fn(&str) -> bool,
+) -> Result<(), StateError> {
+    inflight_write(fs, workspace, object_uuid, |record| {
+        let mut changed = None;
+        for tenant in tenants {
+            let held = sysdig_joined(record, tenant);
+            let left: Vec<Value> = (held.iter())
+                .filter(|entry| !settled(id_of(entry)))
+                .cloned()
+                .collect();
+            if left.len() != held.len() {
+                record.set_joined(tenant, left)?;
+                changed = Some(());
+            }
+        }
+        Ok(changed)
+    })
+    .map(|_| ())
+    .map_err(|error| {
+        StateError::new(
+            "deployment_state_write_failed",
+            format!(
+                "the inflight id record of {object_uuid} still lists policies that this run \
+                 settled, and could not be updated ({}). The next production run of the rule \
+                 settles them again.",
+                write_error_text(&error)
+            ),
+        )
+    })
 }
 
 /// The Sysdig rules *record* lists under `joined` on *tenant*.
@@ -711,19 +741,29 @@ pub fn inflight_joined(
     tenant: &str,
     binding: &SysdigBinding,
 ) -> Result<(), StateError> {
-    let shards = Shard::load(fs, workspace, object_uuid)?.sysdig_binding(tenant);
-    let Some(shards) = shards.filter(|shards| shards.id == binding.id) else {
+    // The shard may bind the rule for another tenant of the same backend.
+    let shard = Shard::load(fs, workspace, object_uuid)?;
+    let bound: Vec<_> = (shard.sysdig.values())
+        .filter_map(|bound| super::sysdig::read(bound).ok())
+        .filter(|(id, _)| *id == binding.id)
+        .collect();
+    if bound.is_empty() {
         return Ok(());
-    };
+    }
     let mut beside = binding.recorded.clone().replacing(None);
-    (beside.policies).retain(|policy| !shards.recorded.policies.contains(policy));
-    let entries = if beside.policies.is_empty() {
-        Vec::new()
-    } else {
-        vec![super::sysdig::object(&binding.id, &beside)]
-    };
+    let named = |policy: &i64| (bound.iter()).any(|(_, bound)| bound.policies.contains(policy));
+    beside.policies.retain(|policy| !named(policy));
     inflight_write(fs, workspace, object_uuid, |record| {
-        if sysdig_joined(record, tenant) == entries {
+        let held = sysdig_joined(record, tenant);
+        let mut entries: Vec<Value> = (held.iter())
+            .filter(|entry| id_of(entry) != binding.id)
+            .cloned()
+            .collect();
+        if !beside.policies.is_empty() {
+            let at = entries.partition_point(|entry| id_of(entry) < binding.id.as_str());
+            entries.insert(at, super::sysdig::object(&binding.id, &beside));
+        }
+        if held == entries {
             return Ok(None);
         }
         record.set_joined(tenant, entries)?;
@@ -2585,12 +2625,42 @@ mod inflight_tests {
         // The policies of another rule than the shard's are not its.
         super::inflight_joined(&OsFs, ws, UUID, "lab", &of("51", vec![5])).unwrap();
         assert_eq!(used(&of("50", vec![9])), beside(vec![9]));
-        // Production writes the same binding again: the record is cleared too.
+        // A production run's write of the shard alone settles nothing, since
+        // the run may have failed: what a whole deploy says it settled does.
         super::record_sysdig(&OsFs, ws, UUID, "lab", &of("50", vec![7])).unwrap();
-        assert!(!DeploymentRecord::load(&OsFs, ws, UUID).unwrap().exists);
-        assert_eq!(used(&of("50", vec![7, 8])), beside(vec![8]));
-        super::record_sysdig(&OsFs, ws, UUID, "lab", &of("50", vec![6])).unwrap();
-        assert!(!DeploymentRecord::load(&OsFs, ws, UUID).unwrap().exists);
+        let settle = |tenants: &[&str], rule: &str| {
+            super::settle_joined(&OsFs, ws, UUID, tenants, &|id: &str| id == rule).unwrap();
+            DeploymentRecord::load(&OsFs, ws, UUID).unwrap().exists
+        };
+        assert!(settle(&["lab"], "51"));
+        assert!(settle(&["other"], "50"));
+        assert!(!settle(&["other", "lab"], "50"));
+    }
+
+    /// #4780: where two tenants of the workspace are one backend, the shard
+    /// binds the rule a pull request's run went by for the other tenant.
+    #[test]
+    fn the_policies_a_rule_joined_are_recorded_whichever_tenant_the_shard_binds_it_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let of =
+            |id: &str, policies: Vec<i64>| SysdigBinding::new(id, Recorded::new("Rule", policies));
+        super::record_sysdig(&OsFs, ws, UUID, "prod", &of("50", vec![7])).unwrap();
+        let none = OffTenant::default();
+        super::inflight_joined(&OsFs, ws, UUID, "lab", &of("50", vec![7, 8])).unwrap();
+        let joined = || {
+            (DeploymentRecord::load(&OsFs, ws, UUID).unwrap().joined["sysdig"]["lab"].iter())
+                .map(|entry| (entry["id"].clone(), entry["policies"].clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(joined(), [(json!("50"), json!([8]))]);
+        // A change that binds it, then another rule, keeps what it knew of it.
+        let write = |binding: &SysdigBinding| {
+            inflight_sysdig(&OsFs, ws, UUID, "lab", binding, &none, &change(41)).unwrap();
+        };
+        write(&of("50", vec![7, 9]));
+        write(&of("51", vec![5]));
+        assert_eq!(joined(), [(json!("50"), json!([8, 9]))]);
     }
 
     /// #4785: a pull request's run that takes a displaced rule back takes it

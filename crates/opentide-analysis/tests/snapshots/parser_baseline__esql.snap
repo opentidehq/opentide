@@ -2559,7 +2559,7 @@ esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id
 == oracles/elasticsearch/esql-reference/015_from_from_logs_metadata_id_where_a_1_from_metric.esql
 esql_unavailable information 0:5-0:44 a subquery in `FROM`: needs Elasticsearch 9.4 or later; 8.19 and 9.0 to 9.3 reject it
 esql_unavailable information 0:46-0:60 a subquery in `FROM`: needs Elasticsearch 9.4 or later; 8.19 and 9.0 to 9.3 reject it
-esql_metadata_id warning 0:61-0:76 non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)
+esql_metadata_id warning 0:47-0:51 non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)
 0..4 keyword
 5..6 punctuation.bracket
 6..10 keyword
@@ -11555,7 +11555,6 @@ esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id
 8..9 number
 == oracles/elasticsearch/esql-syntax/row_subquery.esql
 esql_unavailable information 0:5-0:16 a `ROW` or `TS` subquery: needs Elasticsearch 9.5 or later; 8.19 and 9.0 to 9.4 reject it
-esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)
 0..4 keyword
 5..6 punctuation.bracket
 6..9 keyword
