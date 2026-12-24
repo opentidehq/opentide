@@ -63,7 +63,7 @@ use crate::retry::{Attempt, RetryPolicy};
 use crate::{Secret, TenantLabel};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "exabeam";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Exabeam.as_str();
 /// The token endpoint, on the tenant's API host.
 pub const TOKEN_PATH: &str = "/auth/v1/token";
 

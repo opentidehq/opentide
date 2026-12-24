@@ -86,7 +86,7 @@ pub use preflight::{
 };
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "sysdig";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Sysdig.as_str();
 
 /// Custom Falco rules.
 const RULES: &str = "/api/secure/rules";

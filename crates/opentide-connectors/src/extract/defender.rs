@@ -13,7 +13,7 @@ use super::{
 };
 
 /// The platform's name in a rule's `configurations`.
-pub const PLATFORM: &str = "microsoft_defender";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::MicrosoftDefender.as_str();
 
 /// The namespace of the UUIDs derived from Defender rule ids that are not
 /// UUIDs (a rule created in the portal): the same id gives the same UUID.

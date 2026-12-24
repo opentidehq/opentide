@@ -37,8 +37,8 @@ use super::{Entry, Ran, Retiring, Tenants, Unread, left_reason, outcome_name, re
 use crate::env::Env;
 use crate::json::{Json, Object};
 
-const SYSDIG: &str = "sysdig";
-const SPLUNK: &str = "splunk";
+const SYSDIG: &str = opentide_schema::platforms::PlatformId::Sysdig.as_str();
+const SPLUNK: &str = opentide_schema::platforms::PlatformId::Splunk.as_str();
 
 /// Every tenant's name-keyed record that could be read.
 #[derive(Default)]

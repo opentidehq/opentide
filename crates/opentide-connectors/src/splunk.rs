@@ -33,7 +33,7 @@ use crate::{HttpSettings, TenantLabel};
 use url::form_urlencoded::byte_serialize;
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "splunk";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Splunk.as_str();
 
 pub mod kinds;
 pub mod macros;
