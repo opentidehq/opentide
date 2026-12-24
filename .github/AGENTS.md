@@ -286,7 +286,7 @@ pull request runs its release check before it is queued.
 - **Mutants:** how a night chooses files and files survivors is in
   [`test-strength.md`](../docs/internal/test-strength.md#every-night); how to answer an issue, in the
   [`mutants`](../.agents/skills/mutants/SKILL.md) skill. Two kinds run: `tests`, and `spec` for the
-  functions Verus proves. xtask and the fuzz crates are not mutated.
+  functions Verus proves. The fuzz crates are not mutated, and of xtask only its gates and new files.
 - **Fuzzing:** [ADR 0020](../docs/internal/adr/0020-fuzzing-engine.md). `xtask/fuzz.toml` gives each
   target its class, and the class its time. The corpus lives in the `fuzz-corpus` artifact; git holds
   only seeds and regressions. A crash's input goes into `crates/opentide-fuzz/regressions/` with the
