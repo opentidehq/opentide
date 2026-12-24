@@ -1,1 +1,0 @@
-- **`opentide generate explorer` counts an objective's `threats` written as one string as one threat** ([#4654](https://github.com/opentidehq/opentide/issues/4654)). Its related count was the number of characters in the string.

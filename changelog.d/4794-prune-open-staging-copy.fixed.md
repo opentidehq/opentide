@@ -1,1 +1,0 @@
-- **Deleting a rule's file keeps the staging copy of another open pull request** ([#4794](https://github.com/opentidehq/opentide/issues/4794)). On Sentinel, Microsoft Defender, Splunk, Elastic and HarfangLab, `opentide deploy --prune` deleted that copy. It now leaves it and warns, and `opentide deploy retire-staging` deletes it when that pull request closes.
