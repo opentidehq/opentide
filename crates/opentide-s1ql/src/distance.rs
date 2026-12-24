@@ -3,6 +3,8 @@
 //!
 //! Verus: proved in #4747
 
+use std::cmp::min;
+
 use opentide_core::suggest::osa_distance;
 #[cfg(verus_keep_ghost)]
 use opentide_core::suggest::{least, lemma_osa_ends, lemma_osa_gap, lemma_osa_max, osa};
@@ -107,11 +109,7 @@ fn bounded_osa(left: &[u8], right: &[u8], limit: usize) -> bool {
     proof_decl! { let ghost (a, b) = (text(left@), text(right@)); }
     proof! { lemma_osa_max(a, b); }
     // No two texts this short are further apart, so a larger limit decides the same.
-    let bound = if limit < BOUNDED_MAX {
-        limit
-    } else {
-        BOUNDED_MAX
-    };
+    let bound = min(limit, BOUNDED_MAX);
     let (rows, cols) = (left.len(), right.len());
     proof! { lemma_osa_gap(a, b); }
     if rows > cols + bound || cols > rows + bound {
@@ -161,11 +159,7 @@ fn bounded_osa(left: &[u8], right: &[u8], limit: usize) -> bool {
         current[0] = cap(row, over);
         let mut smallest = current[0];
         let first = if row > bound { row - bound } else { 1 };
-        let last = if row + bound < cols {
-            row + bound
-        } else {
-            cols
-        };
+        let last = min(row + bound, cols);
         proof! {
             lemma_edges(a, b, row as int, 0);
             assert forall|j: int| 1 <= j < first && j <= cols implies over == #[trigger] capped(
@@ -274,7 +268,7 @@ fn bounded_osa(left: &[u8], right: &[u8], limit: usize) -> bool {
 /// The smaller of the two.
 #[verus_spec(r => ensures r == least(one as int, other as int))]
 fn lower(one: u8, other: u8) -> u8 {
-    if one < other { one } else { other }
+    min(one, other)
 }
 
 /// One edit more than `value`, kept at `over`.
@@ -285,7 +279,7 @@ fn lower(one: u8, other: u8) -> u8 {
         r == least(value + 1, over as int),
 )]
 fn step(value: u8, over: u8) -> u8 {
-    if value < over { value + 1 } else { over }
+    if value == over { over } else { value + 1 }
 }
 
 /// `count`, kept at `over`.

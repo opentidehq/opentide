@@ -32,4 +32,4 @@ QUERY@0..18
 5..5: unexpected
 6..7: unexpected
 10..11: unexpected
-14..15: a character no S1QL token holds
+14..15: a token that cannot be read

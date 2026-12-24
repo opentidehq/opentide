@@ -14,6 +14,7 @@ corpus is `crates/testdata/corpus/s1ql/` and, for the nodes only a hunt has,
 | File | What |
 |------|------|
 | `src/lexer.rs` | The logos lexer. A name is one run (`a.b-c.d`, `sca:ingestTime`, a backslash escaping the next character) read by a callback, never by a repeated regex class (the 1 MB stack); a word operator and its `:matchcase` or `:anycase` is one token; `In Contains` and the 1.0 words are one `LEGACY_OPERATOR`. Quoted strings go through `opentide_parse::quote_end` with a memo; triple-quoted and raw strings (no escapes) have a memo of their own, so an unterminated one is scanned once |
+| `src/unreadable.rs` | Why the lexer could not read a token, decided from the text and proved (`reason`): the parser records one neutral message for an error token, and `parse_error` asks once, for the error it reports; `parser::unreadable` holds the wording |
 | `src/parser.rs` | The grammar on `opentide-parse`. The binary levels are one loop (`binary`) with its calls on an explicit stack that the rules which recurse pass down (a `Vec`, never an array in `binary`'s own frame: that frame waits while a group parses), and a call with its arguments and the calls chained after it waits there too (`Chain`), so a group or a call nests through about five small frames wherever it stands (1,000 levels on a 1 MB stack, a comparison and arithmetic before it or not); a level that opens more than four tree nodes stops at the toolkit's budget first; a run of one operator is one flat node; only a group, a prefix, a call, a method link and a ternary are levels of `MAX_DEPTH` (1,000). A rule body's pipe takes the rest of the text into one error node. The profile is an input (`Ctx`) |
 | `src/parser/pipeline.rs` | A hunt's stages, subqueries, branches, lambdas and postfixes. No word of a stage is a lexer keyword: a stage re-kinds the word it reads. `stages` parses every expression of a stage from its own frame, and `Body::step`, a state machine, reads what stands between them: a subquery nests through the same few frames in every stage |
 | `src/s1ql.ungram`, `src/generated/ast.rs` | The tree's shape, and the typed AST `cargo xtask codegen` writes from it |
@@ -27,7 +28,7 @@ corpus is `crates/testdata/corpus/s1ql/` and, for the nodes only a hunt has,
 
 The files are the roles of ADR 0017's layout
 ([`docs/internal/adr/0017-language-crate-layout.md`](../../docs/internal/adr/0017-language-crate-layout.md)),
-and `cargo xtask check-languages` holds them there. The crate's one domain module is `src/distance.rs`.
+and `cargo xtask check-languages` holds them there. Its domain modules are `src/distance.rs` and `src/unreadable.rs`.
 
 ## Place
 
