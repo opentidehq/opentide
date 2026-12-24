@@ -17,7 +17,7 @@ use super::values::plain_pattern;
 use super::{Event, Flow, KEPT, Lowerer};
 
 /// The columns a module keeps through a `project`: the event's own.
-const EVENT: [&str; 4] = ["$time", "$arrived", "$id", "$source"];
+pub(super) const EVENT: [&str; 4] = ["$time", "$arrived", "$id", "$source"];
 
 /// The column that orders events.
 const TIMESTAMP: &str = "@timestamp";

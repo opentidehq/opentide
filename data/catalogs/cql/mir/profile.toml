@@ -164,3 +164,19 @@ reason = "The page says that the conversion is always unsigned, and not what a t
 [[open]]
 name = "split_empty"
 reason = "Whether split() keeps an event that does not have the array is not said."
+
+[[open]]
+name = "bucket_origin"
+reason = "Where bucket() starts its spans depends on the time zone of the search, or on a rule for spans that do not divide a day, which no page gives."
+
+[[open]]
+name = "empty_bucket"
+reason = "Release notes speak of results for empty buckets, and no page says whether bucket() gives a row for a span without events."
+
+[[open]]
+name = "correlate_time"
+reason = "The samples show the time of the first event, which is there the root's. Which of the two correlate() gives where they differ is not said."
+
+[[open]]
+name = "correlate_event"
+reason = "correlate() gives an `@id` and an `@ingesttimestamp` of its own, and no page says of which event."

@@ -10,7 +10,9 @@
 mod args;
 mod array;
 mod branch;
+mod buckets;
 mod call;
+mod correlate;
 mod expr;
 mod filter;
 mod format;
@@ -344,6 +346,11 @@ impl Lowerer<'_> {
 
     fn pipeline(&mut self, of: &ast::Pipeline, flow: &mut Flow) {
         let steps: Vec<ast::Step> = of.steps().collect();
+        self.stages(&steps, flow);
+    }
+
+    /// The stages of a pipeline, one after another.
+    fn stages(&mut self, steps: &[ast::Step], flow: &mut Flow) {
         for (i, step) in steps.iter().enumerate() {
             let changes = match step {
                 ast::Step::Filter(_) => names_groups(step),

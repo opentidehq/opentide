@@ -3820,29 +3820,6 @@
   ]
  },
  {
-  "name": "bucket counts by span of time",
-  "query": "bucket(1h)",
-  "covers": [
-   "function::bucket"
-  ],
-  "says": "documented",
-  "source": "https://library.humio.com/crowdstrike-query-language/functions-bucket.html",
-  "events": [
-   {
-    "fields": {}
-   },
-   {
-    "fields": {}
-   }
-  ],
-  "rows": [
-   {
-    "_bucket": 1767225600000,
-    "_count": 2
-   }
-  ]
- },
- {
   "name": "an aggregate reads every event",
   "query": "n=* | count()",
   "covers": [
@@ -8413,6 +8390,517 @@
   "rows": [
    {
     "_avg": 3.0
+   }
+  ]
+ },
+ {
+  "name": "bucket counts by span of time",
+  "query": "bucket(1h, timezone=UTC)",
+  "covers": [
+   "function::bucket"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-bucket.html",
+  "events": [
+   {
+    "fields": {},
+    "time": "2026-01-01T00:10:00Z"
+   },
+   {
+    "fields": {},
+    "time": "2026-01-01T00:50:00Z"
+   },
+   {
+    "fields": {},
+    "time": "2026-01-01T01:00:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_bucket": 0
+   }
+  },
+  "rows": [
+   {
+    "_bucket": 1767225600000,
+    "_count": 2
+   },
+   {
+    "_bucket": 1767229200000,
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "a span that divides a quarter needs no time zone",
+  "query": "bucket(5min, function=max(n, as=m))",
+  "covers": [
+   "function::bucket"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-bucket.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    },
+    "time": "2026-01-01T00:04:59Z"
+   },
+   {
+    "fields": {
+     "n": "2"
+    },
+    "time": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_bucket": 0
+   }
+  },
+  "rows": [
+   {
+    "_bucket": 1767225600000,
+    "m": 1.0
+   },
+   {
+    "_bucket": 1767225900000,
+    "m": 2.0
+   }
+  ]
+ },
+ {
+  "name": "bucket in a time zone starts its days there",
+  "query": "bucket(span=1d, timezone=\"+02:00\")",
+  "covers": [
+   "function::bucket"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-bucket.html",
+  "events": [
+   {
+    "fields": {},
+    "time": "2026-01-01T10:00:00Z"
+   },
+   {
+    "fields": {},
+    "time": "2026-01-01T22:30:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_bucket": 0
+   }
+  },
+  "rows": [
+   {
+    "_bucket": 1767218400000,
+    "_count": 1
+   },
+   {
+    "_bucket": 1767304800000,
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "timeChart is a bucket with a series",
+  "query": "timeChart(method, span=1min, function=count())",
+  "covers": [
+   "function::timeChart"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-timechart.html",
+  "events": [
+   {
+    "fields": {
+     "method": "GET"
+    },
+    "time": "2026-01-01T00:00:01Z"
+   },
+   {
+    "fields": {
+     "method": "POST"
+    },
+    "time": "2026-01-01T00:00:02Z"
+   },
+   {
+    "fields": {
+     "method": "GET"
+    },
+    "time": "2026-01-01T00:00:03Z"
+   },
+   {
+    "fields": {
+     "method": "GET"
+    },
+    "time": "2026-01-01T00:01:01Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_bucket": 0
+   }
+  },
+  "rows": [
+   {
+    "_bucket": 1767225600000,
+    "method": "GET",
+    "_count": 2
+   },
+   {
+    "_bucket": 1767225600000,
+    "method": "POST",
+    "_count": 1
+   },
+   {
+    "_bucket": 1767225660000,
+    "method": "GET",
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "correlate gives the first match of each root event",
+  "query": "correlate(A: {l=S} include: [n], B: {l=F} include: [n], C: {l=F} include: [n], globalConstraints=[u], sequence=true, within=10m) | table([A.n, B.n, C.n], sortby=[A.n, B.n, C.n])",
+  "covers": [
+   "function::correlate"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-correlate.html",
+  "events": [
+   {
+    "fields": {
+     "l": "S",
+     "u": "a",
+     "n": "1"
+    },
+    "time": "2026-01-01T07:01:00Z"
+   },
+   {
+    "fields": {
+     "l": "S",
+     "u": "a",
+     "n": "2"
+    },
+    "time": "2026-01-01T07:02:00Z"
+   },
+   {
+    "fields": {
+     "l": "F",
+     "u": "a",
+     "n": "3"
+    },
+    "time": "2026-01-01T07:03:00Z"
+   },
+   {
+    "fields": {
+     "l": "F",
+     "u": "a",
+     "n": "4"
+    },
+    "time": "2026-01-01T07:04:00Z"
+   },
+   {
+    "fields": {
+     "l": "F",
+     "u": "a",
+     "n": "5"
+    },
+    "time": "2026-01-01T07:08:00Z"
+   },
+   {
+    "fields": {
+     "l": "F",
+     "u": "a",
+     "n": "6"
+    },
+    "time": "2026-01-01T07:10:00Z"
+   }
+  ],
+  "rows": [
+   {
+    "A.n": "1",
+    "B.n": "3",
+    "C.n": "4"
+   },
+   {
+    "A.n": "2",
+    "B.n": "3",
+    "C.n": "4"
+   }
+  ]
+ },
+ {
+  "name": "correlate with two matches for each root event",
+  "query": "correlate(A: {l=S} include: [n], B: {l=F} include: [n], C: {l=F} include: [n], globalConstraints=[u], sequence=true, within=10m, maxPerRoot=2) | table([A.n, B.n, C.n], sortby=[A.n, B.n, C.n])",
+  "covers": [
+   "function::correlate"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-correlate.html",
+  "events": [
+   {
+    "fields": {
+     "l": "S",
+     "u": "a",
+     "n": "1"
+    },
+    "time": "2026-01-01T07:01:00Z"
+   },
+   {
+    "fields": {
+     "l": "S",
+     "u": "a",
+     "n": "2"
+    },
+    "time": "2026-01-01T07:02:00Z"
+   },
+   {
+    "fields": {
+     "l": "F",
+     "u": "a",
+     "n": "3"
+    },
+    "time": "2026-01-01T07:03:00Z"
+   },
+   {
+    "fields": {
+     "l": "F",
+     "u": "a",
+     "n": "4"
+    },
+    "time": "2026-01-01T07:04:00Z"
+   },
+   {
+    "fields": {
+     "l": "F",
+     "u": "a",
+     "n": "5"
+    },
+    "time": "2026-01-01T07:08:00Z"
+   },
+   {
+    "fields": {
+     "l": "F",
+     "u": "a",
+     "n": "6"
+    },
+    "time": "2026-01-01T07:10:00Z"
+   }
+  ],
+  "rows": [
+   {
+    "A.n": "1",
+    "B.n": "3",
+    "C.n": "4"
+   },
+   {
+    "A.n": "1",
+    "B.n": "3",
+    "C.n": "5"
+   },
+   {
+    "A.n": "2",
+    "B.n": "3",
+    "C.n": "4"
+   },
+   {
+    "A.n": "2",
+    "B.n": "3",
+    "C.n": "5"
+   }
+  ]
+ },
+ {
+  "name": "correlate keeps to the order and the time given",
+  "query": "correlate(A: {l=S} include: [n], B: {l=F | u <=> A.u}, sequence=true, within=2m) | select([A.n, A.u, B.u])",
+  "covers": [
+   "function::correlate"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-correlate.html",
+  "events": [
+   {
+    "fields": {
+     "l": "F",
+     "u": "a",
+     "n": "0"
+    },
+    "time": "2026-01-01T07:01:00Z"
+   },
+   {
+    "fields": {
+     "l": "S",
+     "u": "a",
+     "n": "1"
+    },
+    "time": "2026-01-01T07:02:00Z"
+   },
+   {
+    "fields": {
+     "l": "F",
+     "u": "a",
+     "n": "2"
+    },
+    "time": "2026-01-01T07:05:00Z"
+   },
+   {
+    "fields": {
+     "l": "S",
+     "u": "a",
+     "n": "3"
+    },
+    "time": "2026-01-01T07:06:00Z"
+   },
+   {
+    "fields": {
+     "l": "F",
+     "u": "a",
+     "n": "4"
+    },
+    "time": "2026-01-01T07:08:00Z"
+   },
+   {
+    "fields": {
+     "l": "F",
+     "u": "b",
+     "n": "5"
+    },
+    "time": "2026-01-01T07:08:00Z"
+   }
+  ],
+  "rows": [
+   {
+    "A.n": "3",
+    "A.u": "a",
+    "B.u": "a"
+   }
+  ]
+ },
+ {
+  "name": "correlate takes events in any order unless told",
+  "query": "correlate(A: {l=S}, B: {l=F | u <=> A.w}, within=5m, includeConstraintValues=false) | select([@timestamp])",
+  "covers": [
+   "function::correlate"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-correlate.html",
+  "events": [
+   {
+    "fields": {
+     "l": "F",
+     "u": "a"
+    },
+    "time": "2026-01-01T07:01:00Z"
+   },
+   {
+    "fields": {
+     "l": "S",
+     "w": "a"
+    },
+    "time": "2026-01-01T07:05:00Z"
+   },
+   {
+    "fields": {
+     "l": "F"
+    },
+    "time": "2026-01-01T07:20:00Z"
+   },
+   {
+    "fields": {
+     "l": "S"
+    },
+    "time": "2026-01-01T07:21:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:correlate_time": 0
+   }
+  },
+  "rows": [
+   {
+    "@timestamp": 1767250860000
+   }
+  ]
+ },
+ {
+  "name": "correlate links to a query written later",
+  "query": "correlate(A: {l=S | u <=> B.v}, B: {l=F}, sequence=true) | select([A.u, B.v])",
+  "covers": [
+   "function::correlate"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-correlate.html",
+  "events": [
+   {
+    "fields": {
+     "l": "S",
+     "u": "a",
+     "v": "b"
+    },
+    "time": "2026-01-01T07:01:00Z"
+   },
+   {
+    "fields": {
+     "l": "F",
+     "u": "b",
+     "v": "a"
+    },
+    "time": "2026-01-01T07:05:00Z"
+   },
+   {
+    "fields": {
+     "l": "F",
+     "u": "a",
+     "v": "b"
+    },
+    "time": "2026-01-01T07:06:00Z"
+   }
+  ],
+  "rows": [
+   {
+    "A.u": "a",
+    "B.v": "a"
+   }
+  ]
+ },
+ {
+  "name": "correlate reads the rows of the stages before and in its queries",
+  "query": "k := lower(u) | l=* | correlate(A: {l=S | k <=> B.z}, B: {l=F | z := lower(v)} include: [z], sequence=true) | select([A.k, B.z])",
+  "covers": [
+   "function::correlate"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-correlate.html",
+  "events": [
+   {
+    "fields": {
+     "l": "S",
+     "u": "X"
+    },
+    "time": "2026-01-01T07:01:00Z"
+   },
+   {
+    "fields": {
+     "l": "F",
+     "v": "x"
+    },
+    "time": "2026-01-01T07:05:00Z"
+   },
+   {
+    "fields": {
+     "l": "G",
+     "v": "x"
+    },
+    "time": "2026-01-01T07:06:00Z"
+   }
+  ],
+  "rows": [
+   {
+    "A.k": "x",
+    "B.z": "x"
    }
   ]
  }

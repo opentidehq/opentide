@@ -196,7 +196,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-bitfiel
 [[row]]
 of = "function"
 names = ["bucket"]
-code = "a group by the time bin of `span` and the fields"
+code = "a group by the time bin of `span` and the fields; where a span starts is open without a time zone, unless every clock agrees; `unit` and a named zone are a box"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-bucket.html"
 
@@ -259,7 +259,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-copyeve
 [[row]]
 of = "function"
 names = ["correlate"]
-box = { why = "unsupported" }
+code = "a sequence with a step for each query, in any order unless `sequence=true`, and the first matches of each root event; `aggregation`, `jitterTolerance`, `includeMatchesOnceOnly=true` and an order by a field that is no time are a box"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-correlate.html"
 
@@ -1309,7 +1309,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-time-ye
 [[row]]
 of = "function"
 names = ["timeChart"]
-box = { why = "unsupported" }
+code = "a bucket() whose field is `series`"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-timechart.html"
 

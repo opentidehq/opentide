@@ -99,7 +99,7 @@ impl Lowerer<'_> {
             }
             "groupBy" => self.group_by(call, flow, at),
             "top" => self.top(call, flow, at),
-            "bucket" => self.bucket(call, flow, at),
+            "bucket" | "timeChart" => self.bucket(call, flow, at),
             "head" | "tail" => self.ends(call, flow, at),
             "sort" => self.sort(call, flow, at),
             "table" => self.table(call, flow, at),
@@ -111,6 +111,7 @@ impl Lowerer<'_> {
             "splitString" if call.get("index").is_none() => self.split_list(call, flow, at),
             "array:filter" | "array:append" => self.array_step(call, flow, at),
             "array:reduceAll" => self.reduce_all(call, flow, at),
+            "correlate" => self.correlate(call, flow, at),
             "createEvents" => self.create_events(call, flow, at),
             "dropEvent" => self.drop_event(call, flow, at),
             "eval" => self.eval(call, flow, at),
@@ -585,7 +586,7 @@ impl Lowerer<'_> {
     }
 
     /// Whether nothing was done yet to the events.
-    fn only_source(&self, flow: &Flow) -> bool {
+    pub(super) fn only_source(&self, flow: &Flow) -> bool {
         matches!(
             under(flow.plan.draft(), "node").map(|n| &n.kind),
             Some(Kind::Str(node)) if node == "source"
