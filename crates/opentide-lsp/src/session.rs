@@ -1270,6 +1270,10 @@ pub(crate) struct Session {
     /// The Tide field catalogs the engine has installed: the ones the models
     /// generate for the root of the last request ([`Session::host`]).
     installed_catalog: RefCell<Option<Arc<opentide_analysis::Catalog>>>,
+    /// The fields of the catalog last installed for each root, kept built
+    /// while they are the root's: requests that alternate between roots
+    /// install each root's in turn, and parse neither again.
+    held_fields: RefCell<HashMap<Option<usize>, opentide_highlight::TideFieldsHold>>,
     /// The catalog each root last had installed for it ([`install_field_catalog`](Self::install_field_catalog)).
     sightings: RefCell<CatalogSightings>,
 }
@@ -1859,6 +1863,9 @@ impl Session {
                 // ready, after the declarations were installed.
                 self.active.set(None);
                 installed.replace(catalog);
+                if let Some(fields) = opentide_highlight::installed_tide_fields() {
+                    self.held_fields.borrow_mut().insert(root, fields);
+                }
             }
             Err(err) => self.log_warning(&format!(
                 "opentide-lsp: the generated field catalog does not install: {err}"
@@ -4417,6 +4424,7 @@ mod tests {
                 .collect()
         };
         assert_eq!(codes(&session), ["kql_table_not_declared"]);
+        assert!(session.held_fields.borrow().contains_key(&None));
         // As if they arrived only now, once the declarations were installed.
         session.installed_catalog.borrow_mut().take();
         assert_eq!(codes(&session), ["kql_table_not_declared"]);

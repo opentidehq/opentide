@@ -7,7 +7,7 @@
 use crate::tide::IndexedObject;
 use crate::tide::yaml_path::{YamlCursor, document_schema_id, yaml_cursor};
 use opentide_core::{CompletionItem, Position, offset_to_position};
-use opentide_highlight::{TideField, load_tide_fields, tide_children, tide_field_at};
+use opentide_highlight::{TideField, TideFieldRef, load_tide_fields, tide_children, tide_field_at};
 
 #[derive(Debug, Clone)]
 pub struct TideInlay {
@@ -58,7 +58,7 @@ pub fn field_markdown(field: &TideField) -> String {
     md
 }
 
-fn field_for(source: &str, cursor: &YamlCursor) -> Option<&'static TideField> {
+fn field_for(source: &str, cursor: &YamlCursor) -> Option<TideFieldRef> {
     let path = cursor.field_path();
     if path.is_empty() {
         return None;
@@ -72,7 +72,7 @@ fn field_for(source: &str, cursor: &YamlCursor) -> Option<&'static TideField> {
         .filter_map(|family| tide_field_at(family, &path))
         .collect();
     match matches.as_slice() {
-        [field] => Some(*field),
+        [field] => Some(field.clone()),
         _ => None,
     }
 }
@@ -120,7 +120,7 @@ pub fn hover_tide_scoped(
         return Some(md);
     }
     if cursor.on_key {
-        return field_for(source, &cursor).map(|field| hover_markdown(field, &cursor));
+        return field_for(source, &cursor).map(|field| hover_markdown(&field, &cursor));
     }
     if let Some(value) = cursor
         .value
@@ -153,7 +153,7 @@ pub fn hover_tide_scoped(
             }
         }
         if let Some(field) = field_for(source, &cursor) {
-            if let Some(md) = enum_hover(field, value) {
+            if let Some(md) = enum_hover(&field, value) {
                 return Some(md);
             }
             if field.default_value.as_deref() == Some(value) {
@@ -164,7 +164,7 @@ pub fn hover_tide_scoped(
             }
         }
     }
-    field_for(source, &cursor).map(|field| hover_markdown(field, &cursor))
+    field_for(source, &cursor).map(|field| hover_markdown(&field, &cursor))
 }
 
 pub fn completions_tide(
@@ -263,7 +263,7 @@ fn complete_keys(cursor: &YamlCursor, schema: &str) -> Vec<CompletionItem> {
             };
             CompletionItem::new(field.name.clone(), "property")
                 .with_detail(format!("{ty} · {req}"))
-                .with_docs(field_markdown(field))
+                .with_docs(field_markdown(&field))
         })
         .collect()
 }
@@ -361,10 +361,10 @@ fn complete_values(
     if field.hidden {
         return Vec::new();
     }
-    let prefix = value_prefix(cursor, Some(field));
+    let prefix = value_prefix(cursor, Some(&field));
     let lowered = prefix.to_lowercase();
     // Looked up once for the field: most fields name no vocabulary.
-    let (references, scoped) = opentide_highlight::tide_field_vocab(field);
+    let (references, scoped) = opentide_highlight::tide_field_vocab(&field);
     let mut items = Vec::new();
     for (index, value) in field.enum_values.iter().enumerate() {
         let entry = (!references.is_empty())
@@ -425,7 +425,10 @@ pub fn resolve_completion(mut item: CompletionItem) -> CompletionItem {
         return item;
     }
     let field = field_from_detail(item.detail.as_deref());
-    if let Some(markdown) = field.and_then(|field| vocab_markdown(field, &item.label)) {
+    if let Some(markdown) = field
+        .as_ref()
+        .and_then(|field| vocab_markdown(field, &item.label))
+    {
         return item.with_docs(markdown);
     }
     if let Some(field) = field
@@ -450,7 +453,7 @@ pub fn resolve_completion(mut item: CompletionItem) -> CompletionItem {
         }
     }
     if let Some(field) = resolve_field_by_name(&item.label) {
-        item = item.with_docs(field_markdown(field));
+        item = item.with_docs(field_markdown(&field));
         if item.detail.is_none() {
             let ty = if field.type_name.is_empty() {
                 "field".to_string()
@@ -463,23 +466,23 @@ pub fn resolve_completion(mut item: CompletionItem) -> CompletionItem {
     item
 }
 
-fn field_from_detail(detail: Option<&str>) -> Option<&'static TideField> {
+fn field_from_detail(detail: Option<&str>) -> Option<TideFieldRef> {
     let detail = detail?;
     let (schema, path) = detail.split_once(' ')?;
     tide_field_at(schema, path)
 }
 
 /// Name-only resolve prefers the document-root field (`path == name`).
-fn resolve_field_by_name(label: &str) -> Option<&'static TideField> {
+fn resolve_field_by_name(label: &str) -> Option<TideFieldRef> {
     let named: Vec<_> = load_tide_fields()
         .into_iter()
         .filter(|field| field.name == label)
         .collect();
     named
         .iter()
-        .copied()
         .find(|field| field.path == label)
-        .or_else(|| (named.len() == 1).then(|| named[0]))
+        .or_else(|| named.first().filter(|_| named.len() == 1))
+        .cloned()
 }
 
 pub(super) fn document_uuid(source: &str) -> Option<String> {

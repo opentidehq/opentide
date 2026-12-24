@@ -830,7 +830,7 @@ pub fn bundled_catalog() -> Catalog {
 }
 
 /// The opentide version the Tide field catalog in use was generated from.
-pub fn catalog_version() -> &'static str {
+pub fn catalog_version() -> String {
     opentide_highlight::tide_catalog_version()
 }
 

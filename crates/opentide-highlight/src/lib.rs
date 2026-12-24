@@ -31,7 +31,7 @@ use vstd::prelude::*;
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use thiserror::Error;
 
 pub use engine::{AnalyzeResult, Profile, QueryEngine, Setting};
@@ -165,6 +165,44 @@ impl TideCatalog {
             return Some(family);
         }
         self.newest.get(family).map(String::as_str)
+    }
+}
+
+/// A field of a Tide catalog, read as a [`TideField`]. It shares the
+/// ownership of its catalog: a workspace's catalog lives as long as
+/// something reads it, and no longer (#4795).
+#[derive(Clone)]
+pub struct TideFieldRef {
+    catalog: Arc<TideCatalog>,
+    /// The field's place in the catalog's list, which every ref is made with.
+    index: usize,
+}
+
+impl std::ops::Deref for TideFieldRef {
+    type Target = TideField;
+
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "`TideCatalog::field` checks the index, and a catalog never changes"
+    )]
+    fn deref(&self) -> &TideField {
+        &self.catalog.fields[self.index]
+    }
+}
+
+impl TideCatalog {
+    /// The place of the field at `schema` and `path` ([`tide_field_at`]).
+    fn index_of(&self, schema: &str, path: &str) -> Option<usize> {
+        let key = self.resolve(schema)?;
+        self.by_path.get(key)?.get(path).copied()
+    }
+
+    /// The field at `index` of `catalog`'s list.
+    fn field(catalog: &Arc<Self>, index: usize) -> Option<TideFieldRef> {
+        (index < catalog.fields.len()).then(|| TideFieldRef {
+            catalog: Arc::clone(catalog),
+            index,
+        })
     }
 }
 
@@ -312,34 +350,53 @@ fn catalog_of(file: TideFieldsFile) -> TideCatalog {
     }
 }
 
-fn bundled_tide_catalog() -> &'static TideCatalog {
-    static CATALOG: OnceLock<TideCatalog> = OnceLock::new();
-    CATALOG.get_or_init(|| catalog_of(bundled_file()))
+fn bundled_tide_catalog() -> &'static Arc<TideCatalog> {
+    static CATALOG: OnceLock<Arc<TideCatalog>> = OnceLock::new();
+    CATALOG.get_or_init(|| Arc::new(catalog_of(bundled_file())))
 }
 
-/// The workspace catalog a host installed, and the text it was built from.
-type InstalledCatalog = Option<(&'static TideCatalog, u64)>;
-
-fn installed_tide_catalog() -> &'static RwLock<InstalledCatalog> {
-    static INSTALLED: OnceLock<RwLock<InstalledCatalog>> = OnceLock::new();
-    INSTALLED.get_or_init(|| RwLock::new(None))
-}
+/// The workspace catalog a host installed ([`install_tide_fields`]).
+static INSTALLED: RwLock<Option<Arc<TideCatalog>>> = RwLock::new(None);
 
 /// The catalog a host set in place of the bundled one ([`set_default_tide_fields`]).
-fn default_tide_catalog() -> &'static RwLock<Option<&'static TideCatalog>> {
-    static DEFAULT: OnceLock<RwLock<Option<&'static TideCatalog>>> = OnceLock::new();
-    DEFAULT.get_or_init(|| RwLock::new(None))
+static DEFAULT: RwLock<Option<Arc<TideCatalog>>> = RwLock::new(None);
+
+/// The catalog in `place`.
+fn catalog_in(place: &RwLock<Option<Arc<TideCatalog>>>) -> Option<Arc<TideCatalog>> {
+    place
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+/// Put `catalog` in `place`.
+fn put_catalog(place: &RwLock<Option<Arc<TideCatalog>>>, catalog: Option<Arc<TideCatalog>>) {
+    *place
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = catalog;
+}
+
+/// A workspace's catalog, kept built while this lives ([`installed_tide_fields`]).
+#[derive(Clone)]
+pub struct TideFieldsHold {
+    _catalog: Arc<TideCatalog>,
+}
+
+/// The workspace catalog installed ([`install_tide_fields`]), kept built
+/// until the hold drops: a host that installs one workspace's catalog and
+/// then another's in turn holds both, and builds each once.
+pub fn installed_tide_fields() -> Option<TideFieldsHold> {
+    catalog_in(&INSTALLED).map(|catalog| TideFieldsHold { _catalog: catalog })
 }
 
 thread_local! {
     /// The catalog this thread uses instead of the installed one
     /// ([`scope_tide_fields`]).
-    static SCOPED_TIDE_CATALOG: std::cell::Cell<Scoped> =
-        const { std::cell::Cell::new(Scoped::None) };
+    static SCOPED_TIDE_CATALOG: std::cell::RefCell<Scoped> =
+        const { std::cell::RefCell::new(Scoped::None) };
 }
 
 /// A thread's own field catalog ([`scope_tide_fields`]).
-#[derive(Clone, Copy)]
 enum Scoped {
     /// None: the installed one, else the host's, else the bundled one.
     None,
@@ -347,7 +404,7 @@ enum Scoped {
     Default,
     /// The workspace's own catalog, which wins over the thread's installed one, the host's
     /// and the bundled one.
-    Workspace(&'static TideCatalog),
+    Workspace(Arc<TideCatalog>),
 }
 
 /// While it lives, the Tide field catalog of [`scope_tide_fields`] is the one
@@ -361,7 +418,8 @@ pub struct TideFieldsScope {
 
 impl Drop for TideFieldsScope {
     fn drop(&mut self) {
-        SCOPED_TIDE_CATALOG.with(|scoped| scoped.set(self.previous));
+        let previous = std::mem::replace(&mut self.previous, Scoped::None);
+        SCOPED_TIDE_CATALOG.with(|scoped| scoped.replace(previous));
     }
 }
 
@@ -387,23 +445,31 @@ pub fn scope_tide_fields(json: Option<&str>) -> Result<TideFieldsScope, Highligh
     })
 }
 
-fn tide_catalog() -> &'static TideCatalog {
-    match SCOPED_TIDE_CATALOG.with(std::cell::Cell::get) {
-        Scoped::Workspace(catalog) => return catalog,
-        Scoped::Default => {}
-        Scoped::None => {
-            let installed = installed_tide_catalog()
+/// `read` of the catalog in use, borrowed where it is kept: a lookup runs for
+/// each key of a document, and sharing the ownership costs more than it does.
+/// `read` looks nothing up itself (the lock is held).
+fn with_tide_catalog<R>(read: impl FnOnce(&Arc<TideCatalog>) -> R) -> R {
+    SCOPED_TIDE_CATALOG.with(|scoped| {
+        let place = match &*scoped.borrow() {
+            Scoped::Workspace(catalog) => return read(catalog),
+            Scoped::Default => None,
+            Scoped::None => Some(&INSTALLED),
+        };
+        for place in place.into_iter().chain([&DEFAULT]) {
+            let catalog = place
                 .read()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if let Some((catalog, _)) = *installed {
-                return catalog;
+            if let Some(catalog) = &*catalog {
+                return read(catalog);
             }
         }
-    }
-    let default = default_tide_catalog()
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    default.unwrap_or_else(bundled_tide_catalog)
+        read(bundled_tide_catalog())
+    })
+}
+
+/// The catalog in use.
+fn tide_catalog() -> Arc<TideCatalog> {
+    with_tide_catalog(Arc::clone)
 }
 
 fn text_hash(text: &str) -> u64 {
@@ -418,40 +484,53 @@ fn text_hash(text: &str) -> u64 {
 /// `opentide generate schemas` writes it to `.opentide/lsp/catalogs/generated/`.
 /// `None` goes back to the bundled catalog. Process-wide: every thread sees it.
 ///
-/// Fields are handed out as `&'static`, so each distinct catalog is kept for
-/// the life of the process. A catalog is built once per distinct text, so a
-/// host may install on every workspace load without growing memory.
+/// A catalog is built once per distinct text for as long as something uses it,
+/// and is freed after ([`installed_tide_fields`] holds one).
 pub fn install_tide_fields(json: Option<&str>) -> Result<(), HighlightError> {
-    let mut installed = installed_tide_catalog()
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let Some(json) = json else {
-        *installed = None;
-        return Ok(());
-    };
-    let hash = text_hash(json);
-    *installed = Some((built_tide_catalog(json)?, hash));
+    put_catalog(&INSTALLED, json.map(built_tide_catalog).transpose()?);
     Ok(())
 }
 
-/// The catalog built from `json`, built once per distinct text and kept for
-/// the life of the process (its fields are handed out as `&'static`).
-fn built_tide_catalog(json: &str) -> Result<&'static TideCatalog, HighlightError> {
+/// The catalogs built from a text and still in use.
+struct Built {
+    /// Each by the hash of its text.
+    alive: Vec<(u64, Weak<TideCatalog>)>,
+    /// The one last asked for, kept: a host that enters the same catalog for
+    /// one check after another ([`scope_tide_fields`]) does not build it for
+    /// each.
+    last: Option<Arc<TideCatalog>>,
+}
+
+/// The catalog built from `json`, built once per distinct text while it is in
+/// use.
+fn built_tide_catalog(json: &str) -> Result<Arc<TideCatalog>, HighlightError> {
+    static BUILT: Mutex<Built> = Mutex::new(Built {
+        alive: Vec::new(),
+        last: None,
+    });
     let hash = text_hash(json);
-    static BUILT: OnceLock<Mutex<Vec<(u64, &'static TideCatalog)>>> = OnceLock::new();
     let mut built = BUILT
-        .get_or_init(|| Mutex::new(Vec::new()))
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((_, catalog)) = built.iter().find(|(seen, _)| *seen == hash) {
-        return Ok(catalog);
-    }
-    let catalog = build_tide_catalog(json).map_err(HighlightError::Catalog)?;
-    if catalog.fields.is_empty() {
-        return Err(HighlightError::EmptyCatalog);
-    }
-    let catalog: &'static TideCatalog = Box::leak(Box::new(catalog));
-    built.push((hash, catalog));
+    let known = built
+        .alive
+        .iter()
+        .find(|(seen, _)| *seen == hash)
+        .and_then(|(_, catalog)| catalog.upgrade());
+    let catalog = match known {
+        Some(catalog) => catalog,
+        None => {
+            let catalog = build_tide_catalog(json).map_err(HighlightError::Catalog)?;
+            if catalog.fields.is_empty() {
+                return Err(HighlightError::EmptyCatalog);
+            }
+            let catalog = Arc::new(catalog);
+            built.alive.retain(|(_, known)| known.strong_count() > 0);
+            built.alive.push((hash, Arc::downgrade(&catalog)));
+            catalog
+        }
+    };
+    built.last = Some(Arc::clone(&catalog));
     Ok(catalog)
 }
 
@@ -460,10 +539,7 @@ fn built_tide_catalog(json: &str) -> Result<&'static TideCatalog, HighlightError
 /// from its own models (opentide) is never behind the snapshot compiled in.
 /// `None` goes back to the bundled catalog. Process-wide.
 pub fn set_default_tide_fields(json: Option<&str>) -> Result<(), HighlightError> {
-    let catalog = json.map(built_tide_catalog).transpose()?;
-    *default_tide_catalog()
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = catalog;
+    put_catalog(&DEFAULT, json.map(built_tide_catalog).transpose()?);
     Ok(())
 }
 
@@ -471,31 +547,28 @@ pub fn set_default_tide_fields(json: Option<&str>) -> Result<(), HighlightError>
 /// ([`install_tide_fields`], or this thread's [`scope_tide_fields`]) rather
 /// than the bundled snapshot.
 pub fn tide_catalog_is_workspace() -> bool {
-    match SCOPED_TIDE_CATALOG.with(std::cell::Cell::get) {
+    SCOPED_TIDE_CATALOG.with(|scoped| match &*scoped.borrow() {
         Scoped::Workspace(_) => true,
         Scoped::Default => false,
-        Scoped::None => installed_tide_catalog()
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .is_some(),
-    }
+        Scoped::None => catalog_in(&INSTALLED).is_some(),
+    })
 }
 
-pub fn tide_catalog_version() -> &'static str {
-    tide_catalog().opentide.as_str()
+pub fn tide_catalog_version() -> String {
+    tide_catalog().opentide.clone()
 }
 
-pub fn load_tide_fields() -> Vec<&'static TideField> {
-    tide_catalog().fields.iter().collect()
+pub fn load_tide_fields() -> Vec<TideFieldRef> {
+    let catalog = tide_catalog();
+    (0..catalog.fields.len())
+        .filter_map(|index| TideCatalog::field(&catalog, index))
+        .collect()
 }
 
 /// Field at `schema` and dotted YAML path. `schema` is the object's schema
 /// id (`rule::1.0`), or a family (`rule`) for its newest revision.
-pub fn tide_field_at(schema: &str, path: &str) -> Option<&'static TideField> {
-    let catalog = tide_catalog();
-    let key = catalog.resolve(schema)?;
-    let index = *catalog.by_path.get(key)?.get(path)?;
-    catalog.fields.get(index)
+pub fn tide_field_at(schema: &str, path: &str) -> Option<TideFieldRef> {
+    with_tide_catalog(|catalog| TideCatalog::field(catalog, catalog.index_of(schema, path)?))
 }
 
 /// The bundled fields' vocabularies by schema and path: the references, and whether the values
@@ -532,7 +605,7 @@ pub fn tide_field_vocab(field: &TideField) -> (&[String], bool) {
 }
 
 /// Every field of `schema`'s revision (see [`tide_field_at`]), in catalog order.
-pub fn tide_fields_of(schema: &str) -> Vec<&'static TideField> {
+pub fn tide_fields_of(schema: &str) -> Vec<TideFieldRef> {
     let catalog = tide_catalog();
     let Some(key) = catalog.resolve(schema) else {
         return Vec::new();
@@ -545,7 +618,7 @@ pub fn tide_fields_of(schema: &str) -> Vec<&'static TideField> {
     indexes.sort_unstable();
     indexes
         .into_iter()
-        .filter_map(|index| catalog.fields.get(index))
+        .filter_map(|index| TideCatalog::field(&catalog, index))
         .collect()
 }
 
@@ -554,34 +627,24 @@ pub fn tide_fields_of(schema: &str) -> Vec<&'static TideField> {
 /// legacy keys it accepts. A catalog without a `schemas` map (an older
 /// `opentide generate schemas`) gives an open root. `None` when no revision
 /// of the family is in the catalog.
-pub fn tide_schema_root(schema: &str) -> Option<(&'static str, &'static TideSchemaRoot)> {
-    static OPEN: OnceLock<TideSchemaRoot> = OnceLock::new();
+pub fn tide_schema_root(schema: &str) -> Option<(String, TideSchemaRoot)> {
     let catalog = tide_catalog();
     let (key, _) = catalog.by_path.get_key_value(catalog.resolve(schema)?)?;
-    let root = catalog
-        .schemas
-        .get(key)
-        .unwrap_or_else(|| OPEN.get_or_init(TideSchemaRoot::default));
-    Some((key.as_str(), root))
+    let root = catalog.schemas.get(key).cloned().unwrap_or_default();
+    Some((key.clone(), root))
 }
 
 /// Direct children of `parent_path` (empty string = document root).
-pub fn tide_children(schema: &str, parent_path: &str) -> Vec<&'static TideField> {
-    let catalog = tide_catalog();
-    let Some(key) = catalog.resolve(schema) else {
-        return Vec::new();
-    };
-    catalog
-        .children
-        .get(key)
-        .and_then(|by_parent| by_parent.get(parent_path))
-        .map(|indexes| {
-            indexes
-                .iter()
-                .filter_map(|index| catalog.fields.get(*index))
-                .collect()
-        })
-        .unwrap_or_default()
+pub fn tide_children(schema: &str, parent_path: &str) -> Vec<TideFieldRef> {
+    with_tide_catalog(|catalog| {
+        catalog
+            .resolve(schema)
+            .and_then(|key| catalog.children.get(key)?.get(parent_path))
+            .into_iter()
+            .flatten()
+            .filter_map(|index| TideCatalog::field(catalog, *index))
+            .collect()
+    })
 }
 
 fn static_capture(capture: Option<&str>) -> &'static str {
@@ -596,7 +659,11 @@ fn static_capture(capture: Option<&str>) -> &'static str {
 
 /// HighlightSpec capture for a path inside a known object family.
 pub fn tide_key_capture_at(schema: &str, path: &str) -> &'static str {
-    static_capture(tide_field_at(schema, path).map(|field| field.capture.as_str()))
+    static_capture(
+        tide_field_at(schema, path)
+            .as_ref()
+            .map(|field| field.capture.as_str()),
+    )
 }
 
 /// Name-only capture. Root keys win when the same name is also a nested property.
@@ -2328,7 +2395,10 @@ mod tests {
         assert!(!load_tide_fields().is_empty());
         let bundled: serde_json::Value =
             serde_json::from_str(tide_fields_json()).expect("fields.json");
-        assert_eq!(Some(tide_catalog_version()), bundled["opentide"].as_str());
+        assert_eq!(
+            Some(tide_catalog_version().as_str()),
+            bundled["opentide"].as_str()
+        );
         assert_eq!(tide_key_capture("description"), "tide.property");
         assert_eq!(tide_key_capture("alert"), "tide.property");
         assert_eq!(tide_key_capture("response"), "tide.property");
@@ -2613,6 +2683,30 @@ mod tests {
         assert_eq!(cut("é😀x", 2, 7), "😀x");
     }
 
+    /// #4795: a catalog lives while something uses it, and is built once in
+    /// that time; one that nothing uses any more is freed, so a workspace
+    /// whose configuration keeps changing does not keep each of its catalogs.
+    #[test]
+    fn a_catalog_nothing_uses_is_freed() {
+        let text = |version: u32| {
+            format!(
+                r#"{{"opentide": "{version}", "fields": [{{"schema": "rule", "path": "é😀", "name": "é😀"}}]}}"#
+            )
+        };
+        let built = |version| super::built_tide_catalog(&text(version)).expect("a catalog");
+        let held = built(0);
+        let field = super::TideCatalog::field(&built(1), 0).expect("its field");
+        let gone: Vec<_> = (2..10)
+            .map(|version| std::sync::Arc::downgrade(&built(version)))
+            .collect();
+        assert!(std::sync::Arc::ptr_eq(&built(0), &held), "held, so kept");
+        assert!(gone.iter().all(|catalog| catalog.upgrade().is_none()));
+        // A field keeps the catalog it is of.
+        assert_eq!(field.path, "é😀");
+        assert!(std::sync::Arc::ptr_eq(&built(1), &field.catalog));
+        assert!(super::TideCatalog::field(&held, 1).is_none());
+    }
+
     #[test]
     fn each_revision_has_its_own_fields() {
         // metadata.reviewed is a rule::1.1 field.
@@ -2622,8 +2716,8 @@ mod tests {
         assert!(tide_field_at("rule", "metadata.reviewed").is_some());
         assert!(tide_field_at("rule::9.9", "metadata.reviewed").is_some());
         let root = |schema| tide_schema_root(schema).map(|(key, root)| (key, root.closed));
-        assert_eq!(root("rule"), Some(("rule::1.1", true)));
-        assert_eq!(root("rule::1.0"), Some(("rule::1.0", true)));
+        assert_eq!(root("rule"), Some(("rule::1.1".to_owned(), true)));
+        assert_eq!(root("rule::1.0"), Some(("rule::1.0".to_owned(), true)));
         assert_eq!(root("unknown::1.0"), None);
         // opentide#745 retired the objective's root `composition` and the
         // splunk::2.x `search`: no legacy table accepts them any more.

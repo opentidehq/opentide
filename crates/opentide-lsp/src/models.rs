@@ -17,7 +17,7 @@ use opentide_schema::generate::schema::Sources;
 use opentide_schema::tree::NodeRef;
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{Configuration, Workspace};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// The configuration schemas `opentide-schema` generates, built once per
 /// process.
@@ -147,6 +147,43 @@ pub(crate) struct FieldCatalog {
     building: Option<(Arc<Configuration>, std::thread::JoinHandle<Arc<Catalog>>)>,
 }
 
+/// The catalogs of one configuration, once generated.
+type Slot = Arc<OnceLock<Arc<Catalog>>>;
+
+/// The last configuration catalogs were asked for, and where they are or
+/// will be: roots with one configuration (the folders of a workspace, a
+/// server started again in the same process) generate its catalogs once
+/// between them, and a root that asks while another generates them waits for
+/// those on its own thread.
+struct Generated(Mutex<Option<(NodeRef, Slot)>>);
+
+/// The process's.
+static GENERATED: Generated = Generated::new();
+
+impl Generated {
+    const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    /// Where `config`'s catalogs are, or will be.
+    fn slot(&self, config: &NodeRef) -> Slot {
+        let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        match &*last {
+            Some((of, slot)) if of == config => Arc::clone(slot),
+            _ => {
+                let slot = Slot::default();
+                *last = Some((config.clone(), Arc::clone(&slot)));
+                slot
+            }
+        }
+    }
+}
+
+/// `slot`'s catalogs, generated for `config` if nothing has yet.
+fn fill(slot: &Slot, config: &NodeRef) -> Arc<Catalog> {
+    Arc::clone(slot.get_or_init(|| Arc::new(build(&sources(config)))))
+}
+
 /// Whether two configurations generate the same catalogs: the same
 /// resolution, or equal trees.
 fn same(a: &Arc<Configuration>, b: &Arc<Configuration>) -> bool {
@@ -180,10 +217,12 @@ impl FieldCatalog {
             self.built = Some((Arc::clone(config), Arc::clone(&catalog)));
             return Some(catalog);
         }
+        let tree = &config.resolved.tree;
+        let slot = GENERATED.slot(tree);
         // Without threads (WebAssembly, fuzzing) the catalog is built below,
         // in line.
         #[cfg(not(any(target_family = "wasm", fuzzing)))]
-        {
+        if slot.get().is_none() {
             let previous = self.built.as_ref().map(|(_, catalog)| Arc::clone(catalog));
             if self
                 .building
@@ -192,16 +231,16 @@ impl FieldCatalog {
             {
                 return previous;
             }
-            let tree = config.resolved.tree.clone();
+            let (slot, tree) = (Arc::clone(&slot), tree.clone());
             let spawned = std::thread::Builder::new()
                 .name("opentide-lsp-catalog".to_owned())
-                .spawn(move || Arc::new(build(&sources(&tree))));
+                .spawn(move || fill(&slot, &tree));
             if let Ok(handle) = spawned {
                 self.building = Some((Arc::clone(config), handle));
                 return previous;
             }
         }
-        let catalog = Arc::new(build(&sources(&config.resolved.tree)));
+        let catalog = fill(&slot, tree);
         self.built = Some((Arc::clone(config), Arc::clone(&catalog)));
         Some(catalog)
     }
@@ -311,6 +350,41 @@ mod tests {
         }
         with_objects.vocabularies = Arc::new(vocabularies);
         assert_eq!(build(&with_objects).fields, build(&sources(config)).fields);
+    }
+
+    /// Roots whose configurations are equal share the catalogs generated;
+    /// another configuration's are its own.
+    #[test]
+    fn equal_configurations_share_the_catalogs_generated() {
+        let resolved = |team: &str| {
+            use opentide_workspace::{MemoryFs, Options, RootOptions};
+            let fs = MemoryFs::default();
+            fs.write(
+                "/w/.opentide/configurations/deployment.toml",
+                format!("[[responders]]\nname = \"{team}\"\ndescription = \"Our own\"\n"),
+            );
+            let options = Options {
+                roots: RootOptions {
+                    repo: Some("/w".into()),
+                    cwd: "/w".into(),
+                    ..RootOptions::default()
+                },
+            };
+            let workspace = Workspace::open(Arc::new(fs), options).expect("the workspace opens");
+            workspace.configuration().resolved.tree.clone()
+        };
+        let generated = Generated::new();
+        let (ours, equal, other) = (resolved("Équipe 😀"), resolved("Équipe 😀"), resolved("B"));
+        let first = fill(&generated.slot(&ours), &ours);
+        let shared = generated.slot(&equal);
+        assert!(
+            shared
+                .get()
+                .is_some_and(|shared| Arc::ptr_eq(shared, &first))
+        );
+        let slot = generated.slot(&other);
+        assert!(slot.get().is_none());
+        assert_ne!(fill(&slot, &other).fields, first.fields);
     }
 
     /// The catalogs generated for the bundled configuration are the ones
