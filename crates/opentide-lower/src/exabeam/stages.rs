@@ -5,23 +5,20 @@
 
 use opentide_core::ByteSpan;
 use opentide_exabeam::ast::{self, Expr, Part, Query};
-use opentide_exabeam::check::{re2_refusal, unescape};
 use opentide_parse::ast::AstNode;
 
 use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Choice, From, Keys, Limit, Order, Plan, Term, Why, under,
+    Agg, Aggregate, Argument, Boxed, Choice, From, Keys, Limit, Order, Plan, Term, Why,
 };
 use crate::words::{
     BoxRows, Dir, KeepTies, ListKey, MissingKey, OnEmpty, PastApply, PastKeep, Place,
 };
 
-use super::value::{Column, Holds, Scalar};
+use super::value::{Column, Holds, Scalar, patterns};
 use super::{Lowering, events, span};
 
 /// The most distinct values `FOREACH` takes.
 const FOREACH_VALUES: u32 = 100_000;
-/// How many nodes stand over each other before those below get a name.
-const DEEPEST_PLAN: usize = 8;
 /// The column that holds the value `FOREACH` is at.
 const EACH: &str = "$each";
 
@@ -47,8 +44,8 @@ enum What {
     Field(String),
     /// A function of the rows of a group: its name and the field, if any.
     Aggregated(String, Option<String>),
-    /// `RGX_EXTRACT`: the field, if any, the pattern and the group.
-    Extract(Option<String>, String, Option<u32>),
+    /// `RGX_EXTRACT`: the field, if any, and the pattern as written.
+    Extract(Option<String>, String),
 }
 
 /// What a `SELECT` shows.
@@ -139,16 +136,12 @@ fn column_of(column: &ast::Column) -> Option<Selected> {
             let [pattern] = others.as_slice() else {
                 return None;
             };
-            let pattern = unescape(&Scalar::read(pattern).body);
-            if re2_refusal(&pattern).is_some() {
+            let pattern = Scalar::read(pattern).body;
+            let read = patterns(&pattern);
+            if read.is_empty() || read.iter().any(|(pattern, _)| groups(pattern) > 1) {
                 return None;
             }
-            let group = match groups(&pattern) {
-                0 => Some(0),
-                1 => None,
-                _ => return None,
-            };
-            What::Extract(field, pattern, group)
+            What::Extract(field, pattern)
         } else {
             let star = matches!(others.as_slice(), [one] if one == "*");
             let known = matches!(name.as_str(), "COUNT" | "MIN" | "MAX" | "SUM" | "AVG");
@@ -250,27 +243,9 @@ impl Lowering<'_> {
                 Query::Statement(statement) => self.statement(plan, statement),
                 Query::ForeachStatement(each) => self.foreach(plan, each, preceded || place > 0),
             };
-            plan = self.eased(plan);
+            plan = self.session.eased(plan);
         }
         plan
-    }
-
-    /// The same plan, or, when many nodes stand over each other, a reference to
-    /// it by a name: the checker of a module recurses once a node, and the
-    /// session's own limit is more than a stack of 1 MB takes in a debug build.
-    fn eased(&mut self, plan: Plan) -> Plan {
-        let mut deep = 0;
-        let mut node = plan.draft();
-        while let Some(input) = under(node, "input") {
-            node = input;
-            deep += 1;
-        }
-        if deep < DEEPEST_PLAN {
-            return plan;
-        }
-        self.parts += 1;
-        let name = format!("part::{}", self.parts);
-        self.session.plan(&name, plan, false)
     }
 
     /// A stage that is not lowered.
@@ -286,12 +261,22 @@ impl Lowering<'_> {
         let previous = self.named.take();
         let Some(mut of) = clauses(statement) else {
             self.forget_order();
-            self.names.clear();
+            self.forget_names();
             return self.unread_stage("statement", Why::Unsupported, plan, at);
         };
+        if of.select.is_none()
+            && let Some((keys, at)) = &of.group
+        {
+            // "Outputs a row for each value": the keys are what it shows.
+            let columns = keys.iter().map(|key| Selected {
+                what: What::Field(key.clone()),
+                alias: None,
+            });
+            of.select = Some((columns.collect(), false, *at));
+        }
         if of.grouped() && !self.groups(&of) {
             self.forget_order();
-            self.names.clear();
+            self.forget_names();
             return self.unread_stage("GROUP-BY", Why::Unsupported, plan, at);
         }
         if let Some((name, at)) = &of.from {
@@ -309,15 +294,21 @@ impl Lowering<'_> {
                     .leave_out(*at, "it reads the result just before it");
             } else {
                 plan = self.unread_stage("FROM", Why::Unresolved, plan, *at);
+                self.forget_order();
+                self.forget_names();
             }
         } else if let Some((_, named)) = previous {
             self.session.leave_out(named, "no FROM reads the name");
         }
         plan = self.extracted(plan, &of);
+        let early = self.early_aliases(&of);
         for (expr, at) in std::mem::take(&mut of.filters) {
             let meets = self.predicate(expr, 0);
             let filtered = plan.filter(meets);
             plan = self.placed_plan(filtered, at);
+        }
+        for name in early {
+            self.names.remove(&name);
         }
         let mut order = of.order.take();
         if of.select.is_some() {
@@ -342,6 +333,33 @@ impl Lowering<'_> {
             self.named = Some((name, at));
         }
         plan
+    }
+
+    /// Nothing is known of the columns after a box.
+    fn forget_names(&mut self) {
+        self.names.clear();
+        self.closed = false;
+    }
+
+    /// The names `AS` gives in a statement whose own filter may not know them:
+    /// the guide has a filter read those of `RGX_EXTRACT`, and says nothing of
+    /// others. A name that is a field of the event stays that field.
+    fn early_aliases(&mut self, of: &Clauses) -> Vec<String> {
+        let why = self.profile.unknown("alias_in_where");
+        let mut early = Vec::new();
+        for column in of.select.iter().flat_map(|(columns, ..)| columns) {
+            let Some(alias) = &column.alias else { continue };
+            let name = alias.to_ascii_lowercase();
+            if matches!(column.what, What::Extract(..))
+                || self.names.contains_key(&name)
+                || Column::of_event(alias).holds != Holds::Unknown
+            {
+                continue;
+            }
+            self.names.insert(name.clone(), Column::unsaid(alias, &why));
+            early.push(name);
+        }
+        early
     }
 
     /// Whether a grouping statement is one this lowering reads.
@@ -387,7 +405,7 @@ impl Lowering<'_> {
         let at = *at;
         let mut set = Vec::new();
         for (place, column) in columns.iter().enumerate() {
-            let What::Extract(field, pattern, group) = &column.what else {
+            let What::Extract(field, pattern) = &column.what else {
                 continue;
             };
             let name = column
@@ -397,20 +415,15 @@ impl Lowering<'_> {
             let value = match field {
                 Some(field) => {
                     let field = self.column(field);
-                    let captured = |group: u32| {
-                        Term::call("capture", vec![field.term()])
-                            .with("pattern", pattern.as_str())
-                            .with("dialect", "re2")
-                            .with("case", "exact")
-                            .with("group", group)
-                    };
-                    match group {
-                        Some(group) => captured(*group),
-                        None => Term::open(
-                            &self.profile.unknown("extract_group"),
-                            captured(0),
-                            captured(1),
-                        ),
+                    let mut read = patterns(pattern)
+                        .into_iter()
+                        .map(|(pattern, folds)| self.captured(&field, &pattern, folds));
+                    match (read.next(), read.next()) {
+                        (Some(one), Some(other)) => {
+                            Term::open(&self.profile.unknown("regex_backslash"), one, other)
+                        }
+                        (Some(one), None) => one,
+                        _ => continue,
                     }
                 }
                 // The raw log, which the fields of an event need not have.
@@ -424,19 +437,30 @@ impl Lowering<'_> {
                 name.clone(),
                 value.at(self.session.place(at), self.session.via()),
             ));
-            self.names.insert(
-                name.to_ascii_lowercase(),
-                Column {
-                    name,
-                    holds: Holds::Text,
-                },
-            );
+            self.names
+                .insert(name.to_ascii_lowercase(), Column::new(name, Holds::Text));
         }
         if set.is_empty() {
             return plan;
         }
         let mapped = plan.map(set);
         self.placed_plan(mapped, at)
+    }
+
+    /// What a pattern of `RGX_EXTRACT` takes from a field.
+    fn captured(&self, field: &Column, pattern: &str, folds: bool) -> Term {
+        let of = |group: u32| {
+            Term::call("capture", vec![field.term()])
+                .with("pattern", pattern)
+                .with("dialect", "re2")
+                .with("case", if folds { "simple" } else { "exact" })
+                .with("group", group)
+        };
+        if groups(pattern) == 0 {
+            of(0)
+        } else {
+            Term::open(&self.profile.unknown("extract_group"), of(0), of(1))
+        }
     }
 
     /// The columns a `SELECT` shows, each with what it is read from and what
@@ -482,10 +506,7 @@ impl Lowering<'_> {
                     let agg = agg.at(self.session.place(at), self.session.via());
                     shown.aggs.push(agg);
                     shown.counted.push(name.clone());
-                    let from = Column {
-                        name: name.clone(),
-                        holds,
-                    };
+                    let from = Column::new(name.clone(), holds);
                     shown.out.push((name, from));
                 }
             }
@@ -507,12 +528,13 @@ impl Lowering<'_> {
         let shown = self.shown(columns, at);
         let (star, grouped) = (shown.star, of.grouped());
         if *distinct && star && !grouped {
+            self.forget_names();
             return self.unread_stage("DISTINCT", Why::Unsupported, plan, at);
         }
         let mut set = Vec::new();
         let mut keep = Vec::new();
         for (name, from) in &shown.out {
-            if shown.counted.contains(name) || *name == from.name {
+            if shown.counted.contains(name) || (*name == from.name && from.unsaid.is_none()) {
                 keep.push(name.clone());
             } else {
                 set.push((name.clone(), from.term()));
@@ -530,7 +552,7 @@ impl Lowering<'_> {
         if let Some((order, _)) = order
             && !star
         {
-            carry(order, &shown.out, &keys, &mut set);
+            self.carry(order, &shown.out, grouped.then_some(&keys), &mut set);
         }
         let plan = if grouped {
             let group_at = of.group.as_ref().map_or(at, |(_, at)| *at);
@@ -558,13 +580,59 @@ impl Lowering<'_> {
         };
         if !star {
             self.names.clear();
+            self.closed = true;
         }
+        let mut hidden = Vec::new();
         for (name, from) in shown.out {
-            let holds = from.holds;
+            if name.starts_with('$') {
+                hidden.push(Argument::Of(Term::field(&name, None)));
+                continue;
+            }
             self.names
-                .insert(name.to_ascii_lowercase(), Column { name, holds });
+                .insert(name.to_ascii_lowercase(), Column::new(name, from.holds));
         }
-        plan
+        if hidden.is_empty() {
+            return plan;
+        }
+        // The columns are there, and nobody says what they are called.
+        let named = Boxed::new("column name", Why::Unresolved, hidden);
+        let named = Plan::boxed(named, vec![plan], BoxRows::Each);
+        self.placed_plan(named, at)
+    }
+
+    /// A sort by a column that the result does not show keeps it under a name
+    /// of the module's own. `keys` are those of a group, which has no other
+    /// columns.
+    fn carry(
+        &self,
+        order: &mut [(String, Option<Dir>)],
+        out: &[(String, Column)],
+        keys: Option<&Vec<Column>>,
+        set: &mut Vec<(String, Term)>,
+    ) {
+        for (place, (name, _)) in order.iter_mut().enumerate() {
+            if out
+                .iter()
+                .any(|(shown, _)| shown.eq_ignore_ascii_case(name))
+            {
+                continue;
+            }
+            let from = self.column(name);
+            // A column the result shows under another name is read from there.
+            if let Some((shown, _)) = out.iter().find(|(_, c)| c.name == from.name) {
+                name.clone_from(shown);
+                continue;
+            }
+            let from = match keys {
+                Some(keys) if !keys.iter().any(|k| k.name == from.name) => {
+                    Column::unsaid(name, &self.profile.unknown("not_selected"))
+                }
+                _ => from,
+            };
+            let kept = format!("$s{place}");
+            set.push((kept.clone(), from.term()));
+            *name = kept;
+        }
     }
 
     /// A `group` by some columns.
@@ -616,10 +684,22 @@ impl Lowering<'_> {
         if let Some(sorted) = &mut self.order {
             sorted.read = true;
             for (column, dir) in &sorted.keys {
-                let column = self
-                    .names
-                    .get(&column.to_ascii_lowercase())
-                    .map_or_else(|| carried_or(column), |c| c.name.clone());
+                let by = if column.starts_with('$') {
+                    Term::field(column, None)
+                } else {
+                    self.names
+                        .get(&column.to_ascii_lowercase())
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            if self.closed {
+                                let why = self.profile.unknown("not_selected");
+                                Column::unsaid(column, &why)
+                            } else {
+                                Column::of_event(column)
+                            }
+                        })
+                        .term()
+                };
                 let dir: Choice<Dir> = match dir {
                     Some(dir) => (*dir).into(),
                     None => Choice::open(
@@ -633,8 +713,7 @@ impl Lowering<'_> {
                     Place::Last,
                     Place::First,
                 );
-                let by = Term::field(&column, None)
-                    .at(self.session.place(sorted.at), self.session.via());
+                let by = by.at(self.session.place(sorted.at), self.session.via());
                 order.0.push((by, dir, nulls));
             }
         }
@@ -676,11 +755,11 @@ impl Lowering<'_> {
                 && !of.select.as_ref().is_some_and(|(_, distinct, _)| *distinct)
         });
         let (Some(field), Some(inner), true) = (field, inner, readable && preceded) else {
-            self.names.clear();
+            self.forget_names();
             return self.unread_stage("FOREACH", Why::Unsupported, plan, at);
         };
         if matches!(limit, Some((None, _))) {
-            self.names.clear();
+            self.forget_names();
             return self.unread_stage("FOREACH", Why::Unsupported, plan, at);
         }
         let column = self.column(field.text());
@@ -692,7 +771,7 @@ impl Lowering<'_> {
         let values = plan.group(values, Vec::new(), OnEmpty::None);
         let values = self.placed_plan(values, at);
 
-        let outer = std::mem::take(&mut self.names);
+        self.forget_names();
         self.each = Some(field.text().to_owned());
         let source = self.placed_plan(events(), at);
         let sub = self.statement(source, &inner);
@@ -701,7 +780,6 @@ impl Lowering<'_> {
         if let Some((_, named)) = self.named.take() {
             self.session.leave_out(named, "no FROM reads the name");
         }
-        drop(outer);
         self.limited = false;
 
         let made = values
@@ -724,53 +802,20 @@ impl Lowering<'_> {
     }
 }
 
-/// The column an `ORDER-BY` names that is no column of the result by name.
-fn carried_or(written: &str) -> String {
-    if written.starts_with('$') {
-        written.to_owned()
-    } else {
-        Column::of_event(written).name
-    }
-}
-
-/// The name of a column that the query gives none: `f0_`, then `f1_`.
+/// The name of a column that the query gives none. "Count columns default to a
+/// heading of `f0_`", which says nothing of a second one, nor of
+/// `RGX_EXTRACT`: those get a name of the module's own.
 fn unnamed(columns: &[Selected], place: usize) -> String {
-    let before = columns
-        .iter()
-        .take(place)
-        .filter(|c| c.alias.is_none() && !matches!(c.what, What::Field(_) | What::Star))
-        .count();
-    format!("f{before}_")
-}
-
-/// A sort by a column that the result does not show keeps it under a name of
-/// the module's own.
-fn carry(
-    order: &mut [(String, Option<Dir>)],
-    out: &[(String, Column)],
-    keys: &[Column],
-    set: &mut Vec<(String, Term)>,
-) {
-    for (place, (name, _)) in order.iter_mut().enumerate() {
-        if out
-            .iter()
-            .any(|(shown, _)| shown.eq_ignore_ascii_case(name))
-        {
-            continue;
-        }
-        let from = Column::of_event(name);
-        let from = keys
-            .iter()
-            .find(|k| k.name.eq_ignore_ascii_case(&from.name))
-            .cloned()
-            .unwrap_or(from);
-        // A column the result shows under another name is read from there.
-        if let Some((shown, _)) = out.iter().find(|(_, c)| c.name == from.name) {
-            name.clone_from(shown);
-            continue;
-        }
-        let kept = format!("$s{place}");
-        set.push((kept.clone(), from.term()));
-        *name = kept;
+    let nameless = |c: &Selected| {
+        c.alias.is_none() && matches!(c.what, What::Aggregated(..) | What::Extract(..))
+    };
+    let alone = columns.iter().filter(|c| nameless(c)).count() == 1;
+    let counted = columns
+        .get(place)
+        .is_some_and(|c| matches!(c.what, What::Aggregated(..)));
+    if alone && counted {
+        "f0_".to_owned()
+    } else {
+        format!("$f{place}")
     }
 }

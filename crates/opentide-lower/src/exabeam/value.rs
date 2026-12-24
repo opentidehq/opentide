@@ -7,22 +7,29 @@
 use opentide_exabeam::catalog::{Catalog, FieldKind};
 use opentide_exabeam::check::{parse_ip, re2_refusal, unescape};
 
-use crate::form::{Boxed, Constant, Op, Predicate, Term, Why};
+use crate::form::{Boxed, Choice, Constant, Op, Predicate, Term, Unknown, Why};
 use crate::profile::Profile;
 use crate::words::{As, Case, Dialect, Elements, Span, Truth, Wildcards, WordPart};
 
 use super::Lowering;
 
-/// The words of a field: runs of letters, digits, `_` and `-`.
-const WORDS: (&str, &str) = ("exabeam", "[A-Za-z0-9_-]+");
-/// The same, taking letters outside ASCII as letters.
-const WORDS_UNICODE: (&str, &str) = ("exabeam_unicode", r"[\w-]+");
-/// The words of free text, where `_` separates.
-const TEXT: (&str, &str) = ("exabeam_text", "[A-Za-z0-9]+");
-/// The words of free text, where `_` does not.
-const TEXT_UNDERSCORE: (&str, &str) = ("exabeam_text_underscore", "[A-Za-z0-9_]+");
-/// The words of free text with letters outside ASCII.
-const TEXT_UNICODE: (&str, &str) = ("exabeam_text_unicode", r"[^\W_]+");
+// A special character is one of ASCII that is no letter or digit. The patterns
+// name those and not the letters, since RE2 and PCRE differ on what `\w` is
+// outside ASCII.
+
+/// Words where `_` and `-` are part of one, as the guide says of a field.
+const JOINED: (&str, &str) = (
+    "exabeam_joined",
+    r"[^\x00-\x2c\x2e\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7f]+",
+);
+/// Words where every special character separates, as the guide's examples have
+/// it.
+const SPLIT: (&str, &str) = ("exabeam_split", r"[^\x00-\x2f\x3a-\x40\x5b-\x60\x7b-\x7f]+");
+/// The words of free text, where `-` separates, if `_` does not.
+const UNDERSCORE: (&str, &str) = (
+    "exabeam_underscore",
+    r"[^\x00-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7f]+",
+);
 
 /// What a field holds, as far as a test cares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,11 +48,54 @@ pub(super) enum Holds {
 pub(super) struct Column {
     pub name: String,
     pub holds: Holds,
+    /// Why nobody says what a read of it gives, where that is so.
+    pub unsaid: Option<Unknown>,
 }
 
 impl Column {
+    pub fn new(name: String, holds: Holds) -> Self {
+        Self {
+            name,
+            holds,
+            unsaid: None,
+        }
+    }
+
+    /// A name that the rows at hand may not have. Each has an answer of its
+    /// own.
+    pub fn unsaid(written: &str, why: &Unknown) -> Self {
+        let mut why = why.clone();
+        why.id = format!("{}:{}", why.id, written.to_ascii_lowercase());
+        Self {
+            unsaid: Some(why),
+            ..Self::of_event(written)
+        }
+    }
+
     pub fn term(&self) -> Term {
-        Term::field(&self.name, None)
+        self.unsaid
+            .as_ref()
+            .map_or_else(|| Term::field(&self.name, None), Term::any)
+    }
+
+    /// Whether its values may be of a type that is no text, which a test of
+    /// text reads as text.
+    fn typed(&self) -> bool {
+        matches!(
+            self.holds,
+            Holds::Number | Holds::Bool | Holds::Address | Holds::Unknown
+        )
+    }
+
+    /// Its value as text, for a function that takes one.
+    fn as_text(&self) -> Term {
+        if self.typed() {
+            Term::call("cast", vec![self.term()])
+                .with("to", "string")
+                .with("lists", "each")
+        } else {
+            self.term()
+        }
     }
 
     /// The column a field of an event is: the catalogue's spelling and type.
@@ -68,10 +118,12 @@ impl Column {
                         FieldKind::Other => Holds::Text,
                     },
                 ),
+                // "Search supports only custom fields with data type string."
+                None if lower.starts_with("c_") => (written.to_owned(), Holds::Text),
                 None => (written.to_owned(), Holds::Unknown),
             },
         };
-        Self { name, holds }
+        Self::new(name, holds)
     }
 }
 
@@ -127,7 +179,13 @@ impl Scalar {
     /// The keyword between backticks, where the whole value is one.
     fn keyword(&self) -> Option<String> {
         let inner = self.body.strip_prefix('`')?.strip_suffix('`')?;
-        Some(literal(&glyphs(inner)))
+        (bare_ticks(&self.body) == 2).then(|| literal(&glyphs(inner)))
+    }
+
+    /// Whether it has backticks around a part of it. The guide has them around
+    /// a whole value only.
+    fn part_keyword(&self) -> bool {
+        self.quoted && bare_ticks(&self.body) > 0 && self.keyword().is_none()
     }
 
     /// What stands between slashes, where the whole value does.
@@ -154,6 +212,22 @@ impl Scalar {
             None
         }
     }
+}
+
+/// How many backticks have no backslash before them.
+fn bare_ticks(body: &str) -> usize {
+    let mut count = 0;
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '`' => count += 1,
+            _ => {}
+        }
+    }
+    count
 }
 
 fn literal(glyphs: &[Glyph]) -> String {
@@ -279,50 +353,56 @@ pub(super) enum Leaf {
     Other(Predicate),
 }
 
+/// The words of a text, or of each text of a list.
+fn cut(of: Term, word: &str) -> Term {
+    Term::call("capture", vec![of])
+        .with("pattern", word)
+        .with("dialect", "re2")
+        .with("case", "exact")
+        .with("all", true)
+        .with("lists", "each")
+}
+
 /// The case a match ignores. How letters outside ASCII fold is not said.
-pub(super) fn folding(profile: &Profile, unicode: bool) -> crate::form::Choice<Case> {
+pub(super) fn folding(profile: &Profile, unicode: bool) -> Choice<Case> {
     if unicode {
-        crate::form::Choice::open(&profile.unknown("folding"), Case::Simple, Case::Ascii)
+        Choice::open(&profile.unknown("folding"), Case::Simple, Case::Ascii)
     } else {
         Case::Simple.into()
     }
 }
 
 impl Lowering<'_> {
-    fn words(&mut self, unicode: bool) -> crate::form::Choice<&'static str> {
-        self.session.tokenizer(WORDS.0, WORDS.1);
-        if unicode {
-            self.session.tokenizer(WORDS_UNICODE.0, WORDS_UNICODE.1);
-            let why = self.profile.unknown("unicode_words");
-            crate::form::Choice::open(&why, WORDS.0, WORDS_UNICODE.0)
-        } else {
-            WORDS.0.into()
-        }
+    /// The words of a field.
+    fn words(&mut self) -> Choice<&'static str> {
+        self.session.tokenizer(JOINED.0, JOINED.1);
+        self.session.tokenizer(SPLIT.0, SPLIT.1);
+        Choice::open(&self.profile.unknown("field_words"), JOINED.0, SPLIT.0)
     }
 
     /// The words of free text.
-    fn text_words(&mut self, unicode: bool) -> crate::form::Choice<&'static str> {
-        self.session.tokenizer(TEXT.0, TEXT.1);
-        if unicode {
-            self.session.tokenizer(TEXT_UNICODE.0, TEXT_UNICODE.1);
-            let why = self.profile.unknown("unicode_words");
-            crate::form::Choice::open(&why, TEXT.0, TEXT_UNICODE.0)
+    fn text_words(&mut self) -> Choice<&'static str> {
+        self.session.tokenizer(SPLIT.0, SPLIT.1);
+        self.session.tokenizer(UNDERSCORE.0, UNDERSCORE.1);
+        let why = self.profile.unknown("text_underscore");
+        Choice::open(&why, SPLIT.0, UNDERSCORE.0)
+    }
+
+    /// A test of a field's text, saying what a list in it does.
+    fn tested_text(&self, column: &Column, test: Predicate) -> Predicate {
+        let test = if column.typed() {
+            test.converted(As::Str)
         } else {
-            self.session.tokenizer(TEXT_UNDERSCORE.0, TEXT_UNDERSCORE.1);
-            let why = self.profile.unknown("text_underscore");
-            crate::form::Choice::open(&why, TEXT.0, TEXT_UNDERSCORE.0)
-        }
+            test
+        };
+        self.tested(column, test)
     }
 
     /// A test of a field, saying what a list in it does.
     pub(super) fn tested(&self, column: &Column, test: Predicate) -> Predicate {
         if column.holds == Holds::List {
             let why = self.profile.unknown("list_elements");
-            test.elements(crate::form::Choice::open(
-                &why,
-                Elements::Any,
-                Elements::Whole,
-            ))
+            test.elements(Choice::open(&why, Elements::Any, Elements::Whole))
         } else {
             test.elements(Elements::Any)
         }
@@ -334,16 +414,23 @@ impl Lowering<'_> {
         let of = column.term();
         let test = match how {
             How::Word(unicode) => {
-                let tokenizer = self.words(unicode);
+                let tokenizer = self.words();
                 let case = folding(self.profile, unicode);
                 let op = Op::Word(case, tokenizer, WordPart::AllWords);
-                Predicate::test(of, op, values, missing)
+                let test = Predicate::test(of, op, values, missing);
+                return self.tested_text(column, test);
             }
-            How::Exact => Predicate::test(of, Op::Eq(Some(Case::Exact.into())), values, missing),
+            How::Exact => {
+                let test = Predicate::test(of, Op::Eq(Some(Case::Exact.into())), values, missing);
+                return self.tested_text(column, test);
+            }
             How::Number => Predicate::test(of, Op::Eq(None), values, missing).converted(As::Number),
             How::Bool => Predicate::test(of, Op::Eq(None), values, missing).converted(As::Bool),
             How::Address => Predicate::test(of, Op::Eq(None), values, missing).converted(As::Ip),
-            How::Contains => Predicate::test(of, Op::Contains(Case::Exact.into()), values, missing),
+            How::Contains => {
+                let test = Predicate::test(of, Op::Contains(Case::Exact.into()), values, missing);
+                return self.tested_text(column, test);
+            }
         };
         self.tested(column, test)
     }
@@ -411,6 +498,9 @@ impl Lowering<'_> {
         if let Some(keyword) = value.keyword() {
             return Leaf::Test(How::Exact, Term::text(&keyword));
         }
+        if value.part_keyword() {
+            return Leaf::Other(self.unread_term("`", Why::Unsupported, at));
+        }
         let literal = value.literal();
         if column.holds == Holds::Time {
             return Leaf::Other(self.unread_term("time value", Why::Unsupported, at));
@@ -455,13 +545,16 @@ impl Lowering<'_> {
         if let Some(keyword) = value.keyword() {
             return Leaf::Test(How::Contains, Term::text(&keyword));
         }
+        if value.part_keyword() {
+            return Leaf::Other(self.unread_term("`", Why::Unsupported, at));
+        }
         if let Some(pattern) = value.slashed() {
             let why = self.profile.unknown("slash_value");
             let pattern = pattern.to_owned();
             let word = self.worded(column, value, at);
             let word = self.leaf(column, word);
             let word = self.placed(word, at);
-            let regex = self.regex(column, &pattern, Case::Simple, at);
+            let regex = self.regex(column, &pattern, None, at);
             let regex = self.placed(regex, at);
             return Leaf::Other(Predicate::open(&why, regex, word));
         }
@@ -506,10 +599,7 @@ impl Lowering<'_> {
         if value.wild() && !(value.quoted && value.body.contains(char::is_whitespace)) {
             return Leaf::Other(self.wildcard(column, value, at));
         }
-        if !literal
-            .chars()
-            .any(|c| c.is_alphanumeric() || c == '_' || c == '-')
-        {
+        if !literal.chars().any(char::is_alphanumeric) {
             let why = self.profile.unknown("no_words");
             let contains = self.test(column, How::Contains, vec![Term::text(&literal)]);
             let contains = self.placed(contains, at);
@@ -552,71 +642,88 @@ impl Lowering<'_> {
         at: opentide_core::ByteSpan,
     ) -> Predicate {
         let unicode = !value.body.is_ascii();
-        let words = self.word_glob(column.term(), &value.pattern(), unicode);
-        let words = self.tested(column, words);
-        let separated = value.glyphs.iter().any(|g| match *g {
-            Glyph::Plain(c) => !(c.is_alphanumeric() || c == '_' || c == '-'),
-            Glyph::Wild(_) => false,
-        });
-        if !separated {
-            return words;
+        let pattern = value.pattern();
+        let has = |separates: fn(char) -> bool| {
+            value
+                .glyphs
+                .iter()
+                .any(|g| matches!(*g, Glyph::Plain(c) if separates(c)))
+        };
+        let split = has(|c| !c.is_alphanumeric());
+        let joined = has(|c| !(c.is_alphanumeric() || matches!(c, '_' | '-')));
+        let joiners = self.profile.unknown("field_words");
+        if !split {
+            let of = column.as_text();
+            let words = Term::open(&joiners, cut(of.again(), JOINED.1), cut(of, SPLIT.1));
+            let test = self.word_glob(words, &pattern, unicode);
+            return self.tested(column, test);
         }
-        let why = self.profile.unknown("wildcard_across");
-        let whole = Predicate::test(
-            column.term(),
-            Op::Glob(folding(self.profile, unicode), Wildcards::StarMark),
-            vec![Term::text(&value.pattern())],
-            Truth::False,
-        );
-        let whole = self.tested(column, whole);
-        let (words, whole) = (self.placed(words, at), self.placed(whole, at));
-        Predicate::open(&why, words, whole)
+        let read = |words: &'static str, separated: bool| {
+            let test = self.word_glob(cut(column.as_text(), words), &pattern, unicode);
+            let test = self.tested(column, test);
+            let test = self.placed(test, at);
+            if !separated {
+                return test;
+            }
+            let whole = Predicate::test(
+                column.term(),
+                Op::Glob(folding(self.profile, unicode), Wildcards::StarMark),
+                vec![Term::text(&pattern)],
+                Truth::False,
+            );
+            let whole = self.tested_text(column, whole);
+            let whole = self.placed(whole, at);
+            let either = Predicate::open(&self.profile.unknown("wildcard_across"), test, whole);
+            self.placed(either, at)
+        };
+        let (as_joined, as_split) = (read(JOINED.1, joined), read(SPLIT.1, true));
+        Predicate::open(&joiners, as_joined, as_split)
     }
 
-    /// Whether one of a text's words matches a pattern.
-    fn word_glob(&mut self, of: Term, pattern: &str, unicode: bool) -> Predicate {
-        let words: crate::form::Choice<&'static str> = if unicode {
-            let why = self.profile.unknown("unicode_words");
-            crate::form::Choice::open(&why, WORDS.1, WORDS_UNICODE.1)
-        } else {
-            WORDS.1.into()
-        };
-        let cut = Term::call("capture", vec![of])
-            .with("pattern", words)
-            .with("dialect", "re2")
-            .with("case", "exact")
-            .with("all", true)
-            .with("lists", "each");
+    /// Whether one of some words matches a pattern.
+    fn word_glob(&self, words: Term, pattern: &str, unicode: bool) -> Predicate {
         Predicate::test(
-            cut,
+            words,
             Op::Glob(folding(self.profile, unicode), Wildcards::StarMark),
             vec![Term::text(pattern)],
             Truth::False,
         )
     }
 
-    /// `RGX` and `RGXi`: an RE2 pattern somewhere in the value.
+    /// `RGX` and `RGXi`: an RE2 pattern somewhere in the value. `case` is
+    /// `None` for a pattern between slashes, whose case no page gives.
     pub(super) fn regex(
         &mut self,
         column: &Column,
-        pattern: &str,
-        case: Case,
+        written: &str,
+        case: Option<Case>,
         at: opentide_core::ByteSpan,
     ) -> Predicate {
-        let Some((pattern, case)) = re2(pattern, case) else {
-            return self.unread_term("RGX", Why::Unsupported, at);
-        };
-        let test = Predicate::test(
-            column.term(),
-            Op::Regex(case.into(), Dialect::Re2, "", Span::Part),
-            vec![Term::text(&pattern)],
-            Truth::False,
-        );
-        let test = match column.holds {
-            Holds::Number | Holds::Bool => test.converted(As::Str),
-            _ => test,
-        };
-        self.tested(column, test)
+        let mut read = patterns(written).into_iter().map(|(pattern, folds)| {
+            let case = match case {
+                _ if folds => Case::Simple.into(),
+                Some(case) => case.into(),
+                None => Choice::open(
+                    &self.profile.unknown("slash_case"),
+                    Case::Simple,
+                    Case::Exact,
+                ),
+            };
+            let test = Predicate::test(
+                column.term(),
+                Op::Regex(case, Dialect::Re2, "", Span::Part),
+                vec![Term::text(&pattern)],
+                Truth::False,
+            );
+            self.placed(self.tested_text(column, test), at)
+        });
+        match (read.next(), read.next()) {
+            (Some(one), Some(other)) => {
+                Predicate::open(&self.profile.unknown("regex_backslash"), one, other)
+            }
+            (Some(one), None) => one,
+            _ => self.unread_term("RGX", Why::Unsupported, at),
+        }
     }
 
     /// `WLD` and `WLDi`: a pattern of `*` and `?`, which may be meant for the
@@ -644,13 +751,13 @@ impl Lowering<'_> {
             )
         };
         let whole = glob(self.wld_pattern(written, false), case(self));
-        let whole = self.tested(column, whole);
+        let whole = self.tested_text(column, whole);
         if anchored_nowhere(written) {
             return whole;
         }
         let why = self.profile.unknown("wld_anchor");
         let part = glob(self.wld_pattern(written, true), case(self));
-        let part = self.tested(column, part);
+        let part = self.tested_text(column, part);
         let (whole, part) = (self.placed(whole, at), self.placed(part, at));
         Predicate::open(&why, whole, part)
     }
@@ -695,8 +802,17 @@ impl Lowering<'_> {
             if value.body == "*" {
                 return self.unread_term("*", Why::Unsupported, at);
             }
-            let words = self.word_glob(Term::row(), &value.pattern(), unicode);
-            return words.elements(Elements::Any);
+            let why = self.profile.unknown("text_underscore");
+            let words = Term::open(
+                &why,
+                cut(Term::row(), SPLIT.1),
+                cut(Term::row(), UNDERSCORE.1),
+            );
+            let test = self.word_glob(words, &value.pattern(), unicode);
+            return test.elements(Elements::Any);
+        }
+        if value.part_keyword() {
+            return self.unread_term("`", Why::Unsupported, at);
         }
         if !literal.chars().any(char::is_alphanumeric) {
             let why = self.profile.unknown("no_words");
@@ -705,7 +821,7 @@ impl Lowering<'_> {
             let nothing = self.placed(Predicate::literal(Truth::False), at);
             return Predicate::open(&why, contains, nothing);
         }
-        let tokenizer = self.text_words(unicode);
+        let tokenizer = self.text_words();
         let case = folding(self.profile, unicode);
         test(
             all(),
@@ -713,68 +829,23 @@ impl Lowering<'_> {
             &literal,
         )
     }
-
-    /// A free term that is a function: `RGX("…")`, `WLD("…")`.
-    pub(super) fn free_call(
-        &mut self,
-        name: &str,
-        argument: &str,
-        at: opentide_core::ByteSpan,
-    ) -> Predicate {
-        let case = if name.ends_with(['i', 'I']) {
-            Case::Simple
-        } else {
-            Case::Exact
-        };
-        if name.eq_ignore_ascii_case("rgx") || name.eq_ignore_ascii_case("rgxi") {
-            let Some((pattern, case)) = re2(argument, case) else {
-                return self.unread_term("RGX", Why::Unsupported, at);
-            };
-            return Predicate::test(
-                Term::row(),
-                Op::Regex(case.into(), Dialect::Re2, "", Span::Part),
-                vec![Term::text(&pattern)],
-                Truth::False,
-            )
-            .elements(Elements::Any);
-        }
-        let why = self.profile.unknown("wld_anchor");
-        let case = || {
-            if argument.is_ascii() || matches!(case, Case::Exact) {
-                case.into()
-            } else {
-                folding(self.profile, true)
-            }
-        };
-        let glob = |of: Term, values: Term| {
-            Predicate::test(
-                of,
-                Op::Glob(case(), Wildcards::StarMark),
-                vec![values],
-                Truth::False,
-            )
-            .elements(Elements::Any)
-        };
-        let anywhere = glob(Term::row(), self.wld_pattern(argument, true));
-        let cut = Term::call("capture", vec![Term::row()])
-            .with("pattern", TEXT.1)
-            .with("dialect", "re2")
-            .with("case", "exact")
-            .with("all", true)
-            .with("lists", "each");
-        let word = glob(cut, self.wld_pattern(argument, false));
-        let (anywhere, word) = (self.placed(anywhere, at), self.placed(word, at));
-        Predicate::open(&why, anywhere, word)
-    }
 }
 
-/// A pattern as RE2 reads it, with its leading `(?i)` as the case it asks for;
-/// `None` where RE2 refuses it.
-fn re2(written: &str, case: Case) -> Option<(String, Case)> {
-    let pattern = unescape(written);
-    let (pattern, case) = match pattern.strip_prefix("(?i)") {
-        Some(rest) => (rest.to_owned(), Case::Simple),
-        None => (pattern, case),
-    };
-    re2_refusal(&pattern).is_none().then_some((pattern, case))
+/// The patterns RE2 may be given for a written one, each with whether it begins
+/// with `(?i)`, which is then left out. `\\\\` is one backslash once the query's
+/// string is read, and nobody says whether RE2 is given the string before or
+/// after that. A reading that RE2 refuses is none.
+pub(super) fn patterns(written: &str) -> Vec<(String, bool)> {
+    let read = unescape(written);
+    let mut out = vec![read];
+    if written.contains(r"\\") {
+        out.push(written.to_owned());
+    }
+    out.into_iter()
+        .filter(|pattern| re2_refusal(pattern).is_none())
+        .map(|pattern| match pattern.strip_prefix("(?i)") {
+            Some(rest) => (rest.to_owned(), true),
+            None => (pattern, false),
+        })
+        .collect()
 }

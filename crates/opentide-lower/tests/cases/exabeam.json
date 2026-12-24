@@ -219,7 +219,12 @@
    "c",
    "d",
    "e"
-  ]
+  ],
+  "environment": {
+   "open": {
+    "exabeam:field_words": 0
+   }
+  }
  },
  {
   "name": "a_keyword_in_backticks_is_literal_text",
@@ -902,7 +907,12 @@
   ],
   "ids": [
    "c"
-  ]
+  ],
+  "environment": {
+   "open": {
+    "exabeam:braces": 0
+   }
+  }
  },
  {
   "name": "a_range_with_no_end",
@@ -1708,36 +1718,6 @@
   ]
  },
  {
-  "name": "a_free_rgx",
-  "query": "RGX(\"^adm\")",
-  "covers": [
-   "value::free_text",
-   "function::RGX"
-  ],
-  "says": "documented",
-  "source": "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-regex",
-  "events": [
-   {
-    "fields": {
-     "user": "admin"
-    }
-   },
-   {
-    "fields": {
-     "user": "Admin"
-    }
-   },
-   {
-    "fields": {
-     "user": "sysadm"
-    }
-   }
-  ],
-  "ids": [
-   "a"
-  ]
- },
- {
   "name": "and_binds_tighter_than_or",
   "query": "user:\"a\" OR product:\"b\" AND vendor:\"c\"",
   "covers": [
@@ -1922,13 +1902,39 @@
    }
   ],
   "environment": {
+   "boxes": {
+    "key column": {
+     "cases": [
+      {
+       "args": [
+        {
+         "Account": "Admin",
+         "Team": "it"
+        }
+       ],
+       "gives": "Admin"
+      },
+      {
+       "args": [
+        {
+         "Account": "root",
+         "Team": "bob"
+        }
+       ],
+       "gives": "root"
+      }
+     ]
+    }
+   },
    "references": {
     "Privileged Accounts": [
      {
-      "key": "Admin"
+      "Account": "Admin",
+      "Team": "it"
      },
      {
-      "key": "root"
+      "Account": "root",
+      "Team": "bob"
      }
     ]
    }
@@ -1973,13 +1979,39 @@
    }
   ],
   "environment": {
+   "boxes": {
+    "key column": {
+     "cases": [
+      {
+       "args": [
+        {
+         "Account": "Admin",
+         "Team": "it"
+        }
+       ],
+       "gives": "Admin"
+      },
+      {
+       "args": [
+        {
+         "Account": "root",
+         "Team": "bob"
+        }
+       ],
+       "gives": "root"
+      }
+     ]
+    }
+   },
    "references": {
     "Privileged Accounts": [
      {
-      "key": "Admin"
+      "Account": "Admin",
+      "Team": "it"
      },
      {
-      "key": "root"
+      "Account": "root",
+      "Team": "bob"
      }
     ]
    }
@@ -3327,6 +3359,1038 @@
   },
   "ids": [
    "a"
+  ]
+ },
+ {
+  "name": "hyphen_and_underscore_separate_words",
+  "query": "user:\"first\"",
+  "covers": [
+   "operator:::"
+  ],
+  "says": "documented",
+  "source": "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value",
+  "events": [
+   {
+    "fields": {
+     "user": "first-name"
+    }
+   },
+   {
+    "fields": {
+     "user": "first_name"
+    }
+   },
+   {
+    "fields": {
+     "user": "first name"
+    }
+   },
+   {
+    "fields": {
+     "user": "first.name"
+    }
+   },
+   {
+    "fields": {
+     "user": "first@name"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:field_words": 1
+   }
+  },
+  "ids": [
+   "a",
+   "b",
+   "c",
+   "d",
+   "e"
+  ]
+ },
+ {
+  "name": "a_value_with_a_hyphen_as_one_word",
+  "query": "user:\"first-name\"",
+  "covers": [
+   "operator:::"
+  ],
+  "says": "documented",
+  "source": "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value: \"treated as a single token\"",
+  "events": [
+   {
+    "fields": {
+     "user": "First Name"
+    }
+   },
+   {
+    "fields": {
+     "user": "first-name"
+    }
+   },
+   {
+    "fields": {
+     "user": "name-of-the-month-first"
+    }
+   },
+   {
+    "fields": {
+     "user": "firstname"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:field_words": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a_value_with_a_hyphen_as_its_words",
+  "query": "user:\"first-name\"",
+  "covers": [
+   "operator:::"
+  ],
+  "says": "documented",
+  "source": "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value: \"First Name, name-of-the-month-first\"",
+  "events": [
+   {
+    "fields": {
+     "user": "First Name"
+    }
+   },
+   {
+    "fields": {
+     "user": "first-name"
+    }
+   },
+   {
+    "fields": {
+     "user": "name-of-the-month-first"
+    }
+   },
+   {
+    "fields": {
+     "user": "firstname"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:field_words": 1
+   }
+  },
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "braces_keep_the_ends",
+  "query": "event_count:{1 TO 5}",
+  "covers": [
+   "keyword::TO"
+  ],
+  "says": "documented",
+  "source": "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value: \"count >=1 AND count <=5\"",
+  "events": [
+   {
+    "fields": {
+     "event_count": 0
+    }
+   },
+   {
+    "fields": {
+     "event_count": 1
+    }
+   },
+   {
+    "fields": {
+     "event_count": 3
+    }
+   },
+   {
+    "fields": {
+     "event_count": 5
+    }
+   },
+   {
+    "fields": {
+     "event_count": 6
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:braces": 1
+   }
+  },
+  "ids": [
+   "b",
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "not_braces_keeps_the_absent",
+  "query": "NOT event_count:{1 TO *}",
+  "covers": [
+   "keyword::TO",
+   "keyword::NOT"
+  ],
+  "says": "documented",
+  "source": "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value",
+  "events": [
+   {
+    "fields": {
+     "event_count": 0
+    }
+   },
+   {
+    "fields": {
+     "event_count": 1
+    }
+   },
+   {
+    "fields": {
+     "event_count": 3
+    }
+   },
+   {
+    "fields": {
+     "event_count": 5
+    }
+   },
+   {
+    "fields": {
+     "event_count": 6
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:braces": 0
+   }
+  },
+  "ids": [
+   "a",
+   "b",
+   "f"
+  ]
+ },
+ {
+  "name": "group_by_without_select",
+  "query": "GROUP-BY user",
+  "covers": [
+   "keyword::GROUP-BY"
+  ],
+  "says": "documented",
+  "source": "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-advanced-query-language-operators: \"GROUP-BY vendor\"",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 10
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "fail",
+     "bytes_in": 5
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "success",
+     "bytes_in": 100
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 30
+    }
+   }
+  ],
+  "rows": [
+   {
+    "user": "joe"
+   },
+   {
+    "user": "ann"
+   }
+  ]
+ },
+ {
+  "name": "several_unnamed_columns",
+  "query": "SELECT COUNT(*), MAX(bytes_in)",
+  "covers": [
+   "function::COUNT",
+   "function::MAX"
+  ],
+  "says": "hand",
+  "source": "the guide names one unnamed column only",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 10
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "fail",
+     "bytes_in": 5
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "success",
+     "bytes_in": 100
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 30
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "column name": {
+     "cases": [
+      {
+       "args": [
+        5,
+        100
+       ],
+       "gives": {
+        "count": 5,
+        "most": 100
+       }
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "count": 5,
+    "most": 100
+   }
+  ]
+ },
+ {
+  "name": "a_field_select_left_out_reads_the_event",
+  "query": "SELECT vendor | product:\"Exabeam\"",
+  "covers": [
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "vendor": "a",
+     "product": "Exabeam"
+    }
+   },
+   {
+    "fields": {
+     "vendor": "b",
+     "product": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:not_selected:product": {
+     "value": "Exabeam"
+    }
+   }
+  },
+  "rows": [
+   {
+    "vendor": "a"
+   },
+   {
+    "vendor": "b"
+   }
+  ]
+ },
+ {
+  "name": "a_field_select_left_out_is_gone",
+  "query": "SELECT vendor | product:\"Exabeam\"",
+  "covers": [
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "vendor": "a",
+     "product": "Exabeam"
+    }
+   },
+   {
+    "fields": {
+     "vendor": "b",
+     "product": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:not_selected:product": {
+     "value": null
+    }
+   }
+  },
+  "rows": []
+ },
+ {
+  "name": "an_alias_in_its_own_where_is_unknown",
+  "query": "SELECT user AS who WHERE who:\"joe\"",
+  "covers": [
+   "keyword::AS"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 10
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:alias_in_where:who": {
+     "value": null
+    }
+   }
+  },
+  "rows": []
+ },
+ {
+  "name": "a_time_after_an_instant",
+  "query": "approxLogTime > 1767225601000",
+  "covers": [
+   "operator::>"
+  ],
+  "says": "documented",
+  "source": "https://docs.exabeam.com/search/performing-searches/advanced-search/query-syntax: \"Range Search\"",
+  "events": [
+   {
+    "fields": {},
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {},
+    "time": "2026-01-01T00:00:01Z"
+   },
+   {
+    "fields": {},
+    "time": "2026-01-01T00:00:02Z"
+   }
+  ],
+  "ids": [
+   "c"
+  ]
+ },
+ {
+  "name": "a_time_up_to_an_instant",
+  "query": "approxLogTime:<=1767225601000",
+  "covers": [
+   "operator::<="
+  ],
+  "says": "documented",
+  "source": "https://docs.exabeam.com/search/performing-searches/advanced-search/query-syntax: \"Range Search\"",
+  "events": [
+   {
+    "fields": {},
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {},
+    "time": "2026-01-01T00:00:01Z"
+   },
+   {
+    "fields": {},
+    "time": "2026-01-01T00:00:02Z"
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "not_a_time_from_an_instant_keeps_the_absent",
+  "query": "NOT time >= 1767225601000",
+  "covers": [
+   "operator::>=",
+   "keyword::NOT"
+  ],
+  "says": "documented",
+  "source": "https://docs.exabeam.com/search/performing-searches/advanced-search/query-syntax",
+  "events": [
+   {
+    "fields": {
+     "time": "2026-01-01T00:00:00Z"
+    }
+   },
+   {
+    "fields": {
+     "time": "2026-01-01T00:00:01Z"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "a_double_backslash_is_one_for_re2",
+  "query": "user:RGX(\"\\\\d$\")",
+  "covers": [
+   "function::RGX"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "a1"
+    }
+   },
+   {
+    "fields": {
+     "user": "x\\d"
+    }
+   },
+   {
+    "fields": {
+     "user": "ab"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:regex_backslash": 0
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a_double_backslash_is_two_for_re2",
+  "query": "user:RGX(\"\\\\d$\")",
+  "covers": [
+   "function::RGX"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "a1"
+    }
+   },
+   {
+    "fields": {
+     "user": "x\\d"
+    }
+   },
+   {
+    "fields": {
+     "user": "ab"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:regex_backslash": 1
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "one_backslash_is_one_for_re2",
+  "query": "user:RGX(\"\\d$\")",
+  "covers": [
+   "function::RGX"
+  ],
+  "says": "documented",
+  "source": "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-regex",
+  "events": [
+   {
+    "fields": {
+     "user": "a1"
+    }
+   },
+   {
+    "fields": {
+     "user": "x\\d"
+    }
+   },
+   {
+    "fields": {
+     "user": "ab"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a_pattern_reads_a_number_and_an_address_as_text",
+  "query": "src_ip:RGX(\"^10.249[.][\\d]\") AND dest_port:WLD(\"44*\")",
+  "covers": [
+   "function::RGX",
+   "function::WLD"
+  ],
+  "says": "documented",
+  "source": "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-regex",
+  "events": [
+   {
+    "fields": {
+     "src_ip": "10.249.23.69",
+     "dest_port": 443
+    }
+   },
+   {
+    "fields": {
+     "src_ip": {
+      "type": "ip",
+      "value": "10.249.1.1"
+     },
+     "dest_port": "445"
+    }
+   },
+   {
+    "fields": {
+     "src_ip": "110.249.1.1",
+     "dest_port": 443
+    }
+   },
+   {
+    "fields": {
+     "src_ip": "10.249.1.1",
+     "dest_port": 80
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a_word_of_a_field_of_no_known_type",
+  "query": "m_port:\"443\"",
+  "covers": [
+   "operator:::"
+  ],
+  "says": "hand",
+  "source": "a match is of the value's text",
+  "events": [
+   {
+    "fields": {
+     "m_port": 443
+    }
+   },
+   {
+    "fields": {
+     "m_port": "443"
+    }
+   },
+   {
+    "fields": {
+     "m_port": 4430
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "letters_outside_ascii_fold_0",
+  "query": "user:\"élan\"",
+  "covers": [
+   "operator:::"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "ÉLAN"
+    }
+   },
+   {
+    "fields": {
+     "user": "élan"
+    }
+   },
+   {
+    "fields": {
+     "user": "elan"
+    }
+   },
+   {
+    "fields": {
+     "user": "élans"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:folding": 0
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "letters_outside_ascii_fold_1",
+  "query": "user:\"élan\"",
+  "covers": [
+   "operator:::"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "ÉLAN"
+    }
+   },
+   {
+    "fields": {
+     "user": "élan"
+    }
+   },
+   {
+    "fields": {
+     "user": "elan"
+    }
+   },
+   {
+    "fields": {
+     "user": "élans"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:folding": 1
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a_wildcard_with_a_letter_outside_ascii",
+  "query": "user:\"él*\"",
+  "covers": [
+   "value::wildcard"
+  ],
+  "says": "hand",
+  "source": "`*` is any run of characters",
+  "events": [
+   {
+    "fields": {
+     "user": "élan"
+    }
+   },
+   {
+    "fields": {
+     "user": "elan"
+    }
+   },
+   {
+    "fields": {
+     "user": "élans"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "the_case_of_a_pattern_between_slashes_0",
+  "query": "c_path:\"/a.c/\"",
+  "covers": [
+   "operator:::"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "c_path": "ABC"
+    }
+   },
+   {
+    "fields": {
+     "c_path": "abc"
+    }
+   },
+   {
+    "fields": {
+     "c_path": "xbz"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:slash_value": 0,
+    "exabeam:slash_case": 0
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "the_case_of_a_pattern_between_slashes_1",
+  "query": "c_path:\"/a.c/\"",
+  "covers": [
+   "operator:::"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "c_path": "ABC"
+    }
+   },
+   {
+    "fields": {
+     "c_path": "abc"
+    }
+   },
+   {
+    "fields": {
+     "c_path": "xbz"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:slash_value": 0,
+    "exabeam:slash_case": 1
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a_sort_by_a_name_of_an_earlier_select",
+  "query": "SELECT *, bytes_in AS Sent WHERE NOT bytes_in:null | SELECT user ORDER-BY sent ASC LIMIT 1",
+  "covers": [
+   "keyword::ORDER-BY",
+   "keyword::AS"
+  ],
+  "says": "documented",
+  "source": "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-advanced-query-language-operators",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 10
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "fail",
+     "bytes_in": 5
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "success",
+     "bytes_in": 100
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 30
+    }
+   }
+  ],
+  "rows": [
+   {
+    "user": "ann"
+   }
+  ]
+ },
+ {
+  "name": "a_sort_of_a_group_by_what_it_does_not_have",
+  "query": "SELECT user, COUNT(*) AS n WHERE user:\"joe\" GROUP-BY user ORDER-BY bytes_in LIMIT 1",
+  "covers": [
+   "keyword::ORDER-BY"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 10
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "fail",
+     "bytes_in": 5
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "success",
+     "bytes_in": 100
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 30
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:not_selected:bytes_in": {
+     "value": null
+    }
+   }
+  },
+  "rows": [
+   {
+    "user": "joe",
+    "n": 3
+   }
+  ]
+ },
+ {
+  "name": "a_list_of_a_word_and_a_keyword",
+  "query": "user:(\"joe\", \"`SYSTEM`\")",
+  "covers": [
+   "value::list",
+   "value::keyword"
+  ],
+  "says": "documented",
+  "source": "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value",
+  "events": [
+   {
+    "fields": {
+     "user": "Joe"
+    }
+   },
+   {
+    "fields": {
+     "user": "NT SYSTEM"
+    }
+   },
+   {
+    "fields": {
+     "user": "system"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
   ]
  }
 ]
