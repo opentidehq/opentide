@@ -294,7 +294,7 @@ mod tests {
     }
 
     /// #4860: `as` is a keyword wherever it stands in `RENAME`, `with` in `ENRICH`, and `on`
-    /// is no policy's name. Every verdict here is @elastic/esql 4.33.0's.
+    /// is no policy's name. Every verdict here is Kibana's parser package 4.33.0's.
     #[test]
     fn the_keyword_of_a_command_is_no_name_in_it() {
         for command in [
