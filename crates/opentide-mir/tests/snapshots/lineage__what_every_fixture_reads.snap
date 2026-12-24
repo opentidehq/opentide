@@ -359,6 +359,9 @@ stdev-of-one
 sum-of-times
   reads events: $time
   decides events: $time
+sums-are-exact
+  reads events: x
+  decides events: x
 text-as-a-time
   reads events: every column but y
   decides events: x

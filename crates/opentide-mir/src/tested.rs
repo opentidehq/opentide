@@ -139,6 +139,39 @@ fn none(how: Quantor) -> Truth {
     }
 }
 
+verus! {
+
+/// One more value compared.
+proof fn lemma_one_more(
+    e: Env,
+    own: Map<Text, Text>,
+    p: means::Test,
+    t: Means,
+    all: Seq<Means>,
+    i: int,
+    how: Quantor,
+)
+    requires
+        0 <= i < all.len(),
+    ensures
+        together(how, each(e, own, p, t, all.take(i + 1))) == together(
+            how,
+            seq![
+                together(how, each(e, own, p, t, all.take(i))),
+                formal::compare(e, own, p, t, all[i]),
+            ],
+        ),
+{
+    hide(formal::compare);
+    reveal(each);
+    let some = each(e, own, p, t, all.take(i));
+    let here = formal::compare(e, own, p, t, all[i]);
+    assert(each(e, own, p, t, all.take(i + 1)) =~= some.push(here));
+    lemma_together(how, some, here);
+}
+
+} // verus!
+
 /// One value with several others; `None` where the letter case takes Unicode's
 /// tables.
 #[verus_spec(r =>
@@ -179,11 +212,9 @@ fn matching(by: Comparison, how: Quantor, tested: &Value, against: &Vec<Value>) 
             assert forall|e: Env, own: Map<Text, Text>, p: means::Test| #[trigger] is_of(
                 by, e, p) implies out == together(how, #[trigger] each(
                     e, own, p, t, all.take(i + 1))) by {
-                reveal(each);
-                let some = each(e, own, p, t, all.take(i as int));
                 assert(here == formal::compare(e, own, p, t, all[i as int]));
-                assert(each(e, own, p, t, all.take(i + 1)) =~= some.push(here));
-                lemma_together(how, some, here);
+                assert(was == together(how, each(e, own, p, t, all.take(i as int))));
+                lemma_one_more(e, own, p, t, all, i as int, how);
             }
         }
         i += 1;

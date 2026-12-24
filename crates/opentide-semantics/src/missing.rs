@@ -577,6 +577,7 @@ proof fn lemma_every_of(w: World, x: Term, name: Text, p: Box<Predicate>, at: Sc
 }
 
 /// What a test gives, by its values.
+#[verifier::rlimit(20)]
 proof fn lemma_test_of(w: World, p: Test, at: Scope)
     ensures
         pred(w, Predicate::Test(p), at) matches Ok(t) ==> {
@@ -586,6 +587,9 @@ proof fn lemma_test_of(w: World, p: Test, at: Scope)
         },
 {
     hide(each);
+    hide(all);
+    hide(any);
+    hide(listed);
     reveal(term);
     reveal(terms);
     reveal(pred);

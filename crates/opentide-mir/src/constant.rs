@@ -14,9 +14,12 @@ use opentide_semantics::json::{Json as Form, entries, value_of as meant};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, Record, over, texts, with};
 
+use crate::big::Big;
 use crate::json::{Json, Kind};
 #[cfg(verus_keep_ghost)]
 use crate::json::{json, members};
+use crate::nearest::nearest;
+use crate::ratio::signed;
 use crate::read::characters;
 use crate::shape::{Problem, find, wrong};
 #[cfg(verus_keep_ghost)]
@@ -289,7 +292,10 @@ pub(crate) fn constant(j: &Json) -> Result<Value, Problem> {
         }
         Kind::Int(n) => {
             if kind_name == "real" {
-                return Ok(Value::Real(opentide_real::nearest(*n)));
+                let n = signed(*n);
+                if let Some(bits) = nearest(n.minus, &n.size, &Big::of(1)) {
+                    return Ok(Value::Real(bits));
+                }
             }
         }
         _ => {}

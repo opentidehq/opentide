@@ -479,6 +479,7 @@ pub proof fn lemma_function(r: Readers, q: Readers, j: Json)
 }
 
 /// No function has a key `row`.
+#[verifier::rlimit(20)]
 #[verifier::spinoff_prover]
 pub proof fn lemma_call_is_no_row(r: Readers, j: Json)
     requires

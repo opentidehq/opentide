@@ -340,7 +340,7 @@ fn fold_value(case: Case, of: &Value) -> Option<Value> {
 verus! {
 
 /// "A list of one value is that value", and what it is is no list of one.
-proof fn lemma_one_twice(v: Means)
+pub(crate) proof fn lemma_one_twice(v: Means)
     ensures
         opentide_semantics::value::one(opentide_semantics::value::one(v))
             == opentide_semantics::value::one(v),

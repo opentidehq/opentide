@@ -2,6 +2,8 @@
 
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::aggregate::total;
 use crate::env::*;
 #[cfg(verus_keep_ghost)]
 use crate::grammar::read_json;
@@ -78,16 +80,26 @@ pub open spec fn present(items: Seq<Value>) -> Seq<Value> {
     items.filter(|v: Value| !(v is Missing))
 }
 
-/// The sum of a list, `missing` for an empty one.
-pub open spec fn total(items: Seq<Value>) -> Value
+/// Every value as an operand, `None` when one is none.
+pub open spec fn operands(items: Seq<Value>) -> Option<Seq<Value>>
     decreases items.len(),
 {
     if items.len() == 0 {
-        Value::Missing
-    } else if items.len() == 1 {
-        items[0]
+        Some(Seq::empty())
     } else {
-        arithmetic(Operation::Add, total(items.drop_last()), items.last())
+        match (operands(items.drop_last()), operand(items.last())) {
+            (Some(done), Some(v)) => Some(done.push(v)),
+            _ => None,
+        }
+    }
+}
+
+/// The sum of a list, added "exactly and rounded once": "`missing` for an empty
+/// list and for one with an element that is no number".
+pub open spec fn list_sum(items: Seq<Value>) -> Value {
+    match operands(items) {
+        Some(all) if all.len() > 0 => total(all),
+        _ => Value::Missing,
     }
 }
 
@@ -1069,7 +1081,7 @@ pub open spec fn function(
         Function::ListSort => Ok(
             Value::List(sorted(listed(v), |a: Value, b: Value| keys(key(a), key(b)))),
         ),
-        Function::ListSum => Ok(total(listed(v))),
+        Function::ListSum => Ok(list_sum(listed(v))),
         // "As long as the shortest."
         Function::ListZip => Ok(
             Value::List(

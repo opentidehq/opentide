@@ -1,9 +1,10 @@
-//! What the processor and the standard library do with doubles, taken as given
-//! by the proofs of the detection MIR.
+//! How the standard library reads and prints doubles, taken as given by the
+//! proofs of the detection MIR.
 //!
-//! `opentide-semantics` names these functions and does not define them:
-//! "the arithmetic of `real` is IEEE 754's". Each function here calls the
-//! standard library once and states, unproved, that the call is the named one.
+//! `opentide-semantics` names these functions and does not define them. Each
+//! function here calls the standard library once and states, unproved, that
+//! the call is the named one. Arithmetic is not here: `opentide-mir` computes
+//! it with whole numbers, and proves it.
 //! Nothing else belongs in this crate (specs/mir.md, "What is trusted").
 
 use vstd::prelude::*;
@@ -11,7 +12,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::{reads_back, shortest_digits, shortest_point};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::{self, is_finite};
+use opentide_semantics::number::is_finite;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::read_real;
 
@@ -27,16 +28,6 @@ pub fn read(text: &str) -> (bits: u64)
     text.parse::<f64>().unwrap_or(f64::NAN).to_bits()
 }
 
-/// The bits of the double nearest to a whole number.
-#[verifier::external_body]
-#[allow(clippy::cast_precision_loss, reason = "the nearest double is what is asked for")]
-pub fn nearest(n: i64) -> (bits: u64)
-    ensures
-        number::nearest(n as int, 1) == Some(bits),
-{
-    (n as f64).to_bits()
-}
-
 /// The digits of the shortest decimal number that reads back as a double,
 /// without its sign, and where its point stands. For an infinity or none at
 /// all they are digits the definition says nothing of, and always the same.
@@ -46,6 +37,7 @@ pub fn shortest(bits: u64) -> (r: (String, i32))
         r.0@ == shortest_digits(bits),
         r.1 == shortest_point(bits),
         0 < r.0@.len() <= 800,
+        forall|i: int| 0 <= i < r.0@.len() ==> '0' <= #[trigger] r.0@[i] <= '9',
         -800 <= r.1 <= 800,
 {
     let text = format!("{:e}", f64::from_bits(bits).abs());

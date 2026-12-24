@@ -92,7 +92,7 @@ proof fn lemma_steps(many: int, p: nat, q: nat)
         r.2 <= 2046,
         scaled(bits) == if r.0 { -times(r.1 as int, r.2 as nat) } else { times(r.1 as int, r.2 as nat) },
 )]
-fn taken_apart(bits: u64) -> (bool, u64, u32) {
+pub(crate) fn taken_apart(bits: u64) -> (bool, u64, u32) {
     let minus = bits / 0x8000_0000_0000_0000 != 0;
     let power = bits / 0x10_0000_0000_0000 % 2048;
     let digits = bits % 0x10_0000_0000_0000;

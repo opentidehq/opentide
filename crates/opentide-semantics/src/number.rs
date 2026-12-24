@@ -1,14 +1,15 @@
 //! Numbers, times and durations (specs/mir.md, "Functions").
 //!
-//! "The arithmetic of `real` is IEEE 754's, as named functions without a
-//! definition": `nearest` and `real_function`. What is exact is defined.
+//! "The arithmetic of `real` is IEEE 754's": what is exact is computed exactly
+//! and rounded once, by [`nearest`]. The functions that no fraction gives
+//! (`real_function`) are named and not defined.
 
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::json::as_text;
+use crate::json::{as_text, shortest_digits, shortest_point};
 #[cfg(verus_keep_ghost)]
-use crate::text::{fits, read_duration, read_number, read_time};
+use crate::text::{digits_value, fits, read_duration, read_number, read_time};
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{one, scaled, two_to};
@@ -16,8 +17,46 @@ use crate::words::{Fraction, Half, Kind, Quotient, Whole};
 
 verus! {
 
+/// How often `d` is doubled until `n / d` is below 2^53, the first size that 53
+/// binary digits do not hold.
+pub open spec fn doublings(n: nat, d: nat) -> nat
+    decreases n - d,
+{
+    if d == 0 || n < two_to(53) * d || n < 2 * d {
+        0
+    } else {
+        1 + doublings(n, 2 * d)
+    }
+}
+
+/// The bits of the double nearest to a fraction above 0 or at it: its number
+/// of units of 2^-1074, times a power of 2, "rounded to 53 binary digits",
+/// half to even. The digits stand below the power, so digits that round up to
+/// 2^53 give the next power.
+pub open spec fn nearest_size(n: nat, d: nat) -> nat {
+    let units = n * two_to(1074);
+    let power = doublings(units, d);
+    (power * two_to(52) + rounded(units as int, (d * two_to(power)) as int, Half::Even)) as nat
+}
+
 /// The double nearest to `n / d`, for `d` above 0; `None` beyond the greatest.
-pub uninterp spec fn nearest(n: int, d: int) -> Option<u64>;
+pub open spec fn nearest(n: int, d: int) -> Option<u64> {
+    let size = nearest_size(
+        (if n < 0 {
+            -n
+        } else {
+            n
+        }) as nat,
+        d as nat,
+    );
+    if size >= 2047 * two_to(52) {
+        None
+    } else if n < 0 {
+        Some((two_to(63) + size) as u64)
+    } else {
+        Some(size as u64)
+    }
+}
 
 /// Whether a double is a number, and not an infinity or none at all.
 pub open spec fn is_finite(bits: u64) -> bool {
@@ -56,8 +95,23 @@ pub ghost enum RealFunction {
 pub uninterp spec fn real_function(f: RealFunction, x: u64, y: u64) -> Option<u64>;
 
 /// A double times a unit, "through its shortest decimal form, […] to the
-/// nearest nanosecond".
-pub uninterp spec fn real_times(bits: u64, unit: int) -> int;
+/// nearest nanosecond", half to even.
+pub open spec fn real_times(bits: u64, unit: int) -> int {
+    let digits = shortest_digits(bits);
+    let size = digits_value(digits) * unit;
+    let n = if bits >= two_to(63) {
+        -size
+    } else {
+        size
+    };
+    // Where the digits' last stands after the point, or how many zeros follow.
+    let point = shortest_point(bits) - digits.len();
+    if point >= 0 {
+        n * ten_to(point as nat)
+    } else {
+        rounded(n, ten_to((-point) as nat) as int, Half::Even)
+    }
+}
 
 /// A value read as a number: `None` when it is none.
 pub open spec fn number(v: Value) -> Option<Value> {
@@ -482,9 +536,18 @@ pub open spec fn cast(v: Value, to: Kind, unit: Option<int>, how: Fraction) -> V
             },
             _ => Value::Missing,
         },
-        Kind::Int | Kind::Real => {
-            let read = match v {
-                Value::Bool(b) => Some(
+        Kind::Int | Kind::Real => match v {
+            // Not through a double, so that a large time loses nothing.
+            Value::Time(n) | Value::Duration(n) => match unit {
+                Some(u) if u > 0 => if to is Int {
+                    cut_ratio(n, u, how)
+                } else {
+                    real_value(n, u)
+                },
+                _ => Value::Missing,
+            },
+            _ => match if let Value::Bool(b) = v {
+                Some(
                     Value::Int(
                         if b {
                             1
@@ -492,35 +555,20 @@ pub open spec fn cast(v: Value, to: Kind, unit: Option<int>, how: Fraction) -> V
                             0
                         },
                     ),
-                ),
-                Value::Time(n) | Value::Duration(n) => match unit {
-                    Some(u) if u > 0 => Some(
-                        if n % u == 0 {
-                            int_value(n / u)
-                        } else {
-                            real_value(n, u)
-                        },
-                    ),
-                    _ => None,
-                },
-                _ => number(v),
-            };
-            match read {
-                None | Some(Value::Missing) => Value::Missing,
+                )
+            } else {
+                number(v)
+            } {
+                None => Value::Missing,
                 Some(read) => if to is Int {
-                    match (v, unit) {
-                        // Not through a double, so that a large time loses nothing.
-                        (Value::Time(n), Some(u)) => cut_ratio(n, u, how),
-                        (Value::Duration(n), Some(u)) => cut_ratio(n, u, how),
-                        _ => cut_to_int(read, how),
-                    }
+                    cut_to_int(read, how)
                 } else {
                     match as_real(read) {
                         Some(r) => Value::Real(r),
                         None => Value::Missing,
                     }
                 },
-            }
+            },
         },
         Kind::Time | Kind::Duration => {
             let made = |n: int|

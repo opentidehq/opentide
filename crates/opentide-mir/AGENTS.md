@@ -40,6 +40,11 @@ would be a hole in this one.
 | `double`, `stand` | how doubles, whole numbers and any two values stand, exactly: `stand`, `same_key` (that two tied keys are one is `opentide_semantics::stood`) |
 | `keyed` | the keys of a row from the values of its key terms: `keys_of` |
 | `as_text`, `numeral` | a value as text: `as_text`; the number a value is or its text writes |
+| `big`, `nearest`, `ratio` | whole numbers of any size; the double nearest to a fraction of them, computed and proved, not taken from the processor; numbers as exact fractions, and how those round |
+| `arithmetic` | `arithmetic` (add, subtract, multiply) and `divide`, of numbers, times and durations |
+| `leftover`, `remains` | what a division leaves, of numbers of any size; `modulo` and `bin` |
+| `cast` | a value as another type |
+| `sized` | whole numbers from others: `absolute`, `floor`, `ceil`, `round`, `power` of whole numbers, `bits` |
 | `matching` | texts that start with, end with or contain another, or match a pattern with wildcards, in time that grows with the text's length times the pattern's |
 | `compared`, `tested` | one value with one other: `compare`; a whole test, its options taken: `test`. `None` where the letter case needs Unicode's tables, which have no proved kernel yet |
 | `check` | all of it together: `check`, `Fault` (M3) |

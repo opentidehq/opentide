@@ -51,7 +51,7 @@ macro_rules! part {
         $spec:expr, $it:ident => $view:expr, $body:block
     ) => {
         $(#[$doc])*
-        #[verus_verify(spinoff_prover)]
+        #[verus_verify(spinoff_prover, rlimit(20))]
         #[verus_spec(r =>
             requires
                 sound(*$j),
