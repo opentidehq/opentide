@@ -944,6 +944,25 @@ mod tests {
     }
 
     #[test]
+    fn hover_lists_an_enum_of_two_dozen_values_at_most() {
+        // Seventeen values are written out, past the twelve a finding's message names.
+        assert_eq!(
+            assist::hover("@ocsf.device.type_id:1", 10).as_deref(),
+            Some(
+                "**@ocsf.device.type_id** (integer): OCSF 1.10.0 attribute, Type ID. Values: \
+                 `0` Unknown, `1` Server, `2` Desktop, `3` Laptop, `4` Tablet, `5` Mobile, \
+                 `6` Virtual, `7` IOT, `8` Browser, `9` Firewall, `10` Switch, `11` Hub, \
+                 `12` Router, `13` IDS, `14` IPS, `15` Load Balancer, `99` Other. Its caption is \
+                 `type`."
+            )
+        );
+        // Twenty-five are counted.
+        let query = "@ocsf.prev_security_states.state_id:1";
+        let text = assist::hover(query, 10).expect("hover");
+        assert!(text.contains("State ID. 25 values."), "{text}");
+    }
+
+    #[test]
     fn hover_names_an_extension_attribute_and_class() {
         let text = assist::hover("@ocsf.reg_key.path:x", 10).expect("hover");
         assert!(
