@@ -57,6 +57,7 @@ fn elastic_sides(block: &str, setup: &elastic::Setup, setup_json: &str) -> (Vec<
     let rule = Rule::new(object.root().unwrap(), None);
     let extracted = extract(
         PlatformId::Elastic,
+        UUID,
         rule.block("elastic").unwrap(),
         &Json::parse(setup_json).unwrap(),
     )
@@ -136,8 +137,13 @@ fn graylog_extraction_and_deploy_read_the_same_streams() {
         let index = workspace.index().clone();
         let object = index.get("rule", UUID).unwrap();
         let rule = Rule::new(object.root().unwrap(), None);
-        let extracted =
-            extract(PlatformId::Graylog, rule.block("graylog").unwrap(), &setup).unwrap();
+        let extracted = extract(
+            PlatformId::Graylog,
+            UUID,
+            rule.block("graylog").unwrap(),
+            &setup,
+        )
+        .unwrap();
         assert_eq!(extracted.scope, expected);
         // What deploy resolves: the block's streams, else the tenant's.
         let sent = stream_aliases(&block_of(&rule).unwrap(), Some(&setup));

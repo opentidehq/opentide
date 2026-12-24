@@ -3,6 +3,7 @@
 # Behaviour: a bare index=* beside a field that ends in risk_score may read the risk index: unsupported
 platform: splunk
 block:
+  status: RELEASE
   query: "index=* calculated_risk_score>1 | stats count"
   scheduling:
     schedule:

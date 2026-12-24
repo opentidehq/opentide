@@ -806,11 +806,14 @@ block lacks is a typed `Unsupported::Kind` naming it, not a default made up here
 - **Defender.** `Duration::parse` and the `DEFENDER_XDR_LOOKBACKS` table deploy uses; `reads_defender_xdr` places a
   query on the Defender XDR tables. A query that does not parse falls to one frequency back and says so. The
   retention is 30 days when the query reads a Defender XDR table, else unstated.
-- **Splunk.** Every path read is in `splunk::read` (RFC 0030 renames them). A `lookback` goes through
-  `splunk::splunk_timerange`, so the tenant's `allow_skew` and `schedule_offset` stretch and move it exactly as
-  deploy writes `dispatch.earliest_time`; an explicit `earliest` is the block's own and wins. A frequency is an
-  interval (the minute deploy draws is the run's anchor, which `--phases` varies); a cron is a `Cron` schedule in
-  UTC. A snap with nothing before it is an offset of zero (`@m` is `-0m@m`) and an offset with no count counts one
+- **Splunk.** The settings are deploy's own (`splunk::deployed_run_settings`, #4687), so nothing here reads the
+  block's `scheduling`, `trigger` or `advanced` a second time: the tenant's `allow_skew`, `schedule_offset` and
+  `frequency_scheduling` apply as deploy applies them, and an `advanced` key wins as it does in Splunk. Every
+  schedule is a `Cron` in UTC, a frequency's included (`45m` is `*/45 * * * *`, 48 runs a day); its minute and hour
+  come from the rule's UUID, or are modelled as 00:00 under `frequency_scheduling = "current"`, and `unverified`
+  says so. `advanced` index-time bounds, and a search turned off, are `Unsupported::Kind`. `bin_width` finds the
+  widest bins a cron's reads are aligned to (`cron_bin`), so a fold still counts in bins and not in rows.
+  A snap with nothing before it is an offset of zero (`@m` is `-0m@m`) and an offset with no count counts one
   (`-h` is `-1h`), as Splunk reads them. A range that starts at a boundary (`@d` to `now`), a time modifier with no
   fixed length (`-1mon`), an absolute time, `number of hosts` and `drops by` /
   `rises by` are `Unsupported::Kind`.
@@ -818,7 +821,7 @@ block lacks is a typed `Unsupported::Kind` naming it, not a default made up here
   An unset `trigger.type` is one notable per run that returns a result, like `once` (specs/backtest.md 1.10): a deploy sets no `alert.digest_mode`, so Splunk's default of 1 applies; the plan no longer lists it as unverified. Any other type is one per result.
 - **Elastic.** `elastic_seconds` for `interval`, `lookback` and `suppression.duration`; the window is
   `interval + lookback`, as deploy sends `from`. Documents deduplicate by document except an ES|QL query
-  without `METADATA _id`. `machine_learning` is `Unsupported` (04c's `extract/unsupported.rs` says so before this
+  without `METADATA _id`, read on the syntax tree (`opentide_esql::requests_document_id`, #4688). `machine_learning` is `Unsupported` (04c's `extract/unsupported.rs` says so before this
   file reads the block) until the Elastic backtester (11b) settles what the vendor's engine replays (RFC 0023 A.13).
 
 **Fixtures.** `crates/opentide-compile/tests/fixtures/backtest/extract/<platform>/<case>.yaml` with the expected

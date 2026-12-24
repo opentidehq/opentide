@@ -3,6 +3,7 @@
 # Behaviour: a search that only looks like risk is replayed
 platform: splunk
 block:
+  status: RELEASE
   query: "index = risky | stats count"
   scheduling:
     schedule:

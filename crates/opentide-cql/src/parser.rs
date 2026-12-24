@@ -178,10 +178,11 @@ fn wrap(p: &mut Parser<'_>, node: K, token: K) {
 /// Whether the `n`th token is the word `text` (lower case: CQL's `case`, `match`, `like`,
 /// `true` and `false` are not case-insensitive).
 fn word(p: &Parser<'_>, n: usize, text: &str) -> bool {
-    kind(p, n) == K::WORD && p.nth_text(n) == text
+    kind(p, n) == K::WORD && p.nth_text(n) == text && !assigned_word(p, n)
 }
 
-/// `and`, `or` or `not` at the `n`th token, in any case: reserved in every position.
+/// `and`, `or` or `not` at the `n`th token, in any case: reserved in every position but before
+/// `:=`, where it is a field.
 fn reserved(p: &Parser<'_>, n: usize) -> Option<K> {
     if kind(p, n) != K::WORD {
         return None;
@@ -191,6 +192,7 @@ fn reserved(p: &Parser<'_>, n: usize) -> Option<K> {
         .into_iter()
         .find(|(kw, _)| text.eq_ignore_ascii_case(kw))
         .map(|(_, k)| k)
+        .filter(|_| !assigned_word(p, n))
 }
 
 /// A word that may be a field, argument or identifier name: not `and`, `or`, `not`.
@@ -203,17 +205,32 @@ fn plain_word(p: &Parser<'_>, n: usize) -> bool {
 fn assign_at(p: &Parser<'_>) -> bool {
     matches!(
         kind(p, 0),
-        K::WORD | K::ASSIGN_FIELD_TOKEN | K::TAG_TOKEN | K::STRING_TOKEN
+        K::WORD | K::ASSIGN_FIELD_TOKEN | K::NUMBER_TOKEN | K::TAG_TOKEN | K::STRING_TOKEN
     ) && kind(p, 1) == K::COLON_EQ
+}
+
+/// Whether the word or number at the `n`th token is an assignment's field: the scanner reads one
+/// as `ASSIGN_FIELD_TOKEN` past the blanks before `:=`, but not past a comment
+/// (`404 /* c */ := 1`), where it left a word or a number.
+fn assigned_word(p: &Parser<'_>, n: usize) -> bool {
+    kind(p, n + 1) == K::COLON_EQ
+}
+
+/// The field of an assignment that starts a step after a filter: a plain word or tag, as the
+/// scanner reads one (a quoted name, an indexed one and a `*` are more free text there). The
+/// current token is a word, a number or a tag.
+fn assigned_after_filter(p: &Parser<'_>) -> bool {
+    assigned_word(p, 0) && !p.nth_text(0).contains(['[', '*', '+', '-', ':', '/'])
 }
 
 /// A field at the `n`th token: a word, a tag or a quoted string.
 fn field_at(p: &Parser<'_>, n: usize) -> bool {
-    plain_word(p, n)
-        || matches!(
-            kind(p, n),
-            K::ASSIGN_FIELD_TOKEN | K::TAG_TOKEN | K::STRING_TOKEN
-        )
+    match kind(p, n) {
+        K::WORD => reserved(p, n).is_none(),
+        K::ASSIGN_FIELD_TOKEN | K::TAG_TOKEN | K::STRING_TOKEN => true,
+        K::NUMBER_TOKEN => assigned_word(p, n),
+        _ => false,
+    }
 }
 
 /// `!` or `not` at the current token.
@@ -230,6 +247,7 @@ fn field(p: &mut Parser<'_>) -> bool {
     match kind(p, 0) {
         K::WORD if plain_word(p, 0) => wrap(p, K::FIELD_NAME, K::WORD),
         K::ASSIGN_FIELD_TOKEN => wrap(p, K::FIELD_NAME, K::WORD),
+        K::NUMBER_TOKEN if assigned_word(p, 0) => wrap(p, K::FIELD_NAME, K::WORD),
         K::TAG_TOKEN => wrap(p, K::TAG, K::TAG_TOKEN),
         K::STRING_TOKEN => wrap(p, K::STRING, K::STRING_TOKEN),
         _ => {
@@ -350,10 +368,9 @@ enum Next {
 /// What the step at the current token is, after `prev` (none at the start of a run).
 #[inline(never)]
 fn classify(p: &Parser<'_>, prev: Option<Step>) -> Next {
-    // After a filter only a plain word is an assignment's field, and only where the scanner
-    // read it as one (a quoted or indexed name is more free text there).
     let after_filter = prev == Some(Step::Filter);
-    if assign_at(p) && !(after_filter && kind(p, 0) != K::ASSIGN_FIELD_TOKEN) {
+    if assign_at(p) && (!after_filter || kind(p, 0) != K::STRING_TOKEN && assigned_after_filter(p))
+    {
         return Next::Assignment;
     }
     match kind(p, 0) {
@@ -422,6 +439,7 @@ fn unexpected(p: &mut Parser<'_>) {
 fn continues_chain(p: &Parser<'_>, steps: bool) -> bool {
     match kind(p, 0) {
         K::ASSIGN_FIELD_TOKEN => false,
+        K::WORD | K::NUMBER_TOKEN | K::TAG_TOKEN if assigned_after_filter(p) => false,
         K::WORD => {
             // `case` starts a step; inside parentheses there are no steps, it is a word.
             if reserved(p, 0).is_some_and(|k| k != K::NOT_KW) || (steps && word(p, 0, "case")) {

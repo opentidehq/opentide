@@ -114,6 +114,18 @@ fn a_schedule_outside_the_bounds_still_compiles() {
     }
 }
 
+/// A rule past Microsoft's limits (`sentinel_entity_mapping_limit`, #4693) is
+/// no shape fault either: the compile sends every mapping, `validate` reports
+/// it.
+#[test]
+fn a_rule_past_the_entity_limit_still_compiles() {
+    let mapping = "      - entity: Host\n        mappings:\n          - {identifier: HostName, column: Computer}\n";
+    let text = format!("{}    entities:\n{}", rule(""), mapping.repeat(11));
+    let (body, _, _) = compile_text(&["T1562.008"], &text);
+    let sent = property(&body, "entityMappings");
+    assert_eq!(sent.matches("\"entityType\"").count(), 11, "{sent}");
+}
+
 #[test]
 fn ids_newer_than_v18_are_mapped_and_warned() {
     let (body, warnings, entry) = compile(

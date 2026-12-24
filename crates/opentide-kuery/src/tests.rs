@@ -725,7 +725,9 @@ fn recovery_fragments_get_no_advice() {
             assert!(!codes.contains(&code.to_string()), "{src}: {codes:?}");
         }
     }
-    // Before the error, and on a clean parse, the advice stays.
+    // Before the error, a value that ends where the error starts included, and on a clean parse,
+    // the advice stays.
+    assert!(codes_of("powershell)").contains(&codes::KUERY_FREE_TEXT.to_string()));
     assert!(codes_of("powershell and (b:").contains(&codes::KUERY_FREE_TEXT.to_string()));
     assert!(codes_of("a:[1 TO 2] OR b:x~").contains(&codes::KUERY_LUCENE_SYNTAX.to_string()));
 }
@@ -882,6 +884,28 @@ fn lucene_text_in_a_kuery_rule() {
     assert!(d.message.contains("language: lucene"));
     // One signal alone is not enough.
     assert!(find("bytes:[100 TO 200]", codes::KUERY_LOOKS_LIKE_LUCENE).is_none());
+}
+
+/// Text that KQL refuses and the Lucene grammar takes is a Lucene sign of its own. What KQL
+/// parses is not, whatever the Lucene grammar says of it.
+#[test]
+fn text_only_lucene_parses_is_a_lucene_sign() {
+    fn warning(source: &str, lucene_parses: fn(&str) -> bool) -> Option<String> {
+        super::analyze(source, lucene_parses)
+            .diagnostics
+            .into_iter()
+            .find(|d| d.code == codes::KUERY_LOOKS_LIKE_LUCENE)
+            .map(|d| d.message)
+    }
+    let refused = r#"_exists_:host.name AND message:"failed login"~3"#;
+    assert_eq!(
+        warning(refused, |_| true).as_deref(),
+        Some(
+            "this query reads like Lucene (`_exists_`, text only Lucene parses); if it is an Elastic rule, set `language: lucene`"
+        )
+    );
+    assert_eq!(warning(refused, |_| false), None);
+    assert_eq!(warning("bytes:[100 TO 200]", |_| true), None);
 }
 
 #[test]

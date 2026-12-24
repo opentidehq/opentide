@@ -718,6 +718,29 @@ fn an_unreadable_name_keyed_record_fails_the_run_and_sends_nothing() {
     assert_eq!(field(&unread[0], "path"), FALCO_RECORD);
 }
 
+/// Only a record folder that does not exist holds no record: one that cannot
+/// be listed (here a file stands where the folder goes) may hide entries, so
+/// the run fails and names it.
+#[test]
+fn a_record_folder_that_cannot_be_listed_fails_the_run_and_sends_nothing() {
+    const FOLDER: &str = ".opentide/inflight/sysdig-falco";
+    let ws = workspace(
+        "[\"PREVIEW\"]",
+        ("", ""),
+        &[(FOLDER, "not a folder".to_owned())],
+    );
+    let stand = Stand::new(|_, _| not_found());
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert!(stand.seen().is_empty());
+    let unread = entries(&report, "records_unread");
+    assert_eq!(field(&unread[0], "path"), FOLDER);
+    assert!(
+        field(&unread[0], "message").starts_with("cannot be listed ("),
+        "{report:?}"
+    );
+}
+
 #[test]
 fn a_splunk_macro_already_gone_is_forgotten_and_an_unread_one_kept() {
     let record = macros_record(&[("corp", &[41])]);

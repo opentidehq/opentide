@@ -2,6 +2,7 @@
 //! (`SentinelConfig` and its nested models).
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use garde::Validate;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
@@ -131,8 +132,13 @@ pub const FREQUENCY: &str = opentide_core::codes::SENTINEL_FREQUENCY;
 /// `scheduling.lookback` is 5 minutes to 14 days, and at least `frequency`.
 pub const LOOKBACK: &str = opentide_core::codes::SENTINEL_LOOKBACK;
 
-/// Every code [`schedule_findings`] reports.
-pub const CONSTRAINT_CODES: [&str; 2] = [FREQUENCY, LOOKBACK];
+/// Every constraint code of the block: the schedule's and the limits'.
+pub const CONSTRAINT_CODES: [&str; 4] = [
+    FREQUENCY,
+    LOOKBACK,
+    ENTITY_MAPPING_LIMIT,
+    CUSTOM_DETAILS_LIMIT,
+];
 
 /// The shortest frequency and lookback Sentinel takes, in seconds: 5 minutes.
 pub const SCHEDULE_MIN_SECONDS: u64 = 5 * 60;
@@ -417,6 +423,137 @@ pub fn garde_techniques(value: &Option<Vec<SentinelTechnique>>, _pins: &Pins) ->
     Ok(())
 }
 
+/// `entities` has at most [`MAX_ENTITY_MAPPINGS`] mappings, and each at most
+/// [`MAX_ENTITY_IDENTIFIERS`] identifiers.
+pub const ENTITY_MAPPING_LIMIT: &str = opentide_core::codes::SENTINEL_ENTITY_MAPPING_LIMIT;
+/// `alert.custom_details` has at most [`MAX_CUSTOM_DETAILS`] details.
+pub const CUSTOM_DETAILS_LIMIT: &str = opentide_core::codes::SENTINEL_CUSTOM_DETAILS_LIMIT;
+
+/// The most entity mappings of one rule: "You can define up to 10 entity
+/// mappings in a single analytics rule"
+/// (learn.microsoft.com/en-us/azure/sentinel/map-data-fields-to-entities and
+/// sentinel-service-limits, read 2026-12-24).
+pub const MAX_ENTITY_MAPPINGS: usize = 10;
+
+/// The most identifiers of one mapping: "You can define up to three
+/// identifiers for a given entity mapping" (map-data-fields-to-entities).
+pub const MAX_ENTITY_IDENTIFIERS: usize = 3;
+
+/// The most custom details of one rule: "You can define up to 20 custom
+/// details in a single analytics rule"
+/// (learn.microsoft.com/en-us/azure/sentinel/surface-custom-details-in-alerts
+/// and sentinel-service-limits, read 2026-12-24).
+pub const MAX_CUSTOM_DETAILS: usize = 20;
+
+/// The broken limits of `entities`: each with the index of its mapping, `None`
+/// for the list's own.
+fn entity_limits(entities: &[SentinelEntityMapping]) -> Vec<(Option<usize>, String)> {
+    let mut found = Vec::new();
+    if entities.len() > MAX_ENTITY_MAPPINGS {
+        found.push((
+            None,
+            format!(
+                "entities has {} mappings: Sentinel takes at most {MAX_ENTITY_MAPPINGS} per rule",
+                entities.len()
+            ),
+        ));
+    }
+    for (index, entity) in entities.iter().enumerate() {
+        if entity.mappings.len() > MAX_ENTITY_IDENTIFIERS {
+            found.push((
+                Some(index),
+                format!(
+                    "entities[{index}] ({}) maps {} identifiers: Sentinel takes at most \
+                     {MAX_ENTITY_IDENTIFIERS} per entity mapping",
+                    entity.entity,
+                    entity.mappings.len()
+                ),
+            ));
+        }
+    }
+    found
+}
+
+/// The broken limit of `alert.custom_details`. Deploy sends one detail per
+/// key, so a repeated key counts once.
+fn custom_details_limit(details: &[SentinelCustomDetails]) -> Option<String> {
+    let keys: BTreeSet<&str> = details.iter().map(|detail| detail.key.as_str()).collect();
+    (keys.len() > MAX_CUSTOM_DETAILS).then(|| {
+        format!(
+            "alert.custom_details has {} details: Sentinel takes at most {MAX_CUSTOM_DETAILS} per \
+             rule",
+            keys.len()
+        )
+    })
+}
+
+/// `entities` in the conversion: the list, then [`entity_limits`].
+#[expect(
+    clippy::option_option,
+    reason = "the outer `None` is a refused value, as every converter's, the inner an unset field"
+)]
+fn entities(node: Node<'_>, cx: &mut Context) -> Option<Option<Vec<SentinelEntityMapping>>> {
+    let value = Option::<Vec<SentinelEntityMapping>>::from_node(node, cx)?;
+    let found = entity_limits(value.as_deref().unwrap_or_default());
+    for (index, message) in &found {
+        let kind = crate::error::ErrorKind::Constraint(ENTITY_MAPPING_LIMIT);
+        match index {
+            None => cx.error(kind, message.clone(), node),
+            Some(index) => cx.at_index(*index, |cx| {
+                cx.at_key("mappings", |cx| cx.error(kind, message.clone(), node));
+            }),
+        }
+    }
+    found.is_empty().then_some(value)
+}
+
+/// `alert.custom_details` in the conversion: the list, then
+/// [`custom_details_limit`].
+#[expect(
+    clippy::option_option,
+    reason = "the outer `None` is a refused value, as every converter's, the inner an unset field"
+)]
+fn custom_details(node: Node<'_>, cx: &mut Context) -> Option<Option<Vec<SentinelCustomDetails>>> {
+    let value = Option::<Vec<SentinelCustomDetails>>::from_node(node, cx)?;
+    if let Some(message) = custom_details_limit(value.as_deref().unwrap_or_default()) {
+        cx.error(
+            crate::error::ErrorKind::Constraint(CUSTOM_DETAILS_LIMIT),
+            message,
+            node,
+        );
+        return None;
+    }
+    Some(value)
+}
+
+/// garde: [`entity_limits`] on a value built in memory.
+#[expect(
+    clippy::ref_option,
+    reason = "garde calls a custom check with a reference to the field"
+)]
+fn garde_entities(value: &Option<Vec<SentinelEntityMapping>>, _pins: &Pins) -> garde::Result {
+    match entity_limits(value.as_deref().unwrap_or_default()).first() {
+        None => Ok(()),
+        Some((_, message)) => Err(garde::Error::new(format!(
+            "{ENTITY_MAPPING_LIMIT}: {message}"
+        ))),
+    }
+}
+
+/// garde: [`custom_details_limit`] on a value built in memory.
+#[expect(
+    clippy::ref_option,
+    reason = "garde calls a custom check with a reference to the field"
+)]
+fn garde_custom_details(value: &Option<Vec<SentinelCustomDetails>>, _pins: &Pins) -> garde::Result {
+    match custom_details_limit(value.as_deref().unwrap_or_default()) {
+        None => Ok(()),
+        Some(message) => Err(garde::Error::new(format!(
+            "{CUSTOM_DETAILS_LIMIT}: {message}"
+        ))),
+    }
+}
+
 /// Alert and incident presentation (`SentinelAlert`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
 #[serde(deny_unknown_fields)]
@@ -461,6 +598,8 @@ pub struct SentinelAlert {
     pub techniques: Option<Vec<SentinelTechnique>>,
     /// Extra alert properties.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[from_node(with = "custom_details")]
+    #[garde(custom(garde_custom_details))]
     pub custom_details: Option<Vec<SentinelCustomDetails>>,
     /// Column-driven alert properties.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -579,6 +718,8 @@ platform_block! {
         pub grouping: Option<SentinelGrouping>,
         /// Entity mappings from result columns.
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[from_node(with = "entities")]
+        #[garde(custom(garde_entities))]
         pub entities: Option<Vec<SentinelEntityMapping>>,
     }
 }
@@ -665,6 +806,139 @@ mod tests {
         };
         let error = built.validate_with(&Pins::default()).unwrap_err();
         assert!(error.to_string().contains("sentinel_frequency"), "{error}");
+    }
+
+    /// `count` entity mappings of `identifiers` identifiers each, as YAML and
+    /// as a value built in memory.
+    fn mappings(count: usize, identifiers: usize) -> (String, Vec<SentinelEntityMapping>) {
+        let mut yaml = String::new();
+        for _ in 0..count {
+            yaml.push_str("- entity: Host\n  mappings:\n");
+            for index in 0..identifiers {
+                yaml.push_str(&format!("  - {{identifier: I{index}, column: C}}\n"));
+            }
+        }
+        let entity = SentinelEntityMapping {
+            entity: "Host".into(),
+            mappings: (0..identifiers)
+                .map(|index| SentinelMappingEntry {
+                    identifier: format!("I{index}"),
+                    column: "C".into(),
+                })
+                .collect(),
+        };
+        (yaml, vec![entity; count])
+    }
+
+    /// The code and dotted path of each error `convert` reports on `yaml`.
+    fn reported<T>(
+        yaml: &str,
+        convert: impl FnOnce(Node<'_>, &mut Context) -> Option<T>,
+    ) -> Vec<(crate::error::ErrorKind, String)> {
+        let document = crate::node::load(yaml).unwrap();
+        let mut cx = Context::new();
+        let value = convert(document.root_node().unwrap(), &mut cx);
+        let errors = cx.into_errors();
+        assert_eq!(value.is_some(), errors.is_empty(), "{errors:?}");
+        errors
+            .into_iter()
+            .map(|error| {
+                let path: Vec<String> = error
+                    .path
+                    .iter()
+                    .map(|segment| match segment {
+                        crate::error::PathSegment::Key(key) => key.clone(),
+                        crate::error::PathSegment::Index(index) => index.to_string(),
+                    })
+                    .collect();
+                (error.kind, path.join("."))
+            })
+            .collect()
+    }
+
+    /// Microsoft's limits (#4693): 10 mappings a rule, 3 identifiers a
+    /// mapping, in the conversion and in garde.
+    #[test]
+    fn entity_mapping_limits() {
+        let kind = crate::error::ErrorKind::Constraint(ENTITY_MAPPING_LIMIT);
+        for (count, identifiers, expected) in [
+            (10, 3, vec![]),
+            (11, 1, vec![String::new()]),
+            (2, 4, vec!["0.mappings".into(), "1.mappings".into()]),
+        ] {
+            let (yaml, value) = mappings(count, identifiers);
+            let expected: Vec<_> = expected.into_iter().map(|path| (kind, path)).collect();
+            assert_eq!(reported(&yaml, entities), expected, "{count} {identifiers}");
+            assert_eq!(
+                garde_entities(&Some(value), &Pins::default()).is_ok(),
+                expected.is_empty(),
+                "{count} {identifiers}"
+            );
+        }
+        assert!(reported("null", entities).is_empty());
+        assert!(garde_entities(&None, &Pins::default()).is_ok());
+        assert_eq!(
+            entity_limits(&mappings(11, 1).1),
+            [(
+                None,
+                "entities has 11 mappings: Sentinel takes at most 10 per rule".to_owned()
+            )]
+        );
+        assert_eq!(
+            entity_limits(&mappings(1, 4).1),
+            [(
+                Some(0),
+                "entities[0] (Host) maps 4 identifiers: Sentinel takes at most 3 per entity \
+                 mapping"
+                    .to_owned()
+            )]
+        );
+    }
+
+    /// 20 custom details a rule; a repeated key is one, as deploy sends it.
+    #[test]
+    fn custom_details_limits() {
+        let kind = crate::error::ErrorKind::Constraint(CUSTOM_DETAILS_LIMIT);
+        for (keys, repeated, expected) in [
+            (20, 0, vec![]),
+            (20, 1, vec![]),
+            (21, 0, vec![(kind, String::new())]),
+        ] {
+            let value: Vec<SentinelCustomDetails> = (0..keys)
+                .chain(0..repeated)
+                .map(|index| SentinelCustomDetails {
+                    key: format!("K{index}"),
+                    column: "C".into(),
+                })
+                .collect();
+            let yaml = value
+                .iter()
+                .map(|detail| format!("- {{key: {}, column: C}}", detail.key))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert_eq!(
+                reported(&yaml, custom_details),
+                expected,
+                "{keys} {repeated}"
+            );
+            assert_eq!(
+                garde_custom_details(&Some(value), &Pins::default()).is_ok(),
+                expected.is_empty()
+            );
+        }
+        assert!(reported("null", custom_details).is_empty());
+        let details = |n: usize| -> Vec<SentinelCustomDetails> {
+            (0..n)
+                .map(|index| SentinelCustomDetails {
+                    key: index.to_string(),
+                    column: "C".into(),
+                })
+                .collect()
+        };
+        assert_eq!(
+            custom_details_limit(&details(21)).unwrap(),
+            "alert.custom_details has 21 details: Sentinel takes at most 20 per rule"
+        );
     }
 
     #[test]

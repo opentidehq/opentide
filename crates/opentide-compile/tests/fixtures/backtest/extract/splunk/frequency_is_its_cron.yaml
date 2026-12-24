@@ -1,7 +1,8 @@
 # Source: https://help.splunk.com/en/splunk-enterprise/administer/admin-manual/10.6/configuration-file-reference/10.6.1-configuration-file-reference/savedsearches.conf
 # Source: RFC 0023 Appendix A.3 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
-# Behaviour: scheduling.schedule.frequency is an interval; the lookback is timerange.lookback; one notable per run
+# Behaviour: scheduling.schedule.frequency is the cron deploy writes for it; the lookback is timerange.lookback; one notable per run
 block:
+  status: RELEASE
   query: index=main sourcetype=WinEventLog EventCode=4625
   scheduling:
     schedule:

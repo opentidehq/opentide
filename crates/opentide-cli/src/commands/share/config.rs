@@ -91,12 +91,10 @@ pub fn load(workspace: &Workspace, env: &Env) -> Sharing {
             ));
         }
         let file = folder.join("sharing.toml");
-        if !fs.is_file(&file) {
-            continue;
-        }
-        let problem = match fs.read(&file) {
+        let problem = match fs.read_if_present(&file) {
+            Ok(None) => continue,
             Err(error) => Some(format!("the file could not be read: {error}")),
-            Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(Some(bytes)) => match String::from_utf8(bytes) {
                 Err(_) => Some(NOT_UTF8.to_owned()),
                 Ok(text) => match toml::parse(&text) {
                     // Where, never what: a parser's message may quote the file.

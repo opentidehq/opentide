@@ -230,6 +230,17 @@ pub fn enabled_platform_ids(platforms: Option<Node<'_>>) -> Vec<String> {
         .collect()
 }
 
+/// Whether the text of one platform's file (`platforms/<id>.toml`) enables
+/// its platform, for a reader of a single file: the rule of
+/// [`platform_enabled`], on TOML as TOML allows it to be written.
+///
+/// # Errors
+///
+/// `text` is not TOML: whether it enables the platform is not known.
+pub fn file_enables(text: &str) -> Result<bool, toml::ParseError> {
+    toml::parse(text).map(|file| table_enables(file.node()))
+}
+
 /// Whether one platform's table has `[platform] enabled = true`.
 fn table_enables(table: Node<'_>) -> bool {
     matches!(
@@ -496,6 +507,41 @@ mod tests {
             ..Instance::default()
         })
         .unwrap()
+    }
+
+    /// Every way TOML writes `platform.enabled = true` enables the platform,
+    /// as it does for the commands that read the whole configuration; another
+    /// table's `enabled`, another type or text that is not TOML does not.
+    #[test]
+    fn a_platform_file_enables_its_platform_however_toml_writes_it() {
+        for text in [
+            "[platform]\nenabled = true\n",
+            "[platform]\nenabled = true # production\n",
+            "[platform] # production\nenabled=true\n",
+            "[platform]\r\n  enabled = true\r\n",
+            "[ platform ]\n\t\"enabled\" = true",
+            "platform.enabled = true\n",
+            "platform = { name = \"x\", enabled = true }\n",
+            "[[lists]]\nenabled = false\n[platform]\nenabled = true\n[[tenants]]\n",
+        ] {
+            assert_eq!(file_enables(text), Ok(true), "{text:?}");
+            let resolved = resolved(&[("platforms/splunk.toml", text)], &["platforms"]);
+            assert!(resolved.platform_enabled("splunk"), "{text:?}");
+        }
+        for text in [
+            "",
+            "enabled = true\n",
+            "[platform]\nenabled = false # true\n",
+            "[platform]\n# enabled = true\n",
+            "[platform]\nenabled = \"true\"\n",
+            "[platform]\nname = \"\"\"\nenabled = true\n\"\"\"\n",
+            // An entry's `enabled` is not the platform's (#3560).
+            "[platform]\nenabled = false\n[[macros]]\nname = \"m\"\nenabled = true\n",
+        ] {
+            assert_eq!(file_enables(text), Ok(false), "{text:?}");
+        }
+        let error = file_enables("[platform]\nenabled = True\n").unwrap_err();
+        assert_eq!(error.line, Some(2));
     }
 
     /// A configuration written with the 0.x `systems` key and one written

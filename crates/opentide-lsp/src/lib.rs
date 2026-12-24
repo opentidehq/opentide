@@ -26,6 +26,7 @@ mod handlers;
 mod index;
 mod models;
 mod protocol;
+mod rewrite;
 pub mod server;
 mod session;
 mod splunk_config;

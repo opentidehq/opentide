@@ -639,6 +639,28 @@ pub fn graylog_body(
         .map(|compiled| Graylog::body(&compiled))
 }
 
+/// The body a deploy sends the Datadog tenant named `tenant` for `rule`, the
+/// rules its `from: signals` queries name written as `ids`, the ids the
+/// tenant's deployment state records ([`datadog::recorded_ids`]). A dry run
+/// shows each as `<rule:UUID>`, which no rule the tenant holds has in its
+/// query, so `opentide drift` and a deploy's verification compare the held
+/// rule with this body (#4722). A named rule with no recorded id keeps its
+/// placeholder ([`datadog::References::Recorded`]). `None` when the platform
+/// has no such tenant or the rule does not compile there.
+pub fn datadog_body(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenant: &str,
+    ids: &datadog::RuleIds,
+) -> Option<Json> {
+    let table = deploy::tenant(cx, &PlatformId::Datadog.into(), tenant)?;
+    let sent = sent_to(cx, PlatformId::Datadog, rule, tenant).ok()?;
+    let references = datadog::References::Recorded(ids);
+    datadog::compile_deployment_with(cx, &sent, Some(table), references)
+        .ok()
+        .map(|compiled| compiled.body)
+}
+
 /// `rule` as a deploy sends it to the `platform` tenant named `tenant`: the
 /// platform's `[[modifiers]]` for that tenant applied
 /// ([`crate::modifiers::rule_for_tenant`]), as the deploy's batches hold it.

@@ -530,20 +530,57 @@ pub(crate) fn open_for_fs(
         }
         _ => return Err(Box::new(Report::error(command, error.to_string()))),
     };
+    Err(Box::new(config_unread(
+        command,
+        &root,
+        &ConfigFault {
+            path: &path,
+            problem: &problem,
+            line,
+            column,
+            unreadable,
+        },
+    )))
+}
+
+/// Why one configuration file could not be read.
+pub(crate) struct ConfigFault<'a> {
+    /// The file.
+    pub(crate) path: &'a str,
+    /// What is wrong.
+    pub(crate) problem: &'a str,
+    /// Where, from 1.
+    pub(crate) line: Option<usize>,
+    /// Where, from 1, in code points.
+    pub(crate) column: Option<usize>,
+    /// Whether the file could not be read at all, rather than parsed.
+    pub(crate) unreadable: bool,
+}
+
+/// The failed report of a configuration file that is not TOML or cannot be
+/// read, its path shown from `root` ([`open_for`]).
+pub(crate) fn config_unread(command: &str, root: &Path, fault: &ConfigFault<'_>) -> Report {
+    let &ConfigFault {
+        path,
+        problem,
+        line,
+        column,
+        unreadable,
+    } = fault;
     // Shown from the workspace root, as 0.28.1 showed it; through a symbolic
     // link (macOS's `/tmp`, a linked checkout) on both resolved.
     let canonical =
         |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let shown = Path::new(&path)
-        .strip_prefix(&root)
+    let shown = Path::new(path)
+        .strip_prefix(root)
         .map(Path::to_path_buf)
         .or_else(|_| {
-            canonical(Path::new(&path))
-                .strip_prefix(canonical(&root))
+            canonical(Path::new(path))
+                .strip_prefix(canonical(root))
                 .map(Path::to_path_buf)
         })
         .map_or_else(
-            |_| path.clone(),
+            |_| path.to_owned(),
             |relative| relative.to_string_lossy().replace('\\', "/"),
         );
     let place = match (line, column) {
@@ -555,7 +592,7 @@ pub(crate) fn open_for_fs(
     // The drift policy's file that cannot be read is `drift_policy_invalid`,
     // as the rest of its faults are (specifications `specs/drift.md`,
     // *Diagnostics*), not the `config_parse` of the other files.
-    let drift = is_drift_policy_file(&path);
+    let drift = is_drift_policy_file(path);
     let code = if drift {
         opentide_connectors::drift::policy::CODE
     } else {
@@ -574,7 +611,7 @@ pub(crate) fn open_for_fs(
             }),
         ),
         ("path", Json::str(&shown)),
-        ("file_path", Json::str(&path)),
+        ("file_path", Json::str(path)),
         ("line", number(line)),
         ("column", number(column)),
         ("end_line", number(line)),
@@ -600,7 +637,7 @@ pub(crate) fn open_for_fs(
         .outcome
         .data
         .insert("diagnostics".to_owned(), Json::Array(vec![diagnostic]));
-    Err(Box::new(report))
+    report
 }
 
 /// Whether *path* is a `drift.toml` of a configuration folder (the

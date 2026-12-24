@@ -1,6 +1,6 @@
 ---
 name: orchestration
-description: Run several agent sessions on opentide at once without making them wait on each other - branches per PR rather than per session, the merge steward's loop (update, merge, notify the owner), changelog fragments, review tiers chosen by what a change touches, environment prerequisites set up front, how blocked sessions surface, when to re-plan, and briefs that carry their precedent. Use when starting, steering or reviewing multi-session work, or when work feels sequential.
+description: Run several agent sessions on opentide at once without making them wait on each other - branches per PR rather than per session, the merge steward's loop (update, merge, notify the owner), changelog fragments, review tiers chosen by what a change touches, environment prerequisites set up front, how blocked sessions surface, when to re-plan, briefs that carry their precedent, and claiming an issue before working on it. Use when picking up an issue, when starting, steering or reviewing multi-session work, or when work feels sequential.
 ---
 
 # Orchestration - parallel sessions, one quality bar
@@ -141,10 +141,73 @@ green.
   (2026-12-08) had weak tests, and the nightly filed 23 survivors in them the next day. No
   worker runs mutants or fuzzing for its pull request: both are the nightly's (2026-12-12), and
   a session that shards a mutants run across workers holds every merge behind it.
-- **Use the repository's own guide.** For opentidehq/specifications that is
-  `.agents/skills/publish-rfc/SKILL.md` and `rfcs/0000-template.md`; the brief points to them. A
+- **Use the repository's own guide.** For opentidehq/specifications that is its `AGENTS.md`, which
+  first decides between a spec update (the default: every correction, breaking or not) and an RFC (a
+  change that extends the framework); for an RFC, also `.agents/skills/publish-rfc/SKILL.md` and
+  `rfcs/0000-template.md`. The brief points to them and never asks for an RFC for a fix. A
   gap found in review goes back into that guide through an issue or PR on that repository, which
   the orchestrator decides on (section 6), not the worker on its own.
+
+## 9. Claim an issue before working on it
+
+Every session posts from the same GitHub account, so nothing on an issue shows that it is taken
+unless its owner says so. **Assigned means taken; the claim comment says by whom.** On 2026-12-23,
+sessions held 32 of the 47 open issues, and none had an assignee.
+
+- **Pick** only from the open issues with no assignee (the first command below), and read the
+  issue's comments first: they say when it waits on a decision or on another PR. Pick a sub-issue,
+  not an epic: claiming an epic claims its coordination only, and its unassigned sub-issues stay free.
+- **Claim** before the first edit: assign the issue, then post one comment with the state, the
+  owning session's title and link, and the PR once there is one. An issue split between sessions
+  names each part's owner.
+- **Book** every issue on the milestone of the release that will ship it, when you file it and again
+  when you claim it: no open issue is without one, and a closed one keeps the release that shipped
+  it. A bug goes on the next release unless its fix is too large or too risky for it; a feature goes
+  on the release that has room for it, never on one whose scope is closed. An epic is on the release
+  of its last sub-issue. When none fits, take the most sensible one and say so in the issue. Move
+  the issue when its fix moves. Other repositories: the specifications' milestones are named for the
+  opentide release that implements them (`opentide 2.0.0`), the rest use their own versions.
+- **Check** after claiming. Assigning is not a lock: if another session holds an older **live**
+  claim (not "Released") on the same work, that session keeps it. Delete your comment and leave the
+  assignee, which is the same account for both.
+- **Queue out loud.** An orchestrator claims the issues it holds for its sessions when it plans
+  them, as "Queued", with what each waits on, and leaves the rest unassigned. The session it briefs
+  takes over by editing that comment to name itself; it posts no second claim. An issue the user or
+  your orchestrator gives you is yours to start even though it is assigned.
+- **Keep it true.** Edit the claim comment when the PR opens or the state changes; progress
+  comments (section 2, step 6) are separate. States: "In progress", "Queued", "Blocked" (and on
+  what), "Merged, waiting to be closed", "Released".
+- **Release** what you stop working on: change the state to "Released", say what is done and what is
+  left, and remove the assignee. A blocked issue stays assigned only while its owner means to
+  resume it.
+- **A claim that looks dead** (its session is archived or silent, and its PR closed or missing) goes
+  to the orchestrator, or to the user when there is none. They check the session and the PR, then
+  release or reassign it. A worker never takes it over on its own.
+
+```bash
+R=repos/opentidehq/opentide; ME=$(gh api user --jq .login)
+gh api "$R/issues?state=open&assignee=none&per_page=100" \
+  --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'
+gh api "$R/milestones" --jq '.[] | "\(.number) \(.title)"'               # the open releases
+gh api "$R/issues?state=open&milestone=none&per_page=100" \
+  --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'       # must print nothing
+
+N=1234                 # the issue
+CLAIM=/tmp/claim-$N.md # outside the repository, so that it is never committed
+gh api -X PATCH "$R/issues/$N" -F milestone=4                            # a milestone's number
+gh api "$R/issues/$N/assignees" -f "assignees[]=$ME"
+ID=$(gh api "$R/issues/$N/comments" -F body=@"$CLAIM" --jq .id)          # claim; keep the id
+
+gh api -X PATCH "$R/issues/comments/$ID" -F body=@"$CLAIM"               # update
+gh api -X DELETE "$R/issues/comments/$ID"                                # yield to an older claim
+gh api -X DELETE "$R/issues/$N/assignees" -f "assignees[]=$ME"           # release, after the update
+```
+
+```markdown
+**In progress.** Owner: agent session [<session title>](<session link>).
+
+PR #<number>, or what comes first while there is none.
+```
 
 ## Anti-patterns
 
@@ -159,3 +222,5 @@ green.
   the result is correct and thinner than everything before it.
 - A brief for Rust code that does not ask for the mutants run, and a review that takes the counts
   line on trust.
+- An issue filed or worked on without a milestone, so that nobody can tell which release has its fix.
+- An issue worked on with no assignee and no claim comment, so that the next session starts it again.

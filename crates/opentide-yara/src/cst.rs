@@ -102,7 +102,7 @@ pub(crate) fn significant_end(source: &str) -> usize {
         .map_or(0, |t| t.span().end())
 }
 
-fn is_trivia(kind: SyntaxKind) -> bool {
+pub(crate) fn is_trivia(kind: SyntaxKind) -> bool {
     matches!(
         kind,
         SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE | SyntaxKind::COMMENT
@@ -192,6 +192,32 @@ pub(crate) fn rule_keywords(source: &str) -> Vec<(usize, usize)> {
         .filter(|t| t.kind() == SyntaxKind::RULE_KW)
         .map(|t| (t.span().start(), t.span().end()))
         .collect()
+}
+
+/// The string of each import, quotes included, in source order. They are
+/// tokens, so an `import` in a comment is none, and one is found wherever it
+/// is on its line.
+pub(crate) fn imports(source: &str) -> Vec<Tok> {
+    let leaves = parsed_leaves(source);
+    let mut out = Vec::new();
+    let mut after_keyword = false;
+    for t in leaves.iter().filter(|t| !is_trivia(t.kind())) {
+        if after_keyword && t.kind() == SyntaxKind::STRING_LIT {
+            out.push(t.clone());
+        }
+        after_keyword = t.kind() == SyntaxKind::IMPORT_KW;
+    }
+    out
+}
+
+/// The span of the last `import` keyword that ends at or before `offset`.
+pub(crate) fn last_import(source: &str, offset: usize) -> Option<(usize, usize)> {
+    parsed_leaves(source)
+        .iter()
+        .filter(|t| t.kind() == SyntaxKind::IMPORT_KW)
+        .map(|t| (t.span().start(), t.span().end()))
+        .take_while(|(_, end)| *end <= offset)
+        .last()
 }
 
 /// Fold ranges as byte spans: each rule, each section, and each multi-line

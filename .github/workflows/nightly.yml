@@ -1102,3 +1102,26 @@ jobs:
           else
             gh issue create --title "Nightly CI failure" --label nightly-failure --body "${body}"
           fi
+      # Every open issue has a release milestone (the orchestration skill, section 9). The jobs
+      # that file issues (this one, the mutants, the fuzzing, the platforms, the audit) do not
+      # know the next release: this books what they filed since the last night on it.
+      - name: Book the jobs' issues on the next release's milestone
+        if: always() && github.ref_name == 'development'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          milestone="$(gh api "repos/${GH_REPO}/milestones?state=open&per_page=100" | jq -r '
+            [.[] | select(.title | test("^[0-9]+[.][0-9]+[.][0-9]+$"))]
+            | sort_by(.title | split(".") | map(tonumber)) | .[0].number // empty')"
+          if [[ -z "${milestone}" ]]; then
+            echo "::warning::No open release milestone: the jobs' issues are not booked on one."
+            exit 0
+          fi
+          gh api "repos/${GH_REPO}/issues?state=open&milestone=none&creator=github-actions%5Bbot%5D&per_page=100" \
+            | jq -r '.[] | select(.pull_request | not) | .number' \
+            | while read -r number; do
+                gh api -X PATCH "repos/${GH_REPO}/issues/${number}" -F "milestone=${milestone}" --silent
+                echo "Booked #${number}."
+              done

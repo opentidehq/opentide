@@ -95,6 +95,73 @@ pub trait FileSystem: Send + Sync {
         false
     }
 
+    /// Whether the entry at `path` is itself a symbolic link, whatever it
+    /// leads to.
+    fn is_link(&self, path: &Path) -> bool {
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            return false;
+        };
+        self.read_dir(parent).is_ok_and(|entries| {
+            entries
+                .iter()
+                .any(|entry| entry.symlink && entry.file_name == name)
+        })
+    }
+
+    /// What `path` names, links followed, or `None` when nothing is there:
+    /// neither a file or folder by that name, nor a symbolic link on the way
+    /// to it.
+    ///
+    /// # Errors
+    ///
+    /// Something is there and cannot be examined: a link that leads to
+    /// nothing (an error of kind `Other`), or any error but `NotFound`.
+    fn kind_if_present(&self, path: &Path) -> io::Result<Option<EntryKind>> {
+        match self.kind(path) {
+            Ok(kind) => return Ok(Some(kind)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        for part in path.ancestors() {
+            if part.as_os_str().is_empty() {
+                break;
+            }
+            if self.is_link(part) {
+                return Err(io::Error::other(format!(
+                    "{} is a symbolic link to a file or folder that is not there",
+                    part.display()
+                )));
+            }
+            if self.kind(part).is_ok() {
+                break;
+            }
+        }
+        Ok(None)
+    }
+
+    /// The bytes of the file at `path`, or `None` when nothing is there
+    /// ([`kind_if_present`](Self::kind_if_present)). What reads a file that
+    /// may be absent uses this: one that is there and cannot be read is never
+    /// taken for absent.
+    ///
+    /// # Errors
+    ///
+    /// Something is there and cannot be read as a file.
+    fn read_if_present(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
+        match self.kind_if_present(path)? {
+            None => Ok(None),
+            Some(EntryKind::File) => self.read(path).map(Some),
+            Some(EntryKind::Dir) => Err(io::Error::new(
+                io::ErrorKind::IsADirectory,
+                format!("{} is a folder, not a file", path.display()),
+            )),
+            Some(EntryKind::Other) => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is not a regular file", path.display()),
+            )),
+        }
+    }
+
     /// Whether `path` is a directory.
     fn is_dir(&self, path: &Path) -> bool {
         matches!(self.kind(path), Ok(EntryKind::Dir))
@@ -274,6 +341,10 @@ impl FileSystem for OsFs {
         true
     }
 
+    fn is_link(&self, path: &Path) -> bool {
+        std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink())
+    }
+
     fn stamp(&self, path: &Path) -> io::Result<Stamp> {
         let metadata = std::fs::metadata(path)?;
         let version = metadata
@@ -430,6 +501,11 @@ impl WriteFs for OsFs {
     }
 }
 
+/// The characters of a file's name its temporary file's name starts with.
+/// With four bytes a character at most, the name stays under the 255 bytes a
+/// file name has.
+const TEMPORARY_NAME_CHARS: usize = 50;
+
 /// Writes `bytes` to the file `path` names, whole or not at all: they go to
 /// a temporary file of a unique name in the same folder, flushed to disk,
 /// which is then renamed over `path`. A write that fails partway leaves the
@@ -467,13 +543,14 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .parent()
         .filter(|folder| !folder.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let prefix = format!(
-        ".{}.",
-        target
-            .file_name()
-            .map(|name| name.to_string_lossy())
-            .unwrap_or_default()
-    );
+    let name = target
+        .file_name()
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_default();
+    // Cut, so that the temporary name, longer than the file's, is one the
+    // file system takes whenever it takes the file's (#4686).
+    let shown: String = name.chars().take(TEMPORARY_NAME_CHARS).collect();
+    let prefix = format!(".{shown}.");
     let mut builder = tempfile::Builder::new();
     builder.prefix(&prefix).suffix(".tmp");
     // A new file as `std::fs::write` creates it: 0666 less the umask, where
@@ -1663,6 +1740,21 @@ mod tests {
         // A missing folder is an error, and nothing is written.
         assert!(write_atomically(&dir.path().join("none/x"), b"x").is_err());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// A file name as long as a file system takes is written, though its
+    /// temporary file's name adds to it (#4686).
+    #[cfg(unix)]
+    #[test]
+    fn an_atomic_write_takes_the_longest_file_name() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a".repeat(255), "é".repeat(127), "\u{1f600}".repeat(63)] {
+            let path = dir.path().join(name);
+            write_atomically(&path, b"one").unwrap();
+            write_atomically(&path, b"two").unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3);
     }
 
     #[test]

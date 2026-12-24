@@ -102,6 +102,10 @@ pub type RuleIds = BTreeMap<String, String>;
 
 /// How the rules a `from: signals` query names become Datadog ids: shown as
 /// `<rule:UUID>` in a dry run, or read from a tenant's deployment state.
+///
+/// Whatever is compared with the rule a tenant holds is compiled with that
+/// tenant's ids: a placeholder inside a query never equals the id Datadog
+/// answers (#4722).
 #[derive(Debug, Clone, Copy)]
 pub enum References<'a> {
     /// No tenant: each id is shown as `<rule:UUID>`.
@@ -114,6 +118,10 @@ pub enum References<'a> {
         /// The ids recorded on it.
         ids: &'a RuleIds,
     },
+    /// The ids recorded on a tenant, and `<rule:UUID>` for a rule with none:
+    /// what a read-back holds the tenant's rule to ([`crate::preview::datadog_body`]).
+    /// The tenant never gave such a rule an id, so no query it holds names it.
+    Recorded(&'a RuleIds),
 }
 
 /// A dry run's stand-in for the Datadog id of the rule `uuid`.
@@ -232,8 +240,15 @@ fn reference_id(
     uuid: &str,
     references: References<'_>,
 ) -> Result<String, CompileError> {
-    let References::Tenant { tenant, ids } = references else {
-        return Ok(rule_placeholder(uuid));
+    let (tenant, ids) = match references {
+        References::Placeholders => return Ok(rule_placeholder(uuid)),
+        References::Recorded(ids) => {
+            return Ok(ids
+                .get(&uuid.to_lowercase())
+                .cloned()
+                .unwrap_or_else(|| rule_placeholder(uuid)));
+        }
+        References::Tenant { tenant, ids } => (tenant, ids),
     };
     if let Some(id) = ids.get(&uuid.to_lowercase()) {
         return Ok(id.clone());

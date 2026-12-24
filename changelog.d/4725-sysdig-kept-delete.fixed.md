@@ -1,0 +1,1 @@
+- **A Sysdig delete that keeps production's rule says so** ([#4725](https://github.com/opentidehq/opentide/issues/4725)). An SDK deploy with `keep_bound` reported the rule deleted and forgot its id, though nothing was sent.

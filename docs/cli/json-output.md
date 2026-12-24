@@ -318,6 +318,8 @@ Only a placeholder that is the whole string can stand for a value of another typ
 | `<tenant:url>`, `<tenant:port>`, `<tenant:app>`, `<tenant:api>`, `<tenant:customer_id>`, `<tenant:site_id>`, `<tenant:sigma_source_id>`, `<tenant:yara_source_id>`, `<tenant:org_key>` | The tenant's `setup` value of that key, when the run reaches no tenant of the platform |
 | `<tenant:KEY>`, any `setup` key | The tenant's `setup.KEY` when it names an environment variable (`$NAME` or `${NAME}`): a dry run resolves no variable, set or not |
 
+A Datadog query that names other rules in `rules` also holds `<rule:UUID>`, in the place of the id the tenant gave the rule `UUID`: match it with `<rule:[0-9a-f-]+>`.
+
 The entry that holds a `<tenant:KEY>` placeholder lists its keys in `unresolved.setup`, with the reason in `unresolved.reason`.
 
 ## Related

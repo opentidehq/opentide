@@ -1025,7 +1025,8 @@ pub(crate) fn check_category_case(
     out: &mut Vec<Diagnostic>,
 ) {
     let node = node.syntax();
-    let t = text(node, source).trim_matches('"');
+    let written = text(node, source);
+    let t = written.trim_matches('"');
     if t.chars().any(|c| c.is_ascii_uppercase()) {
         out.push(
             Diagnostic::warning(
@@ -1035,7 +1036,7 @@ pub(crate) fn check_category_case(
                 ),
                 range(source, span(node)),
             )
-            .with_suggestion(t.to_ascii_lowercase()),
+            .with_suggestion(written.to_ascii_lowercase()),
         );
     }
 }
@@ -1085,10 +1086,11 @@ fn check_literal_wildcard(
                 && bytes.get(i + 1) != Some(&b'\\')
         });
         if wild {
-            let suggestion = if operator.starts_with("in") {
-                ":"
-            } else {
-                "like"
+            // `like` under `!=` would drop the negation (#4681).
+            let suggestion = match operator.as_str() {
+                "!=" => "not … like",
+                "==" => "like",
+                _ => ":",
             };
             out.push(
                 Diagnostic::warning(
@@ -1158,7 +1160,12 @@ pub(crate) fn check_function(
             if let Some(s) =
                 suggest::closest(name, catalog.functions.iter().map(|f| f.name.as_str()))
             {
-                d = d.with_suggestion(s);
+                // `~` ignores case: a name without it would match less.
+                if !insensitive {
+                    d = d.with_suggestion(s);
+                } else if catalog.function(s).is_some_and(|row| row.case_insensitive) {
+                    d = d.with_suggestion(format!("{s}~"));
+                }
             }
             out.push(d);
             false

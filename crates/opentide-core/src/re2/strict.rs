@@ -468,7 +468,7 @@ fn control(c: char) -> (bool, char) {
 /// The value of a hexadecimal digit.
 #[verus_spec(r =>
     ensures
-        r matches Some(d) ==> d < 16 && c != '}',
+        opt_nat(r) == hex_digit_of(c),
 )]
 #[expect(
     clippy::manual_range_contains,
@@ -496,7 +496,7 @@ fn next_or_end(at: usize, len: usize) -> usize {
 }
 
 /// After `\x` (the backslash is at `i`): two hexadecimal digits, or any number in braces up to
-/// U+10FFFF. The index after it, and the character.
+/// U+10FFFF. The index after it, and the character, or the text of an escape that is not one.
 #[verus_spec(r =>
     requires
         i + 1 < chars@.len(),
@@ -509,6 +509,7 @@ fn next_or_end(at: usize, len: usize) -> usize {
             } else {
                 i as int + 4
             }),
+        r matches Err(f) ==> f is BadEscapeSpan,
 )]
 fn hex_escape(chars: &[char], i: usize) -> Result<(usize, char), Fault> {
     let len = chars.len();
@@ -684,6 +685,7 @@ pub(super) fn known_property<S: Scripts>(
             } else {
                 i as int + 3
             }),
+        r matches Err(f) ==> f is BadProperty,
 )]
 fn property<S: Scripts>(
     chars: &[char],
@@ -760,6 +762,9 @@ fn property<S: Scripts>(
 
 /// The escape that starts with the `\` at `i`: the index after it and what it is. A class, a
 /// property, an assertion and `\C` are written here, and a character is left to the caller.
+///
+/// Which escapes it refuses, and how, is `escape_fault`'s: exactly those, but for a `\x` or `\p`
+/// (whose own faults these are).
 #[verus_spec(r =>
     requires
         i < chars@.len(),
@@ -774,6 +779,12 @@ fn property<S: Scripts>(
             Esc::Written => done(None, chars@, found.0 as int, final(out)@),
         }) && found.0 as int == esc_end(chars@, i as int)
             && (in_class ==> ((found.1 is Written) == esc_written(chars@, i as int))),
+        spelled_out(chars@, i as int) ==> (r matches Err(f) ==> f is BadEscapeSpan
+            || f is BadProperty),
+        !spelled_out(chars@, i as int) ==> (match escape_fault(chars@, i as int, in_class) {
+            Some(f) => r == Err::<(usize, Esc), Fault>(f),
+            None => r is Ok,
+        }),
 )]
 #[expect(
     clippy::manual_range_contains,
@@ -1067,7 +1078,7 @@ fn put_count(out: &mut String, low: u32, high: Option<u32>, lazy: bool) {
 }
 
 /// The `{` at `i`: a repetition `{n}`, `{n,}` or `{n,m}` of the group's last item, or a
-/// literal. The index after it.
+/// literal. The index after it, or the fault `counted_fault` names: it refuses exactly those.
 #[verus_spec(r =>
     requires
         i < chars@.len(),
@@ -1079,6 +1090,10 @@ fn put_count(out: &mut String, low: u32, high: Option<u32>, lazy: bool) {
     ensures
         r matches Ok(j) ==> i < j <= chars@.len() && done(None, chars@, j as int, final(out)@)
             && counted_step(chars@, i as int, *old(cur)) == (j as int, *final(cur), false),
+        match counted_fault(chars@, i as int, *old(cur)) {
+            Some(f) => r == Err::<usize, Fault>(f),
+            None => r is Ok,
+        },
         frame_ok(*final(cur)),
         flag_text(final(pending)@),
 )]
@@ -1522,11 +1537,8 @@ fn class<S: Scripts>(
                 assert(found is None ==> posix_from(chars@, at as int + 1) == len as int);
             }
             if let Some(end) = found {
-                let from = if end > at + 1 && chars[at + 1] == '^' {
-                    at + 2
-                } else {
-                    at + 1
-                };
+                // An empty name (`[[::]]`) has the `:` of its `:]` here, never a `^`.
+                let from = if chars[at + 1] == '^' { at + 2 } else { at + 1 };
                 if !is_posix_class(chars, from, end) {
                     return Err(Fault::BadClassName(at + 1, end));
                 }
@@ -1942,6 +1954,19 @@ pub open spec fn lit_escape(piece: Seq<char>, code: nat) -> bool {
     )
     ||| is_octal_escape(piece) && code == octal(piece.drop_first())
     ||| piece.len() >= 4 && piece[0] == '\\' && piece[1] == 'x'
+}
+
+/// The value of a hexadecimal digit, in either case, or `None` for any other character.
+pub open spec fn hex_digit_of(c: char) -> Option<nat> {
+    if '0' <= c && c <= '9' {
+        Some((c as u32 - 48) as nat)
+    } else if 'a' <= c && c <= 'f' {
+        Some((c as u32 - 97 + 10) as nat)
+    } else if 'A' <= c && c <= 'F' {
+        Some((c as u32 - 65 + 10) as nat)
+    } else {
+        None
+    }
 }
 
 /// The code point of a control escape's letter.
@@ -2384,6 +2409,36 @@ closed spec fn esc_end(chars: Seq<char>, i: int) -> int {
     }
 }
 
+/// Whether the escape at `i` is a `\x` or a `\p`, which more text spells out.
+closed spec fn spelled_out(chars: Seq<char>, i: int) -> bool {
+    i + 1 < chars.len() && (chars[i + 1] == 'x' || chars[i + 1] == 'p' || chars[i + 1] == 'P')
+}
+
+/// Why RE2 refuses the escape at `i` (no `\x` or `\p`), or `None` when it takes it:
+/// - `\0`, and `\1` to `\7` before another octal digit, are octal; `\1` to `\7` alone would be a
+///   back-reference, which RE2 lacks, and so are `\8` and `\9`;
+/// - a control escape (`\n`), a class (`\d`) and an ASCII character that is no letter or digit
+///   are taken anywhere, an assertion (`\b`) and `\C` outside a class only;
+/// - any other character has no escape, and the end of the pattern has no character.
+closed spec fn escape_fault(chars: Seq<char>, i: int, in_class: bool) -> Option<Fault> {
+    if i + 1 >= chars.len() {
+        Some(Fault::TrailingBackslash)
+    } else {
+        let c = chars[i + 1];
+        let taken = if is_octal(c) {
+            c == '0' || oct_n(chars, i) >= 2
+        } else {
+            ctrl_escape_char(c) || matches!(c, 'd' | 'D' | 's' | 'S' | 'w' | 'W') || (!in_class
+                && matches!(c, 'A' | 'z' | 'b' | 'B' | 'C')) || ((c as u32) < 128 && !is_alnum(c))
+        };
+        if taken {
+            None
+        } else {
+            Some(Fault::BadEscape(c))
+        }
+    }
+}
+
 /// Whether the escape at `i` is a class or a property, which a range cannot start from.
 closed spec fn esc_written(chars: Seq<char>, i: int) -> bool {
     i + 1 < chars.len() && (chars[i + 1] == 'd' || chars[i + 1] == 'D' || chars[i + 1] == 's'
@@ -2538,6 +2593,38 @@ closed spec fn counted_step(chars: Seq<char>, i: int, cur: Frame) -> (int, Frame
                     },
                     false,
                 )
+            }
+        },
+    }
+}
+
+/// Why RE2 refuses the `{` at `i`, in the order it looks, or `None` when it takes it (a literal
+/// `{` always): a repetition of a repetition; a bound over `MAX_REPEAT`, or an upper bound below
+/// the lower one (`{3,2}`); nothing to repeat; a product with the counts it nests in over
+/// `MAX_REPEAT`. The span is the repetition's, its lazy `?` in it.
+closed spec fn counted_fault(chars: Seq<char>, i: int, cur: Frame) -> Option<Fault> {
+    match bounds_at(chars, i + 1) {
+        None => None,
+        Some((low, high, end)) => {
+            let to = if end < chars.len() && chars[end] == '?' {
+                (end + 1) as usize
+            } else {
+                end as usize
+            };
+            let times = match high {
+                Some(h) => h,
+                None => low,
+            };
+            if cur.repeated {
+                Some(Fault::BadRepetition(cur.from, to))
+            } else if low > MAX_REPEAT || (high matches Some(h) && (h > MAX_REPEAT || h < low)) {
+                Some(Fault::RepetitionSize(i as usize, to))
+            } else if !cur.operand {
+                Some(Fault::NoArgument(i as usize, to))
+            } else if cur.last * times > MAX_REPEAT {
+                Some(Fault::RepetitionSize(i as usize, to))
+            } else {
+                None
             }
         },
     }
@@ -2733,6 +2820,37 @@ proof fn lemma_flag_end(chars: Seq<char>, from: int, at: int)
     }
 }
 
+/// The step of a `{n}` at `i` with no lazy `?`, `product` being `n` times what it nests: the
+/// frame it leaves within the bound, and the refusal over it.
+proof fn lemma_counted_exact(chars: Seq<char>, i: int, cur: Frame, n: nat, end: int, product: int)
+    requires
+        bounds_at(chars, i + 1) == Some((n, Some(n), end)),
+        end < chars.len() ==> chars[end] != '?',
+        1 <= n <= MAX_REPEAT,
+        cur.widest <= cur.last,
+        cur.last * n == product,
+    ensures
+        product <= MAX_REPEAT ==> counted_step(chars, i, cur) == (
+            end,
+            Frame {
+                last: product as u32,
+                widest: product as u32,
+                repeated: true,
+                from: i as usize,
+                ..cur
+            },
+            false,
+        ),
+        product > MAX_REPEAT ==> counted_step(chars, i, cur) == (end, cur, true),
+{
+    assert(product >= cur.last) by (nonlinear_arith)
+        requires
+            cur.last * n == product,
+            1 <= n,
+            cur.last >= 0,
+    ;
+}
+
 /// The twin on patterns whose answer is known: `(a{500}){3}` and `(a{2}){501}` are over RE2's
 /// bound (its walker divides 1000 by 3, then by 500), `(a{2}){5}` is not; a `)` alone, an
 /// unclosed group and an unclosed class are not balanced, and `(a|[]])\)` is.
@@ -2751,14 +2869,24 @@ proof fn lemma_scan_example_nested_over()
     lemma_scan_step(s, 1, f0, pushed, 2, atomed(f0), pushed);
     let f2 = Frame { last: 500, widest: 500, repeated: true, from: 2, ..atomed(f0) };
     assert(bounds_at(s, 3) == Some((500nat, Some(500nat), 7int)));
+    assert(f0.last * 500 == 500) by (nonlinear_arith)
+        requires
+            f0.last == 1,
+    ;
+    lemma_counted_exact(s, 2, atomed(f0), 500, 7, 500);
     lemma_scan_step(s, 2, atomed(f0), pushed, 7, f2, pushed);
     let f7 = Frame { operand: true, repeated: false, last: 500, widest: 500, ..opened(f0) };
     assert(pushed.last() == opened(f0));
     assert(pushed.drop_last() =~= e);
     lemma_scan_step(s, 7, f2, pushed, 8, f7, e);
     assert(bounds_at(s, 9) == Some((3nat, Some(3nat), 11int)));
-    reveal_with_fuel(scan, 3);
-    assert(scan(s, 8, f7, e, false, false) == (true, false, false));
+    assert(f7.last * 3 == 1500) by (nonlinear_arith)
+        requires
+            f7.last == 500,
+    ;
+    lemma_counted_exact(s, 8, f7, 3, 11, 1500);
+    reveal_with_fuel(scan, 2);
+    assert(scan(s, 8, f7, e, false, false).0);
 }
 
 proof fn lemma_scan_example_nested_over_by_one()
@@ -2776,14 +2904,24 @@ proof fn lemma_scan_example_nested_over_by_one()
     lemma_scan_step(s, 1, f0, pushed, 2, atomed(f0), pushed);
     let f2 = Frame { last: 2, widest: 2, repeated: true, from: 2, ..atomed(f0) };
     assert(bounds_at(s, 3) == Some((2nat, Some(2nat), 5int)));
+    assert(f0.last * 2 == 2) by (nonlinear_arith)
+        requires
+            f0.last == 1,
+    ;
+    lemma_counted_exact(s, 2, atomed(f0), 2, 5, 2);
     lemma_scan_step(s, 2, atomed(f0), pushed, 5, f2, pushed);
     let f5 = Frame { operand: true, repeated: false, last: 2, widest: 2, ..opened(f0) };
     assert(pushed.last() == opened(f0));
     assert(pushed.drop_last() =~= e);
     lemma_scan_step(s, 5, f2, pushed, 6, f5, e);
     assert(bounds_at(s, 7) == Some((501nat, Some(501nat), 11int)));
-    reveal_with_fuel(scan, 3);
-    assert(scan(s, 6, f5, e, false, false) == (true, false, false));
+    assert(f5.last * 501 == 1002) by (nonlinear_arith)
+        requires
+            f5.last == 2,
+    ;
+    lemma_counted_exact(s, 6, f5, 501, 11, 1002);
+    reveal_with_fuel(scan, 2);
+    assert(scan(s, 6, f5, e, false, false).0);
 }
 
 proof fn lemma_scan_example_nested_within()
@@ -2801,6 +2939,11 @@ proof fn lemma_scan_example_nested_within()
     lemma_scan_step(s, 1, f0, pushed, 2, atomed(f0), pushed);
     let f2 = Frame { last: 2, widest: 2, repeated: true, from: 2, ..atomed(f0) };
     assert(bounds_at(s, 3) == Some((2nat, Some(2nat), 5int)));
+    assert(f0.last * 2 == 2) by (nonlinear_arith)
+        requires
+            f0.last == 1,
+    ;
+    lemma_counted_exact(s, 2, atomed(f0), 2, 5, 2);
     lemma_scan_step(s, 2, atomed(f0), pushed, 5, f2, pushed);
     let f5 = Frame { operand: true, repeated: false, last: 2, widest: 2, ..opened(f0) };
     assert(pushed.last() == opened(f0));
@@ -2808,6 +2951,11 @@ proof fn lemma_scan_example_nested_within()
     lemma_scan_step(s, 5, f2, pushed, 6, f5, e);
     assert(bounds_at(s, 7) == Some((5nat, Some(5nat), 9int)));
     let f6 = Frame { last: 10, widest: 10, repeated: true, from: 6, ..f5 };
+    assert(f5.last * 5 == 10) by (nonlinear_arith)
+        requires
+            f5.last == 2,
+    ;
+    lemma_counted_exact(s, 6, f5, 5, 9, 10);
     lemma_scan_step(s, 6, f5, e, 9, f6, e);
 }
 
@@ -2852,11 +3000,21 @@ proof fn lemma_scan_example_balanced_mixed()
         balanced(seq!['(', 'a', '|', '[', ']', ']', ')', '\\', ')']),
 {
     assert(MAX_REPEAT == 1000);
-    reveal_with_fuel(scan, 14);
-    reveal_with_fuel(digits_end, 5);
-    reveal_with_fuel(num, 5);
-    reveal_with_fuel(class_scan, 5);
-    reveal_with_fuel(find_from, 5);
+    reveal_with_fuel(class_scan, 3);
+    let s = seq!['(', 'a', '|', '[', ']', ']', ')', '\\', ')'];
+    let f0 = frame0();
+    let e = Seq::<Frame>::empty();
+    let pushed = e.push(opened(f0));
+    lemma_scan_step(s, 0, f0, e, 1, f0, pushed);
+    lemma_scan_step(s, 1, f0, pushed, 2, atomed(f0), pushed);
+    lemma_scan_step(s, 2, atomed(f0), pushed, 3, f0, pushed);
+    assert(class_end(s, 3) == 6);
+    lemma_scan_step(s, 3, f0, pushed, 6, atomed(f0), pushed);
+    assert(pushed.last() == opened(f0));
+    assert(pushed.drop_last() =~= e);
+    lemma_scan_step(s, 6, atomed(f0), pushed, 7, atomed(f0), e);
+    assert(esc_end(s, 7) == 9);
+    lemma_scan_step(s, 7, atomed(f0), e, 9, atomed(f0), e);
 }
 
 /// The twin steps where the reader did: `scan` from `i` is `scan` from `j`.
@@ -2889,6 +3047,131 @@ proof fn lemma_scan_step(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A host that knows no script.
+    struct NoScript;
+
+    impl Scripts for NoScript {
+        fn known(&mut self, _chars: &[char], _from: usize, _to: usize) -> bool {
+            false
+        }
+    }
+
+    /// The pattern as `regex` reads it, or RE2's fault.
+    fn strict(pattern: &str) -> Result<String, Fault> {
+        let chars: Vec<char> = pattern.chars().collect();
+        let mut out = String::new();
+        read(&chars, &mut NoScript, &mut out).map(|()| out)
+    }
+
+    /// RE2's `\123` is an octal character code of up to three digits, `\0` on its own too. `\1`
+    /// to `\7` with no octal digit after it is a back-reference, which RE2 does not have, and
+    /// `\8` and `\9` are nothing. The same in a class.
+    #[test]
+    fn an_octal_escape_is_its_character_and_a_back_reference_is_refused() {
+        for (pattern, normalised) in [
+            (r"\101", "A"),
+            (r"\0", r"\x{0}"),
+            (r"\012", r"\x{A}"),
+            (r"\60", "0"),
+            (r"\77", r"\x{3F}"),
+            (r"\1011", "A1"),
+            (r"\777", r"\x{1FF}"),
+            (r"[\101-\132]", "[A-Z]"),
+        ] {
+            assert_eq!(strict(pattern).as_deref(), Ok(normalised), "{pattern}");
+        }
+        for c in '1'..='9' {
+            for pattern in [
+                format!(r"(a)\{c}"),
+                format!(r"(a)\{c}8"),
+                format!(r"[\{c}]"),
+            ] {
+                assert_eq!(strict(&pattern), Err(Fault::BadEscape(c)), "{pattern}");
+            }
+        }
+    }
+
+    /// RE2's `\x7F` is two hexadecimal digits and `\x{10FFFF}` any number up to the last code
+    /// point, in either case; anything else after `\x` is refused, with the text read so far.
+    #[test]
+    fn a_hexadecimal_escape_is_its_character() {
+        for (pattern, normalised) in [
+            (r"\x41", "A"),
+            (r"\x{41}", "A"),
+            (r"\x{000041}", "A"),
+            (r"\x7F", r"\x{7F}"),
+            (r"\xaf", r"\x{AF}"),
+            (r"\xFA", r"\x{FA}"),
+            (r"\x{263a}", r"\x{263A}"),
+            (r"\x{10FFFF}", r"\x{10FFFF}"),
+            (r"\x411", "A1"),
+            (r"[\x41-\x{5a}]", "[A-Z]"),
+        ] {
+            assert_eq!(strict(pattern).as_deref(), Ok(normalised), "{pattern}");
+        }
+        for (pattern, to) in [
+            (r"\x", 2),
+            (r"\x4", 3),
+            (r"\x4g", 4),
+            (r"\xg1", 3),
+            (r"\x{}", 4),
+            (r"\x{41", 5),
+            (r"\x{4g}", 5),
+            (r"\x{110000}", 9),
+        ] {
+            assert_eq!(
+                strict(pattern),
+                Err(Fault::BadEscapeSpan(0, to)),
+                "{pattern}"
+            );
+        }
+        assert_eq!(hex_value('/'), None);
+        assert_eq!(hex_value(':'), None);
+        assert_eq!(hex_value('@'), None);
+        assert_eq!(hex_value('`'), None);
+    }
+
+    /// `{n,m}` is `n` to `m` of the thing before it: `m` may equal `n` or pass it, never be
+    /// below it, and neither may pass 1,000, alone or multiplied by the counts nested in it.
+    #[test]
+    fn a_counted_repetition_goes_up_and_stays_within_a_thousand() {
+        for (pattern, normalised) in [
+            ("a{2,5}", "a{2,5}"),
+            ("a{2,5}?", "a{2,5}?"),
+            ("a{0,1}", "a{0,1}"),
+            ("a{3,3}", "a{3}"),
+            ("a{3}", "a{3}"),
+            ("a{3,}", "a{3,}"),
+            ("a{1000}", "a{1000}"),
+            ("a{0,1000}", "a{0,1000}"),
+            ("(a{2,5}){2,200}", "(a{2,5}){2,200}"),
+        ] {
+            assert_eq!(strict(pattern).as_deref(), Ok(normalised), "{pattern}");
+        }
+        for (pattern, from, to) in [
+            ("a{3,2}", 1, 6),
+            ("a{5,2}?", 1, 7),
+            ("a{1001}", 1, 7),
+            ("a{1001,}", 1, 8),
+            ("a{2,1001}", 1, 9),
+            ("(a{2,5}){2,201}", 8, 15),
+        ] {
+            assert_eq!(
+                strict(pattern),
+                Err(Fault::RepetitionSize(from, to)),
+                "{pattern}"
+            );
+        }
+    }
+
+    /// `[[::]]` names no class: the empty name is refused, as `[[:^:]]`'s is.
+    #[test]
+    fn an_empty_posix_class_name_is_refused() {
+        assert_eq!(strict("[[::]]"), Err(Fault::BadClassName(3, 3)));
+        assert_eq!(strict("[[:^:]]"), Err(Fault::BadClassName(3, 4)));
+        assert_eq!(strict("[[:alpha:]]").as_deref(), Ok("[[:alpha:]]"));
+    }
 
     /// RE2's general categories by name, and nothing else.
     #[test]

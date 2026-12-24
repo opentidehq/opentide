@@ -319,10 +319,21 @@ fn args_of(strategy: &str) -> Args {
 
 /// [`deploy`] with *args*: its result, what it printed and its log lines.
 fn deploy_with(ws: &Path, args: Args, env: &Env, registry: &Registry) -> (Sent, String, String) {
+    deploy_logging(ws, args, env, registry, false)
+}
+
+/// [`deploy_with`] under `--debug` (*debug*), which logs the `INFO` lines too.
+fn deploy_logging(
+    ws: &Path,
+    args: Args,
+    env: &Env,
+    registry: &Registry,
+    debug: bool,
+) -> (Sent, String, String) {
     let captured = Buffer::default();
     let layer = LogLayer::new(
         Config {
-            debug: false,
+            debug,
             quiet: false,
             json_lines: true,
         },
@@ -935,6 +946,23 @@ fn an_adoption_is_logged_at_warning_and_leaves_the_exit_code_alone() {
     }
 }
 
+/// `--debug` logs the events of a rule's deploy too. The adoption's is its
+/// warning, so it is not logged a second time among them.
+#[test]
+fn a_debug_run_logs_an_adoption_once() {
+    for (place, env) in PLACES {
+        let ws = workspace("STAGING", None);
+        let (registry, _) = fake(true, vec![ids(&[FOUND])]);
+        let (_, _, log) =
+            deploy_logging(ws.path(), args_of("PREVIEW"), &env_of(env), &registry, true);
+        let adopted: Vec<&str> = (log.lines())
+            .filter(|line| line.contains("\"sentinel_one_rule_adopted\""))
+            .collect();
+        assert_eq!(adopted.len(), 1, "{place}: {log}");
+        assert!(adopted[0].contains("\"warning\""), "{place}: {log}");
+    }
+}
+
 /// #4323: a tenant that fails after the rule was adopted still leaves the
 /// adoption in the log, since its id is recorded.
 #[test]
@@ -1101,6 +1129,43 @@ fn a_recorded_rule_that_is_gone_is_adopted_or_created_again_in_every_run() {
         assert_eq!(text(row, "action"), Some("create"), "{place}");
         assert_eq!(row.get("adopted"), None, "{place}");
         assert_eq!(run.recorded().as_deref(), Some(CREATED), "{place}");
+    }
+}
+
+/// Row 3b (#4695): the recorded rule to disable is gone. One found by its
+/// marker is disabled; with none, there is nothing to disable, and the rule
+/// is never created again: `external_id_missing`, the stale id forgotten.
+#[test]
+fn a_disablement_of_a_recorded_rule_that_is_gone_creates_nothing() {
+    for (place, env) in PLACES {
+        let gone = (
+            Target::Existing(GONE.into()),
+            (GONE.to_owned(), Operation::Disable, false),
+        );
+        let run = run_in(
+            env,
+            ("RELEASE", "DISABLED", Some(GONE)),
+            (true, vec![ids(&[])]),
+        );
+        assert_eq!(applied(&run.seen), std::slice::from_ref(&gone), "{place}");
+        let row = run.row();
+        assert_eq!(text(row, "status"), Some("skipped"), "{place}: {row:?}");
+        assert!(run.log.contains("external_id_missing"), "{place}");
+        assert_eq!(run.shard(), "", "{place}");
+        assert_exit(&run, Status::Completed, ExitCode::Success, place);
+
+        let run = run_in(
+            env,
+            ("RELEASE", "DISABLED", Some(GONE)),
+            (true, vec![ids(&[FOUND])]),
+        );
+        let found = (
+            Target::Existing(FOUND.into()),
+            (GONE.to_owned(), Operation::Disable, false),
+        );
+        assert_eq!(applied(&run.seen), [gone, found], "{place}");
+        assert_eq!(text(run.row(), "status"), Some("deployed"), "{place}");
+        assert_eq!(run.recorded().as_deref(), Some(FOUND), "{place}");
     }
 }
 

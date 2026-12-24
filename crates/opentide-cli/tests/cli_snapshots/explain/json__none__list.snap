@@ -2333,6 +2333,14 @@ exit: 0
       "meaning": "An entry of `objective.signals` on an `objective::1.1` document binds a signal (`reuse`) that the same objective defines: the UUID is the `uuid` of one of its own definition entries."
     },
     {
+      "code": "sentinel_custom_details_limit",
+      "meaning": "A Microsoft Sentinel block's `alert.custom_details` has more than 20 details."
+    },
+    {
+      "code": "sentinel_entity_mapping_limit",
+      "meaning": "A Microsoft Sentinel block has more than 10 entity mappings, or an entity mapping has more than 3 identifiers."
+    },
+    {
       "code": "sentinel_frequency",
       "meaning": "A Microsoft Sentinel block's `scheduling.frequency` is shorter than 5 minutes or longer than 14 days."
     },
@@ -2426,7 +2434,7 @@ exit: 0
     },
     {
       "code": "sigma_unknown_field",
-      "meaning": "A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue, and an error for one its tenant refuses: under a service alone, or an `event_data.` or `user_data.` field outside a service and `eventlog`; a hint under the standard taxonomy, only where it lists that log source's fields)."
+      "meaning": "A Sigma field is not among the fields of its log source (under HarfangLab's catalogue: an error for one its tenant refuses, such as a field of another category, and a warning for a name not known to have been tried; a hint under the standard taxonomy, only where it lists that log source's fields)."
     },
     {
       "code": "sigma_unknown_identifier",
@@ -2434,7 +2442,7 @@ exit: 0
     },
     {
       "code": "sigma_unknown_logsource",
-      "meaning": "A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`, and an error for a service HarfangLab's tenant refuses; a hint under the standard taxonomy)."
+      "meaning": "A Sigma log source's product, category or service is outside the dialect's catalogue (under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`: an error where its tenant refuses the log source, and a warning where that is not known; a hint under the standard taxonomy)."
     },
     {
       "code": "sigma_unknown_modifier",
@@ -2857,6 +2865,14 @@ exit: 0
       "meaning": "Every template this opentide version generates exists and matches what it would write."
     },
     {
+      "code": "tenant_duplicate_name",
+      "meaning": "Two `[[tenants]]` of one platform file have the same `name`."
+    },
+    {
+      "code": "tenant_name_padded",
+      "meaning": "A tenant `name` has white space at the start or the end."
+    },
+    {
       "code": "tenant_unreachable",
       "meaning": "A tenant did not answer, so nothing was checked on it."
     },
@@ -3181,13 +3197,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "792 diagnostic codes",
+  "message": "796 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 792
+    "codes": 796
   }
 }
 

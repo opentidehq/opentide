@@ -27,7 +27,9 @@ use std::path::{Path, PathBuf};
 use indexmap::IndexMap;
 use opentide_compile::ci::{self, Provider};
 use opentide_core::text::unique;
-use opentide_schema::configuration::resolve::Resolved;
+use opentide_schema::configuration::checks;
+use opentide_schema::configuration::resolve::{self, Resolved};
+use opentide_schema::configuration::toml::ParseError;
 use opentide_schema::tree::{Node, Value};
 
 use super::{Block, Report, USAGE_INVALID_VALUE};
@@ -480,26 +482,66 @@ pub(crate) fn promotion_override(
     }
 }
 
+/// The report of the configuration file at `path` that cannot be read or is
+/// not TOML: the pipeline would silently leave out what the file says.
+fn unread(root: &Path, path: &Path, problem: &str, parse: Option<&ParseError>) -> Box<Report> {
+    Box::new(super::config_unread(
+        COMMAND,
+        root,
+        &super::ConfigFault {
+            path: &path.to_string_lossy(),
+            problem,
+            line: parse.and_then(|error| error.line),
+            column: parse.and_then(|error| error.column),
+            unreadable: parse.is_none(),
+        },
+    ))
+}
+
+/// The text of the configuration file at `path`, `None` when there is none.
+fn configuration_text(
+    stage: &stage::Stage,
+    root: &Path,
+    path: &Path,
+) -> Result<Option<String>, Box<Report>> {
+    let bytes = stage
+        .read(path)
+        .map_err(|error| unread(root, path, &error.to_string(), None))?;
+    bytes
+        .map(String::from_utf8)
+        .transpose()
+        .map_err(|_| unread(root, path, "the file is not UTF-8 text", None))
+}
+
 /// The platforms whose file under `.opentide/configurations/platforms/`
-/// enables them, by file name.
-fn enabled_platforms(stage: &stage::Stage, root: &Path) -> Vec<String> {
+/// enables them ([`resolve::file_enables`]), by file name.
+///
+/// # Errors
+///
+/// A platform's file cannot be read or is not TOML: whether the pipeline
+/// needs its steps and credentials is not known.
+fn enabled_platforms(stage: &stage::Stage, root: &Path) -> Result<Vec<String>, Box<Report>> {
     let dir = root.join(".opentide/configurations/platforms");
-    stage
-        .entries(&dir)
-        .into_iter()
-        .filter(|name| Path::new(name).extension().is_some_and(|ext| ext == "toml"))
-        .filter(|name| {
-            files::read_text(stage, &dir.join(name))
-                .ok()
-                .flatten()
-                .is_some_and(|text| ci::enables(&text))
-        })
-        .filter_map(|name| {
-            Path::new(&name)
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-        })
-        .collect()
+    let mut enabled = Vec::new();
+    for name in stage.entries(&dir) {
+        let Some(platform) = name.strip_suffix(".toml") else {
+            continue;
+        };
+        // 1.3.0's file, never read: `validate` refuses it (#3560).
+        if format!("platforms/{name}") == checks::MOVED_FALCO_FILE_KEY {
+            continue;
+        }
+        let path = dir.join(&name);
+        let Some(text) = configuration_text(stage, root, &path)? else {
+            continue;
+        };
+        if resolve::file_enables(&text)
+            .map_err(|error| unread(root, &path, &error.message, Some(&error)))?
+        {
+            enabled.push(platform.to_owned());
+        }
+    }
+    Ok(enabled)
 }
 
 /// How every pipeline `setup ci` writes starts, since v0.1.0 (`OpenTide`
@@ -1202,13 +1244,17 @@ fn generated(text: &str) -> bool {
 /// back to the names its bundled platform file references), and with
 /// `sharing`, `sharing.toml`'s destinations'.
 /// A name the CI runner sets itself is warned about in `warnings`.
+///
+/// # Errors
+///
+/// A file the names come from cannot be read, or `sharing.toml` is not TOML.
 fn pipeline_variables(
     stage: &stage::Stage,
     root: &Path,
     platforms: &[String],
     sharing: bool,
     warnings: &mut Vec<String>,
-) -> PipelineVariables {
+) -> Result<PipelineVariables, Box<Report>> {
     // Every enabled platform's tenants: the jobs that reach a tenant map
     // these from the CI secret store, whatever names they chose.
     let mut credentials = IndexMap::new();
@@ -1218,7 +1264,7 @@ fn pipeline_variables(
         let file = root
             .join(".opentide/configurations/platforms")
             .join(format!("{platform}.toml"));
-        let text = files::read_text(stage, &file).ok().flatten();
+        let text = configuration_text(stage, root, &file)?;
         // A platform with no tenants has no entry: its jobs fall back to the
         // names its bundled platform file references.
         let Some(text) = text.filter(|text| ci::has_tenants(text)) else {
@@ -1247,11 +1293,15 @@ fn pipeline_variables(
     // The destinations `share push` reaches: the share job maps their
     // variables.
     let sharing_credentials = if sharing {
-        let names = files::read_text(stage, &root.join(SHARING_FILE))
-            .ok()
-            .flatten()
-            .map(|text| ci::env_references(&text))
-            .unwrap_or_default();
+        let path = root.join(SHARING_FILE);
+        let names = match configuration_text(stage, root, &path)? {
+            Some(text) => {
+                opentide_schema::configuration::toml::parse(&text)
+                    .map_err(|error| unread(root, &path, &error.message, Some(&error)))?;
+                ci::env_references(&text)
+            }
+            None => Vec::new(),
+        };
         for name in names.iter().filter(|name| ci::runner_owned(name)) {
             warnings.push(runner_owned_warning(SHARING_FILE, name));
         }
@@ -1259,12 +1309,12 @@ fn pipeline_variables(
     } else {
         Vec::new()
     };
-    PipelineVariables {
+    Ok(PipelineVariables {
         credentials,
         backtest,
         sharing: sharing_credentials,
         shared,
-    }
+    })
 }
 
 /// The variables a backtest of `platform`'s tenants needs: each tenant's
@@ -1485,7 +1535,7 @@ pub(crate) fn prepare(
         args.promotion_target.as_deref(),
         || statuses(root, cx),
     )?;
-    let platforms = enabled_platforms(stage, root);
+    let platforms = enabled_platforms(stage, root)?;
     let mut warnings = Vec::new();
     if platforms.is_empty() {
         warnings.push(NO_PLATFORMS_WARNING.to_owned());
@@ -1497,7 +1547,7 @@ pub(crate) fn prepare(
         backtest: backtest_credentials,
         sharing: sharing_credentials,
         shared: shared_tenants,
-    } = pipeline_variables(stage, root, &platforms, args.sharing, &mut warnings);
+    } = pipeline_variables(stage, root, &platforms, args.sharing, &mut warnings)?;
     let mut options = ci::Options {
         provider: args.provider,
         platforms: platforms.clone(),

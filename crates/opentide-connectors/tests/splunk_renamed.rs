@@ -1445,6 +1445,70 @@ fn a_delete_that_removes_a_renamed_copy_is_not_gone() {
     assert_eq!(names(&fake), Vec::<String>::new());
 }
 
+/// #4709: a delete goes by the rule's name, so it reads whose saved search
+/// has it. One another rule marks is never deleted (the rule that took the
+/// name in the same push); an unmarked one is, but where the rule may never
+/// have been deployed (`only_marked`), where it is a person's and the run
+/// warns. The rule's own is always deleted.
+#[test]
+fn a_delete_leaves_a_saved_search_of_its_name_that_is_not_the_rules() {
+    for (marked, only_marked, left) in [
+        (Some(A), false, None),
+        (Some(A), true, None),
+        (Some(B), false, Some((format!("is rule {B}'s"), false))),
+        (Some(B), true, Some((format!("is rule {B}'s"), false))),
+        (None, false, None),
+        (
+            None,
+            true,
+            Some(("does not carry the rule's marker".to_owned(), true)),
+        ),
+    ] {
+        let case = format!("{marked:?} {only_marked}");
+        let fake = holding(&[("Name", marked.unwrap_or(A))]);
+        if marked.is_none() {
+            let mut state = fake.0.lock().unwrap();
+            state.saved.insert("Name".into(), "By hand.".into());
+        }
+        let body = body(Operation::Delete, A, "");
+        let mut request = DeployRequest::new("Name", Operation::Delete, body);
+        if only_marked {
+            request = request.only_marked();
+        }
+        let outcomes = send_outcomes(&fake, &[request]);
+        let outcome = outcomes[0].as_ref().unwrap();
+        assert_eq!(outcome.gone(), left.is_some(), "{case}");
+        assert_eq!(outcome.warnings.len(), 1, "{case}");
+        let warning = &outcome.warnings[0];
+        if let Some((why, raised)) = left {
+            assert_eq!(names(&fake), ["Name"], "{case}");
+            assert_eq!(warning.code, splunk::NOT_THE_RULES, "{case}");
+            assert_eq!(warning.raised, raised, "{case}");
+            assert_eq!(
+                warning.message,
+                format!(
+                    "saved search \"Name\" on tenant \"lab\" {why}, so deleting rule {A} left it"
+                ),
+            );
+        } else {
+            assert_eq!(names(&fake), Vec::<String>::new(), "{case}");
+            assert_eq!(warning.code, "splunk_alert_deleted", "{case}");
+        }
+    }
+}
+
+/// A saved search left under the name does not stop the cleanup of the
+/// rule's own copies: they are deleted, so the rule is not gone.
+#[test]
+fn a_delete_that_leaves_another_rules_search_still_deletes_its_own_copies() {
+    let fake = holding(&[("Name", B), ("Old name", A)]);
+    let body = body(Operation::Delete, A, "");
+    let request = DeployRequest::new("Name", Operation::Delete, body).only_marked();
+    let outcomes = send_outcomes(&fake, &[request]);
+    assert!(!outcomes[0].as_ref().unwrap().gone());
+    assert_eq!(names(&fake), ["Name"]);
+}
+
 /// Every other failure of a delete fails the rule, and deletes nothing: a
 /// refused credential or permission (`401`, `403`), a server error, on the
 /// read of the saved search or on its delete.

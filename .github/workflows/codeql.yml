@@ -45,7 +45,9 @@ jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Rust's analysis takes 19 to 30 minutes, most of it by the runner it gets: at a limit of 30,
+    # 7 of the last 40 push and scheduled runs (2026-12-24) were cancelled at the end of the analysis.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

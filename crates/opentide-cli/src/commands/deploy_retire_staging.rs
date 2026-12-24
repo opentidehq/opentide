@@ -265,6 +265,16 @@ fn outcome_name(outcome: Outcome) -> &'static str {
     }
 }
 
+/// Whether production deploys the rule of *shard* on *tenant* under an id
+/// that is not the copy asked about: the shard binds one there, and the
+/// ownership check, asked first, leaves a copy of that id. Production's rule
+/// was then deleted by hand, and a pull request's run created the copy
+/// (deployment-state 1.48, #4678). Never of a Sysdig rule, which is told by
+/// its name.
+fn deploys_another(shard: &Shard, platform: &str, tenant: &str) -> bool {
+    platform != opentide_workspace::state::sysdig::PLATFORM && shard.get(platform, tenant).is_some()
+}
+
 fn left_reason(left: Left) -> &'static str {
     match left {
         Left::OwnedElsewhere => "bound elsewhere",
@@ -668,12 +678,7 @@ fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
     )
-    .map_err(|error| {
-        (
-            opentide_schema::configuration::codes::SCHEMA_VALIDATION,
-            error.to_string(),
-        )
-    })?;
+    .map_err(|error| (error.code(), error.to_string()))?;
     let paths = record_paths(&root).map_err(|message| (super::COMMAND_FAILED, message))?;
     let (mut owners, records, mut unread) = read_all(&root, &paths);
     let named = named::read(&root, &mut unread);
@@ -1000,11 +1005,12 @@ impl Retiring<'_> {
                 || !self.guarding(shard, platform, tenant).is_empty())
         };
         let deploys = |platform: &str, tenant: &str, copy: TipCopy<'_>| -> Answer {
-            if self.deploys(uuid, (platform, tenant), copy)? {
-                return Ok(true);
-            }
-            for peer in self.guarding(shard, platform, tenant) {
-                if self.deploys(uuid, (platform, &peer.tenant), copy)? {
+            let peers = self.guarding(shard, platform, tenant);
+            let names = std::iter::once(tenant).chain(peers.iter().map(|peer| &*peer.tenant));
+            for name in names {
+                if !deploys_another(shard, platform, name)
+                    && self.deploys(uuid, (platform, name), copy)?
+                {
                     return Ok(true);
                 }
             }
@@ -1024,7 +1030,7 @@ impl Retiring<'_> {
                     return Ok(true);
                 }
             }
-            Ok(false)
+            Ok(self.held_beside(record, (platform, tenant, id), &is_closed))
         };
         let facts = Facts {
             closed: &is_closed,
@@ -1147,6 +1153,27 @@ impl Retiring<'_> {
             .collect()
     }
 
+    /// Whether a change that is not closed holds *id* in *record* through
+    /// another tenant of the backend of *tenant*: two pull requests can reach
+    /// one copy through two tenants, and it goes with the last of them.
+    fn held_beside(
+        &self,
+        record: &DeploymentRecord,
+        (platform, tenant, id): (&str, &str, &str),
+        is_closed: &dyn Fn(&Change) -> bool,
+    ) -> bool {
+        let Some(bound) = record.platforms.get(platform) else {
+            return false;
+        };
+        let backend = self.on_backend(platform, tenant);
+        bound.iter().any(|(name, held)| {
+            held == id
+                && name != tenant
+                && !(record.changes_of(platform, name).iter()).all(is_closed)
+                && (self.on_backend(platform, name).iter()).any(|other| backend.contains(other))
+        })
+    }
+
     fn peers(&self, platform: &str, tenant: &str) -> Vec<Peer> {
         super::deploy_send::release_peers(self.compile.config, platform, tenant, self.env)
     }
@@ -1209,8 +1236,10 @@ impl Retiring<'_> {
         let reason = left_reason(left);
         let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
         let deploys = |name: &str| {
-            self.routes(uuid, (platform, name), StatusStrategy::Release)
-                .unwrap_or(false)
+            (!deploys_another(shard, platform, name)
+                && self
+                    .routes(uuid, (platform, name), StatusStrategy::Release)
+                    .unwrap_or(false))
                 || self
                     .derives(platform, name, &retirement.id)
                     .unwrap_or(false)

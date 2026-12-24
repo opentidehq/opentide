@@ -1403,7 +1403,8 @@ pub(crate) fn keyword_span(node: &SyntaxNode) -> ByteSpan {
     let mut end = start;
     let several = matches!(node.kind(), K::INLINE_STATS_COMMAND | K::JOIN_COMMAND);
     // Lazy: a command of 100,000 names is read up to its first name.
-    for child in gates::tree_children(node) {
+    let keywords = || gates::tree_children(node).filter(|c| c.kind() != K::COMMENT);
+    for child in keywords() {
         if is_named(&child) || matches!(child.kind(), K::PIPE | K::L_PAREN) {
             break;
         }
@@ -1414,7 +1415,7 @@ pub(crate) fn keyword_span(node: &SyntaxNode) -> ByteSpan {
     }
     // The join's kind and the child after it (`JOIN`).
     if node.kind() == K::JOIN_COMMAND && join_kind(node).is_some() {
-        for kid in gates::tree_children(node).take(2) {
+        for kid in keywords().take(2) {
             end = end.max(element_span(&kid).end);
         }
     }
@@ -1702,6 +1703,24 @@ pub(crate) fn availability(
     None
 }
 
+/// Whether `node` is the field `_id` of a `METADATA` clause.
+fn is_metadata_id(node: &SyntaxNode, source: &str) -> bool {
+    node.kind() == K::METADATA_FIELD && text_of(node, source) == "_id"
+}
+
+/// Whether the query asks a source for each document's `_id`
+/// (`FROM logs-* METADATA _id`), which Kibana knows an alert's document by: its
+/// own source, or a subquery's (`FROM a, (FROM b METADATA _id)`). Read from the
+/// tree, so a comment beside the name changes nothing, and a comment or a string
+/// that says the clause is not one (#4688). A later `KEEP`, `DROP` or `STATS`
+/// may still leave the column out of the result.
+#[must_use]
+pub fn requests_document_id(source: &str) -> bool {
+    crate::syntax_tree(source)
+        .descendants()
+        .any(|node| is_metadata_id(&node, source))
+}
+
 /// Non-aggregating `FROM` queries need `METADATA _id` so Elastic Security can
 /// de-duplicate alerts ([elastic-1.0] Advisories).
 fn metadata_id_advisory(root: &SyntaxNode, source: &str) -> Option<Diagnostic> {
@@ -1715,23 +1734,34 @@ fn metadata_id_advisory(root: &SyntaxNode, source: &str) -> Option<Diagnostic> {
         return None;
     }
     let metadata = source_cmd.children().find(|c| c.kind() == K::METADATA);
-    let has_id = metadata.as_ref().is_some_and(|m| {
-        m.children()
-            .any(|f| f.kind() == K::METADATA_FIELD && text_of(&f, source) == "_id")
-    });
-    if has_id {
+    if metadata
+        .as_ref()
+        .is_some_and(|m| m.children().any(|f| is_metadata_id(&f, source)))
+    {
         return None;
     }
     let span = metadata
         .as_ref()
         .map_or_else(|| keyword_span(&source_cmd), span_of);
+    // A clause the fix rewrites keeps the fields it names.
+    let fix = metadata.as_ref().map_or_else(
+        || "METADATA _id, _version, _index".to_owned(),
+        |clause| {
+            let written = text_of(clause, source).trim_end();
+            // The bracketed form of 8.19 keeps `_id` inside its brackets.
+            match written.strip_suffix(']') {
+                Some(open) => format!("{open}, _id]"),
+                None => format!("{written}, _id"),
+            }
+        },
+    );
     Some(
         Diagnostic::warning(
             codes::ESQL_METADATA_ID,
             "non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)",
             range(source, span),
         )
-        .with_suggestion("METADATA _id, _version, _index"),
+        .with_suggestion(fix),
     )
 }
 

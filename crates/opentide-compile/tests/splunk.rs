@@ -293,7 +293,13 @@ fn the_rule_marker_is_the_last_line() {
         splunk::marked_rule(&format!("opentide rule {UUID}\nmore")),
         None
     );
+    // Blank lines a person left after it say nothing.
+    assert_eq!(
+        splunk::marked_rule(&format!("A rule.\r\n\r\nopentide rule {UUID} \r\n \n\n")),
+        Some(UUID)
+    );
     assert_eq!(splunk::marked_rule("opentide rule "), None);
+    assert_eq!(splunk::marked_rule(" \n"), None);
 }
 
 /// A drawn schedule (`frequency` with no `custom_time`, the tenant's

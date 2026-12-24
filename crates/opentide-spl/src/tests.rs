@@ -960,3 +960,52 @@ fn the_innermost_call_may_be_the_first_word() {
     assert_eq!(innermost_call("x len(a,"), Some(("len".to_string(), 1)));
     assert_eq!(innermost_call("("), None);
 }
+
+/// The findings of a search are those of its lower-case spelling (#4691): a
+/// check that reads a command's name reads it in any case too.
+#[test]
+fn the_case_of_a_command_changes_no_finding() {
+    let mut found = 0;
+    for (lower, upper) in [
+        (
+            "index=a | join b [search c=1]",
+            "index=a | JOIN b [SEARCH c=1]",
+        ),
+        (
+            "index=a | append [search c=1]",
+            "index=a | APPEND [SEARCH c=1]",
+        ),
+        ("index=a | transaction b", "index=a | TRANSACTION b"),
+        ("search c=1", "SEARCH c=1"),
+        ("index=a | search b == 1", "index=a | SEARCH b == 1"),
+        ("index=a | where b <> 1", "index=a | WHERE b <> 1"),
+        ("index=a | eval b=nosuch(c)", "index=a | EVAL b=nosuch(c)"),
+        ("index=a | stats nosuch(c)", "index=a | STATS nosuch(c)"),
+        ("index=a | statz count", "index=a | STATZ count"),
+        ("index=a | where", "index=a | WHERE"),
+        ("index=a | stats", "index=a | STATS"),
+        ("index=a | eventstats", "index=a | EventStats"),
+        ("index=a | sistats", "index=a | SISTATS"),
+        (
+            "index=a | append [ | inputlookup ]",
+            "index=a | append [ | INPUTLOOKUP ]",
+        ),
+        (
+            "| tstats count from datamodel=Nosuch where c=\"*a\"",
+            "| TSTATS count from datamodel=Nosuch where c=\"*a\"",
+        ),
+        ("index=a | sort b nosuch=1", "index=a | SORT b nosuch=1"),
+    ] {
+        let codes = |source: &str| -> Vec<(String, opentide_core::Range)> {
+            crate::analyze(source)
+                .diagnostics
+                .iter()
+                .map(|d| (d.code.clone(), d.range))
+                .collect()
+        };
+        let expected = codes(lower);
+        found += expected.len();
+        assert_eq!(codes(upper), expected, "{upper}");
+    }
+    assert!(found > 6, "the searches have findings to compare: {found}");
+}

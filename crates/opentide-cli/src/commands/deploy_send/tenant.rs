@@ -267,7 +267,7 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
             let request = request
                 .marked(uuid.clone(), elsewhere)
                 .with_retiring(self.bound.retiring_ids())
-                .with_tunings_bound(self.bound.tunings.clone())
+                .with_tunings_bound(self.bound.tunings_named(uuid))
                 .with_tunings_listed(self.bound.own_tunings(uuid, removes));
             match &self.bound.unknown {
                 Some(why) => request.bound_unknown(why.clone()),
@@ -460,6 +460,9 @@ impl<'s, 'c> Sender<'s, 'c> {
             let mut bound = bound_on(&root, platform, tenant, staging);
             if platform == opentide_schema::platforms::PlatformId::Sysdig.as_str() {
                 bound.shared_tunings = self.shared_tunings(tenant, release_tenant);
+                if self.with_planning(|planning| planning.persists()) {
+                    bound.shared_tunings.extend(copied_tunings(&root, tenant));
+                }
             }
             bound
         } else {
@@ -551,6 +554,34 @@ impl Sender<'_, '_> {
     }
 }
 
+/// The Sysdig tunings the inflight id records under *root* bind on *tenant*,
+/// each with its rule, id and name: an open pull request's copies. A tuning
+/// carries no marker, so a run that persists state takes the copy its own
+/// rule's record binds, as it adopts a rule's by its marker (deployment-state,
+/// "An id taken back", #4630).
+fn copied_tunings(root: &std::path::Path, tenant: &str) -> Vec<(String, String, String)> {
+    use opentide_workspace::state::{inflight, shard::tenant_key};
+    let platform = opentide_schema::platforms::PlatformId::Sysdig.as_str();
+    let mut copied = Vec::new();
+    for held in inflight::record_bindings(&OsFs, root).0 {
+        if held.platform != platform
+            || !held.tuning
+            || tenant_key(&held.tenant) != tenant_key(tenant)
+        {
+            continue;
+        }
+        if let RecordOwner::Rule(uuid) = held.owner {
+            let binding = inflight::DeploymentRecord::load(&OsFs, root, &uuid)
+                .ok()
+                .and_then(|record| record.sysdig_binding(&held.tenant));
+            if let Some(binding) = binding {
+                copied.push((uuid, held.id, binding.recorded.name));
+            }
+        }
+    }
+    copied
+}
+
 /// The ids the shards under *root* bind on *platform*'s *tenant*, each with
 /// its rule's UUID, read once for the tenant. A shard that cannot be used
 /// makes them not known to be whole: a lookup by marker then fails rather
@@ -559,10 +590,10 @@ impl Sender<'_, '_> {
 ///
 /// A Sysdig tuning a binding names shares its name (sysdig 1.22, sysdig-1.1
 /// line 591):
-/// one a shard binds, in every run, and one only a record binds only in a
-/// run that writes the records (*staging*), whose copies they are. A run that
-/// persists state reads no record's tuning as its own: it refuses the name
-/// unless a shard binds the tuning.
+/// one a shard binds, and one another rule's record binds, in every run. One
+/// only the rule's own record binds names it in a run that writes the records
+/// (*staging*), whose copy it is; a run that persists state takes it instead
+/// ([`copied_tunings`]), and any other refuses the name.
 pub(super) fn bound_on(
     root: &std::path::Path,
     platform: &str,
@@ -573,6 +604,7 @@ pub(super) fn bound_on(
     let tenant = tenant_key(tenant);
     let (bindings, unusable) = opentide_workspace::state::shard_bindings_whole(&OsFs, root);
     let mut tunings = Vec::new();
+    let mut copies = Vec::new();
     let mut ids: Vec<(String, String)> = Vec::new();
     for (uuid, bindings) in bindings {
         for found in bindings {
@@ -599,8 +631,12 @@ pub(super) fn bound_on(
         if bound.platform != platform || tenant_key(&bound.tenant) != tenant {
             continue;
         }
-        if staging && bound.tuning {
-            tunings.push(bound.id.clone());
+        if bound.tuning {
+            if staging {
+                tunings.push(bound.id.clone());
+            } else if let RecordOwner::Rule(uuid) = &bound.owner {
+                copies.push((uuid.clone(), bound.id.clone()));
+            }
         }
         match bound.owner {
             RecordOwner::Rule(uuid) => ids.push((uuid, bound.id)),
@@ -638,6 +674,7 @@ pub(super) fn bound_on(
         listed_tunings,
         shared_tunings: Vec::new(),
         tunings,
+        copies,
         unknown,
     }
 }
@@ -655,13 +692,19 @@ pub(super) struct Bound {
     /// Of [`Self::retiring`], those listed as tunings, which carry no marker:
     /// the rule that may take each back, its id and the name it is listed by.
     pub listed_tunings: Vec<(String, String, String)>,
-    /// The tunings the files of another tenant of the backend hold, as
-    /// [`Self::listed_tunings`] ([`Sender::shared_tunings`]).
+    /// The tunings the files of another tenant of the backend hold
+    /// ([`Sender::shared_tunings`]) and, in a run that persists state, those
+    /// the records bind on this one ([`copied_tunings`]), as
+    /// [`Self::listed_tunings`].
     pub shared_tunings: Vec<(String, String, String)>,
-    /// The ids a shard's or a record's binding names as a Sysdig tuning,
-    /// every rule's (this one's included): a binding names its tuning
-    /// (sysdig-1.1, line 591), so none takes a tuning's name.
+    /// The ids a shard's or, in a run that writes the records, a record's
+    /// binding names as a Sysdig tuning, every rule's (this one's included):
+    /// a binding names its tuning (sysdig-1.1, line 591), so none takes a
+    /// tuning's name.
     pub tunings: Vec<String>,
+    /// In any other run, the tunings the records bind, each with its rule:
+    /// they name the tuning of every rule but that one.
+    pub copies: Vec<(String, String)>,
     /// Why they are not known to be whole: shards that cannot be read.
     pub unknown: Option<String>,
 }
@@ -682,9 +725,20 @@ impl Bound {
             .map(|(id, _)| id.clone())
     }
 
+    /// The ids bindings name as tunings, to the rule *uuid*: its own record's
+    /// is not one in a run that does not write it.
+    fn tunings_named(&self, uuid: &str) -> Vec<String> {
+        let copies = self.copies.iter().filter(|(owner, _)| owner != uuid);
+        self.tunings
+            .iter()
+            .chain(copies.map(|(_, id)| id))
+            .cloned()
+            .collect()
+    }
+
     /// The tunings the rule *uuid* takes back, by id and name; those of
-    /// another tenant only for a run that does not remove the rule
-    /// (*removes*).
+    /// another tenant, and an open change's copy, only for a run that does not
+    /// remove the rule (*removes*).
     fn own_tunings(&self, uuid: &str, removes: bool) -> Vec<(String, String)> {
         let shared = self.shared_tunings.iter().filter(|_| !removes);
         self.listed_tunings

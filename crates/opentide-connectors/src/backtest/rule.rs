@@ -180,7 +180,7 @@ pub fn extract_sent(
     setup: &Json,
 ) -> Result<Extracted, Unsupported> {
     let block = sent.block(platform.as_str()).cloned().unwrap_or(Json::Null);
-    extract::extract(platform, &block, setup)
+    extract::extract(platform, &sent.uuid, &block, setup)
 }
 
 /// The schedule and alert model of `rule` on `tenant`, after the platform's

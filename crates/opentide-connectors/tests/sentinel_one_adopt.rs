@@ -523,8 +523,8 @@ fn a_rule_deleted_in_the_run_is_not_found_by_its_marker_after() {
     );
 }
 
-/// A rule the run finds gone leaves the run's listing too: create X, the
-/// console loses it, a delete of it by its id finds it gone, then adopt X
+/// A rule the run finds gone has the console listed again (#4724): create X,
+/// the console loses it, a delete of it by its id finds it gone, then adopt X
 /// again. The adoption creates it again; it never addresses the gone id.
 #[test]
 fn a_rule_found_gone_in_the_run_is_not_found_by_its_marker_after() {
@@ -537,7 +537,7 @@ fn a_rule_found_gone_in_the_run_is_not_found_by_its_marker_after() {
     let (delete, read) = (format!("DELETE {CREATED}"), format!("READ {CREATED}"));
     assert_eq!(
         calls(&run),
-        strings(&["LIST", "POST", &delete, &read, "POST"])
+        strings(&["LIST", "POST", &delete, &read, "LIST", "POST"])
     );
 }
 
@@ -910,6 +910,21 @@ fn a_rule_adopted_and_then_found_gone_fails_the_lookup_and_writes_nothing_more()
     assert_eq!(error.failure.field("rule_id"), Some(HELD));
     assert_eq!(error.failure.message, adopted_gone(HELD));
     assert!(error.partial.is_none());
+}
+
+#[test]
+fn an_adopted_rule_answered_404_and_still_listed_is_never_created_beside() {
+    let run = Run::new();
+    run.console.hold(HELD, UUID);
+    run.console.state().put_status.insert(HELD.to_owned(), 404);
+    run.send(&adoption(Operation::Create)).unwrap_err();
+    // The console still lists it: the same request again must not create.
+    let second = run.send(&adoption(Operation::Create));
+    assert!(
+        !calls(&run).contains(&"POST".to_owned()),
+        "{second:?} {:?}",
+        calls(&run)
+    );
 }
 
 #[test]

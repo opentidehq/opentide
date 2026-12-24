@@ -2972,3 +2972,88 @@ fn the_head_date_is_the_commits_utc_date() {
         Some(opentide_compile::exclusions::day(at))
     );
 }
+
+/// What `tree_matches_head` says of `states` in `root`, its inflight folder and
+/// its local file left out.
+fn states_match_head(root: &Path) -> Result<(), String> {
+    git::tree_matches_head(
+        root,
+        &|_: &str| None,
+        &["states"],
+        &["states/inflight/", "states/local.json"],
+    )
+}
+
+/// The work tree matches `HEAD` up to line endings, whatever it holds under a
+/// skipped folder or at a skipped file; a path that only starts like a skipped
+/// one is compared.
+#[test]
+fn the_tree_matches_head_outside_the_skipped_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "states/rule.json", "a\nb\n");
+    write(&root, "states/inflight/one.json", "1\n");
+    write(&root, "states/inflight-old/one.json", "1\n");
+    write(&root, "states/local.json", "1\n");
+    commit(&root, "one");
+    assert_eq!(states_match_head(&root), Ok(()));
+    write(&root, "states/rule.json", "a\r\nb\r\n");
+    write(&root, "states/inflight/one.json", "2\n");
+    write(&root, "states/inflight/new/two.json", "2\n");
+    write(&root, "states/local.json", "2\n");
+    assert_eq!(states_match_head(&root), Ok(()));
+    write(&root, "states/inflight-old/one.json", "2\n");
+    assert_eq!(
+        states_match_head(&root),
+        Err("uncommitted changes: states/inflight-old/one.json".to_owned())
+    );
+}
+
+/// A folder neither `HEAD` nor the work tree holds matches, as one no run has
+/// written yet; a committed folder deleted from the work tree is a change.
+#[test]
+fn a_folder_missing_from_the_work_tree_is_compared_as_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "states/rule.json", "1\n");
+    commit(&root, "one");
+    let matches = |folder: &str| git::tree_matches_head(&root, &|_: &str| None, &[folder], &[]);
+    assert_eq!(matches("configurations"), Ok(()));
+    std::fs::remove_dir_all(root.join("states")).unwrap();
+    assert_eq!(
+        matches("states"),
+        Err("uncommitted changes: states/rule.json".to_owned())
+    );
+}
+
+/// The target branch's tip: every file under the folder, at any depth, relative
+/// to a workspace below the repository's top, and no file outside the folder.
+#[test]
+fn the_target_tips_files_are_the_folders_at_any_depth() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&top, &["init", "-q", "-b", "main"]);
+    write(&top, "ws/rules/b.yaml", "b\n");
+    write(&top, "ws/rules/nested/a.yaml", "a\n");
+    write(&top, "ws/rules-old/c.yaml", "c\n");
+    write(&top, "ws/note.txt", "n\n");
+    write(&top, "other/rules/d.yaml", "d\n");
+    commit(&top, "one");
+    git_cmd(&top, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    write(&top, "ws/rules/b.yaml", "changed since\n");
+    commit(&top, "two");
+    let env = |name: &str| match name {
+        "GITHUB_ACTIONS" => Some("true".to_owned()),
+        "GITHUB_BASE_REF" => Some("main".to_owned()),
+        _ => None,
+    };
+    assert_eq!(
+        git::target_tip_files(&top.join("ws"), &env, "rules").unwrap(),
+        [
+            ("rules/b.yaml".to_owned(), "b\n".to_owned()),
+            ("rules/nested/a.yaml".to_owned(), "a\n".to_owned()),
+        ]
+    );
+}

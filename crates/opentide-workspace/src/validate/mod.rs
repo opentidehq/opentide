@@ -7,7 +7,7 @@
 //! | `id-uniqueness` | `duplicate_id` |
 //! | `uuid-format` | `invalid_uuid` |
 //! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `carbon_black_report_removed`, `carbon_black_report_collision`, `carbon_black_tenant_watchlist_shared`, `bitdefender_name_duplicate`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, the `exclusion_*` errors (warnings `exclusion_expiring`, `exclusion_expired`, `exclusion_unused`), every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `chaining_relation_deprecated`, `platform_not_enabled` |
-//! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `exclusions.toml`'s `exclusion_invalid`, `exclusion_targets`, `exclusion_duplicate`, `exclusion_missing_expiry`, `exclusion_field`, `modifier_legacy_syntax`, `modifier_invalid`, `backtest.toml`'s `backtest_unknown_key`, `backtest_invalid_value`, `backtest_missing_key`, `backtest_empty_conditions`, `backtest_duplicate_name`, `backtest_exception_incomplete`, `backtest_exception_too_long`, and, from the host's [`CompileCheck::backtest`], `backtest_unknown_selector`, `backtest_peak_below_mean`, `backtest_exception_overlap`; warnings `asset_unknown`, `backtest_exception_expired`, `backtest_exception_stale` |
+//! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `tenant_duplicate_name`, `tenant_name_padded`, `exclusions.toml`'s `exclusion_invalid`, `exclusion_targets`, `exclusion_duplicate`, `exclusion_missing_expiry`, `exclusion_field`, `modifier_legacy_syntax`, `modifier_invalid`, `backtest.toml`'s `backtest_unknown_key`, `backtest_invalid_value`, `backtest_missing_key`, `backtest_empty_conditions`, `backtest_duplicate_name`, `backtest_exception_incomplete`, `backtest_exception_too_long`, and, from the host's [`CompileCheck::backtest`], `backtest_unknown_selector`, `backtest_peak_below_mean`, `backtest_exception_overlap`; warnings `asset_unknown`, `backtest_exception_expired`, `backtest_exception_stale` |
 //! | `sharing-config` | `sharing.toml`'s codes |
 //! | `queries` | the query engines' codes, from the host's [`QueryCheck`] (UC-2.5, #820) |
 //! | `schema`, once nothing else failed (the codes are the check's own) | `compile_missing_field`, `compile_invalid_value`, `compile_empty_block`, `compile_invalid_rule`, `compile_failed`, from the host's [`CompileCheck`] |
@@ -120,6 +120,8 @@ impl Check {
                 "schema_missing",
                 "yaml_parse",
                 "missing_uuid",
+                "yara_signature_alias",
+                "yaral_section_alias",
                 "invalid_ref",
                 "vocab_unknown",
                 "config_enum_unknown",
@@ -162,7 +164,9 @@ impl Check {
             Self::Cve => &["invalid_cve"],
             Self::Queries => &[
                 "engine_unavailable",
+                // A file that does not load: its queries are not checked.
                 "yaml_parse",
+                "missing_uuid",
                 "scope_no_match",
                 "file_not_found",
             ],
@@ -319,6 +323,8 @@ pub const VALIDATION_CODES: &[&str] = &[
     "url_invalid",
     "vocab_unknown",
     "yaml_parse",
+    "yara_signature_alias",
+    "yaral_section_alias",
 ];
 
 /// `--queries`: how the queries check reports a query the engine rejects.
@@ -3278,16 +3284,25 @@ fn sharing_findings(ws: &Workspace) -> Vec<Finding> {
         configuration::bundled::text("sharing.toml").map(str::to_owned),
         false,
     )];
+    let mut unread = Vec::new();
     for folder in &ws.configuration().folders {
         if !fs.is_dir(folder) {
             continue;
         }
         let file = folder.join("sharing.toml");
-        let text = fs
-            .is_file(&file)
-            .then(|| fs.read(&file).ok())
-            .flatten()
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        let text = match fs.read_if_present(&file) {
+            Ok(bytes) => bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
+            Err(error) => {
+                unread.push(Finding::new(
+                    configuration::codes::CONFIG_PARSE,
+                    configuration::Severity::Error,
+                    Vec::new(),
+                    format!("Could not read sharing.toml: {error}"),
+                    Some(&file.to_string_lossy()),
+                ));
+                None
+            }
+        };
         layers.push((
             folder.to_string_lossy().into_owned(),
             text,
@@ -3300,7 +3315,10 @@ fn sharing_findings(ws: &Workspace) -> Vec<Finding> {
         .get("deployment")
         .map(configuration::checks::status_names)
         .unwrap_or_else(configuration::checks::bundled_status_names);
-    configuration::checks::sharing_config_issues(&layers, &statuses)
+    unread.extend(configuration::checks::sharing_config_issues(
+        &layers, &statuses,
+    ));
+    unread
 }
 
 /// The findings of `backtest.toml` across the configuration folders (the
@@ -3316,19 +3334,32 @@ fn backtest_findings(
         "<bundled>/backtest.toml".to_owned(),
         configuration::bundled::text("backtest.toml").map(str::to_owned),
     )];
+    let mut unread = Vec::new();
     for folder in &ws.configuration().folders {
         if !fs.is_dir(folder) {
             continue;
         }
         let file = folder.join("backtest.toml");
-        let text = fs
-            .is_file(&file)
-            .then(|| fs.read(&file).ok())
-            .flatten()
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        let text = match fs.read_if_present(&file) {
+            Ok(bytes) => bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
+            Err(error) => {
+                unread.push(
+                    Finding::new(
+                        configuration::codes::BACKTEST_INVALID_VALUE,
+                        configuration::Severity::Error,
+                        Vec::new(),
+                        format!("Could not read backtest.toml: {error}."),
+                        Some(&file.to_string_lossy()),
+                    )
+                    .with("file", "backtest.toml"),
+                );
+                None
+            }
+        };
         layers.push((file.to_string_lossy().into_owned(), text));
     }
     let mut found = configuration::checks::backtest_config_issues(&layers, today);
+    found.extend(unread);
     // The checks that need the catalogue run on a file that holds no error,
     // which is the one `opentide backtest` would read.
     let Some(host) = host else {
@@ -3381,10 +3412,9 @@ fn file_not_found(target: &str) -> Diagnostic {
 /// Whether a check's own findings fail it (`_status_for_check`).
 fn status(report: &Report, check: Check) -> &'static str {
     let failed = match check {
-        Check::Configuration => report
-            .issues
-            .iter()
-            .any(|issue| issue.object_type == "configuration"),
+        Check::Configuration => report.issues.iter().any(|issue| {
+            issue.object_type == "configuration" || issue.code == DRIFT_POLICY_INVALID
+        }),
         Check::Queries => report.issues.iter().any(|issue| {
             issue.context.get("source").and_then(ContextValue::as_str) == Some("engine")
                 || check.issue_codes().contains(&issue.code.as_str())

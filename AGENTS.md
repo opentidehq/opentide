@@ -70,6 +70,8 @@ through `.claude/skills` (a symlink to `.agents/skills`); cloud sessions run
 | PRs | `gh pr create --base development`; a stacked PR targets the branch below it |
 | Trunk | `development` |
 | Scope | One concern per change / PR |
+| Issues | Every issue is on the milestone of the release that ships it, from the moment it is filed ([orchestration](.agents/skills/orchestration/SKILL.md), section 9) |
+| Issues | An assigned issue is taken, unless the user or your orchestrator gave it to you. Before the first edit, claim yours: assign it and comment with the owner ([`orchestration`](.agents/skills/orchestration/SKILL.md) section 9) |
 | Commits | Conventional Commits (`feat`, `fix`, `refactor`, `docs`, `chore`, `test`, `ci`) |
 
 Branch naming: `<type>/<short-slug>` (e.g. `feat/sentinel-query-cache`).
@@ -248,10 +250,13 @@ fails when this table, its counts or those pages disagree with the registry.
    companion PR on [opentidehq/skills](https://github.com/opentidehq/skills) (platform skill,
    `coverage.json`), linked from this one ([review-checklist](.agents/skills/review-checklist/SKILL.md) item 7).
 6. A platform added, or its block or query language changed → its spec in
-   [opentidehq/specifications](https://github.com/opentidehq/specifications) first: a platform
-   RFC and `specs/platforms/<id>-1.0.md` (and `specs/languages/` for a new language), with the
+   [opentidehq/specifications](https://github.com/opentidehq/specifications) first:
+   `specs/platforms/<id>-1.0.md` (and `specs/languages/` for a new language), with the
    fixtures and request goldens, merged before the platform ships
-   ([review-checklist](.agents/skills/review-checklist/SKILL.md) item 8). `cargo xtask
+   ([review-checklist](.agents/skills/review-checklist/SKILL.md) item 8). A new platform, or a
+   new major revision of its block, also needs an RFC. A bug fix or a correction never does, even a breaking one: it is a spec update (a new
+   version, a History row and a changelog entry). An RFC is only for a change that extends or
+   changes the framework ([the test](https://github.com/opentidehq/specifications/blob/main/GOVERNANCE.md#when-a-change-needs-an-rfc)). `cargo xtask
    spec-fields` fails while a platform of the registry has no spec there (`datadog` shipped in
    1.2.0 without one: specifications#115).
 7. A platform added, or its deploy changed → **pull-request staging creates, adopts by marker

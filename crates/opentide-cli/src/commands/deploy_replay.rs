@@ -1212,8 +1212,9 @@ mod tests {
             Some(record(&[("200", &[2])]).render().unwrap()),
         );
         let error = replay(root, &no_env(), "HEAD").unwrap_err().to_string();
-        let named = record_path.display().to_string();
-        assert!(error.contains(&named), "{error}");
+        // The path is the one the replay builds, from what git prints: `/` on Windows too.
+        let named = root.join(format!("{RECORDS}/{UUID}.json"));
+        assert!(error.contains(&named.display().to_string()), "{error}");
     }
 
     /// The same binding changed both ways: this run's id is kept, and the

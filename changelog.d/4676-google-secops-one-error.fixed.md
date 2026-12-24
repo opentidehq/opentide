@@ -1,0 +1,1 @@
+- **A bad Google SecOps rule name or `meta` key is reported once** ([#4676](https://github.com/opentidehq/opentide/issues/4676)): `validate` and the editor also gave a `yaral_parse_error` on the block's first section, whose text was correct.

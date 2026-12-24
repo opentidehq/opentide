@@ -70,12 +70,7 @@ pub(super) fn strategies(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
     )
-    .map_err(|error| {
-        Box::new(
-            failed(&error.to_string())
-                .with_code(opentide_schema::configuration::codes::SCHEMA_VALIDATION),
-        )
-    })?
+    .map_err(|error| Box::new(failed(&error.to_string()).with_code(error.code())))?
     // Read once, in UTC, for every rule and tenant of the run (exclusions
     // 1.0, "Dates").
     .with_today(opentide_compile::exclusions::day(cx.now));

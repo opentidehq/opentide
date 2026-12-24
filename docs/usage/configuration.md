@@ -236,6 +236,8 @@ Full field contract: [Deployment spec](/docs/specifications/specs/deployment/).
 
 ### Which tenants a rule reaches
 
+A tenant's `name` must be the only one of its platform file and have no white space at either end: otherwise every command that reads the platform files refuses the configuration ([`tenant_duplicate_name`](../cli/diagnostics.md#tenant_duplicate_name), [`tenant_name_padded`](../cli/diagnostics.md#tenant_name_padded)). Two names that differ by letter case are two tenants.
+
 A tenant in a platform file lists the strategies it accepts, `PREVIEW`, `RELEASE`, or both (the default when `strategies` is omitted). `strategies = "PREVIEW"` means the one strategy, as `strategies = ["PREVIEW"]` does; any other value, or a name that is not `PREVIEW` or `RELEASE`, fails when the configuration loads, naming the file and key. `manual = true` keeps a tenant to the rules that name it under their block's `tenants`.
 
 ```toml

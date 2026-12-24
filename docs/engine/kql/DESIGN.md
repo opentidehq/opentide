@@ -139,9 +139,9 @@ The first two rules read each pipeline through the column pass
 | --- | --- |
 | `kql_where_not_first` | The pipeline starts from a table or an ASIM parser (a custom or unknown name counts; a `let` does not), its first operator is not `where` or `filter`, and the first `where` / `filter` in it reads no column an earlier operator makes or the source does not have (one a `join` or `lookup` brought in). The range is that `where` / `filter`. `SecurityEvent \| where … \| extend …` and `SigninLogs \| extend Domain = … \| where Domain == …` are clean. |
 | `kql_join_summarize_before_project` | `join` runs before any `project`, `project-keep`, `project-away`, `summarize`, `distinct` or `count`, **and** a `project` comes later. A `join` with no later project is clean, and so is a pipeline that starts from a `let` (or a `union` of `let`s) ending in `project`, `summarize` or `distinct`. `summarize` itself is never flagged: it returns only the columns it names, and projecting before `arg_max(T, *)` would change its result (#109). The code keeps its name. |
-| `kql_unscoped_search` | `search` starts a statement, has a predicate, and has no `in (Table, …)` list. `search *` uses this code. `search in (SecurityEvent) "error"` and `SecurityEvent \| search "error"` are clean. |
+| `kql_unscoped_search` | `search` starts a tabular expression (a statement, or one in a `let`, a `join`, a `union` or a function body), has a predicate, and has no `in (Table, …)` list. `search *` uses this code. `search in (SecurityEvent) "error"` and `SecurityEvent \| search "error"` are clean. |
 | `kql_wildcard_table` | A `*` table starts a statement (`* \| take 1`), or a `*` is inside `search in (…)`. |
-| `kql_unscoped_union` | `union` starts a statement or follows `\|`, and a `*` appears in its arguments outside parentheses (`union *`). |
+| `kql_unscoped_union` | `union` starts a tabular expression, wherever it is, or follows `\|`, and a `*` appears in its arguments outside parentheses (`union *`). |
 
 Join cardinality and `hint.shufflekey` are omitted: the text does not say
 which side is larger.

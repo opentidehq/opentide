@@ -1510,10 +1510,18 @@ fn explain(at: &[Segment], sent: Option<&Json>, held: Option<&Json>, found: &mut
 
 /// The verdict on the rule the tenant holds (`held`, `None` when it has
 /// none): [`unchanged`] decides, on the envelope an update would send
-/// ([`sent_by_update`]); [`differences`] lists the fields. A SentinelOne rule
-/// that is gone is missing even when expected disabled: the spec does not
-/// say what a disable does to a rule that is not there.
+/// ([`sent_by_update`]); [`differences`] lists the fields. A rule
+/// expected disabled is in sync when it is gone too: a disable creates
+/// nothing (deployment-state row 3b, #4695).
 pub fn audit_held(request: &AuditRequest, held: Option<&Json>) -> Audit {
+    if held.is_none() && request.expect == crate::connector::Expect::Present && request.disabled {
+        return Audit {
+            found: None,
+            state: crate::connector::AuditState::InSync,
+            differences: Vec::new(),
+            held: None,
+        };
+    }
     Audit::of(
         request.expect,
         held,
@@ -1901,12 +1909,12 @@ impl Deployer for SentinelOne {
                             lookup.created(id);
                         }
                     }
-                    // A rule the run deleted, or found gone, is never found
-                    // again in the run (a delete then a create of the same
-                    // rule on one SDK connection).
+                    // A rule the run deleted is never found again in the run
+                    // (a delete then a create of the same rule on one SDK
+                    // connection); one answered not found is listed again.
                     (Some(id), Ok(Sent::Gone(_))) => {
                         if lookup.is_none() || !adopt::looks_up_gone(request, id) {
-                            forget(id);
+                            self.marked.doubt(tenant, id);
                         }
                     }
                     (Some(id), Ok(Sent::Done(_))) if request.operation == Operation::Delete => {
@@ -1976,7 +1984,7 @@ impl SentinelOne {
         };
         if request.marker_required() {
             let Some(rule) = read_staged(cx, text).await? else {
-                self.marked.forget(tenant, text);
+                self.marked.doubt(tenant, text);
                 return Ok(Retired::Gone);
             };
             // A rule of another scope is never this deploy's (sentinel-one-1.0,
@@ -2001,7 +2009,11 @@ impl SentinelOne {
             .delete_unless_gone(cx, id)
             .await
             .map_err(|error| retire_error(error, tenant))?;
-        self.marked.forget(tenant, text);
+        if gone {
+            self.marked.doubt(tenant, text);
+        } else {
+            self.marked.forget(tenant, text);
+        }
         Ok(if gone {
             Retired::Gone
         } else {
@@ -2798,11 +2810,12 @@ mod tests {
             audit_held(&disabled, Some(&held)).state,
             AuditState::Drifted
         );
-        // A rule that is gone is missing even when expected disabled; expected
-        // gone and absent is in sync, expected gone and held is lingering.
-        for disabled in [false, true] {
-            let missing = audit_request(SENT, Expect::Present, disabled);
-            assert_eq!(audit_held(&missing, None).state, AuditState::Missing);
+        // A rule that is gone is missing, or in sync when expected disabled (a
+        // disable creates nothing, #4695); expected gone and absent is in
+        // sync, expected gone and held is lingering.
+        for (disabled, state) in [(false, AuditState::Missing), (true, AuditState::InSync)] {
+            let absent = audit_request(SENT, Expect::Present, disabled);
+            assert_eq!(audit_held(&absent, None).state, state);
         }
         let gone = audit_request("null", Expect::Absent, false);
         assert_eq!(audit_held(&gone, None).state, AuditState::InSync);

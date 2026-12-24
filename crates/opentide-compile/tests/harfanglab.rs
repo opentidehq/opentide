@@ -592,6 +592,22 @@ fn grouped_entries_become_a_list_of_maps_in_first_appearance_order() {
     assert!(!content.contains("group"), "{content}");
 }
 
+/// A name whose entries all share one group is still a list, of one map: the shape follows
+/// `group`, not how many groups the name ends up with.
+#[test]
+fn a_name_with_one_group_is_a_list_of_one_map() {
+    let content = sigma_content(
+        "        - name: s\n          group: a\n          field: Image\n          value: a.exe\n\
+         \x20       - name: s\n          group: a\n          field: User\n          value: u\n",
+    )
+    .unwrap();
+    assert_eq!(
+        detection_of(&content),
+        "detection:\n    s:\n        - Image: a.exe\n          User: u\n",
+        "{content}"
+    );
+}
+
 /// One key twice in one map is refused at the repeat's `field`, naming both entries; the same
 /// key in another group, or in another selection, is not a repeat.
 #[test]
@@ -706,7 +722,7 @@ fn a_mixed_or_empty_group_and_a_selection_named_condition_are_refused() {
 }
 
 /// A Sigma rule `name` over 100 characters has no body: it fails at `name` with
-/// `harfanglab_sigma_name` (harfanglab-1.0 1.14, RFC 0043 §9). 100 characters, counted as
+/// `harfanglab_sigma_name` (harfanglab-1.0 1.42). 100 characters, counted as
 /// characters and not bytes, compile; a YARA file's name is not this check's.
 #[test]
 fn a_sigma_name_the_tenant_refuses_fails_at_name() {

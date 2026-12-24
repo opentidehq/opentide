@@ -57,6 +57,14 @@ pub fn local_scope(fs: &dyn FileSystem, rules: &Path, folder: &str) -> Scope {
     walk_folders(&Disk { fs, rules }, &mut Vec::new(), &mut found);
     found.sort();
     let mut scope = Scope::default();
+    // A rules folder that is there and cannot be listed holds rules nobody
+    // knows of: it is named as a file, so that reading it refuses the run.
+    if found.is_empty()
+        && !matches!(fs.kind_if_present(rules), Ok(None))
+        && fs.read_dir(rules).is_err()
+    {
+        scope.files.push(rules.to_path_buf());
+    }
     for parts in found {
         if parts.len() == 1 {
             scope.files.push(
@@ -92,7 +100,11 @@ impl Disk<'_> {
                         } else {
                             Kind::Folder
                         }
-                    } else if self.fs.is_file(&path)
+                    // A link to nothing is listed too, so that reading it
+                    // refuses the run; `.#name` is an editor's lock.
+                    } else if (self.fs.is_file(&path)
+                        || (!entry.name.starts_with(".#")
+                            && self.fs.kind_if_present(&path).is_err()))
                         && Path::new(&entry.name)
                             .extension()
                             .is_some_and(|ext| ext == "yaml" || ext == "yml")
@@ -285,9 +297,11 @@ pub enum ObjectFileProblem {
 ///
 /// [`ObjectFileProblem`]: the file cannot be read, is not YAML, or is empty.
 pub fn read_object_file(fs: &dyn FileSystem, path: &Path) -> Result<NodeRef, ObjectFileProblem> {
-    let bytes = fs
-        .read(path)
-        .map_err(|error| ObjectFileProblem::Unreadable(error.to_string()))?;
+    let bytes = fs.read(path).map_err(|error| {
+        // A link to nothing says it is one, rather than "No such file".
+        let cause = fs.kind_if_present(path).err().unwrap_or(error);
+        ObjectFileProblem::Unreadable(cause.to_string())
+    })?;
     let document = opentide_schema::node::load_bytes(&bytes)
         .map_err(|error| ObjectFileProblem::Invalid(error.to_string()))?;
     document.root_ref().ok_or(ObjectFileProblem::Empty)
@@ -4038,6 +4052,37 @@ mod tests {
         Config::from_tree(&json(yaml)).unwrap()
     }
 
+    /// #4682: a rules folder that is there and cannot be listed is named as
+    /// a file, which does not read, so a run refuses rather than find no rule.
+    #[test]
+    fn a_rules_folder_that_cannot_be_listed_is_not_an_empty_one() {
+        struct Unlistable;
+        impl FileSystem for Unlistable {
+            fn read(&self, _: &Path) -> std::io::Result<Vec<u8>> {
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            }
+            fn kind(&self, _: &Path) -> std::io::Result<opentide_workspace::fs::EntryKind> {
+                Ok(opentide_workspace::fs::EntryKind::Dir)
+            }
+            fn read_dir(&self, _: &Path) -> std::io::Result<Vec<opentide_workspace::fs::DirEntry>> {
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            }
+            fn resolve(&self, path: &Path) -> PathBuf {
+                path.to_path_buf()
+            }
+        }
+        let rules = Path::new("/ws/objects/rules");
+        let scope = local_scope(&Unlistable, rules, "objects/rules");
+        assert_eq!(scope.files, [rules.to_path_buf()]);
+        assert!(read_object_file(&Unlistable, rules).is_err());
+        let missing = opentide_workspace::MemoryFs::new();
+        assert!(
+            local_scope(&missing, rules, "objects/rules")
+                .files
+                .is_empty()
+        );
+    }
+
     #[test]
     fn a_runs_strategies_are_named_in_order() {
         let named = |runs: &[StatusStrategy]| {
@@ -4668,6 +4713,10 @@ mod tests {
         let warning = nested_warning(&nested, "objects/rules");
         assert!(warning.starts_with("7 rule file(s) in subfolders of objects/rules"));
         assert!(warning.ends_with("objects/rules/x/4.yaml, +2 more"));
+        // Five are all named, with nothing left to count.
+        let warning = nested_warning(&nested[..5], "objects/rules");
+        assert!(warning.starts_with("5 rule file(s)"), "{warning}");
+        assert!(warning.ends_with("objects/rules/x/4.yaml"), "{warning}");
     }
 
     /// #2593: a linked folder under the rules folder is not read, so two
