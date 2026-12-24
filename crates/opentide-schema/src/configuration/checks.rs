@@ -404,6 +404,10 @@ fn merged_findings(
         });
     }
     if platform_file {
+        issues.extend(tenant_name_issues(merged).into_iter().map(|issue| Finding {
+            file_path: Some(path.to_owned()),
+            ..issue
+        }));
         let statuses = layers
             .status_names
             .clone()
@@ -418,6 +422,72 @@ fn merged_findings(
         );
     }
     issues
+}
+
+/// The faults of a platform's `[[tenants]]` names, given in file order
+/// (`None` for a table whose name is no text): the table's position, the code
+/// and the message. A name takes no white space at either end, since what
+/// opentide records of a tenant is kept under the trimmed name, and names one
+/// tenant only, since a run reaches the first table of a name.
+pub fn tenant_name_faults<'a>(
+    names: impl IntoIterator<Item = Option<&'a str>>,
+) -> Vec<(usize, &'static str, String)> {
+    let mut taken = std::collections::HashSet::new();
+    let mut faults = Vec::new();
+    for (position, name) in names.into_iter().enumerate() {
+        let Some(name) = name else {
+            continue;
+        };
+        let trimmed = name.trim();
+        if trimmed != name {
+            faults.push((
+                position,
+                codes::TENANT_NAME_PADDED,
+                format!(
+                    "tenant name {} has white space at the start or the end: remove it",
+                    repr::quote(name)
+                ),
+            ));
+        }
+        if !taken.insert(trimmed) {
+            faults.push((
+                position,
+                codes::TENANT_DUPLICATE_NAME,
+                format!(
+                    "two [[tenants]] are named {}: give each tenant its own name",
+                    repr::quote(trimmed)
+                ),
+            ));
+        }
+    }
+    faults
+}
+
+/// [`tenant_name_faults`] of the merged platform file `merged`, each at its
+/// table's `name`.
+fn tenant_name_issues(merged: Node<'_>) -> Vec<Finding> {
+    let Some(tenants) = merged.get("tenants").and_then(Node::items) else {
+        return Vec::new();
+    };
+    let names = tenants
+        .iter()
+        .map(|tenant| tenant.get("name").and_then(Node::as_str));
+    tenant_name_faults(names)
+        .into_iter()
+        .map(|(position, code, message)| {
+            Finding::new(
+                code,
+                Severity::Error,
+                vec![
+                    "tenants".to_owned(),
+                    position.to_string(),
+                    "name".to_owned(),
+                ],
+                message,
+                None,
+            )
+        })
+        .collect()
 }
 
 /// The findings of the `[[modifiers]]` of the merged platform file
@@ -961,11 +1031,19 @@ pub fn workspace_issues(resolved: Node<'_>) -> Vec<Finding> {
             documents.push((file_key.to_owned(), document));
         }
     }
+    let mut tenant_names = Vec::new();
     if let Some(Value::Map(platforms)) = resolved.get("platforms").map(Node::value) {
         let mut sorted: Vec<_> = platforms.iter().collect();
         sorted.sort_by_key(|entry| entry.key.to_string());
         for entry in sorted {
             let identifier = entry.key.to_string();
+            // A plugin platform's tenants are reached by name too.
+            let file_key = format!("platforms/{identifier}.toml");
+            tenant_names.extend(
+                tenant_name_issues(entry.value)
+                    .into_iter()
+                    .map(|issue| named(issue, &file_key)),
+            );
             if PLATFORMS.contains(&identifier.as_str()) {
                 documents.push((format!("platforms/{identifier}.toml"), entry.value));
             }
@@ -974,7 +1052,7 @@ pub fn workspace_issues(resolved: Node<'_>) -> Vec<Finding> {
     let statuses = resolved
         .get("deployment")
         .map_or_else(bundled_status_names, status_names);
-    let mut issues = Vec::new();
+    let mut issues = tenant_names;
     for (file_key, document) in documents {
         if !matches!(document.value(), Value::Map(_)) {
             issues.push(

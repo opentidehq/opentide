@@ -69,12 +69,7 @@ pub(super) fn strategies(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
     )
-    .map_err(|error| {
-        Box::new(
-            failed(&error.to_string())
-                .with_code(opentide_schema::configuration::codes::SCHEMA_VALIDATION),
-        )
-    })?;
+    .map_err(|error| Box::new(failed(&error.to_string()).with_code(error.code())))?;
     let runs: RunStrategies =
         match strategy::parse_strategies(&args.strategies, &owned.statuses, "--strategy") {
             Ok(runs) => runs,
