@@ -1988,7 +1988,7 @@ fn a_name_conflict_adoption_that_fails_keeps_the_adopted_id() {
         assert_eq!((failed.scope, failed.failure.code), (scope, code));
         assert_eq!(
             failed.partial.as_deref(),
-            Some(&adopted_partial(HELD_ID, Operation::Create, Vec::new())),
+            Some(&adopted_partial(HELD_ID, Operation::Update, Vec::new())),
             "{code}"
         );
         assert_eq!(state_after(failed, None), recorded(HELD_ID), "{code}");
@@ -2065,7 +2065,7 @@ fn an_unconfirmed_create_adopted_that_fails_keeps_the_adopted_id() {
         assert!(!partial.warnings[0].raised);
         assert_eq!(
             partial,
-            &adopted_partial(FIRST_ID, Operation::Create, partial.warnings.clone())
+            &adopted_partial(FIRST_ID, Operation::Update, partial.warnings.clone())
         );
         assert_eq!(state_after(failed, None), recorded(FIRST_ID), "{status}");
     }
@@ -2197,6 +2197,11 @@ fn an_adopted_rule_of_the_other_kind_is_refused_without_a_write() {
         let run = Run::new();
         run.hold_kind(HELD_ID, &json!(held));
         let before = run.state().rules.clone();
+        // A rule that was found was not created (#4838).
+        let applied = match request.operation {
+            Operation::Create => Operation::Update,
+            other => other,
+        };
         let failed = run
             .send(&bitdefender::Bitdefender::default(), &request)
             .unwrap_err();
@@ -2228,7 +2233,7 @@ fn an_adopted_rule_of_the_other_kind_is_refused_without_a_write() {
         );
         assert_eq!(
             failed.partial.as_deref(),
-            Some(&adopted_partial(HELD_ID, request.operation, Vec::new()))
+            Some(&adopted_partial(HELD_ID, applied, Vec::new()))
         );
         assert_eq!(state_after(failed, stored), recorded(HELD_ID));
     }
@@ -2292,7 +2297,7 @@ fn an_adopted_rule_of_the_same_or_an_unknown_kind_is_updated() {
     assert_eq!(failed.failure.code, bitdefender::KIND_CHANGED);
     assert_eq!(
         failed.partial.as_deref(),
-        Some(&adopted_partial(HELD_ID, Operation::Create, Vec::new()))
+        Some(&adopted_partial(HELD_ID, Operation::Update, Vec::new()))
     );
 }
 

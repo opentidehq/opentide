@@ -1309,10 +1309,19 @@ impl ReportRun<'_> {
             &self.reports_path,
             Some(&body),
         )
-        .await?
+        .await
         {
-            Ok(value) => value.unwrap_or(Value::Null),
-            Err(error) => return Err(CarbonBlack::refused(cx, &error)),
+            Ok(Ok(value)) => value.unwrap_or(Value::Null),
+            Ok(Err(error)) if error.status().is_some_and(may_have_created) => {
+                return Err(self.unconfirmed(&CarbonBlack::refused(cx, &error)));
+            }
+            Ok(Err(error)) => return Err(CarbonBlack::refused(cx, &error)),
+            Err(
+                error @ (ConnectorError::Unreachable { .. }
+                | ConnectorError::Timeout { .. }
+                | ConnectorError::Answer { .. }),
+            ) => return Err(self.unconfirmed(&error)),
+            Err(error) => return Err(error),
         };
         // A report without an id cannot be added to the watchlist, and an
         // empty one would be (#1932): the report exists, unwatched.
@@ -1342,6 +1351,28 @@ impl ReportRun<'_> {
             return Err(self.unwatched(&id, error).await);
         }
         Ok(ReportChange::Created)
+    }
+
+    /// The create of the report got no answer that says what became of it
+    /// (*error*), so the report may exist on no watchlist. The API lists
+    /// reports by their watchlist only and accepts no id for a new one, so no
+    /// later run finds it: the failure is what names it (#4853). It is the
+    /// rule's, not the tenant's, whose next request says whether it is down.
+    fn unconfirmed(&self, error: &ConnectorError) -> ConnectorError {
+        let plan = self.plan;
+        ConnectorError::refused(
+            PLATFORM,
+            &self.cx.tenant.label.tenant,
+            error.status(),
+            format!(
+                "the create of the report {:?} was not confirmed, so Carbon Black Cloud may hold \
+                 the report on no watchlist, where it detects nothing and opentide cannot find \
+                 it. The next deploy creates the report again; if the console then shows a second \
+                 report of that title, on no watchlist, delete it",
+                plan.name
+            ),
+            Some(error.text()),
+        )
     }
 
     /// The report *id* was created but the watchlist did not take it
@@ -1424,6 +1455,14 @@ impl ReportRun<'_> {
             }
         }
     }
+}
+
+/// Whether an answer of *status* to the create of a report, with no report in
+/// it, leaves open that the report was made: a success that does not read, a
+/// server's or a gateway's failure, a request timeout. Any other status is a
+/// refusal.
+fn may_have_created(status: u16) -> bool {
+    matches!(status, 200..=299 | 408 | 500..=599)
 }
 
 /// *error*, the watchlist's refusal of the report a deploy just created on

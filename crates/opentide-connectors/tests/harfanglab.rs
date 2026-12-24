@@ -1255,31 +1255,47 @@ fn a_failed_yara_write_reads_no_sigma_rule() {
     );
 }
 
-/// A Sigma write, and a YARA delete, read nothing: only a YARA rule that stays is checked.
+/// A Sigma write reads no Sigma rule: the uuid is its own.
 #[test]
-fn only_a_yara_rule_that_stays_reads_the_sigma_rule() {
+fn a_sigma_write_reads_no_sigma_rule() {
     let own = held_sigma(Some("sigma-src"));
-    for (kind, operation) in [
-        ("Sigma", Operation::Create),
-        ("Sigma", Operation::Update),
-        ("Sigma", Operation::Disable),
-        ("YARA", Operation::Delete),
-    ] {
+    for operation in [Operation::Create, Operation::Update, Operation::Disable] {
         let (outcome, requests) =
-            deploy_beside_a_sigma_rule(kind, operation, OWN, (200, own.as_str()));
-        assert!(outcome.warnings.is_empty(), "{kind} {operation:?}");
+            deploy_beside_a_sigma_rule("Sigma", operation, OWN, (200, own.as_str()));
+        assert!(outcome.warnings.is_empty(), "{operation:?}");
         assert!(
             outcome
                 .events
                 .iter()
                 .all(|e| e.name != "harfanglab_rule_leftover"),
-            "{kind} {operation:?}"
+            "{operation:?}"
         );
         assert!(
             requests.iter().all(|(verb, _)| verb != "GET"),
-            "{kind} {operation:?}: {requests:?}"
+            "{operation:?}: {requests:?}"
         );
     }
+}
+
+/// #4894: a rule turned from Sigma to YARA and retired in one merge leaves its Sigma rule
+/// running. The delete reads it and says so, and deletes the YARA file alone.
+#[test]
+fn a_retired_yara_rule_names_the_sigma_rule_it_left() {
+    let own = held_sigma(Some("sigma-src"));
+    let (outcome, requests) =
+        deploy_beside_a_sigma_rule("YARA", Operation::Delete, OWN, (200, own.as_str()));
+    let warned: Vec<&str> = outcome.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(warned, ["harfanglab_rule_leftover"]);
+    let message = &outcome.warnings[0].message;
+    assert!(message.contains(RULE_ID), "{message}");
+    assert!(message.contains("the rule is retired"), "{message}");
+    assert!(message.contains("Delete it on the tenant too"), "{message}");
+    assert!(
+        requests
+            .iter()
+            .all(|(verb, path)| verb != "DELETE" || !path.contains("SigmaRule")),
+        "{requests:?}"
+    );
 }
 
 /// The notes drift reads beside a verdict (drift 1.18): the YARA rule `kind`, expected

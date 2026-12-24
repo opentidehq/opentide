@@ -833,8 +833,14 @@ fn missing(codes: &Codes, request: &DeployRequest, stale: Option<&str>) -> Deplo
 /// as an adoption reports it: the id recorded as a create's (unless the rule
 /// was deleted, which forgets it, or the connector recorded another), and
 /// `codes.adopted` first among its events with the id as `rule_id`.
+///
+/// A create applied to a rule found is an update, whatever the connector
+/// answers: the row never says a rule was created that was there (#4838).
 #[must_use]
 pub fn adopted(codes: &Codes, id: &str, mut done: DeployOutcome) -> DeployOutcome {
+    if done.operation == Operation::Create {
+        done.operation = Operation::Update;
+    }
     if done.operation != Operation::Delete && matches!(done.id_change, None | Some(IdChange::Keep))
     {
         // A connector's `Keep` (the id it was given still names the rule), or
@@ -1000,6 +1006,9 @@ where
                 .take()
                 .map_or_else(|| DeployOutcome::new(None, request.operation), |p| *p);
             let mut partial = partial;
+            if partial.operation == Operation::Create {
+                partial.operation = Operation::Update;
+            }
             partial.events.insert(
                 0,
                 DeployEvent::new(codes.adopted).with_field("rule_id", &id),

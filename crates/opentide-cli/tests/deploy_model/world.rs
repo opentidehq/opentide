@@ -444,6 +444,17 @@ impl World {
                 let of_it = after.filter(|copy| owner(copy) == Some(*letter));
                 let (other, same): (Vec<_>, Vec<_>) = of_it.partition(|copy| is_other(copy, rule));
                 if same.is_empty() {
+                    // A production job that retires the rule leaves a copy of
+                    // the other kind to a person only when it says which.
+                    let told = |copy: &&&Remote| {
+                        ran.text.lines().any(|line| {
+                            line.contains("harfanglab_rule_leftover") && line.contains(&copy.id)
+                        })
+                    };
+                    let name = |copy: &&Remote| (tenant.host, copy.id.clone());
+                    if number.is_none() && rule.status == Status::Removed {
+                        left.extend(other.iter().filter(told).map(name));
+                    }
                     continue;
                 }
                 // Beside a pull request's copy, production's own is no leftover.
@@ -508,7 +519,8 @@ impl World {
     /// *letter*'s copy on *tenant*. It deploys a rule in `DEVELOPMENT`. A new
     /// name moves a copy another open pull request deployed too. Where only
     /// previews go, that copy stays as it was (docs/cli/deploy.md, "Splunk's
-    /// renamed rules"). Where releases go too, the record lists this pull
+    /// renamed rules"). Where releases go too, and where a HarfangLab rule
+    /// changes its kind on any tenant, the record lists this pull
     /// request alone on the new name, and a cleanup deletes the old one: the
     /// other "binds its own again on its next run" (the same page, "Pull-request
     /// runs: the inflight id record").
@@ -533,7 +545,8 @@ impl World {
             (Address::Mixed(address), Some(held)) => Some(address(held) != address(&rule)),
             (Address::Mixed(_), None) => None,
         };
-        if settled && moves == Some(true) && tenant.takes_releases() {
+        let relisted = tenant.takes_releases() || matches!(address, Address::Mixed(_));
+        if settled && moves == Some(true) && relisted {
             staged.listed.clear();
         }
         let mut others = staged.listed.iter().filter(|(other, _)| **other != number);

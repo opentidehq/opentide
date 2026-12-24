@@ -414,7 +414,12 @@ async fn an_adoption_updates_the_one_marked_rule_and_records_its_id() {
         assert_eq!(sent[0]["name"], "Encoded PowerShell");
         assert_eq!(sent[0]["tactic"], "");
         assert_eq!(sent[0]["technique"], "");
-        assert_eq!(outcome.operation, operation);
+        // A rule that was found was not created (#4838).
+        let applied = match operation {
+            Operation::Create => Operation::Update,
+            other => other,
+        };
+        assert_eq!(outcome.operation, applied);
         assert_eq!(outcome.remote_id.as_deref(), Some(HELD), "{operation:?}");
         assert_eq!(outcome.events, [adopted(HELD)]);
         assert_eq!(outcome.warnings, []);
@@ -460,6 +465,44 @@ async fn an_adopted_rule_recreated_for_its_stop_is_found_by_its_new_id() {
         "{calls:?}"
     );
     assert_eq!(run.patched()[0]["id"], CREATED);
+}
+
+/// #4895: a run that cannot persist state never deletes a rule its marker found
+/// to create it again, whatever id the shard binds: production may have made
+/// the rule again since that shard was written. So when nothing was recorded,
+/// and when the recorded copy is gone.
+#[tokio::test]
+async fn a_rule_found_by_its_marker_keeps_its_stop_in_a_pull_request() {
+    use opentide_connectors::connector::DeployWarning;
+    for request in [
+        adoption(Operation::Update),
+        recorded(STALE, Operation::Update),
+    ] {
+        let run = Run::new().await;
+        run.hold(HELD, &described(UUID));
+        run.state.lock().unwrap().stopped.push(HELD.to_owned());
+        let request = request
+            .keeping_bound(DeployWarning::new("deployment_state_shard_kept", "kept"))
+            .with_shard_bound("an-older-id");
+        let outcome = run.send(&run.platform(), &request).await.unwrap();
+        assert_eq!(outcome.remote_id.as_deref(), Some(HELD));
+        let [warning] = &outcome.warnings[..] else {
+            panic!("{:?}", outcome.warnings);
+        };
+        assert_eq!(warning.code, "deployment_state_shard_kept");
+        assert!(
+            warning.message.contains("no deployment shard says"),
+            "{}",
+            warning.message
+        );
+        let calls = run.calls().await;
+        assert!(
+            calls
+                .iter()
+                .all(|call| !call.starts_with("DELETE") && call != "POST"),
+            "{calls:?}"
+        );
+    }
 }
 
 #[tokio::test]

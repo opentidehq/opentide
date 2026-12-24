@@ -587,7 +587,8 @@ fn a_pull_request_prune_sends_no_delete_to_a_yara_file_found_by_marker() {
                 got,
                 [
                     format!("GET {YARA_FILES}"),
-                    format!("DELETE {YARA_FILES}42/")
+                    format!("DELETE {YARA_FILES}42/"),
+                    format!("GET /api/data/threat_intelligence/SigmaRule/{GONE}/"),
                 ],
                 "{log}"
             ),
@@ -601,6 +602,51 @@ fn marked_file() -> serde_json::Value {
         "source_id": "yara-src",
         "content": format!("rule r {{ meta: id = \"{GONE}\" condition: true }}"),
     })
+}
+
+/// #4894: one merge turned a Sigma rule to YARA and another deleted it before
+/// a file was sent, or after. The Sigma rule still runs, and the retirement says
+/// so whether it found a file to delete or none: `--prune` of a deleted rule,
+/// and a `DELETION` status.
+#[test]
+fn a_retired_yara_rule_warns_of_the_sigma_rule_still_running() {
+    use wiremock::matchers::{method, path};
+    let removed = YARA_BLOCK.replacen("STAGING", "REMOVED", 1);
+    let cases = [None, Some(removed.as_str())]
+        .into_iter()
+        .flat_map(|changed| [(changed, vec![]), (changed, vec![marked_file()])]);
+    for (changed, files) in cases {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = harfanglab_tenant(&rt, &files);
+        rt.block_on(
+            wiremock::Mock::given(method("GET"))
+                .and(path(format!(
+                    "/api/data/threat_intelligence/SigmaRule/{GONE}/"
+                )))
+                .respond_with(
+                    wiremock::ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({"id": GONE, "source_id": "sigma-src"})),
+                )
+                .with_priority(1)
+                .mount(&server),
+        );
+        let ws = harfanglab_changed(&server, YARA_BLOCK, changed);
+        let (sent, text) = deploy(
+            ws.path(),
+            &pruning("harfanglab"),
+            Place::Local,
+            &opentide_connectors::builtin(),
+        );
+        assert_eq!(sent.result.status, Status::Completed, "{text}");
+        assert!(text.contains("harfanglab_rule_leftover"), "{text}");
+        assert!(text.contains("the rule is retired"), "{text}");
+        assert!(
+            received(&rt, &server)
+                .iter()
+                .all(|line| !line.starts_with("DELETE") || line.contains("YaraFile")),
+            "never deleted"
+        );
+    }
 }
 
 /// A pull request's `DELETION` status of a HarfangLab rule, on a tenant
@@ -617,6 +663,7 @@ fn a_pull_request_deletion_status_sends_no_harfanglab_delete() {
             vec![
                 format!("GET {YARA_FILES}"),
                 format!("DELETE {YARA_FILES}42/"),
+                format!("GET /api/data/threat_intelligence/SigmaRule/{GONE}/"),
             ],
             "marker",
         ),

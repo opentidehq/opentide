@@ -53,6 +53,9 @@ pub(super) struct RuleResult {
     /// ([`SAVED_SEARCH_KEPT`](opentide_connectors::splunk::SAVED_SEARCH_KEPT)):
     /// a delete's read-back does not hold the rule to their absence (#4594).
     pub(super) kept_copies: Vec<String>,
+    /// The stop bound the run left on a CrowdStrike rule whose block no longer
+    /// sets one: its read-back holds the rule to it (#4839).
+    pub(super) kept_stop: Option<String>,
     /// Whether row 3c kept the rule, so that nothing was written for a
     /// disable: the row is `skipped`, and `changes` names no replacement.
     pub(super) kept: bool,
@@ -126,6 +129,7 @@ impl RuleResult {
             adopted: false,
             addressed: None,
             kept_copies: Vec::new(),
+            kept_stop: None,
             kept: false,
             definition: None,
             splunk_macro: None,

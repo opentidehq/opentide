@@ -880,6 +880,38 @@ impl Retiring<'_> {
                     .any(|peer| deploys(&peer.tenant)))
     }
 
+    /// The YARA files *record* and *shard* name by their own ids where a
+    /// HarfangLab *retirement* that is the rule's UUID is deleted: on its
+    /// tenant, and on the tenants of the same backend. None on another
+    /// platform, or for a file's own id.
+    fn named_files(
+        &self,
+        record: &DeploymentRecord,
+        shard: &Shard,
+        retirement: &retire::Retirement,
+    ) -> Vec<String> {
+        let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
+        let uuid = record.object_uuid.as_str();
+        if platform != "harfanglab" || retirement.id != uuid {
+            return Vec::new();
+        }
+        let peers = self.guarding(shard, platform, tenant);
+        let names = std::iter::once(tenant).chain(peers.iter().map(|peer| peer.tenant.as_str()));
+        names
+            .flat_map(|name| {
+                let listed = [&record.duplicates, &record.displaced].into_iter();
+                let listed = listed
+                    .filter_map(|held| held.get(platform)?.get(name))
+                    .flatten()
+                    .filter_map(serde_json::Value::as_str);
+                let bound = [record.get(platform, name), shard.get(platform, name)];
+                listed.chain(bound.into_iter().flatten())
+            })
+            .filter(|id| *id != uuid)
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// Whether the tip deploys *copy* of the rule *uuid* to the tenant. But
     /// for a Sysdig rule told by its name, that is asked while no shard binds
     /// the rule there: a status that disables it then deploys nothing, since
@@ -1126,8 +1158,10 @@ impl Retiring<'_> {
                         Some(self.left_reason((uuid, &shard), retirement, left)),
                     ),
                     Action::Delete => {
-                        let production_yara = self.production_yara(&shard, retirement, uuid);
-                        tenants.delete(&self.compile, retirement, uuid, production_yara)
+                        let request = staged_delete(retirement, uuid)
+                            .production_yara(self.production_yara(&shard, retirement, uuid))
+                            .named_files(self.named_files(record, &shard, retirement));
+                        tenants.delete(&self.compile, retirement, &request)
                     }
                 };
                 let entry = Entry::new(retirement, uuid, outcome, reason);
@@ -1379,14 +1413,13 @@ struct Tenants<'a> {
 }
 
 impl Tenants<'_> {
-    /// Deletes *retirement*'s copy of the rule *uuid*, after the platform's
+    /// Deletes *retirement*'s copy as *request* asks, after the platform's
     /// own checks: what came of it, and why it was left or failed.
     fn delete(
         &mut self,
         compile: &opentide_compile::Context<'_>,
         retirement: &retire::Retirement,
-        uuid: &str,
-        production_yara: bool,
+        request: &StagedDelete,
     ) -> (Outcome, Option<String>) {
         let platform = retirement.platform.as_str();
         let Some(deployer) = self
@@ -1405,8 +1438,7 @@ impl Tenants<'_> {
             Ok(cx) => cx,
             Err(why) => return (Outcome::Failed, Some(why)),
         };
-        let request = staged_delete(retirement, uuid).production_yara(production_yara);
-        match opentide_connectors::runtime::block_on(deployer.retire_staged(cx, &request)) {
+        match opentide_connectors::runtime::block_on(deployer.retire_staged(cx, request)) {
             Ok(Ok(Retired::Deleted | Retired::Gone)) => (Outcome::Deleted, None),
             Ok(Ok(Retired::Left(reason))) => (Outcome::Left, Some(reason)),
             Ok(Ok(Retired::Unavailable)) => (Outcome::Unavailable, Some(UNAVAILABLE.to_owned())),

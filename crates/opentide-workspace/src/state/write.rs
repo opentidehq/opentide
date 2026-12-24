@@ -240,7 +240,15 @@ pub fn inflight_created(
     change: &Change,
 ) -> Result<String, StateError> {
     inflight_write(fs, workspace, object_uuid, |record| {
-        record.bind(platform, tenant, external_id, change.clone())
+        // A HarfangLab YARA file takes the place of the change's Sigma rule,
+        // which is still on the tenant (#4851).
+        let former = record.sigma_address(platform, tenant).map(str::to_owned);
+        if former.is_some() {
+            record.unbind(platform, tenant);
+        }
+        let stored = record.bind(platform, tenant, external_id, change.clone())?;
+        set_aside(record, platform, tenant, former, Some(&stored))?;
+        Ok(stored)
     })
     .map_err(|error| {
         StateError::new(
@@ -255,6 +263,32 @@ pub fn inflight_created(
             ),
         )
     })
+}
+
+/// Lists the *former* binding of *tenant* under `duplicates` (sorted, one per
+/// address), for the staging cleanup to find that copy, and takes the one now
+/// *bound* off that list: a rule taken back is no copy to delete.
+fn set_aside(
+    record: &mut DeploymentRecord,
+    platform: &str,
+    tenant: &str,
+    former: Option<String>,
+    bound: Option<&str>,
+) -> Result<(), StateError> {
+    let mut list: Vec<Value> = record
+        .duplicates
+        .get(platform)
+        .and_then(|tenants| tenants.get(tenant.trim()))
+        .cloned()
+        .unwrap_or_default();
+    list.retain(|item| bound.is_none_or(|bound| item.as_str() != Some(bound)));
+    if let Some(former) = former {
+        let at = list.partition_point(|item| item.as_str().unwrap_or_default() < former.as_str());
+        if list.get(at).and_then(Value::as_str) != Some(former.as_str()) {
+            list.insert(at, Value::String(former));
+        }
+    }
+    record.set_duplicates(platform, tenant, list)
 }
 
 /// [`inflight_created`] for a derived address (the six platforms that keep
@@ -285,27 +319,12 @@ pub fn inflight_derived(
             .get(platform, tenant)
             .filter(|held| *held != address)
             .map(str::to_owned);
-        let held = record
-            .duplicates
-            .get(platform)
-            .and_then(|tenants| tenants.get(tenant.trim()))
-            .cloned()
-            .unwrap_or_default();
-        let mut list: Vec<Value> = held
-            .into_iter()
-            .filter(|item| item.as_str() != Some(address))
-            .collect();
-        if let Some(former) = former {
+        if former.is_some() {
             // The new address carries only this run's change (deployment-state
             // 1.25): the changes that held the old one do not follow it.
             record.unbind(platform, tenant);
-            let at =
-                list.partition_point(|item| item.as_str().unwrap_or_default() < former.as_str());
-            if list.get(at).and_then(Value::as_str) != Some(former.as_str()) {
-                list.insert(at, Value::String(former));
-            }
         }
-        record.set_duplicates(platform, tenant, list)?;
+        set_aside(record, platform, tenant, former, Some(address))?;
         record.bind(platform, tenant, &external_id, change.clone())
     })
     .map_err(|error| {
@@ -347,17 +366,7 @@ pub fn inflight_superseded(
         let Some(held) = record.unbind(platform, tenant) else {
             return Ok(None);
         };
-        let mut list: Vec<Value> = record
-            .duplicates
-            .get(platform)
-            .and_then(|tenants| tenants.get(tenant.trim()))
-            .cloned()
-            .unwrap_or_default();
-        let at = list.partition_point(|item| item.as_str().unwrap_or_default() < held.as_str());
-        if list.get(at).and_then(Value::as_str) != Some(held.as_str()) {
-            list.insert(at, Value::String(held.clone()));
-        }
-        record.set_duplicates(platform, tenant, list)?;
+        set_aside(record, platform, tenant, Some(held.clone()), None)?;
         former = Some(held);
         Ok(Some(()))
     })
@@ -905,6 +914,29 @@ pub fn inflight_deleted(
         return Ok(());
     }
     inflight_unbound(fs, workspace, object_uuid, platform, tenant)
+}
+
+/// [`inflight_deleted`] for a rule deleted by the id its platform gave. A
+/// HarfangLab YARA file found by its marker and deleted leaves the Sigma rule
+/// the record binds on the tenant: that address goes to `duplicates`, for the
+/// staging cleanup (#4851).
+///
+/// # Errors
+///
+/// `deployment_state_write_failed`: the record cannot be used or written.
+pub fn inflight_forgotten(
+    fs: &dyn WriteFs,
+    workspace: &Path,
+    object_uuid: &str,
+    platform: &str,
+    tenant: &str,
+) -> Result<(), StateError> {
+    let sigma = DeploymentRecord::load(fs, workspace, object_uuid)
+        .is_ok_and(|record| record.sigma_address(platform, tenant).is_some());
+    if sigma {
+        return inflight_superseded(fs, workspace, object_uuid, platform, tenant).map(|_| ());
+    }
+    inflight_deleted(fs, workspace, object_uuid, platform, tenant)
 }
 
 /// The inflight id record's binding of *tenant* goes, with its changes (the
@@ -1642,8 +1674,8 @@ mod inflight_tests {
     use super::super::shard::{ExternalId, Shard};
     use super::super::sysdig::{OffTenant, Recorded, Replaced, SysdigBinding};
     use super::{
-        inflight_created, inflight_deleted, inflight_derived, inflight_superseded, inflight_sysdig,
-        inflight_unbound,
+        inflight_created, inflight_deleted, inflight_derived, inflight_forgotten,
+        inflight_superseded, inflight_sysdig, inflight_unbound,
     };
     use serde_json::{Value, json};
 
@@ -1787,6 +1819,57 @@ mod inflight_tests {
             record.duplicates["splunk"]["lab"],
             [json!("Rule - B"), json!("Rule - C")]
         );
+    }
+
+    /// A HarfangLab rule that turns from Sigma to YARA leaves its Sigma rule
+    /// on the tenant: the address, its uuid, goes to `duplicates` with the
+    /// changes that held it gone, and the file it takes back leaves the list
+    /// (#4851, #4852). A deleted file leaves the Sigma rule listed too.
+    #[test]
+    fn a_yara_file_bound_over_a_sigma_rule_sets_its_address_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let listed = |ws| {
+            DeploymentRecord::load(&OsFs, ws, UUID)
+                .unwrap()
+                .duplicates
+                .get("harfanglab")
+                .and_then(|tenants| tenants.get("lab"))
+                .cloned()
+                .unwrap_or_default()
+        };
+        let file = |id: &str| ExternalId::Text(id.to_owned());
+        inflight_derived(&OsFs, ws, UUID, "harfanglab", "lab", UUID, &change(7)).unwrap();
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.sigma_address("harfanglab", "lab"), Some(UUID));
+        assert_eq!(record.stored_id("harfanglab", "lab"), None);
+        let bind = |id: &ExternalId| {
+            inflight_created(&OsFs, ws, UUID, "harfanglab", "lab", id, &change(41)).unwrap()
+        };
+        assert_eq!(bind(&file("src-A")), "src-A");
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.stored_id("harfanglab", "lab"), Some("src-A"));
+        assert_eq!(record.sigma_address("harfanglab", "lab"), None);
+        assert_eq!(record.changes_of("harfanglab", "lab"), [change(41)]);
+        assert_eq!(listed(ws), [json!(UUID)]);
+        // Sigma again: the file is set aside, and taken back after.
+        inflight_derived(&OsFs, ws, UUID, "harfanglab", "lab", UUID, &change(41)).unwrap();
+        assert_eq!(listed(ws), [json!("src-A")]);
+        bind(&file("src-A"));
+        assert_eq!(listed(ws), [json!(UUID)]);
+        // A file's own id gone for another is no copy left on the tenant.
+        bind(&file("src-B"));
+        assert_eq!(listed(ws), [json!(UUID)]);
+        inflight_forgotten(&OsFs, ws, UUID, "harfanglab", "lab").unwrap();
+        assert_eq!(listed(ws), [json!(UUID)]);
+        // A file found by its marker and deleted while the record binds the Sigma rule.
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        inflight_derived(&OsFs, ws, UUID, "harfanglab", "lab", UUID, &change(7)).unwrap();
+        inflight_forgotten(&OsFs, ws, UUID, "harfanglab", "lab").unwrap();
+        assert_eq!(listed(ws), [json!(UUID)]);
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.get("harfanglab", "lab"), None);
     }
 
     /// A HarfangLab record may list the YARA id it binds under `duplicates`

@@ -18,7 +18,7 @@ use opentide_workspace::state::inflight::Change;
 use opentide_workspace::state::shard::{ExternalId, StateError};
 use opentide_workspace::state::sysdig::{OffTenant, SysdigBinding};
 use opentide_workspace::state::{
-    inflight_created, inflight_deleted, inflight_joined, inflight_released, inflight_sysdig,
+    inflight_created, inflight_forgotten, inflight_joined, inflight_released, inflight_sysdig,
     inflight_sysdig_used, inflight_used, record_created, record_deleted, record_sysdig,
     settle_joined,
 };
@@ -176,7 +176,7 @@ fn apply_inflight(
             Err(error) => Some(StateEffect::Refused(error)),
         },
         StateChange::Forget => Some(
-            match inflight_deleted(
+            match inflight_forgotten(
                 target.fs,
                 target.root,
                 target.uuid,
