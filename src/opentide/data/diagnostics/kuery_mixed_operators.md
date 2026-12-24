@@ -8,7 +8,7 @@ Reported by the analysis engine in an ES|QL query, at the operator: as a warning
 
 ## Example
 
-```text
+```esql
 FROM logs-* METADATA _id
 | WHERE KQL("host.name:a and user.name:b or user.name:c")
 ```

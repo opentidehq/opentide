@@ -276,14 +276,28 @@ def normalise(argv: list[str]) -> tuple[str, ...] | None:
     return tuple(launched[1:])
 
 
-def documented_commands(paths: list[Path] | None = None) -> list[DocCommand]:
-    """Every ``opentide`` invocation printed in the documentation tree."""
+def documented_commands(
+    paths: list[Path] | None = None, *, refused: bool = False
+) -> list[DocCommand]:
+    """Every ``opentide`` invocation printed in the documentation tree.
+
+    One in a fence marked ``exit=2`` shows a mistake the command line refuses:
+    those are left out, and *refused* gives only them.
+    """
     pages = sorted(paths if paths is not None else DOCS.rglob("*.md"))
     found: list[DocCommand] = []
     for page in pages:
         relative = page.relative_to(ROOT).as_posix()
         text = page.read_text(encoding="utf-8")
+        mistakes = {
+            fence.line + offset
+            for fence in iter_fences(text)
+            if (code := _EXIT.search(fence.info)) and code["code"] == "2"
+            for offset in range(1, len(fence.body) + 1)
+        }
         for number, line in iter_shell_lines(text):
+            if (number in mistakes) != refused:
+                continue
             for argv in split_invocations(line):
                 tokens = normalise(argv)
                 if tokens is None:
@@ -294,7 +308,8 @@ def documented_commands(paths: list[Path] | None = None) -> list[DocCommand]:
 
 #: ``output-of="opentide …"`` on a ``text`` / ``json`` fence names the command
 #: whose output it shows, ``exit=N`` the code that command returns (``0`` when
-#: absent), and ``state=NAME`` an edit the harness makes to the repository
+#: absent; ``exit=2`` on a ``bash`` fence marks a command shown as a mistake),
+#: and ``state=NAME`` an edit the harness makes to the repository
 #: first. Fumadocs reads only ``title``, ``tab``, ``noCopy`` and
 #: ``lineNumbers`` from fence meta, and GitHub only the language, so none of
 #: them renders.

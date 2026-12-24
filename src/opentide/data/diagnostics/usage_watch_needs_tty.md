@@ -6,7 +6,7 @@ Exit 2, as `failure.code`. Raised under `--json`, when a coding agent runs the c
 
 ## Example
 
-```text
+```bash
 opentide --json validate --watch
 ```
 

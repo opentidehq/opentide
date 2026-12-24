@@ -1,0 +1,5 @@
+- **Queries and YAML in messages are syntax highlighted** ([#4888](https://github.com/opentidehq/opentide/issues/4888)). In a terminal, `opentide` colours the code it shows you as the editor does.
+  - A problem's source lines, whatever the problem: until now only a query's were
+  - Code quoted in a message, a label, a `help:`, a `note:` or a `warning:`, in the query language the problem is about
+  - `validate --watch`, the `validate --fix --dry-run` diff, `explain`'s examples, deploy errors, `doctor`, `drift` and log lines
+  - `--no-color`, `NO_COLOR`, pipes, `--json` and CI logs print the same text as before

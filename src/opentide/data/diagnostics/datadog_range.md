@@ -8,7 +8,7 @@ A range is `[low TO high]` (inclusive) or `{low TO high}` (exclusive), with `TO`
 
 ## Example
 
-```text
+```datadog
 @http.status_code:[400 to 499]
 @http.status_code:[400 TO 499}
 @network.destination.port:[443 TO *]

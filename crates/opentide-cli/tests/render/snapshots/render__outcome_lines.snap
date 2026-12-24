@@ -1,6 +1,5 @@
 ---
 source: crates/opentide-cli/tests/render.rs
-expression: candidate
 ---
 0 outcome human: "\u{1b}[1m\u{1b}[32m✓\u{1b}[0m 3 rules checked\n"
 0 outcome plain: "✓ 3 rules checked\n"
@@ -68,9 +67,9 @@ expression: candidate
 21 notes human: "  \u{1b}[1m\u{1b}[34mnote:\u{1b}[0m a detail\n  \u{1b}[1m\u{1b}[36mhelp:\u{1b}[0m 101 errors in 89 files · 771 objects checked · 1531 queries · 12.4s, and a tail long enough\n        to wrap\n"
 21 notes plain: "  note: a detail\n  help: 101 errors in 89 files · 771 objects checked · 1531 queries · 12.4s, and a tail long enough to wrap\n"
 21 notes narrow: "  \u{1b}[1m\u{1b}[34mnote:\u{1b}[0m a detail\n  \u{1b}[1m\u{1b}[36mhelp:\u{1b}[0m 101 errors in 89 files · 771\n        objects checked · 1531 queries ·\n        12.4s, and a tail long enough to\n        wrap\n"
-22 error human: "\u{1b}[1m\u{1b}[31merror:\u{1b}[0m 101 errors in 89 files · 771 objects checked · 1531 queries · 12.4s, and a tail long enough\n       to wrap\n  \u{1b}[1m\u{1b}[36mhelp:\u{1b}[0m did you mean 'x'?\n\u{1b}[1m\u{1b}[36mtip:\u{1b}[0m add --json for machine-readable output\n"
+22 error human: "\u{1b}[1m\u{1b}[31merror:\u{1b}[0m 101 errors in 89 files · 771 objects checked · 1531 queries · 12.4s, and a tail long enough\n       to wrap\n  \u{1b}[1m\u{1b}[36mhelp:\u{1b}[0m did you mean \u{1b}[32m'x'\u{1b}[0m?\n\u{1b}[1m\u{1b}[36mtip:\u{1b}[0m add --json for machine-readable output\n"
 22 error plain: "error: 101 errors in 89 files · 771 objects checked · 1531 queries · 12.4s, and a tail long enough to wrap\n  help: did you mean 'x'?\ntip: add --json for machine-readable output\n"
-22 error narrow: "\u{1b}[1m\u{1b}[31merror:\u{1b}[0m 101 errors in 89 files · 771\n       objects checked · 1531 queries ·\n       12.4s, and a tail long enough to\n       wrap\n  \u{1b}[1m\u{1b}[36mhelp:\u{1b}[0m did you mean 'x'?\n\u{1b}[1m\u{1b}[36mtip:\u{1b}[0m add --json for machine-readable\n     output\n"
+22 error narrow: "\u{1b}[1m\u{1b}[31merror:\u{1b}[0m 101 errors in 89 files · 771\n       objects checked · 1531 queries ·\n       12.4s, and a tail long enough to\n       wrap\n  \u{1b}[1m\u{1b}[36mhelp:\u{1b}[0m did you mean \u{1b}[32m'x'\u{1b}[0m?\n\u{1b}[1m\u{1b}[36mtip:\u{1b}[0m add --json for machine-readable\n     output\n"
 23 next human: "\u{1b}[1m\u{1b}[36m→\u{1b}[0m \u{1b}[1mopentide explain unknown_key\u{1b}[0m\u{1b}[2m · how to fix it\u{1b}[0m\n\u{1b}[1m\u{1b}[36m→\u{1b}[0m \u{1b}[1mopentide validate\u{1b}[0m\u{1b}[2m · check again\u{1b}[0m\n\u{1b}[1m\u{1b}[36m→\u{1b}[0m \u{1b}[1mopentide lint --fix\u{1b}[0m\n"
 23 next plain: "→ opentide explain unknown_key · how to fix it\n→ opentide validate · check again\n→ opentide lint --fix\n"
 23 next narrow: "\u{1b}[1m\u{1b}[36m→\u{1b}[0m \u{1b}[1mopentide explain unknown_key\u{1b}[0m\u{1b}[2m · how to\u{1b}[0m\n  \u{1b}[2mfix it\u{1b}[0m\n\u{1b}[1m\u{1b}[36m→\u{1b}[0m \u{1b}[1mopentide validate\u{1b}[0m\u{1b}[2m · check again\u{1b}[0m\n\u{1b}[1m\u{1b}[36m→\u{1b}[0m \u{1b}[1mopentide lint --fix\u{1b}[0m\n"

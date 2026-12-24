@@ -2348,7 +2348,7 @@ fn lines(check: &Check) -> Vec<(Text, usize)> {
     let mut line = Text::default();
     line.append(glyph, &style);
     line.push_str(" ");
-    line.push_str(&check.message);
+    crate::render::code::append_message(&mut line, &check.message, &Style::new(), None);
     line.append(
         &format!(" {} {}", glyphs::SEPARATOR, check.code),
         &Style::new().dimmed(),
@@ -2365,7 +2365,7 @@ fn lines(check: &Check) -> Vec<(Text, usize)> {
         if check.status == "skip" {
             hint.append(fix, &Style::new().dimmed());
         } else {
-            hint.push_str(fix);
+            crate::render::code::append_message(&mut hint, fix, &Style::new(), None);
         }
         out.push((hint, 4));
     }
