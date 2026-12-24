@@ -1141,7 +1141,7 @@ fn no_grammar_site_words_an_expected_error_itself() {
 }
 
 /// Which reserved words are refused as a bare name depends on where the name
-/// stands (#4812). Every verdict here is Kusto.Language 12.4.1's, taken with
+/// stands (#4812). Every verdict here is Kusto 12.4.1's, taken with
 /// each of its keywords in each form.
 #[test]
 fn a_reserved_word_is_refused_by_where_it_stands() {

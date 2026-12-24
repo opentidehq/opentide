@@ -51,24 +51,24 @@ const DECLARED: &[&str] = &[
     "sql", "title", "to", "toscalar", "totable", "verbose", "viewers", "where",
 ];
 
-/// The operators' own option names, which Kusto reads as a column in an
-/// expression (`where kind == 1`) and as no other name (`extend kind = 1`).
-const OPTIONS: &[&str] = &["kind", "with_source", "withsource"];
-
-/// The longest word of [`IN_EXPRESSIONS`].
-const MAX_RESERVED: usize = 27;
-
-/// By first byte, the lengths of the words of [`IN_EXPRESSIONS`], a bit each.
-static LENGTHS: [u32; 128] = {
-    let mut lengths = [0; 128];
+/// A bit for the [`slot`] of each word of [`IN_EXPRESSIONS`].
+static SLOTS: [u64; 32] = {
+    let mut slots = [0; 32];
     let mut i = 0;
     while i < IN_EXPRESSIONS.len() {
-        let word = IN_EXPRESSIONS[i].as_bytes();
-        lengths[word[0] as usize] |= 1 << word.len();
+        let slot = slot(IN_EXPRESSIONS[i].as_bytes());
+        slots[slot >> 6] |= 1 << (slot & 63);
         i += 1;
     }
-    lengths
+    slots
 };
+
+/// Where [`SLOTS`] keeps a word that is not empty, by its first and last bytes
+/// and its length.
+const fn slot(word: &[u8]) -> usize {
+    let (first, last) = (word[0] as usize, word[word.len() - 1] as usize);
+    ((first & 31) << 6 ^ (last & 31) << 1 ^ word.len() << 3 ^ first >> 5) & 2047
+}
 
 /// What a `find … project` column refuses beyond [`IN_EXPRESSIONS`]: the
 /// operator's own option names and the booleans (`project kind`, `project
@@ -93,14 +93,12 @@ const FIND_TYPES: &[&str] = &[
 
 /// Whether Kusto refuses `word` as a bare name in an expression.
 pub(super) fn in_expressions(word: &str) -> bool {
-    // Most names a query reads share no first letter and length with a word of
-    // the list: they skip the search (#2507).
-    word.len() <= MAX_RESERVED
-        && word
-            .as_bytes()
-            .first()
-            .is_some_and(|&first| LENGTHS[usize::from(first & 0x7F)] >> word.len() & 1 == 1)
-        && IN_EXPRESSIONS.binary_search(&word).is_ok()
+    // Most names a query reads share no slot with a word of the list: they skip
+    // the search (#2507).
+    !word.is_empty() && {
+        let slot = slot(word.as_bytes());
+        SLOTS[slot >> 6] >> (slot & 63) & 1 == 1 && IN_EXPRESSIONS.binary_search(&word).is_ok()
+    }
 }
 
 /// Where a bare name stands outside an expression. Which words Kusto refuses
@@ -119,14 +117,20 @@ pub(crate) enum Place {
     Called,
 }
 
+/// Whether `word` is an operator's own option name, which Kusto reads as a
+/// column in an expression (`where kind == 1`) and as no other name
+/// (`extend kind = 1`).
+fn is_option(word: &str) -> bool {
+    matches!(word, "kind" | "with_source" | "withsource")
+}
+
 /// Whether Kusto refuses `word` as a bare name at `place`.
 pub(super) fn at(place: Place, word: &str) -> bool {
     match place {
         Place::Read => in_expressions(word),
-        Place::Listed => in_expressions(word) || OPTIONS.contains(&word),
+        Place::Listed => in_expressions(word) || is_option(word),
         Place::Declared => {
-            OPTIONS.contains(&word)
-                || (in_expressions(word) && DECLARED.binary_search(&word).is_err())
+            is_option(word) || (in_expressions(word) && DECLARED.binary_search(&word).is_err())
         }
         Place::Called => at(Place::Listed, word) || matches!(word, "bool" | "guid"),
     }
@@ -182,12 +186,7 @@ mod tests {
     fn the_prefilter_keeps_every_reserved_word() {
         for word in IN_EXPRESSIONS {
             assert!(in_expressions(word), "{word}");
-            assert!(word.len() <= MAX_RESERVED, "{word}");
         }
-        assert_eq!(
-            IN_EXPRESSIONS.iter().map(|w| w.len()).max(),
-            Some(MAX_RESERVED)
-        );
         assert!(!in_expressions("") && !in_expressions("l") && !in_expressions("Long"));
     }
 
@@ -200,7 +199,7 @@ mod tests {
         assert!(!in_calls("not") && !in_calls("Where") && !in_calls("count"));
     }
 
-    /// Each place refuses its own words: Kusto.Language 12.4.1's verdicts.
+    /// Each place refuses its own words: Kusto 12.4.1's verdicts.
     #[test]
     fn a_word_is_refused_by_where_it_stands() {
         use Place::{Called, Declared, Listed, Read};

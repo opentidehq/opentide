@@ -301,8 +301,9 @@ impl<'i> P<'i> {
     /// Reports the word at the front when Kusto keeps it for itself at
     /// `place`. Consumes nothing: the caller reads the name either way.
     pub(crate) fn refuse_reserved(&mut self, place: Place) {
-        if self.name_at(0)
-            && (self.current() == K::BOOLEAN || reserved::at(place, self.nth_text(0)))
+        // The word first: few are reserved, and every name comes through here.
+        if (self.current() == K::BOOLEAN || reserved::at(place, self.nth_text(0)))
+            && self.name_at(0)
         {
             self.keyword_error();
         }
