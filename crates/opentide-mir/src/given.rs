@@ -283,7 +283,7 @@ pub open spec fn is_taken<T: Word>(
 }
 
 /// The name of an entry is where the definition finds it.
-proof fn lemma_place<T>(of: Seq<(Text, T)>, name: Text, at: Option<int>)
+pub(crate) proof fn lemma_place<T>(of: Seq<(Text, T)>, name: Text, at: Option<int>)
     requires
         match at {
             Some(i) => 0 <= i < of.len() && of[i].0 == name && forall|k: int|
@@ -416,6 +416,40 @@ impl Environment {
             None => {
                 proof! { assert((given_of(*self).boxes)(name@, values_of(*args)) is None); }
                 Err(Ended::Lacks(Lacks::Box(name.clone())))
+            }
+        }
+    }
+
+    /// The rows of a reference table.
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Ok(rows) => given_of(*self).references.contains_key(name@)
+                    && given_of(*self).references[name@] == rows_of(rows@),
+                Err(Ended::Lacks(what)) => lacking(*self, what),
+                Err(_) => false,
+            },
+    )]
+    pub(crate) fn reference(&self, name: &String) -> Result<&Vec<Row>, Ended> {
+        proof_decl! { let ghost all = tables_of(self.references@); }
+        match place_of(&self.references, name.as_str()) {
+            Some(i) => {
+                proof! {
+                    assert forall|k: int| 0 <= k < i implies (#[trigger] all[k]).0 != name@ by {
+                        assert(self.references@[k].0@ != name@);
+                    }
+                    lemma_place(all, name@, Some(i as int));
+                }
+                Ok(&self.references[i].1)
+            }
+            None => {
+                proof! {
+                    assert forall|k: int| 0 <= k < all.len() implies (#[trigger] all[k]).0 != name@ by {
+                        assert(self.references@[k].0@ != name@);
+                    }
+                    lemma_place(all, name@, None);
+                }
+                Err(Ended::Lacks(Lacks::Reference(name.clone())))
             }
         }
     }

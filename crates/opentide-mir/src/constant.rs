@@ -83,7 +83,7 @@ pub(crate) fn compare(a: &str, b: &str) -> Ordering {
     ensures
         record_of(*final(all)) == with(record_of(*old(all)), name@, value_of(v)),
 )]
-fn set(all: &mut Vec<(String, Value)>, name: String, v: Value) {
+pub(crate) fn set(all: &mut Vec<(String, Value)>, name: String, v: Value) {
     let mut i = all.len();
     proof_decl! {
         let ghost was = record_of(*all);

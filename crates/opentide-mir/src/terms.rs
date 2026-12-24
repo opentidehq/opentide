@@ -184,7 +184,7 @@ pub(crate) fn term(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended
     ensures
         value_of(r) == formal::time_or_missing(crate::scope::time_of(at)),
 )]
-fn time(at: Option<i64>) -> Value {
+pub(crate) fn time(at: Option<i64>) -> Value {
     match at {
         Some(at) => Value::Time(at),
         None => Value::Missing,
@@ -304,7 +304,7 @@ fn answer(w: &Here<'_>, ask: &Opaque, at: Scope<'_>) -> Result<Value, Ended> {
         r matches Ok(r) ==> r@.len() == xs@.len(),
     decreases w.left, *xs,
 )]
-fn terms(w: &Here<'_>, xs: &Vec<Term>, at: Scope<'_>) -> Result<Vec<Value>, Ended> {
+pub(crate) fn terms(w: &Here<'_>, xs: &Vec<Term>, at: Scope<'_>) -> Result<Vec<Value>, Ended> {
     let mut out: Vec<Value> = Vec::with_capacity(xs.len());
     let mut i: usize = 0;
     proof_decl! { let ghost each_one = of_terms(terms_of(*xs)); }

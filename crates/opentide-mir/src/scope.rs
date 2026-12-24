@@ -11,6 +11,7 @@ use opentide_semantics::formed::extends;
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value as Means, holds, place, value_at};
+use opentide_semantics::words::Edges;
 
 use crate::columns::find;
 use crate::compared::same_text;
@@ -19,6 +20,9 @@ use crate::given::given_of;
 use crate::given::{Environment, Row};
 use crate::module::Module;
 use crate::read::characters;
+use crate::source::Event;
+#[cfg(verus_keep_ghost)]
+use crate::source::events_of;
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of};
@@ -81,6 +85,10 @@ pub(crate) struct Here<'a> {
     pub(crate) env: &'a Environment,
     /// The run's times.
     pub(crate) times: Times,
+    /// The events the run sees.
+    pub(crate) events: &'a Vec<Event>,
+    /// Whether the ends of its window belong to it.
+    pub(crate) edges: Edges,
     /// How many `ref`s may still be followed.
     pub(crate) left: usize,
 }
@@ -137,6 +145,8 @@ pub open(crate) spec fn suits(w: Here, f: World) -> bool {
     &&& f.module == module_of(*w.module)
     &&& extends(f.env, given_of(*w.env))
     &&& times_are(w.times, f.run)
+    &&& f.run.events == events_of(w.events@)
+    &&& f.run.edges == w.edges
     &&& f.left == w.left
 }
 

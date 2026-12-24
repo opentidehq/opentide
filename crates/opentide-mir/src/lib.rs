@@ -98,6 +98,8 @@ mod opened;
 mod option;
 mod order;
 mod part;
+#[expect(dead_code, reason = "the runs, which come next, will use it")]
+mod plans;
 mod position;
 mod printed;
 mod provenance;
@@ -105,15 +107,22 @@ mod ratio;
 mod read;
 mod reads;
 mod remains;
+#[expect(dead_code, reason = "the plans, which come next, will use it")]
+mod rows;
 mod rules;
 #[expect(dead_code, reason = "the plans, which come next, will use it")]
 mod scope;
 mod settled;
 mod shape;
+mod simple;
 mod sized;
+#[expect(dead_code, reason = "the plans, which come next, will use it")]
+mod source;
 mod stand;
 mod steps;
 mod sums;
+#[expect(dead_code, reason = "the plans, which come next, will use it")]
+mod table;
 mod taken;
 mod tall;
 #[expect(dead_code, reason = "the plans, which come next, will use it")]
@@ -158,6 +167,7 @@ pub use reads::{decides, lineage, reads};
 pub use remains::{bin, modulo};
 pub use shape::Problem;
 pub use sized::{Bits, absolute, bits, ceil, floor, power, round};
+pub use source::Event;
 pub use stand::{same_key, stand};
 pub use sums::list_sum;
 pub use tested::{Testing, test};
