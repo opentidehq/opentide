@@ -219,7 +219,9 @@ pub struct Facts<'f> {
     pub release_in_org: &'f dyn Fn(&str, &str) -> Answer,
     /// Whether the tip deploys this record's rule on `(platform, tenant)`: it
     /// holds the rule with a block whose status a `RELEASE` run deploys
-    /// there, and the block is of the copy's kind.
+    /// there, and the block is of the copy's kind. A caller answers `false`
+    /// where the shard binds the rule to another id than the copy's, but for
+    /// Sysdig, whose rules are told by name (deployment-state 1.48, #4678).
     pub tip_deploys: &'f dyn Fn(&str, &str, TipCopy<'_>) -> Answer,
     /// Whether the tip holds this record's rule with a block whose status a
     /// `PREVIEW` run routes to `(platform, tenant)`: asked only of a
