@@ -30,6 +30,19 @@ fn next_small(n: u32) -> u32 {
     if n == u32::MAX { u32::MAX } else { n + 1 }
 }
 
+/// `n`, or `u32::MAX` past it.
+#[expect(
+    clippy::manual_unwrap_or,
+    reason = "Verus has no specification of `Result::unwrap_or`"
+)]
+#[verus_spec(r => ensures r == small(n as int))]
+fn small_of(n: usize) -> u32 {
+    match u32::try_from(n) {
+        Ok(n) => n,
+        Err(_) => u32::MAX,
+    }
+}
+
 /// The marks of a source, from char indexes alone: its line and column
 /// are counted from the text, never taken from the parser. Reads the text
 /// once while the indexes asked for grow, as the parser's events do, and
@@ -83,10 +96,6 @@ impl<'s> Marks<'s> {
     }
 
     /// The mark of char `index`: of the text's end past it. Total.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "checked: at most `u32::MAX` where it is cast"
-    )]
     #[verus_spec(r =>
         requires
             old(self).wf(),
@@ -166,13 +175,8 @@ impl<'s> Marks<'s> {
                 assert(self.column == small(1 + (k + 1) - last_start(t, k + 1)));
             };
         }
-        let index = if self.index > u32::MAX as usize {
-            u32::MAX
-        } else {
-            self.index as u32
-        };
         Mark {
-            index,
+            index: small_of(self.index),
             line: self.line,
             column: self.column,
         }
@@ -348,11 +352,10 @@ impl Mark {
     /// The position at `index` (in code points), on `line` (from 1), in
     /// `column` (from 1, in code points).
     pub fn new(index: usize, line: usize, column: usize) -> Self {
-        let small = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         Self {
-            index: small(index),
-            line: small(line),
-            column: small(column),
+            index: small_of(index),
+            line: small_of(line),
+            column: small_of(column),
         }
     }
 
