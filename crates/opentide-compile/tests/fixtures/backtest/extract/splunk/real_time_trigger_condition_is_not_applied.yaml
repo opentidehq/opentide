@@ -2,6 +2,7 @@
 # Source: RFC 0023 Appendix A.3 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
 # Behaviour: a real-time search has no runs to count a trigger in: one alert per event, and the plan says the condition is not applied
 block:
+  status: RELEASE
   query: index=main sourcetype=WinEventLog EventCode=4625
   scheduling:
     type: Real Time

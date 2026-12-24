@@ -577,6 +577,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`scope_no_match`](#scope_no_match) | A `--file`, `--uuid` or `--type` selection matched no object, so nothing was validated. |
 | [`search_language`](#search_language) | A search under `response.procedure.searches` sets `language` with a `system` other than `elastic`, or to a value that is not one of Elastic's languages. |
 | [`self_signal`](#self_signal) | An entry of `objective.signals` on an `objective::1.1` document binds a signal (`reuse`) that the same objective defines: the UUID is the `uuid` of one of its own definition entries. |
+| [`sentinel_custom_details_limit`](#sentinel_custom_details_limit) | A Microsoft Sentinel block's `alert.custom_details` has more than 20 details. |
+| [`sentinel_entity_mapping_limit`](#sentinel_entity_mapping_limit) | A Microsoft Sentinel block has more than 10 entity mappings, or an entity mapping has more than 3 identifiers. |
 | [`sentinel_frequency`](#sentinel_frequency) | A Microsoft Sentinel block's `scheduling.frequency` is shorter than 5 minutes or longer than 14 days. |
 | [`sentinel_lookback`](#sentinel_lookback) | A Microsoft Sentinel block's `scheduling.lookback` is shorter than 5 minutes, longer than 14 days, or shorter than its frequency. |
 | [`sentinel_one_rule_adopted`](#sentinel_one_rule_adopted) | A SentinelOne STAR rule that carries the rule's opentide marker was found and adopted: its id is recorded. |
@@ -600,9 +602,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sigma_parse_error`](#sigma_parse_error) | The Sigma file does not parse: broken YAML (a tab in indentation, an unclosed quote or bracket, a mis-indented line, an escape YAML does not have in a double-quoted string) or a condition with a syntax error; only the first is reported. |
 | [`sigma_pattern_matches_none`](#sigma_pattern_matches_none) | A Sigma condition's `1 of` or `all of` pattern matches no search identifier of the detection. |
 | [`sigma_unknown_attribute`](#sigma_unknown_attribute) | A Sigma rule has a top-level key the specification does not define (custom attributes are allowed). |
-| [`sigma_unknown_field`](#sigma_unknown_field) | A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue, and an error for one its tenant refuses: under a service alone, or an `event_data.` or `user_data.` field outside a service and `eventlog`; a hint under the standard taxonomy, only where it lists that log source's fields). |
+| [`sigma_unknown_field`](#sigma_unknown_field) | A Sigma field is not among the fields of its log source (under HarfangLab's catalogue: an error for one its tenant refuses, such as a field of another category, and a warning for a name not known to have been tried; a hint under the standard taxonomy, only where it lists that log source's fields). |
 | [`sigma_unknown_identifier`](#sigma_unknown_identifier) | A Sigma condition names a search identifier the detection does not define. |
-| [`sigma_unknown_logsource`](#sigma_unknown_logsource) | A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`, and an error for a service HarfangLab's tenant refuses; a hint under the standard taxonomy). |
+| [`sigma_unknown_logsource`](#sigma_unknown_logsource) | A Sigma log source's product, category or service is outside the dialect's catalogue (under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`: an error where its tenant refuses the log source, and a warning where that is not known; a hint under the standard taxonomy). |
 | [`sigma_unknown_modifier`](#sigma_unknown_modifier) | A Sigma field uses a value modifier the specification does not define. |
 | [`sigma_unused_identifier`](#sigma_unused_identifier) | A Sigma search identifier is defined but no condition reaches it: not named, not covered by `them` or a pattern, and not prefixed with an underscore. |
 | [`signal_entry_mixed`](#signal_entry_mixed) | An entry of `objective.signals` on an `objective::1.1` document is not exactly one of a binding and a definition: it has `reuse` and a definition field, or it has neither. |
@@ -9491,7 +9493,7 @@ Nothing to fix: no command reports this code any more. A suppression list or SAR
 
 An object file has no UUID, so it cannot be indexed.
 
-Severity: error. Reported by `opentide validate` (schema check).
+Severity: error. Reported by `opentide validate` (schema and queries checks).
 
 ### Example
 
@@ -11011,6 +11013,52 @@ objective:
 
 An objective lists a signal once. Remove the binding: the definition above it already counts. UUIDs compare without regard to case, so a `reuse` that differs from the definition's `uuid` only in case is the same signal.
 
+## sentinel_custom_details_limit
+
+A Microsoft Sentinel block's `alert.custom_details` has more than 20 details.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on a `sentinel` block (sentinel-1.0), on `alert.custom_details`. A repeated `key` counts once, as deploy sends it. Microsoft's [custom details docs](https://learn.microsoft.com/en-us/azure/sentinel/surface-custom-details-in-alerts) (read 2026-12-24) say: "You can define up to 20 custom details in a single analytics rule", as do its [service limits](https://learn.microsoft.com/en-us/azure/sentinel/sentinel-service-limits). The check rests on these pages: the answer a workspace gives a rule past them was not observed. Microsoft also drops the values past 2 KB per alert, which opentide cannot check: they are known only when the rule runs.
+
+### Example
+
+```yaml
+configurations:
+  sentinel:
+    alert:
+      custom_details:
+        - {key: Detail1, column: Column1}
+        # Detail2 to Detail20
+        - {key: Detail21, column: Column21}
+```
+
+### How to fix
+
+Keep the details an analyst needs first, at most 20. Several columns can share one detail: join them in the query (`extend Process = strcat(FileName, " ", CommandLine)`) and map the new column.
+
+## sentinel_entity_mapping_limit
+
+A Microsoft Sentinel block has more than 10 entity mappings, or an entity mapping has more than 3 identifiers.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on a `sentinel` block (sentinel-1.0): on `entities` for more than 10 mappings, on `entities.<n>.mappings` for more than 3 identifiers. Microsoft's [entity mapping docs](https://learn.microsoft.com/en-us/azure/sentinel/map-data-fields-to-entities) (read 2026-12-24) say: "You can define up to 10 entity mappings in a single analytics rule", and "You can define up to three identifiers for a given entity mapping." Its [service limits](https://learn.microsoft.com/en-us/azure/sentinel/sentinel-service-limits) list the first too. The check rests on these pages: the answer a workspace gives a rule past them was not observed.
+
+### Example
+
+```yaml
+configurations:
+  sentinel:
+    entities:
+      - entity: Host
+        mappings:
+          - {identifier: FullName, column: Computer}
+          - {identifier: HostName, column: HostName}
+          - {identifier: DnsDomain, column: DnsDomain}
+          - {identifier: AzureID, column: _ResourceId}
+```
+
+### How to fix
+
+Keep the strongest identifiers of each entity, at most 3 (for a host, `FullName`, or `HostName` with `DnsDomain`), and at most 10 mappings: those an analyst would pivot on first. A column that identifies no entity can go in `alert.custom_details`.
+
 ## sentinel_frequency
 
 A Microsoft Sentinel block's `scheduling.frequency` is shorter than 5 minutes or longer than 14 days.
@@ -11418,7 +11466,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## sigma_unknown_field
 
-A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue, and an error for one its tenant refuses: under a service alone, or an `event_data.` or `user_data.` field outside a service and `eventlog`; a hint under the standard taxonomy, only where it lists that log source's fields).
+A Sigma field is not among the fields of its log source (under HarfangLab's catalogue: an error for one its tenant refuses, such as a field of another category, and a warning for a name not known to have been tried; a hint under the standard taxonomy, only where it lists that log source's fields).
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -11450,7 +11498,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## sigma_unknown_logsource
 
-A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`, and an error for a service HarfangLab's tenant refuses; a hint under the standard taxonomy).
+A Sigma log source's product, category or service is outside the dialect's catalogue (under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`: an error where its tenant refuses the log source, and a warning where that is not known; a hint under the standard taxonomy).
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 

@@ -147,10 +147,6 @@ fn view(ctxs: &BTreeMap<String, Ctx>, visible: &Visible, krate: &str) -> Ctx {
 /// that stays uses it) is taken out of the set and every file is converted
 /// again, until the set holds still. A name is read in the crate that
 /// defines it and the crates that see it, and nowhere else.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one fixpoint: index, convert every file, take out what cannot move, again"
-)]
 pub fn migrate_scoped(
     texts: &[Unit<'_>],
     world: &[Unit<'_>],
@@ -200,21 +196,6 @@ pub fn migrate_scoped(
         let mut outcomes = Vec::new();
         for unit in texts {
             outcomes.push(migrate_one(unit.text, &views[unit.krate])?);
-        }
-        if std::env::var_os("VERUS_MIGRATE_TRACE").is_some() {
-            for outcome in &outcomes {
-                for finding in &outcome.migrated.findings {
-                    if !finding.by_design
-                        && !finding.why.starts_with("ghost parameters, and a caller")
-                    {
-                        eprintln!(
-                            "trace: line {}: {}: {}",
-                            finding.line, finding.what, finding.why
-                        );
-                    }
-                }
-            }
-            eprintln!("trace: ---");
         }
         let mut next = ctxs.clone();
         // What stays in its own crate takes its name out of the set.

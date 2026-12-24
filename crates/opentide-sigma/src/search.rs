@@ -12,7 +12,7 @@ use crate::ast;
 use crate::attributes::{Ctx, Top, find, is_reserved, what};
 use crate::catalog::Document;
 use crate::check::Sink;
-use crate::logsource::Logsource;
+use crate::logsource::{Logsource, Refused};
 use crate::model::{self, FieldKey, Scalar, Shape, Type, key_of};
 use crate::wildcard::has_wildcard;
 use crate::{Dialect, SyntaxNode};
@@ -402,8 +402,19 @@ fn unknown_field(ctx: &Ctx, ls: &Logsource, key: &FieldKey, sink: &mut Sink) {
     }
     let severity = match ctx.dialect {
         Dialect::Standard => Severity::Hint,
-        Dialect::HarfangLab if ls.closed || member => Severity::Error,
-        Dialect::HarfangLab => Severity::Warning,
+        Dialect::HarfangLab => {
+            let refused = member
+                || match ls.refused {
+                    Refused::Every => true,
+                    Refused::Tried => ctx.catalog.harfanglab_tried(name),
+                    Refused::Unknown => false,
+                };
+            if refused {
+                Severity::Error
+            } else {
+                Severity::Warning
+            }
+        }
     };
     sink.suggest(
         codes::SIGMA_UNKNOWN_FIELD,

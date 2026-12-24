@@ -1,8 +1,8 @@
-title: Field outside the catalogue
+title: Field of another category
 logsource:
     category: process_creation
     product: windows
 detection:
     selection:
-        Imagee|endswith: '\cmd.exe'
+        QueryName|endswith: '.example'
     condition: selection

@@ -1,0 +1,4 @@
+- **`opentide backtest` replays a Splunk rule on the schedule a deploy sends** ([#4687](https://github.com/opentidehq/opentide/issues/4687)). It read the block on its own, and its counts could differ from the saved search's. A Splunk rule's alert counts can change with this version.
+  - A `frequency` that does not divide its hour, day or month runs as its cron does: `45m` is deployed as `*/45 * * * *`, which runs 48 times a day, and was counted as 32
+  - A key of the block's `advanced` table (`cron_schedule`, `dispatch.earliest_time`, `alert.digest_mode` and the others a run depends on) now counts, and wins over the block's own field
+  - A rule whose `advanced` bounds the search by index time, or turns it off, is `unsupported` with the reason instead of counted without it

@@ -2664,7 +2664,7 @@ impl Deployer for Datadog {
                         // One the seam is about to look up is left for that
                         // lookup to judge (#4507).
                         if !looks_up_gone(request, &rule_id) {
-                            self.listings.forget(&listing_key(session), &rule_id);
+                            self.listings.doubt(&listing_key(session), &rule_id);
                         }
                     }
                     let done = reported(outcome, &rule_id, request.operation, refusal, tenant)?;

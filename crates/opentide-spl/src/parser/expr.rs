@@ -1,6 +1,6 @@
 //! Eval and where expressions, and `where` and `eval` themselves.
 //!
-//! The precedence of `grammar.js`, loosest first: `or` < `and` < comparison
+//! The precedence of `grammar.js`, loosest first: `or`, `xor` < `and` < comparison
 //! (`= == != < > <= >= LIKE IN`, not chained) < additive (`+ - .`) <
 //! multiplicative (`* / %`) < unary (`NOT not ! - +`, over one primary) <
 //! primary. A run of one level is one flat n-ary node (`a or b or c` is one
@@ -9,7 +9,7 @@
 //! operator's operand that has operators of its own (see [`bin`]).
 
 use super::search;
-use super::{at, leaf};
+use super::{at, at_word, leaf};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::{CompletedMarker, Parser};
 
@@ -18,15 +18,23 @@ use opentide_parse::{CompletedMarker, Parser};
 fn infix(p: &Parser<'_>) -> Option<(u8, K)> {
     let kind = p.current();
     if kind == K::IDENT.raw() {
+        // Any case (#4691); the kinds of `And` and `Like` are the lower case's.
         return match p.current_text() {
             "OR" => Some((1, K::OR_KW)),
-            "or" => Some((1, K::OR_LOWER_KW)),
             "AND" => Some((2, K::AND_KW)),
-            "and" => Some((2, K::AND_LOWER_KW)),
-            "IN" => Some((3, K::IN_KW)),
             "LIKE" => Some((3, K::LIKE_KW)),
-            "like" => Some((3, K::LIKE_LOWER_KW)),
-            _ => None,
+            // No operator is longer: a field's name is told by its length.
+            word if word.len() > 4 => None,
+            word => [
+                ("or", 1, K::OR_LOWER_KW),
+                ("xor", 1, K::XOR_KW),
+                ("and", 2, K::AND_LOWER_KW),
+                ("in", 3, K::IN_KW),
+                ("like", 3, K::LIKE_LOWER_KW),
+            ]
+            .into_iter()
+            .find(|(name, ..)| word.eq_ignore_ascii_case(name))
+            .map(|(_, power, kind)| (power, kind)),
         };
     }
     [
@@ -129,17 +137,17 @@ fn bin(p: &mut Parser<'_>, min: u8) -> Option<CompletedMarker> {
 fn operand(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     let kind = p.current();
     let sign = [K::BANG, K::MINUS, K::PLUS].iter().any(|k| k.raw() == kind);
-    let not = kind == K::IDENT.raw() && matches!(p.current_text(), "NOT" | "not");
-    // `NOT` is reserved: always negation. `not(x)` is a call.
+    let not = at_word(p, "not");
+    // `NOT` is reserved: always negation. `not(x)`, in any other case, is a call.
     let not = not && (p.current_text() == "NOT" || p.nth(1) != K::L_PAREN.raw());
     if sign || not {
         let m = p.start();
         let kind = match p.current_text() {
             "NOT" => K::NOT_KW,
-            "not" => K::NOT_LOWER_KW,
             "!" => K::BANG,
             "-" => K::MINUS,
-            _ => K::PLUS,
+            "+" => K::PLUS,
+            _ => K::NOT_LOWER_KW,
         };
         p.bump_as(kind.raw());
         if primary(p).is_none() {

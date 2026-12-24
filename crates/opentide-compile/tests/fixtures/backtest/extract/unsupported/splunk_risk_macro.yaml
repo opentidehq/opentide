@@ -3,6 +3,7 @@
 # Behaviour: a risk search is finding-based: unsupported
 platform: splunk
 block:
+  status: RELEASE
   query: "`get_risk_data` | stats count"
   scheduling:
     schedule:

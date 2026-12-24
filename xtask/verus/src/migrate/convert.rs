@@ -1128,12 +1128,10 @@ fn ghost_params_of(sig: &Signature) -> Result<Vec<usize>, Stay> {
         {
             continue;
         }
-        return unhandled(match &*typed.ty {
-            verus_syn::Type::Reference(reference) if is_ghost_type(&reference.elem) => {
-                "a `&mut Ghost<..>` parameter (a ghost counter): no `with` form yet"
-            }
-            ty if is_ghost_type(ty) => "a `Ghost<..>` parameter bound by name, not as `Ghost(x)`",
-            _ => "`Ghost` or `Tracked` inside a parameter's type",
+        return unhandled(if is_ghost_type(&typed.ty) {
+            "a `Ghost<..>` parameter bound by name, not as `Ghost(x)`"
+        } else {
+            "`Ghost` or `Tracked` inside a parameter's type"
         });
     }
     // `(A, .., Ghost<T>)`, which a `with` clause returns, or a `Ghost<T>`

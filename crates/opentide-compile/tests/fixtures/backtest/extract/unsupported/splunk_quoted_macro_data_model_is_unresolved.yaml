@@ -3,6 +3,7 @@
 # Behaviour: a quoted macro as the tstats data model is not a literal: unsupported
 platform: splunk
 block:
+  status: RELEASE
   query: "| tstats count from datamodel=\"`m`\""
   scheduling:
     schedule:

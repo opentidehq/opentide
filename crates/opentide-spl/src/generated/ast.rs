@@ -5061,7 +5061,7 @@ impl Comparison {
     }
 }
 
-/// `BinExpr = (Expr | ValueList | 'or' | 'and' | '==' | '!=' | '<' | '>' | '<=' | '>=' | '=' | 'LIKE' | 'like' | 'IN' | '+' | '-' | '.' | '*' | '/' | '%')*`
+/// `BinExpr = (Expr | ValueList | 'or' | 'xor' | 'and' | '==' | '!=' | '<' | '>' | '<=' | '>=' | '=' | 'LIKE' | 'like' | 'IN' | '+' | '-' | '.' | '*' | '/' | '%')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BinExpr {
     syntax: SyntaxNode,
@@ -5104,6 +5104,7 @@ impl BinExpr {
             &[SyntaxKind::VALUE_LIST as u16],
         );
         probe.token("or_token", self.or_token(), &[T![or] as u16]);
+        probe.token("xor_token", self.xor_token(), &[T![xor] as u16]);
         probe.token("and_token", self.and_token(), &[T![and] as u16]);
         probe.token("eqeq_token", self.eqeq_token(), &[T![==] as u16]);
         probe.token("neq_token", self.neq_token(), &[T![!=] as u16]);
@@ -5136,6 +5137,10 @@ impl BinExpr {
     /// The token child.
     pub fn or_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![or])
+    }
+    /// The token child.
+    pub fn xor_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![xor])
     }
     /// The token child.
     pub fn and_token(&self) -> Option<SyntaxToken> {
@@ -7083,7 +7088,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::BIN_EXPR as u16,
         name: "BinExpr",
-        text: "(Expr | ValueList | 'or' | 'and' | '==' | '!=' | '<' | '>' | '<=' | '>=' | '=' | 'LIKE' | 'like' | 'IN' | '+' | '-' | '.' | '*' | '/' | '%')*",
+        text: "(Expr | ValueList | 'or' | 'xor' | 'and' | '==' | '!=' | '<' | '>' | '<=' | '>=' | '=' | 'LIKE' | 'like' | 'IN' | '+' | '-' | '.' | '*' | '/' | '%')*",
         rule: Rule::Rep(&Rule::Alt(&[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::BIN_EXPR as u16),
@@ -7099,6 +7104,7 @@ pub static RULES: &[NodeRule] = &[
             ]),
             Rule::Kind(SyntaxKind::VALUE_LIST as u16),
             Rule::Kind(T![or] as u16),
+            Rule::Kind(T![xor] as u16),
             Rule::Kind(T![and] as u16),
             Rule::Kind(T![==] as u16),
             Rule::Kind(T![!=] as u16),

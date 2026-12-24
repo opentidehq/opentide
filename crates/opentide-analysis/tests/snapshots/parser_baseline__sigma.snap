@@ -10738,6 +10738,31 @@ sigma_unknown_attribute hint 8:0-8:10 `simulation` is not an attribute of the Si
 195..196 punctuation.delimiter
 197..212 string
 == conformance/sigma/invalid/sigma_unknown_field.harfanglab.sigma
+sigma_unknown_field hint 6:8-6:17 `QueryName` is not a field of the windows process_creation log source
+0..5 property
+5..6 punctuation.delimiter
+7..32 string
+33..42 property
+42..43 punctuation.delimiter
+48..56 property
+56..57 punctuation.delimiter
+58..74 string
+79..86 property
+86..87 punctuation.delimiter
+88..95 string
+96..105 property
+105..106 punctuation.delimiter
+111..120 constant
+120..121 punctuation.delimiter
+130..139 variable
+139..140 operator.pipe
+140..148 function
+148..149 punctuation.delimiter
+150..160 string
+165..174 property
+174..175 punctuation.delimiter
+176..185 constant
+== conformance/sigma/invalid/sigma_unknown_field.harfanglab.warning.sigma
 sigma_unknown_field hint 6:8-6:14 `Imagee` is not a field of the windows process_creation log source
 0..5 property
 5..6 punctuation.delimiter
@@ -10840,6 +10865,28 @@ sigma_unknown_logsource hint 2:14-2:17 `dns` is not a category of windows in the
 157..166 property
 166..167 punctuation.delimiter
 168..177 constant
+== conformance/sigma/invalid/sigma_unknown_logsource.harfanglab.warning.sigma
+sigma_unknown_logsource hint 2:14-2:23 `file_read` is not a category of the log sources with no product in the SigmaHQ taxonomy
+0..5 property
+5..6 punctuation.delimiter
+7..17 string
+18..27 property
+27..28 punctuation.delimiter
+33..41 property
+41..42 punctuation.delimiter
+43..52 string
+53..62 property
+62..63 punctuation.delimiter
+68..77 constant
+77..78 punctuation.delimiter
+87..91 variable
+91..92 operator.pipe
+92..100 function
+100..101 punctuation.delimiter
+102..116 string
+121..130 property
+130..131 punctuation.delimiter
+132..141 constant
 == conformance/sigma/invalid/sigma_unknown_logsource.standard.sigma
 sigma_unknown_logsource hint 2:13-2:18 `plan9` is not a product of the SigmaHQ taxonomy
 0..5 property

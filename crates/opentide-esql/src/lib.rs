@@ -76,6 +76,7 @@ pub use embedded::{InnerQuery, query_at};
 pub use version::{Availability, RELEASES, StackTarget};
 
 pub use assist::{completions, hover, signature_help};
+pub use check::requests_document_id;
 #[doc(hidden)]
 pub use check::suggestion_scans;
 

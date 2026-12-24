@@ -555,6 +555,38 @@ fn platforms() -> Vec<Case> {
             // The window the deploy sent is not the one the rule runs on.
             edit: (&["options", "evaluationWindow"], "900"),
         },
+        // A rule whose queries name others: held with the ids the tenant gave
+        // them, which the dry run shows as `<rule:UUID>` (#4722).
+        Case {
+            platform: "datadog",
+            uuid: "00000000-0000-4000-8003-000000000143",
+            named: None,
+            files: || {
+                let state = |uuid, id| state_file(uuid, "datadog", "eu", id);
+                vec![
+                    tenant_file(
+                        "datadog",
+                        "eu",
+                        "site = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\napp_key = \"$DD_APP_KEY\"",
+                    ),
+                    rule_file(
+                        "datadog-signals",
+                        "datadog/rule-datadog-signal-correlation-1.2.yaml",
+                    ),
+                    state("00000000-0000-4000-8003-000000000143", r#""abc-def-ghi""#),
+                    state("00000000-0000-4000-8003-000000000110", r#""q7x-2mf-k9d""#),
+                    state("00000000-0000-4000-8003-000000000141", r#""k2p-8vn-4cx""#),
+                ]
+            },
+            audit_held: datadog::audit_held,
+            held: |request| {
+                let create = fixture("datadog/rule-datadog-signal-correlation-1.2.create.api.json");
+                let sent = Json::parse(&create).unwrap().get("body").unwrap().clone();
+                let tags = request.body.get("tags").unwrap().to_compact();
+                with(sent, &[("id", r#""abc-def-ghi""#), ("tags", &tags)])
+            },
+            edit: (&["options", "evaluationWindow"], "900"),
+        },
     ]
 }
 

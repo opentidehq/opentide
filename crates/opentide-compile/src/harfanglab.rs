@@ -659,7 +659,7 @@ fn yara(
 
 /// The decomposed form's `meta.os` (harfanglab-1.0 1.21) or `meta.score` (1.14) that is refused
 /// (`harfanglab_yara_os`, `harfanglab_yara_score`): such a rule has no body, so a dry run fails
-/// as the deploy does (RFC 0043 §9, #4222).
+/// as the deploy does (harfanglab-1.0 1.42, #4222).
 fn yara_meta_refused(yara: &HarfangLabYara) -> Option<CompileError> {
     use opentide_schema::objects::platform::harfanglab::HarfangLabYaraOs;
     let meta = yara.meta.as_ref().filter(|_| yara.signature.is_none())?;
@@ -697,6 +697,14 @@ fn yara_meta_refused(yara: &HarfangLabYara) -> Option<CompileError> {
     None
 }
 
+/// A text line of the generated `meta`, `key = "value"`. Every text deploy
+/// writes there goes through here, so each is escaped, whatever its schema
+/// lets through: a line break or a quote in one is a rule that does not
+/// parse (#4721).
+fn meta_line(lines: &mut Vec<String>, key: &str, value: &str) {
+    lines.push(format!("        {key} = \"{}\"", escape(value)));
+}
+
 /// The one YARA rule the decomposed form builds: imports,
 /// the derived name, the meta deploy generates, and the bodies.
 fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> String {
@@ -704,7 +712,7 @@ fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> St
     let imports = yara.imports.as_deref().unwrap_or_default();
     if !imports.is_empty() {
         for module in imports {
-            lines.push(format!("import \"{module}\""));
+            lines.push(format!("import \"{}\"", escape(module)));
         }
         lines.push(String::new());
     }
@@ -713,51 +721,41 @@ fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> St
         .or_else(|| deploy::rule_text(rule, &["metadata", "organisation", "name"]))
         .unwrap_or_default();
     lines.push("    meta:".into());
-    lines.push(format!("        id = \"{}\"", rule.uuid));
-    lines.push(format!("        title = \"{}\"", escape(&rule.name)));
-    lines.push(format!(
-        "        description = \"{}\"",
-        escape(rule.description())
-    ));
-    lines.push(format!("        author = \"{}\"", escape(author)));
+    meta_line(&mut lines, "id", &rule.uuid);
+    meta_line(&mut lines, "title", &rule.name);
+    meta_line(&mut lines, "description", rule.description());
+    meta_line(&mut lines, "author", author);
     for (key, field) in [("created", "date"), ("modified", "modified")] {
         if let Some(value) = deploy::rule_value(rule, &["metadata", key]).filter(|v| v.is_filled())
         {
-            lines.push(format!("        {field} = \"{}\"", Json::to_text(value)));
+            meta_line(&mut lines, field, &Json::to_text(value));
         }
     }
     let references = public_references(rule);
     if !references.is_empty() {
-        lines.push(format!(
-            "        references = \"{}\"",
-            references.join("\\n")
-        ));
+        // One reference a line of the value: each break is written `\n`.
+        meta_line(&mut lines, "references", &references.join("\n"));
     }
     let tags = block.tags.as_deref().unwrap_or_default();
     if !tags.is_empty() {
-        lines.push(format!("        tags = \"{}\"", tags.join(";")));
+        meta_line(&mut lines, "tags", &tags.join(";"));
     }
     let meta = yara.meta.as_ref();
     let os = meta.map(|meta| meta.os.names()).unwrap_or_default();
     let contexts = meta.map(|meta| meta.context.as_slice()).unwrap_or_default();
     if !contexts.is_empty() {
-        lines.push(format!(
-            "        context = \"{}\"",
-            yara_meta::decomposed_context(contexts, &os)
-        ));
+        let context = yara_meta::decomposed_context(contexts, &os);
+        meta_line(&mut lines, "context", &context);
     }
-    lines.push(format!("        os = \"{}\"", yara_meta::deployed_os(&os)));
+    meta_line(&mut lines, "os", &yara_meta::deployed_os(&os));
     if let Some(arch) = meta
         .and_then(|meta| meta.arch.as_ref())
         .filter(|arch| !arch.is_empty())
     {
-        lines.push(format!("        arch = \"{}\"", arch.join(",")));
+        meta_line(&mut lines, "arch", &arch.join(","));
     }
     if let Some(classification) = set(meta.and_then(|meta| meta.classification.as_ref())) {
-        lines.push(format!(
-            "        classification = \"{}\"",
-            escape(classification)
-        ));
+        meta_line(&mut lines, "classification", classification);
     }
     let given = match meta.and_then(|meta| meta.score.as_ref()) {
         Some(HarfangLabYaraScore::Number(number)) => Some(*number),
@@ -766,10 +764,7 @@ fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> St
     };
     let score = given.or_else(|| score(rule.alert_severity())).unwrap_or(50);
     lines.push(format!("        score = {score}"));
-    lines.push(format!(
-        "        confidence = \"{}\"",
-        confidence(&block.confidence)
-    ));
+    meta_line(&mut lines, "confidence", confidence(&block.confidence));
     // Without `strings` the rule has no `strings:` section (harfanglab-1.0 1.14, #4222).
     if let Some(strings) = yara.strings.as_deref() {
         lines.push("    strings:".into());
@@ -917,7 +912,7 @@ pub(crate) fn addressed(writes: &mut Vec<Write>, uuid: &str, id: Option<&str>) {
 
 /// A Sigma rule whose `name` the tenant would refuse (`harfanglab_sigma_name`, over
 /// [`harfanglab::MAX_SIGMA_NAME`] characters): the rule has no body, and fails the dry run as it
-/// fails the deploy, at `name` (harfanglab-1.0 1.14, RFC 0043 §9). `validate` reports the same
+/// fails the deploy, at `name` (harfanglab-1.0 1.42, "Constraints"). `validate` reports the same
 /// finding, from the rule's model; compile reads only the block, so it checks the name itself.
 fn refuse_sigma_name(rule: &Rule, block: &HarfangLabConfig) -> Result<(), CompileError> {
     match harfanglab::sigma_name(&rule.name, Some(block)) {
@@ -1553,7 +1548,7 @@ mod tests {
 
     #[test]
     fn a_refused_os_or_score_has_no_body() {
-        // #4222 review: RFC 0043 §9, a rule a new code refuses fails the dry run and the deploy.
+        // #4222 review: harfanglab-1.0 1.42, a rule a new code refuses fails the dry run and the deploy.
         let refused = |meta: &str| {
             let text = format!(
                 "name: Loader\nmetadata:\n  uuid: 00000000-0000-4000-8005-000000000699\n\

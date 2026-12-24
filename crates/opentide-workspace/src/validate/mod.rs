@@ -118,6 +118,8 @@ impl Check {
                 "schema_missing",
                 "yaml_parse",
                 "missing_uuid",
+                "yara_signature_alias",
+                "yaral_section_alias",
                 "invalid_ref",
                 "vocab_unknown",
                 "config_enum_unknown",
@@ -150,7 +152,9 @@ impl Check {
             Self::Cve => &["invalid_cve"],
             Self::Queries => &[
                 "engine_unavailable",
+                // A file that does not load: its queries are not checked.
                 "yaml_parse",
+                "missing_uuid",
                 "scope_no_match",
                 "file_not_found",
             ],
@@ -286,6 +290,8 @@ pub const VALIDATION_CODES: &[&str] = &[
     "url_invalid",
     "vocab_unknown",
     "yaml_parse",
+    "yara_signature_alias",
+    "yaral_section_alias",
 ];
 
 /// `--queries`: how the queries check reports a query the engine rejects.
@@ -3261,10 +3267,9 @@ fn file_not_found(target: &str) -> Diagnostic {
 /// Whether a check's own findings fail it (`_status_for_check`).
 fn status(report: &Report, check: Check) -> &'static str {
     let failed = match check {
-        Check::Configuration => report
-            .issues
-            .iter()
-            .any(|issue| issue.object_type == "configuration"),
+        Check::Configuration => report.issues.iter().any(|issue| {
+            issue.object_type == "configuration" || issue.code == DRIFT_POLICY_INVALID
+        }),
         Check::Queries => report.issues.iter().any(|issue| {
             issue.context.get("source").and_then(ContextValue::as_str) == Some("engine")
                 || check.issue_codes().contains(&issue.code.as_str())
