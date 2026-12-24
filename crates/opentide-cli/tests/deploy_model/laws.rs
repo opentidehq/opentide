@@ -390,7 +390,15 @@ fn the_report_says_what_changed(world: &World, ran: &Ran) -> Verdict {
                 row.letter == letter && tenant.names().any(|name| name == row.tenant)
             });
             let told = rows.clone().next().is_some() || before == after;
-            let lie = rows.find(|row| !is_true(row, &before, &after));
+            // A create that was cut off left a copy without the marker, which a
+            // delete by name takes.
+            let mut held = ran.before[tenant.host].iter();
+            let half_made_went = held.any(|copy| {
+                copy.marker.is_none() && find(&ran.after[tenant.host], &copy.id).is_none()
+            });
+            let lie = rows.find(|row| {
+                !is_true(row, &before, &after) && !(row.action == "delete" && half_made_went)
+            });
             require!(
                 told && lie.is_none(),
                 "{}: the report does not say what happened to rule {letter}: {}\n  \
