@@ -5,7 +5,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::{
-    alert_parts, cap_terms, dedup_terms, maybe_terms, suppression_terms,
+    alert_parts, cap_terms, deciding, dedup_terms, maybe_terms, suppression_terms,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
@@ -977,13 +977,13 @@ adds! {
     }
 }
 
-/// The parts of the alert level that are terms.
+/// The terms that decide which alerts a rule raises, and with which rows.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     ensures
-        owns(r@) == alert_parts(alert_of(*of)),
+        owns(r@) == deciding(alert_of(*of)),
 )]
-pub fn parts_of_alert(of: &Alert) -> Vec<Own<'_>> {
+pub(crate) fn parts_deciding(of: &Alert) -> Vec<Own<'_>> {
     let mut all = Vec::new();
     proof! { lemma_alone(owns(all@)); }
     terms(&mut all, &of.group_by);
@@ -991,6 +991,28 @@ pub fn parts_of_alert(of: &Alert) -> Vec<Own<'_>> {
     of_dedup(&mut all, &of.dedup);
     of_consumed(&mut all, &of.consumes);
     of_suppression(&mut all, &of.suppression);
+    all
+}
+
+/// The parts of the alert level that are terms.
+#[verus_spec(r =>
+    ensures
+        owns(r@) == alert_parts(alert_of(*of)),
+)]
+pub fn parts_of_alert(of: &Alert) -> Vec<Own<'_>> {
+    let mut all = parts_deciding(of);
     columns(&mut all, &of.payload);
+    all
+}
+
+/// Some terms, as parts.
+#[verus_spec(r =>
+    ensures
+        owns(r@) == formal::some_terms(terms_of(*of)),
+)]
+pub(crate) fn parts_of_terms(of: &Vec<Term>) -> Vec<Own<'_>> {
+    let mut all = Vec::new();
+    proof! { lemma_alone(owns(all@)); }
+    terms(&mut all, of);
     all
 }

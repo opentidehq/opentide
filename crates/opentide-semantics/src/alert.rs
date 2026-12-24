@@ -8,6 +8,8 @@ use vstd::prelude::*;
 use crate::brought::names_of;
 use crate::env::*;
 #[cfg(verus_keep_ghost)]
+use crate::formed::alert_parts;
+#[cfg(verus_keep_ghost)]
 use crate::function::{different, present, sorted};
 use crate::keys::*;
 use crate::meaning::*;
@@ -17,7 +19,7 @@ use crate::module::{Alert as Rule, Dedup, Module, Schedule};
 #[cfg(verus_keep_ghost)]
 use crate::nodes::named;
 #[cfg(verus_keep_ghost)]
-use crate::part::{At, Part, Parts, Way, at, maybe_order, part_at, set_terms, some_terms};
+use crate::part::{At, Part, Way, at, part_at};
 #[cfg(verus_keep_ghost)]
 use crate::text::{civil, day_number, digits_value};
 use crate::value::*;
@@ -86,28 +88,6 @@ pub open spec fn is_read(m: Module, source: Text) -> bool {
 /// Whether a part is a `source` or `alerts` node that names a source.
 pub open spec fn is_named(of: Part, source: Text) -> bool {
     of matches Part::Plan(p) && names_of(p) matches Some(names) && named(names, source)
-}
-
-/// The terms that decide which alerts a rule raises, and with which rows.
-pub open spec fn deciding(rule: Rule) -> Parts {
-    some_terms(rule.group_by) + (match rule.consumes {
-        Some(per) => some_terms(per),
-        None => Seq::empty(),
-    }) + (match rule.dedup {
-        Some(Dedup::SameValues(of, _)) | Some(Dedup::Joins(_, _, of)) => some_terms(of),
-        _ => Seq::empty(),
-    }) + (match rule.suppression {
-        Some((_, by, _)) => some_terms(by.terms),
-        None => Seq::empty(),
-    }) + (match rule.cap {
-        Some(cap) => maybe_order(cap.order),
-        None => Seq::empty(),
-    })
-}
-
-/// Every term of a rule: those, and its payload's.
-pub open spec fn alert_parts(rule: Rule) -> Parts {
-    deciding(rule) + set_terms(rule.payload)
 }
 
 /// The moments a schedule runs at, in order.

@@ -13,6 +13,8 @@ use crate::demand::{lemma_fewer, near};
 #[cfg(verus_keep_ghost)]
 use crate::depends::lemma_table;
 use crate::env::*;
+#[cfg(verus_keep_ghost)]
+use crate::formed::{self, alert_parts, cap_terms, deciding, maybe_terms, suppression_terms};
 use crate::keys::*;
 #[cfg(verus_keep_ghost)]
 use crate::lineage::*;
@@ -323,24 +325,11 @@ proof fn lemma_all_settled(w: World, v: World, rule: Rule, columns: Columns)
 {
     hide(settled);
     hide(some_terms);
-    hide(maybe_order);
     let a = some_terms(rule.group_by);
-    let b = match rule.consumes {
-        Some(per) => some_terms(per),
-        None => Seq::empty(),
-    };
-    let c = match rule.dedup {
-        Some(Dedup::SameValues(of, _)) | Some(Dedup::Joins(_, _, of)) => some_terms(of),
-        _ => Seq::empty(),
-    };
-    let d = match rule.suppression {
-        Some((_, by, _)) => some_terms(by.terms),
-        None => Seq::empty(),
-    };
-    let e = match rule.cap {
-        Some(cap) => maybe_order(cap.order),
-        None => Seq::empty(),
-    };
+    let b = cap_terms(rule.cap);
+    let c = formed::dedup_terms(rule.dedup);
+    let d = maybe_terms(rule.consumes);
+    let e = suppression_terms(rule.suppression);
     assert(deciding(rule) == a + b + c + d + e);
     settled_and(w, v, a + b + c + d, e, columns);
     settled_and(w, v, a + b + c, d, columns);

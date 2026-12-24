@@ -407,11 +407,16 @@ pub open spec fn suppression_terms(of: Option<(Choice<int>, Keyed, bool)>) -> Pa
     }
 }
 
-/// The parts of the alert level that are terms.
-pub open spec fn alert_parts(rule: Alert) -> Parts {
+/// The terms that decide which alerts a rule raises, and with which rows.
+pub open spec fn deciding(rule: Alert) -> Parts {
     some_terms(rule.group_by) + cap_terms(rule.cap) + dedup_terms(rule.dedup) + maybe_terms(
         rule.consumes,
-    ) + suppression_terms(rule.suppression) + set_terms(rule.payload)
+    ) + suppression_terms(rule.suppression)
+}
+
+/// The parts of the alert level that are terms: those, and its payload's.
+pub open spec fn alert_parts(rule: Alert) -> Parts {
+    deciding(rule) + set_terms(rule.payload)
 }
 
 /// Those of the times a window is read again.

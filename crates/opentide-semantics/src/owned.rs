@@ -28,8 +28,9 @@ use crate::module::*;
 use crate::part::{Part, Parts};
 #[cfg(verus_keep_ghost)]
 use crate::part::{
-    aggregate_own, aggregate_parts, each_aggregate, each_order, each_pair, frame_terms, key_terms,
-    maybe_predicate, maybe_term, one_term, order_terms, parts, set_terms, some_terms,
+    Way, aggregate_own, aggregate_parts, each_aggregate, each_order, each_pair, frame_terms,
+    key_terms, maybe_predicate, maybe_term, one_term, order_terms, part_at, parts, set_terms,
+    some_terms,
 };
 use crate::value::*;
 #[cfg(verus_keep_ghost)]
@@ -52,6 +53,136 @@ pub open spec fn own_of(of: Parts, side: Option<Text>) -> Columns {
         ),
         whole: exists|i: int|
             0 <= i < of.len() && !((#[trigger] of[i]).0 is Plan) && asks(of[i].0, side).whole,
+    }
+}
+
+/// What a part asks by itself, apart from what those in it do.
+pub open spec fn itself_asks(of: Part, side: Option<Text>) -> Columns {
+    Columns {
+        names: ISet::new(|c: Text| crate::demand::asks_itself(of, side, c)),
+        whole: crate::demand::asks_whole(of, side),
+    }
+}
+
+/// A column a part in it asks for, a part does.
+proof fn lemma_more_names(of: Part, side: Option<Text>, i: int, c: Text)
+    requires
+        0 <= i < parts(of).len(),
+        !(parts(of)[i].0 is Plan),
+        asks(parts(of)[i].0, side).names.contains(c),
+    ensures
+        asks(of, side).names.contains(c),
+{
+    hide(parts);
+    let next = parts(of)[i].0;
+    let way = choose|way: Way| #[trigger]
+        part_at(next, way) is Some && on_the_row(next, way) && asks_itself(
+            part_at(next, way)->0,
+            side,
+            c,
+        );
+    let longer = seq![i as nat] + way;
+    assert(longer.skip(1) =~= way);
+    assert(part_at(of, longer) == part_at(next, way) && on_the_row(of, longer));
+}
+
+/// A part asks for what it does by itself, and what those in it do.
+pub proof fn lemma_asks_is(of: Part, side: Option<Text>)
+    ensures
+        asks(of, side) == itself_asks(of, side).and(own_of(parts(of), side)),
+{
+    hide(parts);
+    crate::demand::lemma_asks_own(of, side);
+    let (all, both) = (asks(of, side), itself_asks(of, side).and(own_of(parts(of), side)));
+    assert forall|i: int|
+        0 <= i < parts(of).len() && !((#[trigger] parts(of)[i]).0 is Plan) implies asks(
+        parts(of)[i].0,
+        side,
+    ).within(all) by {
+        crate::demand::lemma_asks_more(of, side, i);
+    }
+    assert forall|way: Way| #[trigger] part_at(of, way) is Some && on_the_row(of, way) implies {
+        ||| part_at(of, way) == Some(of)
+        ||| exists|i: int|
+            0 <= i < parts(of).len() && !((#[trigger] parts(of)[i]).0 is Plan) && part_at(
+                parts(of)[i].0,
+                way.skip(1),
+            ) == part_at(of, way) && on_the_row(parts(of)[i].0, way.skip(1))
+    } by {
+        if way.len() > 0 {
+            let i = way[0] as int;
+            assert(!(parts(of)[i].0 is Plan));
+        }
+    }
+    let own = own_of(parts(of), side);
+    assert forall|c: Text| #[trigger] all.names.contains(c) implies both.names.contains(c) by {
+        let way = choose|way: Way| #[trigger]
+            part_at(of, way) is Some && on_the_row(of, way) && asks_itself(
+                part_at(of, way)->0,
+                side,
+                c,
+            );
+        if part_at(of, way) != Some(of) {
+            let i = choose|i: int|
+                0 <= i < parts(of).len() && !((#[trigger] parts(of)[i]).0 is Plan) && part_at(
+                    parts(of)[i].0,
+                    way.skip(1),
+                ) == part_at(of, way) && on_the_row(parts(of)[i].0, way.skip(1));
+            assert(asks(parts(of)[i].0, side).names.contains(c));
+            assert(own.names.contains(c));
+        }
+    }
+    assert forall|c: Text| #[trigger] both.names.contains(c) implies all.names.contains(c) by {
+        if own.names.contains(c) {
+            let i = choose|i: int|
+                0 <= i < parts(of).len() && !((#[trigger] parts(of)[i]).0 is Plan) && asks(
+                    parts(of)[i].0,
+                    side,
+                ).names.contains(c);
+            assert(asks(parts(of)[i].0, side).within(all));
+            crate::demand::lemma_asks_more(of, side, i);
+            lemma_more_names(of, side, i, c);
+        }
+    }
+    assert(all.names =~= both.names);
+}
+
+/// Some parts and one more.
+pub proof fn lemma_own_push(of: Parts, more: (Part, Seq<crate::part::Role>), side: Option<Text>)
+    ensures
+        own_of(of.push(more), side) == own_of(of, side).and(
+            if more.0 is Plan {
+                Columns::none()
+            } else {
+                asks(more.0, side)
+            },
+        ),
+{
+    hide(asks);
+    let all = of.push(more);
+    assert(all[of.len() as int] == more);
+    assert forall|i: int| 0 <= i < of.len() implies #[trigger] all[i] == of[i] by {}
+    let one = if more.0 is Plan {
+        Columns::none()
+    } else {
+        asks(more.0, side)
+    };
+    let (a, b) = (own_of(all, side), own_of(of, side).and(one));
+    assert forall|c: Text| a.names.contains(c) == b.names.contains(c) by {
+        if own_of(of, side).names.contains(c) {
+            let i = choose|i: int|
+                0 <= i < of.len() && !((#[trigger] of[i]).0 is Plan) && asks(
+                    of[i].0,
+                    side,
+                ).names.contains(c);
+            assert(all[i] == of[i]);
+        }
+    }
+    assert(a.names =~= b.names);
+    if own_of(of, side).whole {
+        let i = choose|i: int|
+            0 <= i < of.len() && !((#[trigger] of[i]).0 is Plan) && asks(of[i].0, side).whole;
+        assert(all[i] == of[i]);
     }
 }
 

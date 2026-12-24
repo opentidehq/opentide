@@ -34,6 +34,9 @@ would be a hole in this one.
 | `position` | what a part stands under on each way to it from `main`: `position` (M7; that an empty one is strict is `opentide_semantics::strict`) |
 | `provenance` | the `source` and `alerts` nodes whose events may stand behind a plan's rows: `provenance` (M5; that no others do is `opentide_semantics::provenance`) |
 | `missing` | whether a filter's row stays, goes or depends on other tests when a tested value is missing: `missing_in_place` (M8; that it does is `opentide_semantics::missing`) |
+| `reads` | what a module reads of its sources, `reads`, what decides its alerts, `decides`, and where a column of `main` comes from, `lineage` (M6; that nothing else matters is `opentide_semantics::traced`) |
+| `asked`, `demand` | columns as a list the code can hold (some, or every one but some), and what a part asks of a row and a node of each of its inputs |
+| `going`, `steps`, `lineage`, `settled` | the walk that finds it: through each plan once, those that refer to others first, with all that is asked of a plan there when its turn comes |
 | `check` | all of it together: `check`, `Fault` (M3) |
 
 ## Invariants

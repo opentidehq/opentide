@@ -37,6 +37,7 @@ pub mod env;
 pub mod equation;
 pub mod explained;
 pub mod filled;
+pub mod followed;
 pub mod form;
 pub mod formed;
 pub mod function;

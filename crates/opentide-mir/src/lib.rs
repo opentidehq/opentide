@@ -11,6 +11,12 @@
 //! gives a text that reads back as the same module; [`check`] says whether a
 //! module made in Rust is well formed; and [`read_text`] reads any JSON.
 //!
+//! And it says what a module depends on: [`provenance`], the sources behind the
+//! rows of a plan; [`reads()`], [`decides`] and [`lineage()`], the columns of
+//! their events that its alerts, or one column, are made from; [`position`],
+//! what a part stands under; and [`missing_in_place`], what becomes of a row
+//! that lacks a tested value.
+//!
 //! Verus: out of scope (rule 1): the list of the modules; every function is in them, and proved
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 #![expect(
@@ -47,17 +53,21 @@
 
 mod address;
 mod alert;
+mod asked;
 mod canonical;
 mod check;
 mod checked;
 mod constant;
+mod demand;
 mod explained;
 mod form;
 mod free;
 mod gather;
 mod gathered;
+mod going;
 mod heights;
 mod json;
+mod lineage;
 mod missing;
 mod module;
 mod moment;
@@ -69,8 +79,11 @@ mod part;
 mod position;
 mod provenance;
 mod read;
+mod reads;
 mod rules;
+mod settled;
 mod shape;
+mod steps;
 mod tall;
 mod value;
 mod view;
@@ -81,8 +94,10 @@ mod words;
 mod write;
 
 pub use address::{Network, network};
+pub use asked::Asked;
 pub use check::{Fault, Where, check};
 pub use checked::{Checked, read};
+pub use going::Read;
 pub use json::{Json, Kind};
 pub use missing::{InPlace, missing_in_place};
 pub use module::*;
@@ -91,6 +106,7 @@ pub use part::{Own, Part, parts, parts_of_alert};
 pub use position::{MOST_POSITIONS, TooMany, position};
 pub use provenance::{Origin, provenance};
 pub use read::{DEEPEST, read_text};
+pub use reads::{decides, lineage, reads};
 pub use shape::Problem;
 pub use value::Value;
 pub use walk::{Found, all_parts};
