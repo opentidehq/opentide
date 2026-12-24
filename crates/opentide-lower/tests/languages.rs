@@ -1,5 +1,11 @@
 //! Every language's lowering, held to the same three things: `common` says what.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "a panic is how a test fails, also in the helpers outside #[test]"
+)]
+
 mod common;
 
 /// The runner itself: a case that is wrong is found, so that one that passes
@@ -54,4 +60,105 @@ mod runner {
             assert_eq!(said(wrong).len(), 1, "{wrong}");
         }
     }
+}
+
+mod esql {
+    use std::path::PathBuf;
+
+    use opentide_esql::Catalog;
+    use opentide_lower::esql::{Context, lower, profile};
+    use serde::Deserialize;
+
+    use crate::common::{Case, cases, census, corpus, root};
+
+    /// What a case gives beside its query.
+    #[derive(Debug, Default, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct With {
+        limit: Option<u32>,
+    }
+
+    fn context(case: &Case) -> Context {
+        let with: Option<With> = serde_json::from_value(case.with.clone()).unwrap();
+        Context {
+            limit: with.unwrap_or_default().limit,
+        }
+    }
+
+    #[test]
+    fn every_entry_has_a_row() {
+        let catalogue = Catalog::cached();
+        let commands = catalogue.commands.iter().map(|c| ("command", &c.name));
+        let functions = catalogue.functions.iter().map(|f| ("function", &f.name));
+        let operators = catalogue.operators.iter().map(|o| ("operator", &o.name));
+        let types = catalogue.types.iter().map(|t| ("type", &t.name));
+        census(
+            profile(),
+            commands
+                .chain(functions)
+                .chain(operators)
+                .chain(types)
+                .map(|(of, name)| (of, name.clone())),
+            &[],
+        );
+    }
+
+    #[test]
+    fn a_query_gives_what_elasticsearch_gives() {
+        cases(profile(), |case| lower(&case.query, context(case)));
+    }
+
+    /// The queries of the corpus that parse.
+    #[test]
+    fn every_query_lowers() {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(root().join("crates/testdata/corpus/esql"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        files.sort();
+        let queries: Vec<(String, String)> = files
+            .iter()
+            .map(|path| {
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                (name, std::fs::read_to_string(path).unwrap())
+            })
+            .filter(|(_, query)| opentide_esql::parses(query))
+            .collect();
+        corpus(profile(), &queries, |query| {
+            lower(query, Context::default())
+        });
+    }
+
+    /// Elastic's public rules, whose licence keeps them out of this repository:
+    /// a file of `{"lang", "id", "query"}` lines that `OPENTIDE_ELASTIC_RULES`
+    /// names.
+    #[test]
+    #[ignore = "needs the rules: OPENTIDE_ELASTIC_RULES"]
+    fn every_public_rule_lowers() {
+        crate::elastic_rules("esql", profile(), |query| lower(query, Context::default()));
+    }
+}
+
+/// Lowers the rules of one language in the file that `OPENTIDE_ELASTIC_RULES`
+/// names.
+fn elastic_rules(
+    language: &str,
+    profile: &opentide_lower::profile::Profile,
+    lower: impl Fn(&str) -> Result<opentide_lower::session::Lowered, opentide_lower::session::Refused>,
+) {
+    #[derive(serde::Deserialize)]
+    struct Rule {
+        id: String,
+        lang: String,
+        query: String,
+    }
+    let path = std::env::var("OPENTIDE_ELASTIC_RULES").unwrap();
+    let queries: Vec<(String, String)> = std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Rule>(line).unwrap())
+        .filter(|rule| rule.lang == language)
+        .map(|rule| (rule.id, rule.query))
+        .collect();
+    common::corpus_as(profile, "rules", &queries, lower);
 }

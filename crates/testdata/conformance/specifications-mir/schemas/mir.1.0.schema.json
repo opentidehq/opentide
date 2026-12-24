@@ -197,14 +197,21 @@
           "items": {"type": "array", "prefixItems": [{"$ref": "#/$defs/name"}, {"$ref": "#/$defs/term"}], "items": false, "minItems": 2}
         },
         "keep": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+        "keep_like": {"type": "array", "items": {"$ref": "#/$defs/name"}},
         "drop": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+        "drop_like": {"type": "array", "items": {"$ref": "#/$defs/name"}},
         "at": {"$ref": "#/$defs/at"},
         "via": {"$ref": "#/$defs/via"},
         "written": {"type": "string"},
         "node": {"const": "map"}
       },
       "additionalProperties": false,
-      "not": {"required": ["keep", "drop"]}
+      "not": {
+        "allOf": [
+          {"anyOf": [{"required": ["keep"]}, {"required": ["keep_like"]}]},
+          {"anyOf": [{"required": ["drop"]}, {"required": ["drop_like"]}]}
+        ]
+      }
     },
     "node_expand": {
       "type": "object",

@@ -4046,6 +4046,8 @@ dependencies = [
  "opentide-cql",
  "opentide-datadog",
  "opentide-dataset",
+ "opentide-ecs",
+ "opentide-esql",
  "opentide-exabeam",
  "opentide-falco",
  "opentide-mir",

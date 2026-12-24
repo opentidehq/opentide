@@ -1,0 +1,34 @@
+---
+source: crates/opentide-lower/tests/common/mod.rs
+---
+447 queries: 108 with neither, 338 with a box, 5 with an open value
+   267  box _version (closed)
+    84  box KEEP (unsupported)
+    57  box KQL (unsupported)
+    55  box TO_STRING (unsupported)
+    24  box DISSECT (unsupported)
+    17  box TO_DATETIME (unsupported)
+    15  box TO_DOUBLE (unsupported)
+    14  box TO_LONG (unsupported)
+    12  box URL_DECODE (unsupported)
+    10  box COMPLETION (closed)
+     9  box JSON_EXTRACT (unsupported)
+     8  box IP_LOCATION (closed)
+     8  box ST_DISTANCE (unsupported)
+     8  box ST_X (unsupported)
+     8  box ST_Y (unsupported)
+     8  box TO_GEOPOINT (unsupported)
+     7  box GROK (unsupported)
+     6  box _source (closed)
+     5  box TO_INTEGER (unsupported)
+     4  box TO_IP (unsupported)
+     4  box URI_PARTS (unsupported)
+     4  open esql:mapping
+     3  box MATCH (unsupported)
+     3  box MV_ZIP (unsupported)
+     2  box FROM_BASE64 (unsupported)
+     1  box SPACE (unsupported)
+     1  box SUBSTRING (unsupported)
+     1  box URL_ENCODE_COMPONENT (unsupported)
+     1  box _ignored (closed)
+     1  open esql:whole_numbers

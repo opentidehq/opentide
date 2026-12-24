@@ -1233,6 +1233,8 @@ mod tests {
                 ("opentide-cql", None),
                 ("opentide-datadog", None),
                 ("opentide-dataset", None),
+                ("opentide-ecs", None),
+                ("opentide-esql", None),
                 ("opentide-exabeam", None),
                 ("opentide-falco", None),
                 ("opentide-mir", None),

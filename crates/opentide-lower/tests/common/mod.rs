@@ -52,6 +52,8 @@ pub struct Case {
     pub with: Value,
     /// The rows of the profile that it is a case of: `function::lower`.
     covers: Vec<String>,
+    /// How it is known, which every case has to say.
+    #[expect(dead_code, reason = "reading it is the check that a case says it")]
     says: Says,
     /// The page, the measurement, or why it is so by hand.
     source: String,
@@ -353,6 +355,16 @@ pub fn corpus(
     queries: &[(String, String)],
     lower: impl Fn(&str) -> Result<Lowered, Refused>,
 ) {
+    corpus_as(profile, "corpus", queries, lower);
+}
+
+/// [`corpus`], whose snapshot has another name.
+pub fn corpus_as(
+    profile: &Profile,
+    name: &str,
+    queries: &[(String, String)],
+    lower: impl Fn(&str) -> Result<Lowered, Refused>,
+) {
     assert!(!queries.is_empty(), "no queries");
     let mut wrong = Vec::new();
     let mut parts: BTreeMap<String, usize> = BTreeMap::new();
@@ -404,7 +416,7 @@ pub fn corpus(
     for (name, count) in parts {
         writeln!(table, "{count:>6}  {name}").unwrap();
     }
-    snapshot(&profile.language, "corpus", &table);
+    snapshot(&profile.language, name, &table);
 }
 
 /// Eight places to cut a query at, spread over it.

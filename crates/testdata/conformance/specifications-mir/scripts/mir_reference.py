@@ -649,12 +649,13 @@ class Run:
         if name == "list_concat":
             return [v for a in args if a is not MISSING for v in listed(a)]
         if name in ("least", "greatest"):
-            args = [a for a in args if a is not MISSING]
+            args = [one_value(a) for a in args if a is not MISSING]
             return MISSING if not args or any(isinstance(a, list) for a in args) else (min if name == "least" else max)(args, key=key)
         if name == "concat" and "missing" in term and term["missing"] != "spread":
             args = [term["missing"] if a is MISSING else a for a in args]
         if any(a is MISSING for a in args):
             return MISSING
+        args = args if name in ANY_VALUE else [one_value(a) for a in args]
         if name not in ANY_VALUE and any(isinstance(a, list) for a in args) and not (name == "cast" and term["to"] == "list"):
             if term.get("lists") != "each" or any(isinstance(a, list) for a in args[1:]):
                 return MISSING
@@ -946,8 +947,8 @@ class Run:
 
     def test(self, p: dict, scope: Scope) -> bool | None:
         """A comparison; ``None`` inside means undecided."""
-        tested = self.term(p["test"], scope)
-        values = self.compared([self.term(v, scope) for v in p["values"]], self.option(p.get("elements"), "any"))
+        tested = one_value(self.term(p["test"], scope))
+        values = self.compared([one_value(self.term(v, scope)) for v in p["values"]], self.option(p.get("elements"), "any"))
         if tested is MISSING and "both_missing" in p and any(v is MISSING for v in values):
             return truth(self.option(p["both_missing"]))
         match = kleene_any if self.option(p.get("match"), "any") == "any" else kleene_all
@@ -1076,7 +1077,7 @@ class Run:
     def node_map(self, node: dict, outer: Scope | None) -> list[Tuple]:
         out = []
         for row, behind in self.plan(node["input"], outer):
-            stay = {k: v for k, v in row.items() if k in node.get("keep", row) and k not in node.get("drop", ())}
+            stay = {k: v for k, v in row.items() if stays(node, k)}
             out.append(({**stay, **{c: self.term(t, Scope(row, outer)) for c, t in node["set"]}}, behind))
         return out
 
@@ -1758,10 +1759,24 @@ def format_number(value: Any, term: dict) -> Any:
     return ("-" if text.startswith("-") else "") + whole + (f".{rest}" if rest else "")
 
 
+def fits(name: str, pattern: str) -> bool:
+    """Whether a pattern, in which only ``*`` is special and is any text, is the whole name."""
+    return re.fullmatch(".*".join(map(re.escape, pattern.split("*"))), name, re.DOTALL) is not None
+
+
+def stays(node: dict, name: str) -> bool:
+    """Whether a ``map`` lets an input column through."""
+
+    def has(side: str) -> bool:
+        patterns = () if hidden(name) else node.get(f"{side}_like", ())
+        return name in node.get(side, ()) or any(fits(name, p) for p in patterns)
+
+    return has("keep") if "keep" in node or "keep_like" in node else not has("drop")
+
+
 def named(source: str, names: list[str]) -> bool:
     """Whether one of the names, in which ``*`` is any text, is the source's; a leading ``-`` leaves sources out."""
-    fits = lambda name: re.fullmatch(".*".join(map(re.escape, name.split("*"))), source, re.DOTALL) is not None  # noqa: E731
-    return any(fits(n) for n in names if n[0] != "-") and not any(fits(n[1:]) for n in names if n[0] == "-")
+    return any(fits(source, n) for n in names if n[0] != "-") and not any(fits(source, n[1:]) for n in names if n[0] == "-")
 
 
 def glob(text: str, pattern: str, fold: Any, wildcards: str) -> bool:
