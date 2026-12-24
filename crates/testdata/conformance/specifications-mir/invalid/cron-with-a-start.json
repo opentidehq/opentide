@@ -1,0 +1,29 @@
+{
+  "about": "a cron with a start, which only a recurrence has",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "source",
+        "name": "events"
+      }
+    },
+    "alert": {
+      "schedule": {
+        "times": [
+          {
+            "in": "cron",
+            "text": "0 9 * * *",
+            "zone": "UTC",
+            "start": "2026-01-01T00:00:00"
+          }
+        ],
+        "lookback": "10m"
+      },
+      "unit": "run"
+    }
+  },
+  "says": "schedule"
+}

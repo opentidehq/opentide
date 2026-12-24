@@ -1,5 +1,5 @@
 ---
-source: crates/opentide-lower/tests/common/mod.rs
+source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
 ## FROM t METADATA _id | KEEP _id, id
 FROM t METADATA _id | KEEP _id, id
@@ -2036,3 +2036,107 @@ FROM rv | WHERE @timestamp > "2024-03-06T10:16:59.999999Z" | KEEP id
 ## FROM rv | WHERE @timestamp == "2024-03-06T10:17:00.000500Z" | KEEP id
 FROM rv | WHERE @timestamp == "2024-03-06T10:17:00.000500Z" | KEEP id
 {"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[62,69],"input":{"at":[10,59],"input":{"at":[0,7],"name":"rv","node":"source"},"node":"filter","where":{"at":[16,59],"missing":"unknown","op":"eq","test":{"at":[16,26],"field":"$time"},"values":[{"const":"2024-03-06T10:17:00Z","type":"time"}]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## columns by pattern: KEEP a*
+FROM kd | KEEP a*
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[10,17],"input":{"at":[0,7],"name":"kd","node":"source"},"keep":[],"keep_like":["a*"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## columns by pattern: KEEP a*, id
+FROM kd | KEEP a*, id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[10,21],"input":{"at":[0,7],"name":"kd","node":"source"},"keep":["id"],"keep_like":["a*"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## columns by pattern: KEEP a.*
+FROM kd | KEEP a.*
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[10,18],"input":{"at":[0,7],"name":"kd","node":"source"},"keep":[],"keep_like":["a.*"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## columns by pattern: KEEP *b*
+FROM kd | KEEP *b*
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[10,18],"input":{"at":[0,7],"name":"kd","node":"source"},"keep":[],"keep_like":["*b*"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## columns by pattern: KEEP a*b, id
+FROM kd | KEEP a*b, id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[10,22],"input":{"at":[0,7],"name":"kd","node":"source"},"keep":["id"],"keep_like":["a*b"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## columns by pattern: KEEP *a, id
+FROM kd | KEEP *a, id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[10,21],"input":{"at":[0,7],"name":"kd","node":"source"},"keep":["id"],"keep_like":["*a"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## columns by pattern: KEEP a*, *
+FROM kd | KEEP a*, *
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[10,20],"input":{"at":[0,7],"name":"kd","node":"source"},"node":"map","set":[["@timestamp",{"field":"$time"}]]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## columns by pattern: DROP a*
+FROM kd | DROP a*
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"input":{"at":[10,17],"drop":[],"drop_like":["a*"],"input":{"at":[0,7],"name":"kd","node":"source"},"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]},"node":"map","set":[["@timestamp",{"field":"$time"}]]}},"profile":"esql/1"}
+
+## columns by pattern: DROP a.*
+FROM kd | DROP a.*
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"input":{"at":[10,18],"drop":[],"drop_like":["a.*"],"input":{"at":[0,7],"name":"kd","node":"source"},"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]},"node":"map","set":[["@timestamp",{"field":"$time"}]]}},"profile":"esql/1"}
+
+## columns by pattern: DROP *a
+FROM kd | DROP *a
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"input":{"at":[10,17],"drop":[],"drop_like":["*a"],"input":{"at":[0,7],"name":"kd","node":"source"},"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]},"node":"map","set":[["@timestamp",{"field":"$time"}]]}},"profile":"esql/1"}
+
+## columns by pattern: DROP a*, id
+FROM kd | DROP a*, id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"input":{"at":[10,21],"drop":["id"],"drop_like":["a*"],"input":{"at":[0,7],"name":"kd","node":"source"},"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]},"node":"map","set":[["@timestamp",{"field":"$time"}]]}},"profile":"esql/1"}
+
+## columns by pattern: DROP *b*, id
+FROM kd | DROP *b*, id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"input":{"at":[10,22],"drop":["id"],"drop_like":["*b*"],"input":{"at":[0,7],"name":"kd","node":"source"},"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]},"node":"map","set":[["@timestamp",{"field":"$time"}]]}},"profile":"esql/1"}
+
+## columns by pattern: KEEP a*, b* | DROP *b
+FROM kd | KEEP a*, b* | DROP *b
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[24,31],"drop":[],"drop_like":["*b"],"input":{"at":[10,21],"input":{"at":[0,7],"name":"kd","node":"source"},"keep":[],"keep_like":["a*","b*"],"node":"map","set":[]},"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## columns by pattern: DROP a* | KEEP b*
+FROM kd | DROP a* | KEEP b*
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[20,27],"input":{"at":[10,17],"drop":[],"drop_like":["a*"],"input":{"at":[0,7],"name":"kd","node":"source"},"node":"map","set":[]},"keep":[],"keep_like":["b*"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## columns by pattern: EVAL ax = ab + 1 | KEEP a*
+FROM kd | EVAL ax = ab + 1 | KEEP a*
+{"alert":null,"bounds":[{"max":{"from":"engine","value":2147483647},"name":"integer","reason":"Elasticsearch gives null for a result of `integer` numbers past 32 bits; the module's numbers have 64."}],"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[29,36],"input":{"at":[10,26],"input":{"at":[0,7],"name":"kd","node":"source"},"node":"map","set":[["ax",{"args":[{"at":[20,22],"field":"ab"},{"at":[25,26],"const":1}],"at":[20,26],"call":"add"}]]},"keep":["ax"],"keep_like":["a*"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## columns by pattern: EVAL ab = ab + 1 | KEEP a*
+FROM kd | EVAL ab = ab + 1 | KEEP a*
+{"alert":null,"bounds":[{"max":{"from":"engine","value":2147483647},"name":"integer","reason":"Elasticsearch gives null for a result of `integer` numbers past 32 bits; the module's numbers have 64."}],"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[29,36],"input":{"at":[10,26],"input":{"at":[0,7],"name":"kd","node":"source"},"node":"map","set":[["ab",{"args":[{"at":[20,22],"field":"ab"},{"at":[25,26],"const":1}],"at":[20,26],"call":"add"}]]},"keep":["ab"],"keep_like":["a*"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## columns by pattern: EVAL ax = ab + 1 | DROP a*
+FROM kd | EVAL ax = ab + 1 | DROP a*
+{"alert":null,"bounds":[{"max":{"from":"engine","value":2147483647},"name":"integer","reason":"Elasticsearch gives null for a result of `integer` numbers past 32 bits; the module's numbers have 64."}],"language":"esql","mir":"1.0","plans":{"main":{"input":{"input":{"at":[29,36],"drop":["ax"],"drop_like":["a*"],"input":{"at":[10,26],"input":{"at":[0,7],"name":"kd","node":"source"},"node":"map","set":[["ax",{"args":[{"at":[20,22],"field":"ab"},{"at":[25,26],"const":1}],"at":[20,26],"call":"add"}]]},"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]},"node":"map","set":[["@timestamp",{"field":"$time"}]]}},"profile":"esql/1"}
+
+## columns by pattern: EVAL ax = ab + 1 | DROP ab | KEEP a*
+FROM kd | EVAL ax = ab + 1 | DROP ab | KEEP a*
+{"alert":null,"bounds":[{"max":{"from":"engine","value":2147483647},"name":"integer","reason":"Elasticsearch gives null for a result of `integer` numbers past 32 bits; the module's numbers have 64."}],"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[39,46],"input":{"at":[29,36],"drop":["ab"],"input":{"at":[10,26],"input":{"at":[0,7],"name":"kd","node":"source"},"node":"map","set":[["ax",{"args":[{"at":[20,22],"field":"ab"},{"at":[25,26],"const":1}],"at":[20,26],"call":"add"}]]},"node":"map","set":[]},"keep":["ax"],"keep_like":["a*"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## columns by pattern: RENAME aa AS q | KEEP a*
+FROM kd | RENAME aa AS q | KEEP a*
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[27,34],"input":{"at":[10,24],"drop":["aa"],"input":{"at":[0,7],"name":"kd","node":"source"},"node":"map","set":[["q",{"field":"aa"}]]},"keep":[],"keep_like":["a*"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## columns by pattern: RENAME b AS a1 | KEEP a*
+FROM kd | RENAME b AS a1 | KEEP a*
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[27,34],"input":{"at":[10,24],"drop":["b"],"input":{"at":[0,7],"name":"kd","node":"source"},"node":"map","set":[["a1",{"field":"b"}]]},"keep":["a1"],"keep_like":["a*"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## columns by pattern: RENAME b AS a1 | DROP a*
+FROM kd | RENAME b AS a1 | DROP a*
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"input":{"at":[27,34],"drop":["a1"],"drop_like":["a*"],"input":{"at":[10,24],"drop":["b"],"input":{"at":[0,7],"name":"kd","node":"source"},"node":"map","set":[["a1",{"field":"b"}]]},"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]},"node":"map","set":[["@timestamp",{"field":"$time"}]]}},"profile":"esql/1"}
+
+## columns by pattern: KEEP a* | WHERE ab > 2
+FROM kd | KEEP a* | WHERE ab > 2
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[20,32],"input":{"at":[10,17],"input":{"at":[0,7],"name":"kd","node":"source"},"keep":[],"keep_like":["a*"],"node":"map","set":[]},"node":"filter","where":{"at":[26,32],"elements":"single","missing":"unknown","op":"gt","test":{"at":[26,28],"field":"ab"},"values":[{"at":[31,32],"const":2}]}},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## columns by pattern: KEEP a* | EVAL z = ab | KEEP z*, aa
+FROM kd | KEEP a* | EVAL z = ab | KEEP z*, aa
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[34,45],"input":{"at":[20,31],"input":{"at":[10,17],"input":{"at":[0,7],"name":"kd","node":"source"},"keep":[],"keep_like":["a*"],"node":"map","set":[]},"node":"map","set":[["z",{"at":[29,31],"field":"ab"}]]},"keep":["aa","z"],"keep_like":["z*"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## columns by pattern: KEEP `a.c`, *d
+FROM kd | KEEP `a.c`, *d
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[10,24],"input":{"at":[0,7],"name":"kd","node":"source"},"keep":["a.c"],"keep_like":["*d"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## columns by pattern: KEEP @*
+FROM kd | KEEP @*
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[10,17],"input":{"at":[0,7],"name":"kd","node":"source"},"keep":[],"keep_like":["@*"],"node":"map","set":[["@timestamp",{"field":"$time"}]]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## columns by pattern: DROP @*
+FROM kd | DROP @*
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[10,17],"drop":[],"drop_like":["@*"],"input":{"at":[0,7],"name":"kd","node":"source"},"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}

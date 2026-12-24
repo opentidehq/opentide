@@ -69,6 +69,10 @@ pub struct Case {
     ids: Option<Vec<String>>,
     /// Else the columns of the rows it gives.
     rows: Option<Vec<Value>>,
+    /// Whether its module is left out of the snapshot: where cases are many, a few
+    /// show what the modules are like, and the rows hold the others.
+    #[serde(default)]
+    quiet: bool,
     /// Else that it fails the run.
     #[serde(default)]
     stops: bool,
@@ -138,8 +142,21 @@ fn value(module: &Checked) -> Value {
     serde_json::from_str(&module.write()).unwrap()
 }
 
-/// What the evaluator says is wrong with some cases.
+/// What the evaluator says is wrong with some cases, four parts of them at once.
 pub fn run(cases: &[(&Case, Value)]) -> Vec<String> {
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = cases
+            .chunks(cases.len().div_ceil(4).max(1))
+            .map(|part| scope.spawn(|| run_part(part)))
+            .collect();
+        parts
+            .into_iter()
+            .flat_map(|part| part.join().unwrap())
+            .collect()
+    })
+}
+
+fn run_part(cases: &[(&Case, Value)]) -> Vec<String> {
     let reference =
         root().join("crates/testdata/conformance/specifications-mir/scripts/mir_reference.py");
     let given: Vec<Value> = cases
@@ -201,7 +218,9 @@ pub fn cases(profile: &Profile, lower: impl Fn(&Case) -> Result<Lowered, Refused
         let lowered = lower(case).unwrap_or_else(|e| panic!("{}: {e}", case.name));
         assert_eq!(lowered.gave_up, None, "{}: {}", case.name, case.query);
         let module = value(&lowered.module);
-        writeln!(modules, "## {}\n{}\n{module}\n", case.name, case.query).unwrap();
+        if !case.quiet {
+            writeln!(modules, "## {}\n{}\n{module}\n", case.name, case.query).unwrap();
+        }
         run_on.push((case, module));
     }
     let wrong = run(&run_on);

@@ -162,6 +162,29 @@ fn an_adopted_rule_is_recorded_under_its_id_whatever_the_connector_answered() {
     assert_eq!(done.remote_id.as_deref(), Some("r-8"));
 }
 
+/// A rule that was found was not created: a connector that echoes the
+/// create it was asked for is reported as the update it made, also when it
+/// deleted the rule and created it again (#4838).
+#[test]
+fn an_adopted_rule_is_never_reported_as_created() {
+    for (change, id) in [
+        (IdChange::Keep, "r-7"),
+        (IdChange::Record("r-8".into()), "r-8"),
+    ] {
+        let answered = DeployOutcome::with_id_change(change, "r-7", Operation::Create);
+        let done = adopted(&CODES, "r-7", answered);
+        assert_eq!(Applied::of(&done), Applied::Updated, "{id}");
+        assert_eq!(
+            StateChange::of(&done, &text_plan()),
+            StateChange::Record(RemoteId::Text(id.into()))
+        );
+    }
+    for operation in [Operation::Update, Operation::Disable, Operation::Delete] {
+        let done = adopted(&CODES, "r-7", DeployOutcome::new(None, operation));
+        assert_eq!(done.operation, operation);
+    }
+}
+
 #[test]
 fn an_adopted_rule_that_is_deleted_records_nothing() {
     let deleted = DeployOutcome::with_id_change(IdChange::Forget, "r-7", Operation::Delete);

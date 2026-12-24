@@ -1,0 +1,63 @@
+{
+  "about": "a run on Friday at 02:00 is in the hours that began on Thursday evening",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "source",
+        "name": "events"
+      }
+    },
+    "alert": {
+      "schedule": {
+        "every": "5m",
+        "lookback": "10m",
+        "edges": "[]"
+      },
+      "unit": "run",
+      "active": [
+        {
+          "days": [
+            4
+          ],
+          "from": "22:00",
+          "to": "06:00",
+          "zone": "UTC"
+        }
+      ]
+    }
+  },
+  "trace": {
+    "now": "2026-01-02T02:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-02T02:00:00Z",
+        "fields": {
+          "u": 1
+        }
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "a"
+          ]
+        }
+      ],
+      "alerts": [
+        {
+          "events": [
+            "a"
+          ]
+        }
+      ]
+    }
+  ]
+}

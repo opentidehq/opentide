@@ -23,7 +23,7 @@ use crate::meaning::World;
 use crate::meaning::*;
 #[cfg(verus_keep_ghost)]
 use crate::module::entry;
-use crate::module::{Alert as Rule, Dedup, Module, Term};
+use crate::module::{Alert as Rule, Dedup, Module, Term, Timing};
 #[cfg(verus_keep_ghost)]
 use crate::nodes::event_row;
 #[cfg(verus_keep_ghost)]
@@ -1071,7 +1071,7 @@ proof fn moments_same(m: Module, e: Env, s: crate::module::Schedule, t: Trace, u
 {
     hide(near);
     hide(is_read);
-    if s.every is None {
+    if s.timing is Stream {
         let read = |v: Event| is_read(m, v.source);
         let early = |v: Event| t.times.len() > 0 && v.arrived <= t.times.last();
         let seen = |v: Event|

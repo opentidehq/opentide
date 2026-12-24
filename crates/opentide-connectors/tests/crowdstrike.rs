@@ -606,6 +606,9 @@ fn crowdstrike_an_update_the_tenant_holds_differently_is_sent_after_its_read() {
     }
 }
 
+/// The stop bound the tenant's rule holds.
+const STOP: &str = "2026-01-01T10:00:00Z";
+
 /// The recorded interactions a recreation is replayed from: the sign-in, the
 /// read of `cs-rule-1` the tenant holds ending at a `stop_on`, its `DELETE`
 /// (answered 200), and the create at *create* of the recorded cassette (its
@@ -623,18 +626,27 @@ fn recreation_interactions(
     if let Some(body) = answered {
         post.response.body = opentide_cassette::cassette::Body::Text(body.to_owned());
     }
-    let held = held_rule_body_stopping(
-        "cs-rule-1",
-        "Encoded PowerShell",
-        "active",
-        Some("2026-01-01T10:00:00Z"),
-    );
+    let held = held_rule_body_stopping("cs-rule-1", "Encoded PowerShell", "active", Some(STOP));
     vec![
         full.interactions[0].clone(),
         read_of(&delete, 200, &held),
         delete,
         post,
     ]
+}
+
+/// *read*, a read of `cs-rule-1`, as one of *id* answered *body*.
+fn read_of_id(
+    read: &opentide_cassette::cassette::Interaction,
+    id: &str,
+    body: &str,
+) -> opentide_cassette::cassette::Interaction {
+    let mut read = read.clone();
+    let asked = serde_json::to_string(&read.request).unwrap();
+    assert!(asked.contains("cs-rule-1"), "{asked}");
+    read.request = serde_json::from_str(&asked.replace("cs-rule-1", id)).unwrap();
+    read.response.body = opentide_cassette::cassette::Body::Text(body.to_owned());
+    read
 }
 
 fn events_of(
@@ -713,7 +725,14 @@ fn crowdstrike_a_removed_stop_leaves_productions_rule_in_place() {
     ] {
         let mut interactions = recreation_interactions(1, None);
         interactions.truncate(2);
-        interactions.push(full.interactions[2].clone());
+        let mut patch = full.interactions[2].clone();
+        // The bound the run keeps is sent with the rest of the rule.
+        let sent = update("cs-rule-1", "Encoded PowerShell (tuned)", "active");
+        let sent: Json = serde_json::from_slice(&sent).unwrap();
+        let sent = crowdstrike::with_stop(&sent, STOP);
+        patch.request.body =
+            opentide_cassette::cassette::Body::Text(serde_json::to_string(&sent).unwrap());
+        interactions.push(patch);
         let (done, replay) = deploy_with(
             Operation::Update,
             update("cs-rule-1", "Encoded PowerShell (tuned)", "active"),
@@ -724,7 +743,17 @@ fn crowdstrike_a_removed_stop_leaves_productions_rule_in_place() {
         // The sign-in, the `GET` and the `PATCH`: no `DELETE`, no `POST`.
         assert_eq!(replay.proxy.verify(), Vec::new());
         assert_eq!(done.remote_id.as_deref(), Some("cs-rule-1"));
-        assert!(done.events.is_empty(), "{:?}", done.events);
+        assert_eq!(
+            events_of(&done),
+            [(
+                "crowdstrike_stop_bound_kept",
+                vec![
+                    ("rule_id".to_owned(), "cs-rule-1".to_owned()),
+                    ("stop_on".to_owned(), STOP.to_owned())
+                ]
+            )]
+        );
+        assert_eq!(crowdstrike::kept_stop(&done), Some(STOP));
         let [warning] = &done.warnings[..] else {
             panic!("{:?}", done.warnings);
         };
@@ -737,19 +766,70 @@ fn crowdstrike_a_removed_stop_leaves_productions_rule_in_place() {
             warning.message
         );
         assert!(warning.message.contains(whose), "{}", warning.message);
+
+        // A rule that differs by the kept bound alone is sent nothing (#4839).
+        let mut interactions = recreation_interactions(1, None);
+        interactions.truncate(2);
+        let (done, replay) = deploy_with(
+            Operation::Update,
+            update("cs-rule-1", "Encoded PowerShell", "active"),
+            interactions,
+            kept(bound),
+        );
+        let done = done.unwrap();
+        assert_eq!(replay.proxy.verify(), Vec::new());
+        assert!(done.unchanged(), "{:?}", done.events);
+        assert_eq!(crowdstrike::kept_stop(&done), Some(STOP));
+        assert_eq!(done.warnings.len(), 1);
     }
 
+    // Another id than the shard's is the change's own copy while the tenant
+    // holds the shard's rule.
     let created = r#"{"meta":{},"resources":[{"id":"cs-rule-2"}],"errors":[]}"#;
+    let mut interactions = recreation_interactions(1, Some(created));
+    let theirs = held_rule_body_stopping("cs-rule-7", "Encoded PowerShell", "active", None);
+    interactions.insert(2, read_of_id(&interactions[1], "cs-rule-7", &theirs));
     let (done, replay) = deploy_with(
         Operation::Update,
         update("cs-rule-1", "Encoded PowerShell", "active"),
-        recreation_interactions(1, Some(created)),
+        interactions,
         kept(Some("cs-rule-7")),
     );
     let done = done.unwrap();
     assert_eq!(replay.proxy.verify(), Vec::new());
     assert_eq!(done.remote_id.as_deref(), Some("cs-rule-2"));
     assert!(done.warnings.is_empty());
+}
+
+/// #4895: the shard names a rule the tenant no longer holds, so production made
+/// its rule again since the shard was read, and the rule an earlier run of the
+/// pull request found by its marker and recorded may be that one: it is never
+/// deleted to be created again.
+#[test]
+fn crowdstrike_a_recorded_rule_is_kept_while_the_shards_rule_is_gone() {
+    use opentide_connectors::connector::DeployWarning;
+    let mut interactions = recreation_interactions(1, None);
+    interactions.truncate(2);
+    let none = r#"{"meta":{},"resources":[],"errors":[]}"#;
+    interactions.push(read_of_id(&interactions[1], "cs-rule-7", none));
+    let (done, replay) = deploy_with(
+        Operation::Update,
+        update("cs-rule-1", "Encoded PowerShell", "active"),
+        interactions,
+        |request: DeployRequest| {
+            request
+                .keeping_bound(DeployWarning::new("deployment_state_shard_kept", "kept"))
+                .with_shard_bound("cs-rule-7")
+        },
+    );
+    let done = done.unwrap();
+    // The sign-in and the two reads: no `DELETE`, no `POST`.
+    assert_eq!(replay.proxy.verify(), Vec::new());
+    assert_eq!(done.remote_id.as_deref(), Some("cs-rule-1"));
+    let [warning] = &done.warnings[..] else {
+        panic!("{:?}", done.warnings);
+    };
+    assert_eq!(warning.code, "deployment_state_shard_kept");
 }
 
 /// A copy another change uses too is created again for both, disabled or not

@@ -527,6 +527,16 @@ pub open spec fn reruns(j: Json) -> Option<Seq<Choice<int>>> {
     all_of(j, |l: Json| lasting(l))
 }
 
+/// The calendars a rule runs by.
+pub open spec fn calendars(j: Json) -> Option<Seq<Calendar>> {
+    all_of(j, |c: Json| calendar(c))
+}
+
+/// The days of the month an alert is raised on.
+pub open spec fn dates(j: Json) -> Option<Seq<MonthDay>> {
+    all_of(j, |v: Json| month_day(v))
+}
+
 /// The hours in which runs alert.
 pub open spec fn all_hours(j: Json) -> Option<Seq<Hours>> {
     all_of(j, |h: Json| hours(h))
@@ -563,6 +573,19 @@ pub open spec fn day(j: Json) -> Option<nat> {
     match natural(j) {
         Some(n) if 1 <= n <= 7 => Some(n),
         _ => None,
+    }
+}
+
+/// A day of the month: "1 to 31 or `\"last\"`".
+#[verifier::opaque]
+pub open spec fn month_day(j: Json) -> Option<MonthDay> {
+    if j == Json::Str("last"@) {
+        Some(MonthDay::Last)
+    } else {
+        match natural(j) {
+            Some(n) if 1 <= n <= 31 => Some(MonthDay::Nth(n)),
+            _ => None,
+        }
     }
 }
 
@@ -1376,7 +1399,65 @@ pub open spec fn test_form(r: Readers, j: Json) -> Option<Test> {
     }
 }
 
-/// "`schedule`: `{\"every\" L, …}`, or `{\"stream\": true, …}`."
+/// A time with nothing but `Z` for its zone: "`2026-01-01T09:00:00Z`".
+#[verifier::opaque]
+pub open spec fn utc_time(j: Json) -> Option<int> {
+    match j {
+        Json::Str(s) if s.len() >= 20 && s[10] == 'T' && s[s.len() - 1] == 'Z' => match read_time(
+            s,
+        ) {
+            Some(n) if fits(n) => Some(n),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// "A time on the clock of `zone` (`2026-01-01T09:00:00`)": the one that UTC's
+/// clock shows so.
+#[verifier::opaque]
+pub open spec fn clock_time(j: Json) -> Option<int> {
+    match j {
+        Json::Str(s) if s.len() == 19 && s[10] == 'T' => match read_time(s.push('Z')) {
+            Some(n) if fits(n) => Some(n),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// "`{\"in\", \"text\", \"zone\", \"start\"}`: the calendar a scheduled rule runs
+/// by."
+#[verifier::opaque]
+pub open spec fn calendar(j: Json) -> Option<Calendar> {
+    if !exactly(j, seq!["in"@, "text"@, "zone"@, "start"@]) {
+        None
+    } else {
+        match (
+            need(j, "in"@, |v: Json| word_of::<Grammar>(v)),
+            need(j, "text"@, |v: Json| a_name(v)),
+            need(j, "zone"@, |v: Json| name_option(v)),
+            maybe(j, "start"@, |v: Json| clock_time(v)),
+        ) {
+            // "A `cron` or a `quartz` MUST NOT have one."
+            (Some(grammar), Some(text), Some(zone), Some(start)) if start is Some
+                ==> grammar is Rrule => Some(Calendar { grammar, text, zone, start }),
+            _ => None,
+        }
+    }
+}
+
+/// "Exactly one of `every`, `times` and `stream`": of the first two.
+#[verifier::opaque]
+pub open spec fn timing(j: Json) -> Option<Timing> {
+    match (maybe(j, "every"@, |v: Json| lasting(v)), maybe(j, "times"@, |v: Json| calendars(v))) {
+        (Some(Some(every)), Some(None)) => Some(Timing::Every(every)),
+        (Some(None), Some(Some(times))) if times.len() > 0 => Some(Timing::Times(times)),
+        _ => None,
+    }
+}
+
+/// "`schedule`: `{\"every\" L or \"times\", …}`, or `{\"stream\": true, …}`."
 #[verifier::opaque]
 pub open spec fn schedule(j: Json) -> Option<Schedule> {
     let nothing = Choice::Set(0int);
@@ -1390,7 +1471,9 @@ pub open spec fn schedule(j: Json) -> Option<Schedule> {
         ) {
             (true, Some(lookback), Some(delay), Some(edges)) => Some(
                 Schedule {
-                    every: None,
+                    timing: Timing::Stream,
+                    begins: None,
+                    ends: None,
                     lookback,
                     delay,
                     snap: Choice::Set(1),
@@ -1400,11 +1483,26 @@ pub open spec fn schedule(j: Json) -> Option<Schedule> {
             ),
             _ => None,
         }
-    } else if !exactly(j, seq!["every"@, "lookback"@, "reruns"@, "delay"@, "snap"@, "edges"@]) {
+    } else if !exactly(
+        j,
+        seq![
+            "every"@,
+            "times"@,
+            "begins"@,
+            "ends"@,
+            "lookback"@,
+            "reruns"@,
+            "delay"@,
+            "snap"@,
+            "edges"@,
+        ],
+    ) {
         None
     } else {
         match (
-            need(j, "every"@, |v: Json| lasting(v)),
+            timing(j),
+            maybe(j, "begins"@, |v: Json| utc_time(v)),
+            maybe(j, "ends"@, |v: Json| utc_time(v)),
             need(j, "lookback"@, |v: Json| lasting(v)),
             maybe(j, "reruns"@, |v: Json| reruns(v)),
             unless(j, "delay"@, |v: Json| lasting(v), nothing),
@@ -1412,7 +1510,9 @@ pub open spec fn schedule(j: Json) -> Option<Schedule> {
             unless(j, "edges"@, |v: Json| option::<Edges>(v), Choice::Set(Edges::RightOpen)),
         ) {
             (
-                Some(every),
+                Some(timing),
+                Some(begins),
+                Some(ends),
                 Some(lookback),
                 Some(reruns),
                 Some(delay),
@@ -1420,7 +1520,9 @@ pub open spec fn schedule(j: Json) -> Option<Schedule> {
                 Some(edges),
             ) if reruns matches Some(of) ==> of.len() > 0 => Some(
                 Schedule {
-                    every: Some(every),
+                    timing,
+                    begins,
+                    ends,
                     lookback: Some(lookback),
                     delay,
                     snap,
@@ -1436,14 +1538,24 @@ pub open spec fn schedule(j: Json) -> Option<Schedule> {
     }
 }
 
-/// "`[{\"days\", \"from\", \"to\", \"zone\"}]`."
+/// "An item MUST have exactly one of the two": `days` and `dates`.
+#[verifier::opaque]
+pub open spec fn starting_days(j: Json) -> Option<Days> {
+    match (maybe(j, "days"@, |v: Json| days(v)), maybe(j, "dates"@, |v: Json| dates(v))) {
+        (Some(Some(days)), Some(None)) => Some(Days::OfWeek(days)),
+        (Some(None), Some(Some(dates))) if dates.len() > 0 => Some(Days::OfMonth(dates)),
+        _ => None,
+    }
+}
+
+/// "`[{\"days\" or \"dates\", \"from\", \"to\", \"zone\"}]`."
 #[verifier::opaque]
 pub open spec fn hours(j: Json) -> Option<Hours> {
-    if !exactly(j, seq!["days"@, "from"@, "to"@, "zone"@]) {
+    if !exactly(j, seq!["days"@, "dates"@, "from"@, "to"@, "zone"@]) {
         None
     } else {
         match (
-            need(j, "days"@, |v: Json| days(v)),
+            starting_days(j),
             need(j, "from"@, |v: Json| a_name(v)),
             need(j, "to"@, |v: Json| a_name(v)),
             need(j, "zone"@, |v: Json| a_name(v)),
@@ -1798,23 +1910,46 @@ pub open spec fn filter_form(r: Readers, j: Json) -> Option<Plan> {
     }
 }
 
-/// "`input`, `set`; `keep`: a list of names, or `drop`: a list of names."
+/// The columns under two keys: names, and patterns.
+pub open spec fn some_columns(j: Json, exact: Text, like: Text) -> Option<Naming> {
+    match (
+        unless(j, exact, |j: Json| names(j), Seq::empty()),
+        unless(j, like, |j: Json| names(j), Seq::empty()),
+    ) {
+        (Some(names), Some(like)) => Some(Naming { names, like }),
+        _ => None,
+    }
+}
+
+/// "`input`, `set`; `keep`: a list of names, and `keep_like`: a list of
+/// patterns, or `drop` and `drop_like`."
 #[verifier::opaque]
 pub open spec fn map_form(r: Readers, j: Json) -> Option<Plan> {
-    if !only(j, seq!["node"@, "input"@, "set"@, "keep"@, "drop"@]) {
+    if !only(j, seq!["node"@, "input"@, "set"@, "keep"@, "keep_like"@, "drop"@, "drop_like"@]) {
         None
     } else {
+        let keeps = has_key(j, "keep"@) || has_key(j, "keep_like"@);
+        let drops = has_key(j, "drop"@) || has_key(j, "drop_like"@);
         match (
             need(j, "input"@, |j: Json| boxed(r.plan, j)),
             need(j, "set"@, |j: Json| pairs(j, r.term)),
-            maybe(j, "keep"@, |j: Json| names(j)),
-            unless(j, "drop"@, |j: Json| names(j), Seq::empty()),
+            some_columns(j, "keep"@, "keep_like"@),
+            some_columns(j, "drop"@, "drop_like"@),
         ) {
-            (Some(input), Some(set), Some(keep), Some(drop)) => if !(has_key(j, "keep"@) && has_key(
-                j,
-                "drop"@,
-            )) {
-                Some(Plan::Map { input, set, keep, drop })
+            (Some(input), Some(set), Some(keep), Some(drop)) => if !(keeps && drops) {
+                Some(
+                    Plan::Map {
+                        input,
+                        set,
+                        // "A `keep_like` left out is not an empty one."
+                        keep: if keeps {
+                            Some(keep)
+                        } else {
+                            None
+                        },
+                        drop,
+                    },
+                )
             } else {
                 None
             },

@@ -24,12 +24,14 @@ opentide-eql.workspace = true
 opentide-esql.workspace = true
 opentide-exabeam.workspace = true
 opentide-falco.workspace = true
+opentide-kql.workspace = true
 opentide-lucene.workspace = true
 opentide-mir.workspace = true
 opentide-parse.workspace = true
 opentide-s1ql.workspace = true
 # The words of a module's options are the formal definition's own types.
 opentide-semantics.workspace = true
+opentide-spl.workspace = true
 opentide-yaral.workspace = true
 rowan.workspace = true
 serde.workspace = true

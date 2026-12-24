@@ -9,10 +9,11 @@ use opentide_semantics::truth::Truth;
 use opentide_semantics::value::Value;
 use opentide_semantics::words::{
     Algorithm, As, BoxRows, Case, Clash, Clock, DateCount, DatePart, DateUnit, Depends, Dialect,
-    Dir, DropKeep, Edge, Edges, Elements, Fraction, Half, JoinKind, KeepTies, Kind, ListKey, Maps,
-    Method, MissingKey, Negative, NoMatch, OfOne, OnEmpty, OnFail, OnFailure, OnUrlFail, Over,
-    PastApply, PastCap, PastGroups, PastKeep, PastLength, PickKind, Place, Plus, Quantor, Quotient,
-    Repeats, Span, StepTies, TextSide, TextUnit, TriggerOp, Unit, Whole, Wildcards, Word, WordPart,
+    Dir, DropKeep, Edge, Edges, Elements, Fraction, Grammar, Half, JoinKind, KeepTies, Kind,
+    ListKey, Maps, Method, MissingKey, Negative, NoMatch, OfOne, OnEmpty, OnFail, OnFailure,
+    OnUrlFail, Over, PastApply, PastCap, PastGroups, PastKeep, PastLength, PickKind, Place, Plus,
+    Quantor, Quotient, Repeats, Span, StepTies, TextSide, TextUnit, TriggerOp, Unit, Whole,
+    Wildcards, Word, WordPart,
 };
 
 #[cfg(verus_keep_ghost)]
@@ -116,7 +117,8 @@ impl Worded for OfOne {
 }
 
 worded!(MissingKey: Same "same", Drop "drop", Alone "alone");
-worded!(ListKey: Whole "whole", Missing "missing", Each "each");
+worded!(ListKey: Whole "whole", Missing "missing", Each "each", Every "every");
+worded!(Grammar: Cron "cron", Quartz "quartz", Rrule "rrule");
 worded!(Edges: Closed "[]", RightOpen "[)", LeftOpen "(]", Open "()");
 worded!(Clock: Time "time", Arrived "arrived");
 worded!(Dir: Asc "asc", Desc "desc");

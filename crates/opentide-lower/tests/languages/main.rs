@@ -9,8 +9,10 @@ mod eql;
 mod esql;
 mod exabeam;
 mod falco;
+mod kql;
 mod powerquery;
 mod s1ql;
+mod spl;
 mod yaral;
 
 /// The files of a directory of `crates/testdata` with their texts, those whose

@@ -1,7 +1,7 @@
 ---
-source: crates/opentide-lower/tests/common/mod.rs
+source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-63 queries: 23 with neither, 40 with a box, 1 with an open value
+63 queries: 25 with neither, 38 with a box, 1 with an open value
      2  box COMPLETION (closed)
      2  box PROMQL (unsupported)
      2  box _score (closed)
@@ -15,7 +15,6 @@ source: crates/opentide-lower/tests/common/mod.rs
      1  box DEDUP (unsupported)
      1  box DENSE_VECTOR (unsupported)
      1  box DISSECT (unsupported)
-     1  box DROP (unsupported)
      1  box ENRICH (unresolved)
      1  box EXPLAIN (unsupported)
      1  box FILLNULL (unsupported)
@@ -26,7 +25,6 @@ source: crates/opentide-lower/tests/common/mod.rs
      1  box IN (unsupported)
      1  box INLINE STATS (unsupported)
      1  box IP_LOCATION (closed)
-     1  box KEEP (unsupported)
      1  box LOOKUP JOIN (unsupported)
      1  box MATCH (unsupported)
      1  box METRICS_INFO (unsupported)

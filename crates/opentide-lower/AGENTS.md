@@ -20,8 +20,8 @@ schemas and definitions are given to it, never fetched.
 | `session` | one lowering at work: named plans, places, expansions, and what the query's tree says must be kept |
 | `seal` | the last step, proved: no module leaves the crate unless it keeps the query |
 
-A language is a module of its own on these (`kql` is the first, #4518), with its data in
-`data/catalogs/<language>/mir/`.
+A language is a module of its own on these (`kql` is the first, #4518; `spl`, #4519), with its data
+in `data/catalogs/<language>/mir/`.
 
 ## How to lower a language
 

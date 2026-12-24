@@ -1,0 +1,1 @@
+- **HarfangLab: a retired rule warns about the copy a change of kind left** ([#4894](https://github.com/opentidehq/opentide/issues/4894)). A rule turned from Sigma to YARA and retired in one merge left its Sigma rule running in production, and nothing said so. The delete now warns `harfanglab_rule_leftover`.

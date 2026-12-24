@@ -114,7 +114,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/ev
 [[row]]
 of = "command"
 names = ["keep", "drop"]
-code = "A `map` with `keep` or `drop`. A pattern is spelled out where every column is known; over the columns of an index it is a box that answers row by row."
+code = "A `map` with `keep` or `drop`. A pattern is spelled out where every column is known; over the columns of an index it is `keep_like` or `drop_like`."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/keep, https://www.elastic.co/docs/reference/query-languages/esql/commands/drop"
 

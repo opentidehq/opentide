@@ -1,9 +1,8 @@
 ---
-source: crates/opentide-lower/tests/common/mod.rs
+source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
 447 queries: 100 with neither, 347 with a box, 27 with an open value
    267  box _version (closed)
-    84  box KEEP (unsupported)
     57  box KQL (unsupported)
     55  box TO_STRING (unsupported)
     27  open esql:mapping

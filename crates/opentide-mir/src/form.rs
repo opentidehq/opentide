@@ -1715,18 +1715,44 @@ part! {
     }
 }
 
+/// The columns under two keys: names, and patterns.
+#[verus_spec(r =>
+    requires
+        sound(*j),
+    ensures
+        match r {
+            Ok(of) => form::some_columns(json(*j), exact@, like@) == Some(naming_of(of)),
+            Err(_) => form::some_columns(json(*j), exact@, like@) is None,
+        },
+)]
+fn some_columns(j: &Json, exact: &str, like: &str) -> Result<Naming, Problem> {
+    let names = match find(j, exact) {
+        Some(v) => names(v)?,
+        None => no_names(),
+    };
+    let like = match find(j, like) {
+        Some(v) => self::names(v)?,
+        None => no_names(),
+    };
+    Ok(Naming { names, like })
+}
+
 part! {
-    /// "`input`, `set`; `keep`: a list of names, or `drop`: a list of names."
+    /// "`input`, `set`; `keep`: a list of names, and `keep_like`: a list of
+    /// patterns, or `drop` and `drop_like`."
     map_form(j, deep, 20) -> Plan, form::map_form(readers(deep as nat), json(*j)), it => plan_of(it), {
         proof! { reveal(form::map_form); }
-        keys_of!(only, j, "node", "input", "set", "keep", "drop");
-        if find(j, "keep").is_some() && find(j, "drop").is_some() {
-            return Err(wrong(j, "`keep` and `drop` exclude each other"));
+        keys_of!(only, j, "node", "input", "set", "keep", "keep_like", "drop", "drop_like");
+        let keeps = find(j, "keep").is_some() || find(j, "keep_like").is_some();
+        let drops = find(j, "drop").is_some() || find(j, "drop_like").is_some();
+        if keeps && drops {
+            return Err(wrong(j, "what stays and what goes are not for one `map`"));
         }
         let input = must!(j, "input", v => Box::new(plan(v, deep)?));
         let set = must!(j, "set", v => columns(v, deep)?);
-        let keep = may!(j, "keep", v => names(v)?);
-        let drop = or!(j, "drop", v => names(v)?, no_names());
+        let keep = some_columns(j, "keep", "keep_like")?;
+        let drop = some_columns(j, "drop", "drop_like")?;
+        let keep = if keeps { Some(keep) } else { None };
         Ok(Plan::Map { input, set, keep, drop })
     }
 }

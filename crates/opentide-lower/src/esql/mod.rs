@@ -714,36 +714,21 @@ impl Lower<'_> {
                 (name, made)
             })
             .collect();
-        if !open {
-            keep.extend(self.carried.iter().cloned());
-            return plan.project(set, keep);
-        }
-        let plan = if set.is_empty() { plan } else { plan.map(set) };
-        if every {
+        if every && open {
+            let plan = if set.is_empty() { plan } else { plan.map(set) };
             return if plan_is_at(&plan) {
                 plan.map(Vec::new())
             } else {
                 plan
             };
         }
-        // A module names the columns it keeps, and nobody can list these.
-        self.by_pattern(plan, command)
-    }
-
-    fn by_pattern(&mut self, plan: Plan, command: &SyntaxNode) -> Plan {
-        let args = inside(command)
-            .iter()
-            .map(|n| Argument::Of(Term::text(&self.of(n))))
-            .collect();
-        let of = Boxed::new(
-            &called(command).to_ascii_uppercase(),
-            Why::Unsupported,
-            args,
-        );
-        Plan::boxed(of, vec![plan], BoxRows::Each)
-            .with("reads", "args")
-            .with("same_answer", "always")
-            .with("on_failure", "missing")
+        keep.extend(self.carried.iter().cloned());
+        let plan = plan.project(set, keep);
+        if open {
+            plan.with("keep_like", names_of(&like(&patterns)))
+        } else {
+            plan
+        }
     }
 
     fn drop_columns(&mut self, plan: Plan, command: &SyntaxNode) -> Plan {
@@ -767,8 +752,7 @@ impl Lower<'_> {
         drop.sort_unstable();
         let plan = plan.without(drop);
         if self.env.open && !patterns.is_empty() {
-            let place = self.s.place(at(command));
-            return self.by_pattern(plan.at(place, self.s.via()), command);
+            return plan.with("drop_like", names_of(&like(&patterns)));
         }
         plan
     }
@@ -1132,6 +1116,14 @@ fn is_target(command: &SyntaxNode, part: &SyntaxNode) -> bool {
 
 fn has_options(command: &SyntaxNode) -> bool {
     command.children().any(|n| n.kind() == K::NAMED_PARAMETERS)
+}
+
+/// The patterns of names as a module writes them.
+fn like(patterns: &[String]) -> Vec<String> {
+    let mut like: Vec<String> = patterns.iter().map(|p| stored(p)).collect();
+    like.sort_unstable();
+    like.dedup();
+    like
 }
 
 fn names_of(of: &[String]) -> crate::form::Json {

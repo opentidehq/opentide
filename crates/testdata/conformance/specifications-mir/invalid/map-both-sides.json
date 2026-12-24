@@ -1,0 +1,26 @@
+{
+  "about": "a map that names the columns that stay and the ones that go",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "source",
+          "name": "events"
+        },
+        "set": [],
+        "keep": [
+          "user"
+        ],
+        "drop_like": [
+          "event.*"
+        ]
+      }
+    },
+    "alert": null
+  },
+  "says": "should not be valid under"
+}

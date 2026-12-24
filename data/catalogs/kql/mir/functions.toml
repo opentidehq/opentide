@@ -1,0 +1,1271 @@
+# What each function and conversion of KQL means (#4518): `specs/mir.md`, "Profiles".
+# The holes and the keys of a row are described in `crates/opentide-lower/src/profile.rs`.
+# "Asked:" says what Microsoft's own Kusto engine answered, on 2026-12-24.
+profile = "kql/1"
+language = "kql"
+
+[[row]]
+of = "conversion"
+names = ["dynamic::string"]
+absent = "empty"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "list"}, {"const": "map"}, {"const": "real"}], "missing": false}, {"call": "coalesce", "args": [{"box": "tostring", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}, {"const": ""}]}]], "else": {"call": "coalesce", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "string"}, {"const": ""}]}}'
+status = "measured"
+source = "Asked: a text is itself, a whole number its digits, a bool `true`, null \"\". A list or a bag is its JSON in the order it was read, and 1.0 is `1.0`, which no core function writes"
+
+[[row]]
+of = "conversion"
+names = ["dynamic::search"]
+absent = "empty"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "list"}, {"const": "map"}], "missing": false}, {"call": "coalesce", "args": [{"call": "to_json", "args": [{"arg": 0}]}, {"const": ""}]}]], "else": {"call": "coalesce", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "string"}, {"const": ""}]}}'
+status = "measured"
+source = "Asked: a search for letters looks through the JSON of a list or a bag"
+
+[[row]]
+of = "conversion"
+names = ["dynamic::search::other"]
+absent = "empty"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "string"}], "missing": false}, {"arg": 0}], [{"present": {"arg": 0}}, {"call": "coalesce", "args": [{"box": "the text a search reads", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}, {"const": ""}]}]], "else": {"const": ""}}'
+status = "measured"
+source = "Asked: a search does not see a number with a fraction, at the top or inside"
+
+[[row]]
+of = "conversion"
+names = ["dynamic::long", "dynamic::int"]
+absent = "missing"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "string"}], "missing": false}, {"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[+-]?[0-9]{1,18}$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"call": "cast", "args": [{"arg": 0}], "to": "int"}], [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[^\\x21-\\x7E]*([+-]?[0-9]+|0[xX][0-9a-fA-F]+)[^\\x21-\\x7E]*$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"box": "tolong", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}], [{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "int"}, {"const": "real"}, {"const": "bool"}], "missing": false}, {"call": "cast", "args": [{"arg": 0}], "to": "int"}]]}'
+status = "measured"
+source = "Asked: 1.5 is 1, \"5\" is 5, \"1.5\" is null, true is 1, a list or a bag is null"
+
+[[row]]
+of = "conversion"
+names = ["dynamic::real"]
+absent = "missing"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "string"}], "missing": false}, {"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[+-]?([0-9]{1,15}(\\.[0-9]{0,15})?|\\.[0-9]{1,15})([eE][+-]?[0-9]{1,2})?$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"call": "cast", "args": [{"arg": 0}], "to": "real"}], [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[^\\x21-\\x7E]*[+-]?(([0-9][0-9,]*(\\.[0-9,]*)?|\\.[0-9][0-9,]*)([eE][+-]?[0-9]+)?|inf(inity)?|nan)[^\\x21-\\x7E]*$"}], "case": "ascii", "dialect": "re2", "span": "part", "missing": false}, {"box": "toreal", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}], [{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "int"}, {"const": "real"}, {"const": "bool"}], "missing": false}, {"call": "cast", "args": [{"arg": 0}], "to": "real"}]]}'
+status = "measured"
+source = "Asked: \"1.5\" is 1.5, true is 1, a list or a bag is null"
+
+[[row]]
+of = "conversion"
+names = ["dynamic::bool"]
+absent = "missing"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "string"}], "missing": false}, {"choose": [[{"test": {"arg": 0}, "op": "eq", "values": [{"const": "true"}], "case": "ascii", "missing": false}, {"const": true}], [{"test": {"arg": 0}, "op": "eq", "values": [{"const": "false"}], "case": "ascii", "missing": false}, {"const": false}], [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[+-]?0{1,18}$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"const": false}], [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[+-]?[0-9]{1,18}$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"const": true}], [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[^\\x21-\\x7E]*([+-]?[0-9]+|0[xX][0-9a-fA-F]+)[^\\x21-\\x7E]*$"}], "case": "ascii", "dialect": "re2", "span": "part", "missing": false}, {"box": "tobool", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}], [{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "bool"}], "missing": false}, {"arg": 0}], [{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "int"}, {"const": "real"}], "missing": false}, {"bool": {"test": {"arg": 0}, "op": "eq", "values": [{"const": 0}], "negated": true, "missing": "unknown"}}]]}'
+status = "measured"
+source = "Asked: any number but 0 is true, \"x\" is null"
+
+[[row]]
+of = "conversion"
+names = ["dynamic::datetime"]
+absent = "missing"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "time"}], "missing": false}, {"arg": 0}], [{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "string"}], "missing": false}, {"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,7})?([Zz]|[+-][0-9]{2}:[0-9]{2})$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"call": "cast", "args": [{"arg": 0}], "to": "time"}], [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"call": "cast", "args": [{"call": "concat", "args": [{"arg": 0}, {"const": "T00:00:00Z"}]}], "to": "time"}], [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "[0-9]"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"box": "todatetime", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}], [{"present": {"arg": 0}}, {"box": "todatetime", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}'
+status = "measured"
+source = "Asked: \"2024-01-01\" is that day"
+
+[[row]]
+of = "conversion"
+names = ["dynamic::timespan"]
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "duration"}], "missing": false}, {"arg": 0}], [{"present": {"arg": 0}}, {"box": "totimespan", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/totimespan-function"
+
+[[row]]
+of = "conversion"
+names = ["dynamic::reparsed"]
+absent = "missing"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "string"}], "missing": false}, {"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^\\s*(null)?\\s*$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"const": null}]], "else": {"call": "coalesce", "args": [{"call": "parse_json", "args": [{"arg": 0}]}, {"arg": 0}]}}]], "else": {"arg": 0}}'
+status = "measured"
+source = "Asked: `parse_json(tostring(x))` is x, but for a text, which is parsed"
+
+[[row]]
+of = "conversion"
+names = ["string::long"]
+term = '{"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[+-]?[0-9]{1,18}$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"call": "cast", "args": [{"arg": 0}], "to": "int"}], [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[^\\x21-\\x7E]*([+-]?[0-9]+|0[xX][0-9a-fA-F]+)[^\\x21-\\x7E]*$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"box": "tolong", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}'
+status = "measured"
+source = "Asked: \"0x10\" is 16, \" 5\" 5, \"+5\" 5, \"5.7\" and \"1e3\" are null; the numbers that `cast` does not read are a box"
+
+[[row]]
+of = "conversion"
+names = ["string::int"]
+term = '{"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[+-]?[0-9]{1,9}$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"call": "cast", "args": [{"arg": 0}], "to": "int"}], [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[^\\x21-\\x7E]*([+-]?[0-9]+|0[xX][0-9a-fA-F]+)[^\\x21-\\x7E]*$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"box": "toint", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}'
+status = "measured"
+source = "Asked: as `tolong`, and \"3000000000\" is null"
+
+[[row]]
+of = "conversion"
+names = ["string::real"]
+term = '{"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[+-]?([0-9]{1,15}(\\.[0-9]{0,15})?|\\.[0-9]{1,15})([eE][+-]?[0-9]{1,2})?$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"call": "cast", "args": [{"arg": 0}], "to": "real"}], [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[^\\x21-\\x7E]*[+-]?(([0-9][0-9,]*(\\.[0-9,]*)?|\\.[0-9][0-9,]*)([eE][+-]?[0-9]+)?|inf(inity)?|nan)[^\\x21-\\x7E]*$"}], "case": "ascii", "dialect": "re2", "span": "part", "missing": false}, {"box": "toreal", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}'
+status = "measured"
+source = "Asked: \"1e3\" is 1000, \"5.\" 5, \".5\" 0.5, \"1,000\" 1000, \"abc\" null"
+
+[[row]]
+of = "conversion"
+names = ["string::bool"]
+term = '{"choose": [[{"test": {"arg": 0}, "op": "eq", "values": [{"const": "true"}], "case": "ascii", "missing": false}, {"const": true}], [{"test": {"arg": 0}, "op": "eq", "values": [{"const": "false"}], "case": "ascii", "missing": false}, {"const": false}], [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[+-]?0{1,18}$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"const": false}], [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[+-]?[0-9]{1,18}$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"const": true}], [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[^\\x21-\\x7E]*([+-]?[0-9]+|0[xX][0-9a-fA-F]+)[^\\x21-\\x7E]*$"}], "case": "ascii", "dialect": "re2", "span": "part", "missing": false}, {"box": "tobool", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}'
+status = "measured"
+source = "Asked: \"1\", \"2\", \"-1\" and \"TRUE\" are true, \"0\" is false, \"yes\", \"1.5\" and \"True \" are null"
+
+[[row]]
+of = "conversion"
+names = ["string::datetime"]
+term = '{"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,7})?([Zz]|[+-][0-9]{2}:[0-9]{2})$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"call": "cast", "args": [{"arg": 0}], "to": "time"}], [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"call": "cast", "args": [{"call": "concat", "args": [{"arg": 0}, {"const": "T00:00:00Z"}]}], "to": "time"}], [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "[0-9]"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"box": "todatetime", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}'
+status = "measured"
+source = "Asked: a date, or a time with its zone, is read as RFC 3339 has it; what else has a digit is a box (\"01/02/2024\" is 2 January)"
+
+[[row]]
+of = "conversion"
+names = ["string::timespan"]
+term = '{"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "[0-9]"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"box": "totimespan", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}'
+status = "measured"
+source = "Asked: \"1h\" and \"1.02:03:04\" are read, and by what grammar is not documented"
+
+[[row]]
+of = "conversion"
+names = ["string::guid"]
+term = '{"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"call": "lower", "args": [{"arg": 0}], "case": "ascii"}], [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "[0-9a-fA-F]{8}"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"box": "toguid", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}'
+status = "measured"
+source = "Asked: a guid compares equal to its text in upper case"
+
+[[row]]
+of = "conversion"
+names = ["dynamic::guid"]
+absent = "missing"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "string"}], "missing": false}, {"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"call": "lower", "args": [{"arg": 0}], "case": "ascii"}], [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "[0-9a-fA-F]{8}"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"box": "toguid", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}]]}'
+status = "measured"
+source = "Asked: a list, a bag or a number is null"
+
+[[row]]
+of = "conversion"
+names = ["guid::string"]
+term = '{"call": "coalesce", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "string"}, {"const": ""}]}'
+status = "measured"
+source = "Asked: in lower case, with dashes"
+
+[[row]]
+of = "conversion"
+names = ["long::int"]
+term = '{"choose": [[{"all": [{"test": {"arg": 0}, "op": "ge", "values": [{"const": -2147483648}], "missing": "unknown"}, {"test": {"arg": 0}, "op": "le", "values": [{"const": 2147483647}], "missing": "unknown"}]}, {"arg": 0}], [{"present": {"arg": 0}}, {"box": "toint", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}'
+status = "measured"
+source = "Asked: 3000000000 wraps round to -1294967296"
+
+[[row]]
+of = "conversion"
+names = ["real::long", "real::int"]
+term = '{"choose": [[{"all": [{"test": {"arg": 0}, "op": "gt", "values": [{"const": -2147483649}], "missing": "unknown"}, {"test": {"arg": 0}, "op": "lt", "values": [{"const": 2147483648}], "missing": "unknown"}]}, {"call": "cast", "args": [{"arg": 0}], "to": "int"}], [{"present": {"arg": 0}}, {"box": "tolong", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}'
+status = "measured"
+source = "Asked: 5.7 is 5, -5.7 is -5"
+
+[[row]]
+of = "conversion"
+names = ["bool::long", "bool::int", "bool::real"]
+term = '{"choose": [[{"truth": {"arg": 0}}, {"const": 1}], [{"not": {"truth": {"arg": 0}}}, {"const": 0}]]}'
+status = "measured"
+source = "Asked: true is 1, false 0, null null"
+
+[[row]]
+of = "conversion"
+names = ["int::bool", "long::bool", "real::bool"]
+term = '{"bool": {"test": {"arg": 0}, "op": "eq", "values": [{"const": 0}], "negated": true, "missing": "unknown"}}'
+status = "measured"
+source = "Asked: 2 is true"
+
+[[row]]
+of = "conversion"
+names = ["int::string", "long::string"]
+term = '{"call": "coalesce", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "string"}, {"const": ""}]}'
+status = "measured"
+source = "Asked: its digits, and \"\" for null"
+
+[[row]]
+of = "conversion"
+names = ["bool::string"]
+term = '{"choose": [[{"truth": {"arg": 0}}, {"const": "True"}], [{"not": {"truth": {"arg": 0}}}, {"const": "False"}]], "else": {"const": ""}}'
+status = "measured"
+source = "Asked: `True` and `False`, in a dynamic `true` and `false`"
+
+[[row]]
+of = "conversion"
+names = ["real::string"]
+term = '{"choose": [[{"test": {"call": "cast", "args": [{"arg": 0}], "to": "string"}, "op": "regex", "values": [{"const": "^-?[0-9]+$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"call": "concat", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "string"}, {"const": ".0"}]}], [{"test": {"call": "cast", "args": [{"arg": 0}], "to": "string"}, "op": "regex", "values": [{"const": "^-?[0-9]+\\.[0-9]+$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"call": "cast", "args": [{"arg": 0}], "to": "string"}], [{"present": {"arg": 0}}, {"call": "coalesce", "args": [{"box": "tostring", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}, {"const": ""}]}]], "else": {"const": ""}}'
+status = "measured"
+source = "Asked: 1.0 is `1.0`, 0.1 `0.1`; how it writes an exponent differs from the module's text, so that is a box"
+
+[[row]]
+of = "conversion"
+names = ["datetime::string"]
+term = '{"call": "coalesce", "args": [{"call": "concat", "args": [{"call": "format_time", "args": [{"arg": 0}], "format": "%Y-%m-%dT%H:%M:%S."}, {"call": "substring", "args": [{"call": "format_time", "args": [{"arg": 0}], "format": "%9f"}, {"const": 0}, {"const": 7}], "unit": "char"}, {"const": "Z"}]}, {"const": ""}]}'
+status = "measured"
+source = "Asked: `2024-01-02T03:04:05.1234567Z`, always seven digits"
+
+[[row]]
+of = "conversion"
+names = ["timespan::string"]
+term = '{"call": "coalesce", "args": [{"box": "tostring", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}, {"const": ""}]}'
+status = "measured"
+source = "Asked: `1.02:03:04.5000000`, which no core function writes"
+
+[[row]]
+of = "conversion"
+names = ["isempty::string"]
+test = '{"test": {"arg": 0}, "op": "eq", "values": [{"const": ""}], "missing": true}'
+status = "measured"
+source = "Asked: \"\" and an absent string"
+
+[[row]]
+of = "conversion"
+names = ["isempty::dynamic"]
+test = '{"test": {"arg": 0}, "op": "eq", "values": [{"const": ""}], "elements": "whole", "missing": true}'
+status = "measured"
+source = "Asked: null and \"\" are empty, [] and {} are not"
+
+[[row]]
+of = "conversion"
+names = ["isempty::other", "isnull::other"]
+test = '{"not": {"present": {"arg": 0}}}'
+status = "measured"
+source = "Asked: null"
+
+[[row]]
+of = "conversion"
+names = ["isnull::string"]
+test = '{"lit": false}'
+status = "measured"
+source = "Asked: a string is never null"
+
+[[row]]
+of = "conversion"
+names = ["isnull::unknown"]
+test = '{"open": [{"not": {"present": {"arg": 0}}}, {"lit": false}], "id": "kql:column-type", "reason": "The column\u0027s table is not known, and a string is never null where any other value can be."}'
+status = "open"
+source = "https://learn.microsoft.com/kusto/query/isnull-function"
+
+[[row]]
+of = "arithmetic"
+names = ["add"]
+term = '{"call": "add", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "measured"
+source = "Asked: null with anything is null. Past 64 bits Kusto wraps round, where this is missing"
+
+[[row]]
+of = "arithmetic"
+names = ["subtract"]
+term = '{"call": "subtract", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "measured"
+source = "Asked: as `+`"
+
+[[row]]
+of = "arithmetic"
+names = ["multiply"]
+term = '{"call": "multiply", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "measured"
+source = "Asked: as `+`"
+
+[[row]]
+of = "arithmetic"
+names = ["divide::long"]
+term = '{"call": "divide", "args": [{"arg": 0}, {"arg": 1}], "result": "truncate"}'
+status = "measured"
+source = "Asked: -7 / 2 is -3, 5 / 0 null"
+
+[[row]]
+of = "arithmetic"
+names = ["divide::real::constant"]
+term = '{"call": "divide", "args": [{"arg": 0}, {"arg": 1}], "result": "real"}'
+status = "measured"
+source = "Asked: 5 / 2.0 is 2.5"
+
+[[row]]
+of = "arithmetic"
+names = ["divide::real"]
+term = '{"choose": [[{"test": {"arg": 1}, "op": "eq", "values": [{"const": 0}], "missing": false}, {"box": "division by zero", "args": [{"arg": 0}, {"arg": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"call": "divide", "args": [{"arg": 0}, {"arg": 1}], "result": "real"}}'
+status = "measured"
+source = "Asked: 1.5 / 0 is Infinity and 0.0 / 0 NaN, which no constant writes"
+
+[[row]]
+of = "arithmetic"
+names = ["divide::unknown"]
+term = '{"choose": [[{"all": [{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "int"}], "missing": false}, {"test": {"call": "type_of", "args": [{"arg": 1}]}, "op": "eq", "values": [{"const": "int"}], "missing": false}]}, {"call": "divide", "args": [{"arg": 0}, {"arg": 1}], "result": "truncate"}], [{"all": [{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "duration"}], "missing": false}, {"test": {"call": "type_of", "args": [{"arg": 1}]}, "op": "eq", "values": [{"const": "int"}, {"const": "real"}], "missing": false}]}, {"call": "divide", "args": [{"arg": 0}, {"arg": 1}], "result": "truncate"}]], "else": {"call": "divide", "args": [{"arg": 0}, {"arg": 1}], "result": "real"}}'
+status = "measured"
+source = "By the types of the two values, as the rows for each: a column whose type nobody gave"
+
+[[row]]
+of = "arithmetic"
+names = ["divide::timespan"]
+term = '{"call": "divide", "args": [{"arg": 0}, {"arg": 1}], "result": "truncate"}'
+status = "measured"
+source = "Asked: 1h / 2 is 30m"
+
+[[row]]
+of = "arithmetic"
+names = ["modulo"]
+term = '{"call": "modulo", "args": [{"arg": 0}, {"call": "abs", "args": [{"arg": 1}]}], "result": "floor"}'
+status = "measured"
+source = "Asked: -5 % 3 is 1, 5 % -3 is 2, -5 % -3 is 1: never negative"
+
+[[row]]
+of = "function"
+names = [
+  "tobool", "toboolean", "todatetime", "todecimal", "todouble", "toreal", "toguid", "toint",
+  "tolong", "tostring", "totimespan",
+]
+code = "the row of the conversion"
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/tobool-function"
+
+[[row]]
+of = "function"
+names = [
+  "now", "ago", "ingestion_time", "iff", "iif", "case", "coalesce", "isnull", "isnotnull",
+  "notnull", "isempty", "isnotempty", "notempty", "not", "strcat", "strcat_delim",
+  "column_ifexists", "columnifexists", "toscalar", "materialize",
+]
+code = "in the expression itself"
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/now-function"
+
+[[row]]
+of = "function"
+names = ["toobject"]
+takes = ["any"]
+gives = "dynamic"
+term = '{"box": "toobject", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}'
+status = "open"
+source = "https://learn.microsoft.com/kusto/query/parse-json-function"
+
+[[row]]
+of = "function"
+names = ["tolower"]
+takes = ["string"]
+gives = "string"
+term = '{"call": "lower", "args": [{"arg": 0}], "case": "simple"}'
+status = "measured"
+source = "Asked: letter by letter; `İ` stays"
+
+[[row]]
+of = "function"
+names = ["toupper"]
+takes = ["string"]
+gives = "string"
+term = '{"call": "upper", "args": [{"call": "replace", "args": [{"arg": 0}, {"const": "ß"}, {"const": "ẞ"}], "dialect": "re2", "case": "exact"}], "case": "simple"}'
+status = "measured"
+source = "Asked: letter by letter, and `ß` is `ẞ`"
+
+[[row]]
+of = "function"
+names = ["strlen"]
+takes = ["string"]
+gives = "long"
+term = '{"call": "length", "args": [{"arg": 0}], "unit": "char"}'
+status = "measured"
+source = "Asked: code points: 2 for `é😀`"
+
+[[row]]
+of = "function"
+names = ["reverse"]
+takes = ["string"]
+gives = "string"
+term = '{"call": "reverse", "args": [{"arg": 0}]}'
+status = "measured"
+source = "Asked: by code point"
+
+[[row]]
+of = "function"
+names = ["parse_json", "todynamic", "parsejson"]
+takes = ["string"]
+gives = "dynamic"
+absent = "missing"
+term = '{"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^\\s*(null)?\\s*$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"const": null}]], "else": {"call": "coalesce", "args": [{"call": "parse_json", "args": [{"arg": 0}]}, {"arg": 0}]}}'
+status = "measured"
+source = "Asked: what is no JSON is the text itself; \"\" and `null` are null"
+
+[[row]]
+of = "function"
+names = ["dynamic_to_json"]
+takes = ["dynamic"]
+gives = "string"
+term = '{"call": "coalesce", "args": [{"box": "dynamic_to_json", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}, {"const": ""}]}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/dynamic-to-json-function"
+
+[[row]]
+of = "function"
+names = ["gettype"]
+takes = ["any"]
+gives = "string"
+term = '{"box": "gettype", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/gettype-function"
+
+[[row]]
+of = "function"
+names = ["indexof::2"]
+takes = ["string", "string"]
+gives = "long"
+term = '{"call": "coalesce", "args": [{"call": "index_of", "args": [{"arg": 0}, {"arg": 1}]}, {"const": -1}]}'
+status = "measured"
+source = "Asked: from 0, and -1 for none"
+
+[[row]]
+of = "function"
+names = ["hash_md5"]
+takes = ["string"]
+gives = "string"
+term = '{"choose": [[{"test": {"arg": 0}, "op": "eq", "values": [{"const": ""}], "missing": true}, {"const": ""}]], "else": {"call": "hash", "args": [{"arg": 0}], "algorithm": "md5"}}'
+status = "measured"
+source = "Asked: \"\" of \"\""
+
+[[row]]
+of = "function"
+names = ["hash_sha1"]
+takes = ["string"]
+gives = "string"
+term = '{"choose": [[{"test": {"arg": 0}, "op": "eq", "values": [{"const": ""}], "missing": true}, {"const": ""}]], "else": {"call": "hash", "args": [{"arg": 0}], "algorithm": "sha1"}}'
+status = "measured"
+source = "Asked: as `hash_md5`"
+
+[[row]]
+of = "function"
+names = ["hash_sha256"]
+takes = ["string"]
+gives = "string"
+term = '{"choose": [[{"test": {"arg": 0}, "op": "eq", "values": [{"const": ""}], "missing": true}, {"const": ""}]], "else": {"call": "hash", "args": [{"arg": 0}], "algorithm": "sha256"}}'
+status = "measured"
+source = "Asked: as `hash_md5`"
+
+[[row]]
+of = "function"
+names = ["base64_decode_tostring", "base64_decodestring"]
+takes = ["string"]
+gives = "string"
+term = '{"call": "coalesce", "args": [{"call": "base64_decode", "args": [{"arg": 0}]}, {"const": ""}]}'
+status = "measured"
+source = "Asked: \"\" for what is not base64"
+
+[[row]]
+of = "function"
+names = ["url_decode"]
+takes = ["string"]
+gives = "string"
+term = '{"call": "coalesce", "args": [{"call": "url_decode", "args": [{"arg": 0}], "plus": "space", "on_fail": "keep"}, {"const": ""}]}'
+status = "measured"
+source = "Asked: a `+` is a space, `a%zz` stays"
+
+[[row]]
+of = "function"
+names = ["has_ipv4"]
+takes = ["string", "string"]
+gives = "bool"
+term = '{"box": "has_ipv4", "args": [{"arg": 0}, {"arg": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/has-ipv4-function"
+
+[[row]]
+of = "function"
+names = ["strcat_array"]
+takes = ["dynamic", "string"]
+gives = "string"
+term = '{"call": "coalesce", "args": [{"call": "join", "args": [{"call": "list_map", "args": [{"arg": 0}], "as": "each", "do": {"call": "coalesce", "args": [{"call": "cast", "args": [{"element": "each"}], "to": "string"}, {"const": ""}]}}, {"arg": 1}]}, {"const": ""}]}'
+status = "measured"
+source = "Asked: a null is \"\""
+
+[[row]]
+of = "function"
+names = ["strrep::2"]
+takes = ["string", "long"]
+gives = "string"
+term = '{"call": "coalesce", "args": [{"box": "strrep", "args": [{"arg": 0}, {"arg": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}, {"const": ""}]}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/strrep-function"
+
+[[row]]
+of = "function"
+names = ["min_of"]
+takes = ["any"]
+gives = "all"
+term = '{"call": "least", "args": [{"args": 0}]}'
+status = "measured"
+source = "Asked: nulls are passed over"
+
+[[row]]
+of = "function"
+names = ["max_of"]
+takes = ["any"]
+gives = "all"
+term = '{"call": "greatest", "args": [{"args": 0}]}'
+status = "measured"
+source = "Asked: nulls are passed over"
+
+[[row]]
+of = "function"
+names = ["startofday::1"]
+takes = ["datetime"]
+gives = "datetime"
+term = '{"call": "bin", "args": [{"arg": 0}], "width": "1d"}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/startofday-function"
+
+[[row]]
+of = "function"
+names = ["startofday::2"]
+takes = ["datetime", "long"]
+gives = "datetime"
+term = '{"call": "add", "args": [{"call": "bin", "args": [{"arg": 0}], "width": "1d"}, {"call": "multiply", "args": [{"const": "1d", "type": "duration"}, {"arg": 1}]}]}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/startofday-function"
+
+[[row]]
+of = "function"
+names = ["endofday::1"]
+takes = ["datetime"]
+gives = "datetime"
+term = '{"call": "subtract", "args": [{"call": "add", "args": [{"call": "bin", "args": [{"arg": 0}], "width": "1d"}, {"const": "1d", "type": "duration"}]}, {"const": "100ns", "type": "duration"}]}'
+status = "measured"
+source = "Asked: the last 100 ns of the day"
+
+[[row]]
+of = "function"
+names = ["endofday::2"]
+takes = ["datetime", "long"]
+gives = "datetime"
+term = '{"call": "subtract", "args": [{"call": "add", "args": [{"call": "add", "args": [{"call": "bin", "args": [{"arg": 0}], "width": "1d"}, {"call": "multiply", "args": [{"const": "1d", "type": "duration"}, {"arg": 1}]}]}, {"const": "1d", "type": "duration"}]}, {"const": "100ns", "type": "duration"}]}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/endofday-function"
+
+[[row]]
+of = "function"
+names = ["startofweek::1"]
+takes = ["datetime"]
+gives = "datetime"
+term = '{"call": "bin", "args": [{"arg": 0}], "width": "7d", "origin": {"const": "1970-01-04T00:00:00Z", "type": "time"}}'
+status = "measured"
+source = "Asked: the Sunday"
+
+[[row]]
+of = "function"
+names = ["startofweek::2"]
+takes = ["datetime", "long"]
+gives = "datetime"
+term = '{"call": "add", "args": [{"call": "bin", "args": [{"arg": 0}], "width": "7d", "origin": {"const": "1970-01-04T00:00:00Z", "type": "time"}}, {"call": "multiply", "args": [{"const": "7d", "type": "duration"}, {"arg": 1}]}]}'
+status = "measured"
+source = "Asked: the Sunday"
+
+[[row]]
+of = "function"
+names = ["endofweek::1"]
+takes = ["datetime"]
+gives = "datetime"
+term = '{"call": "subtract", "args": [{"call": "add", "args": [{"call": "bin", "args": [{"arg": 0}], "width": "7d", "origin": {"const": "1970-01-04T00:00:00Z", "type": "time"}}, {"const": "7d", "type": "duration"}]}, {"const": "100ns", "type": "duration"}]}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/endofweek-function"
+
+[[row]]
+of = "function"
+names = ["startofmonth::1"]
+takes = ["datetime"]
+gives = "datetime"
+term = '{"call": "cast", "args": [{"call": "format_time", "args": [{"arg": 0}], "format": "%Y-%m-01T00:00:00Z"}], "to": "time"}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/startofmonth-function"
+
+[[row]]
+of = "function"
+names = ["startofyear::1"]
+takes = ["datetime"]
+gives = "datetime"
+term = '{"call": "cast", "args": [{"call": "format_time", "args": [{"arg": 0}], "format": "%Y-01-01T00:00:00Z"}], "to": "time"}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/startofyear-function"
+
+[[row]]
+of = "function"
+names = ["dayofweek"]
+takes = ["datetime"]
+gives = "timespan"
+term = '{"call": "multiply", "args": [{"const": "1d", "type": "duration"}, {"call": "modulo", "args": [{"call": "date_part", "args": [{"arg": 0}], "part": "weekday"}, {"const": 7}], "result": "floor"}]}'
+status = "measured"
+source = "Asked: a timespan of days since Sunday"
+
+[[row]]
+of = "function"
+names = ["dayofmonth"]
+takes = ["datetime"]
+gives = "int"
+term = '{"call": "date_part", "args": [{"arg": 0}], "part": "day"}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/day-of-month-function"
+
+[[row]]
+of = "function"
+names = ["dayofyear"]
+takes = ["datetime"]
+gives = "int"
+term = '{"call": "date_part", "args": [{"arg": 0}], "part": "yearday"}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/day-of-year-function"
+
+[[row]]
+of = "function"
+names = ["hourofday"]
+takes = ["datetime"]
+gives = "int"
+term = '{"call": "date_part", "args": [{"arg": 0}], "part": "hour"}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/hour-of-day-function"
+
+[[row]]
+of = "function"
+names = ["monthofyear", "getmonth"]
+takes = ["datetime"]
+gives = "int"
+term = '{"call": "date_part", "args": [{"arg": 0}], "part": "month"}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/monthofyear-function"
+
+[[row]]
+of = "function"
+names = ["getyear"]
+takes = ["datetime"]
+gives = "int"
+term = '{"call": "date_part", "args": [{"arg": 0}], "part": "year"}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/getyear-function"
+
+[[row]]
+of = "function"
+names = ["unixtime_seconds_todatetime"]
+takes = ["real"]
+gives = "datetime"
+term = '{"call": "cast", "args": [{"arg": 0}], "to": "time", "unit": "1s"}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/unixtime-seconds-todatetime-function"
+
+[[row]]
+of = "function"
+names = ["unixtime_milliseconds_todatetime"]
+takes = ["real"]
+gives = "datetime"
+term = '{"call": "cast", "args": [{"arg": 0}], "to": "time", "unit": "1ms"}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/unixtime-milliseconds-todatetime-function"
+
+[[row]]
+of = "function"
+names = ["unixtime_microseconds_todatetime"]
+takes = ["real"]
+gives = "datetime"
+term = '{"call": "cast", "args": [{"arg": 0}], "to": "time", "unit": "1us"}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/unixtime-microseconds-todatetime-function"
+
+[[row]]
+of = "function"
+names = ["unixtime_nanoseconds_todatetime"]
+takes = ["real"]
+gives = "datetime"
+term = '{"call": "cast", "args": [{"call": "multiply", "args": [{"call": "divide", "args": [{"arg": 0}, {"const": 100}], "result": "truncate"}, {"const": 100}]}], "to": "time", "unit": "1ns"}'
+status = "measured"
+source = "Asked: a time has steps of 100 ns, and the rest is cut"
+
+[[row]]
+of = "function"
+names = ["bin::other"]
+term = '{"call": "bin", "args": [{"arg": 0}], "width": {"bare": 1}}'
+status = "measured"
+source = "Asked: bin(-3, 2) is -4"
+
+[[row]]
+of = "function"
+names = ["bin::datetime"]
+term = '{"call": "bin", "args": [{"arg": 0}], "width": {"bare": 1}, "origin": {"arg": 2}}'
+status = "measured"
+source = "Asked: counted from the year 1: bin(t, 7d) is the Monday"
+
+[[row]]
+of = "function"
+names = ["bin::unknown"]
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "time"}], "missing": false}, {"call": "bin", "args": [{"arg": 0}], "width": {"bare": 1}, "origin": {"arg": 2}}]], "else": {"call": "bin", "args": [{"arg": 0}], "width": {"bare": 1}}}'
+status = "measured"
+source = "Asked: a time by a width is counted from the year 1, a timespan from 0; a column whose type nobody gave"
+
+[[row]]
+of = "function"
+names = ["bin", "floor"]
+code = "`bin::datetime`, `bin::unknown` or `bin::other`, by the type of the value"
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/bin-function"
+
+[[row]]
+of = "function"
+names = ["make_timespan"]
+takes = ["long"]
+gives = "timespan"
+term = '{"box": "make_timespan", "args": [{"args": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/make-timespan-function"
+
+[[row]]
+of = "function"
+names = ["array_length", "arraylength"]
+takes = ["dynamic"]
+gives = "long"
+term = '{"call": "size", "args": [{"arg": 0}]}'
+status = "measured"
+source = "Asked: null for what is no list. A module does not tell a list of one from its value, so what is no list counts as one"
+
+[[row]]
+of = "function"
+names = ["array_concat"]
+takes = ["dynamic"]
+gives = "dynamic"
+term = '{"call": "list_concat", "args": [{"args": 0}]}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/array-concat-function"
+
+[[row]]
+of = "function"
+names = ["array_index_of::2", "array_iif_index::2"]
+takes = ["dynamic", "any"]
+gives = "long"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "list"}, {"const": "string"}, {"const": "int"}, {"const": "real"}, {"const": "bool"}, {"const": "map"}], "missing": false}, {"call": "coalesce", "args": [{"call": "index_of", "args": [{"call": "list_concat", "args": [{"arg": 0}]}, {"arg": 1}]}, {"const": -1}]}]]}'
+status = "measured"
+source = "Asked: -1 where it is not"
+
+[[row]]
+of = "function"
+names = ["set_has_element"]
+takes = ["dynamic", "any"]
+gives = "bool"
+term = '{"choose": [[{"present": {"arg": 0}, "empty_list": true}, {"bool": {"test": {"arg": 0}, "op": "eq", "values": [{"arg": 1}], "missing": false}}]]}'
+status = "measured"
+source = "Asked: letter case and type count, and of null it is null"
+
+[[row]]
+of = "function"
+names = ["set_union"]
+takes = ["dynamic"]
+gives = "dynamic"
+term = '{"call": "list_distinct", "args": [{"call": "list_concat", "args": [{"args": 0}]}]}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/set-union-function"
+
+[[row]]
+of = "function"
+names = ["bag_keys"]
+takes = ["dynamic"]
+gives = "dynamic"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "map"}], "missing": false}, {"call": "list_map", "args": [{"call": "entries", "args": [{"arg": 0}]}], "as": "each", "do": {"box": "the key of a bag", "args": [{"element": "each"}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}}]]}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/bag-keys-function"
+
+[[row]]
+of = "function"
+names = ["zip::2"]
+takes = ["dynamic"]
+gives = "dynamic"
+term = '{"box": "zip", "args": [{"arg": 0}, {"arg": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/zip-function"
+
+[[row]]
+of = "function"
+names = ["ipv4_is_private"]
+takes = ["string"]
+gives = "bool"
+test = '{"truth": {"choose": [[{"test": {"arg": 0}, "op": "contains", "values": [{"const": "/"}], "case": "exact", "missing": false}, {"box": "ipv4_is_private", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"bool": {"test": {"arg": 0}, "op": "cidr", "values": [{"const": "10.0.0.0/8"}, {"const": "172.16.0.0/12"}, {"const": "192.168.0.0/16"}], "missing": "unknown"}}}}'
+status = "measured"
+source = "An address with a prefix is masked by the shorter of the two, which is a box. Asked: null for what is no address. An address written with a prefix length is not read as one here"
+
+[[row]]
+of = "function"
+names = ["ipv4_is_in_range", "ipv4_is_in_any_range", "ipv6_is_in_range", "ipv6_is_in_any_range"]
+takes = ["string", "any"]
+gives = "bool"
+test = '{"truth": {"choose": [[{"test": {"arg": 0}, "op": "contains", "values": [{"const": "/"}], "case": "exact", "missing": false}, {"box": "ipv4_is_in_range", "args": [{"arg": 0}, {"args": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"bool": {"test": {"arg": 0}, "op": "cidr", "values": [{"args": 1}], "missing": "unknown"}}}}'
+status = "measured"
+source = "An address with a prefix is masked by the shorter of the two, which is a box. Asked: null for what is no address. An address written with a prefix length is not read as one here"
+
+[[row]]
+of = "function"
+names = ["ipv4_is_match::2"]
+takes = ["string", "string"]
+gives = "bool"
+test = '{"truth": {"choose": [[{"test": {"arg": 0}, "op": "contains", "values": [{"const": "/"}], "case": "exact", "missing": false}, {"box": "ipv4_is_match", "args": [{"arg": 0}, {"arg": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"bool": {"test": {"arg": 0}, "op": "cidr", "values": [{"arg": 1}], "missing": false}}}}'
+status = "measured"
+source = "An address with a prefix is masked by the shorter of the two, which is a box. Asked: as `ipv4_is_in_range`, but false of what is no address"
+
+[[row]]
+of = "function"
+names = ["abs"]
+takes = ["real"]
+gives = "first"
+term = '{"call": "abs", "args": [{"arg": 0}]}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/abs-function"
+
+[[row]]
+of = "function"
+names = ["ceiling"]
+takes = ["real"]
+gives = "real"
+term = '{"call": "ceil", "args": [{"arg": 0}]}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/ceiling-function"
+
+[[row]]
+of = "function"
+names = ["round::1"]
+takes = ["real"]
+gives = "real"
+term = '{"call": "round", "args": [{"arg": 0}], "digits": 0, "half": "away"}'
+status = "measured"
+source = "Asked: 2.5 is 3, -2.5 is -3"
+
+[[row]]
+of = "function"
+names = ["round::2"]
+takes = ["real", "long"]
+gives = "real"
+term = '{"call": "round", "args": [{"arg": 0}], "digits": {"bare": 1}, "half": "away"}'
+status = "measured"
+source = "Asked: 2.345 to 2 digits is 2.35"
+
+[[row]]
+of = "function"
+names = ["exp"]
+takes = ["real"]
+gives = "real"
+term = '{"call": "exp", "args": [{"arg": 0}]}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/exp-function"
+
+[[row]]
+of = "function"
+names = ["pow"]
+takes = ["real", "real"]
+gives = "real"
+term = '{"call": "pow", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/pow-function"
+
+[[row]]
+of = "function"
+names = ["sqrt"]
+takes = ["real"]
+gives = "real"
+term = '{"choose": [[{"test": {"arg": 0}, "op": "lt", "values": [{"const": 0}], "missing": false}, {"box": "the root of a negative number", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"call": "sqrt", "args": [{"arg": 0}]}}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/sqrt-function"
+
+[[row]]
+of = "function"
+names = ["log::1"]
+takes = ["real"]
+gives = "real"
+term = '{"choose": [[{"test": {"arg": 0}, "op": "le", "values": [{"const": 0}], "missing": false}, {"box": "the logarithm of 0 or less", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"call": "log", "args": [{"arg": 0}]}}'
+status = "measured"
+source = "Asked: log(0) is -Infinity, which no constant writes"
+
+[[row]]
+of = "function"
+names = ["log2"]
+takes = ["real"]
+gives = "real"
+term = '{"choose": [[{"test": {"arg": 0}, "op": "le", "values": [{"const": 0}], "missing": false}, {"box": "the logarithm of 0 or less", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"call": "log", "args": [{"arg": 0}], "base": 2}}'
+status = "measured"
+source = "Asked: log(0) is -Infinity, which no constant writes"
+
+[[row]]
+of = "function"
+names = ["log10"]
+takes = ["real"]
+gives = "real"
+term = '{"choose": [[{"test": {"arg": 0}, "op": "le", "values": [{"const": 0}], "missing": false}, {"box": "the logarithm of 0 or less", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"call": "log", "args": [{"arg": 0}], "base": 10}}'
+status = "measured"
+source = "Asked: log(0) is -Infinity, which no constant writes"
+
+[[row]]
+of = "function"
+names = ["sin"]
+takes = ["real"]
+gives = "real"
+term = '{"call": "sin", "args": [{"arg": 0}]}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/sin-function"
+
+[[row]]
+of = "function"
+names = ["cos"]
+takes = ["real"]
+gives = "real"
+term = '{"call": "cos", "args": [{"arg": 0}]}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/cos-function"
+
+[[row]]
+of = "function"
+names = ["tan"]
+takes = ["real"]
+gives = "real"
+term = '{"call": "tan", "args": [{"arg": 0}]}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/tan-function"
+
+[[row]]
+of = "function"
+names = ["asin"]
+takes = ["real"]
+gives = "real"
+term = '{"call": "asin", "args": [{"arg": 0}]}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/asin-function"
+
+[[row]]
+of = "function"
+names = ["acos"]
+takes = ["real"]
+gives = "real"
+term = '{"call": "acos", "args": [{"arg": 0}]}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/acos-function"
+
+[[row]]
+of = "function"
+names = ["atan"]
+takes = ["real"]
+gives = "real"
+term = '{"call": "atan", "args": [{"arg": 0}]}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/atan-function"
+
+[[row]]
+of = "function"
+names = ["atan2"]
+takes = ["real", "real"]
+gives = "real"
+term = '{"call": "atan2", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/atan2-function"
+
+[[row]]
+of = "function"
+names = ["pi"]
+gives = "real"
+term = '{"const": 3.141592653589793, "type": "real"}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/pi-function"
+
+[[row]]
+of = "function"
+names = ["sign"]
+takes = ["real"]
+gives = "real"
+term = '{"choose": [[{"test": {"arg": 0}, "op": "gt", "values": [{"const": 0}], "missing": false}, {"const": 1}], [{"test": {"arg": 0}, "op": "lt", "values": [{"const": 0}], "missing": false}, {"const": -1}]], "else": {"const": 0}}'
+status = "measured"
+source = "Asked: of null too it is 0"
+
+[[row]]
+of = "function"
+names = ["radians"]
+takes = ["real"]
+gives = "real"
+term = '{"call": "multiply", "args": [{"arg": 0}, {"const": 0.017453292519943295, "type": "real"}]}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/radians-function"
+
+[[row]]
+of = "function"
+names = ["degrees"]
+takes = ["real"]
+gives = "real"
+term = '{"call": "multiply", "args": [{"arg": 0}, {"const": 57.29577951308232, "type": "real"}]}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/degrees-function"
+
+[[row]]
+of = "function"
+names = ["isnan", "isinf"]
+takes = ["real"]
+gives = "bool"
+term = '{"box": "a test of a number that is not finite", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/isnan-function"
+
+[[row]]
+of = "function"
+names = ["isfinite"]
+takes = ["real"]
+gives = "bool"
+term = '{"box": "a test of a number that is not finite", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/isfinite-function"
+
+[[row]]
+of = "function"
+names = ["binary_and"]
+takes = ["long", "long"]
+gives = "long"
+term = '{"call": "bit_and", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/binary-and-function"
+
+[[row]]
+of = "function"
+names = ["binary_or"]
+takes = ["long", "long"]
+gives = "long"
+term = '{"call": "bit_or", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/binary-or-function"
+
+[[row]]
+of = "function"
+names = ["binary_xor"]
+takes = ["long", "long"]
+gives = "long"
+term = '{"call": "bit_xor", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/binary-xor-function"
+
+[[row]]
+of = "function"
+names = ["tohex::1"]
+takes = ["long"]
+gives = "string"
+term = '{"call": "coalesce", "args": [{"call": "format_number", "args": [{"arg": 0}], "base": 16, "case": "lower", "negative": "complement_64"}, {"const": ""}]}'
+status = "measured"
+source = "Asked: -1 is 16 f"
+
+[[row]]
+of = "function"
+names = ["strcmp"]
+takes = ["string", "string"]
+gives = "int"
+term = '{"box": "strcmp", "args": [{"arg": 0}, {"arg": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}'
+status = "measured"
+source = "Asked: \"a\" against \"B\" is 31, not a plain order"
+
+[[row]]
+of = "function"
+names = [
+  "substring", "split", "extract", "extract_all", "extractall", "replace_string", "replace",
+  "replace_regex", "trim", "trim_start", "trim_end", "extract_json", "extractjson",
+  "format_datetime", "datetime_add", "datetime_diff", "datetime_part", "datepart", "bag_pack",
+  "pack", "pack_dictionary", "pack_array",
+]
+code = "where the arguments that shape it are constants, a core function; else a box"
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/substring-function"
+
+[[row]]
+of = "function"
+names = ["row_number", "prev", "next", "row_cumsum"]
+code = "a `window` below the stage"
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/row-number-function"
+
+[[row]]
+of = "function"
+names = ["range"]
+code = "a list of constants where its arguments are, else a box"
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/range-function"
+
+[[row]]
+of = "function"
+names = ["_GetWatchlist"]
+code = "a `reference`: a watchlist of the workspace"
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/azure/sentinel/watchlists"
+
+[[row]]
+of = "function"
+names = [
+  "workspace", "cluster", "database", "table", "external_table", "materialized_view",
+  "stored_query_result",
+]
+code = "a source, where a table stands"
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/azure/azure-monitor/logs/cross-workspace-query"
+
+[[row]]
+of = "function"
+names = ["graph"]
+code = "a box"
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/graph-function"
+
+[[row]]
+of = "function"
+names = ["hash_combine", "hash_many", "hash", "hash_xxhash64"]
+code = "a box: a hash that MIR does not name"
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/hash-combine-function"
+
+[[row]]
+of = "function"
+names = ["rand", "new_guid"]
+gives = "dynamic"
+box = { why = "closed", reads = "args", same_answer = "never", on_failure = "missing" }
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/rand-function"
+
+[[row]]
+of = "function"
+names = ["geo_info_from_ip_address"]
+gives = "dynamic"
+box = { why = "closed", reads = "outside", same_answer = "run", on_failure = "missing" }
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/geo-info-from-ip-address-function"
+
+[[row]]
+of = "function"
+names = [
+  "current_cluster_endpoint", "current_database", "current_principal",
+  "current_principal_details", "current_principal_is_member_of", "cursor_after",
+  "cursor_before_or_at", "cursor_current", "current_cursor", "extent_id", "extentid",
+  "extent_tags", "estimate_data_size",
+]
+gives = "dynamic"
+box = { why = "closed", reads = "outside", same_answer = "run", on_failure = "missing" }
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/current-cluster-endpoint-function"
+
+[[row]]
+of = "function"
+names = [
+  "datetime_local_to_utc", "datetime_utc_to_local", "endofmonth", "endofyear", "make_datetime",
+  "bin_at", "bin_auto",
+]
+gives = "datetime"
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/datetime-local-to-utc-function"
+
+[[row]]
+of = "function"
+names = [
+  "weekofyear", "countof", "indexof_regex", "has_any_index", "ipv4_compare",
+  "ipv4_netmask_suffix", "parse_ipv4", "parse_ipv4_mask", "ipv6_compare", "binary_not",
+  "binary_shift_left", "binary_shift_right", "bitset_count_ones", "row_rank_dense",
+  "row_rank_min", "string_size", "week_of_year",
+]
+gives = "long"
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/week-of-year-function"
+
+[[row]]
+of = "function"
+names = [
+  "format_timespan", "replace_strings", "translate", "url_encode", "url_encode_component",
+  "base64_encode_tostring", "base64_encode_fromguid", "punycode_from_string",
+  "punycode_to_string", "treepath", "format_ipv4", "format_ipv4_mask", "base64_encodestring",
+  "base64_encode_fromarray", "format_bytes", "gzip_compress_to_base64_string",
+  "gzip_decompress_from_base64_string", "punycode_domain_from_string",
+  "punycode_domain_to_string", "regex_quote", "unicode_codepoints_to_string",
+  "zlib_compress_to_base64_string", "zlib_decompress_from_base64_string", "make_string",
+]
+gives = "string"
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/format-timespan-function"
+
+[[row]]
+of = "function"
+names = [
+  "parse_csv", "parse_command_line", "parse_url", "parseurl", "parse_urlquery", "parseurlquery",
+  "parse_path", "parse_user_agent", "parse_version", "parse_xml", "base64_decode_toguid",
+  "base64_decode_toarray", "array_slice", "array_split", "array_reverse", "array_rotate_left",
+  "array_rotate_right", "array_shift_left", "array_shift_right", "array_iff", "array_iif",
+  "array_sort_asc", "array_sort_desc", "pack_all", "bag_pack_columns", "bag_merge",
+  "bag_remove_keys", "bag_set_key", "repeat", "set_intersect", "set_difference",
+  "ipv4_range_to_cidr_list", "parse_ipv6", "parse_ipv6_mask", "welch_test", "row_window_session",
+  "dcount_hll", "percentile_tdigest", "percentiles_array_tdigest", "merge_tdigest", "series_abs",
+  "series_acos", "series_add", "series_asin", "series_atan", "series_ceiling", "series_cos",
+  "series_cosine_similarity", "series_decompose", "series_decompose_anomalies",
+  "series_decompose_forecast", "series_divide", "series_dot_product", "series_equals",
+  "series_exp", "series_fft", "series_fill_backward", "series_fill_const", "series_fill_forward",
+  "series_fill_linear", "series_fir", "series_fit_2lines", "series_fit_2lines_dynamic",
+  "series_fit_line", "series_fit_line_dynamic", "series_fit_poly", "series_floor",
+  "series_greater", "series_greater_equals", "series_ifft", "series_iir", "series_less",
+  "series_less_equals", "series_log", "series_magnitude", "series_multiply", "series_not_equals",
+  "series_outliers", "series_pearson_correlation", "series_periods_detect",
+  "series_periods_validate", "series_pow", "series_product", "series_seasonal", "series_sign",
+  "series_sin", "series_stats", "series_stats_dynamic", "series_subtract", "series_sum",
+  "series_tan", "geo_angle", "geo_azimuth", "geo_closest_point_on_line",
+  "geo_closest_point_on_polygon", "geo_distance_2points", "geo_distance_point_to_line",
+  "geo_distance_point_to_polygon", "geo_from_wkt", "geo_geohash_neighbors",
+  "geo_geohash_to_central_point", "geo_geohash_to_polygon", "geo_h3cell_children",
+  "geo_h3cell_level", "geo_h3cell_neighbors", "geo_h3cell_parent", "geo_h3cell_rings",
+  "geo_h3cell_to_central_point", "geo_h3cell_to_polygon", "geo_intersection_2lines",
+  "geo_intersection_2polygons", "geo_intersection_line_with_polygon", "geo_intersects_2lines",
+  "geo_intersects_2polygons", "geo_intersects_line_with_polygon", "geo_line_buffer",
+  "geo_line_centroid", "geo_line_densify", "geo_line_interpolate_point", "geo_line_length",
+  "geo_line_locate_point", "geo_line_simplify", "geo_line_to_s2cells", "geo_point_buffer",
+  "geo_point_in_circle", "geo_point_in_polygon", "geo_point_to_geohash", "geo_point_to_h3cell",
+  "geo_point_to_s2cell", "geo_polygon_area", "geo_polygon_buffer", "geo_polygon_centroid",
+  "geo_polygon_densify", "geo_polygon_perimeter", "geo_polygon_simplify",
+  "geo_polygon_to_h3cells", "geo_polygon_to_s2cells", "geo_s2cell_neighbors",
+  "geo_s2cell_to_central_point", "geo_s2cell_to_polygon", "geo_simplify_polygons_array",
+  "geo_union_lines_array", "geo_union_polygons_array", "column_names_of", "around", "assert",
+  "bag_zip", "datetime_list_timezones", "labels", "unicode_codepoints_from_string", "to_utf8",
+  "totime",
+]
+gives = "dynamic"
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/parse-csv-function"
+
+[[row]]
+of = "function"
+names = [
+  "array_sum", "jaccard_index", "exp2", "exp10", "loggamma", "gamma", "cot", "erf", "erfc",
+  "beta_cdf", "beta_inv", "beta_pdf", "percentrank_tdigest", "rank_tdigest", "convert_angle",
+  "convert_energy", "convert_force", "convert_length", "convert_mass", "convert_speed",
+  "convert_temperature", "convert_volume",
+]
+gives = "real"
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/array-sum-function"
+
+[[row]]
+of = "function"
+names = [
+  "ipv6_is_match", "has_ipv4_prefix", "has_any_ipv4", "has_any_ipv4_prefix", "isascii", "isutf8",
+]
+gives = "bool"
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/ipv6-is-match-function"
+
+[[row]]
+of = "aggregate"
+names = [
+  "count", "countif", "count_distinct", "count_distinctif", "dcount", "dcountif", "sum", "sumif",
+  "min", "minif", "max", "maxif", "avg", "avgif", "stdev", "stdevif", "stdevp", "variance",
+  "varianceif", "variancep", "variancepif", "make_list", "make_list_if", "makelist", "make_set",
+  "make_set_if", "makeset", "arg_max", "arg_min", "argmax", "argmin", "take_any", "take_anyif",
+  "any", "anyif", "percentile", "percentiles", "percentilew", "percentiles_array",
+]
+code = "the aggregates of a `group`"
+status = "measured"
+source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/count-aggregation-function"
+
+[[row]]
+of = "aggregate"
+names = [
+  "hll_merge", "binary_all_and", "binary_all_or", "binary_all_xor", "buildschema", "make_bag",
+  "make_bag_if", "make_list_with_nulls", "hll", "hll_if", "percentilesw", "percentilesw_array",
+  "tdigest", "tdigest_merge", "covariance", "covarianceif", "covariancep", "covariancepif",
+]
+gives = "dynamic"
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/hll-merge-function"
+
+[[row]]
+of = "function"
+names = ["bag_has_key"]
+gives = "bool"
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/bag-has-key-function"

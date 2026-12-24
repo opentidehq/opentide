@@ -1,0 +1,403 @@
+# The commands. Where a row is a box, `gives` says whether it answers row by row:
+# `each` keeps every row and adds columns, `some` leaves rows out. A command that
+# `code` lowers is the same box where a search uses an option this does not
+# lower.
+#
+# Measured on Splunk 10.6.1.
+
+profile = "spl/1"
+language = "spl"
+
+[[row]]
+of = "command"
+names = ["search"]
+code = "at the start, a source filtered by its terms; later, a filter"
+status = "measured"
+source = 'Splunk 10.6.1: `NOT` before `OR` before `AND`; `u!="bob"` drops a row without `u` and `NOT u="bob"` keeps it'
+
+[[row]]
+of = "command"
+names = ["where"]
+gives = "some"
+code = "a filter"
+status = "measured"
+source = "Splunk 10.6.1: a comparison with nothing is false, and `NOT` of it true"
+
+[[row]]
+of = "command"
+names = ["eval"]
+gives = "each"
+code = "a `map` for each assignment, each reading the one before"
+status = "measured"
+source = "Splunk 10.6.1: `eval a=1, b=a+1` → b=2; an assignment of nothing takes the field away"
+
+[[row]]
+of = "command"
+names = ["stats"]
+code = "a `group`: a row without a key is dropped, and a key of several values puts the row under each"
+status = "measured"
+source = "Splunk 10.6.1: `stats count by u` with u of admin, bob → one for each; without rows, `stats count` → 0 and `stats sum(x)` → no row"
+
+[[row]]
+of = "command"
+names = ["chart"]
+code = "with one field, as `stats`; with two, whose second makes columns, a box"
+status = "measured"
+source = "Splunk 10.6.1: `chart count by u` → a row for each u"
+
+[[row]]
+of = "command"
+names = ["timechart", "geostats", "sistats", "sichart", "sitimechart", "sitop", "sirare", "timewrap"]
+box = { why = "unsupported" }
+status = "open"
+source = "columns named by the data, or buckets that go by the length of the window: https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Timechart"
+
+[[row]]
+of = "command"
+names = ["eventstats"]
+gives = "each"
+code = "a `window` over the whole partition; a row without a key keeps no aggregate"
+status = "measured"
+source = "Splunk 10.6.1: `eventstats count by u`: no count beside the row without u, and a list is one key"
+
+[[row]]
+of = "command"
+names = ["streamstats"]
+gives = "each"
+code = "a `window` up to the row, in the running order. Resets, `time_window`, and a `window` over groups that is global are a box"
+status = "measured"
+source = "Splunk 10.6.1: `streamstats sum(id) window=3` → 1, 3, 6, 9; `reset_before` starts every group again"
+
+[[row]]
+of = "command"
+names = ["top", "rare"]
+code = "counts, sorted, cut to 10 in each group; the greatest value first among equal counts"
+status = "measured"
+source = "Splunk 10.6.1: `top u` over 11 rows → bob 2 18.181818, admin x 1 9.090909, admin 1"
+
+[[row]]
+of = "command"
+names = ["tstats"]
+code = "a source, its filter and a `group`. `summariesonly=t` is a filter by a box: which events are summarised, nobody can say. `prestats=t` is a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Tstats; `| tstats count where index=main by u` measured: no row without rows"
+
+[[row]]
+of = "command"
+names = ["mstats", "mpreview"]
+box = { why = "closed", reads = "outside", same_answer = "run" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Mstats"
+
+[[row]]
+of = "command"
+names = ["bin", "bucket", "discretize"]
+gives = "each"
+code = "of `_time`, the start of the span; of a number, the text `10-20`. `bins` and spans of weeks and months are a box"
+status = "measured"
+source = "Splunk 10.6.1: `bin id span=5` → `0-5`; `bin _time span=1h` is cut from the epoch and `span=1d` from the user's midnight"
+
+[[row]]
+of = "command"
+names = ["table"]
+code = "the rows with these columns alone"
+status = "measured"
+source = "Splunk 10.6.1: `table u` drops `_time` and `_raw`"
+
+[[row]]
+of = "command"
+names = ["fields"]
+code = "the rows with these columns, `_time` and `_raw`, or without them"
+status = "measured"
+source = "Splunk 10.6.1: `fields id` keeps `_time` and `_raw`"
+
+[[row]]
+of = "command"
+names = ["rename"]
+code = "a column by another name. One of that name is replaced, also by nothing. Each item reads the one before"
+status = "measured"
+source = "Splunk 10.6.1: `rename s as t, t as v` → v alone; `rename m as u` with no `m` → no u"
+
+[[row]]
+of = "command"
+names = ["regex"]
+gives = "some"
+code = "a filter by a `pcre` test; with `!=`, a row without the field stays"
+status = "measured"
+source = 'Splunk 10.6.1: `regex u!="^a"` keeps the row without u'
+
+[[row]]
+of = "command"
+names = ["rex"]
+gives = "each"
+code = "a column for each named group, of each value; what the field had stays before it. `mode=sed` with `s` is a `replace`"
+status = "measured"
+source = 'Splunk 10.6.1: `rex field=u "(?<f>[a-z])"` of admin, bob → a, b; without a match the field stays'
+
+[[row]]
+of = "command"
+names = ["erex"]
+gives = "each"
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Erex"
+
+[[row]]
+of = "command"
+names = ["fillnull"]
+gives = "each"
+code = "`coalesce` of the fields named, or of all where the search says which there are"
+status = "measured"
+source = 'Splunk 10.6.1: `fillnull value=0 u`: `""` stays'
+
+[[row]]
+of = "command"
+names = ["head"]
+gives = "some"
+code = "the first rows in the running order, 10 without a number. With a condition, a box"
+status = "measured"
+source = "Splunk 10.6.1: `head 3`; `head (id<3)` stops at the first row that is not so"
+
+[[row]]
+of = "command"
+names = ["tail"]
+gives = "some"
+code = "the last rows, the last one first"
+status = "measured"
+source = "Splunk 10.6.1: `tail 2` over 1 to 12 → 12, 11"
+
+[[row]]
+of = "command"
+names = ["sort"]
+gives = "some"
+code = "the running order, and the first 10000 rows, or as many as it says; 0 is all. A text goes by the number it starts with, or else as a text; without the field, last"
+status = "measured"
+source = "Splunk 10.6.1: `sort 0 v` of 10 a, 5 a, 9:30, 7, 10 → 5 a, 7, 9:30, 10, 10 a; of -, 1, a, ~ → -, 1, a, ~; `- k u` is descending by both"
+
+[[row]]
+of = "command"
+names = ["reverse"]
+code = "the running order turned round"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Reverse"
+
+[[row]]
+of = "command"
+names = ["dedup"]
+gives = "some"
+code = "the first rows of each key in the running order; a row without a key is dropped, or kept with `keepempty=t`. `consecutive` and `keepevents` are a box"
+status = "measured"
+source = "Splunk 10.6.1: `dedup u` over 12 rows → 11 or 10 rows with u; a list is one key"
+
+[[row]]
+of = "command"
+names = ["makemv"]
+gives = "each"
+code = "`split` by `delim`, without the empty values. `tokenizer`, `allowempty` and `setsv` are a box"
+status = "measured"
+source = 'Splunk 10.6.1: `makemv delim="," a` of `a,,b` → a, b'
+
+[[row]]
+of = "command"
+names = ["nomv"]
+gives = "each"
+code = "the values with a line feed between them"
+status = "measured"
+source = 'Splunk 10.6.1: `nomv a` of a, b → `a\nb`'
+
+[[row]]
+of = "command"
+names = ["mvexpand"]
+code = "`expand`; a row without the field stays. With a limit, a box"
+status = "measured"
+source = 'Splunk 10.6.1: a row without the field stays, with `""` where another row has it'
+
+[[row]]
+of = "command"
+names = ["append"]
+code = "a `union` with the subsearch's first 50000 rows"
+status = "measured"
+source = "Splunk 10.6.1: `append [| makeresults]` → its row after the others"
+
+[[row]]
+of = "command"
+names = ["join"]
+code = "a `join` with the first row, or the first `max`, of each key. The subsearch's columns replace those of the same name. Without field names, a box"
+status = "measured"
+source = 'Splunk 10.6.1: a missing key is equal to a missing one and to `""`; keys are compared in exact case; `type=left` keeps the others'
+
+[[row]]
+of = "command"
+names = ["multisearch"]
+code = "a `union` of its searches"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Multisearch"
+
+[[row]]
+of = "command"
+names = ["lookup"]
+gives = "each"
+code = "an `apply` that gives each output column as a list. A file compares in exact case; how a definition matches is in transforms.conf, and open. Without output fields, a box"
+status = "measured"
+source = "Splunk 10.6.1: `lookup lab.csv k as u OUTPUT v`: bob matches bob and not Bob, both rows give a list; without a match v is taken away"
+
+[[row]]
+of = "command"
+names = ["inputlookup"]
+code = "a `reference`, with the columns the search names"
+status = "measured"
+source = "Splunk 10.6.1: `inputlookup lab.csv` → its rows"
+
+[[row]]
+of = "command"
+names = ["makeresults"]
+code = "rows with the run's time as `_time`; with data of its own, a box"
+status = "measured"
+source = "Splunk 10.6.1: `makeresults count=3` → three rows"
+
+[[row]]
+of = "command"
+names = ["strcat"]
+gives = "each"
+code = '`concat`, with `""` for a field that is not there'
+status = "measured"
+source = 'Splunk 10.6.1: `strcat a m "x" o` with no `m` → `ax`'
+
+[[row]]
+of = "command"
+names = ["convert"]
+gives = "each"
+code = "`ctime` and `num`; the others are a box"
+status = "measured"
+source = 'Splunk 10.6.1: `convert ctime(t)` → `01/01/1970 00:00:00`; `num("abc")` → no field'
+
+[[row]]
+of = "command"
+names = ["outputlookup", "outputcsv", "collect", "summaryindex", "sumindex", "stash", "sendemail"]
+code = "the rows, which are also written, whatever its options say of the target. `collect testmode=` is a box"
+status = "measured"
+source = "Splunk 10.6.1: each after three rows → the three rows; with `testmode=t` they have another `_raw`"
+
+[[row]]
+of = "command"
+names = ["outputtext", "tscollect"]
+box = { why = "unsupported" }
+status = "measured"
+source = "Splunk 10.6.1: after three rows, `outputtext` gives five and `tscollect` one, with a count"
+
+[[row]]
+of = "command"
+names = ["mcollect", "meventcollect", "sendalert"]
+box = { why = "unsupported" }
+status = "open"
+source = "Not asked: the first two want a metric index, the third an alert action"
+
+[[row]]
+of = "command"
+names = ["fieldformat", "highlight", "hilite", "iconify", "localop", "noop", "redistribute", "require", "rtorder"]
+nothing = "it changes how results are shown or where the search runs. `require` fails a search that has no rows"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Fieldformat"
+
+[[row]]
+of = "command"
+names = ["spath"]
+gives = "each"
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "measured"
+source = "Splunk 10.6.1: `spath input=j` → a column for each path of the JSON, whose names the search does not say"
+
+[[row]]
+of = "command"
+names = ["extract", "kv", "kvform", "xmlkv", "xpath", "reltime", "setfields", "replace", "xmlunescape", "rangemap", "foreach", "fromjson", "tojson", "scrub", "abstract", "excerpt", "geom", "localize", "return", "format"]
+box = { why = "unsupported" }
+status = "open"
+source = "not lowered yet; `foreach` measured: its template runs once for each field that matches"
+
+[[row]]
+of = "command"
+names = ["addtotals", "accum", "autoregress", "delta", "trendline", "filldown", "concurrency"]
+box = { why = "unsupported" }
+status = "open"
+source = "not lowered yet; `accum`, `delta`, `autoregress` and `filldown` go by the running order (measured)"
+
+[[row]]
+of = "command"
+names = ["iplocation"]
+gives = "each"
+box = { why = "closed", reads = "outside", same_answer = "run", on_failure = "missing" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Iplocation: a database of the search head"
+
+[[row]]
+of = "command"
+names = ["addinfo"]
+gives = "each"
+box = { why = "closed", reads = "outside", same_answer = "run" }
+status = "measured"
+source = "Splunk 10.6.1: `addinfo` → info_min_time, info_max_time, info_sid, info_search_time"
+
+[[row]]
+of = "command"
+names = ["tags", "typer", "typelearner"]
+gives = "each"
+box = { why = "closed", reads = "outside", same_answer = "run" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Tags"
+
+[[row]]
+of = "command"
+names = ["transaction", "searchtxn", "transam"]
+box = { why = "unsupported" }
+status = "measured"
+source = "Splunk 10.6.1: `transaction u maxspan=5m` → a row for each run of events, with every field they have as a list: columns the search does not name"
+
+[[row]]
+of = "command"
+names = ["map"]
+box = { why = "dynamic" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Map: a search written for each row"
+
+[[row]]
+of = "command"
+names = ["uniq"]
+gives = "some"
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Uniq"
+
+[[row]]
+of = "command"
+names = ["from", "datamodel", "pivot", "savedsearch", "savedsplunk", "loadjob", "inputcsv"]
+box = { why = "unresolved" }
+status = "open"
+source = "what it reads is defined outside the search"
+
+[[row]]
+of = "command"
+names = ["metadata", "rest", "gentimes", "metasearch", "eventcount", "dbinspect", "walklex", "history", "summary", "listmodels", "deletemodel", "typeahead", "msearch", "run", "script"]
+box = { why = "closed" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Metadata"
+
+[[row]]
+of = "command"
+names = ["macro"]
+box = { why = "unresolved" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/Knowledge/Usesearchmacros"
+
+[[row]]
+of = "command"
+names = ["fit", "score", "apply", "anomalies", "anomalydetection", "anomalousvalue", "outlier", "outlierfilter", "kmeans", "cluster", "predict", "x11", "af", "analyzefields", "arules", "associate", "cofilter", "correlate", "findtypes", "contingency"]
+box = { why = "closed" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Commandsbycategory"
+
+[[row]]
+of = "command"
+names = ["set", "xyseries", "mvcombine", "multikv", "untable", "appendcols", "appendpipe", "selfjoin", "union", "fieldsummary", "transpose", "delete", "makecontinuous", "ar", "common", "counttable", "ctable", "maketable", "slc", "addcoltotals", "bucketdir", "diff", "folderize", "gauge", "geomfilter", "overlap"]
+box = { why = "unsupported" }
+status = "open"
+source = "not lowered yet: https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ListOfSearchCommands"

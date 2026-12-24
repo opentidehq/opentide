@@ -1,0 +1,113 @@
+{
+  "about": "a list that repeats a value counts its row once per element, as SPL's stats by does; the events behind stay a set",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {
+          "node": "source",
+          "name": "events"
+        },
+        "keys": [
+          [
+            "t",
+            {
+              "field": "t"
+            }
+          ]
+        ],
+        "missing_key": "same",
+        "list_key": "every",
+        "aggs": [
+          {
+            "name": "n",
+            "agg": "count"
+          },
+          {
+            "name": "sum",
+            "agg": "sum",
+            "of": {
+              "field": "v"
+            }
+          }
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "t": [
+            "a",
+            "b",
+            "a"
+          ],
+          "v": 5
+        }
+      },
+      {
+        "id": "b",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "t": "a",
+          "v": 1
+        }
+      },
+      {
+        "id": "c",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "t": [],
+          "v": 7
+        }
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "a",
+            "b"
+          ],
+          "columns": {
+            "t": "a",
+            "n": 3,
+            "sum": 11
+          }
+        },
+        {
+          "events": [
+            "a"
+          ],
+          "columns": {
+            "t": "b",
+            "n": 1,
+            "sum": 5
+          }
+        },
+        {
+          "events": [
+            "c"
+          ],
+          "columns": {
+            "n": 1,
+            "sum": 7
+          }
+        }
+      ]
+    }
+  ]
+}
