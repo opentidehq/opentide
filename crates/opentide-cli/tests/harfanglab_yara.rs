@@ -325,8 +325,26 @@ fn a_blocking_rule_that_is_not_stable_warns_without_failing_validate() {
         "action: Alert & Block\n",
     );
     variant("n-alert-testing", 4, "maturity: Testing", "action: Alert\n");
+    // #4824: deploys as an alert, so `block_not_stable` has nothing to say.
+    variant("n-block-misspelt", 5, "maturity: Stable", "action: Block\n");
 
     let lint = run(dir.path(), "lint");
+    let unknown: Vec<(String, &str)> = lint["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["code"] == "harfanglab_unknown_setting")
+        .map(|finding| (file(&finding["path"]), finding["message"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        unknown,
+        [(
+            "n-block-misspelt.yaml".to_owned(),
+            "HarfangLab has no action \"Block\", so the rule deploys as \"Alert\". Write \"Alert\", \
+             \"Alert & Block\" or \"Alert, Block & Quarantine\", exactly; did you mean \
+             \"Alert & Block\"?"
+        )]
+    );
     let warned: BTreeSet<(String, String)> = lint["findings"]
         .as_array()
         .unwrap()
