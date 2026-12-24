@@ -311,27 +311,46 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           git fetch origin main
+          base="$(git rev-parse FETCH_HEAD)"
           tree="$(mktemp -d)/tree"
-          git worktree add -q --detach "$tree" FETCH_HEAD
+          git worktree add -q --detach "$tree" "$base"
           cleanup=0
           OPENTIDE_REPO_ROOT="$tree" opentide --repo "$tree" --json exclusions hygiene --remove-expired > opentide-reports/exclusions-cleanup.json || cleanup=$?
           if [ "$cleanup" -ge 2 ]; then echo "opentide exclusions hygiene --remove-expired failed (exit $cleanup)" >&2; exit "$cleanup"; fi
           expired="$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1], encoding="utf-8"))["expired"]))' opentide-reports/exclusions-cleanup.json)"
+          refs="$(git ls-remote origin refs/heads/opentide/exclusions-expired)"
+          head="${refs%%[[:space:]]*}"
+          held=""
+          if [ -n "$head" ]; then
+            git fetch -q origin refs/heads/opentide/exclusions-expired
+            head="$(git rev-parse FETCH_HEAD)"
+            commits="$(git log --format='%H %ce %(trailers:key=Opentide-Exclusions-Hygiene,valueonly,separator=%x2C)' "$base..$head")"
+            held="$(printf '%s\n' "$commits" | awk 'NF && ($2 != "opentide-exclusions@users.noreply.invalid" || $3 != "clean-up") { printf "%s ", substr($1, 1, 12) }')"
+          fi
+          note="opentide/exclusions-expired holds commits the clean-up job did not make ($held), so the job leaves it as it is. Merge them, or delete the branch to have it written again."
           removed=false
           if git -C "$tree" diff --quiet; then
             echo "No expired exclusion was removed"
-          else
-            git -C "$tree" -c user.name="opentide exclusions" -c user.email="opentide-exclusions@users.noreply.invalid" commit -q -a -m "chore(exclusions): remove expired exclusions"
-            git -C "$tree" push -q --force origin "HEAD:refs/heads/opentide/exclusions-expired"
+          elif [ -z "$held" ]; then
+            GIT_COMMITTER_NAME="opentide exclusions" GIT_COMMITTER_EMAIL="opentide-exclusions@users.noreply.invalid" git -C "$tree" -c user.name="opentide exclusions" -c user.email="opentide-exclusions@users.noreply.invalid" commit -q -a -m "chore(exclusions): remove expired exclusions" -m "Opentide-Exclusions-Hygiene: clean-up"
+            git -C "$tree" push -q origin --force-with-lease="refs/heads/opentide/exclusions-expired:$head" "HEAD:refs/heads/opentide/exclusions-expired"
             removed=true
           fi
           pr="$(gh pr list --head opentide/exclusions-expired --state open --json number --jq '.[0].number // empty')"
-          if [ "$removed" = true ]; then
+          if [ -n "$held" ]; then
+            echo "::warning::$note"
+            if [ -n "$pr" ]; then
+              gh pr comment "$pr" --body "$note Run: $RUN_URL"
+            elif [ "$expired" != 0 ]; then
+              issue="$(gh issue list --label opentide-exclusions --state open --limit 1 --json number --jq '.[0].number // empty')"
+              if [ -n "$issue" ]; then gh issue comment "$issue" --body "$note Run: $RUN_URL"; fi
+            fi
+          elif [ "$removed" = true ]; then
             gh label create opentide-exclusions --color 5319E7 --description "Exclusions to renew or remove (opentide)" 2>/dev/null || true
             if [ -n "$pr" ]; then
               gh pr comment "$pr" --body "Updated by $RUN_URL"
             else
-              gh pr create --base main --head opentide/exclusions-expired --title "chore(exclusions): remove expired exclusions" --label opentide-exclusions --body "opentide exclusions hygiene removed the expired entries from the rules and exclusions.toml. Merge it, or renew an entry on the default branch instead: the next run rewrites this branch. Run: $RUN_URL"
+              gh pr create --base main --head opentide/exclusions-expired --title "chore(exclusions): remove expired exclusions" --label opentide-exclusions --body "opentide exclusions hygiene removed the expired entries from the rules and exclusions.toml. Merge it, or renew an entry instead, on this branch or the default one: the job does not rewrite a branch that holds commits it did not make. Run: $RUN_URL"
             fi
           elif [ "$expired" = 0 ] && [ -n "$pr" ]; then
             gh pr close "$pr" --comment "No exclusion is expired on the default branch: $RUN_URL"

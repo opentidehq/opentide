@@ -30,6 +30,10 @@ Without `--rearm` and `--remove-expired` the command only reports, and reads no 
 
 `targets` lists each stale (rule, platform, tenant) with its `differences` (`added`, `removed`, `changed`) and its `result`: `stale` (not deployed, without `--rearm`), `rearmed`, `failed` (with the `error`) or `left`. `expiring` (entries within `warn_before`), `over_lifetime` (further away than `max_lifetime` allows) and `expired` are grouped by `owner`. `open_issue` says whether anything needs a person. `removed` lists the entries `--remove-expired` took out, by file.
 
+## The clean-up branch
+
+The nightly job writes the branch `opentide/exclusions-expired` again each run, from the default branch's tip. It marks its commits with the trailer `Opentide-Exclusions-Hygiene: clean-up` and its own committer. When the branch holds any other commit (a renewal you made on it, a merge of the default branch, an amended or rebased clean-up commit), the job does not push to it and does not close its pull request: it warns in its log and comments on the pull request, or, with none open, on the exclusions issue (GitHub and GitLab). Merge the branch, or delete it to have the job write it again. A branch kept after a squash merge of your commits counts too: delete it.
+
 ## Exit codes
 
 | Exit | Status | When |

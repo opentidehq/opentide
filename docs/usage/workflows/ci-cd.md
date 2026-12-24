@@ -290,7 +290,7 @@ An [exclusion](../concepts/platforms.md#exclusions) that expired keeps applying 
 
 1. **Re-arm**: the stale targets are deployed from the branch's tip (`--rearm`), and the deployment state is committed back as the production job does.
 2. **Warn**: one issue labelled `opentide-exclusions` lists, by owner, the entries about to expire, those further away than `max_lifetime`, and the targets that were not deployed. It is updated by each run and closed when nothing is left.
-3. **Clean up**: one pull request on `opentide/exclusions-expired` removes the expired entries. A person merges it, or renews an entry instead.
+3. **Clean up**: one pull request on `opentide/exclusions-expired` removes the expired entries. A person merges it, or renews an entry instead; the job [leaves a branch with a person's commits alone](../../cli/exclusions.md#the-clean-up-branch).
 4. **Report**: the Markdown report is the job summary, kept with the `--json` document as an artifact. The job fails when a target could not be deployed.
 
 | Provider | Where | Schedule | Issue and pull request |

@@ -24,7 +24,13 @@ pub const EXCLUSIONS_PR_TITLE: &str = "chore(exclusions): remove expired exclusi
 /// Where the job writes its Markdown report.
 pub const EXCLUSIONS_MARKDOWN: &str = "opentide-reports/exclusions.md";
 
-const PR_BODY: &str = "opentide exclusions hygiene removed the expired entries from the rules and exclusions.toml. Merge it, or renew an entry on the default branch instead: the next run rewrites this branch.";
+/// The trailer of the clean-up job's commits. With [`EXCLUSIONS_COMMITTER`] as
+/// their committer it is how a later run knows them from a person's.
+const EXCLUSIONS_TRAILER: &str = "Opentide-Exclusions-Hygiene";
+/// The committer of the clean-up job's commits.
+const EXCLUSIONS_COMMITTER: &str = "opentide-exclusions@users.noreply.invalid";
+
+const PR_BODY: &str = "opentide exclusions hygiene removed the expired entries from the rules and exclusions.toml. Merge it, or renew an entry instead, on this branch or the default one: the job does not rewrite a branch that holds commits it did not make.";
 
 /// What `--exclusions-schedule`, `--exclusions-rearm`, `--exclusions-pr` and
 /// `--exclusions-issue` set. [`Default`] is the job `--exclusions` alone
@@ -166,22 +172,36 @@ opentide --json exclusions hygiene{rearm} --format markdown --output {EXCLUSIONS
 }
 
 /// `--remove-expired` in a clean checkout of the default branch's tip
-/// (`FETCH_HEAD`), committed and pushed with `push` to the clean-up branch.
-/// Sets `$removed` and `$expired`.
+/// (`FETCH_HEAD`), committed and pushed with `push` to the clean-up branch,
+/// which is read from `origin` first: a branch with a commit the job did not
+/// make is left as it is, and the push is leased on the head that was read.
+/// Sets `$removed` (pushed), `$expired`, and `$held` with its `$note` (the
+/// commits that hold the branch).
 fn clean_up(push: &str) -> String {
     format!(
-        r#"tree="$(mktemp -d)/tree"
-git worktree add -q --detach "$tree" FETCH_HEAD
+        r#"base="$(git rev-parse FETCH_HEAD)"
+tree="$(mktemp -d)/tree"
+git worktree add -q --detach "$tree" "$base"
 cleanup=0
 OPENTIDE_REPO_ROOT="$tree" opentide --repo "$tree" --json exclusions hygiene --remove-expired > opentide-reports/exclusions-cleanup.json || cleanup=$?
 if [ "$cleanup" -ge 2 ]; then echo "opentide exclusions hygiene --remove-expired failed (exit $cleanup)" >&2; exit "$cleanup"; fi
 expired="$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1], encoding="utf-8"))["expired"]))' opentide-reports/exclusions-cleanup.json)"
+refs="$(git ls-remote origin refs/heads/{EXCLUSIONS_BRANCH})"
+head="${{refs%%[[:space:]]*}}"
+held=""
+if [ -n "$head" ]; then
+  git fetch -q origin refs/heads/{EXCLUSIONS_BRANCH}
+  head="$(git rev-parse FETCH_HEAD)"
+  commits="$(git log --format='%H %ce %(trailers:key={EXCLUSIONS_TRAILER},valueonly,separator=%x2C)' "$base..$head")"
+  held="$(printf '%s\n' "$commits" | awk 'NF && ($2 != "{EXCLUSIONS_COMMITTER}" || $3 != "clean-up") {{ printf "%s ", substr($1, 1, 12) }}')"
+fi
+note="{EXCLUSIONS_BRANCH} holds commits the clean-up job did not make ($held), so the job leaves it as it is. Merge them, or delete the branch to have it written again."
 removed=false
 if git -C "$tree" diff --quiet; then
   echo "No expired exclusion was removed"
-else
-  git -C "$tree" -c user.name="opentide exclusions" -c user.email="opentide-exclusions@users.noreply.invalid" commit -q -a -m "{EXCLUSIONS_PR_TITLE}"
-  git -C "$tree" {push} "HEAD:refs/heads/{EXCLUSIONS_BRANCH}"
+elif [ -z "$held" ]; then
+  GIT_COMMITTER_NAME="opentide exclusions" GIT_COMMITTER_EMAIL="{EXCLUSIONS_COMMITTER}" git -C "$tree" -c user.name="opentide exclusions" -c user.email="{EXCLUSIONS_COMMITTER}" commit -q -a -m "{EXCLUSIONS_PR_TITLE}" -m "{EXCLUSIONS_TRAILER}: clean-up"
+  git -C "$tree" {push} --force-with-lease="refs/heads/{EXCLUSIONS_BRANCH}:$head" "HEAD:refs/heads/{EXCLUSIONS_BRANCH}"
   removed=true
 fi"#
     )
@@ -191,11 +211,27 @@ fi"#
 /// updated or, once nothing is expired, closed. `$RUN_URL` names the run.
 fn github_pr(options: &Options) -> String {
     let branch = shell_word(&options.default_branch);
+    // Without a pull request, the note goes to the issue, when the job keeps one.
+    let issue_note = if options.exclusions_options.issue {
+        format!(
+            r#"
+  elif [ "$expired" != 0 ]; then
+    issue="$(gh issue list --label {EXCLUSIONS_LABEL} --state open --limit 1 --json number --jq '.[0].number // empty')"
+    if [ -n "$issue" ]; then gh issue comment "$issue" --body "$note Run: $RUN_URL"; fi"#
+        )
+    } else {
+        String::new()
+    };
     format!(
         r#"git fetch origin {branch}
 {clean_up}
 pr="$(gh pr list --head {EXCLUSIONS_BRANCH} --state open --json number --jq '.[0].number // empty')"
-if [ "$removed" = true ]; then
+if [ -n "$held" ]; then
+  echo "::warning::$note"
+  if [ -n "$pr" ]; then
+    gh pr comment "$pr" --body "$note Run: $RUN_URL"{issue_note}
+  fi
+elif [ "$removed" = true ]; then
   gh label create {EXCLUSIONS_LABEL} --color 5319E7 --description "Exclusions to renew or remove (opentide)" 2>/dev/null || true
   if [ -n "$pr" ]; then
     gh pr comment "$pr" --body "Updated by $RUN_URL"
@@ -205,7 +241,7 @@ if [ "$removed" = true ]; then
 elif [ "$expired" = 0 ] && [ -n "$pr" ]; then
   gh pr close "$pr" --comment "No exclusion is expired on the default branch: $RUN_URL"
 fi"#,
-        clean_up = clean_up("push -q --force origin"),
+        clean_up = clean_up("push -q origin"),
     )
 }
 
@@ -242,7 +278,13 @@ if sys.argv[1] == "issue":
         call("PUT", f"/issues/{{issue}}", {{"state_event": "close"}})
 else:
     request = first("/merge_requests", source_branch="{EXCLUSIONS_BRANCH}")
-    if sys.argv[1] == "close" and request:
+    if sys.argv[1] == "held":
+        text = {{"body": f"{{sys.argv[2]}} Run: {{run}}"}}
+        if request:
+            call("POST", f"/merge_requests/{{request}}/notes", text)
+        elif sys.argv[3] != "0" and (issue := first("/issues", labels=label)):
+            call("POST", f"/issues/{{issue}}/notes", text)
+    elif sys.argv[1] == "close" and request:
         call("PUT", f"/merge_requests/{{request}}", {{"state_event": "close"}})
     elif sys.argv[1] == "open" and request:
         call("POST", f"/merge_requests/{{request}}/notes", {{"body": f"Updated by {{run}}"}})
@@ -266,10 +308,10 @@ fn gitlab_after(options: &Options) -> String {
             script.push_str("  python3 -c \"$helper\" issue\n");
         }
         if job.pr {
-            let push = "-c \"http.extraHeader=Authorization: Basic $(printf 'oauth2:%s' \"$OPENTIDE_EXCLUSIONS_TOKEN\" | base64 | tr -d '\\n')\" push -q --force \"${CI_SERVER_PROTOCOL:-https}://${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git\"";
+            let push = "-c \"http.extraHeader=Authorization: Basic $(printf 'oauth2:%s' \"$OPENTIDE_EXCLUSIONS_TOKEN\" | base64 | tr -d '\\n')\" push -q \"${CI_SERVER_PROTOCOL:-https}://${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git\"";
             script.push_str("  git fetch origin \"$CI_DEFAULT_BRANCH\"\n");
             script.push_str(&indent_lines(&clean_up(push), 2));
-            script.push_str("\n  if [ \"$removed\" = true ]; then\n    python3 -c \"$helper\" open\n  elif [ \"$expired\" = 0 ]; then\n    python3 -c \"$helper\" close\n  fi\n");
+            script.push_str("\n  if [ -n \"$held\" ]; then\n    echo \"WARNING: $note\" >&2\n    python3 -c \"$helper\" held \"$note\" \"$expired\"\n  elif [ \"$removed\" = true ]; then\n    python3 -c \"$helper\" open\n  elif [ \"$expired\" = 0 ]; then\n    python3 -c \"$helper\" close\n  fi\n");
         }
         script.push_str("fi\n");
     }
@@ -301,7 +343,7 @@ fn azure_pr(options: &Options) -> String {
     let branch = shell_word(&options.default_branch);
     let target = &options.default_branch;
     format!(
-        r#"helper="$(cat <<'PY'
+        r###"helper="$(cat <<'PY'
 import json, os, sys, urllib.parse, urllib.request
 api = f"{{os.environ['SYSTEM_COLLECTIONURI']}}{{urllib.parse.quote(os.environ['SYSTEM_TEAMPROJECT'])}}/_apis/git/repositories/{{os.environ['BUILD_REPOSITORY_ID']}}/pullrequests"
 def call(method, path, data=None):
@@ -313,18 +355,23 @@ query = urllib.parse.urlencode({{"api-version": "7.1", "searchCriteria.status": 
 active = call("GET", "?" + query)["value"]
 if sys.argv[1] == "close" and active:
     call("PATCH", f"/{{active[0]['pullRequestId']}}?api-version=7.1", {{"status": "abandoned"}})
+elif sys.argv[1] == "held" and active:
+    call("POST", f"/{{active[0]['pullRequestId']}}/threads?api-version=7.1", {{"comments": [{{"parentCommentId": 0, "commentType": 1, "content": sys.argv[2]}}], "status": 1}})
 elif sys.argv[1] == "open" and not active:
     call("POST", "?api-version=7.1", {{"sourceRefName": "refs/heads/{EXCLUSIONS_BRANCH}", "targetRefName": "refs/heads/" + sys.argv[2], "title": "{EXCLUSIONS_PR_TITLE}", "labels": [{{"name": "{EXCLUSIONS_LABEL}"}}], "description": "{PR_BODY}"}})
 PY
 )"
 git fetch origin {branch}
 {clean_up}
-if [ "$removed" = true ]; then
+if [ -n "$held" ]; then
+  echo "##vso[task.logissue type=warning]$note"
+  python3 -c "$helper" held "$note"
+elif [ "$removed" = true ]; then
   python3 -c "$helper" open {target}
 elif [ "$expired" = 0 ]; then
   python3 -c "$helper" close
-fi"#,
-        clean_up = clean_up("push -q --force origin"),
+fi"###,
+        clean_up = clean_up("push -q origin"),
         target = shell_word(target),
     )
 }

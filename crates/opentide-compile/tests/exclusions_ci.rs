@@ -87,6 +87,7 @@ fn step(text: &str, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+const BRANCH: &str = "opentide/exclusions-expired";
 const CHECK: &str = "Check the exclusions";
 const ISSUE: &str = "Open, update or close the exclusions issue";
 const PR: &str = "Open, update or close the clean-up pull request";
@@ -326,6 +327,16 @@ impl Workspace {
         )
     }
 
+    /// A clone of the clean-up branch, as a person's own.
+    fn clone_branch(&self, name: &str) -> PathBuf {
+        let root = self.dir.path();
+        git(&["clone", "-q", "-b", BRANCH, "remote.git", name], root);
+        let at = root.join(name);
+        git(&["config", "user.name", "p"], &at);
+        git(&["config", "user.email", "p@p"], &at);
+        at
+    }
+
     fn remote(&self, args: &[&str]) -> String {
         git(args, &self.dir.path().join("remote.git"))
     }
@@ -420,4 +431,75 @@ fn the_issue_is_opened_edited_or_closed_from_the_report() {
         "{calls}"
     );
     assert!(!calls.contains("issue close"), "{calls}");
+}
+
+#[test]
+fn a_persons_commit_on_the_clean_up_branch_survives_the_next_run() {
+    let workspace = Workspace::new();
+    let script = step(&file(&options(Provider::GitHub, true)), PR).unwrap();
+    let (status, calls, _) = workspace.run(&script, &[]);
+    assert_eq!(status, 0, "{calls}");
+
+    // A person renews the entry on the branch.
+    let renew = workspace.clone_branch("renew");
+    std::fs::write(renew.join("rule.yaml"), "kept\nrenewed\n").unwrap();
+    git(&["commit", "-q", "-a", "-m", "renew"], &renew);
+    git(&["push", "-q", "origin", "HEAD"], &renew);
+    let theirs = workspace.remote(&["rev-parse", BRANCH]);
+
+    for env in [
+        &[("OPEN_NUMBER", "7")][..],
+        &[("OPEN_NUMBER", "7"), ("NOTHING_EXPIRED", "1")][..],
+    ] {
+        let (status, calls, _) = workspace.run(&script, env);
+        assert_eq!(status, 0, "{calls}");
+        assert!(
+            calls.contains("gh pr comment 7 --body opentide/exclusions-expired holds commits"),
+            "{calls}"
+        );
+        assert!(!calls.contains("gh pr close"), "{calls}");
+        assert_eq!(workspace.remote(&["rev-parse", BRANCH]), theirs);
+    }
+    // With no pull request the note goes to the issue.
+    let (status, calls, _) = workspace.run(&script, &[]);
+    assert_eq!(status, 0, "{calls}");
+    assert!(calls.contains("gh issue list"), "{calls}");
+    assert!(!calls.contains("gh pr create"), "{calls}");
+    assert_eq!(workspace.remote(&["rev-parse", BRANCH]), theirs);
+}
+
+#[test]
+fn an_amended_clean_up_commit_is_a_persons_and_a_jobs_own_is_refreshed() {
+    let workspace = Workspace::new();
+    let script = step(&file(&options(Provider::GitHub, true)), PR).unwrap();
+    let (status, calls, _) = workspace.run(&script, &[]);
+    assert_eq!(status, 0, "{calls}");
+    assert!(
+        workspace
+            .remote(&["log", "-1", "--format=%B", BRANCH])
+            .contains("Opentide-Exclusions-Hygiene: clean-up")
+    );
+
+    // The default branch moves on: the job's own branch follows it.
+    std::fs::write(workspace.work().join("other.yaml"), "new\n").unwrap();
+    git(&["add", "other.yaml"], &workspace.work());
+    git(&["commit", "-q", "-m", "other"], &workspace.work());
+    git(&["push", "-q", "origin", "HEAD:main"], &workspace.work());
+    let (status, calls, _) = workspace.run(&script, &[("OPEN_NUMBER", "7")]);
+    assert_eq!(status, 0, "{calls}");
+    assert_eq!(
+        workspace.remote(&["show", &format!("{BRANCH}:other.yaml")]),
+        "new\n"
+    );
+
+    // A person amends the job's commit: its trailer stays, its committer does not.
+    let renew = workspace.clone_branch("amend");
+    std::fs::write(renew.join("rule.yaml"), "kept\nrenewed\n").unwrap();
+    git(&["commit", "-q", "-a", "--amend", "--no-edit"], &renew);
+    git(&["push", "-q", "--force", "origin", "HEAD"], &renew);
+    let theirs = workspace.remote(&["rev-parse", BRANCH]);
+    let (status, calls, _) = workspace.run(&script, &[("OPEN_NUMBER", "7")]);
+    assert_eq!(status, 0, "{calls}");
+    assert!(calls.contains("holds commits"), "{calls}");
+    assert_eq!(workspace.remote(&["rev-parse", BRANCH]), theirs);
 }

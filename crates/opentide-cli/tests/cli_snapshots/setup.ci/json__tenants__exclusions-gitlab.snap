@@ -2100,12 +2100,18 @@ opentide-exclusions:
               call("PUT", f"/issues/{issue}", {"state_event": "close"})
       else:
           request = first("/merge_requests", source_branch="opentide/exclusions-expired")
-          if sys.argv[1] == "close" and request:
+          if sys.argv[1] == "held":
+              text = {"body": f"{sys.argv[2]} Run: {run}"}
+              if request:
+                  call("POST", f"/merge_requests/{request}/notes", text)
+              elif sys.argv[3] != "0" and (issue := first("/issues", labels=label)):
+                  call("POST", f"/issues/{issue}/notes", text)
+          elif sys.argv[1] == "close" and request:
               call("PUT", f"/merge_requests/{request}", {"state_event": "close"})
           elif sys.argv[1] == "open" and request:
               call("POST", f"/merge_requests/{request}/notes", {"body": f"Updated by {run}"})
           elif sys.argv[1] == "open":
-              call("POST", "/merge_requests", {"source_branch": "opentide/exclusions-expired", "target_branch": os.environ["CI_DEFAULT_BRANCH"], "title": "chore(exclusions): remove expired exclusions", "labels": label, "remove_source_branch": "true", "description": "opentide exclusions hygiene removed the expired entries from the rules and exclusions.toml. Merge it, or renew an entry on the default branch instead: the next run rewrites this branch. Run: " + run})
+              call("POST", "/merge_requests", {"source_branch": "opentide/exclusions-expired", "target_branch": os.environ["CI_DEFAULT_BRANCH"], "title": "chore(exclusions): remove expired exclusions", "labels": label, "remove_source_branch": "true", "description": "opentide exclusions hygiene removed the expired entries from the rules and exclusions.toml. Merge it, or renew an entry instead, on this branch or the default one: the job does not rewrite a branch that holds commits it did not make. Run: " + run})
       PY
       )"
       if [ -z "${OPENTIDE_EXCLUSIONS_TOKEN:-}" ]; then
@@ -2113,21 +2119,35 @@ opentide-exclusions:
       else
         python3 -c "$helper" issue
         git fetch origin "$CI_DEFAULT_BRANCH"
+        base="$(git rev-parse FETCH_HEAD)"
         tree="$(mktemp -d)/tree"
-        git worktree add -q --detach "$tree" FETCH_HEAD
+        git worktree add -q --detach "$tree" "$base"
         cleanup=0
         OPENTIDE_REPO_ROOT="$tree" opentide --repo "$tree" --json exclusions hygiene --remove-expired > opentide-reports/exclusions-cleanup.json || cleanup=$?
         if [ "$cleanup" -ge 2 ]; then echo "opentide exclusions hygiene --remove-expired failed (exit $cleanup)" >&2; exit "$cleanup"; fi
         expired="$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1], encoding="utf-8"))["expired"]))' opentide-reports/exclusions-cleanup.json)"
+        refs="$(git ls-remote origin refs/heads/opentide/exclusions-expired)"
+        head="${refs%%[[:space:]]*}"
+        held=""
+        if [ -n "$head" ]; then
+          git fetch -q origin refs/heads/opentide/exclusions-expired
+          head="$(git rev-parse FETCH_HEAD)"
+          commits="$(git log --format='%H %ce %(trailers:key=Opentide-Exclusions-Hygiene,valueonly,separator=%x2C)' "$base..$head")"
+          held="$(printf '%s\n' "$commits" | awk 'NF && ($2 != "opentide-exclusions@users.noreply.invalid" || $3 != "clean-up") { printf "%s ", substr($1, 1, 12) }')"
+        fi
+        note="opentide/exclusions-expired holds commits the clean-up job did not make ($held), so the job leaves it as it is. Merge them, or delete the branch to have it written again."
         removed=false
         if git -C "$tree" diff --quiet; then
           echo "No expired exclusion was removed"
-        else
-          git -C "$tree" -c user.name="opentide exclusions" -c user.email="opentide-exclusions@users.noreply.invalid" commit -q -a -m "chore(exclusions): remove expired exclusions"
-          git -C "$tree" -c "http.extraHeader=Authorization: Basic $(printf 'oauth2:%s' "$OPENTIDE_EXCLUSIONS_TOKEN" | base64 | tr -d '\n')" push -q --force "${CI_SERVER_PROTOCOL:-https}://${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git" "HEAD:refs/heads/opentide/exclusions-expired"
+        elif [ -z "$held" ]; then
+          GIT_COMMITTER_NAME="opentide exclusions" GIT_COMMITTER_EMAIL="opentide-exclusions@users.noreply.invalid" git -C "$tree" -c user.name="opentide exclusions" -c user.email="opentide-exclusions@users.noreply.invalid" commit -q -a -m "chore(exclusions): remove expired exclusions" -m "Opentide-Exclusions-Hygiene: clean-up"
+          git -C "$tree" -c "http.extraHeader=Authorization: Basic $(printf 'oauth2:%s' "$OPENTIDE_EXCLUSIONS_TOKEN" | base64 | tr -d '\n')" push -q "${CI_SERVER_PROTOCOL:-https}://${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git" --force-with-lease="refs/heads/opentide/exclusions-expired:$head" "HEAD:refs/heads/opentide/exclusions-expired"
           removed=true
         fi
-        if [ "$removed" = true ]; then
+        if [ -n "$held" ]; then
+          echo "WARNING: $note" >&2
+          python3 -c "$helper" held "$note" "$expired"
+        elif [ "$removed" = true ]; then
           python3 -c "$helper" open
         elif [ "$expired" = 0 ]; then
           python3 -c "$helper" close
