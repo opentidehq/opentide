@@ -256,7 +256,7 @@ source = "The language names DISTINCT; no page of the guide describes it."
 [[row]]
 of = "keyword"
 names = ["FROM"]
-code = "The result a statement was named with by AS, else a box: no page describes FROM."
+code = "Reading the name that AS gave the statement just before changes nothing, so both are left out; any other FROM is a box: no page describes it."
 status = "open"
 source = "The language names FROM; no page of the guide describes it."
 
