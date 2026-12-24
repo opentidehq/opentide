@@ -21,13 +21,22 @@ pub const GROUP: &str = "opentide-production";
 pub const SHARED_GROUP: &str = "opentide-deploy";
 
 /// The group the pipeline's production job is in: [`SHARED_GROUP`] or
-/// [`GROUP`], read from a `resource_group:` line; `None` for a pipeline that
-/// is neither (not the generated one).
+/// [`GROUP`], read from a `resource_group:` line, itself read as YAML (its
+/// quotes, its comment); `None` for a pipeline that is neither (not the
+/// generated one). The file is not read whole: GitLab's own tags
+/// (`!reference`), which a job of the user's may hold, are not YAML's.
 pub fn group_of(pipeline: &str) -> Option<&'static str> {
     let has = |group: &str| {
         pipeline
             .lines()
-            .any(|line| line.trim() == format!("resource_group: {group}"))
+            .map(str::trim)
+            .filter(|line| line.starts_with("resource_group:"))
+            .filter_map(|line| opentide_schema::node::load(line).ok())
+            .any(|line| {
+                line.root_node()
+                    .and_then(|line| line.get("resource_group")?.as_str())
+                    == Some(group)
+            })
     };
     [SHARED_GROUP, GROUP].into_iter().find(|group| has(group))
 }
@@ -332,8 +341,9 @@ pub(crate) mod tests {
         assert_eq!(project_of(Some("https://host/"), None), None);
     }
 
-    /// The production job's group is read from a `resource_group:` line of
-    /// its own, shared or not; any other pipeline has none.
+    /// The production job's group is read from a `resource_group:` line,
+    /// quoted or commented as YAML allows, shared or not; any other pipeline
+    /// has none.
     #[test]
     fn the_pipelines_group_is_the_shared_one_or_the_production_one() {
         assert_eq!(
@@ -344,12 +354,19 @@ pub(crate) mod tests {
             group_of("deploy_staging:\n  resource_group: opentide-deploy\n"),
             Some("opentide-deploy")
         );
+        assert_eq!(
+            group_of(
+                "deploy:\n  script: !reference [.a, script]\n  resource_group: \"opentide-production\" # one at a time\n"
+            ),
+            Some("opentide-production")
+        );
         // Not a group of this pipeline: another name, a longer name, a comment.
         for text in [
             "",
             "  resource_group: other\n",
             "  resource_group: opentide-deploys\n",
             "  resource_group: opentide-staging\n",
+            "  resource_group: opentide-deploy#x\n",
             "# resource_group: opentide-deploy\n",
         ] {
             assert_eq!(group_of(text), None, "{text:?}");
