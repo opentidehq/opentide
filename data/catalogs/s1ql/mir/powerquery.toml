@@ -67,6 +67,10 @@ name = "no-match"
 reason = "The page says extract_matches gives null where nothing matches, and its example gives an empty array."
 
 [[open]]
+name = "lookup-key-type"
+reason = "A table of a CSV file holds texts, and no page says whether a number of an event matches the text of its digits."
+
+[[open]]
 name = "wildcard-key-case"
 reason = "No page says whether a =:wildcard key of a lookup ignores letter case."
 

@@ -13259,5 +13259,74 @@
       "a",
       "b"
     ]
+  },
+  {
+    "name": "lookup-number-key-of-a-text-table-strict",
+    "query": "| lookup owner from t by id | columns id, owner",
+    "covers": [
+      "command::lookup"
+    ],
+    "says": "hand",
+    "source": "One candidate of the open value.",
+    "events": [
+      {
+        "fields": {
+          "id": 5
+        }
+      }
+    ],
+    "environment": {
+      "references": {
+        "t": [
+          {
+            "id": "5",
+            "owner": "x"
+          }
+        ]
+      },
+      "open": {
+        "powerquery:lookup-key-type": 0
+      }
+    },
+    "rows": [
+      {
+        "id": 5
+      }
+    ]
+  },
+  {
+    "name": "lookup-number-key-of-a-text-table-loose",
+    "query": "| lookup owner from t by id | columns id, owner",
+    "covers": [
+      "command::lookup"
+    ],
+    "says": "hand",
+    "source": "The other candidate.",
+    "events": [
+      {
+        "fields": {
+          "id": 5
+        }
+      }
+    ],
+    "environment": {
+      "references": {
+        "t": [
+          {
+            "id": "5",
+            "owner": "x"
+          }
+        ]
+      },
+      "open": {
+        "powerquery:lookup-key-type": 1
+      }
+    },
+    "rows": [
+      {
+        "id": 5,
+        "owner": "x"
+      }
+    ]
   }
 ]

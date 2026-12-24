@@ -490,20 +490,10 @@ impl Lower<'_> {
         let mut order = Order::default();
         for (index, (column, how, value)) in keys.into_iter().enumerate() {
             let param = format!("k{index}");
-            let value = match value {
-                Some(value) => self.value(&value),
-                None => {
-                    let name = self.column_name(&column);
-                    let read = self.term_at(Term::field(&name, None), at);
-                    if self.held(&column) == Some(Kind::Time) {
-                        self.nanoseconds(read, at)
-                    } else {
-                        read
-                    }
-                }
-            };
+            let (value, kind) = self.key_value(&column, value, at);
             params.push((param.clone(), value));
-            tests.push(self.key_test(&column, how, &param, at));
+            let is_string = kind == Some(Kind::Text);
+            tests.push(self.key_test(&column, how, &param, is_string, at));
             if how == Match::Cidr {
                 order = self.longest_prefix(&column, at);
             }
@@ -551,12 +541,56 @@ impl Lower<'_> {
         Table { plan, columns }
     }
 
-    /// Whether a row of the table is one for the value.
-    fn key_test(&mut self, column: &str, how: Match, param: &str, at: ByteSpan) -> Predicate {
+    /// What a key is compared with, else the event's field of the same name, and
+    /// what it is known to be.
+    fn key_value(
+        &mut self,
+        column: &str,
+        value: Option<ast::Expr>,
+        at: ByteSpan,
+    ) -> (Term, Option<Kind>) {
+        if let Some(value) = value {
+            return (self.value(&value), self.kind_of(&value));
+        }
+        let kind = self.held(column);
+        let name = self.column_name(column);
+        let read = self.term_at(Term::field(&name, None), at);
+        if kind == Some(Kind::Time) {
+            (self.nanoseconds(read, at), kind)
+        } else {
+            (read, kind)
+        }
+    }
+
+    /// Whether a row of the table is one for the value, which may be known to be
+    /// a text.
+    fn key_test(
+        &mut self,
+        column: &str,
+        how: Match,
+        param: &str,
+        is_string: bool,
+        at: ByteSpan,
+    ) -> Predicate {
         let held = self.term_at(Term::field(column, None), at);
         let value = self.term_at(Term::param(param), at);
         let test = match how {
-            Match::Exact => Predicate::test(held, Op::Eq(None), vec![value], Truth::False),
+            Match::Exact if is_string => {
+                Predicate::test(held, Op::Eq(None), vec![value], Truth::False)
+            }
+            Match::Exact => {
+                // A table of a CSV file holds texts.
+                let why = self.session.profile.unknown("lookup-key-type");
+                let [held_text, value_text] = [&held, &value].map(|of| {
+                    let written = Term::call("cast", vec![of.again()]).with("to", "string");
+                    self.term_at(written, at)
+                });
+                let [strict, loose] = [(held, value), (held_text, value_text)].map(|(a, b)| {
+                    let test = Predicate::test(a, Op::Eq(None), vec![b], Truth::False);
+                    self.pred_at(test.both_missing(Truth::True), at)
+                });
+                return self.pred_at(Predicate::open(&why, strict, loose), at);
+            }
             Match::Anycase => {
                 let case = self.folding(false);
                 Predicate::test(held, Op::Eq(Some(case)), vec![value], Truth::False)
