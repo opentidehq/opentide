@@ -38,7 +38,7 @@ ADR 0017's tests: `tests/lexer_corpus.rs` (the lexemes tile every corpus file an
 highlight) and `tests/trees.rs` (snapshots in `tests/snapshots/`).
 `tests/lucene_queryparser_cases.rs` and `tests/regexp_oracle.rs` hold Lucene's own cases and
 recorded verdicts; `tests/external_carbon_black.rs` runs the converted SigmaHQ corpus;
-`tests/sigma_sweep.rs` is an opt-in sweep (`OPENTIDE_SIGMA_LUCENE`).
+`tests/sigma_sweep.rs` (`OPENTIDE_SIGMA_LUCENE`) and `tests/regexp_oracle.rs` are ignored: run by hand.
 
 ## Do not
 

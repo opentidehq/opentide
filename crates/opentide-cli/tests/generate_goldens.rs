@@ -1226,8 +1226,9 @@ fn docs_scopes() {
     fixture("tide-corpus", &ws);
     let (code, stdout) = run_at(&ws, &["--json", "generate", "docs", "--rules", "--changed"]);
     assert_eq!(code, 2, "{stdout}");
-    assert!(stdout.contains("\"code\":\"usage_error\""), "{stdout}");
-    assert!(stdout.contains("\"argument\":\"--changed\""), "{stdout}");
+    let document: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(document["failure"]["code"], "usage_error", "{stdout}");
+    assert_eq!(document["failure"]["argument"], "--changed", "{stdout}");
     let (code, stdout) = run_at(&ws, &["--json", "generate", "docs", "--rules", "--threats"]);
     assert_eq!(code, 0, "{stdout}");
     let document: serde_json::Value = serde_json::from_str(&stdout).unwrap();

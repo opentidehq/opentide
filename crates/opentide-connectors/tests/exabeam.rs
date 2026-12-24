@@ -39,6 +39,14 @@ async fn rules_marked(
     }
 }
 
+/// The status and the reason of the answer that failed a lookup.
+fn listing_refused(found: Result<Vec<String>, exabeam::Failure>) -> (u16, String) {
+    match found {
+        Err(exabeam::Failure::Api(error)) => (error.status, error.detail),
+        other => panic!("a failed listing, not {other:?}"),
+    }
+}
+
 const FIRST_ID: &str = "016dbc1d-a727-43df-a143-9546dcc81a5a";
 const NAME: &str = "Password spraying from outside the network";
 const RULES: &str = "/correlation-rules/v2/rules";
@@ -1401,7 +1409,8 @@ async fn the_platform_deploys_through_the_generic_interface() {
     assert_eq!(error.failure.field("platform"), Some("exabeam"));
     assert_eq!(error.partial, None);
     request.body = b"not json".to_vec();
-    assert!(deployer.deploy(stand2.cx(), &request).await.is_err());
+    let error = deployer.deploy(stand2.cx(), &request).await.unwrap_err();
+    assert!(error.failure.message.contains("not JSON"), "{error}");
     // Only a delete takes an empty body: a create without one sends nothing.
     let sent = stand2.requests().await.len();
     request.body = Vec::new();
@@ -1822,10 +1831,12 @@ async fn a_listing_answered_500_is_the_error_and_is_not_kept() {
         .await;
     let session = stand.session();
     let listings = Listings::default();
-    assert!(rules_marked(&session, &listings, MARK_UUID).await.is_err());
+    let failed = rules_marked(&session, &listings, MARK_UUID).await;
+    assert_eq!(listing_refused(failed).0, 500);
     let after_first = listing_gets(&stand).await;
     assert!(after_first >= 1);
-    assert!(rules_marked(&session, &listings, MARK_UUID).await.is_err());
+    let failed = rules_marked(&session, &listings, MARK_UUID).await;
+    assert_eq!(listing_refused(failed).0, 500);
     assert!(
         listing_gets(&stand).await > after_first,
         "the failure was not kept: the next lookup lists again"
@@ -1851,7 +1862,8 @@ async fn a_failed_listing_is_retried_and_then_kept_once_it_succeeds() {
         .await;
     let session = stand.session();
     let listings = Listings::default();
-    assert!(rules_marked(&session, &listings, MARK_UUID).await.is_err());
+    let failed = rules_marked(&session, &listings, MARK_UUID).await;
+    assert_eq!(listing_refused(failed).0, 400);
     assert_eq!(
         rules_marked(&session, &listings, MARK_UUID).await.unwrap(),
         ["b"]
@@ -1865,15 +1877,23 @@ async fn a_failed_listing_is_retried_and_then_kept_once_it_succeeds() {
 
 #[tokio::test]
 async fn a_listing_that_is_not_a_list_of_rules_is_an_error() {
-    for body in [
-        serde_json::json!({"unexpected": []}),
-        serde_json::json!("rules"),
-        serde_json::json!([marked("b"), "not a rule"]),
-        serde_json::json!([{"name": "no id", "description": format!("opentide: {MARK_UUID}")}]),
+    for (body, reason) in [
+        (serde_json::json!({"unexpected": []}), "not a list of rules"),
+        (serde_json::json!("rules"), "not a list of rules"),
+        (
+            serde_json::json!([marked("b"), "not a rule"]),
+            "not an object with an id",
+        ),
+        (
+            serde_json::json!([{"name": "no id", "description": format!("opentide: {MARK_UUID}")}]),
+            "not an object with an id",
+        ),
     ] {
         let stand = listing_stand(200, body.clone()).await;
         let found = rules_marked(&stand.session(), &Listings::default(), MARK_UUID).await;
-        assert!(found.is_err(), "{body}");
+        let (status, detail) = listing_refused(found);
+        assert_eq!(status, 200, "{body}");
+        assert!(detail.contains(reason), "{body}: {detail}");
     }
 }
 
@@ -1885,7 +1905,8 @@ async fn a_listing_with_rules_and_no_description_fails_the_lookup() {
     )
     .await;
     let found = rules_marked(&stand.session(), &Listings::default(), MARK_UUID).await;
-    assert!(found.is_err());
+    let (_, detail) = listing_refused(found);
+    assert!(detail.contains("carries no rule description"), "{detail}");
 }
 
 #[tokio::test]

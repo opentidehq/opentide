@@ -1180,7 +1180,8 @@ fn no_drift_removes_the_generated_drift_file_and_a_file_that_is_not_ours_is_neve
         &["--json", "setup", "ci", "github", "--no-drift", "--plan"],
     );
     assert_eq!(code, 0, "{stdout}{stderr}");
-    assert!(stdout.contains("\"delete\":1"), "{stdout}");
+    let plan: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(plan["summary"]["delete"], 1, "{stdout}");
     assert!(drift_file.exists());
     // `--no-drift` removes it, and the main pipeline stays.
     let (code, stdout, stderr) = opentide(

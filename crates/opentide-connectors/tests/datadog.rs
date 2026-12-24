@@ -2365,14 +2365,13 @@ async fn the_probe_reads_the_rules_and_writes_nothing() {
         .respond_with(ResponseTemplate::new(403))
         .mount(&stand.server)
         .await;
-    assert!(
-        Datadog::new()
-            .prober()
-            .unwrap()
-            .probe(stand.cx())
-            .await
-            .is_err()
-    );
+    let refused = Datadog::new()
+        .prober()
+        .unwrap()
+        .probe(stand.cx())
+        .await
+        .unwrap_err();
+    assert_eq!(refused.failure.code, "authentication_failed");
 }
 
 #[tokio::test]

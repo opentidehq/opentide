@@ -4,7 +4,12 @@
 //! `ERR<TAB><json string><TAB><Kibana's message>`, as produced by running
 //! Kibana's compiled `grammar.peggy` over the strings. The test fails when
 //! the engine reports an error on a query Kibana accepts, and prints how
-//! many rejected queries it misses. Without the variable it does nothing.
+//! many rejected queries it misses. No job has such a file, so the test is
+//! ignored:
+//!
+//! ```text
+//! OPENTIDE_KUERY_VERDICTS=/path/to/verdicts cargo test -p opentide-kuery --test kibana_oracle -- --ignored --nocapture
+//! ```
 
 #![expect(
     clippy::string_slice,
@@ -42,10 +47,9 @@ fn json_string(s: &str) -> String {
 }
 
 #[test]
+#[ignore = "reads Kibana's verdicts at $OPENTIDE_KUERY_VERDICTS; run by hand"]
 fn kibana_verdicts() {
-    let Ok(path) = std::env::var("OPENTIDE_KUERY_VERDICTS") else {
-        return;
-    };
+    let path = std::env::var("OPENTIDE_KUERY_VERDICTS").expect("OPENTIDE_KUERY_VERDICTS is set");
     let text = std::fs::read_to_string(path).expect("verdict file");
     let (mut ok, mut err, mut missed) = (0, 0, 0);
     let mut false_errors = Vec::new();
@@ -76,6 +80,7 @@ fn kibana_verdicts() {
         }
     }
     println!("accepted {ok}, rejected {err}: missed {missed}");
+    assert!(ok > 0, "no query that Kibana accepts in the verdict file");
     for m in missing.iter().take(30) {
         println!("missed: {m}");
     }

@@ -2674,7 +2674,8 @@ async fn a_scope_count_needs_both_the_scope_origin_and_a_scope() {
         let mut request = source_request(LanguageId::Kuery, &[], "");
         request.origin = origin;
         request.scope = scope;
-        assert!(source_events(&stand, &request).await.is_err(), "{origin:?}");
+        let error = source_events(&stand, &request).await.unwrap_err();
+        assert!(refused(&error), "{origin:?}: {error:?}");
         assert_eq!(stand.received().await, Vec::<String>::new(), "{origin:?}");
     }
 }
@@ -2782,7 +2783,8 @@ async fn an_es_ql_scope_count_is_refused_and_nothing_is_sent() {
     let mut request = source_request(LanguageId::Esql, &[], "");
     request.origin = opentide_connectors::backtest::SourceOrigin::Scope;
     request.scope = scoped(&["sysmon-*"]);
-    assert!(source_events(&stand, &request).await.is_err());
+    let error = source_events(&stand, &request).await.unwrap_err();
+    assert!(refused(&error), "{error:?}");
     assert_eq!(stand.received().await, Vec::<String>::new());
 }
 
@@ -2794,10 +2796,8 @@ async fn a_scope_count_of_a_rule_on_a_data_view_is_refused_and_nothing_is_sent()
         let mut request = source_request(language, &[], "");
         request.origin = opentide_connectors::backtest::SourceOrigin::Scope;
         request.scope = scoped(&["#data_view:dv-1"]);
-        assert!(
-            source_events(&stand, &request).await.is_err(),
-            "{language:?}"
-        );
+        let error = source_events(&stand, &request).await.unwrap_err();
+        assert!(refused(&error), "{language:?}: {error:?}");
         assert_eq!(stand.received().await, Vec::<String>::new(), "{language:?}");
     }
 }
@@ -2809,7 +2809,8 @@ async fn a_query_count_of_a_kibana_kql_rule_is_still_refused() {
     let mut request = source_request(LanguageId::Kuery, &[], "");
     request.origin = opentide_connectors::backtest::SourceOrigin::Query;
     request.scope = Vec::new();
-    assert!(source_events(&stand, &request).await.is_err());
+    let error = source_events(&stand, &request).await.unwrap_err();
+    assert!(refused(&error), "{error:?}");
     assert_eq!(stand.received().await, Vec::<String>::new());
 }
 
