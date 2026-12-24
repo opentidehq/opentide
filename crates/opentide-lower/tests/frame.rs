@@ -544,6 +544,12 @@ fn a_definition_from_elsewhere_is_placed_at_its_call() {
             definition: s("query"),
         })
     );
+    // What both calls read is of the first of them alone.
+    let kept = session.step_out(1);
+    assert_eq!(session.via().len(), 1);
+    session.step_in(kept);
+    assert_eq!(session.via().len(), 2);
+    assert_eq!(session.place(at(1, 2)), at(0, 4));
     // What it leaves out is no part of this text.
     session.leave_out(at(1, 2), "no reason");
     session.leave();
@@ -579,6 +585,16 @@ fn stages_without_end_still_make_a_module() {
     }
     let done = session.finish(plan).unwrap();
     assert_eq!(done.gave_up, None);
+    // A module nests 64 deep at the most, and an expression needs most of that.
+    let depth = |text: &str| {
+        text.chars()
+            .fold((0_usize, 0_usize), |(now, most), c| match c {
+                '{' | '[' => (now + 1, most.max(now + 1)),
+                '}' | ']' => (now - 1, most),
+                _ => (now, most),
+            })
+    };
+    assert!(depth(&done.module.write()).1 < 24);
 }
 
 #[test]

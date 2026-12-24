@@ -15,8 +15,8 @@ use crate::seal::{Broken, Connective, Outline, Shape, seal};
 use crate::words::BoxRows;
 
 /// How deep a plan may nest before the rest of it gets a plan of its own. A
-/// module may nest 400 deep, and an expression needs some of that.
-const DEEP: usize = 60;
+/// module may nest 64 deep, and an expression needs most of that.
+const DEEP: usize = 16;
 
 /// What a lowering leaves out of its module, and why that changes no alert.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +77,13 @@ pub struct Session<'q> {
     parts: usize,
 }
 
+/// The expansions a [`Session::step_out`] set aside.
+#[must_use]
+pub struct Expansions {
+    via: Vec<Via>,
+    outside: Vec<Option<ByteSpan>>,
+}
+
 impl<'q> Session<'q> {
     /// One for a query.
     #[must_use]
@@ -130,6 +137,23 @@ impl<'q> Session<'q> {
     pub fn leave(&mut self) {
         self.via.pop();
         self.outside.pop();
+    }
+
+    /// What is made from here to [`Self::step_in`] is in the first `depth` of
+    /// these expansions only: a definition that several places read is made at
+    /// the first of them, and is not that place's.
+    pub fn step_out(&mut self, depth: usize) -> Expansions {
+        let depth = depth.min(self.via.len());
+        Expansions {
+            via: self.via.split_off(depth),
+            outside: self.outside.split_off(depth),
+        }
+    }
+
+    /// The end of what [`Self::step_out`] began.
+    pub fn step_in(&mut self, kept: Expansions) {
+        self.via.extend(kept.via);
+        self.outside.extend(kept.outside);
     }
 
     fn outside(&self) -> Option<ByteSpan> {
