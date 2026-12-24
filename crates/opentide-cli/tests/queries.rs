@@ -49,17 +49,22 @@ fn rule(configurations: &str) -> String {
     )
 }
 
+/// The document of the object file `text`, as a workspace reads it.
+fn document(text: &str) -> Arc<opentide_core::node::Document> {
+    Arc::new(opentide_core::node::load(text).unwrap())
+}
+
 /// What the check finds in `text`, as a rule file of a workspace.
 fn check(text: &str, as_warnings: bool) -> (Vec<Diagnostic>, Vec<Diagnostic>, usize) {
     let ws = workspace(&[(FILE, text)]);
     let path = PathBuf::from(FILE);
-    let objects = [QueryObject {
-        path: &path,
-        uuid: UUID,
-        family: "rule",
-        source: text,
+    let objects = vec![QueryObject {
+        path: path.clone(),
+        uuid: UUID.to_owned(),
+        family: "rule".to_owned(),
+        document: document(text),
     }];
-    let found = EngineQueries.check(&ws, &objects, as_warnings);
+    let found = EngineQueries.check(&ws, objects, as_warnings);
     (found.errors, found.warnings, found.queries)
 }
 
@@ -363,14 +368,14 @@ fn declared_datasets_come_from_the_workspace_s_visibility_toml() {
     let unknown = |files: &[(&str, &str)]| {
         let ws = workspace(files);
         let path = PathBuf::from(FILE);
-        let objects = [QueryObject {
-            path: &path,
-            uuid: UUID,
-            family: "rule",
-            source: &text,
+        let objects = vec![QueryObject {
+            path: path.clone(),
+            uuid: UUID.to_owned(),
+            family: "rule".to_owned(),
+            document: document(&text),
         }];
         EngineQueries
-            .check(&ws, &objects, false)
+            .check(&ws, objects, false)
             .errors
             .iter()
             .filter(|error| error.code == "kql_unknown_table")
@@ -471,17 +476,17 @@ fn queries_checks_spawned_on_a_thread_pool_each_use_their_workspace_s_datasets()
         let paths: Vec<PathBuf> = (0..OBJECTS)
             .map(|i| PathBuf::from(format!("/ws/objects/rules/r{i}.yaml")))
             .collect();
-        let objects: Vec<QueryObject<'_>> = paths
+        let objects: Vec<QueryObject> = paths
             .iter()
             .map(|path| QueryObject {
-                path,
-                uuid: UUID,
-                family: "rule",
-                source: &text,
+                path: path.clone(),
+                uuid: UUID.to_owned(),
+                family: "rule".to_owned(),
+                document: document(&text),
             })
             .collect();
         EngineQueries
-            .check(&ws, &objects, false)
+            .check(&ws, objects, false)
             .errors
             .iter()
             .filter(|error| error.code == "kql_unknown_table")
@@ -845,13 +850,13 @@ fn checked_codes(text: &str, files: &[(&str, &str)]) -> (Vec<String>, Vec<String
     all.extend_from_slice(files);
     let ws = workspace(&all);
     let path = PathBuf::from(FILE);
-    let objects = [QueryObject {
-        path: &path,
-        uuid: UUID,
-        family: "rule",
-        source: text,
+    let objects = vec![QueryObject {
+        path: path.clone(),
+        uuid: UUID.to_owned(),
+        family: "rule".to_owned(),
+        document: document(text),
     }];
-    let found = EngineQueries.check(&ws, &objects, false);
+    let found = EngineQueries.check(&ws, objects, false);
     let codes = |items: Vec<Diagnostic>| items.into_iter().map(|d| d.code).collect();
     (codes(found.errors), codes(found.warnings))
 }
@@ -875,13 +880,13 @@ fn a_macro_the_workspace_does_not_define_is_a_warning_of_the_queries_check() {
         let text = rule(&splunk_block("index=e2e `known` `nodef`"));
         let ws = workspace(&[(FILE, &text), (SPLUNK_FILE, SPLUNK_MACROS)]);
         let path = PathBuf::from(FILE);
-        let objects = [QueryObject {
-            path: &path,
-            uuid: UUID,
-            family: "rule",
-            source: &text,
+        let objects = vec![QueryObject {
+            path: path.clone(),
+            uuid: UUID.to_owned(),
+            family: "rule".to_owned(),
+            document: document(&text),
         }];
-        let found = EngineQueries.check(&ws, &objects, as_warnings);
+        let found = EngineQueries.check(&ws, objects, as_warnings);
         assert!(found.errors.is_empty(), "{:#?}", found.errors);
         assert_eq!(found.warnings.len(), 1, "{:#?}", found.warnings);
         let warning = &found.warnings[0];

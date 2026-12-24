@@ -1230,7 +1230,26 @@ pub struct QueryAnalysis {
 pub fn analyze_queries(source: &str, elastic_tenants: &[ElasticTenant]) -> Vec<QueryAnalysis> {
     let source = opentide_core::strip_bom(source);
     let root = yaml::parse(source);
-    let root = root.as_ref().map(NodeRef::node);
+    queries_of(source, root.as_ref().map(NodeRef::node), elastic_tenants)
+}
+
+/// [`analyze_queries`] of the text `document` was read from, on its tree: the
+/// text is not parsed again (#4806).
+pub fn analyze_queries_parsed(
+    document: &opentide_core::node::Document,
+    elastic_tenants: &[ElasticTenant],
+) -> Vec<QueryAnalysis> {
+    let root = yaml::root_of(document);
+    queries_of(document.source(), Some(root.node()), elastic_tenants)
+}
+
+/// [`analyze_queries`] on the object whose tree is `root`: `None` for a text
+/// the loader refuses.
+fn queries_of(
+    source: &str,
+    root: Option<Node<'_>>,
+    elastic_tenants: &[ElasticTenant],
+) -> Vec<QueryAnalysis> {
     // The object is read for its queries' blocks: most objects of a
     // workspace (its threats, its objectives) carry no query.
     let injections = injection::injections_of(source, root);

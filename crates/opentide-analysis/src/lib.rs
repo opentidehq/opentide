@@ -376,6 +376,25 @@ pub fn analyze_queries(host: &dyn WorkspaceHost, text: &str) -> Vec<QueryReport>
     let queries = with_sysdig(host, || {
         crate::tide::analyze_queries(text, &elastic_tenants_for(host, text))
     });
+    query_reports(text, queries)
+}
+
+/// [`analyze_queries`] of the text `document` was read from
+/// ([`opentide_core::node::load`]), on its tree: the text is not parsed again
+/// (#4806).
+pub fn analyze_queries_parsed(
+    host: &dyn WorkspaceHost,
+    document: &opentide_core::node::Document,
+) -> Vec<QueryReport> {
+    let text = document.source();
+    let queries = with_sysdig(host, || {
+        crate::tide::analyze_queries_parsed(document, &elastic_tenants_for(host, text))
+    });
+    query_reports(text, queries)
+}
+
+/// `queries` of the object file `text` as a host reads them.
+fn query_reports(text: &str, queries: Vec<crate::tide::QueryAnalysis>) -> Vec<QueryReport> {
     if queries.is_empty() {
         return Vec::new();
     }

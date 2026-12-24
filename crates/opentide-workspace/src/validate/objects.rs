@@ -15,6 +15,7 @@ use opentide_schema::{SchemaError, Surface};
 use serde_json::Value as Json;
 
 use super::states;
+use super::table::{Checks, ConfigField, Setting, Table, VocabField};
 use crate::diagnostic::Diagnostic;
 use crate::fs::FileSystem;
 mod signals;
@@ -321,9 +322,11 @@ pub fn revision_schema(identifier: &str) -> Option<&'static Json> {
     bundled_revision(identifier).map(|revision| &revision.schema)
 }
 
-/// An object revision's schema, and whether it marks a field deprecated.
+/// An object revision's schema, the table the vocabulary walk reads of it,
+/// and whether it marks a field deprecated.
 struct Revision {
     schema: Json,
+    table: Table,
     deprecates: bool,
 }
 
@@ -341,7 +344,12 @@ fn bundled_revision(identifier: &str) -> Option<&'static Revision> {
                 opentide_schema::generate::schema::apply_pins(&mut schema, pins);
             }
             let deprecates = marks_a_field(&schema);
-            Some(Revision { schema, deprecates })
+            let table = Table::of(&schema);
+            Some(Revision {
+                schema,
+                table,
+                deprecates,
+            })
         })
         .as_ref()
 }
@@ -607,10 +615,8 @@ fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found
             );
         }
     }
-    if let Some(Revision { schema, deprecates }) = schema {
-        let mut vocab = Vec::new();
-        let walk = Walk { graph };
-        walk_vocab(root, schema, schema, &mut Vec::new(), &walk, &mut vocab);
+    if let Some(revision) = schema {
+        let mut vocab = Walk::findings(graph, root, &revision.table);
         let seen: BTreeSet<Vec<String>> = vocab.iter().map(|(path, _)| path.clone()).collect();
         vocab.extend(
             platform_status_issues(root, graph)
@@ -641,10 +647,10 @@ fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found
                     .at(field_path),
             );
         }
-        if *deprecates {
+        if revision.deprecates {
             found
                 .warnings
-                .extend(deprecated_warnings(subject, root, schema));
+                .extend(deprecated_warnings(subject, root, &revision.schema));
         }
     }
     if subject.family == "rule" {
@@ -1006,124 +1012,34 @@ fn yaml_spelling(expected: &str) -> String {
     out
 }
 
-/// A schema node with its local `$ref` followed.
-fn deref<'s>(node: &'s Json, root: &'s Json) -> &'s Json {
-    node.get("$ref")
-        .and_then(Json::as_str)
-        .and_then(|reference| reference.rsplit('/').next())
-        .and_then(|name| root.get("$defs").and_then(|defs| defs.get(name)))
-        .filter(|target| target.is_object())
-        .unwrap_or(node)
-}
-
-/// `$ref`, `anyOf` and `oneOf` expanded.
-fn branches<'s>(node: &'s Json, root: &'s Json) -> Vec<&'s Json> {
-    let resolved = deref(node, root);
-    let alternatives = resolved
-        .get("anyOf")
-        .or_else(|| resolved.get("oneOf"))
-        .and_then(Json::as_array);
-    if let Some(alternatives) = alternatives {
-        let found: Vec<&Json> = alternatives
-            .iter()
-            .filter(|alt| alt.is_object())
-            .map(|alt| deref(alt, root))
-            .collect();
-        if !found.is_empty() {
-            return found;
-        }
-    }
-    vec![resolved]
-}
-
 type Located = (Vec<String>, Diagnostic);
 
-/// What the vocabulary walk reads besides the object and its schema (the
-/// schema carries its revision's pins: [`revision_schema`]).
+/// The vocabulary and configured-value findings of an object, as the walk of
+/// its revision's [`Table`] meets its values.
 struct Walk<'g> {
     graph: &'g Graph<'g>,
+    out: Vec<Located>,
 }
 
-/// The `tide.vocab` and configured-value fields of `payload`.
-fn walk_vocab(
-    payload: Node<'_>,
-    schema: &Json,
-    root: &Json,
-    path: &mut Vec<String>,
-    walk: &Walk<'_>,
-    out: &mut Vec<Located>,
-) {
-    let graph = walk.graph;
-    let properties = schema.get("properties").unwrap_or(schema);
-    let Some(properties) = properties.as_object() else {
-        return;
-    };
-    for (name, field) in properties {
-        if !field.is_object() {
-            continue;
-        }
-        // A field the object does not write holds nothing to look up, nor does
-        // anything below it.
-        let Some(value) = payload.get(name) else {
-            continue;
+impl<'g> Walk<'g> {
+    /// The findings of the object `root` under `table`, in the schema's order.
+    fn findings(graph: &'g Graph<'g>, root: Node<'_>, table: &Table) -> Vec<Located> {
+        let mut walk = Self {
+            graph,
+            out: Vec::new(),
         };
-        path.push(name.clone());
-        let resolved = deref(field, root);
-        let vocab_schema = if field.get("tide.vocab").is_some() {
-            field
-        } else {
-            resolved
-        };
-        if vocab_schema.get("tide.vocab").is_some() {
-            out.extend(vocab_values(Some(value), vocab_schema, path, walk));
-        }
-        let config_schema = if config_keyword(field).is_some() {
-            field
-        } else {
-            resolved
-        };
-        if config_keyword(config_schema).is_some() {
-            out.extend(config_values(Some(value), config_schema, path, graph));
-        }
-        for branch in branches(field, root) {
-            if branch.get("properties").is_some() && matches!(value.value(), Value::Map(_)) {
-                walk_vocab(value, branch, root, path, walk, out);
-            }
-            let Some(items) = branch.get("items").filter(|items| items.is_object()) else {
-                continue;
-            };
-            let Value::Seq(list) = value.value() else {
-                continue;
-            };
-            let item_schema = deref(items, root);
-            // An item is one model, or one of several (`objective::1.1`'s definition or
-            // binding): a field its alternative does not have is absent, and finds nothing.
-            for item_model in branches(items, root) {
-                if !item_model.get("properties").is_some_and(Json::is_object) {
-                    continue;
-                }
-                for (index, item) in list.iter().enumerate() {
-                    if matches!(item.value(), Value::Map(_)) {
-                        path.push(index.to_string());
-                        walk_vocab(item, item_model, root, path, walk, out);
-                        path.pop();
-                    }
-                }
-            }
-            let item_vocab = if items.get("tide.vocab").is_some() {
-                items
-            } else {
-                item_schema
-            };
-            if item_vocab.get("tide.vocab").is_some() {
-                for (index, item) in list.iter().enumerate() {
-                    path.push(index.to_string());
-                    out.extend(vocab_values(Some(item), item_vocab, path, walk));
-                    path.pop();
-                }
-            }
-        }
-        path.pop();
+        table.walk(root, &mut walk);
+        walk.out
+    }
+}
+
+impl Checks for Walk<'_> {
+    fn vocab(&mut self, value: Node<'_>, field: &VocabField, path: &[String]) {
+        vocab_values(value, field, path, self.graph, &mut self.out);
+    }
+
+    fn config(&mut self, value: Node<'_>, field: &ConfigField, path: &[String]) {
+        config_values(value, field, path, self.graph, &mut self.out);
     }
 }
 
@@ -1137,139 +1053,82 @@ fn strings(value: Node<'_>) -> Vec<&str> {
 /// The `vocab_unknown` findings of a field the schema marks as a vocabulary
 /// (`tide.vocab`): each value the vocabulary does not hold.
 fn vocab_values(
-    value: Option<Node<'_>>,
-    schema: &Json,
+    value: Node<'_>,
+    field: &VocabField,
     path: &[String],
-    walk: &Walk<'_>,
-) -> Vec<Located> {
-    let graph = walk.graph;
-    let Some(value) = value.filter(|value| !matches!(value.value(), Value::Null)) else {
-        return Vec::new();
-    };
-    let vocab = match schema.get("tide.vocab") {
-        Some(Json::Bool(true)) => leaf(path).unwrap_or("unknown").to_owned(),
-        Some(Json::String(vocab)) => vocab.clone(),
-        Some(Json::Array(list)) => match list.first().and_then(Json::as_str) {
-            Some(vocab) => vocab.to_owned(),
-            None => return Vec::new(),
-        },
-        _ => return Vec::new(),
-    };
-    let Ok(reference) = vocab.parse::<VocabRef>() else {
-        return Vec::new();
-    };
-    let stages: Vec<String> = match schema.get("tide.vocab.stages") {
-        Some(Json::String(stage)) => vec![stage.clone()],
-        Some(Json::Array(list)) => list
-            .iter()
-            .filter_map(Json::as_str)
-            .map(str::to_owned)
-            .collect(),
-        _ => Vec::new(),
-    };
-    let scoped = schema
-        .get("tide.vocab.scoped")
-        .is_some_and(|scoped| scoped.as_bool().unwrap_or(!scoped.is_null()));
-    let selector = Selector::new(reference).scoped(scoped).stages(stages);
-    let resolved = graph.resolve(&selector);
-    strings(value)
-        .into_iter()
-        .filter(|item| !resolved.is_valid(item))
-        .map(|item| {
-            let suggestion = resolved.suggest(item);
-            let diagnostic = Diagnostic::error(
-                "vocab_unknown",
-                format!(
-                    "Value {} is not a valid {} vocabulary entry",
-                    quote(item),
-                    quote(&vocab)
-                ),
-            )
-            .suggest(suggestion)
-            .with("vocab", vocab.as_str())
-            .with("value", item);
-            (path.to_vec(), diagnostic)
-        })
-        .collect()
-}
-
-/// The configured-value keyword of a field (`tide.config.responders`,
-/// `tide.config.statuses`).
-fn config_keyword(schema: &Json) -> Option<&'static str> {
-    ["tide.config.responders", "tide.config.statuses"]
-        .into_iter()
-        .find(|keyword| {
-            schema
-                .get(*keyword)
-                .is_some_and(|flag| flag != &Json::Bool(false) && !flag.is_null())
-        })
+    graph: &Graph<'_>,
+    out: &mut Vec<Located>,
+) {
+    let values = strings(value);
+    if values.is_empty() {
+        return;
+    }
+    let vocab = field.vocab.as_str();
+    let resolved = graph.resolve(&field.selector);
+    out.extend(
+        values
+            .into_iter()
+            .filter(|item| !resolved.is_valid(item))
+            .map(|item| {
+                let suggestion = resolved.suggest(item);
+                let diagnostic = Diagnostic::error(
+                    "vocab_unknown",
+                    format!(
+                        "Value {} is not a valid {} vocabulary entry",
+                        quote(item),
+                        quote(vocab)
+                    ),
+                )
+                .suggest(suggestion)
+                .with("vocab", vocab)
+                .with("value", item);
+                (path.to_vec(), diagnostic)
+            }),
+    );
 }
 
 /// `_validate_config_enum_value`: a value the workspace's configuration
 /// does not declare. A workspace that declares none leaves the field open.
 fn config_values(
-    value: Option<Node<'_>>,
-    schema: &Json,
+    value: Node<'_>,
+    field: &ConfigField,
     path: &[String],
     graph: &Graph<'_>,
-) -> Vec<Located> {
-    let Some(value) = value.filter(|value| !matches!(value.value(), Value::Null)) else {
-        return Vec::new();
+    out: &mut Vec<Located>,
+) {
+    let declared = match (&field.listed, field.setting) {
+        (Some(listed), _) => listed,
+        (None, Setting::Statuses) => &graph.statuses,
+        (None, Setting::Responders) => &graph.responders,
     };
-    let Some(keyword) = config_keyword(schema) else {
-        return Vec::new();
-    };
-    let declared: Vec<String> = [Some(schema), schema.get("items")]
-        .into_iter()
-        .flatten()
-        .find_map(|candidate| {
-            candidate
-                .get("enum")
-                .and_then(Json::as_array)
-                .filter(|list| !list.is_empty())
-                .map(|list| {
-                    list.iter()
-                        .map(|item| {
-                            item.as_str()
-                                .map_or_else(|| item.to_string(), str::to_owned)
-                        })
-                        .collect()
-                })
-        })
-        .unwrap_or_else(|| {
-            if keyword.ends_with("statuses") {
-                graph.statuses.clone()
-            } else {
-                graph.responders.clone()
-            }
-        });
     if declared.is_empty() {
-        return Vec::new();
+        return;
     }
-    let setting = keyword.rsplit('.').next().unwrap_or(keyword);
-    strings(value)
-        .into_iter()
-        .filter(|item| !declared.iter().any(|allowed| allowed == item))
-        .map(|item| {
-            let suggestion =
-                opentide_core::suggest::closest(item, declared.iter().map(String::as_str))
-                    .map(str::to_owned);
-            let diagnostic = Diagnostic::error(
-                "config_enum_unknown",
-                format!(
-                    "Value {} is not a configured {setting} value. Declare it in the \
-                     [[{setting}]] block of your deployment configuration, or use one of: {}",
-                    quote(item),
-                    declared.join(", ")
-                ),
-            )
-            .suggest(suggestion)
-            .with("setting", setting)
-            .with("value", item)
-            .with("allowed", declared.clone());
-            (path.to_vec(), diagnostic)
-        })
-        .collect()
+    let setting = field.setting.name();
+    out.extend(
+        strings(value)
+            .into_iter()
+            .filter(|item| !declared.iter().any(|allowed| allowed == item))
+            .map(|item| {
+                let suggestion =
+                    opentide_core::suggest::closest(item, declared.iter().map(String::as_str))
+                        .map(str::to_owned);
+                let diagnostic = Diagnostic::error(
+                    "config_enum_unknown",
+                    format!(
+                        "Value {} is not a configured {setting} value. Declare it in the \
+                         [[{setting}]] block of your deployment configuration, or use one of: {}",
+                        quote(item),
+                        declared.join(", ")
+                    ),
+                )
+                .suggest(suggestion)
+                .with("setting", setting)
+                .with("value", item)
+                .with("allowed", declared.clone());
+                (path.to_vec(), diagnostic)
+            }),
+    );
 }
 
 /// Each platform block's `status` against `[[statuses]]`
@@ -1278,7 +1137,10 @@ fn platform_status_issues(root: Node<'_>, graph: &Graph<'_>) -> Vec<Located> {
     let Some(Value::Map(blocks)) = root.get("configurations").map(Node::value) else {
         return Vec::new();
     };
-    let schema = serde_json::json!({"tide.config.statuses": true});
+    let field = ConfigField {
+        setting: Setting::Statuses,
+        listed: None,
+    };
     let mut out = Vec::new();
     for block in blocks {
         if let Some(status) = block.value.get("status") {
@@ -1287,7 +1149,7 @@ fn platform_status_issues(root: Node<'_>, graph: &Graph<'_>) -> Vec<Located> {
                 block.key.to_string(),
                 "status".to_owned(),
             ];
-            out.extend(config_values(Some(status), &schema, &path, graph));
+            config_values(status, &field, &path, graph, &mut out);
         }
     }
     out
@@ -1974,57 +1836,6 @@ mod tests {
         }
     }
 
-    /// #1614: a node's branches are its `anyOf` (or `oneOf`) objects, each
-    /// with its `$ref` followed, or the node itself when it has none.
-    #[test]
-    fn a_node_s_branches_are_its_alternatives_or_itself() {
-        let root = serde_json::json!({
-            "$defs": { "Name": { "type": "string" } },
-        });
-        let union = serde_json::json!({
-            "anyOf": [{ "$ref": "#/$defs/Name" }, { "type": "null" }],
-        });
-        assert_eq!(
-            branches(&union, &root),
-            [&root["$defs"]["Name"], &union["anyOf"][1]]
-        );
-        let one_of = serde_json::json!({ "oneOf": [{ "type": "integer" }] });
-        assert_eq!(branches(&one_of, &root), [&one_of["oneOf"][0]]);
-        // Alternatives that are not objects leave the node itself.
-        let loose = serde_json::json!({ "anyOf": [true, 1] });
-        assert_eq!(branches(&loose, &root), [&loose]);
-        let plain = serde_json::json!({ "$ref": "#/$defs/Name" });
-        assert_eq!(branches(&plain, &root), [&root["$defs"]["Name"]]);
-    }
-
-    /// #1614: a field takes configured values when its keyword is set to
-    /// anything but `false` or `null`.
-    #[test]
-    fn a_configured_value_keyword_is_one_set_to_neither_false_nor_null() {
-        for (schema, expected) in [
-            (
-                serde_json::json!({ "tide.config.responders": true }),
-                Some("tide.config.responders"),
-            ),
-            (
-                serde_json::json!({ "tide.config.statuses": "deployment" }),
-                Some("tide.config.statuses"),
-            ),
-            (serde_json::json!({ "tide.config.statuses": false }), None),
-            (serde_json::json!({ "tide.config.statuses": null }), None),
-            (
-                serde_json::json!({
-                    "tide.config.responders": false,
-                    "tide.config.statuses": true,
-                }),
-                Some("tide.config.statuses"),
-            ),
-            (serde_json::json!({ "type": "string" }), None),
-        ] {
-            assert_eq!(config_keyword(&schema), expected, "{schema}");
-        }
-    }
-
     /// A document holding `value` (YAML) at key `v`.
     fn value_node(value: &str) -> opentide_schema::node::Document {
         opentide_schema::node::load(&format!("v: {value}\n")).unwrap()
@@ -2037,8 +1848,11 @@ mod tests {
         let graph = Graph::new(&index, Vocabularies::bundled(), None);
         let document = value_node(value);
         let node = document.root_node().and_then(|root| root.get("v"));
-        vocab_values(node, schema, &parts(&["tlp"]), &Walk { graph: &graph })
-            .into_iter()
+        let mut out = Vec::new();
+        if let (Some(node), Some(field)) = (node, VocabField::of(schema, "tlp")) {
+            vocab_values(node, &field, &parts(&["tlp"]), &graph, &mut out);
+        }
+        out.into_iter()
             .map(|(path, diagnostic)| {
                 assert_eq!(path, ["tlp"]);
                 (diagnostic.message, diagnostic.suggestion)
@@ -2105,8 +1919,11 @@ mod tests {
         graph.statuses = parts(statuses);
         let document = value_node(value);
         let node = document.root_node().and_then(|root| root.get("v"));
-        config_values(node, schema, &parts(&["status"]), &graph)
-            .into_iter()
+        let mut out = Vec::new();
+        if let (Some(node), Some(field)) = (node, ConfigField::of(schema)) {
+            config_values(node, &field, &parts(&["status"]), &graph, &mut out);
+        }
+        out.into_iter()
             .map(|(path, diagnostic)| {
                 assert_eq!(path, ["status"]);
                 (
