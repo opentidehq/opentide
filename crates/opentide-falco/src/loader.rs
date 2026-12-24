@@ -903,7 +903,12 @@ impl Offsets {
     }
 
     /// The span of the original text a span of this one stands for.
-    #[verus_spec(r => ensures r.0 <= r.1 <= self.source())]
+    #[verus_spec(r =>
+        ensures
+            r.0 <= r.1 <= self.source(),
+            r.0 == self.first(start as int),
+            r.1 == self.last(start as int, end as int),
+    )]
     fn original(&self, start: usize, end: usize) -> (usize, usize) {
         proof! {
             use_type_invariant(self);
@@ -2029,6 +2034,29 @@ impl Offsets {
     /// The text.
     spec fn view(self) -> Seq<char> {
         self.text@
+    }
+
+    /// Where the byte at `i` starts in the original text; past the end, just
+    /// after where the last byte does.
+    spec fn first(self, i: int) -> int {
+        if i < self.map@.len() {
+            self.map@[i] as int
+        } else if self.map@.len() > 0 {
+            self.map@.last() + 1
+        } else {
+            0
+        }
+    }
+
+    /// Where the span `start..end` ends in the original text: where its last
+    /// byte does, never before the span starts.
+    spec fn last(self, start: int, end: int) -> int {
+        let first = self.first(start);
+        if start < end <= self.map_end@.len() && self.map_end@[end - 1] > first {
+            self.map_end@[end - 1] as int
+        } else {
+            first
+        }
     }
 
     /// The length of the text before expansion.

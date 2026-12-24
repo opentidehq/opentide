@@ -1045,7 +1045,15 @@ impl<N> Walked<N> {
     ensures
         r.0 is Some,
         r.0 matches Some(w) ==> w.depths() == walked.depths(),
-        r.1@.len() == 0 || r.1@.len() == walked.depths().len(),
+        r.1@.len() == if any { walked.depths().len() } else { 0 },
+        // Each node's layer is an answer of `layer` for that node, and a node opens a scope
+        // exactly when it has one.
+        forall|i: int|
+            0 <= i < r.1@.len() ==> answers::<N, T, F>(walked.node_seq()[i], #[trigger] r.1@[i]),
+        r.0 matches Some(w) ==> w.opens() == Seq::new(
+            walked.depths().len(),
+            |i: int| any && r.1@[i] is Some,
+        ),
 )]
 pub(crate) fn walked_scopes<N, T, F: FnMut(&N) -> Option<T>>(
     walked: &Walked<N>,
@@ -1069,19 +1077,28 @@ pub(crate) fn walked_scopes<N, T, F: FnMut(&N) -> Option<T>>(
                 params@.len() == i,
                 opens@.len() == i,
                 forall|g: F, n: &N| call_requires(g, (n,)),
+                forall|k: int|
+                    0 <= k < i ==> answers::<N, T, F>(walked.nodes@[k], #[trigger] params@[k]),
+                forall|k: int| 0 <= k < i ==> opens@[k] == (#[trigger] params@[k] is Some),
             decreases len - i,
         ))]
         while i < len {
+            proof_decl! { let ghost before = *layer; }
             let p = layer(&walked.nodes[i]);
+            proof! {
+                assert(call_ensures(before, (&walked.nodes@[i as int],), p));
+                assert(answers::<N, T, F>(walked.nodes@[i as int], p));
+            }
             opens.push(p.is_some());
             params.push(p);
             i += 1;
         }
     }
-    (
-        scope_walk(walked.depths.as_slice(), opens.as_slice()),
-        params,
-    )
+    let walk = scope_walk(walked.depths.as_slice(), opens.as_slice());
+    proof! {
+        assert(opens_of(opens@, len as nat) =~= Seq::new(len as nat, |i: int| any && params@[i] is Some));
+    }
+    (walk, params)
 }
 
 #[verus_verify]
@@ -1646,6 +1663,21 @@ impl<N> Walked<N> {
     pub(crate) closed spec fn depths(self) -> Seq<usize> {
         self.depths@
     }
+
+    /// The nodes the walk holds, in preorder.
+    pub(crate) closed spec fn node_seq(self) -> Seq<N> {
+        self.nodes@
+    }
+}
+
+/// Whether `answer` is one `layer` can give for `node`, in some state of the
+/// closure: what it keeps between two calls is its own.
+#[verifier::prophetic]
+pub(crate) open spec fn answers<N, T, F: FnMut(&N) -> Option<T>>(
+    node: N,
+    answer: Option<T>,
+) -> bool {
+    exists|layer: F| call_ensures(layer, (&node,), answer)
 }
 
 /// Depths of a preorder: the first node at the top, each next one at most
