@@ -250,6 +250,7 @@ pub fn simulate(w: &Workspace, dir: &Path, o: &Options) -> i32 {
         std::fs::read_to_string(state.join("applied")).unwrap_or_default() == range::file(w);
 
     // Which rules would alert anyway, and what the setting makes of it.
+    let accepted = &w.simulation.simulation.real_alerts_from;
     let mut allowed = vec![];
     for m in ms {
         let bad: Vec<(&Rule, &str)> = w
@@ -262,7 +263,8 @@ pub fn simulate(w: &Workspace, dir: &Path, o: &Options) -> i32 {
             || m.real_alerts
                 .as_ref()
                 .unwrap_or(&w.simulation.simulation.real_alerts)
-                == "allow";
+                == "allow"
+            || bad.iter().all(|(r, _)| accepted.contains(&r.uuid));
         if !bad.is_empty() {
             println!(
                 "{} {}: a rule there cannot take its exception and could raise a real alert.",
@@ -274,11 +276,24 @@ pub fn simulate(w: &Workspace, dir: &Path, o: &Options) -> i32 {
                 }
             );
             for (r, why) in &bad {
-                println!("  {}  \"{}\"  {why}", r.tenant, r.name);
+                let by = if accepted.contains(&r.uuid) {
+                    "  (accepted by real_alerts_from)"
+                } else {
+                    ""
+                };
+                println!("  {}  \"{}\"  {why}{by}", r.tenant, r.name);
             }
             if !allow {
+                let rest: Vec<&str> = bad
+                    .iter()
+                    .map(|(r, _)| r.uuid.as_str())
+                    .filter(|u| !accepted.iter().any(|a| a == u))
+                    .collect();
                 println!(
-                    "  To attack it anyway, add to [[machines]] {} in simulation.toml:  real_alerts = \"allow\"",
+                    "  To accept alerts from these rules only, add to [simulation] in simulation.toml:  real_alerts_from = {rest:?}"
+                );
+                println!(
+                    "  To accept them from every rule, add to [[machines]] {}:  real_alerts = \"allow\"",
                     m.name
                 );
             }

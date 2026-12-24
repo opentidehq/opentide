@@ -64,8 +64,7 @@ python3 lab/alerts.py create workspace target/debug/simulate-spike    # needs Ki
 ## What it costs a user
 
 - **`avoid` can empty the night.** One rule without a host (`account-count.yaml`) kept both machines out: 0 of 6 units ran.
-  The message names the rule and the line to change, but without changing that rule the only way round is to allow
-  every such alert on the machine. Accepting one named rule would be narrower.
+  `real_alerts_from` now accepts that one rule, and any other such rule still keeps the machine out.
 - **`|| true` hides a failed attack.** The sign-in to a machine that could not be reached did not fail. Only the trace showed it.
 - **A shared `simulator` account can't identify a machine.** `identify` refused it, because `srv-prod-01` has it too.
 

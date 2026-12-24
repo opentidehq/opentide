@@ -20,6 +20,9 @@ pub struct Settings {
     pub wait: String,
     #[serde(default = "avoid")]
     pub real_alerts: String,
+    /// Rules whose real alerts are accepted on every machine, also under `avoid`.
+    #[serde(default)]
+    pub real_alerts_from: Vec<String>,
 }
 fn avoid() -> String {
     "avoid".into()
