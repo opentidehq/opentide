@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The survivors the nightly would file for this branch, before it merges: cargo-mutants on the
-# committed Rust lines that changed since development, with the nightly's exclusions (moved lines,
-# the functions Verus proves, .cargo/mutants.toml's). Optional, never a gate
+# committed Rust lines that changed since development, with the nightly's exclusions (the functions
+# Verus proves, .cargo/mutants.toml's). Optional, never a gate
 # (.agents/skills/mutants/SKILL.md, section 6). About one mutant per ten new lines; each rebuilds
 # its crate and runs its tests: 5 s in opentide-core, 80 s in the connectors, over 2 minutes in the CLI.
 #
@@ -26,8 +26,7 @@ import sys
 
 import nightly_mutants as nightly
 
-excluded = nightly.excluded_globs(nightly.ROOT)
-print(nightly.night_diff(sys.argv[1], "HEAD", {}, nightly.run, excluded), end="")
+print(nightly.night_diff(sys.argv[1], "HEAD", {}, nightly.run), end="")
 PY
 if [ ! -s "${diff}" ]; then
   echo "no Rust line that is mutated changed since ${base}"

@@ -93,7 +93,7 @@ cargo mutants --list -p opentide-schema -f crates/opentide-schema/src/configurat
 # One file, narrowed to functions by name (a regex on the mutant's full name)
 cargo mutants --in-place --cap-lints false -p opentide-schema \
   -f crates/opentide-schema/src/configuration/merge.rs -F 'merge_values|run_of_tables'
-# What a branch changed, less what the nightly leaves out (moved lines, proved functions)
+# What a branch changed, less what the nightly leaves out (proved functions)
 scripts/mutants-check.sh --list
 scripts/mutants-check.sh -p opentide-workspace
 ```
@@ -137,8 +137,7 @@ scripts/mutants-check.sh -p opentide-workspace
 on the whole workspace and never on a pull request. Section "Every night" of `test-strength.md` is
 the full contract. In short:
 
-1. **Plan.** `git diff -M <base> <head> -- '*.rs'` without the lines that only moved (a split file is
-   not new code), then `cargo mutants --list --in-diff`. The night takes whole files, as many as fit:
+1. **Plan.** `git diff -M <base> <head> -- '*.rs'`, then `cargo mutants --list --in-diff`. The night takes whole files, as many as fit:
    those carried for over four days first (in half the shards), then those that changed since the last night, the cheapest
    first, then the other carried ones. They are cut
    into shards by time: each package's seconds per mutant (measured by the last report, kept in

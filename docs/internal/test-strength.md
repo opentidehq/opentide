@@ -375,13 +375,9 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
 
 - **The window.** The report leaves the commit it tested as the `mutants-state` artifact (kept
   90 days); the next night's plan diffs from it (`git diff -M <base> <head> -- '*.rs'`, then
-  `cargo mutants --list --in-diff`). Code that only moved is not new: a run of added lines that the
-  same diff removes elsewhere in the `src/` of the same crate becomes context, so splitting a file
-  mutates only the lines the split edited. A copy is new. In doubt a line is new: one that leaves or
-  enters an item under a `cfg`, a test or a proof, a macro's block, or a module declared in one, and
-  one from a file `.cargo/mutants.toml` excludes or no night finished. A night that did not run, or
-  none of whose shards reported, or whose issues GitHub refused, leaves no gap: the base stays where
-  it was, and the next window covers both nights. A state that exists but cannot be read fails the
+  `cargo mutants --list --in-diff`). A night that did not run, or none of whose shards reported, or
+  whose issues GitHub refused, leaves no gap: the base stays where it was, and the next window covers
+  both nights. A state that exists but cannot be read fails the
   plan rather than falling back. Without any state (the first night, or 90 days without a run),
   the base is the last commit a day before the head.
 - **Whole files, the newest code first, and none forgotten.** A night has room for about 1,000 minutes

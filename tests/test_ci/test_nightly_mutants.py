@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -98,7 +99,8 @@ def entry(file: str, line: int, description: str, *, package: str = "p", fn: str
 
 def test_the_repositorys_gates_are_mutated_and_its_other_tools_named_one_by_one() -> None:
     """A gate too weak to fail passes: only a surviving mutant says so."""
-    excluded = [glob for glob in nm.excluded_globs(nm.ROOT) if glob.startswith("xtask/")]
+    settings = tomllib.loads((nm.ROOT / ".cargo" / "mutants.toml").read_text(encoding="utf-8"))
+    excluded = [glob for glob in settings["exclude_globs"] if glob.startswith("xtask/")]
     files = {file.relative_to(nm.ROOT).as_posix() for file in nm.ROOT.glob("xtask/**/*.rs")}
     for glob in excluded:
         assert fnmatch.filter(files, glob), f"{glob} names no file"
@@ -367,17 +369,6 @@ def item(name: str, value: int) -> str:
     )
 
 
-#: The crate's root: a file whose module nothing declares may not have been tested code.
-ROOT_RS = {"src/lib.rs": "".join(f"mod {name};\n" for name in "abcde")}
-
-
-def rewritten(repo: Path, before: dict[str, str], after: dict[str, str], **options: Any) -> str:
-    """The night's diff between two trees."""
-    base = commit(repo, ROOT_RS | before, "before", 1_790_000_000)
-    head = commit(repo, after, "after", 1_790_000_100)
-    return nm.night_diff(base, head, {}, git_in(repo), **options)
-
-
 def added(diff: str) -> dict[str, list[str]]:
     """The lines each file's diff adds and a mutant can stand on, trimmed: no blank line, no
     comment, no lone bracket."""
@@ -390,140 +381,6 @@ def added(diff: str) -> dict[str, list[str]]:
 
 
 ITEMS = [item(name, value) for value, name in enumerate(("alpha", "beta", "gamma", "delta"), 3)]
-
-
-def test_splitting_a_file_is_no_new_code(repo: Path) -> None:
-    """`git diff -M` reports each line of a split as added, and a night then mutated all of it."""
-    whole, parts = "".join(ITEMS), {"src/a.rs": "".join(ITEMS[:2]), "src/b.rs": "".join(ITEMS[2:])}
-    diff = rewritten(repo, {"src/a.rs": whole}, parts)
-    assert added(diff) == {}
-    # Into a module, one level in: the indentation is no edit.
-    inner = "mod parts {\n" + "".join(f"    {line}\n" for line in ITEMS[1].splitlines()) + "}\n"
-    diff = rewritten(repo, {"src/c.rs": whole}, {"src/c.rs": whole.replace(ITEMS[1], inner)})
-    assert added(diff) == {"src/c.rs": ["mod parts {"]}
-
-
-def test_a_line_edited_in_a_move_is_new_and_only_it(repo: Path) -> None:
-    edited = ITEMS[3].replace("+ 6", "+ 7")
-    parts = {"src/a.rs": "".join(ITEMS[:2]), "src/b.rs": ITEMS[2] + edited}
-    assert added(rewritten(repo, {"src/a.rs": "".join(ITEMS)}, parts)) == {
-        "src/b.rs": ["let delta_total = size + 7;"]
-    }
-
-
-def test_a_line_taken_out_in_a_move_leaves_the_ones_beside_it_new(repo: Path) -> None:
-    """No added line says that it is gone: cargo-mutants would mutate neither side of the gap."""
-    body = "".join(f"    check_{n}_of_the_object(size);\n" for n in range(6))
-    whole = ITEMS[0] + f"fn all(size: usize) {{\n{body}}}\n"
-    shorter = f"fn all(size: usize) {{\n{body}}}\n".replace(
-        "    check_2_of_the_object(size);\n", ""
-    )
-    diff = rewritten(repo, {"src/a.rs": whole}, {"src/a.rs": ITEMS[0], "src/b.rs": shorter})
-    assert added(diff) == {
-        "src/b.rs": ["check_1_of_the_object(size);", "check_3_of_the_object(size);"]
-    }
-
-
-def test_a_copy_is_new_code(repo: Path) -> None:
-    whole = "".join(ITEMS)
-    diff = rewritten(repo, {"src/a.rs": whole}, {"src/a.rs": whole, "src/b.rs": ITEMS[1]})
-    assert "let beta_total = size + 4;" in added(diff)["src/b.rs"]
-    # Moved once and copied once: one removed line pays for one added line.
-    twice = {"src/a.rs": whole.replace(ITEMS[2], ""), "src/c.rs": ITEMS[2], "src/d.rs": ITEMS[2]}
-    diff = rewritten(repo, {"src/a.rs": whole, "src/b.rs": ""}, twice)
-    assert sorted(added(diff)) in (["src/c.rs"], ["src/d.rs"])
-
-
-BETA = [line.strip() for line in ITEMS[1].splitlines()[1:4]]
-
-
-@pytest.mark.parametrize(
-    "opening",
-    [
-        "verus! {",
-        "macro_rules! items {",
-        "#[cfg(windows)]\nmod windows {",
-        "#[cfg(test)]\nmod tests {",
-        "#[verus_verify]\nimpl Total {",
-        "#[verus_spec(total =>\n    ensures total > 0,\n)]",
-        "#![cfg(windows)]",
-    ],
-)
-def test_code_that_may_not_have_been_tested_is_new_where_it_moves(repo: Path, opening: str) -> None:
-    """A `verus!` block is a macro, which cargo-mutants leaves alone; no test runs Windows code; a
-    proved function is the spec gaps' (#4146: 60 survivors, 13 spec gaps). What comes out of one
-    was never tested, and what goes into one is another night's."""
-    closing = "}\n" * opening.endswith("{")
-    doubtful = {"src/a.rs": f"{opening}\n{ITEMS[1]}{closing}{ITEMS[3]}"}
-    plain = {"src/a.rs": ITEMS[3], "src/b.rs": ITEMS[1]}
-    assert added(rewritten(repo, doubtful, plain))["src/b.rs"] == BETA
-    back = {"src/b.rs": "", "src/a.rs": doubtful["src/a.rs"]}
-    assert set(BETA) <= set(added(rewritten(repo, plain, back))["src/a.rs"])
-
-
-def test_a_move_is_one_within_the_src_of_a_crate_whose_tests_ran_it(repo: Path) -> None:
-    """Another crate's tests judge other code, and no night mutates a test, an excluded file, or a
-    file whose module is declared for the tests alone."""
-    root = {"src/lib.rs": "#[cfg(test)]\nmod a;\nmod b;\n"}
-    for before, options in (
-        ("crates/x/src/a.rs", {}),
-        ("tests/a.rs", {}),
-        ("src/a.rs", {"excluded": ["src/a.rs"]}),
-        ("src/a.rs", {}),
-    ):
-        whole = {before: "".join(ITEMS), "src/b.rs": ""} | ({} if options else root)
-        after = {before: ITEMS[0] + ITEMS[2] + ITEMS[3], "src/b.rs": ITEMS[1]}
-        assert added(rewritten(repo, whole, after, **options)) == {"src/b.rs": BETA}, before
-
-
-def test_a_move_out_of_a_carried_file_is_seen_and_its_untested_code_stays_new(repo: Path) -> None:
-    """A carried file is diffed from its own, older base, the rest from last night's: `alpha`, there
-    before the older base, only moved; `beta`, written since and not reached, is still new."""
-    old = commit(repo, ROOT_RS | {"src/a.rs": ITEMS[0] + ITEMS[3]}, "old", 1_790_000_000)
-    last = commit(repo, {"src/a.rs": ITEMS[0] + ITEMS[1] + ITEMS[3]}, "last", 1_790_000_100)
-    head = commit(
-        repo, {"src/a.rs": ITEMS[3], "src/b.rs": ITEMS[0] + ITEMS[1]}, "head", 1_790_000_200
-    )
-    new = added(nm.night_diff(last, head, {"src/a.rs": old}, git_in(repo)))["src/b.rs"]
-    assert "let beta_total = size + 4;" in new and "let alpha_total = size + 3;" not in new
-
-
-def test_a_move_into_a_carried_file_is_still_a_move_the_next_night(repo: Path) -> None:
-    """`b.rs` took `alpha` from `a.rs` the night it was left out: the night that tests it reads
-    `a.rs`'s change from the same base, and a rename from both names."""
-    whole = {"src/a.rs": "".join(ITEMS), "src/c.rs": ITEMS[0]}
-    old = commit(repo, ROOT_RS | whole, "old", 1_790_000_000)
-    commit(repo, {"src/a.rs": "".join(ITEMS[1:]), "src/b.rs": ITEMS[0]}, "split", 1_790_000_100)
-    (repo / "src/c.rs").rename(repo / "src/d.rs")
-    renamed = ITEMS[0].replace("+ 3", "+ 9")
-    last = commit(repo, {"src/d.rs": renamed}, "rename", 1_790_000_150)
-    head = commit(repo, {"src/e.rs": "fn e() {}\n"}, "head", 1_790_000_200)
-    diff = nm.night_diff(last, head, {"src/b.rs": old, "src/d.rs": old}, git_in(repo))
-    assert added(diff) == {"src/d.rs": ["let alpha_total = size + 9;"], "src/e.rs": ["fn e() {}"]}
-
-
-def test_the_rewritten_hunks_count_their_lines_and_stay_in_order(repo: Path) -> None:
-    """cargo-mutants drops the hunks after one with a wrong header, and refuses overlapping ones."""
-    filler = "".join(f"static LINE_{n}_THAT_STAYS: u8 = {n};\n" for n in range(30))
-    before = {"src/a.rs": "".join(ITEMS) + filler, "src/b.rs": filler}
-    after = {
-        "src/a.rs": "// new\n" + ITEMS[3] + filler + ITEMS[0].replace("+ 3", "+ 9"),
-        "src/b.rs": ITEMS[1] + filler.replace("= 20;", "= 21;") + ITEMS[2],
-    }
-    diff = rewritten(repo, before, after)
-    for text in nm.cut(diff).values():
-        old_end = new_end = 0
-        for hunk in text.split("\n@@ ")[1:]:
-            ranges, *body = hunk.removesuffix("\n").split("\n")
-            old, old_count, new, new_count = map(
-                int, re.match(r"-(\d+),(\d+) \+(\d+),(\d+) @@", ranges).groups()
-            )
-            signs = [line[0] for line in body]
-            assert signs.count(" ") + signs.count("-") == old_count
-            assert signs.count(" ") + signs.count("+") == new_count
-            assert old >= old_end and new >= new_end
-            old_end, new_end = old + old_count, new + new_count
-    assert added(diff)["src/b.rs"] == ["static LINE_20_THAT_STAYS: u8 = 21;"]
 
 
 COSTS = {"slow": {"seconds": 100.0, "mutants": 50.0}, "fast": {"seconds": 5.0, "mutants": 50.0}}
@@ -828,30 +685,6 @@ def test_a_carried_file_is_carried_on_under_its_new_name(repo: Path) -> None:
     pending = {"src/a.rs": last, "src/b.rs": last, "src/d.rs": old}
     due, dropped = nm.carried_files(pending, last, head, git_in(repo))
     assert (list(due.items()), dropped) == ([("src/d.rs", old), ("src/c.rs", last)], ["src/b.rs"])
-
-
-def test_a_dropped_files_untested_code_is_new_where_it_moved(
-    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A file split in two is gone, and no night tested it: its lines are not a plain move."""
-    old = commit(repo, {"src/z.rs": ITEMS[3]}, "old", 1_790_000_000)
-    last = commit(repo, {"src/a.rs": ITEMS[0] + ITEMS[1]}, "last", 1_790_000_100)
-    (repo / "src/a.rs").unlink()
-    halves = {"src/b.rs": ITEMS[0] + ITEMS[2], "src/c.rs": ITEMS[1] + ITEMS[2]}
-    commit(repo, halves, "split", 1_790_000_200)
-    state = {"schema": 2, "sha": last, "pending": {"src/a.rs": old}, "costs": {}}
-    gh = FakeGh({"repos/o/r/actions/artifacts": artifact_listing(), "state": json.dumps(state)})
-    diffs: list[str] = []
-
-    def cargo(*argv: str) -> str:
-        diffs.append(Path(argv[-1]).read_text(encoding="utf-8"))
-        return "[]"
-
-    plan_env(tmp_path, monkeypatch)
-    args = argparse.Namespace(out=tmp_path / "plan", no_state=False)
-    nm.plan(args, run_gh=gh, git=git_in(repo), cargo=cargo)
-    assert "let alpha_total = size + 3;" in added(diffs[0])["src/b.rs"]
-    assert "let beta_total = size + 4;" in added(diffs[0])["src/c.rs"]
 
 
 def test_a_file_past_every_shards_time_is_named(
@@ -1195,10 +1028,18 @@ def test_off_development_the_report_files_nothing(night: dict[str, Any], tmp_pat
     assert sorted(p.name for p in args.dry_run_dir.iterdir()) == ["11.md", "12.md"]
 
 
-def test_a_shard_that_did_not_report_keeps_the_others_progress(night: dict[str, Any]) -> None:
-    """Its files come back, with the ones the plan left out; what the others finished stands."""
+@pytest.mark.parametrize("status", [None, 70])
+def test_a_shard_that_did_not_report_keeps_the_others_progress(
+    night: dict[str, Any], status: int | None
+) -> None:
+    """Its files come back, with the ones the plan left out; what the others finished stands. One
+    that failed (70: a proof could not run) may have uploaded outcomes: they do not count."""
     args = night["args"]
-    shutil.rmtree(args.shards / "mutants-shard-1")
+    shard = args.shards / "mutants-shard-1"
+    if status is None:
+        shutil.rmtree(shard)
+    else:
+        (shard / "status").write_text(f"{status}\n", encoding="utf-8")
     planned = json.loads((args.plan / nm.PLANNED_FILE).read_text(encoding="utf-8"))
     tested = json.loads((args.shards / "mutants-shard-0/mutants.out/mutants.json").read_text())
     planned["src/done.rs"] = [mutant["name"] for mutant in tested]
@@ -1478,7 +1319,6 @@ def exclusions_of(tmp_path: Path, source: str, crates: str = '"c"') -> list[str]
 def test_the_exclusions_match_the_names_cargo_mutants_gives_the_mutants_of_proved_code(
     tmp_path: Path,
 ) -> None:
-    import re
 
     (pattern,) = exclusions_of(tmp_path, PROVED)
 
@@ -1516,7 +1356,6 @@ def test_the_exclusions_match_the_names_cargo_mutants_gives_the_mutants_of_prove
 
 
 def test_a_function_that_returns_unit_is_excluded_too(tmp_path: Path) -> None:
-    import re
 
     (pattern,) = exclusions_of(tmp_path, "#[verus_verify]\nfn f() {}\n")
     # cargo-mutants names a unit function's mutant "replace f with ()", with no arrow.

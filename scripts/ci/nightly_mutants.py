@@ -7,17 +7,16 @@ survivor nobody has reported yet. Nothing here runs on a pull request.
     plan    The base (the commit the last night tested, from its `mutants-state`
             artifact; without one, the last commit a day before the head), the
             diff base..head of the `.rs` files (a file an earlier night did not
-            finish, from that night's base) without the lines
-            that only moved, and its mutants (`cargo mutants --list`). The night
-            takes the whole files that fit its shards, those that waited for days
-            first (in half of them), then tonight's, and leaves the others to the
-            next. The shards are cut by each package's measured cost per mutant (the
-            last night's `costs`, else SEED_SECONDS): a package that needs more than
-            one shard's time gets shards of its own
-            (`--package P --shard k/n`), the others share shards. Writes the diff,
-            `bases.json`, `planned.json`, `deferred.json`, `shards.json` and
-            `costs.json` to --out and its outputs to GITHUB_OUTPUT. A state it
-            cannot read fails it.
+            finish, from that night's base), and its mutants (`cargo mutants
+            --list`). The night takes the whole files that fit its shards, those
+            that waited for days first (in half of them), then tonight's, and
+            leaves the others to the next. The shards are cut by each package's
+            measured cost per mutant (the last night's `costs`, else
+            SEED_SECONDS): a package that needs more than one shard's time gets
+            shards of its own (`--package P --shard k/n`), the others share
+            shards. Writes the diff, `bases.json`, `planned.json`,
+            `deferred.json`, `shards.json` and `costs.json` to --out and its
+            outputs to GITHUB_OUTPUT. A state it cannot read fails it.
     shard-args
             One shard's arguments for cargo-mutants (`--package`, `--shard`),
             one a line, from the plan's `shards.json`.
@@ -70,10 +69,8 @@ import subprocess
 import sys
 import tomllib
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from fnmatch import fnmatch
-from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -584,10 +581,12 @@ def _gated_in(
 
 
 def _module_gated(
-    path: Path, read: Callable[[Path], tuple[str, Sequence[tuple[int, int]]]]
-) -> bool | None:
-    """Whether a `mod` declaration of the file, or of a module around it, is gated: in one of the
-    line ranges `read` gives with a file's text. None when a declaration is not found.
+    path: Path,
+    features: set[str],
+    cache: dict[Path, tuple[str, list[tuple[int, int]]]],
+    cfgs: Cfgs = LINUX,
+) -> bool:
+    """Whether a `mod` declaration of the file, or of a module around it, is gated.
 
     cargo-mutants follows every `mod name;` whatever its `cfg`, so the file of a
     module declared under `#[cfg(windows)]` is mutated, and nothing tests it.
@@ -604,7 +603,7 @@ def _module_gated(
                       folder / "main.rs"]  # fmt: skip
         parent = None
         for candidate in candidates:
-            source, ranges = read(candidate)
+            source, ranges = _gated_in(candidate, features, cache, cfgs)
             match = declaration.search(source)
             if match is None:
                 continue
@@ -614,9 +613,9 @@ def _module_gated(
             parent = candidate
             break
         if parent is None:
-            return None
+            return False
         current = parent
-    return None
+    return False
 
 
 def is_gated(
@@ -640,7 +639,7 @@ def is_gated(
     last = max(mutant.end_line, mutant.line)
     if any(start <= mutant.line and last <= end for start, end in ranges):
         return True
-    return _module_gated(path, lambda file: _gated_in(file, on, cache, cfgs)) is True
+    return _module_gated(path, on, cache, cfgs)
 
 
 # --- Plan ------------------------------------------------------------------------
@@ -727,208 +726,6 @@ def carried_files(
     return {name: base for _, name, base in sorted(due)}, dropped
 
 
-# --- Moved lines -------------------------------------------------------------------
-
-#: The letters and digits a run of added lines shares with removed ones to be a move and not a
-#: coincidence (git's own bound for `--color-moved`).
-MOVED = 20
-_HUNK = re.compile(r"@@ -(\d+)(,0)?[,\d]* \+(\d+)(,0)?[,\d]* @@(.*)")
-#: What opens lines that a night may not have mutated, or no test of it ran: an item under a `cfg`,
-#: a test or a proof, and a macro's block (`verus! {`, `macro_rules! name {`).
-_OPENS = re.compile(
-    r"^[ \t]*(?:#\[\s*(?:cfg|cfg_attr|test|verus_\w+)\b|\w+!\s*\w*\s*\{)", re.MULTILINE
-)
-
-
-@dataclass
-class Hunk:
-    """One hunk of a file's diff: its first line on each side, its header's end and its body."""
-
-    old: int
-    new: int
-    tail: str
-    lines: list[str]
-
-    def removed(self) -> Iterator[tuple[int, str]]:
-        """The lines it removes: their number in the old file and their text, trimmed."""
-        old = [line for line in self.lines if line[0] in " -"]
-        return ((n, t[1:].strip()) for n, t in enumerate(old, self.old) if t[0] == "-")
-
-
-def read_hunks(section: str) -> tuple[str, list[Hunk]]:
-    """One file's diff as its header and its hunks."""
-    header, *texts = re.split(r"^(?=@@ )", section, flags=re.MULTILINE)
-    hunks: list[Hunk] = []
-    for text in texts:
-        first, *lines = text.removesuffix("\n").split("\n")
-        match = _HUNK.fullmatch(first)
-        if match is None:
-            raise ValueError(f"not a hunk header: {first!r}")
-        # A side with no line names the line before it.
-        old, new = (int(match[i]) + (match[i + 1] is not None) for i in (1, 3))
-        hunks.append(Hunk(old, new, match[5], lines))
-    return header, hunks
-
-
-def write_hunks(header: str, hunks: Sequence[Hunk]) -> str:
-    """The diff of one file, its hunks counted again; empty when no line of it changed."""
-    written: list[str] = []
-    shift = 0
-    for hunk in hunks:
-        signs = [line[0] for line in hunk.lines]
-        old, new = (signs.count(" ") + signs.count(sign) for sign in "-+")
-        if "+" not in signs and "-" not in signs:
-            continue
-        written.append(
-            f"@@ -{hunk.new - shift - (old == 0)},{old} +{hunk.new - (new == 0)},{new} @@"
-            + "\n".join([hunk.tail, *hunk.lines])
-            + "\n"
-        )
-        shift += new - old
-    return header + "".join(written) if written else ""
-
-
-def _letters(texts: Iterable[str]) -> int:
-    return len(re.findall(r"[^\W_]", "".join(texts)))
-
-
-def _in_doubt(text: str) -> list[tuple[int, int]]:
-    """The line ranges (1-based, inclusive) of a source that may not have been tested code."""
-    if re.search(r"^\s*#!\[\s*cfg\b", text, re.MULTILINE):
-        return [(1, text.count("\n") + 1)]
-    found: list[tuple[int, int]] = []
-    end = 0
-    while (opening := _OPENS.search(text, end)) is not None:
-        end = max(_item_end(text, opening.start()), opening.end())
-        found.append(
-            (text.count("\n", 0, opening.start()) + 1, text.count("\n", 0, end) + 1),
-        )
-    return found
-
-
-def _doubts(git: Run) -> Callable[[str, str], list[tuple[int, int]]]:
-    """A function giving the ranges of a commit's file that may not have been tested code: all of
-    it, when its module is declared in one or its declaration is not found."""
-
-    @cache
-    def files(commit: str) -> set[str]:
-        return set(git("git", "ls-tree", "-r", "--full-tree", "--name-only", commit).splitlines())
-
-    @cache
-    def read(commit: str, path: Path) -> tuple[str, list[tuple[int, int]]]:
-        name = path.as_posix()
-        text = git("git", "show", f"{commit}:{name}") if name in files(commit) else ""
-        return text, _in_doubt(text)
-
-    @cache
-    def ranges(commit: str, name: str) -> list[tuple[int, int]]:
-        text, found = read(commit, Path(name))
-        gated = _module_gated(Path(name), lambda path: read(commit, path))
-        return found if gated is False else [(1, text.count("\n") + 1)]
-
-    return ranges
-
-
-def _crate(path: str) -> str | None:
-    """The folder of the crate whose `src/` holds the file; None for a test, an example, a bench."""
-    found = re.match(r"(.*?/)?src/", path)
-    return (found[1] or "") if found else None
-
-
-def without_moves(
-    parts: Sequence[tuple[str, str]],
-    head: str,
-    doubts: Callable[[str, str], list[tuple[int, int]]],
-    excluded: Sequence[str] = (),
-) -> str:
-    """The diffs of `parts` (each with the commit it starts from) to `head` as one, the lines that
-    only moved turned into context, which cargo-mutants does not mutate: splitting a file is not
-    new code (`git diff -M` knows only files moved whole).
-
-    A run of added lines is a move when the night removed the same run elsewhere in the `src/` of
-    the same crate (its tests are the ones that judged it), whatever its indentation. Each removed
-    line pays for one added line, so a copy is new. In doubt a line is new: one that comes from, or
-    goes to, a place where a night may not have tested it (`doubts`), and one of a file
-    `.cargo/mutants.toml` excludes (`excluded`).
-
-    Not git's `--color-moved`: it does not say where a run came from, and it cannot see one
-    between a carried file and the rest, which are diffed from different commits.
-    """
-    sections = [(since, *read_hunks(text)) for since, diff in parts for text in cut(diff).values()]
-    #: Each section's file at the head, its crate, and the texts each crate's files add.
-    targets = [re.search(r"^\+\+\+ b/(.+)$", header, re.MULTILINE) for _, header, _ in sections]
-    crates = [_crate(target[1]) if target else None for target in targets]
-    texts: dict[str | None, set[str]] = {}
-    for crate, (_, _, hunks) in zip(crates, sections, strict=True):
-        texts.setdefault(crate, set()).update(
-            line[1:].strip() for hunk in hunks for line in hunk.lines if line[0] == "+"
-        )
-    # The removed lines, trimmed, by section and number in the old file; and where each text was.
-    gone: dict[tuple[int, int], str] = {}
-    places: dict[tuple[str, str], list[tuple[int, int]]] = {}
-    for at, (since, header, hunks) in enumerate(sections):
-        source = re.search(r"^--- a/(.+)$", header, re.MULTILINE)
-        crate = _crate(source[1]) if source else None
-        if source is None or crate is None or any(fnmatch(source[1], g) for g in excluded):
-            continue
-        removed = [line for hunk in hunks for line in hunk.removed()]
-        # Reading a file's items is slow: only one that shares enough lines to be a move's source.
-        if _letters(text for _, text in removed if text in texts.get(crate, ())) < MOVED:
-            continue
-        doubtful = doubts(since, source[1])
-        for number, text in removed:
-            if not any(first <= number <= last for first, last in doubtful):
-                gone[at, number] = text
-                places.setdefault((crate, text), []).append((at, number))
-
-    def shared(added: Sequence[str], start: int, at: int, number: int) -> int:
-        """How many lines added from `start` on the night removed from line `number` on."""
-        size = 0
-        while gone.get((at, number + size)) == added[start + size]:
-            size += 1
-        return size
-
-    for target, crate, hunk in (
-        (target[1], crate, hunk)
-        for target, crate, (_, _, hunks) in zip(targets, crates, sections, strict=True)
-        if target is not None and crate is not None
-        for hunk in hunks
-    ):
-        lines = hunk.lines
-        # The added lines, trimmed; a newline, which no trimmed line equals, for any other.
-        added = [line[1:].strip() if line[0] == "+" else "\n" for line in lines] + ["\n"]
-        origin: dict[int, tuple[int, int]] = {}
-        for start, text in enumerate(added):
-            # A run starts at a line with a word in it: a `}` is in thousands of places.
-            if start in origin or not re.search(r"\w", text):
-                continue
-            size, at, number = max(
-                ((shared(added, start, *spot), *spot) for spot in places.get((crate, text), ())),
-                default=(0, 0, 0),
-            )
-            if _letters(added[start : start + size]) >= MOVED:
-                origin |= {start + n: (at, number + n) for n in range(size)}
-                for n in range(size):
-                    del gone[at, number + n]
-        if origin and (doubtful := doubts(head, target)):
-            number = hunk.new - 1
-            for index, line in enumerate(lines):
-                number += line[0] != "-"
-                if any(first <= number <= last for first, last in doubtful):
-                    origin.pop(index, None)
-        for index, (at, number) in origin.items():
-            # Beside a line it did not move with, a moved line stays new: code was put in, taken
-            # out or put in another order there. An added line beside it says so itself.
-            if all(
-                origin.get(index + step, (at, number + step)) == (at, number + step)
-                and (index + step in origin or lines[index + step][0] != " ")
-                for step in (-1, 1)
-                if 0 <= index + step < len(lines)
-            ):
-                lines[index] = " " + lines[index][1:]
-    return "".join(write_hunks(header, hunks) for _, header, hunks in sections)
-
-
 def cut(diff: str) -> dict[str, str]:
     """A diff by file (its path at the head, or the path it had), without the files it changes no
     line of."""
@@ -940,41 +737,21 @@ def cut(diff: str) -> dict[str, str]:
     return files
 
 
-def excluded_globs(root: Path) -> list[str]:
-    """The files `.cargo/mutants.toml` keeps out of every run."""
-    settings = root / ".cargo" / "mutants.toml"
-    if not settings.is_file():
-        return []
-    return tomllib.loads(settings.read_text(encoding="utf-8")).get("exclude_globs", [])
-
-
-def night_diff(
-    base: str, head: str, carried: Mapping[str, str], git: Run, excluded: Sequence[str] = ()
-) -> str:
-    """The `.rs` changes base..head, each carried file from its own, older base instead (`carried`
-    names the oldest first), without the lines that only moved."""
-    # -M: a moved file's unchanged lines are not new code. The whole diff from each base: git
-    # sees a rename only with both names in it, and a line may have moved from any file.
+def night_diff(base: str, head: str, carried: Mapping[str, str], git: Run) -> str:
+    """The `.rs` changes base..head, each carried file from its own, older base instead."""
+    # -M: a moved file's unchanged lines are not new code. The whole diff from each base, because
+    # git sees a rename only with both names in it.
     diff = ("git", "diff", "--no-ext-diff", "--no-color", "-M")
     changes = {
         since: cut(git(*diff, since, head, "--", "*.rs"))
         for since in dict.fromkeys([*carried.values(), base])
     }
-    order = list(changes)
-    doubts = _doubts(git)
-    night = ""
-    for at, since in enumerate(order):
-        # A file an older night left has lines no night tested: moved from there, they are new.
-        start = {file: order[min(at, order.index(own))] for file, own in carried.items()}
-        parts = [
-            (start.get(file, since), changes[start.get(file, since)].get(file, ""))
-            for file in changes[since]
-        ]
-        sections = cut(without_moves(parts, head, doubts, excluded))
-        night += "".join(
-            text for file, text in sections.items() if carried.get(file, base) == since
-        )
-    return night
+    return "".join(
+        text
+        for since, files in changes.items()
+        for file, text in files.items()
+        if carried.get(file, base) == since
+    )
 
 
 # --- Proved code -------------------------------------------------------------------
@@ -1404,8 +1181,7 @@ def plan(
     selection = exclusion_args(root) if kind is TESTS else selection_args(root)
     if base is not None:
         carried, dropped = carried_files((state or {}).get("pending", {}), base, head, git)
-        # No night tested the lines of a dropped file: moved to another, they are new.
-        diff = night_diff(base, head, carried, git, [*excluded_globs(root), *dropped])
+        diff = night_diff(base, head, carried, git)
         (out / "mutants.diff").write_text(diff, encoding="utf-8")
         if diff.strip() and (selection or kind is TESTS):
             listed = json.loads(
@@ -1886,7 +1662,8 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
     shards = read_shards(args.shards, kind.shard_prefix, args.shard_count)
     missing = [s.index for s in shards if not s.reported]
     listed = [m for s in shards for m in s.listed]
-    outcomes = {name: o for s in shards for name, o in s.outcomes.items()}
+    # A shard that failed may have counted wrongly what it reached: its files are tested again.
+    outcomes = {name: o for s in shards if s.reported for name, o in s.outcomes.items()}
     counts = {o: sum(1 for v in outcomes.values() if v == o) for o in OUTCOMES}
     planned = read_plan(args.plan, PLANNED_FILE)
     # A shard that did not report leaves its mutants without an outcome too.
