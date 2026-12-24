@@ -438,6 +438,24 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
         let stopped = self.sender.finish_rule(&at, result, driven, self.log)?;
         Ok(if stopped { Flow::Stop } else { Flow::Continue })
     }
+
+    /// The rule's place in [`Self::pending`] goes, so the rules after it keep
+    /// theirs. Its row stays the run's (not attempted), but for a state change
+    /// that was not written, which fails it.
+    fn left_out(&mut self, _: &R, driven: Option<Driven>) {
+        let pending = self.pending.pop_front();
+        if let (Some(Pending::Sent(mut result, ..)), Some(driven)) = (pending, driven)
+            && driven.unwritten()
+        {
+            self.sender.render_effect(
+                &mut result,
+                (self.platform, self.tenant),
+                driven.effect,
+                &|| "the tenant created the rule without an id to record".to_owned(),
+            );
+            self.log.finished(result);
+        }
+    }
 }
 
 impl<'s, 'c> Sender<'s, 'c> {
