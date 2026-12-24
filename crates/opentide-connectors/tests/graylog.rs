@@ -4555,8 +4555,8 @@ fn a_refused_token_on_a_staging_retire_stops_the_tenant() {
     assert_eq!(error.failure.code, "graylog_version_unsupported");
 }
 
-/// A definition deleted, or found gone, leaves the run's listing; one whose
-/// `DELETE` was refused stays in it, so a later adoption still counts it.
+/// A definition deleted, or found gone once the server is listed again, is not
+/// adopted later in the run; one whose `DELETE` was refused is still counted.
 #[test]
 fn a_retired_definition_is_not_adopted_later_in_the_run() {
     for (read_is_gone, delete) in [(false, 204), (true, 204), (false, 500)] {
@@ -4567,7 +4567,15 @@ fn a_retired_definition_is_not_adopted_later_in_the_run() {
                 .respond_with(version("7.2.2"))
                 .mount(&server)
                 .await;
-            mount_listing(&server, listing(&[tagged(DEFINITION_ID), tagged(FIRST)])).await;
+            Mock::given(method("GET"))
+                .and(path(LISTING))
+                .and(query_param("page", "1"))
+                .and(wiremock::matchers::query_param_is_missing("query"))
+                .respond_with(listing(&[tagged(DEFINITION_ID), tagged(FIRST)]))
+                .up_to_n_times(1)
+                .mount(&server)
+                .await;
+            mount_listing(&server, listing(&[tagged(FIRST)])).await;
             let read = if read_is_gone {
                 gone()
             } else {
@@ -4610,6 +4618,7 @@ fn a_retired_definition_is_not_adopted_later_in_the_run() {
             assert_eq!(adopted.remote_id.as_deref(), Some(FIRST));
         }
         let requests = runtime.block_on(server.received_requests()).unwrap();
-        assert_eq!(listings_read(&requests), 1);
+        // One found gone has the server listed again (#4724).
+        assert_eq!(listings_read(&requests), 1 + usize::from(read_is_gone));
     }
 }

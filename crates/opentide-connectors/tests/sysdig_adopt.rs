@@ -6,6 +6,7 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+use opentide_connectors::deploy::outcome::{Applied, Plan, StateChange, keeps};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -16,6 +17,7 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::runtime::block_on;
 use opentide_connectors::sysdig::{self, PolicyIndex};
+use opentide_schema::platforms::PlatformId;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -1275,14 +1277,22 @@ fn a_kept_tuning_to_disable_and_a_kept_delete_write_nothing() {
         "41", OLD,
     )));
     let delete = bound(Operation::Delete, "42").with_recorded(Some(pending));
-    // #4549: the disable says it was kept, so it is not reported disabled;
-    // a kept delete is never sent by `opentide deploy`.
-    for (request, events) in [(disable, &[sysdig::RULE_KEPT][..]), (delete, &[][..])] {
+    // #4549 and #4725: each says the rule was kept, so it is reported neither
+    // disabled nor deleted, and its id is not forgotten.
+    for request in [disable, delete] {
         let ran = run(&stand, request.keeping_bound(kept()));
         assert_eq!(ran.warnings(), ["deployment_state_shard_kept"]);
-        assert_eq!(ran.events(), events, "{:?}", ran.calls);
+        assert_eq!(ran.events(), [sysdig::RULE_KEPT], "{:?}", ran.calls);
         assert_eq!(ran.writes().len(), 0, "{:?}", ran.calls);
         assert_eq!(ran.done().remote_id.as_deref(), Some("42"));
+        assert_eq!(Applied::of(ran.done()), Applied::Unchanged);
+        let plan = Plan {
+            stored: Some("42"),
+            keeps: keeps(PlatformId::Sysdig),
+            refusal: None,
+            absent_on_not_found: false,
+        };
+        assert_eq!(StateChange::of(ran.done(), &plan), StateChange::Keep);
         assert!(stand.rule(42).is_some());
     }
 }

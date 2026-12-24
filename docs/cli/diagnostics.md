@@ -9493,7 +9493,7 @@ Nothing to fix: no command reports this code any more. A suppression list or SAR
 
 An object file has no UUID, so it cannot be indexed.
 
-Severity: error. Reported by `opentide validate` (schema check).
+Severity: error. Reported by `opentide validate` (schema and queries checks).
 
 ### Example
 

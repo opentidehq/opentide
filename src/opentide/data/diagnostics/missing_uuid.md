@@ -2,7 +2,7 @@
 
 An object file has no UUID, so it cannot be indexed.
 
-Severity: error. Reported by `opentide validate` (schema check).
+Severity: error. Reported by `opentide validate` (schema and queries checks).
 
 ## Example
 
