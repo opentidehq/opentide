@@ -1765,8 +1765,8 @@ pub fn update_body(compiled: &Json, version: Json) -> Object {
         Json::Object(fields) => fields,
         _ => Object::new(),
     };
-    body.shift_remove("type");
-    body.insert("version".into(), version);
+    crate::deploy::body::unset(&mut body, "type");
+    crate::deploy::body::set(&mut body, "version", version);
     body
 }
 

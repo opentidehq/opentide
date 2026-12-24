@@ -133,6 +133,7 @@ pub fn update_body(remote: &Json, compiled: &Json, block: &Json) -> Json {
     let mut body = compiled.as_object().cloned().unwrap_or_default();
     let actions = block.get("actions").and_then(Json::as_object).is_some();
     let exceptions = block.get("exceptions").and_then(Json::as_object).is_some();
+    let mut held = Vec::new();
     for key in PRESERVED_FIELDS {
         if body.contains_key(key) {
             continue;
@@ -146,9 +147,10 @@ pub fn update_body(remote: &Json, compiled: &Json, block: &Json) -> Json {
             _ => false,
         };
         if !managed {
-            body.insert(key.into(), value.clone());
+            held.push((key.to_owned(), value.clone()));
         }
     }
+    crate::deploy::body::complete(&mut body, held);
     Json::Object(body)
 }
 
@@ -2568,7 +2570,7 @@ pub fn unchanged(remote: &Json, payload: &Json, disabled: bool, block: &Json) ->
 /// ([`update_body`]).
 pub fn replaced(payload: &Json, disabled: bool) -> Json {
     let mut compiled = payload.as_object().cloned().unwrap_or_default();
-    compiled.insert("enabled".into(), Json::Bool(!disabled));
+    crate::deploy::body::set(&mut compiled, "enabled", Json::Bool(!disabled));
     Json::Object(compiled)
 }
 

@@ -2089,9 +2089,9 @@ fn update_body(rule: &RuleDeploy, rule_id: &str, remote: &Json) -> Result<Json, 
                 .parse::<i64>()
                 .map_or_else(|_| Json::Str(rule_id.to_owned()), Json::Int)
         });
-        object.insert("id".into(), id);
+        crate::deploy::body::set(object, "id", id);
         if let Some(version) = remote.get("version") {
-            object.insert("version".into(), version.clone());
+            crate::deploy::body::set(object, "version", version.clone());
         }
     }
     Ok(body)
