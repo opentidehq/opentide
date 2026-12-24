@@ -54,7 +54,11 @@ pub(crate) fn analyze_with_lines(source: &str, target: Option<StackTarget>) -> A
     let walked = walk(&tree.syntax);
     // The tokens of the queries inside `KQL("…")` and `QSTR("…")`.
     let mut inner = InnerTokens::new();
+    let mut subqueries = Vec::new();
     for node in walked.named {
+        if node.kind() == K::SOURCE_SUBQUERY {
+            subqueries.push(node.clone());
+        }
         node_diagnostics(
             &node,
             source,
@@ -76,8 +80,11 @@ pub(crate) fn analyze_with_lines(source: &str, target: Option<StackTarget>) -> A
         diagnostics.push(d);
     }
     // The indices `FROM` reads: undeclared ones, and ECS field checks when
-    // every one holds ECS documents.
-    opentide_ecs::merge(&mut diagnostics, ecs::dataset_diagnostics(&tree, source));
+    // every one holds ECS documents, for the query and each subquery.
+    opentide_ecs::merge(
+        &mut diagnostics,
+        ecs::dataset_diagnostics(&tree, &subqueries, source),
+    );
     // The tree the checks read: a second parse doubled the cost of a long query.
     let tokens = highlight_leaves(spec, walked.leaves, source, catalog, &inner);
     AnalyzeResult {
@@ -1751,25 +1758,45 @@ pub fn requests_document_id(source: &str) -> bool {
         .any(|node| is_metadata_id(&node, source))
 }
 
+/// The first `FROM` command of `query` (or a subquery) whose rows an alert
+/// can't tell apart: it has no `METADATA _id`, and reads an index itself or a
+/// subquery that lacks it too (`FROM (FROM a METADATA _id), (FROM b METADATA
+/// _id)` has it, #4810). An aggregation's rows are no documents, and need none.
+fn source_without_id(query: &SyntaxNode, source: &str) -> Option<SyntaxNode> {
+    // The queries still to read, the next one last: subqueries nest as deep
+    // as the parser lets them.
+    let mut queries = vec![query.clone()];
+    while let Some(query) = queries.pop() {
+        let mut commands = parts(&query).into_iter().filter_map(NodeOrToken::into_node);
+        let Some(from) = commands.next().filter(|c| c.kind() == K::FROM_COMMAND) else {
+            continue;
+        };
+        if commands.any(|c| c.kind() == K::STATS_COMMAND)
+            || from
+                .children()
+                .filter(|part| part.kind() == K::METADATA)
+                .any(|clause| clause.children().any(|f| is_metadata_id(&f, source)))
+        {
+            continue;
+        }
+        let read: Vec<SyntaxNode> = from
+            .children()
+            .filter(|part| part.kind() != K::METADATA)
+            .collect();
+        if read.is_empty() || read.iter().any(|part| part.kind() != K::SOURCE_SUBQUERY) {
+            return Some(from);
+        }
+        queries.extend(read.into_iter().rev());
+    }
+    None
+}
+
 /// Non-aggregating `FROM` queries need `METADATA _id` so Elastic Security can
 /// de-duplicate alerts ([elastic-1.0] Advisories).
 fn metadata_id_advisory(root: &SyntaxNode, source: &str) -> Option<Diagnostic> {
     let query = root.children().find(|c| c.kind() == K::QUERY)?;
-    let mut commands = parts(&query).into_iter().filter_map(NodeOrToken::into_node);
-    let source_cmd = commands.next()?;
-    if source_cmd.kind() != K::FROM_COMMAND {
-        return None;
-    }
-    if commands.any(|c| c.kind() == K::STATS_COMMAND) {
-        return None;
-    }
+    let source_cmd = source_without_id(&query, source)?;
     let metadata = source_cmd.children().find(|c| c.kind() == K::METADATA);
-    if metadata
-        .as_ref()
-        .is_some_and(|m| m.children().any(|f| is_metadata_id(&f, source)))
-    {
-        return None;
-    }
     let span = metadata
         .as_ref()
         .map_or_else(|| keyword_span(&source_cmd), span_of);
