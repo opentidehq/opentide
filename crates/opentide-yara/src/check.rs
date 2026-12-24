@@ -2672,23 +2672,19 @@ enum Shift {
 }
 
 /// `a << s` or `a >> s` as YARA-X shifts an `i64`: `None` for a negative
-/// shift (an error); a shift of 64 or more gives 0, or -1 for a negative
-/// `>>`.
+/// shift (an error); a shift of 64 or more gives 0 in both directions, also
+/// for a negative `>>`, where a shift of 63 gives -1.
 #[verus_spec(r =>
     ensures
         s < 0 <==> r is None,
-        s >= 64 ==> r == Some(if dir is Right && a < 0 { -1i64 } else { 0i64 }),
+        s >= 64 ==> r == Some(0i64),
         0 <= s < 64 ==> r == Some(if dir is Left { a << s } else { a >> s }),
 )]
 fn shift(dir: Shift, a: i64, s: i64) -> Option<i64> {
     if s < 0 {
         None
     } else if s >= 64 {
-        Some(if matches!(dir, Shift::Right) && a < 0 {
-            -1
-        } else {
-            0
-        })
+        Some(0)
     } else {
         Some(match dir {
             Shift::Left => a << s,

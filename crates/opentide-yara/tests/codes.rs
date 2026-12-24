@@ -1778,3 +1778,38 @@ fn harfanglab_takes_what_yara_4_2_has() {
         assert_eq!(codes(&source, &hl), [], "{source}");
     }
 }
+
+/// A shift of 64 or more gives 0 in both directions, also for a negative
+/// number; a shift of 63 does not yet (#4760). YARA-X 1.23.0 and libyara
+/// match every one of these conditions.
+#[test]
+fn a_shift_of_64_or_more_gives_zero_also_for_a_negative_number() {
+    const MIN: &str = "-9223372036854775807 - 1";
+    // `(value, shift, value << shift, value >> shift)`
+    let rows = [
+        (-1, 63, MIN, "-1"),
+        (-1, 64, "0", "0"),
+        (-1, 65, "0", "0"),
+        (-8, 63, "0", "-1"),
+        (-8, 64, "0", "0"),
+        (-8, 65, "0", "0"),
+        (1, 63, MIN, "0"),
+        (1, 64, "0", "0"),
+        (1, 65, "0", "0"),
+    ];
+    for (value, by, left, right) in rows {
+        for (op, expected) in [("<<", left), (">>", right)] {
+            let source = format!("rule a {{ condition: ({value} {op} {by}) == {expected} }}");
+            let found: Vec<String> = analyze_with(&source, &raw())
+                .diagnostics
+                .into_iter()
+                .map(|d| d.message)
+                .collect();
+            assert_eq!(
+                found,
+                ["this comparison is always true: it does not depend on the scanned data"],
+                "{source}"
+            );
+        }
+    }
+}
