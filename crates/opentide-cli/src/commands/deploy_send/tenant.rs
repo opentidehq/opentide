@@ -158,7 +158,9 @@ impl<R: Ruled> Run<'_, '_, '_, '_, '_, R> {
 
     /// The other open changes the inflight id record's binding of the rule
     /// *uuid* lists on this tenant beside *change*, this run's, as a message
-    /// names them: a rule of this change they hold is theirs too.
+    /// names them: a rule of this change they hold is theirs too. A merged one
+    /// is not open: its copy is the tenant's state, which a later change
+    /// renames (#4782).
     fn shared_with(&self, uuid: &str, change: Option<&Change>) -> Vec<String> {
         let Some(change) = change else {
             return Vec::new();
@@ -168,7 +170,9 @@ impl<R: Ruled> Run<'_, '_, '_, '_, '_, R> {
                 planning.record_changes(&OsFs, uuid, self.platform, self.tenant)
             })
             .into_iter()
-            .filter(|held| (held.forge, held.number) != (change.forge, change.number))
+            .filter(|held| {
+                (held.forge, held.number) != (change.forge, change.number) && !held.merged
+            })
             .map(|held| {
                 if held.url.is_empty() {
                     format!("#{}", held.number)
@@ -270,7 +274,8 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
                 .with_retiring(self.bound.retiring_ids())
                 .with_tunings_bound(self.bound.tunings_named(uuid))
                 .with_tunings_listed(self.bound.own_tunings(uuid, removes))
-                .with_rules_displaced(self.bound.own_displaced(uuid));
+                .with_rules_displaced(self.bound.own_displaced(uuid))
+                .with_policies_known(self.sender.policies_known(self.platform, self.tenant, uuid));
             match &self.bound.unknown {
                 Some(why) => request.bound_unknown(why.clone()),
                 None => request,
@@ -490,6 +495,40 @@ impl<'s, 'c> Sender<'s, 'c> {
 }
 
 impl Sender<'_, '_> {
+    /// What deployment state knows of the policies the Sysdig rule *uuid* was
+    /// put in on *tenant*, by the id of the rule (sysdig-1.1, Reconcile): the
+    /// tenant's own shard binding and all its inflight id record says there.
+    /// A run that persists state also reads what the record says of the
+    /// tenants of the same backend that pull requests deploy to, whose copy it
+    /// takes over (#4781). A pull request's run does not read production's
+    /// binding on another tenant, which names other policies on purpose.
+    /// Empty on any other platform; a file that does not read refused the
+    /// rule before.
+    fn policies_known(&self, platform: &str, tenant: &str, uuid: &str) -> Vec<(String, Recorded)> {
+        use opentide_compile::backend::{Holds, staging_peers};
+        use opentide_workspace::state::{inflight::DeploymentRecord, shard::Shard};
+        if platform != opentide_workspace::state::sysdig::PLATFORM {
+            return Vec::new();
+        }
+        let root = self.workspace.root();
+        let shard = Shard::load(&OsFs, root, uuid).ok();
+        let bound = shard.and_then(|shard| shard.sysdig_binding(tenant));
+        let mut known: Vec<_> = bound
+            .map(|bound| (bound.id, bound.recorded))
+            .into_iter()
+            .collect();
+        let Ok(record) = DeploymentRecord::load(&OsFs, root, uuid) else {
+            return known;
+        };
+        known.extend(record.sysdig_known(tenant));
+        if record.exists && self.with_planning(|planning| planning.persists()) {
+            let env = |name: &str| self.cx.env.get(name).map(str::to_owned);
+            let peers = staging_peers(self.compile.config, platform, tenant, Holds::Rules, &env);
+            known.extend(peers.iter().flat_map(|peer| record.sysdig_known(peer)));
+        }
+        known
+    }
+
     /// The Sysdig tunings another tenant that certainly is of *tenant*'s
     /// backend holds, each with its rule, id and name (deployment-state 1.46,
     /// "Tenants of one backend"): a tuning carries no marker, so only a file
@@ -598,8 +637,9 @@ fn copied_tunings(root: &std::path::Path, tenant: &str) -> Vec<(String, String, 
 /// (*staging*), whose copy it is; a run that persists state takes it instead
 /// ([`copied_tunings`]), and any other refuses the name.
 ///
-/// A rule takes back a `displaced` id of its own record only in a run that
-/// *persists* state (deployment-state, "An id taken back", #4702).
+/// A rule takes back a `displaced` id of its own record in a run that
+/// *persists* state or writes the records (deployment-state, "An id taken
+/// back", #4702, #4785): any other could not say so.
 pub(super) fn bound_on(
     root: &std::path::Path,
     platform: &str,
@@ -649,7 +689,7 @@ pub(super) fn bound_on(
             RecordOwner::Rule(uuid) => ids.push((uuid, bound.id)),
             RecordOwner::Retiring if shards.contains(&bound.id) => {}
             RecordOwner::Retiring => {
-                let back = bound.listed_by.filter(|_| persists || !bound.displaced);
+                let back = (bound.listed_by).filter(|_| persists || staging || !bound.displaced);
                 if let Some(uuid) = &back {
                     let of = || (uuid.clone(), bound.id.clone());
                     listed_tunings.extend(bound.listed_tuning.map(|name| (of().0, of().1, name)));
@@ -699,7 +739,7 @@ pub(super) struct Bound {
     /// The ids under a record's `displaced` or `duplicates`, which no rule
     /// adopts, each with the one rule that may: a Sysdig rule takes back an
     /// id under its own record's `duplicates` (deployment-state 1.39) or, in
-    /// a run that persists state, its `displaced` (#4702).
+    /// a run that writes state or the records, its `displaced` (#4702, #4785).
     pub retiring: Vec<(String, Option<String>)>,
     /// Of [`Self::retiring`], those listed as tunings, which carry no marker:
     /// the rule that may take each back, its id and the name it is listed by.

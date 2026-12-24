@@ -219,7 +219,9 @@ pub struct Facts<'f> {
     pub release_in_org: &'f dyn Fn(&str, &str) -> Answer,
     /// Whether the tip deploys this record's rule on `(platform, tenant)`: it
     /// holds the rule with a block whose status a `RELEASE` run deploys
-    /// there, and the block is of the copy's kind. A caller answers `false`
+    /// there, and the block is of the copy's kind. Asked of a copy while no
+    /// shard binds the rule, a status that only disables it does not count:
+    /// that run creates nothing (#4773). A caller answers `false`
     /// where the shard binds the rule to another id than the copy's, but for
     /// Sysdig, whose rules are told by name (deployment-state 1.48, #4678).
     pub tip_deploys: &'f dyn Fn(&str, &str, TipCopy<'_>) -> Answer,
@@ -531,7 +533,7 @@ pub fn plan(
             ),
         ));
     }
-    let mut next = record.clone();
+    let mut next = with_live_joined(shard, record)?;
     let mut retirements = Vec::new();
     let mut merged = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -621,6 +623,24 @@ pub fn plan(
         retirements: replaced_first(retirements),
         merged,
     })
+}
+
+/// *record* without the `joined` entries of rules the shard no longer binds:
+/// production replaced or deleted each, which left every policy that held it.
+fn with_live_joined(
+    shard: &Shard,
+    record: &DeploymentRecord,
+) -> Result<DeploymentRecord, StateError> {
+    let mut next = record.clone();
+    let tenants = next.joined.get(sysdig::PLATFORM).cloned();
+    for (tenant, entries) in tenants.unwrap_or_default() {
+        let bound = shard.get(sysdig::PLATFORM, &tenant);
+        let kept = (entries.into_iter())
+            .filter(|entry| bound == Some(id_of(entry)))
+            .collect();
+        next.set_joined(&tenant, kept)?;
+    }
+    Ok(next)
 }
 
 /// *retirements* without the listed ids a production run is about to take

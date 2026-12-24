@@ -566,6 +566,9 @@ pub struct Client<'a> {
     /// ([`crate::http::HttpClient::send_or_unsent`]). A create that may have
     /// is [`CREATE_UNCONFIRMED`], not the tenant's failure.
     unanswered: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether the last [`Client::edit_policy`] sent a write that landed, or
+    /// may have: a join that then fails is recorded all the same.
+    policy_written: Arc<std::sync::atomic::AtomicBool>,
     /// Whether a `401` or `403` is returned as the answer it is, not as the
     /// tenant's refusal: the read-back reports its status
     /// ([`Client::auditing`]).
@@ -590,6 +593,9 @@ pub struct Client<'a> {
     /// The displaced rules the rule may take back, by id
     /// ([`DeployRequest::rules_displaced`]).
     displaced: Vec<(String, Recorded)>,
+    /// What deployment state knows of the policies the rule was put in, by id
+    /// ([`DeployRequest::policies_known`]).
+    known: Vec<(String, Recorded)>,
     /// The rule's marker tag, for a request that names it: a replacement
     /// looks the new name up by it before it creates.
     marker: Option<String>,
@@ -636,12 +642,14 @@ impl<'a> Client<'a> {
             policies,
             landed: Arc::default(),
             unanswered: Arc::default(),
+            policy_written: Arc::default(),
             raw_refusals: false,
             elsewhere: None,
             retiring: BTreeSet::new(),
             tunings: BTreeSet::new(),
             listed: Vec::new(),
             displaced: Vec::new(),
+            known: Vec::new(),
             marker: None,
             owner: String::new(),
             unknown: None,
@@ -1196,6 +1204,11 @@ impl<'a> Client<'a> {
         Ok(Put::Taken)
     }
 
+    /// Whether the last [`Client::edit_policy`] wrote the policy, or may have.
+    fn wrote_policy(&self) -> bool {
+        (self.policy_written).load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// Applies *edit* to the policy *id*: read just before the `PUT` (with
     /// the `version` read), read back after. A read-back without the edit, or
     /// a `409`, is tried once more, then [`POLICY_WRITE_CONFLICT`]. Nothing is
@@ -1204,6 +1217,8 @@ impl<'a> Client<'a> {
     /// left (sysdig-1.1, Reconcile). The run's listing notes what the policy
     /// holds after.
     async fn edit_policy(&self, id: &str, name: &str, edit: Edit<'_>) -> Result<(), Failure> {
+        let wrote = |wrote| (self.policy_written).store(wrote, std::sync::atomic::Ordering::SeqCst);
+        wrote(false);
         let mut seen = None;
         for _ in 0..2 {
             let policy = match edit {
@@ -1217,10 +1232,23 @@ impl<'a> Client<'a> {
                 self.policies.note(id, &rule_names(&policy));
                 return Ok(());
             };
-            match self
+            let put = self
                 .update_policy(id, &with_rule_names(&policy, names, edit.joined()))
-                .await?
-            {
+                .await;
+            // Taken, or neither taken nor refused for certain: a gateway's
+            // answer, or none.
+            let may_have_landed = match &put {
+                Ok(Put::Taken) => true,
+                Ok(Put::Stale) => false,
+                Err(Failure::Rule(error)) => !matches!(error.status, Some(400..=499)),
+                Err(Failure::Tenant(_)) => {
+                    self.unanswered.load(std::sync::atomic::Ordering::Relaxed)
+                }
+            };
+            if may_have_landed {
+                wrote(true);
+            }
+            match put? {
                 Put::Stale => seen = Some("the tenant refused the version read (HTTP 409)"),
                 Put::Taken => {
                     let back = match edit {
@@ -1549,6 +1577,10 @@ pub struct RuleOutcome {
     /// The rule the shard binds, taken back from a rule of this change whose
     /// record binding is released (sysdig-1.1 1.28, a take back).
     pub released: Option<String>,
+    /// The policies a take back put the shard's rule in, with that rule's id,
+    /// whether it ended or failed: the run cannot write the shard, so the
+    /// inflight id record keeps them (#4780).
+    pub beside: Option<SysdigBinding>,
 }
 
 /// What a deploy does with a recorded rule the tenant lost (its read answers
@@ -1622,6 +1654,7 @@ impl Client<'_> {
             ended: OffTenant::default(),
             kept: false,
             released: None,
+            beside: None,
         };
         self.take_landed();
         let ran = run(self, rule, stance, &mut outcome).await;
@@ -2575,10 +2608,12 @@ async fn replace(
     if leaves {
         leave_earlier(client, rule, &old, &mut steps, outcome).await?;
     }
-    // Recorded at once, in no policy, the old rule pending: a step that
-    // fails leaves a binding the next deploy finishes from.
+    // Recorded at once, the old rule pending: a step that fails leaves a
+    // binding the next deploy finishes from. A rule created is in no policy;
+    // one found is in those deployment state knows of.
     outcome.state = IdChange::Record(new_id);
-    outcome.binding = Some(binding(rule, BTreeSet::new()));
+    let known = policies_of(client, rule, outcome);
+    outcome.binding = Some(binding(rule, known.clone()));
     // Row 3c: the old rule stays bound where it is, and the binding names it,
     // so a rerun takes the new one. One already pending is the rule the shard
     // binds: it stays the one named, whatever this run renames since. (A run
@@ -2605,7 +2640,7 @@ async fn replace(
         name: &rule.name,
         targets: &targets,
         old: &old,
-        held: BTreeSet::new(),
+        held: known.clone(),
         resuming: false,
         found: copy.is_some(),
     };
@@ -2616,7 +2651,25 @@ async fn replace(
     if leaves {
         note_left(client, &old, outcome);
     }
-    Ok(())
+    leave_undesired(client, rule, &known, &targets, outcome).await
+}
+
+/// Takes the rule a replacement found out of the policies it is *known* to be
+/// in and the block does not name (*targets*, those it does). One to disable
+/// has left them all already.
+async fn leave_undesired(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    known: &BTreeSet<i64>,
+    targets: &[(i64, String)],
+    outcome: &mut RuleOutcome,
+) -> Result<(), Failure> {
+    let desired = |id: &i64| targets.iter().any(|(target, _)| target == id);
+    if rule.disable || known.iter().all(desired) {
+        return Ok(());
+    }
+    let known: Vec<i64> = known.iter().copied().collect();
+    reconcile(client, rule, &known, outcome).await
 }
 
 /// The rule the shard binds, when a run that keeps it takes it back
@@ -2684,17 +2737,31 @@ async fn take_back(
         } else {
             update_copy(client, rule, back).await?;
         }
+        let mut held = known_policies(client, back, &rule.name);
+        let beside = |held: &BTreeSet<i64>| {
+            (!rule.tuning).then(|| SysdigBinding::new(back, binding(rule, held.clone())))
+        };
         if rule.disable && !rule.tuning {
-            let recorded = rule
+            let recorded: Vec<i64> = rule
                 .recorded
-                .as_ref()
-                .map_or(&[][..], |recorded| recorded.policies.as_slice());
-            reconcile(client, rule, recorded, outcome).await?;
+                .iter()
+                .flat_map(|recorded| recorded.policies.iter().copied())
+                .chain(held)
+                .collect();
+            let left = reconcile(client, rule, &recorded, outcome).await;
+            outcome.beside = (outcome.binding.clone()).map(|left| SysdigBinding::new(back, left));
+            left?;
+            held = BTreeSet::new();
         }
         for (id, policy) in &targets {
-            client
+            let joined = client
                 .edit_policy(&id.to_string(), policy, Edit::Join(&rule.name))
-                .await?;
+                .await;
+            if joined.is_ok() || client.wrote_policy() {
+                held.insert(*id);
+                outcome.beside = beside(&held);
+            }
+            joined?;
             steps.next();
         }
         if !left {
@@ -3116,7 +3183,7 @@ async fn finish(
         .collect();
     todo.extend(retiring);
     let mut steps = Steps::new(todo);
-    let recorded = rule
+    let recorded: BTreeSet<i64> = rule
         .recorded
         .as_ref()
         .map(|recorded| recorded.policies.iter().copied().collect())
@@ -3166,12 +3233,16 @@ impl Switch<'_> {
         outcome: &mut RuleOutcome,
     ) -> Result<(), Failure> {
         for (id, policy) in self.targets {
-            client
+            let joined = client
                 .edit_policy(&id.to_string(), policy, Edit::Join(self.name))
-                .await?;
+                .await;
+            // As in `reconcile`: recorded once the write may have landed.
+            if joined.is_ok() || client.wrote_policy() {
+                self.held.insert(*id);
+                outcome.binding = Some(binding_named(self.name, rule, self.held.clone()));
+            }
+            joined?;
             steps.next();
-            self.held.insert(*id);
-            outcome.binding = Some(binding_named(self.name, rule, self.held.clone()));
         }
         // Row 3c: a run that cannot persist state keeps the rule deployment
         // state binds on a tenant that accepts RELEASE, and the replacement
@@ -3251,10 +3322,12 @@ async fn retire_replaced(
             .recorded
             .as_ref()
             .map_or(&[][..], |recorded| recorded.policies.as_slice());
+        let known = known_policies(client, &old.id, &old.name);
         let listed = client.listed_policies().await?;
         for (id, name) in holding(&listed, &old.name) {
-            let known =
-                recorded.contains(&id) || wanted.iter().any(|PolicyRef::Id(wanted)| *wanted == id);
+            let known = recorded.contains(&id)
+                || known.contains(&id)
+                || wanted.iter().any(|PolicyRef::Id(wanted)| *wanted == id);
             if report_unrecorded && !known {
                 outcome.warnings.push(Warning {
                     event: POLICY_UNRECORDED,
@@ -3301,9 +3374,9 @@ fn binding_named(name: &str, rule: &RuleDeploy, held: BTreeSet<i64>) -> Recorded
 /// - a policy that holds the rule and is neither recorded nor desired was
 ///   joined by hand: it is left alone and named by `sysdig_policy_unrecorded`.
 ///
-/// A tuning joins and leaves no policy, and records none. A rule taken back
-/// from its record's `displaced` was joined to the policies listed there, by an
-/// earlier run: they count as *recorded* (#4702).
+/// A tuning joins and leaves no policy, and records none. What any other entry
+/// of deployment state names for this rule counts as *recorded* too
+/// ([`known_policies`]): an earlier run put it there.
 async fn reconcile(
     client: &Client<'_>,
     rule: &RuleDeploy,
@@ -3322,8 +3395,8 @@ async fn reconcile(
     let recorded: BTreeSet<i64> = if rule.tuning {
         BTreeSet::new()
     } else {
-        let taken = displaced_policies(client, rule, outcome);
-        recorded.iter().copied().chain(taken).collect()
+        let known = policies_of(client, rule, outcome);
+        recorded.iter().copied().chain(known).collect()
     };
     let mut held = recorded.clone();
     outcome.binding = Some(binding(rule, held.clone()));
@@ -3331,11 +3404,16 @@ async fn reconcile(
         recorded.union(&desired_ids).copied().collect()
     } else {
         for (id, name) in &desired {
-            client
+            let joined = client
                 .edit_policy(&id.to_string(), name, Edit::Join(&rule.name))
-                .await?;
-            held.insert(*id);
-            outcome.binding = Some(binding(rule, held.clone()));
+                .await;
+            // Recorded whether the read that confirms it answered or not: the
+            // write may have landed (#4783).
+            if joined.is_ok() || client.wrote_policy() {
+                held.insert(*id);
+                outcome.binding = Some(binding(rule, held.clone()));
+            }
+            joined?;
         }
         recorded.difference(&desired_ids).copied().collect()
     };
@@ -3360,17 +3438,30 @@ async fn reconcile(
     Ok(())
 }
 
-/// The policies its own record lists for the displaced rule that *rule* is now:
-/// the one it updates, or the one this run records.
-fn displaced_policies(client: &Client<'_>, rule: &RuleDeploy, outcome: &RuleOutcome) -> Vec<i64> {
-    let ((IdChange::Record(id), _) | (_, Action::Update(id))) = (&outcome.state, &rule.action)
-    else {
-        return Vec::new();
-    };
+/// The policies deployment state knows the rule that *rule* is now to be in,
+/// beside its binding's: the one this run records, else the one it updates.
+/// None for a tuning, whose name is the tuned rule's.
+fn policies_of(client: &Client<'_>, rule: &RuleDeploy, outcome: &RuleOutcome) -> BTreeSet<i64> {
+    if rule.tuning {
+        return BTreeSet::new();
+    }
+    match (&outcome.state, &rule.action) {
+        (IdChange::Record(id), _) | (_, Action::Update(id)) => {
+            known_policies(client, id, &rule.name)
+        }
+        _ => BTreeSet::new(),
+    }
+}
+
+/// The policies deployment state knows the rule *id*, named *name*, to be in
+/// ([`DeployRequest::policies_known`]): an earlier run put it there, whichever
+/// file recorded it (#4780, #4781).
+fn known_policies(client: &Client<'_>, id: &str, name: &str) -> BTreeSet<i64> {
     client
-        .displaced
+        .known
         .iter()
-        .filter(|(listed, held)| listed == id && held.name == rule.name)
+        .chain(&client.displaced)
+        .filter(|(listed, held)| listed == id && held.name == name)
         .flat_map(|(_, held)| held.policies.iter().copied())
         .collect()
 }
@@ -3983,6 +4074,7 @@ impl Deployer for Sysdig {
             }
             client.listed = tunings_listed(request);
             client.displaced.clone_from(&request.rules_displaced);
+            client.known.clone_from(&request.policies_known);
             if request.keep_bound.is_some() {
                 client = client.keeping(request);
             }
@@ -4481,6 +4573,7 @@ impl Sender<'_, '_> {
         done.sysdig = bound
             .zip(outcome.binding)
             .map(|(id, recorded)| (SysdigBinding::new(id, recorded), outcome.ended));
+        done.sysdig_beside = outcome.beside.map(Box::new);
         // A binding released to the shard is written nowhere: the shard's
         // stays as it is, and its rule is the one deployed (sysdig-1.1 1.28).
         if let Some(back) = outcome.released {
@@ -5335,6 +5428,7 @@ mod tests {
             lost: false,
             ended: OffTenant::default(),
             released: None,
+            beside: None,
         };
         let update = request(Operation::Update, Some(recorded.clone()));
         assert!(held_as_requested(&update, &held));

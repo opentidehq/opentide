@@ -1529,6 +1529,7 @@ impl Deployer for HarfangLab {
             Ok(DeployOutcome {
                 id_change: None,
                 sysdig: None,
+                sysdig_beside: None,
                 events,
                 remote_id: None,
                 operation: request.operation,

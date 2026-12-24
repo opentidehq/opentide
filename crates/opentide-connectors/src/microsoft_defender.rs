@@ -1282,6 +1282,7 @@ impl Deployer for MicrosoftDefender {
             Ok(DeployOutcome {
                 id_change: None,
                 sysdig: None,
+                sysdig_beside: None,
                 events: vec![event],
                 remote_id: matches!(sent, Sent::Created | Sent::Updated | Sent::Unchanged)
                     .then_some(id),

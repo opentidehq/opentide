@@ -2141,6 +2141,7 @@ async fn apply(
                 return Ok(Sent::Gone(DeployOutcome {
                     id_change: None,
                     sysdig: None,
+                    sysdig_beside: None,
                     events,
                     remote_id: None,
                     operation: request.operation,
@@ -2199,6 +2200,7 @@ async fn apply(
     Ok(Sent::Done(DeployOutcome {
         id_change,
         sysdig: None,
+        sysdig_beside: None,
         events,
         remote_id,
         operation: request.operation,

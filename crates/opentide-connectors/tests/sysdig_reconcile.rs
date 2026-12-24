@@ -682,8 +682,9 @@ fn a_delete_refused_as_in_use_fails_with_its_code() {
     assert!(stand.has_rule(42));
 }
 
-/// A join that fails part-way records what landed: the created rule, in the
-/// policies it joined before the failure.
+/// A join that fails part-way records the created rule in the policies it
+/// joined before, and in the one whose write a `500` answered: it may have
+/// landed (#4783).
 #[test]
 fn a_failed_join_records_the_policies_that_landed() {
     let stand = Stand::new(&[(101, &[]), (102, &[])]).with(|held| {
@@ -694,7 +695,7 @@ fn a_failed_join_records_the_policies_that_landed() {
     let (outcomes, _) = deploy(&stand, &[rule(Action::Create, &[101, 102], None)]);
     let outcome = &outcomes[0];
     assert_eq!(outcome.state, IdChange::Record("43".to_owned()));
-    assert_eq!(policies_of(outcome), Some(vec![101]));
+    assert_eq!(policies_of(outcome), Some(vec![101, 102]));
     assert_eq!(outcome.failure.as_ref().unwrap().status, Some(500));
 }
 
@@ -1021,7 +1022,7 @@ fn the_deployer_hands_back_the_binding_to_record() {
     assert_eq!(stand.holding(NAME), [102]);
 }
 
-/// A failed deploy's partial carries the binding as far as it got.
+/// A failed deploy's partial carries the binding as far as it may have got.
 #[test]
 fn a_failed_deploy_hands_back_the_binding_it_reached() {
     let stand = Stand::new(&[(101, &[]), (102, &[])]).with(|held| {
@@ -1040,11 +1041,11 @@ fn a_failed_deploy_hands_back_the_binding_it_reached() {
     assert_eq!(partial.remote_id.as_deref(), Some("43"));
     let binding = partial.sysdig().unwrap();
     assert_eq!(binding.id, "43");
-    assert_eq!(binding.recorded.policies, [101]);
+    assert_eq!(binding.recorded.policies, [101, 102]);
 }
 
 /// An update that fails at a join leaves no new id, warning or event: its
-/// partial still carries the binding, the policies joined before included.
+/// partial still carries the binding, with the policies it is or may be in.
 #[test]
 fn a_failed_update_hands_back_the_binding_alone() {
     let stand = Stand::new(&[(101, &[]), (102, &[])]).with(|held| {
@@ -1063,7 +1064,7 @@ fn a_failed_update_hands_back_the_binding_alone() {
     assert_eq!(partial.warnings, []);
     let binding = partial.sysdig().unwrap();
     assert_eq!(binding.id, "42");
-    assert_eq!(binding.recorded.policies, [101]);
+    assert_eq!(binding.recorded.policies, [101, 102]);
 }
 
 /// A `400` on the delete for another reason keeps its own failure, not

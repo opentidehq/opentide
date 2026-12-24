@@ -1042,13 +1042,72 @@ fn retire_orphan(
                 continue;
             }
             let table = tables.iter().find(|table| table.name == tenant.name);
-            let request = stateless_request(&platform, orphan, block, table);
+            let mut request = stateless_request(&platform, orphan, block, table);
+            match staged_copy(search, (orphan, change), (&platform, tenant), &request) {
+                Ok(None) => {}
+                Ok(Some(left)) => {
+                    found.warnings.push(left);
+                    continue;
+                }
+                Err(error) => request = Request::Refused(error),
+            }
             found.retirements.push(Retirement {
                 unproven: !proven,
                 ..row(&tenant.name, request)
             });
         }
     }
+}
+
+/// Why the delete *request* of *orphan* on *tenant* of *platform* is not sent:
+/// it would take the staged copy of an open pull or merge request other than
+/// the run's own *change*, which the inflight id record binds there (#4794). On a tenant that accepts `RELEASE` too, production's rule is another
+/// one unless the record names the address the delete does. `None` when the
+/// delete may go.
+///
+/// # Errors
+///
+/// The record does not read, so whose copy a tenant that takes only staging
+/// holds is not known.
+fn staged_copy(
+    search: &Search<'_>,
+    (orphan, change): (&Orphan, Option<ChangeId>),
+    (platform, tenant): (&str, &plan::Tenant),
+    request: &Request,
+) -> Result<Option<String>, StateError> {
+    let Request::Delete { rule_id, .. } = request else {
+        return Ok(None);
+    };
+    let release = tenant.strategies.contains(&StatusStrategy::Release);
+    let fs = search.workspace.fs().as_ref();
+    let record = match DeploymentRecord::load(fs, search.workspace.root(), &orphan.uuid) {
+        Ok(record) => record,
+        // Production's own rule goes: staging makes its copy again.
+        Err(_) if release => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if release && record.get(platform, &tenant.name) != Some(rule_id) {
+        return Ok(None);
+    }
+    let holds = |held: &&opentide_workspace::state::inflight::Change| {
+        !held.merged && change != Some((held.forge, held.number))
+    };
+    let holder = record.changes_of(platform, &tenant.name).iter().find(holds);
+    Ok(holder.map(|held| {
+        let name = &tenant.name;
+        let holder = if held.url.is_empty() {
+            format!("#{}", held.number)
+        } else {
+            held.url.clone()
+        };
+        format!(
+            "rule {} {} and the inflight id record binds it on {platform} tenant {name:?} for \
+             {holder}, which is open, so this run does not retire it there: opentide deploy \
+             retire-staging does once no open change lists it",
+            orphan.uuid,
+            lost(orphan.kept.is_some())
+        )
+    }))
 }
 
 /// Whether the rule's file no longer selects *tenant* of *platform* (with its
