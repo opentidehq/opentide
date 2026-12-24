@@ -97,7 +97,11 @@ REFERENCE = {
 ES_COMMIT = "2c85bbdf4cc32de876c2bb31f009caa3a184c329"
 KIBANA_COMMIT = "ea2712af211782c2dfd1bc8a81c5d68fec975284"
 LUCENE = "10.5.2"
+# Elasticsearch 8.19's, for the regexps alone (elastic/regexp.py).
+LUCENE_9 = "9.12.0"
 MAVEN = "https://repo1.maven.org/maven2/org/apache/lucene"
+# Google's mirror of Maven Central, asked when Central refuses (HTTP 429); the same SHA-256.
+MAVEN_MIRROR = "https://maven-central.storage-download.googleapis.com/maven2/org/apache/lucene"
 FETCH = {
     "EqlBase.g4": (
         f"https://raw.githubusercontent.com/elastic/elasticsearch/{ES_COMMIT}/x-pack/plugin/eql/src/main/antlr/EqlBase.g4",
@@ -110,6 +114,10 @@ FETCH = {
     "lucene-core.jar": (
         f"{MAVEN}/lucene-core/{LUCENE}/lucene-core-{LUCENE}.jar",
         "39210e1024da5c31d1ad7571d622ebb122a8c4e23ff42e9bc380124973d8c635",
+    ),
+    "lucene-core-9.jar": (
+        f"{MAVEN}/lucene-core/{LUCENE_9}/lucene-core-{LUCENE_9}.jar",
+        "6c7b774b75cd8f369e246f365a47caa54ae991cae6afa49c7f339e9921ca58a0",
     ),
     "lucene-queryparser.jar": (
         f"{MAVEN}/lucene-queryparser/{LUCENE}/lucene-queryparser-{LUCENE}.jar",
@@ -162,6 +170,7 @@ def corpus(language: str) -> list[Query]:
             + verdict_tables(language)
             + elastic_embedded(language)
             + detection_rules(language)
+            + sigma_rules(language)
         )
     return queries + embedded(language)
 
@@ -259,14 +268,15 @@ def detection_rules(language: str) -> list[Query]:
     """Elastic's public rules from an elastic/detection-rules checkout named
     by OPENTIDE_DETECTION_RULES (ELv2: read at CI time, never vendored).
     Elasticsearch accepts every one of them."""
-    root = os.environ.get("OPENTIDE_DETECTION_RULES")
-    if not root:
+    base = checkout("OPENTIDE_DETECTION_RULES", "elastic/detection-rules")
+    if base is None:
         return []
-    base = pathlib.Path(root)
     queries = []
     files = sorted(
         p for d in ("rules", "rules_building_block", "hunting") for p in (base / d).rglob("*.toml")
     )
+    if not files:
+        sys.exit(f"error: {base} (OPENTIDE_DETECTION_RULES) holds no rule")
     for path in files:
         try:
             doc = tomllib.loads(path.read_text())
@@ -291,6 +301,50 @@ def detection_rules(language: str) -> list[Query]:
                 if isinstance(query, str):
                     queries.append(Query(f"{ident}#hunt.query.{n}", query.strip(), False))
     return queries
+
+
+#: pySigma's Elasticsearch backend for each language it writes.
+SIGMA_BACKENDS = {"lucene": "LuceneBackend", "eql": "EqlBackend", "esql": "ESQLBackend"}
+
+
+def sigma_rules(language: str) -> list[Query]:
+    """SigmaHQ's rules as pySigma writes them in `language` (LGPL-2.1, a test tool), from the
+    SigmaHQ/sigma checkout OPENTIDE_SIGMA_RULES names (Detection Rule License 1.1: read at CI
+    time, never vendored). A rule pySigma cannot write in the language is left out."""
+    root = checkout("OPENTIDE_SIGMA_RULES", "SigmaHQ/sigma") if language in SIGMA_BACKENDS else None
+    if root is None:
+        return []
+    from sigma.backends import elasticsearch
+    from sigma.collection import SigmaCollection
+    from sigma.exceptions import SigmaError
+
+    backend = getattr(elasticsearch, SIGMA_BACKENDS[language])
+    queries = []
+    files = sorted(root.glob("rules*/**/*.yml"))
+    for path in files:
+        try:
+            written = backend().convert(SigmaCollection.from_yaml(path.read_text("utf-8")))
+        except SigmaError:
+            continue
+        ident = f"sigma:{path.relative_to(root).as_posix()}"
+        queries += [Query(f"{ident}#{n}", str(query), False) for n, query in enumerate(written)]
+    # Nearly all are written: a backend that writes few checks little.
+    if len(queries) < len(files) * 0.9 or not queries:
+        sys.exit(f"pySigma wrote {len(queries)} {language} queries of {len(files)} rules in {root}")
+    return queries
+
+
+def checkout(variable: str, repository: str) -> pathlib.Path | None:
+    """The checkout of `repository` that `variable` names. Without it, its queries are not
+    compared, which is an error in CI."""
+    root = os.environ.get(variable)
+    if root:
+        return pathlib.Path(root)
+    message = f"{variable} is not set: no query of {repository}"
+    if os.environ.get("OPENTIDE_ORACLE_REQUIRED") == "1":
+        sys.exit(f"error: {message}")
+    print(f"skipped: {message}")
+    return None
 
 
 def embedded(language: str) -> list[Query]:
@@ -858,8 +912,15 @@ def fetch(name: str) -> pathlib.Path:
     if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == digest:
         return path
     ELASTIC_CACHE.mkdir(exist_ok=True)
-    with urllib.request.urlopen(url, timeout=120) as resp:
-        data = resp.read()
+    try:
+        with urllib.request.urlopen(url, timeout=120) as resp:
+            data = resp.read()
+    except OSError:  # a refusal (URLError), a time-out or a cut connection
+        if not url.startswith(MAVEN):
+            raise
+        url = MAVEN_MIRROR + url.removeprefix(MAVEN)
+        with urllib.request.urlopen(url, timeout=120) as resp:
+            data = resp.read()
     got = hashlib.sha256(data).hexdigest()
     if got != digest:
         sys.exit(f"{name}: {url} has SHA-256 {got}, expected {digest}")
