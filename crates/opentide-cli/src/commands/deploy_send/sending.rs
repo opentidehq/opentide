@@ -1,6 +1,7 @@
 //! The send phase of a run: the plan's header, the sender, and each
 //! platform's checklist step as its rules are sent.
 
+use super::verdict::RowStatus;
 use std::time::Instant;
 
 use anstyle::Style;
@@ -264,7 +265,7 @@ fn platform_step(
         // An interrupt: nothing more is sent.
         Err(raised) if raised.stops == Stops::Run => {
             step.status = StepStatus::Failed;
-            log.unreached(None, "not_attempted", NOT_ATTEMPTED);
+            log.unreached(None, RowStatus::NotAttempted, NOT_ATTEMPTED);
             step.outcome = Some(counts_text(&log.platform_results(system)));
             halted = Some(raised);
         }
@@ -282,7 +283,7 @@ fn platform_step(
             sender.unusable(system, None, &error, None);
             log.unreached(
                 Some(system),
-                "not_attempted",
+                RowStatus::NotAttempted,
                 &format!("not attempted: {system} failed"),
             );
             step.status = StepStatus::Failed;
@@ -293,7 +294,7 @@ fn platform_step(
             log.settle(system);
             let mine = log.platform_results(system);
             step.outcome = Some(counts_text(&mine));
-            step.status = if mine.iter().any(|result| result.status == "failed")
+            step.status = if mine.iter().any(|result| result.status == RowStatus::Failed)
                 || (sender.failed && !failed_before)
             {
                 StepStatus::Failed

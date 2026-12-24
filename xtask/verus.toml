@@ -230,7 +230,8 @@ verified = [
   "opentide-lsp",
   # `render::fit`: the job-summary cut is at most the limit, whole lines, every
   # `<details>` closed; `commands::result`/`envelope`: exit codes read back,
-  # a non-zero exit carries `error` and `failure`, the envelope's key order.
+  # a non-zero exit carries `error` and `failure`, the envelope's key order;
+  # `commands::deploy_send::verdict`: a completed deploy has no failed row.
   "opentide-cli",
 ]
 
