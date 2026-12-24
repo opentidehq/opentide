@@ -1638,10 +1638,9 @@ fn without_a_watcher_a_workspace_pull_follows_a_configuration_written_on_disk() 
     assert!(!codes.contains(&unknown), "{codes:?}");
 }
 
-/// An object folder `paths.toml` moved is read by `validate`, not by the
-/// object index: a file changed there changes what the workspace pull says of
-/// a rule that references it. The server asks the client to watch the folder,
-/// and the event it sends makes the pull follow the disk.
+/// A file changed in an object folder `paths.toml` moved changes what the
+/// workspace pull says of a rule that references it. The server asks the client
+/// to watch the folder, and the event it sends makes the pull follow the disk.
 #[test]
 fn a_moved_object_folders_file_changed_on_disk_is_followed_by_the_next_pull() {
     let scratch = workspace("workspace-pull-moved-folder", false);
@@ -1680,6 +1679,80 @@ fn a_moved_object_folders_file_changed_on_disk_is_followed_by_the_next_pull() {
         codes.contains(&invalid),
         "the pull did not follow the moved folder's file: {codes:?}"
     );
+}
+
+/// #4917: the object index reads the folders `validate` reads. A closed object
+/// in a folder `paths.toml` names is reported and found by name, a file that
+/// comes to it is too, and all of them go when `paths.toml` names another.
+#[test]
+fn the_closed_objects_of_a_moved_folder_are_reported() {
+    let scratch = workspace("workspace-moved-closed", false);
+    let root = &scratch.0;
+    let configurations = root.join(".opentide/configurations");
+    std::fs::create_dir_all(&configurations).unwrap();
+    let paths = configurations.join("paths.toml");
+    let name = |folder: &str| {
+        std::fs::write(
+            &paths,
+            format!("[paths.objects]\nobjective = \"{folder}/\"\n"),
+        )
+        .unwrap();
+    };
+    name("detections/objectives");
+    let moved = root.join("detections/objectives");
+    std::fs::create_dir_all(&moved).unwrap();
+    let text = fixture(OBJECTIVE);
+    let (first, second) = (moved.join("first.yaml"), moved.join("second.yaml"));
+    std::fs::write(&first, &text).unwrap();
+
+    let (mut lsp, _) =
+        start(json!({ "capabilities": pulling_and_watching(), "rootUri": file_uri(root) }));
+    let reported = |lsp: &mut Lsp| {
+        let answer = lsp.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
+        let ids = result_ids(&answer);
+        let ids = ids.as_array().unwrap();
+        ids.iter()
+            .map(|id| id["uri"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let symbols = |lsp: &mut Lsp| {
+        let found = lsp.request("workspace/symbol", json!({ "query": "objective" }));
+        let found = found["result"].as_array().unwrap().iter();
+        found
+            .map(|symbol| symbol["location"]["uri"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let changed = |lsp: &mut Lsp, path: &std::path::Path, kind: u8| {
+        let changes = json!({ "changes": [{ "uri": file_uri(path), "type": kind }] });
+        lsp.notify("workspace/didChangeWatchedFiles", changes);
+    };
+    assert!(reported(&mut lsp).contains(&file_uri(&first)));
+    assert!(symbols(&mut lsp).contains(&file_uri(&first)));
+
+    std::fs::write(&second, text.replacen("0000-4000", "0001-4000", 1)).unwrap();
+    changed(&mut lsp, &second, 1);
+    let now = reported(&mut lsp);
+    assert!(now.contains(&file_uri(&first)) && now.contains(&file_uri(&second)));
+
+    std::fs::remove_file(&second).unwrap();
+    changed(&mut lsp, &second, 3);
+    assert!(!reported(&mut lsp).contains(&file_uri(&second)));
+
+    // Its folder gone in one event, and back.
+    std::fs::rename(&moved, root.join("aside")).unwrap();
+    changed(&mut lsp, &moved, 3);
+    assert!(!reported(&mut lsp).contains(&file_uri(&first)));
+    std::fs::rename(root.join("aside"), &moved).unwrap();
+    changed(&mut lsp, &moved, 1);
+    assert!(reported(&mut lsp).contains(&file_uri(&first)));
+
+    name("elsewhere");
+    changed(&mut lsp, &paths, 2);
+    assert!(!reported(&mut lsp).contains(&file_uri(&first)));
+    assert!(!symbols(&mut lsp).contains(&file_uri(&first)));
+    name("detections/objectives");
+    changed(&mut lsp, &paths, 2);
+    assert!(reported(&mut lsp).contains(&file_uri(&first)));
 }
 
 /// Every message the server sent the client since the last call (requests and

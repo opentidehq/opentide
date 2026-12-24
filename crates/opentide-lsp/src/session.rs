@@ -311,25 +311,71 @@ impl Root {
         self.catalog.dirty.set(true);
     }
 
+    /// Each object family's folder, as the editor spells the root
+    /// ([`RootChecks::object_families`](crate::checks::RootChecks::object_families)):
+    /// none while the configuration does not resolve, `None` while the checks
+    /// are being changed.
+    fn object_folders(&self) -> Option<Vec<(String, PathBuf)>> {
+        let checks = self.checks.try_borrow().ok()?;
+        let resolved_root = checks.resolve(&self.path);
+        let folders = checks.object_families(&resolved_root).into_iter();
+        Some(
+            folders
+                .map(
+                    |(family, folder)| match folder.strip_prefix(&resolved_root) {
+                        Ok(under) => (family, self.path.join(under)),
+                        Err(_) => (family, folder),
+                    },
+                )
+                .collect(),
+        )
+    }
+
+    /// The object folders `paths.toml` put outside `objects/`; `None` when the
+    /// configuration does not say (it is being mended): the last ones stand.
+    fn moved_folders(&self) -> Option<Vec<PathBuf>> {
+        let folders = self.object_folders().filter(|all| !all.is_empty())?;
+        let own = self.path.join("objects");
+        let mut moved: Vec<PathBuf> = folders
+            .into_iter()
+            .map(|(_, folder)| folder)
+            .filter(|folder| !folder.starts_with(&own))
+            .collect();
+        moved.sort();
+        moved.dedup();
+        Some(moved)
+    }
+
+    /// Whether `path` is in a folder [`collect_objects`] reads.
+    fn holds(&self, path: &Path) -> bool {
+        path.starts_with(self.path.join("objects"))
+            || self
+                .disk
+                .borrow()
+                .moved
+                .iter()
+                .any(|folder| path.starts_with(folder))
+    }
+
     /// Whether `path` is one of the files [`collect_objects`] reads: YAML
-    /// under the root's `objects/`.
+    /// under the root's `objects/`, or a folder `paths.toml` names in its
+    /// place.
     pub(crate) fn holds_object(&self, path: &str) -> bool {
         let path = Path::new(path);
-        path.starts_with(self.path.join("objects"))
-            && matches!(
-                path.extension().and_then(|e| e.to_str()),
-                Some("yaml" | "yml")
-            )
+        matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("yaml" | "yml")
+        ) && self.holds(path)
     }
 
-    /// Whether `path` is the root's `objects/` or under it without being an
-    /// object file: a folder whose files a watcher does not report one by
-    /// one.
+    /// Whether `path` is an object folder of the root or under one without
+    /// being an object file: a folder whose files a watcher does not report
+    /// one by one.
     pub(crate) fn holds_folder(&self, path: &str) -> bool {
-        Path::new(path).starts_with(self.path.join("objects")) && !self.holds_object(path)
+        !self.holds_object(path) && self.holds(Path::new(path))
     }
 
-    /// A watcher reported `path`, under `objects/` but no object file: a
+    /// A watcher reported `path`, in an object folder but no object file: a
     /// folder created, deleted or moved, which a client reports as one event
     /// for the folder (VS Code drops the events of the files in a deleted
     /// folder). When it is a folder now, or held object files, the root's
@@ -345,7 +391,8 @@ impl Root {
         if !held && !Path::new(path).is_dir() {
             return false;
         }
-        let changed = disk.refresh(&self.path, self.checks.borrow().disk());
+        let moved = disk.moved.clone();
+        let changed = disk.refresh(&self.path, moved, self.checks.borrow().disk());
         drop(disk);
         self.checks.borrow_mut().changed([PathBuf::from(path)]);
         if !changed.is_empty() {
@@ -779,7 +826,9 @@ struct DiskObjects {
     /// The root as the walk spells it, and resolved: the files are keyed by
     /// the first, a link's target is known by the second.
     root: Option<(PathBuf, PathBuf)>,
-    /// The YAML links under `objects/` that lead to no file, by [`path_key`]:
+    /// The folders read beside the root's `objects/` ([`Root::moved_folders`]).
+    moved: Vec<PathBuf>,
+    /// The YAML links in the object folders that lead to no file, by [`path_key`]:
     /// no entry until the file they lead to comes ([`refresh_path`](Self::refresh_path)).
     dangling: BTreeMap<String, String>,
 }
@@ -803,9 +852,15 @@ impl DiskObjects {
     /// [`Disk`](crate::checks::Disk)); keep the index entry of those whose
     /// text did not change. The files that changed, came or went (every
     /// file on the first read).
-    fn refresh(&mut self, root: &Path, fs: &dyn opentide_workspace::FileSystem) -> Vec<PathBuf> {
+    fn refresh(
+        &mut self,
+        root: &Path,
+        moved: Vec<PathBuf>,
+        fs: &dyn opentide_workspace::FileSystem,
+    ) -> Vec<PathBuf> {
         self.root = Some((root.to_path_buf(), fs.resolve(root)));
-        let walk = collect_objects(fs, root);
+        let walk = collect_objects(fs, root, &moved);
+        self.moved = moved;
         self.dangling = walk
             .dangling
             .into_iter()
@@ -1462,19 +1517,7 @@ impl WorkspaceHost for SessionHost<'_> {
     /// whether it never did or broke after the workspace loaded.
     fn signal_scope(&self) -> Option<opentide_analysis::tide::SignalScope> {
         let root = self.root.and_then(|i| self.session.roots.get(i))?;
-        let checks = root.checks.try_borrow().ok()?;
-        let resolved_root = checks.resolve(&root.path);
-        let folders = checks
-            .object_families(&resolved_root)
-            .into_iter()
-            .map(|(family, folder)| {
-                let folder = match folder.strip_prefix(&resolved_root) {
-                    Ok(under) => root.path.join(under),
-                    Err(_) => folder,
-                };
-                (family, folder)
-            });
-        let scope = opentide_analysis::tide::SignalScope::new(folders);
+        let scope = opentide_analysis::tide::SignalScope::new(root.object_folders()?);
         (!scope.is_empty()).then_some(scope)
     }
 
@@ -1735,9 +1778,11 @@ impl Session {
                 r.drop_splunk();
             }
             let mut disk = r.disk.borrow_mut();
-            if !disk.loaded || !self.caps.watch_files {
+            // The folders `paths.toml` names now, which a change to it moves.
+            let moved = r.moved_folders().unwrap_or_else(|| disk.moved.clone());
+            if !disk.loaded || !self.caps.watch_files || disk.moved != moved {
                 let first = !disk.loaded;
-                let changed = disk.refresh(&r.path, r.checks.borrow().disk());
+                let changed = disk.refresh(&r.path, moved, r.checks.borrow().disk());
                 if !self.caps.watch_files && !first {
                     // Nothing reports what changed on disk: the object
                     // files the walk found changed, and the
@@ -3267,7 +3312,7 @@ impl Session {
         self.roots.iter().position(|r| r.holds_object(path))
     }
 
-    /// The root whose `objects/` holds the folder at `path` ([`Root::holds_folder`]).
+    /// The root whose object folders hold the folder at `path` ([`Root::holds_folder`]).
     pub(crate) fn folder_root(&self, path: &str) -> Option<usize> {
         self.roots.iter().position(|r| r.holds_folder(path))
     }
@@ -4302,7 +4347,7 @@ mod tests {
         std::fs::write(rules.join("r.yaml"), rule).unwrap();
         std::fs::write(rules.join("not-an-object.yaml"), "- a\n").unwrap();
         let mut disk = DiskObjects::default();
-        let changed = disk.refresh(&root, &opentide_workspace::OsFs);
+        let changed = disk.refresh(&root, Vec::new(), &opentide_workspace::OsFs);
         assert_eq!(changed.len(), 2, "{changed:?}");
         assert!(disk.files.values().all(|file| file.indexed.get().is_none()));
         let path = rules.join("r.yaml").display().to_string();
@@ -4328,7 +4373,10 @@ mod tests {
         assert_eq!(found[0].path, expected.path);
         assert_eq!(found[0].refs, expected.refs);
         // Read again unchanged: nothing changed, the entries are kept.
-        assert!(disk.refresh(&root, &opentide_workspace::OsFs).is_empty());
+        assert!(
+            disk.refresh(&root, Vec::new(), &opentide_workspace::OsFs)
+                .is_empty()
+        );
         assert!(disk.files.values().all(|file| file.indexed.get().is_some()));
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -4367,7 +4415,7 @@ mod tests {
         std::os::unix::fs::symlink(&target, &first).unwrap();
         std::os::unix::fs::symlink(&target, &second).unwrap();
         let mut disk = DiskObjects::default();
-        disk.refresh(&root, &opentide_workspace::OsFs);
+        disk.refresh(&root, Vec::new(), &opentide_workspace::OsFs);
         let text = |disk: &DiskObjects, path: &std::path::Path| {
             disk.files
                 .get(&path_key(&path.display().to_string()))
@@ -4417,7 +4465,7 @@ mod tests {
         assert_eq!(text(&disk, &second), Some(rule("again")));
         // What a full read finds is what the events left.
         let mut fresh = DiskObjects::default();
-        fresh.refresh(&root, &opentide_workspace::OsFs);
+        fresh.refresh(&root, Vec::new(), &opentide_workspace::OsFs);
         let texts = |disk: &DiskObjects| -> Vec<(String, String)> {
             disk.files
                 .iter()
@@ -4443,7 +4491,7 @@ mod tests {
         std::os::unix::fs::symlink(rules.join("team"), rules.join("folder.yaml")).unwrap();
         std::os::unix::fs::symlink(rules.join("missing.yaml"), rules.join("gone.yaml")).unwrap();
         let mut disk = DiskObjects::default();
-        disk.refresh(&root, &opentide_workspace::OsFs);
+        disk.refresh(&root, Vec::new(), &opentide_workspace::OsFs);
         for link in ["folder.yaml", "gone.yaml"] {
             disk.refresh_path(&rules.join(link).display().to_string());
         }
