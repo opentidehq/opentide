@@ -42,8 +42,7 @@ cargo xtask corpus clean --repo /tmp/heavy                          # validate a
   generator writes no secret, real or fake-looking.
 - **`paths.toml` variants** (`--layout`): `standard` (none, the default folders), `explicit` (the
   default: a `paths.toml` that restates the default folders), `custom` (objects under
-  `detection/`, docs under `documentation/`). See `KNOWN_GAPS.md` KG-07: `opentide lint` ignores
-  `paths.toml`.
+  `detection/`, docs under `documentation/`).
 - **Clean.** Seed 1 (30/30/50) and seed 20261107 (300/300/500) have no error and no warning in
   `validate` and `lint`; `lint` gives info notes on both (`microsoft_defender_unprojected_output`).
 
