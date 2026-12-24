@@ -2772,14 +2772,16 @@ impl<'a> Walk<'a> {
                     codes::EXABEAM_PIPE_MISUSE,
                     "the query before a pipe has no SELECT: write one query with AND or WHERE",
                     ps,
-                    ps + 1,
+                    // The `|` itself: an empty range is one character.
+                    ps,
                 );
             } else if !previous.star && current.fields.is_disjoint(&previous.select) {
                 self.findings.diag(
                     codes::EXABEAM_PIPE_MISUSE,
                     "the query after a pipe uses no column the query before it selects: write one query with AND or WHERE",
                     ps,
-                    ps + 1,
+                    // The `|` itself: an empty range is one character.
+                    ps,
                 );
             }
         }

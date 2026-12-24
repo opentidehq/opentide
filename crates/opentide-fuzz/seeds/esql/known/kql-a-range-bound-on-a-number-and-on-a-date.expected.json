@@ -1,0 +1,41 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "elastic",
+      "profile": "file"
+    },
+    "text": "FROM logs-endpoint.events.process-* METADATA _id\n| WHERE KQL(\"\"\"event.duration > abc and @timestamp > \"now-1d\" \"\"\")",
+    "diagnostics": [
+      {
+        "code": "ecs_type_mismatch",
+        "severity": "error",
+        "range": "1:32-1:35",
+        "message": "`event.duration` is a `long` field in ECS v9.5.0: Elasticsearch rejects the value `abc`, which is not a number, on it"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:35 type",
+      "0:36-0:44 keyword",
+      "0:45-0:48 constant",
+      "1:0-1:1 operator.pipe",
+      "1:2-1:7 keyword",
+      "1:8-1:11 function.builtin",
+      "1:11-1:12 punctuation.bracket",
+      "1:12-1:15 string",
+      "1:15-1:29 property",
+      "1:30-1:31 operator",
+      "1:32-1:35 string",
+      "1:36-1:39 keyword",
+      "1:40-1:50 property",
+      "1:51-1:52 operator",
+      "1:53-1:61 string",
+      "1:62-1:65 string",
+      "1:65-1:66 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
