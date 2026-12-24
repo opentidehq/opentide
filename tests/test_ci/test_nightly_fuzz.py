@@ -394,7 +394,7 @@ def write_crash(
     entry = {
         "signature": signature, "kind": "panic", "target": target, "message": message,
         "location": extra.pop("location", "crates/x/src/lib.rs:1:1"),
-        "inputs": ["/runner/a"], "reproduces": True,
+        "inputs": ["/runner/a"], "reproduces": extra.pop("reproduces", True),
         "size": len(data), "minimised_size": len(data),
         "minimised": f"/runner/work/triage/{target}/abc123",
         **extra,
@@ -498,6 +498,15 @@ def test_a_faults_issue_and_comment_hold_every_input(
     ((path, comment),) = fake.posted
     assert path == "repos/o/r/issues/1/comments"
     assert "input 0." in comment["body"] and "input 9." in comment["body"]
+
+
+def test_a_crash_that_reproduces_heads_its_faults_issue(tmp_path: Path) -> None:
+    write_crash(tmp_path, "kql", "a", b"a", message="[check] flaky", reproduces=False)
+    write_crash(tmp_path, "kql", "b", b"b", message="[check] steady")
+    ((first, *others),) = nf.by_fault(nf.read_triage(tmp_path))
+    title, body = nf.render_issue(first, "run", others)
+    assert title.endswith("[check] steady")
+    assert "It passed on a second run" in body[body.index("[check] flaky") :]
 
 
 def test_the_largest_issue_fits_a_github_body(tmp_path: Path) -> None:

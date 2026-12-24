@@ -275,8 +275,8 @@ fn between(comments: &Comments, text: &str, lexemes: &[ByteSpan]) -> &'static st
     }
 }
 
-/// Whether `open`, which starts a comment that `close` ends, stands in `text` outside a comment and
-/// a quoted token: one that closes nowhere. It can start inside a token, as in
+/// Whether `open`, which starts a comment that `close` ends, stands in `text`
+/// outside a comment, a regular expression and a quoted token: one that closes nowhere. It can start inside a token, as in
 /// ES|QL's `*/*`.
 fn opens_nothing(text: &str, lexemes: &[ByteSpan], (open, close): (&str, &str)) -> bool {
     text.match_indices(open).any(|(at, _)| {
@@ -286,7 +286,11 @@ fn opens_nothing(text: &str, lexemes: &[ByteSpan], (open, close): (&str, &str)) 
             .and_then(|i| lexemes.get(i))
             .map_or("", |l| cut(text, l.start, l.end));
         let comment = token.starts_with("//") || token.starts_with(open) && token.ends_with(close);
-        !comment && !token.starts_with(['"', '\'', '`'])
+        let regex = token.len() > 1 && token.starts_with('/') && token.ends_with('/');
+        // A regular expression can be more than one token (CQL's): its slash is
+        // escaped.
+        let escaped = cut(text, 0, at).ends_with('\\');
+        !comment && !regex && !escaped && !token.starts_with(['"', '\'', '`'])
     })
 }
 
@@ -1052,6 +1056,8 @@ mod tests {
             let names = names(LanguageId::Esql, text);
             assert!(names.contains(&"block_comments"), "{text}: {names:?}");
         }
+        let regex = "a = /x\\/*y/ | count()";
+        assert!(names(LanguageId::Cql, regex).contains(&"block_comments"));
     }
 
     /// #4870, #4871, #4872: without the `\n`, a backtick alone finds another.

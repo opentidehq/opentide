@@ -3650,7 +3650,7 @@ fn repeat_tail(a: &Automaton, b: &Automaton, min: u32, max: u32, work: &mut u64)
                 forall|j: int| 0 <= j < prev_accept.len() ==> #[trigger] prev_accept@[j] < n,
             decreases prev_accept.len() - j,
         ))]
-        while j < prev_accept.len() {
+        while j < prev_accept.len() && !over_budget(*work) {
             builder.add_epsilon(prev_accept[j], n, work);
             j += 1;
         }
@@ -3690,7 +3690,12 @@ fn repeat_min_max(a: Automaton, min: u32, max: u32, work: &mut u64) -> Built {
     } else {
         concatenate(&copies(&a, min as usize), work)?
     };
-    let builder = repeat_tail(&a, &b, min, max, work).guard(*work)?;
+    let builder = repeat_tail(&a, &b, min, max, work);
+    // The budget alone: `guard` holds the size to `MAX_STATES` once the dead
+    // states are gone.
+    if over_budget(*work) {
+        return Err(Build::Unknown);
+    }
     let a = finish_in_budget(builder, work)?;
     remove_dead_in_budget(a, work)
 }
@@ -3711,7 +3716,10 @@ fn repeat_min_max_9(a: Automaton, min: u32, max: u32, work: &mut u64) -> Built {
     } else {
         concatenate_9(&copies(&a, min as usize), work)?
     };
-    let builder = repeat_tail(&a, &b, min, max, work).guard(*work)?;
+    let builder = repeat_tail(&a, &b, min, max, work);
+    if over_budget(*work) {
+        return Err(Build::Unknown);
+    }
     finish_in_budget(builder, work)
 }
 
@@ -6217,6 +6225,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_repetition_of_the_most_states_keeps_its_verdict() {
+        // `MAX_STATES` holds once the dead states are gone: 200,001 states here
+        // before that, an initial one for each of the 100,000 copies.
+        for body in ["x{0,100000}x", "a(xyz){0,50000}x", "x{0,99999}x"] {
+            assert_eq!(check(body, Stack::Es9), Verdict::TooComplex, "{body}");
+        }
+    }
+
+    #[test]
+    fn a_copy_with_many_accepting_states_and_ranges_stops_at_the_budget() {
+        // The states that accept times the ranges the next copy starts with, in
+        // one copy: 242 million units.
+        let class: String = (0..1000u32)
+            .filter_map(|i| char::from_u32(0x4e00 + 2 * i))
+            .collect();
+        let (verdict, work) =
+            check_counted(&format!("([{class}]|y{{0,60000}}){{0,2}}"), Stack::Es9);
+        assert_eq!(verdict, Verdict::Unchecked);
+        assert!(work <= 2 * WORK_BUDGET, "{work}");
     }
 
     #[test]

@@ -30,19 +30,15 @@ fn is_blank(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\r' | '\n')
 }
 
-/// The lexemes of `text` that are whitespace between tokens. A blank inside a
-/// token is the token's own: the escaped one of `first\ ` and the last of a
-/// phrase that closes nowhere (#4862).
-fn blanks(text: &str) -> Vec<ByteSpan> {
-    let mut lexemes = super::super::lexeme_spans(LanguageId::Datadog, text).unwrap_or_default();
-    lexemes.retain(|l| l.start < l.end && cut(text, l.start, l.end).chars().all(is_blank));
-    lexemes
-}
-
-/// Whether the first or the last byte of `start..end` is in one of `blanks`.
-fn takes_blanks(blanks: &[ByteSpan], start: usize, end: usize) -> bool {
-    let within = |at: usize| blanks.iter().any(|b| (b.start..b.end).contains(&at));
-    start < end && (within(start) || within(end - 1))
+/// Whether `start..end` starts or ends with a blank of `text` that is not the
+/// end of a token there. A token can end with one: the escaped blank of `first\ `
+/// and the last of a phrase that closes nowhere (#4862). A blank between tokens,
+/// or one a range cuts a token at, is a fault.
+fn takes_blanks(text: &str, lexemes: &[ByteSpan], start: usize, end: usize) -> bool {
+    let covered = cut(text, start, end);
+    let token = |l: &ByteSpan| !cut(text, l.start, l.end).chars().all(is_blank);
+    (covered.starts_with(is_blank) && !lexemes.iter().any(|l| l.start == start && token(l)))
+        || (covered.ends_with(is_blank) && !lexemes.iter().any(|l| l.end == end && token(l)))
 }
 
 /// The checks of the module's header on the findings of `text` in the default
@@ -64,13 +60,13 @@ pub fn exercise(text: &str, diagnostics: &[Diagnostic], setting: &Setting) {
     let drawn = opentide_analysis::engines::engine(LanguageId::Datadog)
         .map(|engine| engine.analyze_for(text, &setting.engine()).diagnostics)
         .unwrap_or_default();
-    let blanks = blanks(text);
+    let lexemes = super::super::lexeme_spans(LanguageId::Datadog, text).unwrap_or_default();
     for d in diagnostics.iter().chain(&drawn) {
         let (start, end) = (lines.offset(d.range.start), lines.offset(d.range.end));
         let Some(covered) = text.get(start..end) else {
             continue;
         };
-        if let Some(fault) = fault(d, covered, takes_blanks(&blanks, start, end)) {
+        if let Some(fault) = fault(d, covered, takes_blanks(text, &lexemes, start, end)) {
             known::fail(
                 fault.0,
                 &format!(
@@ -207,9 +203,12 @@ mod tests {
             ("a\\ ", 0, 3, false),
             ("a\\  b", 0, 4, true),
             ("\"a ", 0, 3, false),
+            ("\"a b\"", 0, 3, true),
+            ("\"a b\"", 2, 4, true),
         ] {
+            let lexemes = super::super::super::lexeme_spans(LanguageId::Datadog, text).unwrap();
             assert_eq!(
-                takes_blanks(&blanks(text), start, end),
+                takes_blanks(text, &lexemes, start, end),
                 taken,
                 "{text:?} {start}..{end}"
             );

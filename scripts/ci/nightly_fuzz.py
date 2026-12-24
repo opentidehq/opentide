@@ -860,11 +860,11 @@ def _fence(text: str, language: str = "") -> str:
 
 
 def by_fault(crashes: Sequence[Crash]) -> list[list[Crash]]:
-    """`crashes` with those of one fault together, in the order they came."""
+    """`crashes` with those of one fault together, those that reproduce first."""
     faults: dict[str, list[Crash]] = {}
     for crash in crashes:
         faults.setdefault(crash.key, []).append(crash)
-    return list(faults.values())
+    return [sorted(fault, key=lambda crash: not crash.reproduces) for fault in faults.values()]
 
 
 def render_others(crashes: Sequence[Crash]) -> str:
@@ -879,6 +879,8 @@ def render_others(crashes: Sequence[Crash]) -> str:
         else:
             name = crash.minimised.name.replace("`", "'")
             parts.append(f"The input is `{name}` in the run's `fuzz-triage-*` artifact.")
+        if not crash.reproduces:
+            parts.append("It passed on a second run: flaky or timing.")
     if len(crashes) > OTHERS:
         parts.append(f"{len(crashes) - OTHERS} more are in the run's `fuzz-triage-*` artifact.")
     return "\n\n".join(parts)
