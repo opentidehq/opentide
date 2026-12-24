@@ -3933,11 +3933,12 @@ mod tests {
         fn text_names(k: &mut Keystroke) {
             // Rule 3's name, the number 7, becomes the text "7": it is the
             // fallback of its Graylog title, which is now the open rule's. Its
-            // name is written `7` either way, and its blocks are the same.
+            // name is written `7` either way, and its blocks are the same; the
+            // file name lint expects is made of the text alone.
             let (writes, changes) = key_write(3, key_rule_with(3, "\"7\"", KEY_BLOCKS));
             let (done, found, _) = k.edit("a name that becomes text", &writes, &changes);
             assert!(
-                !done.identity_changed && done.crossed != crate::Crossed::Nothing,
+                done.identity_changed && done.crossed != crate::Crossed::Nothing,
                 "{done:?}"
             );
             assert_eq!(key_codes(&found), key_set(&["graylog_title_duplicate"]));

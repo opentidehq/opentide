@@ -1612,6 +1612,12 @@ fn lines(text: &str) -> Vec<&str> {
 }
 
 /// A trimmed string with something in it.
+/// The text of an object's `name` that its file's expected name is made of:
+/// `None` for a name that is no text (a number), and for a blank one.
+pub(crate) fn filed_name(name: Option<Node<'_>>) -> Option<String> {
+    as_str(name)
+}
+
 fn as_str(node: Option<Node<'_>>) -> Option<String> {
     node.and_then(Node::as_str)
         .map(str::trim)
@@ -1701,7 +1707,7 @@ fn read_parsed(mut record: Record, document: &std::sync::Arc<node::Document>) ->
         return record;
     };
     record.root = Some(root_node.to_ref());
-    record.name = as_str(root_node.get("name"));
+    record.name = filed_name(root_node.get("name"));
     if let Some(metadata) = root_node.get("metadata")
         && matches!(metadata.value(), Value::Map(_))
     {
@@ -2642,7 +2648,7 @@ impl crate::Workspace {
     /// were forgotten.
     pub(crate) fn restemmed(&self, path: &Path, name: Option<Node<'_>>) -> Option<Vec<PathBuf>> {
         self.lint_records
-            .rename(path, as_str(name).as_deref())
+            .rename(path, filed_name(name).as_deref())
             .or_else(|| (!self.checks_filenames()).then(Vec::new))
     }
 

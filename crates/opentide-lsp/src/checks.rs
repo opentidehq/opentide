@@ -16,7 +16,7 @@ use opentide_workspace::{
     Change, Crossed, Diagnostic, FileSystem, MemoryFs, OpenError, Options, OsFs, Renamed,
     RootOptions, Workspace,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -891,7 +891,7 @@ impl RootChecks {
             && let Ok(Some(kept)) = self.refresh_all(generation, epoch, None)
         {
             let holds = self.workspace.as_ref().is_some_and(|workspace| {
-                let wanted: std::collections::HashSet<PathBuf> = files.iter().cloned().collect();
+                let wanted: HashSet<PathBuf> = files.iter().cloned().collect();
                 let held = workspace.held(&wanted);
                 held.len() == wanted.len()
                     && !workspace
@@ -1239,12 +1239,14 @@ const NARROWED: usize = 16;
 
 /// The files whose findings in `found` may hold another object's name, as
 /// the index names them: `found` is keyed by the path a file resolves to, a
-/// symbolic link's target.
+/// symbolic link's target. Object files alone: what is found in a deployment
+/// state file or a nested one names no object, and a check of the objects
+/// would not find it again.
 fn files_that_may_word_a_name(
     workspace: &Workspace,
     found: &HashMap<PathBuf, Vec<Diagnostic>>,
 ) -> Vec<PathBuf> {
-    let worded: std::collections::HashSet<&PathBuf> = found
+    let worded: HashSet<&PathBuf> = found
         .iter()
         .filter(|(_, findings)| findings.iter().any(Renamed::may_word))
         .map(|(file, _)| file)
@@ -1254,7 +1256,7 @@ fn files_that_may_word_a_name(
         .iter()
         .filter(|(_, target)| worded.contains(target))
         .map(|(link, _)| link);
-    worded.iter().copied().chain(links).cloned().collect()
+    workspace.held(&worded.iter().copied().chain(links).cloned().collect())
 }
 
 /// A run over every object stopped ([`RootChecks::all_findings_until`]).
@@ -2037,6 +2039,18 @@ mod tests {
             std::fs::copy(source.join("threat-1.0.yaml"), &threat).unwrap();
             let rule_text = std::fs::read_to_string(&rule).unwrap();
             let objective_text = std::fs::read_to_string(&objective).unwrap();
+            // A deployment state file with an error, which no edit of an
+            // object changes.
+            let states = root.join(".opentide/states/deployment");
+            std::fs::create_dir_all(&states).unwrap();
+            let uuid = "00000000-0000-4000-8003-000000000009";
+            std::fs::write(
+                states.join(format!("{uuid}.json")),
+                format!(
+                    r#"{{"schema": "deployment.state::1.0", "object_uuid": "{uuid}", "platforms": {{"nowhere": {{}}}}}}"#
+                ),
+            )
+            .unwrap();
             Self {
                 copy: root.join("objects/rules/rule-copy.yaml"),
                 renamed: root.join("objects/rules/some-other-name.yaml"),
@@ -2287,6 +2301,7 @@ mod tests {
 
     /// The steps editing the rule's file renamed and its YAML broken.
     fn edits_renaming_the_rule(fx: &KeptFixture) -> Vec<Step> {
+        let renamed_to = renamed;
         let rule = fx.rule.clone();
         let renamed = fx.renamed.clone();
         let rule_text = &fx.rule_text;
@@ -2323,6 +2338,21 @@ mod tests {
             (
                 "the rule's YAML mended",
                 false,
+                Box::new(write(&rule, rule_text.clone())),
+            ),
+            (
+                "the rule's name a number",
+                true,
+                Box::new(write(&rule, renamed_to(rule_text, "7"))),
+            ),
+            (
+                "the number written as text",
+                true,
+                Box::new(write(&rule, renamed_to(rule_text, "\"7\""))),
+            ),
+            (
+                "the rule's name put back",
+                true,
                 Box::new(write(&rule, rule_text.clone())),
             ),
         ]

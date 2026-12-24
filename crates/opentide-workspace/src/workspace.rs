@@ -1846,7 +1846,7 @@ enum Fact {
     Object {
         family: String,
         uuid: String,
-        name: String,
+        name: Named,
     },
     /// The TLP an objective's signals are shared under.
     ObjectiveTlp { uuid: String, tlp: String },
@@ -1856,7 +1856,7 @@ enum Fact {
         path: PathBuf,
         family: String,
         uuid: String,
-        name: String,
+        name: Named,
     },
     Signal {
         owner: String,
@@ -1865,14 +1865,34 @@ enum Fact {
     },
 }
 
+/// An object's name as the checks read it. `7` and `"7"` are one name in a
+/// finding's words, and lint makes a file name of the text alone.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Named {
+    /// As findings write it.
+    shown: String,
+    /// The text the file's expected name is made of.
+    filed: Option<String>,
+}
+
+impl Named {
+    /// The name in `root`, shown as `unnamed` when there is none.
+    fn of(root: Option<opentide_schema::tree::Node<'_>>, unnamed: &str) -> Self {
+        let name = root.and_then(|root| root.get("name"));
+        Self {
+            shown: name.map_or_else(|| unnamed.to_owned(), |name| name.to_string()),
+            filed: crate::lint::filed_name(name),
+        }
+    }
+}
+
 impl Fact {
     /// The fact with no name in it.
     fn unnamed(&self) -> Self {
         let mut fact = self.clone();
         match &mut fact {
-            Self::Object { name, .. }
-            | Self::Duplicate { name, .. }
-            | Self::Signal { name, .. } => name.clear(),
+            Self::Object { name, .. } | Self::Duplicate { name, .. } => *name = Named::default(),
+            Self::Signal { name, .. } => name.clear(),
             Self::ObjectiveTlp { .. } => {}
         }
         fact
@@ -1944,7 +1964,7 @@ fn identity_facts(index: &Index, edited: &Edited<'_>) -> Facts {
         facts.insert(Fact::Object {
             family: object.family.clone(),
             uuid: object.uuid.clone(),
-            name: crate::validate::objects::object_name(object),
+            name: Named::of(object.root(), &object.uuid),
         });
         // A binding's `signal_tlp` reads its owner's `metadata.tlp`: the findings of the
         // objectives that bind one of its signals change with it.
@@ -1962,11 +1982,7 @@ fn identity_facts(index: &Index, edited: &Edited<'_>) -> Facts {
             path: duplicate.path.clone(),
             family: duplicate.family.clone(),
             uuid: duplicate.uuid.clone(),
-            name: duplicate
-                .document
-                .root_node()
-                .and_then(|root| root.get("name"))
-                .map_or_else(String::new, |name| name.to_string()),
+            name: Named::of(duplicate.document.root_node(), ""),
         });
     }
     for signal in index.signals.values() {
