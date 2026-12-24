@@ -3,7 +3,7 @@
 // environment is passed in whole, and the module's exit code is this
 // process's. A local stand-in for wasmtime, not a host for users.
 //
-//   node --no-turbo-fast-api-calls scripts/engine/wasi-run.mjs [--poll-oneoff=vscode] <module.wasm> [args...]
+//   node --no-turbo-fast-api-calls scripts/engine/wasi-run.mjs [--poll-oneoff=vscode] [--root-close=vscode] <module.wasm> [args...]
 //
 // --no-turbo-fast-api-calls: Node 22's fast WASI calls can start a garbage
 // collection inside a call, which crashes once the instance holds enough
@@ -15,15 +15,22 @@
 // `nosys` (its pipe driver has no `fd_bytesAvailable`). The language server's
 // tests run under it: a host that says nothing true about stdin must not
 // make the server wait for input (crates/opentide-lsp/src/stdin.rs).
+//
+// --root-close=vscode closes the workspace's root (PWD) as that host does once
+// a window's modules have opened it before: the folder is closed, and the
+// answer is `badf` (it does not count the reference `path_open` of `.` takes).
+// `std::fs::ReadDir` panics on it, which stopped the server (#4885).
 import { readFileSync } from 'node:fs';
 import { WASI } from 'node:wasi';
 
 const argv = process.argv.slice(2);
-const vscodePoll = argv[0] === '--poll-oneoff=vscode';
-if (vscodePoll) argv.shift();
+const flags = new Set();
+while (['--poll-oneoff=vscode', '--root-close=vscode'].includes(argv[0])) flags.add(argv.shift());
+const vscodePoll = flags.has('--poll-oneoff=vscode');
+const vscodeClose = flags.has('--root-close=vscode');
 const [module, ...args] = argv;
 if (!module) {
-  console.error('usage: wasi-run.mjs [--poll-oneoff=vscode] <module.wasm> [args...]');
+  console.error('usage: wasi-run.mjs [--poll-oneoff=vscode] [--root-close=vscode] <module.wasm> [args...]');
   process.exit(2);
 }
 const wasi = new WASI({
@@ -53,6 +60,25 @@ if (vscodePoll) {
     }
     view.setUint32(written, count, true);
     return 0;
+  };
+}
+if (vscodeClose) {
+  /** WASI's `errno` `badf`. */
+  const BADF = 8;
+  const host = imports.wasi_snapshot_preview1;
+  const root = (process.env.PWD ?? process.cwd()).replace(/^\/+|\/+$/g, '');
+  const open = new Set();
+  const { path_open: pathOpen, fd_close: fdClose } = host;
+  host.path_open = (fd, lookup, path, length, oflags, rights, inheriting, fdflags, opened) => {
+    const errno = pathOpen(fd, lookup, path, length, oflags, rights, inheriting, fdflags, opened);
+    if (errno !== 0) return errno;
+    const name = Buffer.from(memory.buffer, path, length).toString('utf8').replace(/\/+$/, '');
+    if (name === root) open.add(new DataView(memory.buffer).getUint32(opened, true));
+    return errno;
+  };
+  host.fd_close = (fd) => {
+    const errno = fdClose(fd);
+    return open.delete(fd) && errno === 0 ? BADF : errno;
   };
 }
 const instance = await WebAssembly.instantiate(
