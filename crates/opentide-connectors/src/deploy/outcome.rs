@@ -237,14 +237,19 @@ pub enum Said {
 /// - what a by-id connector said is followed (#2939): its `Forget` forgets
 ///   (on a create, where nothing is stored, `NoId`), its `Record` is never a
 ///   forget;
-/// - a rule kept for production is always `Keep`, a delete's included;
+/// - an id is recorded (or refused as `NotANumber`) exactly when the answer
+///   says so: a partial that did not lose the rule, or anything but a delete
+///   whose connector said `Record` or nothing but its answer, with a new id;
+/// - `Keep` exactly for a rule kept for production (a delete's included), a
+///   connector's `Keep` on anything but a create, the stored id answered
+///   again, and a non-create answered without an id where the platform does
+///   not read that as gone; `Nothing` exactly on a platform that keeps no id
+///   and for a partial with no new id;
 /// - and nothing it should write is dropped: any other delete always forgets, a
 ///   partial that says the rule is missing always forgets, a create answered
 ///   without an id is always `NoId`, and so are a connector's `Record` of a
-///   blank id and its `Keep` on a create, a non-create answered without an
-///   id where the platform reads that as gone always forgets, and a new id
-///   answered or recorded on anything but a delete is always recorded (or
-///   refused as `NotANumber`).
+///   blank id and its `Keep` on a create, and a non-create answered without
+///   an id where the platform reads that as gone always forgets.
 #[verus_spec(r =>
     ensures
         keeps.id == IdKind::Nothing ==> r == Decision::Nothing,
@@ -270,7 +275,12 @@ pub enum Said {
             remote,
             stored,
         ) && !decimal_id(remote->Some_0.spec_bytes()),
-        r == Decision::Keep ==> !partial,
+        r == Decision::Nothing <==> keeps.id == IdKind::Nothing || (partial && !rule_missing && !(
+        answered(remote) && !same_id(remote, stored))),
+        r == Decision::Keep <==> keeps.id != IdKind::Nothing && !partial && (said == Said::Kept || (did
+            != Did::Delete && ((said == Said::Keep && did != Did::Create) || ((said == Said::Answer
+            || said == Said::Record) && answered(remote) && same_id(remote, stored)) || (said
+            == Said::Answer && !answered(remote) && did != Did::Create && !keeps.gone_without_id)))),
         keeps.id != IdKind::Nothing && !partial && said == Said::Kept ==> r == Decision::Keep,
         keeps.id != IdKind::Nothing && !partial && did == Did::Delete && said != Said::Kept ==> r
             == Decision::Forget,
@@ -283,12 +293,12 @@ pub enum Said {
             && !answered(remote) ==> r == Decision::NoId,
         keeps.id != IdKind::Nothing && !partial && did == Did::Create && said == Said::Keep ==> r
             == Decision::NoId,
-        keeps.id != IdKind::Nothing && did != Did::Delete && !(partial && rule_missing) && (partial
-            || said == Said::Answer || said == Said::Record) && answered(remote) && !same_id(
+        (r is RecordInt || r == Decision::RecordText || r == Decision::NotANumber) <==> keeps.id
+            != IdKind::Nothing && !(partial && rule_missing) && (partial || (did != Did::Delete && (
+        said == Said::Answer || said == Said::Record))) && answered(remote) && !same_id(
             remote,
             stored,
-        ) ==> (r is RecordInt || r == Decision::RecordText || r
-            == Decision::NotANumber),
+        ),
 )]
 pub fn decide(
     keeps: Keeps,
