@@ -9,6 +9,12 @@
 //! or may be, production's to a run that does not write production's state,
 //! whatever the delete is for, and to allow every other one: a copy that no
 //! run may delete stays on the tenant for good.
+//!
+//! That the facts of a clearance are right is not proved here: one builder
+//! reads them (`opentide_compile::delete_facts`), and tests hold it. Two
+//! constructors make a clearance with none, [`Clearance::by_caller`] and
+//! [`Clearance::decided_by_cleanup`]; a source test in `opentide-connectors`
+//! holds who calls them.
 
 use vstd::prelude::*;
 
@@ -83,7 +89,7 @@ pub enum Refusal {
     OthersUnread,
     /// It is production's, or may be.
     Production,
-    /// Another open change still uses it.
+    /// Another change uses it too.
     Shared,
 }
 
@@ -101,11 +107,11 @@ pub struct Clearance {
     pub production: Vec<Production>,
     /// The ids other rules bind there; `None` when that is not known.
     pub others: Option<Vec<String>>,
-    /// The ids other open changes use.
+    /// The ids another change uses too.
     pub shared: Vec<String>,
 }
 
-/// The right to delete one rule. Only [`Clearance::permit`] and
+/// The right to delete one rule. Only a [`Clearance`] and
 /// [`DeletePermit::of_created`] make one, and the send takes it by value: the
 /// id deleted is the one decided on, once.
 #[verus_verify]
@@ -197,6 +203,72 @@ impl Clearance {
         Ok(DeletePermit { id: id.to_owned() })
     }
 
+    /// [`permit`](Self::permit) for the rule the tenant holds under an id of
+    /// its own, *id*, when deployment state knows it by *address*: a Carbon
+    /// Black Cloud report, which state names by the id of its IOC. Both have
+    /// to be free, and the permit is for *id*.
+    ///
+    /// # Errors
+    ///
+    /// Why the rule must stay.
+    #[verus_spec(r =>
+        ensures
+            r is Ok == (may_delete(*self, address@, identity) && may_delete(*self, id@, identity)),
+            r matches Ok(permit) ==> permit@ == id@,
+            r matches Err(why) ==> refused(*self, address@, identity, why)
+                || refused(*self, id@, identity, why),
+    )]
+    pub fn permit_addressed(
+        &self,
+        address: &str,
+        id: &str,
+        identity: Identity,
+    ) -> Result<DeletePermit, Refusal> {
+        match self.permit(address, identity) {
+            Ok(_) => self.permit(id, identity),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// The clearance of a request that comes with none: an SDK caller's
+    /// `deploy(id, "delete")`, or a plugin's. There is no workspace to read
+    /// production from, so the caller answers for what it asks, as before the
+    /// permit existed: every rule goes but one that is not identified.
+    #[verus_spec(r =>
+        ensures
+            forall|id: Seq<char>, identity: Identity| #[trigger]
+                may_delete(r, id, identity) == identified(Reason::Asked, identity),
+    )]
+    pub fn by_caller() -> Self {
+        Self {
+            reason: Reason::Asked,
+            persists: true,
+            production: Vec::new(),
+            others: Some(Vec::new()),
+            shared: Vec::new(),
+        }
+    }
+
+    /// The clearance of a closed change's copy whose facts
+    /// `state::retire` has already decided (`Deployer::retire_staged`), so
+    /// that only what the connector reads of the copy is left to decide: it
+    /// goes when it is [`Identity::Proven`]. Temporary (#4756): it goes once
+    /// `StagedDelete` carries the clearance that decision was made on.
+    #[verus_spec(r =>
+        ensures
+            forall|id: Seq<char>, identity: Identity| #[trigger]
+                may_delete(r, id, identity) == (identity is Proven),
+    )]
+    pub fn decided_by_cleanup() -> Self {
+        Self {
+            reason: Reason::Cleanup,
+            persists: false,
+            production: Vec::new(),
+            others: Some(Vec::new()),
+            shared: Vec::new(),
+        }
+    }
+
     /// Whether *id* is production's on any tenant of the backend, or may be.
     #[verus_spec(r => ensures r == productions(*self, id@))]
     pub fn may_be_productions(&self, id: &str) -> bool {
@@ -231,6 +303,12 @@ impl DeletePermit {
     pub fn id(&self) -> &str {
         self.id.as_str()
     }
+
+    /// The rule it lets be deleted, the permit spent.
+    #[verus_spec(r => ensures r@ == self@)]
+    pub fn spend(self) -> String {
+        self.id
+    }
 }
 
 verus! {
@@ -260,6 +338,22 @@ pub open spec fn owns(p: Production, id: Seq<char>) -> bool {
 /// *id* is production's on some tenant of the backend, or may be.
 pub open spec fn productions(c: Clearance, id: Seq<char>) -> bool {
     exists|i: int| 0 <= i < c.production@.len() && owns(#[trigger] c.production@[i], id)
+}
+
+/// Deployment state and the tenant may name one rule by two ids: a permit for
+/// the tenant's is never one for a rule that is production's by its address.
+pub proof fn theorem_an_address_counts(
+    c: Clearance,
+    address: Seq<char>,
+    id: Seq<char>,
+    identity: Identity,
+)
+    requires
+        !acts_for_production(c),
+        productions(c, address),
+    ensures
+        !(may_delete(c, address, identity) && may_delete(c, id, identity)),
+{
 }
 
 /// The rule is known to be the one to delete.
