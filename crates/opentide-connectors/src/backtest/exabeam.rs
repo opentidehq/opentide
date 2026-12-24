@@ -77,6 +77,7 @@ use opentide_compile::backtest::Observation;
 use opentide_compile::exabeam::search_body;
 use opentide_core::LanguageId;
 
+use super::extent::{Extent, Parts};
 use super::{
     Backtester, Bin, Bins, BinsRequest, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
     SourceEvents, SourceRequest,
@@ -178,14 +179,13 @@ struct Read<T> {
     items: Vec<T>,
     /// The page was full: the part is split, if it may be.
     full: bool,
-    partial: bool,
+    extent: Extent,
 }
 
 /// What a backtest query gathered.
 struct Gathered<T> {
     items: Vec<T>,
-    truncated: bool,
-    partial: bool,
+    extent: Extent,
 }
 
 impl ExabeamBacktest {
@@ -254,49 +254,53 @@ impl ExabeamBacktest {
             )) => return Err(cut_failure(408, &tenant)),
             Err(Failure::NoAnswer(error)) => return Err(error),
         }
-        let mut gathered = Gathered {
-            items: Vec::new(),
-            truncated: false,
-            partial: false,
-        };
+        let mut items = Vec::new();
         let mut answered = false;
         let mut todo: VecDeque<TimeWindow> = chunks(span, chunk).into();
+        let mut parts = Parts::new(todo.len());
         while let Some(part) = todo.pop_front() {
             if part.end <= part.start {
+                parts.add(Extent::whole());
                 continue;
             }
             let json = match self.send(&session, &tenant, &build(part)).await? {
                 Sent::Answered(json) => json,
                 Sent::Cut(status) if answered => {
                     tracing::debug!(status, "an Exabeam backtest search was cut");
-                    gathered.truncated = true;
+                    parts.add(Extent::cut());
                     break;
                 }
                 Sent::Cut(status) => return Err(cut_failure(status, &tenant)),
             };
             answered = true;
             let mut got = read(&json, part)?;
-            gathered.partial |= got.partial;
+            let mut extent = got.extent;
             if got.full {
-                match halves(part).filter(|_| split) {
+                match halves(part).filter(|_| split && parts.halve()) {
                     Some((first, second)) => {
                         // The answer of a full page is dropped and both
-                        // halves are read: the page's rows are in them.
+                        // halves are read: the page's rows are in them. What it
+                        // said of itself is kept.
+                        parts.page(extent, true);
                         todo.push_front(second);
                         todo.push_front(first);
                         continue;
                     }
-                    None => gathered.truncated = true,
+                    None => extent = extent.and(Extent::cut()),
                 }
             }
-            gathered.items.append(&mut got.items);
-            if gathered.items.len() > MAX_LEN {
-                gathered.items.truncate(MAX_LEN);
-                gathered.truncated = true;
+            items.append(&mut got.items);
+            if items.len() > MAX_LEN {
+                items.truncate(MAX_LEN);
+                parts.add(extent.and(Extent::cut()));
                 break;
             }
+            parts.add(extent);
         }
-        Ok(gathered)
+        Ok(Gathered {
+            items,
+            extent: parts.extent(),
+        })
     }
 
     async fn read_rows(
@@ -333,7 +337,7 @@ impl ExabeamBacktest {
                     Ok(Read {
                         items,
                         full: page.full(),
-                        partial: page.partial,
+                        extent: Extent::of(page.partial, false),
                     })
                 },
             )
@@ -342,8 +346,8 @@ impl ExabeamBacktest {
         observations.sort_by_key(|observation| observation.at);
         Ok(Rows {
             observations,
-            truncated: gathered.truncated,
-            partial: gathered.partial,
+            truncated: gathered.extent.truncated(),
+            partial: gathered.extent.partial(),
         })
     }
 
@@ -395,7 +399,7 @@ impl ExabeamBacktest {
                     Ok(Read {
                         items,
                         full: page.full(),
-                        partial: page.partial,
+                        extent: Extent::of(page.partial, false),
                     })
                 },
             )
@@ -415,8 +419,8 @@ impl ExabeamBacktest {
                     group,
                 })
                 .collect(),
-            truncated: gathered.truncated,
-            partial: gathered.partial,
+            truncated: gathered.extent.truncated(),
+            partial: gathered.extent.partial(),
         })
     }
 
@@ -454,7 +458,7 @@ impl ExabeamBacktest {
                         items,
                         full: false,
                         // Sources are aggregated: a page of them is not all.
-                        partial: page.partial || page.full(),
+                        extent: Extent::of(page.partial || page.full(), false),
                     })
                 },
             )
@@ -464,7 +468,7 @@ impl ExabeamBacktest {
                 .items
                 .iter()
                 .fold(0_u64, |sum, count| sum.saturating_add(*count)),
-            partial: gathered.partial || gathered.truncated,
+            partial: gathered.extent.lower_bound(),
         })
     }
 }
