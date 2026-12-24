@@ -23,6 +23,7 @@ use crate::tide::yaml;
 use crate::tide::yaml_scalar::{Scalar, decode_loaded, line_keys, scalar_at};
 use crate::tide::yara::chomped;
 use crate::tide::{ScalarPlace, ScalarStyle};
+use opentide_core::ByteSpan;
 use opentide_core::node::{CharOffsets, Mark, scalar_end, value_start};
 use opentide_core::tree::{Node, NodeRef, Value};
 
@@ -86,6 +87,26 @@ impl YamlKey {
     pub(crate) fn tail<'s>(&self, source: &'s str) -> &'s str {
         debug_assert!(source.is_char_boundary(self.key_start), "{self:?}");
         source.get(self.key_start..).unwrap_or_default()
+    }
+
+    /// Where a finding on the key stands: its name, inside any quotes, or the whole token when
+    /// the name is written another way (`"qu\x65ry"`). For an item, its value, on its first line.
+    pub(crate) fn token(&self, source: &str) -> ByteSpan {
+        let (start, tail) = (self.key_start, self.tail(source));
+        let name = self.path.last().map_or("", String::as_str);
+        if !self.item {
+            let quote = usize::from(tail.starts_with(['"', '\'']));
+            if tail.get(quote..).is_some_and(|rest| rest.starts_with(name)) {
+                return ByteSpan::new(start + quote, start + quote + name.len());
+            }
+        }
+        let end = self
+            .loaded
+            .as_ref()
+            .map_or(start + name.len(), |loaded| loaded.key_end);
+        let written = source.get(start..end).unwrap_or(tail);
+        let line = written.lines().next().unwrap_or_default().trim_end();
+        ByteSpan::new(start, start + line.len())
     }
 
     /// The value, when it is a scalar: the loaded text (without the line breaks that end a block
@@ -315,12 +336,63 @@ fn column(node: Node<'_>) -> usize {
 mod tests {
     use super::*;
     use crate::tide::repair::thread_repairs;
+    use crate::tide::yaml_scalar::DECODED_BYTES;
 
     fn key(source: &str, path: &str) -> YamlKey {
         mapping_keys(source)
             .into_iter()
             .find(|key| key.path.join(".") == path)
             .unwrap_or_else(|| panic!("{path}: {source}"))
+    }
+
+    /// A finding on a key or an item is on what is written there, not on the next place that
+    /// holds the same characters: an item's name is its index.
+    #[test]
+    fn a_finding_stands_on_the_key_or_the_item_itself() {
+        let source = "a:\n  - x y # c\n  - 'é 1'\n'b': 01\n\"\\x63\": c\n";
+        for (path, token) in [
+            ("a", "a"),
+            ("a.0", "x y"),
+            ("a.1", "'é 1'"),
+            ("b", "b"),
+            ("c", "\"\\x63\""),
+        ] {
+            let span = key(source, path).token(source);
+            assert_eq!(source.get(span.start..span.end), Some(token), "{path}");
+        }
+        assert_eq!(
+            key(source, "b").token(source).start,
+            source.find("b'").unwrap()
+        );
+    }
+
+    /// Reading where every value is written takes one pass over the file, however often its
+    /// aliases name one, or a list in brackets holds a bare `|`, which opens no block there.
+    #[test]
+    fn the_places_of_a_file_are_read_in_one_pass() {
+        let aliases = format!("a: &a {}\nb: [{}]\n", "z".repeat(5000), "*a, ".repeat(500));
+        let bars = format!("b: [{}]\n", "|\n , ".repeat(500));
+        for source in [aliases, bars] {
+            let before = DECODED_BYTES.with(std::cell::Cell::get);
+            let _ = crate::tide::ShownStyles::new(&source).shown(1, "x");
+            let read = DECODED_BYTES.with(std::cell::Cell::get) - before;
+            assert!(
+                read > 0 && read <= source.len(),
+                "{read} of {}",
+                source.len()
+            );
+        }
+    }
+
+    /// An empty block scalar held by a key further right than its alias's: the comment under it is
+    /// not its text, and nothing is counted as a decoder's bug.
+    #[test]
+    fn an_empty_anchored_block_scalar_reads_as_empty() {
+        let source = "x:\n          -  y: &q |\n           # c\nz: *q\n";
+        let before = thread_repairs();
+        let scalar = key(source, "z").read(source);
+        assert_eq!(scalar.map(Scalar::into_text).as_deref(), Some(""));
+        assert_eq!(thread_repairs(), before);
     }
 
     /// A loaded value that does not read back in place keeps its text, on its key, and is

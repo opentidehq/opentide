@@ -1,4 +1,6 @@
-- **A query is checked however its YAML is written** ([#4720](https://github.com/opentidehq/opentide/issues/4720)). `opentide validate`, `opentide lint` and the editor skipped a query without a word, and passed, when its key was followed by a tab or a space before the colon, carried an anchor or was written as `? query`. The text checked is now the text the YAML loader reads, which is what deploy sends.
-  - The same holds for the parts of a HarfangLab Sigma or YARA block: selections written in flow form (`{name: s, field: Image}`) are checked, and so is a YARA `condition` that is an alias
+- **A query is checked however its YAML is written** ([#4720](https://github.com/opentidehq/opentide/issues/4720)). `opentide validate`, `opentide lint` and the editor skipped a query without a word, and passed, when a tab followed its key's colon, the key carried an anchor or a tag, a quoted key had a space before its colon, or it was written as `? query`. The text checked is now the text the YAML loader reads, which is what deploy sends, so a rule that passed before may now report an error it always had.
+  - A query given by an alias (`query: *q`) or inside a flow mapping (`splunk: {query: ...}`) is checked too
+  - So are the parts of a HarfangLab block: Sigma selections in flow form (`{name: s, field: Image}`) and a YARA `condition` that is an alias
   - A query on the line under its anchor (`query:`, then `&a`, then the text) is no longer an error
-  - A finding whose query text cannot be placed in the file is reported on the query's key instead of being dropped
+  - A query whose text cannot be placed in the file is still checked, with its findings on the query's key
+  - A finding on an item of a list, such as `sysdig_list_self_reference`, is on that item, not on the list's key

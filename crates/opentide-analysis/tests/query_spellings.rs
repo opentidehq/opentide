@@ -373,3 +373,29 @@ fn the_text_checked_is_the_text_loaded_in_every_spelling() {
     // Every way to write the entry is compared often: the generator still makes files that load.
     assert!(held.iter().all(|&n| n > 300), "{held:?}");
 }
+
+/// A value two selections of a HarfangLab Sigma block share by an alias is coloured once.
+#[test]
+fn a_value_an_assembled_rule_reads_twice_is_coloured_once() {
+    let source = format!(
+        "{HEAD}configurations:\n  harfanglab:\n    sigma:\n      logsource:\n        category: process_creation\n        product: windows\n      selections:\n        - name: a\n          field: &f Image\n          value: &v cmd.exe\n        - name: b\n          field: *f\n          value: *v\n      condition: a or b\n"
+    );
+    let found = analyze_queries(&source, &[]);
+    let [sigma] = found.as_slice() else {
+        panic!("{found:?}")
+    };
+    let mut spans: Vec<(usize, usize)> = sigma
+        .tokens
+        .iter()
+        .map(|token| (token.span.start, token.span.end))
+        .collect();
+    assert!(
+        spans
+            .iter()
+            .any(|&(start, end)| &source[start..end] == "Image")
+    );
+    let count = spans.len();
+    spans.sort_unstable();
+    spans.dedup();
+    assert_eq!(spans.len(), count);
+}

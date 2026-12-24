@@ -404,6 +404,10 @@ fn named_columns(source: &str, block: Node<'_>) -> Vec<Named> {
         let Value::Str(_) = value.value() else {
             continue;
         };
+        // Only a field that can name a column is read: an alias's text is decoded for each key.
+        if !matches!(rest, ["entities" | "actions" | "alert", _, ..]) {
+            continue;
+        }
         let Some(scalar) = key.read(source) else {
             continue;
         };

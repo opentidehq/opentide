@@ -71,8 +71,8 @@ impl Scalar {
         self.placed
     }
 
-    /// The indentation of the mapping a loaded block scalar was read under, when it is not its
-    /// key's column (an alias's anchor is held by another key).
+    /// The indentation a loaded block scalar was read under: its key's column, or another for an
+    /// alias, whose anchor another key holds. `None` for every other scalar.
     pub(crate) fn indent(&self) -> Option<usize> {
         self.indent
     }
@@ -386,6 +386,13 @@ pub(crate) fn scalar_at(source: &str, at: usize, indent: usize) -> Option<Scalar
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The bytes this thread's [`decode_loaded`] calls were given: the work count
+    /// `the_places_of_a_file_are_read_in_one_pass` holds to its bound.
+    pub(crate) static DECODED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The scalar written at `at..end`, whose value the loader read as `text`
 /// (`None`: not known), held by a key at `column`. `None` when it does not
 /// read as that text, the line breaks that end a block scalar aside.
@@ -395,7 +402,11 @@ pub(crate) fn decode_loaded(
     text: Option<&str>,
     column: usize,
 ) -> Option<Scalar> {
-    let tail = source.get(at..)?;
+    // No further than the parser's own end: a list of `|` in a flow collection would read the
+    // rest of the file for each of them.
+    let tail = source.get(at..end)?;
+    #[cfg(test)]
+    DECODED_BYTES.with(|bytes| bytes.set(bytes.get() + tail.len()));
     match tail.chars().next()? {
         '|' | '>' => {
             let text = text.map(|text| text.trim_end_matches('\n'));
@@ -412,15 +423,14 @@ pub(crate) fn decode_loaded(
                 })
                 // Inside a flow collection the loader reads a `|` as text.
                 .or_else(|| {
-                    plain_scalar(source.get(at..end)?, at, None)
-                        .filter(|scalar| text == Some(scalar.text()))
+                    plain_scalar(tail, at, None).filter(|scalar| text == Some(scalar.text()))
                 })
         }
         quote => {
             let scalar = if matches!(quote, '"' | '\'') {
                 quoted_scalar(tail, at, quote)?
             } else {
-                plain_scalar(source.get(at..end)?, at, None)?
+                plain_scalar(tail, at, None)?
             };
             text.is_none_or(|text| scalar.text() == text)
                 .then_some(scalar)

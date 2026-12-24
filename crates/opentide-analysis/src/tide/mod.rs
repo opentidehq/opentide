@@ -465,8 +465,11 @@ impl ShownStyles {
     fn places(&self) -> &[(ScalarPlace, ScalarStyle)] {
         self.places.get_or_init(|| {
             let source: &str = &self.source;
+            // A scalar aliases name is read once, not once for each of them.
+            let mut seen = std::collections::BTreeSet::new();
             let mut places: Vec<(ScalarPlace, ScalarStyle)> = yaml_keys::mapping_keys(source)
                 .iter()
+                .filter(|key| key.scalar.is_some_and(|at| seen.insert(at)))
                 .filter_map(|key| Some((ScalarPlace::of(source, key)?, key.style(source)?)))
                 .collect();
             places.sort_by_key(|(place, _)| place.start);
@@ -1375,12 +1378,16 @@ fn analyze_injections(
             diagnostics.extend(extra);
             diagnostics.extend(folded::folded_comments(source, &inj, &query_tokens));
         }
-        // A query another one reads too, by an alias, is coloured once.
+        // Text that is read more than once, by an alias, is coloured once: a query another one
+        // reads too, or a value two parts of an assembled one share.
         let first = inj.place.is_none_or(|place| coloured.insert(place.start));
+        let assembled = inj.place.is_none();
+        let mut parts = std::collections::BTreeSet::new();
         let tokens = query_tokens
             .iter()
             .filter(|_| first)
             .filter_map(|t| remap_token(&lines, &inj, t))
+            .filter(|t| !assembled || parts.insert((t.span.start, t.span.end)))
             .collect();
         out.push(QueryAnalysis {
             query: inj,

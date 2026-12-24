@@ -58,7 +58,7 @@ findings: 207
   microsoft_defender_unprojected_output | info | objects/rules/encoded-injection-rule-0074.yaml | 67 | 9
   spl_empty_stage | warning | objects/rules/encoded-injection-rule-0129.yaml | 34 | 27
   kql_table_not_declared | warning | objects/rules/encoded-injection-rule-0253.yaml | 49 | 7
-  sysdig_list_self_reference | warning | objects/rules/encoded-injection-rule-0611.yaml | 53 | 9
+  sysdig_list_self_reference | warning | objects/rules/encoded-injection-rule-0611.yaml | 54 | 13
   microsoft_defender_unprojected_output | info | objects/rules/encoded-relay-rule-0548.yaml | 41 | 9
   microsoft_defender_unprojected_output | info | objects/rules/encoded-spray-rule-0158.yaml | 60 | 9
   microsoft_defender_unprojected_output | info | objects/rules/encoded-tunnel-rule-0431.yaml | 56 | 9

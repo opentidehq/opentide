@@ -240,12 +240,7 @@ fn key_range(source: &str, keys: &[YamlKey], path: &[&str]) -> Range {
     for depth in (1..=path.len()).rev() {
         let want = &path[..depth];
         if let Some(k) = keys.iter().find(|k| k.path_is(want)) {
-            let key = want[depth - 1];
-            let start = k
-                .tail(source)
-                .find(key)
-                .map_or(k.key_start, |i| k.key_start + i);
-            return span_to_range(source, ByteSpan::new(start, start + key.len()));
+            return span_to_range(source, k.token(source));
         }
     }
     Range::point(0, 0)
