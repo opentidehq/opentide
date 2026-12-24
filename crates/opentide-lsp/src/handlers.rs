@@ -16,7 +16,9 @@ use opentide_analysis::{
     completions, configuration_completions, configuration_hover, declare_dataset, hover,
     signature_help, workspace_index,
 };
-use opentide_core::{ByteSpan, LanguageId, LineIndex, Position, Range, span_to_range};
+use opentide_core::{
+    ByteSpan, CompletionKind, LanguageId, LineIndex, Position, Range, span_to_range,
+};
 use opentide_highlight::encode_lsp_semantic_tokens;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1824,19 +1826,22 @@ fn handle_hover(session: &mut Session, params: lsp::HoverParams) -> Option<lsp::
     })
 }
 
-fn completion_kind(kind: &str) -> lsp::CompletionItemKind {
+/// The kind an editor shows for each kind of completion. No wildcard: a new
+/// one does not compile until it has its own.
+fn completion_kind(kind: CompletionKind) -> lsp::CompletionItemKind {
+    use CompletionKind as K;
     match kind {
-        "operator" | "keyword" | "command" => lsp::CompletionItemKind::KEYWORD,
-        "function" | "plugin" => lsp::CompletionItemKind::FUNCTION,
-        "table" | "type" => lsp::CompletionItemKind::CLASS,
-        "column" | "property" | "field" => lsp::CompletionItemKind::FIELD,
-        "variable" => lsp::CompletionItemKind::VARIABLE,
-        "constant" => lsp::CompletionItemKind::CONSTANT,
-        "macro" => lsp::CompletionItemKind::TYPE_PARAMETER,
-        "enum" => lsp::CompletionItemKind::ENUM,
-        "reference" => lsp::CompletionItemKind::REFERENCE,
-        "module" => lsp::CompletionItemKind::MODULE,
-        _ => lsp::CompletionItemKind::TEXT,
+        K::Operator | K::Keyword | K::Command => lsp::CompletionItemKind::KEYWORD,
+        K::Function | K::Plugin => lsp::CompletionItemKind::FUNCTION,
+        K::Table | K::Type => lsp::CompletionItemKind::CLASS,
+        K::Column | K::Property | K::Field => lsp::CompletionItemKind::FIELD,
+        K::Variable => lsp::CompletionItemKind::VARIABLE,
+        K::Constant => lsp::CompletionItemKind::CONSTANT,
+        K::Macro => lsp::CompletionItemKind::TYPE_PARAMETER,
+        K::Enum => lsp::CompletionItemKind::ENUM,
+        K::Reference => lsp::CompletionItemKind::REFERENCE,
+        K::Module => lsp::CompletionItemKind::MODULE,
+        K::Value => lsp::CompletionItemKind::VALUE,
     }
 }
 
@@ -1944,7 +1949,7 @@ fn handle_completion(
             // not of the label.
             let dotted_edit =
                 (!dotted.is_empty() && c.label.starts_with(dotted)) || c.insert_text.is_some();
-            let field = (c.kind == "enum")
+            let field = (c.kind == CompletionKind::Enum)
                 .then(|| c.detail.as_deref()?.split_once(' '))
                 .flatten();
             let data = ItemData {
@@ -1984,7 +1989,7 @@ fn handle_completion(
                 .clone()
                 .filter(|_| !session.caps.completion_label_details);
             let item = lsp::CompletionItem {
-                kind: Some(completion_kind(&c.kind)),
+                kind: Some(completion_kind(c.kind)),
                 detail: named_detail.or_else(|| c.detail.clone().filter(|_| !detail_resolved)),
                 label_details: c
                     .label_detail
@@ -3636,6 +3641,34 @@ mod tests {
 
     fn uuid_at(text: &str, position: lsp::Position) -> Option<String> {
         uuid_match_at(text, position).map(|(uuid, _)| uuid)
+    }
+
+    /// Kinds an editor has an icon for show it; a workspace's or tenant's
+    /// value (a Sysdig policy) is a value, not plain text (#4704).
+    #[test]
+    fn a_completion_shows_the_icon_of_its_kind() {
+        use lsp::CompletionItemKind as Icon;
+        for (kind, icon) in [
+            (CompletionKind::Command, Icon::KEYWORD),
+            (CompletionKind::Operator, Icon::KEYWORD),
+            (CompletionKind::Keyword, Icon::KEYWORD),
+            (CompletionKind::Function, Icon::FUNCTION),
+            (CompletionKind::Plugin, Icon::FUNCTION),
+            (CompletionKind::Table, Icon::CLASS),
+            (CompletionKind::Type, Icon::CLASS),
+            (CompletionKind::Column, Icon::FIELD),
+            (CompletionKind::Property, Icon::FIELD),
+            (CompletionKind::Field, Icon::FIELD),
+            (CompletionKind::Variable, Icon::VARIABLE),
+            (CompletionKind::Constant, Icon::CONSTANT),
+            (CompletionKind::Macro, Icon::TYPE_PARAMETER),
+            (CompletionKind::Enum, Icon::ENUM),
+            (CompletionKind::Reference, Icon::REFERENCE),
+            (CompletionKind::Module, Icon::MODULE),
+            (CompletionKind::Value, Icon::VALUE),
+        ] {
+            assert_eq!(completion_kind(kind), icon, "{kind:?}");
+        }
     }
 
     /// A tenant's Falco state file, and its folder, are what the Falco

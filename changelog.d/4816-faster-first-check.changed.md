@@ -1,0 +1,1 @@
+- **Opening a large workspace in the editor is faster** ([#4816](https://github.com/opentidehq/opentide/issues/4816)). With 5,000 objects, the first errors and warnings of the files you have not opened arrive about 20% sooner. The findings are the same.

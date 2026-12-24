@@ -2,7 +2,7 @@
 //! dialect.
 
 use super::*;
-use opentide_core::{Diagnostic, Severity, codes};
+use opentide_core::{CompletionKind, Diagnostic, Severity, codes};
 
 fn codes_of(src: &str) -> Vec<String> {
     analyze(src)
@@ -824,7 +824,7 @@ fn completion_offers_declared_graylog_fields_once() {
     };
     let zone = named("fw_zone");
     assert_eq!(zone.len(), 1);
-    assert_eq!(zone[0].kind, "property");
+    assert_eq!(zone[0].kind, CompletionKind::Property);
     assert_eq!(zone[0].detail.as_deref(), Some("keyword (visibility.toml)"));
     assert_eq!(
         zone[0].documentation.as_deref(),

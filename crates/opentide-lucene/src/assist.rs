@@ -4,7 +4,7 @@
 use crate::syntax::SyntaxKind as K;
 use crate::tree::Tree;
 use crate::{Dialect, carbon_black, graylog};
-use opentide_core::CompletionItem;
+use opentide_core::{CompletionItem, CompletionKind};
 
 const SYNTAX_DOCS: &str = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query#query-string-syntax";
 
@@ -135,7 +135,7 @@ pub fn completions_dialect(source: &str, offset: usize, dialect: Dialect) -> Vec
             let mut items = Vec::new();
             if before.ends_with(char::is_whitespace) && !before.trim().is_empty() {
                 for kw in ["AND", "OR", "NOT"] {
-                    items.push(CompletionItem::new(kw, "keyword"));
+                    items.push(CompletionItem::new(kw, CompletionKind::Keyword));
                 }
             }
             items.extend(carbon_black::completions(before));
@@ -152,13 +152,13 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
     let mut items = Vec::new();
     if before.ends_with(char::is_whitespace) && !before.trim().is_empty() {
         for kw in ["AND", "OR", "NOT"] {
-            items.push(CompletionItem::new(kw, "keyword"));
+            items.push(CompletionItem::new(kw, CompletionKind::Keyword));
         }
     }
     items.extend(
         fields(source)
             .into_iter()
-            .map(|f| CompletionItem::new(f, "property")),
+            .map(|f| CompletionItem::new(f, CompletionKind::Property)),
     );
     items
 }
