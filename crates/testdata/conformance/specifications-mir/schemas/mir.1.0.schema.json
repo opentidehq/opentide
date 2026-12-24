@@ -197,14 +197,21 @@
           "items": {"type": "array", "prefixItems": [{"$ref": "#/$defs/name"}, {"$ref": "#/$defs/term"}], "items": false, "minItems": 2}
         },
         "keep": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+        "keep_like": {"type": "array", "items": {"$ref": "#/$defs/name"}},
         "drop": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+        "drop_like": {"type": "array", "items": {"$ref": "#/$defs/name"}},
         "at": {"$ref": "#/$defs/at"},
         "via": {"$ref": "#/$defs/via"},
         "written": {"type": "string"},
         "node": {"const": "map"}
       },
       "additionalProperties": false,
-      "not": {"required": ["keep", "drop"]}
+      "not": {
+        "allOf": [
+          {"anyOf": [{"required": ["keep"]}, {"required": ["keep_like"]}]},
+          {"anyOf": [{"required": ["drop"]}, {"required": ["drop_like"]}]}
+        ]
+      }
     },
     "node_expand": {
       "type": "object",
@@ -2339,9 +2346,13 @@
           "anyOf": [
             {
               "type": "object",
-              "required": ["every", "lookback"],
+              "required": ["lookback"],
+              "oneOf": [{"required": ["every"]}, {"required": ["times"]}],
               "properties": {
                 "every": {"$ref": "#/$defs/limit_duration"},
+                "times": {"type": "array", "items": {"$ref": "#/$defs/calendar"}, "minItems": 1},
+                "begins": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"},
+                "ends": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"},
                 "lookback": {"$ref": "#/$defs/limit_duration"},
                 "reruns": {"type": "array", "items": {"$ref": "#/$defs/limit_duration"}, "minItems": 1},
                 "delay": {"$ref": "#/$defs/limit_duration"},
@@ -2367,9 +2378,11 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["days", "from", "to", "zone"],
+            "required": ["from", "to", "zone"],
+            "oneOf": [{"required": ["days"]}, {"required": ["dates"]}],
             "properties": {
               "days": {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 7}},
+              "dates": {"type": "array", "items": {"anyOf": [{"type": "integer", "minimum": 1, "maximum": 31}, {"const": "last"}]}, "minItems": 1},
               "to": {"type": "string", "minLength": 1},
               "zone": {"type": "string", "minLength": 1},
               "from": {"type": "string", "minLength": 1}
@@ -2764,6 +2777,24 @@
           "allOf": [{"$ref": "#/$defs/open"}, {"properties": {"open": {"anyOf": [{"const": "any"}, {"items": {"enum": ["drop", "rest", "all", "fold"]}}]}}}]
         }
       ]
+    },
+    "calendar": {
+      "type": "object",
+      "required": ["in", "text", "zone"],
+      "properties": {
+        "in": {"enum": ["cron", "quartz", "rrule"]},
+        "text": {"type": "string", "minLength": 1},
+        "zone": {
+          "anyOf": [
+            {"type": "string", "minLength": 1},
+            {"allOf": [{"$ref": "#/$defs/open"}, {"properties": {"open": {"anyOf": [{"const": "any"}, {"items": {"type": "string", "minLength": 1}}]}}}]}
+          ]
+        },
+        "start": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$"}
+      },
+      "additionalProperties": false,
+      "if": {"properties": {"in": {"const": "rrule"}}},
+      "else": {"not": {"required": ["start"]}}
     },
     "option_every_one_pending": {
       "anyOf": [

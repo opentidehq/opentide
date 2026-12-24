@@ -1,0 +1,382 @@
+---
+source: crates/opentide-lower/tests/common/mod.rs
+---
+## equals-exact-case
+src.process.name = 'cmd.exe'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,28],"missing":false,"op":"eq","test":{"at":[0,16],"field":"src.process.name"},"values":[{"at":[19,28],"const":"cmd.exe"}]}}},"profile":"s1ql/1"}
+
+## equals-negated-keeps-absent
+!(src.process.name = 'cmd.exe')
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,31],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,31],"not":{"at":[2,30],"settle":{"at":[2,30],"missing":false,"op":"eq","test":{"at":[2,18],"field":"src.process.name"},"values":[{"at":[21,30],"const":"cmd.exe"}]}}}}},"profile":"s1ql/1"}
+
+## double-equals
+src.process.name == 'cmd.exe'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,29],"missing":false,"op":"eq","test":{"at":[0,16],"field":"src.process.name"},"values":[{"at":[20,29],"const":"cmd.exe"}]}}},"profile":"s1ql/1"}
+
+## not-equals-keeps-absent
+src.process.name != 'cmd.exe'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,29],"missing":true,"negated":true,"op":"eq","test":{"at":[0,16],"field":"src.process.name"},"values":[{"at":[20,29],"const":"cmd.exe"}]}}},"profile":"s1ql/1"}
+
+## not-of-not-equals
+not (src.process.name != 'cmd.exe')
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,35],"not":{"at":[5,34],"settle":{"at":[5,34],"missing":true,"negated":true,"op":"eq","test":{"at":[5,21],"field":"src.process.name"},"values":[{"at":[25,34],"const":"cmd.exe"}]}}}}},"profile":"s1ql/1"}
+
+## less-than-the-edge
+dst.port.number < 80
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,20],"missing":false,"op":"lt","test":{"at":[0,15],"field":"dst.port.number"},"values":[{"at":[18,20],"const":80}]}}},"profile":"s1ql/1"}
+
+## at-most-the-edge
+dst.port.number <= 80
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,21],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,21],"missing":false,"op":"le","test":{"at":[0,15],"field":"dst.port.number"},"values":[{"at":[19,21],"const":80}]}}},"profile":"s1ql/1"}
+
+## greater-than-the-edge
+dst.port.number > 80
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,20],"missing":false,"op":"gt","test":{"at":[0,15],"field":"dst.port.number"},"values":[{"at":[18,20],"const":80}]}}},"profile":"s1ql/1"}
+
+## at-least-the-edge
+dst.port.number >= 80
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,21],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,21],"missing":false,"op":"ge","test":{"at":[0,15],"field":"dst.port.number"},"values":[{"at":[19,21],"const":80}]}}},"profile":"s1ql/1"}
+
+## not-without-parentheses-negates-the-field
+not dst.port.number > 80
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,24],"missing":false,"op":"gt","test":{"at":[0,19],"bool":{"at":[0,19],"not":{"at":[4,19],"settle":{"at":[4,19],"missing":false,"negated":true,"op":"eq","test":{"at":[4,19],"field":"dst.port.number"},"values":[{"at":[4,19],"const":""},{"at":[4,19],"const":0},{"at":[4,19],"const":false}]}}}},"values":[{"at":[22,24],"const":80}]}}},"profile":"s1ql/1"}
+
+## not-greater-keeps-absent
+not (dst.port.number > 80)
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,26],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,26],"not":{"at":[5,25],"settle":{"at":[5,25],"missing":false,"op":"gt","test":{"at":[5,20],"field":"dst.port.number"},"values":[{"at":[23,25],"const":80}]}}}}},"profile":"s1ql/1"}
+
+## quoted-number-against-numeric-field
+dst.port.number = '443'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,23],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,23],"missing":false,"op":"eq","test":{"at":[0,15],"field":"dst.port.number"},"values":[{"at":[18,23],"const":443}]}}},"profile":"s1ql/1"}
+
+## number-against-unknown-field-number
+custom.count = 5
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,16],"id":"s1ql:number-against-text","open":[{"at":[0,16],"missing":false,"op":"eq","test":{"at":[0,12],"field":"custom.count"},"values":[{"at":[15,16],"const":5}]},{"at":[0,16],"missing":false,"op":"eq","test":{"at":[0,12],"field":"custom.count"},"values":[{"at":[15,16],"const":5},{"at":[15,16],"const":"5"}]}],"reason":"A number is compared with a field that is not known to be numeric. No page says whether a field that holds the number as a text matches."}}},"profile":"s1ql/1"}
+
+## number-against-unknown-field-text
+custom.count = 5
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,16],"id":"s1ql:number-against-text","open":[{"at":[0,16],"missing":false,"op":"eq","test":{"at":[0,12],"field":"custom.count"},"values":[{"at":[15,16],"const":5}]},{"at":[0,16],"missing":false,"op":"eq","test":{"at":[0,12],"field":"custom.count"},"values":[{"at":[15,16],"const":5},{"at":[15,16],"const":"5"}]}],"reason":"A number is compared with a field that is not known to be numeric. No page says whether a field that holds the number as a text matches."}}},"profile":"s1ql/1"}
+
+## in-exact-case
+src.process.name in ('cmd.exe', 'sh')
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,37],"missing":false,"op":"eq","test":{"at":[0,16],"field":"src.process.name"},"values":[{"at":[21,30],"const":"cmd.exe"},{"at":[32,36],"const":"sh"}]}}},"profile":"s1ql/1"}
+
+## in-negated-keeps-absent
+!(src.process.name in ('cmd.exe', 'sh'))
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,40],"not":{"at":[2,39],"settle":{"at":[2,39],"missing":false,"op":"eq","test":{"at":[2,18],"field":"src.process.name"},"values":[{"at":[23,32],"const":"cmd.exe"},{"at":[34,38],"const":"sh"}]}}}}},"profile":"s1ql/1"}
+
+## in-anycase
+src.process.name in:anycase ('Cmd.Exe')
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,39],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,39],"case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"missing":false,"op":"eq","test":{"at":[0,16],"field":"src.process.name"},"values":[{"at":[29,38],"const":"Cmd.Exe"}]}}},"profile":"s1ql/1"}
+
+## not-in-one-value
+src.process.name not in ('cmd.exe')
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,35],"lit":false}}},"profile":"s1ql/1"}
+
+## legacy-operator
+src.process.cmdline ContainsCIS 'enc'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,37],"lit":false}}},"profile":"s1ql/1"}
+
+## contains-any-case
+src.process.cmdline contains 'enc'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,34],"case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"missing":false,"op":"contains","test":{"at":[0,19],"field":"src.process.cmdline"},"values":[{"at":[29,34],"const":"enc"}]}}},"profile":"s1ql/1"}
+
+## contains-matchcase
+src.process.cmdline contains:matchcase 'enc'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,44],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,44],"case":"exact","missing":false,"op":"contains","test":{"at":[0,19],"field":"src.process.cmdline"},"values":[{"at":[39,44],"const":"enc"}]}}},"profile":"s1ql/1"}
+
+## contains-negated-keeps-absent
+!(src.process.cmdline contains 'enc')
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,37],"not":{"at":[2,36],"settle":{"at":[2,36],"case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"missing":false,"op":"contains","test":{"at":[2,21],"field":"src.process.cmdline"},"values":[{"at":[31,36],"const":"enc"}]}}}}},"profile":"s1ql/1"}
+
+## contains-list
+src.process.cmdline contains ('foo', 'bar')
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,43],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,43],"case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"missing":false,"op":"contains","test":{"at":[0,19],"field":"src.process.cmdline"},"values":[{"at":[30,35],"const":"foo"},{"at":[37,42],"const":"bar"}]}}},"profile":"s1ql/1"}
+
+## contains-does-not-read-numbers
+dst.port.number contains '44'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,29],"lit":false}}},"profile":"s1ql/1"}
+
+## matches-part-any-case
+src.process.cmdline matches 'pow.r'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,35],"case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"dialect":"java","missing":false,"op":"regex","span":"part","test":{"at":[0,19],"field":"src.process.cmdline"},"values":[{"at":[28,35],"const":"pow.r"}]}}},"profile":"s1ql/1"}
+
+## matches-matchcase
+src.process.cmdline matches:matchcase 'pow.r'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,45],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,45],"case":"exact","dialect":"java","missing":false,"op":"regex","span":"part","test":{"at":[0,19],"field":"src.process.cmdline"},"values":[{"at":[38,45],"const":"pow.r"}]}}},"profile":"s1ql/1"}
+
+## starts-with
+src.process.name starts_with 'power'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,36],"case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"missing":false,"op":"prefix","test":{"at":[0,16],"field":"src.process.name"},"values":[{"at":[29,36],"const":"power"}]}}},"profile":"s1ql/1"}
+
+## starts-with-matchcase
+src.process.name starts_with:matchcase 'power'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,46],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,46],"case":"exact","missing":false,"op":"prefix","test":{"at":[0,16],"field":"src.process.name"},"values":[{"at":[39,46],"const":"power"}]}}},"profile":"s1ql/1"}
+
+## ends-with
+src.process.name ends_with '.exe'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,33],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,33],"case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"missing":false,"op":"suffix","test":{"at":[0,16],"field":"src.process.name"},"values":[{"at":[27,33],"const":".exe"}]}}},"profile":"s1ql/1"}
+
+## ends-with-matchcase
+src.process.name ends_with:matchcase '.exe'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,43],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,43],"case":"exact","missing":false,"op":"suffix","test":{"at":[0,16],"field":"src.process.name"},"values":[{"at":[37,43],"const":".exe"}]}}},"profile":"s1ql/1"}
+
+## quoted-text-searches-message
+'mimikatz'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"missing":false,"op":"contains","test":{"at":[0,10],"field":"message"},"values":[{"at":[0,10],"const":"mimikatz"}]}}},"profile":"s1ql/1"}
+
+## bare-word-searches-message
+mimikatz
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,8],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,8],"case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"missing":false,"op":"contains","test":{"at":[0,8],"field":"message"},"values":[{"at":[0,8],"const":"mimikatz"}]}}},"profile":"s1ql/1"}
+
+## bang-bare-word
+!mimikatz
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,9],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,9],"not":{"at":[1,9],"settle":{"at":[1,9],"case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"missing":false,"op":"contains","test":{"at":[1,9],"field":"message"},"values":[{"at":[1,9],"const":"mimikatz"}]}}}}},"profile":"s1ql/1"}
+
+## bang-bare-field-matches-the-rest
+!src.process.name
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,17],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,17],"not":{"at":[1,17],"settle":{"at":[1,17],"case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"missing":false,"op":"contains","test":{"at":[1,17],"field":"message"},"values":[{"at":[1,17],"const":"src.process.name"}]}}}}},"profile":"s1ql/1"}
+
+## bang-field-before-a-comparison
+!src.process.name contains 'x'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,30],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,30],"case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"missing":false,"op":"contains","test":{"at":[0,17],"bool":{"at":[0,17],"not":{"at":[1,17],"settle":{"at":[1,17],"missing":false,"negated":true,"op":"eq","test":{"at":[1,17],"field":"src.process.name"},"values":[{"at":[1,17],"const":""},{"at":[1,17],"const":0},{"at":[1,17],"const":false}]}}}},"values":[{"at":[27,30],"const":"x"}]}}},"profile":"s1ql/1"}
+
+## regex-shorthand
+$"powershell\s+-enc"
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,20],"case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"dialect":"java","missing":false,"op":"regex","span":"part","test":{"at":[0,20],"field":"message"},"values":[{"at":[0,20],"const":"powershell\\s+-enc"}]}}},"profile":"s1ql/1"}
+
+## all-fields-contains
+* contains 'evil.com'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,21],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,21],"case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"missing":false,"op":"contains","test":{"at":[0,1],"row":"values"},"values":[{"at":[11,21],"const":"evil.com"}]}}},"profile":"s1ql/1"}
+
+## all-fields-matches
+* matches 'ev.l'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,16],"case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"dialect":"java","missing":false,"op":"regex","span":"part","test":{"at":[0,1],"row":"values"},"values":[{"at":[10,16],"const":"ev.l"}]}}},"profile":"s1ql/1"}
+
+## field-set-any
+any(src.process.name, tgt.process.name) = 'svchost.exe'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,55],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"at":[0,55],"missing":false,"op":"eq","test":{"at":[4,20],"field":"src.process.name"},"values":[{"at":[42,55],"const":"svchost.exe"}]},{"at":[0,55],"missing":false,"op":"eq","test":{"at":[22,38],"field":"tgt.process.name"},"values":[{"at":[42,55],"const":"svchost.exe"}]}],"at":[0,55]}}},"profile":"s1ql/1"}
+
+## field-set-all
+all(src.process.name, tgt.process.name) contains '.exe'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,55],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[0,55],"case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"missing":false,"op":"contains","test":{"at":[4,20],"field":"src.process.name"},"values":[{"at":[49,55],"const":".exe"}]},{"at":[0,55],"case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"missing":false,"op":"contains","test":{"at":[22,38],"field":"tgt.process.name"},"values":[{"at":[49,55],"const":".exe"}]}],"at":[0,55]}}},"profile":"s1ql/1"}
+
+## field-equals-field
+src.process.user = tgt.process.user
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,35],"both_missing":true,"missing":false,"op":"eq","test":{"at":[0,16],"field":"src.process.user"},"values":[{"at":[19,35],"field":"tgt.process.user"}]}}},"profile":"s1ql/1"}
+
+## field-differs-from-field
+src.process.user != tgt.process.user
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,36],"both_missing":false,"missing":true,"negated":true,"op":"eq","test":{"at":[0,16],"field":"src.process.user"},"values":[{"at":[20,36],"field":"tgt.process.user"}]}}},"profile":"s1ql/1"}
+
+## or-and-precedence
+dst.port.number = 1 or src.process.pid = 2 && src.process.name = 'x'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,68],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"at":[0,19],"missing":false,"op":"eq","test":{"at":[0,15],"field":"dst.port.number"},"values":[{"at":[18,19],"const":1}]},{"all":[{"at":[23,42],"missing":false,"op":"eq","test":{"at":[23,38],"field":"src.process.pid"},"values":[{"at":[41,42],"const":2}]},{"at":[46,68],"missing":false,"op":"eq","test":{"at":[46,62],"field":"src.process.name"},"values":[{"at":[65,68],"const":"x"}]}],"at":[23,68]}],"at":[0,68]}}},"profile":"s1ql/1"}
+
+## adjacent-terms-are-and
+src.process.pid = 2 src.process.name = 'x'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,42],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[0,19],"missing":false,"op":"eq","test":{"at":[0,15],"field":"src.process.pid"},"values":[{"at":[18,19],"const":2}]},{"at":[20,42],"missing":false,"op":"eq","test":{"at":[20,36],"field":"src.process.name"},"values":[{"at":[39,42],"const":"x"}]}],"at":[0,42]}}},"profile":"s1ql/1"}
+
+## present
+src.process.name = *
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,20],"present":{"at":[0,16],"field":"src.process.name"}}}},"profile":"s1ql/1"}
+
+## present-negated
+!(src.process.name = *)
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,23],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,23],"not":{"at":[2,22],"settle":{"at":[2,22],"present":{"at":[2,18],"field":"src.process.name"}}}}}},"profile":"s1ql/1"}
+
+## not-null
+src.process.name != null
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,24],"present":{"at":[0,16],"field":"src.process.name"}}}},"profile":"s1ql/1"}
+
+## not-null-negated
+!(src.process.name != null)
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,27],"not":{"at":[2,26],"settle":{"at":[2,26],"present":{"at":[2,18],"field":"src.process.name"}}}}}},"profile":"s1ql/1"}
+
+## plus
+dst.port.number + 1 = 444
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,25],"missing":false,"op":"eq","test":{"args":[{"at":[0,15],"field":"dst.port.number"},{"at":[18,19],"const":1}],"at":[0,19],"call":"add"},"values":[{"at":[22,25],"const":444}]}}},"profile":"s1ql/1"}
+
+## minus
+dst.port.number - 3 = 440
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,25],"missing":false,"op":"eq","test":{"args":[{"at":[0,15],"field":"dst.port.number"},{"at":[18,19],"const":3}],"at":[0,19],"call":"subtract"},"values":[{"at":[22,25],"const":440}]}}},"profile":"s1ql/1"}
+
+## times
+dst.port.number * 2 = 886
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,25],"missing":false,"op":"eq","test":{"args":[{"at":[0,15],"field":"dst.port.number"},{"at":[18,19],"const":2}],"at":[0,19],"call":"multiply"},"values":[{"at":[22,25],"const":886}]}}},"profile":"s1ql/1"}
+
+## divided
+src.process.pid / 2 > 10
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,24],"missing":false,"op":"gt","test":{"args":[{"at":[0,15],"field":"src.process.pid"},{"at":[18,19],"const":2}],"at":[0,19],"call":"divide","result":"real"},"values":[{"at":[22,24],"const":10}]}}},"profile":"s1ql/1"}
+
+## divided-by-zero
+src.process.pid / 0 = 'Infinity'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,32],"missing":false,"op":"eq","test":{"at":[0,19],"const":"Infinity"},"values":[{"at":[22,32],"const":"Infinity"}]}}},"profile":"s1ql/1"}
+
+## divided-by-a-zero-field
+(src.process.pid / dst.port.number) = 'Infinity'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,48],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,48],"missing":false,"op":"eq","test":{"at":[1,34],"choose":[[{"at":[1,34],"missing":false,"op":"eq","test":{"at":[19,34],"field":"dst.port.number"},"values":[{"at":[1,34],"const":0}]},{"at":[1,34],"const":"Infinity"}]],"else":{"args":[{"at":[1,16],"field":"src.process.pid"},{"at":[19,34],"field":"dst.port.number"}],"at":[1,34],"call":"divide","result":"real"}},"values":[{"at":[38,48],"const":"Infinity"}]}}},"profile":"s1ql/1"}
+
+## remainder
+dst.port.number % 10 = 3
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,24],"missing":false,"op":"eq","test":{"args":[{"at":[0,15],"field":"dst.port.number"},{"at":[18,20],"const":10}],"at":[0,20],"call":"modulo","result":{"id":"s1ql:remainder-sign","open":["truncate","floor"],"reason":"No page says whether the remainder of a negative number has its sign or that of the divisor."}},"values":[{"at":[23,24],"const":3}]}}},"profile":"s1ql/1"}
+
+## plus-joins-a-text
+src.process.name + '!' = 'a!'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,29],"missing":false,"op":"eq","test":{"args":[{"at":[0,16],"field":"src.process.name"},{"at":[19,22],"const":"!"}],"at":[0,22],"call":"concat"},"values":[{"at":[25,29],"const":"a!"}]}}},"profile":"s1ql/1"}
+
+## ternary
+(dst.port.number > 100 ? 'high' : 'low') = 'high'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,49],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,49],"missing":false,"op":"eq","test":{"at":[1,39],"choose":[[{"at":[1,22],"missing":false,"op":"gt","test":{"at":[1,16],"field":"dst.port.number"},"values":[{"at":[19,22],"const":100}]},{"at":[25,31],"const":"high"}]],"else":{"at":[34,39],"const":"low"}},"values":[{"at":[43,49],"const":"high"}]}}},"profile":"s1ql/1"}
+
+## ternary-on-a-number
+(dst.port.number ? 'y' : 'n') = 'n'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,35],"missing":false,"op":"eq","test":{"at":[1,28],"choose":[[{"at":[1,16],"missing":false,"negated":true,"op":"eq","test":{"at":[1,16],"field":"dst.port.number"},"values":[{"at":[1,16],"const":""},{"at":[1,16],"const":0},{"at":[1,16],"const":false}]},{"at":[19,22],"const":"y"}]],"else":{"at":[25,28],"const":"n"}},"values":[{"at":[32,35],"const":"n"}]}}},"profile":"s1ql/1"}
+
+## abs
+abs(src.process.pid - 10) = 5
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,29],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[4,19],"field":"src.process.pid"},{"at":[22,24],"const":10}],"at":[4,24],"call":"subtract"}],"at":[0,25],"call":"abs"},"values":[{"at":[28,29],"const":5}]}}},"profile":"s1ql/1"}
+
+## ceiling
+ceiling(src.process.pid / 2) = 3
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,32],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[8,23],"field":"src.process.pid"},{"at":[26,27],"const":2}],"at":[8,27],"call":"divide","result":"real"}],"at":[0,28],"call":"ceil"},"values":[{"at":[31,32],"const":3}]}}},"profile":"s1ql/1"}
+
+## floor
+floor(src.process.pid / 2) = 2
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,30],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,30],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[6,21],"field":"src.process.pid"},{"at":[24,25],"const":2}],"at":[6,25],"call":"divide","result":"real"}],"at":[0,26],"call":"floor"},"values":[{"at":[29,30],"const":2}]}}},"profile":"s1ql/1"}
+
+## sqrt
+sqrt(src.process.pid) = 3
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,25],"missing":false,"op":"eq","test":{"args":[{"at":[5,20],"field":"src.process.pid"}],"at":[0,21],"call":"sqrt"},"values":[{"at":[24,25],"const":3}]}}},"profile":"s1ql/1"}
+
+## exp
+exp(src.process.pid) = 1
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,24],"missing":false,"op":"eq","test":{"args":[{"at":[4,19],"field":"src.process.pid"}],"at":[0,20],"call":"exp"},"values":[{"at":[23,24],"const":1}]}}},"profile":"s1ql/1"}
+
+## ln
+ln(src.process.pid) = 0
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,23],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,23],"missing":false,"op":"eq","test":{"args":[{"at":[3,18],"field":"src.process.pid"}],"at":[0,19],"call":"log"},"values":[{"at":[22,23],"const":0}]}}},"profile":"s1ql/1"}
+
+## log-base-ten
+log(src.process.pid) > 1.5
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,26],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,26],"missing":false,"op":"gt","test":{"args":[{"at":[4,19],"field":"src.process.pid"}],"at":[0,20],"base":10,"call":"log"},"values":[{"at":[23,26],"const":1.5,"type":"real"}]}}},"profile":"s1ql/1"}
+
+## log-of-a-base
+log(src.process.pid, 2) = 3
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,27],"missing":false,"op":"eq","test":{"args":[{"at":[4,19],"field":"src.process.pid"}],"at":[0,23],"base":2,"call":"log"},"values":[{"at":[26,27],"const":3}]}}},"profile":"s1ql/1"}
+
+## pow
+pow(src.process.pid, 2) = 9
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,27],"missing":false,"op":"eq","test":{"args":[{"at":[4,19],"field":"src.process.pid"},{"at":[21,22],"const":2}],"at":[0,23],"call":"pow"},"values":[{"at":[26,27],"const":9}]}}},"profile":"s1ql/1"}
+
+## min
+min(src.process.pid, 10) = 5
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,28],"missing":false,"op":"eq","test":{"at":[0,24],"id":"s1ql:least-missing","open":[{"args":[{"at":[4,19],"field":"src.process.pid"},{"at":[21,23],"const":10}],"call":"least"},{"choose":[[{"all":[{"present":{"at":[4,19],"field":"src.process.pid"}},{"present":{"at":[21,23],"const":10}}]},{"args":[{"at":[4,19],"field":"src.process.pid"},{"at":[21,23],"const":10}],"call":"least"}]]}],"reason":"No page says what min and max of two values give when one is null."},"values":[{"at":[27,28],"const":5}]}}},"profile":"s1ql/1"}
+
+## max
+max(src.process.pid, 10) = 20
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,29],"missing":false,"op":"eq","test":{"at":[0,24],"id":"s1ql:least-missing","open":[{"args":[{"at":[4,19],"field":"src.process.pid"},{"at":[21,23],"const":10}],"call":"greatest"},{"choose":[[{"all":[{"present":{"at":[4,19],"field":"src.process.pid"}},{"present":{"at":[21,23],"const":10}}]},{"args":[{"at":[4,19],"field":"src.process.pid"},{"at":[21,23],"const":10}],"call":"greatest"}]]}],"reason":"No page says what min and max of two values give when one is null."},"values":[{"at":[27,29],"const":20}]}}},"profile":"s1ql/1"}
+
+## len
+len(src.process.name) = 3
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,25],"missing":false,"op":"eq","test":{"args":[{"at":[4,20],"field":"src.process.name"}],"at":[0,21],"call":"length","unit":{"id":"s1ql:length-unit","open":["utf16","char"],"reason":"The documentation says characters, not whether one outside the basic plane counts twice."}},"values":[{"at":[24,25],"const":3}]}}},"profile":"s1ql/1"}
+
+## len-method
+src.process.cmdline.len() > 3
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,29],"missing":false,"op":"gt","test":{"args":[{"at":[0,25],"field":"src.process.cmdline"}],"at":[0,25],"call":"length","unit":{"id":"s1ql:length-unit","open":["utf16","char"],"reason":"The documentation says characters, not whether one outside the basic plane counts twice."}},"values":[{"at":[28,29],"const":3}]}}},"profile":"s1ql/1"}
+
+## lower
+lower(src.process.name) = 'cmd.exe'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,35],"missing":false,"op":"eq","test":{"args":[{"at":[6,22],"field":"src.process.name"}],"at":[0,23],"call":"lower","case":{"id":"s1ql:case-mapping","open":["simple","full"],"reason":"The documentation says all letters, not by which Unicode case mapping."}},"values":[{"at":[26,35],"const":"cmd.exe"}]}}},"profile":"s1ql/1"}
+
+## upper
+upper(src.process.name) = 'CMD.EXE'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,35],"missing":false,"op":"eq","test":{"args":[{"at":[6,22],"field":"src.process.name"}],"at":[0,23],"call":"upper","case":{"id":"s1ql:case-mapping","open":["simple","full"],"reason":"The documentation says all letters, not by which Unicode case mapping."}},"values":[{"at":[26,35],"const":"CMD.EXE"}]}}},"profile":"s1ql/1"}
+
+## string
+string(dst.port.number) = '443'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,31],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,31],"missing":false,"op":"eq","test":{"args":[{"at":[7,22],"field":"dst.port.number"}],"at":[0,23],"call":"cast","to":"string"},"values":[{"at":[26,31],"const":"443"}]}}},"profile":"s1ql/1"}
+
+## number
+number(src.process.name) = 5
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,28],"missing":false,"op":"eq","test":{"at":[0,24],"choose":[[{"present":{"at":[7,23],"field":"src.process.name"}},{"args":[{"at":[7,23],"field":"src.process.name"}],"call":"cast","to":"real"}]],"else":{"const":0}},"values":[{"at":[27,28],"const":5}]}}},"profile":"s1ql/1"}
+
+## number-of-absent-is-zero
+number(src.process.name) = 0
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,28],"missing":false,"op":"eq","test":{"at":[0,24],"choose":[[{"present":{"at":[7,23],"field":"src.process.name"}},{"args":[{"at":[7,23],"field":"src.process.name"}],"call":"cast","to":"real"}]],"else":{"const":0}},"values":[{"at":[27,28],"const":0}]}}},"profile":"s1ql/1"}
+
+## isempty
+isempty(src.process.name)
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,25],"missing":true,"op":"eq","test":{"at":[8,24],"field":"src.process.name"},"values":[{"const":""}]}}},"profile":"s1ql/1"}
+
+## isempty-negated
+!isempty(src.process.name)
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,26],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,26],"not":{"at":[1,26],"settle":{"at":[1,26],"missing":true,"op":"eq","test":{"at":[9,25],"field":"src.process.name"},"values":[{"const":""}]}}}}},"profile":"s1ql/1"}
+
+## isblank
+isblank(src.process.name)
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,25],"case":"exact","dialect":"java","missing":true,"op":"regex","span":"whole","test":{"at":[8,24],"field":"src.process.name"},"values":[{"id":"s1ql:blank","open":[{"const":"^[ \\t\\n\\r\\f]*$"},{"const":"^[\\t-\\r \\u001c-\\u001f\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*$"}],"reason":"The documentation says only whitespace, not ASCII or Unicode."}]}}},"profile":"s1ql/1"}
+
+## bool
+bool(src.process.pid)
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,21],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,21],"id":"s1ql:empty-text-truth","open":[{"at":[0,21],"missing":false,"negated":true,"op":"eq","test":{"at":[5,20],"field":"src.process.pid"},"values":[{"at":[0,21],"const":""},{"at":[0,21],"const":0},{"at":[0,21],"const":false}]},{"at":[0,21],"missing":false,"negated":true,"op":"eq","test":{"at":[5,20],"field":"src.process.pid"},"values":[{"at":[0,21],"const":0},{"at":[0,21],"const":false}]}],"reason":"SentinelOne's references say an empty text is false, and the public documentation says that every text is true."}}},"profile":"s1ql/1"}
+
+## bool-negated
+!bool(src.process.pid)
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,22],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,22],"not":{"at":[1,22],"settle":{"at":[1,22],"id":"s1ql:empty-text-truth","open":[{"at":[1,22],"missing":false,"negated":true,"op":"eq","test":{"at":[6,21],"field":"src.process.pid"},"values":[{"at":[1,22],"const":""},{"at":[1,22],"const":0},{"at":[1,22],"const":false}]},{"at":[1,22],"missing":false,"negated":true,"op":"eq","test":{"at":[6,21],"field":"src.process.pid"},"values":[{"at":[1,22],"const":0},{"at":[1,22],"const":false}]}],"reason":"SentinelOne's references say an empty text is false, and the public documentation says that every text is true."}}}}},"profile":"s1ql/1"}
+
+## trim
+trim(src.process.name) = 'a'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,28],"missing":false,"op":"eq","test":{"args":[{"at":[5,21],"field":"src.process.name"}],"at":[0,22],"call":"trim","side":"both"},"values":[{"at":[25,28],"const":"a"}]}}},"profile":"s1ql/1"}
+
+## ltrim-characters
+ltrim(src.process.name, 'ab') = 'ca'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,36],"missing":false,"op":"eq","test":{"args":[{"at":[6,22],"field":"src.process.name"}],"at":[0,29],"call":"trim","chars":"ab","side":"start"},"values":[{"at":[32,36],"const":"ca"}]}}},"profile":"s1ql/1"}
+
+## rtrim
+rtrim(src.process.name) = ' a'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,30],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,30],"missing":false,"op":"eq","test":{"args":[{"at":[6,22],"field":"src.process.name"}],"at":[0,23],"call":"trim","side":"end"},"values":[{"at":[26,30],"const":" a"}]}}},"profile":"s1ql/1"}
+
+## substr-drops
+substr(src.process.name, 2) = 'cd'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,34],"missing":false,"op":"eq","test":{"args":[{"at":[7,23],"field":"src.process.name"},{"at":[0,27],"const":2}],"at":[0,27],"call":"substring","unit":{"id":"s1ql:length-unit","open":["utf16","char"],"reason":"The documentation says characters, and does not say whether one outside the basic plane counts once or twice."}},"values":[{"at":[30,34],"const":"cd"}]}}},"profile":"s1ql/1"}
+
+## substr-takes
+substr(src.process.name, 1, 2) = 'bc'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,37],"missing":false,"op":"eq","test":{"args":[{"at":[7,23],"field":"src.process.name"},{"at":[0,30],"const":1},{"at":[0,30],"const":2}],"at":[0,30],"call":"substring","unit":{"id":"s1ql:length-unit","open":["utf16","char"],"reason":"The documentation says characters, and does not say whether one outside the basic plane counts once or twice."}},"values":[{"at":[33,37],"const":"bc"}]}}},"profile":"s1ql/1"}
+
+## replace-any-case
+replace(src.process.name, 'A+', 'x') = 'xb'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,43],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,43],"missing":false,"op":"eq","test":{"args":[{"at":[8,24],"field":"src.process.name"},{"at":[0,36],"const":"A+"},{"at":[0,36],"const":"x"}],"at":[0,36],"call":"replace","case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"dialect":"java","first":false},"values":[{"at":[39,43],"const":"xb"}]}}},"profile":"s1ql/1"}
+
+## timebucket
+timebucket('1m') = 1767225600000000000
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,38],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,38],"missing":false,"op":"eq","test":{"args":[{"at":[0,16],"field":"$time"}],"at":[0,16],"call":"bin","width":"1m"},"values":[{"args":[{"at":[19,38],"const":1767225600000000000}],"at":[19,38],"call":"cast","to":"time","unit":"1ns"}]}}},"profile":"s1ql/1"}
+
+## net-ip
+net_ip(dst.ip.address)
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,22],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,22],"missing":false,"op":"cidr","test":{"at":[7,21],"field":"dst.ip.address"},"values":[{"const":"0.0.0.0/0"},{"const":"::/0"}]}}},"profile":"s1ql/1"}
+
+## net-ipv4
+net_ipv4(dst.ip.address)
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,24],"missing":false,"op":"cidr","test":{"at":[9,23],"field":"dst.ip.address"},"values":[{"const":"0.0.0.0/0"}]}}},"profile":"s1ql/1"}
+
+## net-ipv6
+net_ipv6(dst.ip.address)
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,24],"missing":false,"op":"cidr","test":{"at":[9,23],"field":"dst.ip.address"},"values":[{"const":"::/0"}]}}},"profile":"s1ql/1"}
+
+## net-ipsubnet
+net_ipsubnet(dst.ip.address, '10.0.0.0/8')
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,42],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,42],"missing":false,"op":"cidr","test":{"at":[13,27],"field":"dst.ip.address"},"values":[{"at":[29,41],"const":"10.0.0.0/8"}]}}},"profile":"s1ql/1"}
+
+## net-rfc1918
+net_rfc1918(dst.ip.address)
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,27],"missing":false,"op":"cidr","test":{"at":[12,26],"field":"dst.ip.address"},"values":[{"const":"10.0.0.0/8"},{"const":"172.16.0.0/12"},{"const":"192.168.0.0/16"},{"const":"127.0.0.0/8"}]}}},"profile":"s1ql/1"}
+
+## net-rfc1918-negated-keeps-absent
+!net_rfc1918(dst.ip.address)
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,28],"not":{"at":[1,28],"settle":{"at":[1,28],"missing":false,"op":"cidr","test":{"at":[13,27],"field":"dst.ip.address"},"values":[{"const":"10.0.0.0/8"},{"const":"172.16.0.0/12"},{"const":"192.168.0.0/16"},{"const":"127.0.0.0/8"}]}}}}},"profile":"s1ql/1"}
+
+## net-rfc4193
+net_rfc4193(dst.ip.address)
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,27],"missing":false,"op":"cidr","test":{"at":[12,26],"field":"dst.ip.address"},"values":[{"const":"fc00::/7"}]}}},"profile":"s1ql/1"}
