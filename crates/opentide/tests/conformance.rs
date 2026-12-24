@@ -382,7 +382,7 @@ fn query_document(outcome: &QueryOutcome) -> Json {
         ),
         ("rows", tree(&outcome.rows)),
         ("truncated", Json::Bool(outcome.truncated)),
-        ("partial", Json::Bool(outcome.partial)),
+        ("partial", Json::Bool(!outcome.completeness.is_complete())),
         ("warnings", tree(&outcome.warnings)),
         ("vendor_query_id", text(&outcome.vendor_query_id)),
         ("sent", text(&outcome.sent)),

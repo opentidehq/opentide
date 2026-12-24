@@ -542,6 +542,16 @@ jobs:
         if: steps.bins.outputs.xtask == 'true'
         run: target/debug/xtask check-languages
 
+      # Every platform answers each duty of xtask/src/duties.rs. It reads the files only.
+      - name: Platform duties
+        if: steps.bins.outputs.xtask == 'true'
+        run: target/debug/xtask check-duties
+
+      # COVERAGE.md is the fault catalogue's: a stale one failed only the nightly.
+      - name: The fault catalogue's coverage table
+        if: steps.bins.outputs.xtask == 'true'
+        run: target/debug/xtask corpus coverage --check
+
       - name: Deploy cassettes
         if: steps.bins.outputs.xtask == 'true'
         run: target/debug/xtask cassettes check

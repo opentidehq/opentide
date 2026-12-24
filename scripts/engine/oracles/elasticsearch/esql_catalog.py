@@ -38,6 +38,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run
 
 ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+from compared import compared  # noqa: E402
 
 # A literal for each parameter type, most common first.
 LITERALS = [
@@ -263,6 +265,7 @@ def main() -> int:
                 f"{line}\t{kind}\t{name}\tcatalog:{_yes_no(listed)}\tobserved:{_yes_no(seen)}\t{run.one_line(detail)[:400]}"
             )
     print(f"# {line}: {len(rows)} names, {bad} disagree with the catalog", file=sys.stderr)
+    compared("oracle.elasticsearch.esql-catalog", len(rows))
     return 1 if bad else 0
 
 

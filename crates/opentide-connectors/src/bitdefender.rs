@@ -1231,20 +1231,18 @@ fn unread(message: String, located: impl Fn(DeployFailure) -> DeployFailure) -> 
     DeployError::rule(located(DeployFailure::new(RULE_LOOKUP_FAILED, message)))
 }
 
-/// The listing of a request whose UUID names no marker: an adoption must
-/// be looked up, so it fails [`RULE_LOOKUP_FAILED`] and nothing is written;
-/// any other request has nothing to find.
-fn unmarked(request: &DeployRequest) -> Result<adopt::Listing, DeployFailure> {
-    if request.adopt {
-        return Err(DeployFailure::new(
-            RULE_LOOKUP_FAILED,
-            format!(
-                "{:?} is not a UUID, so no marker can name it",
-                request.rule_id
-            ),
-        ));
-    }
-    Ok(adopt::Listing::Complete(Vec::new()))
+/// Why a request whose UUID names no marker is not looked up: an adoption is
+/// decided by its marker alone, so it fails [`RULE_LOOKUP_FAILED`] and
+/// nothing is written. Never an empty listing, which would say the tenant was
+/// read (a recorded rule answered not found is looked for by its id instead).
+fn unmarked(request: &DeployRequest) -> DeployFailure {
+    DeployFailure::new(
+        RULE_LOOKUP_FAILED,
+        format!(
+            "{:?} is not a UUID, so no marker can name it",
+            request.rule_id
+        ),
+    )
 }
 
 impl Lookup<'_> {
@@ -1255,7 +1253,10 @@ impl Lookup<'_> {
     fn created(&self, id: &str) {
         let listed = Listed {
             id: id.to_owned(),
-            uuids: vec![self.uuid.to_owned()],
+            uuids: marker::is_uuid(self.uuid)
+                .then(|| self.uuid.to_owned())
+                .into_iter()
+                .collect(),
             kind: Some(self.kind),
         };
         self.marked.record(self.tenant, id, listed);
@@ -1606,21 +1607,25 @@ impl Bitdefender {
                     .unwrap_or_default()
                     .to_owned()
             };
-            let lookup = marker::is_uuid(&uuid).then(|| Lookup {
-                marked: &self.marked,
-                tenant,
-                uuid: &uuid,
-                kind: compiled.kind,
-                named: &request.rule_id,
-                bound: &request.bound_elsewhere,
-                seam: request.adopt || request.uuid.is_some(),
-            });
+            // A recorded rule's marker that is not a UUID names no rule, but the
+            // listing still says whether the recorded id is gone.
+            let lookup =
+                (marker::is_uuid(&uuid) || !request.adopt && request.uuid.is_some()).then(|| {
+                    Lookup {
+                        marked: &self.marked,
+                        tenant,
+                        uuid: &uuid,
+                        kind: compiled.kind,
+                        named: &request.rule_id,
+                        bound: &request.bound_elsewhere,
+                        seam: request.adopt || request.uuid.is_some(),
+                    }
+                });
             let find = |gone: Option<String>| {
                 let (lookup, client) = (&lookup, &client);
                 async move {
                     let Some(lookup) = lookup else {
-                        return unmarked(request)
-                            .map_err(|failure| DeployError::rule(located(failure)));
+                        return Err(DeployError::rule(located(unmarked(request))));
                     };
                     let read = lookup.listing(client, gone.as_deref()).await;
                     read.map_err(|error| tenant_failure(tenant_error(error, tenant)))?
@@ -2113,7 +2118,7 @@ enum ListError {
 /// [`list_rules`], its failed call kept as it is.
 async fn list_rules_calls(client: &Client<'_>) -> Result<Vec<Json>, ListError> {
     let mut rules = Vec::new();
-    let mut total = 0_u64;
+    let mut census = crate::paging::Census::new();
     let mut page = 1;
     loop {
         let result = client
@@ -2121,6 +2126,12 @@ async fn list_rules_calls(client: &Client<'_>) -> Result<Vec<Json>, ListError> {
             .await
             .map_err(ListError::Call)?;
         let (items, pages) = list_page(&result).map_err(ListError::Read)?;
+        for rule in &items {
+            let id = rule.get("id").and_then(Json::as_str);
+            census = census.item(id.map(|id| id.trim().to_owned())).0;
+        }
+        // Repeated ones too: two items for one id are drift's to refuse
+        // ([`held_rule`]).
         rules.extend(items);
         // A page with no `total` leaves completeness to `pagesCount`
         // (bitdefender-1.0 leaves the envelope unverified); one whose total
@@ -2128,14 +2139,14 @@ async fn list_rules_calls(client: &Client<'_>) -> Result<Vec<Json>, ListError> {
         let Some(listed) = listed_total(&result) else {
             return Err(ListError::Read(AuditError::new(AuditFailure::Unreadable)));
         };
-        total = total.max(listed);
+        census = census.total(listed);
         if page >= pages {
             // A listing that ends short of the total the console reports is
             // not complete: a rule missing from it must never read as no rule.
-            return if total > distinct(&rules) {
-                Err(ListError::Read(AuditError::new(AuditFailure::Unreadable)))
-            } else {
+            return if census.whole() {
                 Ok(rules)
+            } else {
+                Err(ListError::Read(AuditError::new(AuditFailure::Unreadable)))
             };
         }
         if page >= LIST_PAGE_LIMIT {
@@ -2155,23 +2166,6 @@ fn listed_total(result: &Json) -> Option<u64> {
         Some(Json::UInt(total)) => Some(*total),
         Some(_) => None,
     }
-}
-
-/// How many rules *rules* holds, each id once (an item without a textual id
-/// counts on its own).
-fn distinct(rules: &[Json]) -> u64 {
-    let mut ids = std::collections::BTreeSet::new();
-    let unnamed = rules
-        .iter()
-        .filter(|rule| match rule.get("id").and_then(Json::as_str) {
-            Some(id) => {
-                ids.insert(id.trim());
-                false
-            }
-            None => true,
-        })
-        .count();
-    u64::try_from(ids.len() + unnamed).unwrap_or(u64::MAX)
 }
 
 /// [`list_marked`] with each rule's kind, its failed call kept as it is.

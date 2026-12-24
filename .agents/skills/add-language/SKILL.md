@@ -150,9 +150,9 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
 - [ ] Its place: `xtask/layers.toml` (a query language is `foundation` tier 2, beside
   `opentide-cql`, unless it reads another language's grammar, as Lucene reads kuery's) and the
   `WORKSPACE` graph and crate count of `xtask/src/layers.rs`'s test; `cargo xtask check-layers`.
-- [ ] Its name in `scripts/engine/check-io-free.sh` and in `scripts/ci/changes.py`'s
-  `PARSER_CRATES` (without it, its pull requests never run the WASM job, where 1 MB-stack failures
-  show).
+- [ ] Its name in `scripts/ci/changes.py`'s `PARSER_CRATES` (without it, its pull requests never
+  run the WASM job, where 1 MB-stack failures show). `scripts/engine/check-io-free.sh` measures it
+  with no edit.
 - [ ] `SyntaxKind`, the lexer, the grammar into the one tree, and `src/<id>.ungram` with
   `src/generated/ast.rs` from `cargo xtask codegen`, as [`parser`](../parser/SKILL.md) lays them
   out: no second parser and no highlight-only tree. A plain `parses(text)` that builds the tree

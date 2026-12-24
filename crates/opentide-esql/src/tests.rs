@@ -140,6 +140,70 @@ fn unknown_function_is_diagnosed() {
     );
 }
 
+/// Each subquery that asks for `_id` keeps it (#4810); one that does not is
+/// where the finding is.
+#[test]
+fn metadata_id_of_subqueries() {
+    let at = |query: &str| -> Vec<u32> {
+        analyze(query)
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == codes::ESQL_METADATA_ID)
+            .map(|d| d.range.start.character)
+            .collect()
+    };
+    for query in [
+        "FROM (FROM a METADATA _id), (FROM b METADATA _id)",
+        "FROM (FROM a METADATA _id), (FROM b METADATA _index, _id) | WHERE x == 1",
+        "FROM (FROM (FROM a METADATA _id))",
+        "FROM (FROM a METADATA _id), (FROM b | STATS c = COUNT(*) BY d)",
+        "FROM (FROM a), (FROM b) | STATS c = COUNT(*)",
+        "FROM a, (FROM b METADATA _id) METADATA _id",
+    ] {
+        assert_eq!(at(query), [0; 0], "{query}");
+    }
+    assert_eq!(at("FROM (FROM a METADATA _id), (FROM b)"), [29]);
+    assert_eq!(
+        at("FROM (FROM a METADATA _id), (FROM b METADATA _index)"),
+        [36]
+    );
+    // The index the query reads itself needs the query's own clause.
+    assert_eq!(at("FROM a, (FROM b METADATA _id)"), [0]);
+}
+
+/// A misspelt command is one finding, wherever it is (#4810).
+#[test]
+fn an_unknown_command_in_parentheses_is_no_parse_error() {
+    for command in [
+        "WHER x == 1",
+        "WHER f(x) == (1)",
+        "WHER x",
+        "WHER x == \")\"",
+    ] {
+        for query in [
+            format!("FROM a METADATA _id | {command}"),
+            format!("FROM a METADATA _id | FORK ({command}) (LIMIT 1)"),
+            format!("FROM a METADATA _id | FORK (LIMIT 1) (LIMIT 2 | {command})"),
+            format!("FROM a METADATA _id | FORK ({command} | LIMIT 1) (LIMIT 1) | KEEP y"),
+            format!("FROM (FROM a METADATA _id | {command}), (FROM b METADATA _id) | LIMIT 1"),
+        ] {
+            let found: Vec<String> = analyze(&query)
+                .diagnostics
+                .into_iter()
+                .map(|d| d.code)
+                .filter(|code| code != codes::ESQL_UNAVAILABLE)
+                .collect();
+            assert_eq!(found, [codes::ESQL_UNKNOWN_COMMAND], "{query}");
+        }
+    }
+    // A bracket that is not there is still missing.
+    let found = analyze("FROM a | FORK (WHER x == 1").diagnostics;
+    assert!(
+        found.iter().any(|d| d.code == codes::ESQL_PARSE_ERROR),
+        "{found:?}"
+    );
+}
+
 #[test]
 fn metadata_id_advisory_only_for_non_aggregating_from() {
     assert!(codes_of("FROM logs-* | WHERE a == 1").contains(&codes::ESQL_METADATA_ID.to_string()));

@@ -336,9 +336,15 @@ pub fn host_info() -> Value {
 
 /// What `opentide validate --file` reports on `file` of the workspace at
 /// `root`, on disk, placed in `text` (the file's text, without a byte-order
-/// mark): the object checks the server reports for an open document. A
-/// configuration that does not resolve stops the checks: none.
-pub fn validate_file(root: &Path, file: &Path, text: &str) -> Vec<opentide_core::Diagnostic> {
+/// mark): the object checks the server reports for an open document, then
+/// the engine's `analysis` of the text, a fault both find once. A
+/// configuration that does not resolve stops the checks: the analysis alone.
+pub fn validate_file(
+    root: &Path,
+    file: &Path,
+    text: &str,
+    analysis: &[opentide_core::Diagnostic],
+) -> Vec<opentide_core::Diagnostic> {
     let mut checks = crate::checks::RootChecks::default();
     let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
     let found = checks.findings(
@@ -348,25 +354,30 @@ pub fn validate_file(root: &Path, file: &Path, text: &str) -> Vec<opentide_core:
         0,
         0,
     );
-    crate::checks::engine_diagnostics(text, found.get(&checks.resolve(&file)))
+    crate::checks::object_diagnostics(text, found.get(&checks.resolve(&file)), analysis)
 }
 
 /// What `validate` reports on the Tide object `text` of `file`, a file no
 /// workspace holds (no `objects/` or `.opentide/` above it), placed in
 /// `text`: the object checked in a workspace of its own, as the server
 /// checks a document outside every root, so a reference to an object it
-/// does not hold is `invalid_ref`.
-pub fn validate_standalone(file: &Path, text: &str) -> Vec<opentide_core::Diagnostic> {
+/// does not hold is `invalid_ref`. The engine's `analysis` of the text
+/// follows, as in [`validate_file`].
+pub fn validate_standalone(
+    file: &Path,
+    text: &str,
+    analysis: &[opentide_core::Diagnostic],
+) -> Vec<opentide_core::Diagnostic> {
     let mut checks = crate::checks::RootChecks::default();
     let root = PathBuf::from(crate::session::VIRTUAL_ROOT);
     let mut buffers = crate::checks::Buffers::default();
     let Some(placed) = checks.standalone_path(&root, &buffers, &file.display().to_string(), text)
     else {
-        return Vec::new();
+        return analysis.to_vec();
     };
     buffers.files.insert(placed.clone(), text.to_string());
     let found = checks.findings(&root, buffers, vec![placed.clone()], 0, 0);
-    crate::checks::engine_diagnostics(text, found.get(&checks.resolve(&placed)))
+    crate::checks::object_diagnostics(text, found.get(&checks.resolve(&placed)), analysis)
 }
 
 /// What `opentide validate` reports on every object of the workspace at
@@ -391,10 +402,17 @@ impl ObjectFindings {
     }
 
     /// The findings on `file`, placed in `text` (its text, without a
-    /// byte-order mark).
-    pub fn for_file(&self, file: &Path, text: &str) -> Vec<opentide_core::Diagnostic> {
+    /// byte-order mark), then the engine's `analysis` of it, a fault both
+    /// find once.
+    pub fn for_file(
+        &self,
+        file: &Path,
+        text: &str,
+        analysis: &[opentide_core::Diagnostic],
+    ) -> Vec<opentide_core::Diagnostic> {
         let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
-        crate::checks::engine_diagnostics(text, self.found.get(&self.checks.resolve(&file)))
+        let found = self.found.get(&self.checks.resolve(&file));
+        crate::checks::object_diagnostics(text, found, analysis)
     }
 }
 

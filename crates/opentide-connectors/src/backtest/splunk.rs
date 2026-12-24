@@ -1423,26 +1423,7 @@ fn truthy(value: Option<&Json>) -> bool {
 /// or `FATAL`: an array of `{type, text}`, or an object keyed by the type. The
 /// type is read, never the text.
 fn warns(messages: &Json) -> bool {
-    const LEVELS: [&str; 3] = ["warn", "error", "fatal"];
-    match messages {
-        Json::Array(messages) => messages.iter().any(|message| {
-            message
-                .get("type")
-                .and_then(Json::as_str)
-                .is_some_and(|kind| LEVELS.contains(&kind.to_ascii_lowercase().as_str()))
-        }),
-        Json::Object(_) => LEVELS.iter().any(|level| {
-            messages
-                .get(level)
-                .or_else(|| messages.get(&level.to_ascii_uppercase()))
-                .is_some_and(|held| match held {
-                    Json::Array(held) => !held.is_empty(),
-                    Json::Null => false,
-                    _ => true,
-                })
-        }),
-        _ => false,
-    }
+    !crate::completeness::splunk(Some(messages)).is_complete()
 }
 
 /// What a job's entry says (`content`), by field name.

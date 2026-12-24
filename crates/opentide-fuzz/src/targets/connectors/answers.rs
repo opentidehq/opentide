@@ -17,9 +17,9 @@
 //!   the tenant echoes the request back or not (`oracles::no_secret`);
 //! - a listing in honest pages comes back whole: each item once and in order,
 //!   for every connector that follows `paging.rs` (ARM's and Graph's links,
-//!   Datadog's cursor, Carbon Black Cloud's offsets, the listing of
-//!   SentinelOne's STAR rules and CrowdStrike's correlation rules by opentide
-//!   marker); with a link back to the
+//!   Datadog's cursor, Carbon Black Cloud's offsets, and the listings deploy
+//!   finds a rule in by its opentide marker: SentinelOne's, CrowdStrike's,
+//!   Datadog's, Graylog's, Bitdefender's and HarfangLab's YARA files); with a link back to the
 //!   first page or to another host, a prefix of that or an error, and no
 //!   request to the other host.
 
@@ -240,6 +240,10 @@ fn paged_style(task: Task, platform: PlatformId) -> Option<Style> {
         (Task::Query, PlatformId::CarbonBlackCloud) => Some(Style::Offset),
         (Task::List, PlatformId::SentinelOne) => Some(Style::StarCursor),
         (Task::List, PlatformId::Crowdstrike) => Some(Style::FalconOffset),
+        (Task::List, PlatformId::Datadog) => Some(Style::DatadogRules),
+        (Task::List, PlatformId::Graylog) => Some(Style::GraylogDefinitions),
+        (Task::List, PlatformId::Bitdefender) => Some(Style::GravityZoneRules),
+        (Task::List, PlatformId::Harfanglab) => Some(Style::HarfangLabFiles),
         _ => None,
     }
 }
@@ -256,9 +260,12 @@ fn draw_mode(
         let links = matches!(style, Style::Links(..));
         // A cursor names no host: its spoilt form is a cursor that comes back.
         let cursor = matches!(style, Style::StarCursor);
-        // Falcon's pages are of the 100 ids asked for: more than two pages'
-        // worth for its listing to page at all.
-        let most = if style == Style::FalconOffset {
+        // Falcon's, Datadog's and Graylog's pages are of the 100 asked for:
+        // more than two pages' worth for the listing to page at all.
+        let most = if matches!(
+            style,
+            Style::FalconOffset | Style::DatadogRules | Style::GraylogDefinitions
+        ) {
             250
         } else {
             25
@@ -323,6 +330,10 @@ fn draw_task(
             | PlatformId::Elastic
             | PlatformId::SentinelOne
             | PlatformId::Crowdstrike
+            | PlatformId::Datadog
+            | PlatformId::Graylog
+            | PlatformId::Bitdefender
+            | PlatformId::Harfanglab
     ) {
         tasks.push(Task::List);
     }
@@ -460,6 +471,10 @@ async fn perform(
                 }
             }
             PlatformId::SentinelOne | PlatformId::Crowdstrike => marked(platform, cx).await,
+            PlatformId::Datadog
+            | PlatformId::Graylog
+            | PlatformId::Bitdefender
+            | PlatformId::Harfanglab => counted(platform, cx).await,
             _ => recorded(
                 &opentide_connectors::elastic::Elastic
                     .find_rules(cx, inputs.page, inputs.per_page)
@@ -497,6 +512,41 @@ async fn marked(platform: PlatformId, cx: TenantContext<'_>) -> Said {
         }
         Err(error) => failed(&error),
     }
+}
+
+/// Deploy's listings that end on the vendor's own count (`paging::Census`),
+/// as the ids each read, in order.
+async fn counted(platform: PlatformId, cx: TenantContext<'_>) -> Said {
+    use opentide_connectors::{bitdefender, datadog, graylog, harfanglab};
+    use opentide_core::json::Json;
+    let ids: Vec<String> = match platform {
+        PlatformId::Datadog => {
+            let listing = match datadog::Datadog::new().session(cx) {
+                Ok(session) => session.list_rules().await,
+                Err(error) => Err(error),
+            };
+            match listing {
+                Ok(rules) => rules.into_iter().map(|rule| rule.id).collect(),
+                Err(error) => return failed(&format!("{error:?}")),
+            }
+        }
+        PlatformId::Graylog => match graylog::listed_ids(&graylog::Client::new(cx)).await {
+            Ok(ids) => ids,
+            Err(error) => return failed(&error),
+        },
+        PlatformId::Bitdefender => {
+            let client = bitdefender::Client::new(cx, bitdefender::pacer());
+            match bitdefender::list_rules(&client).await {
+                Ok(rules) => return listed(&rules),
+                Err(error) => return failed(&format!("{error:?}")),
+            }
+        }
+        _ => match harfanglab::yara::list_files(harfanglab::Client::new(cx)).await {
+            Ok(files) => files.into_iter().filter_map(|file| file.id).collect(),
+            Err(error) => return failed(&error),
+        },
+    };
+    listed(&ids.into_iter().map(Json::Str).collect::<Vec<_>>())
 }
 
 /// A listing's items as a result.
@@ -718,6 +768,20 @@ mod tests {
         }
     }
 
+    /// The Rust files under *dir*, in its folders too.
+    fn sources(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(dir).expect("a folder").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                found.extend(sources(&path));
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                found.push(path);
+            }
+        }
+        found
+    }
+
     #[test]
     fn every_connector_that_follows_paging_rs_has_a_paged_mode() {
         // The connector files that read `paging.rs`, and the platform each
@@ -729,19 +793,21 @@ mod tests {
             ("carbon_black.rs", PlatformId::CarbonBlackCloud),
             ("sentinel_one.rs", PlatformId::SentinelOne),
             ("crowdstrike.rs", PlatformId::Crowdstrike),
+            ("bitdefender.rs", PlatformId::Bitdefender),
+            ("graylog.rs", PlatformId::Graylog),
+            ("harfanglab/yara.rs", PlatformId::Harfanglab),
         ];
         let dir =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../opentide-connectors/src");
         let mut found = 0;
-        for entry in std::fs::read_dir(&dir)
-            .expect("the connectors' sources")
-            .flatten()
-        {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let uses = entry.path().extension().is_some_and(|ext| ext == "rs")
-                && !matches!(name.as_str(), "paging.rs" | "misp.rs")
-                && std::fs::read_to_string(entry.path())
-                    .is_ok_and(|text| text.contains("paging::"));
+        for path in sources(&dir) {
+            let name = path
+                .strip_prefix(&dir)
+                .expect("a file of the folder")
+                .to_string_lossy()
+                .replace('\\', "/");
+            let uses = !matches!(name.as_str(), "paging.rs" | "misp.rs")
+                && std::fs::read_to_string(&path).is_ok_and(|text| text.contains("paging::"));
             if !uses {
                 continue;
             }
@@ -1082,6 +1148,33 @@ mod tests {
         );
         let looped = listed_over(PlatformId::SentinelOne, paged(Link::Back)).unwrap_err();
         assert!(looped.contains("repeated the cursor \"c1\""), "{looped}");
+    }
+
+    /// Deploy's listings that end on the vendor's own count come back whole
+    /// over honest pages, at each size around a page's end.
+    #[test]
+    fn the_listings_that_end_on_a_total_come_back_whole() {
+        for (platform, counts) in [
+            (PlatformId::Datadog, [0, 99, 100, 101, 250]),
+            (PlatformId::Graylog, [0, 99, 100, 101, 250]),
+            (PlatformId::Bitdefender, [0, 2, 3, 4, 11]),
+            (PlatformId::Harfanglab, [0, 2, 3, 4, 11]),
+        ] {
+            let style = paged_style(Task::List, platform).expect("a paged listing");
+            for count in counts {
+                let paged = Paged {
+                    ids: (0..count).map(|n| format!("item-{n:03}")).collect(),
+                    size: 3,
+                    style,
+                    link: Link::Honest,
+                };
+                assert_eq!(
+                    listed_over(platform, paged),
+                    Ok((0..count).collect()),
+                    "{platform}: {count} rules"
+                );
+            }
+        }
     }
 
     /// The listing of CrowdStrike's correlation rules by opentide marker, over

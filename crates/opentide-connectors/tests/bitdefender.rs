@@ -412,6 +412,26 @@ fn update_sends_the_whole_payload_and_keeps_the_binding() {
     assert_eq!(outcome.failure, None);
 }
 
+/// What a block stopped setting is sent empty, not left out, so
+/// `updateCustomRule` cannot keep the tenant's: no `tags`, no `targets`, no
+/// `filters`.
+#[test]
+fn an_update_sends_what_the_block_no_longer_sets_empty() {
+    let run = Run::new();
+    run.state()
+        .rules
+        .insert(FIRST_ID.to_owned(), json!({"name": "old", "tags": ["old"]}));
+    let mut bare = update(FIRST_ID);
+    bare.compiled.tags.clear();
+    bare.compiled.targets = None;
+    bare.compiled.settings.shift_remove("filters");
+    run.deploy(&bare).unwrap();
+    let params = &run.state().calls[0]["params"];
+    assert_eq!(params["tags"], json!([]));
+    assert_eq!(params["targets"], json!({}));
+    assert_eq!(params["settings"]["filters"], json!([]));
+}
+
 #[test]
 fn disablement_is_an_update_with_status_zero() {
     let run = Run::new();
@@ -1785,8 +1805,10 @@ fn a_create_refused_for_its_name_adopts_the_rule_that_carries_the_marker() {
     let platform = bitdefender::Bitdefender::default();
     let run = Run::new();
     // A listing the run already holds, from before the rule appeared, is
-    // read again.
-    run.send(&platform, &adoption(Operation::Create)).unwrap();
+    // read again. Another rule's: one the run itself created with this marker
+    // would still count, and make two.
+    let primed = DeployRequest::new(OTHER_UUID, Operation::Create, create_body()).adopting();
+    run.send(&platform, &primed).unwrap();
     run.state().rules.clear();
     run.hold(HELD_ID, name, &[marker(UUID)]);
     let request = DeployRequest::new("", Operation::Create, create_body());
@@ -2376,6 +2398,24 @@ fn a_recorded_rule_not_found_that_is_still_listed_fails_the_lookup() {
         assert_eq!(failed.failure.field("rule_id"), Some(GONE));
         assert!(failed.partial.is_none());
     }
+}
+
+/// The same for a request whose marker is not a UUID: the listing is read for
+/// the id whatever the marker (deployment-state, "Adoption").
+#[test]
+fn a_rule_whose_marker_is_not_a_uuid_is_gone_only_when_the_listing_lacks_it() {
+    use opentide_connectors::connector::{DeployRequest, Operation};
+    let run = Run::new();
+    run.hold(GONE, "Out of reach", &[]);
+    run.script(|body| answer(200, &error(&body["id"], -32002, "Resource not found", None)));
+    let request =
+        DeployRequest::new(GONE, Operation::Update, create_body()).marked("not-a-uuid", Vec::new());
+    let failed = run
+        .send(&bitdefender::Bitdefender::default(), &request)
+        .unwrap_err();
+    assert_eq!(run.methods(), ["updateCustomRule", "getCustomRulesList"]);
+    assert_eq!(failed.failure.code, bitdefender::RULE_LOOKUP_FAILED);
+    assert!(failed.partial.is_none());
 }
 
 /// The rule such a request creates again is the one the rest of the run finds

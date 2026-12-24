@@ -17,9 +17,9 @@ use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
-    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DELETE_PASSES, DeployError,
-    DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope, Deployer, LiveCheck,
-    LiveValidator, Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest,
+    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, Completeness, DELETE_PASSES,
+    DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope, Deployer,
+    LiveCheck, LiveValidator, Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest,
     QueryRunner, Retired, Row, StagedDelete, TenantContext, TimeWindow, probe_verdict, quoted_code,
     utc_z,
 };
@@ -270,7 +270,10 @@ impl Lookup<'_> {
     fn created(&self, id: &str) {
         let marked = Marked {
             id: id.to_owned(),
-            uuids: vec![self.uuid.to_owned()],
+            uuids: marker::is_uuid(self.uuid)
+                .then(|| self.uuid.to_owned())
+                .into_iter()
+                .collect(),
         };
         self.marked.record(self.tenant, id, marked);
     }
@@ -538,7 +541,9 @@ impl SentinelOne {
         )
         .await?;
         match answer.status {
-            200 => Ok(QueryValidation::Ran),
+            200 if crate::completeness::answered(&answer.body, "/data/status") => {
+                Ok(QueryValidation::Ran)
+            }
             400 => Ok(QueryValidation::Refused(refusal_detail(&answer))),
             status => Err(SentinelOneError::Unforeseen {
                 status,
@@ -587,16 +592,16 @@ impl SentinelOne {
             Some(bytes),
         )
         .await?;
+        let mut answer = answer;
         let mut data = data(&answer, &tenant)?;
         let query_id = query_id_of(&data);
         let ping = format!("{}{PING_PATH}", setup.url);
         let mut delay = FIRST_POLL_DELAY;
         while !finished(&data, &tenant)? {
             let Some(id) = &query_id else {
-                return Err(ConnectorError::refused(
+                return Err(crate::completeness::not_understood(
                     PLATFORM,
                     &tenant,
-                    Some(answer.status),
                     format!("SentinelOne returned no query id on {tenant}"),
                     None,
                 ));
@@ -625,8 +630,17 @@ impl SentinelOne {
                     .extend_pairs([("queryId", id.as_str())])
                     .finish()
             );
-            let answer = Self::call(cx, &setup, crate::transport::Method::GET, &url, None).await?;
+            answer = Self::call(cx, &setup, crate::transport::Method::GET, &url, None).await?;
             data = self::data(&answer, &tenant)?;
+        }
+        if crate::completeness::listing(&answer.body, "/data/data", serde_json::Value::is_array)
+            .is_none()
+        {
+            return Err(crate::completeness::unanswered(
+                PLATFORM,
+                &tenant,
+                "SentinelOne",
+            ));
         }
         let names = names_of(&data);
         let rows = rows_of(&data, &names);
@@ -636,7 +650,8 @@ impl SentinelOne {
             columns: names.into_iter().map(QueryColumn::named).collect(),
             rows: rows.into_iter().take(request.limit).collect(),
             truncated,
-            partial: false,
+            // PowerQuery has no signal of an incomplete answer opentide knows.
+            completeness: Completeness::Complete,
             warnings,
             vendor_query_id: query_id,
             sent: (sent != request.text.trim()).then_some(sent),
@@ -922,6 +937,14 @@ fn finished(data: &Data, tenant: &str) -> Result<bool, ConnectorError> {
 /// The `data` of a PowerQuery answer, or the refusal it is.
 fn data(answer: &Answer, tenant: &str) -> Result<Data, ConnectorError> {
     let Some(reply) = answer.read::<Reply>() else {
+        if answer.status == 200 {
+            return Err(crate::completeness::not_understood(
+                PLATFORM,
+                tenant,
+                format!("SentinelOne did not answer the PowerQuery on {tenant} with JSON"),
+                answer.not_json_detail(),
+            ));
+        }
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
@@ -945,8 +968,8 @@ fn data(answer: &Answer, tenant: &str) -> Result<Data, ConnectorError> {
             .filter(|text| !text.is_empty());
         let text: String = answer.text().chars().take(500).collect();
         let detail = detail.or((!text.is_empty()).then_some(text));
-        if answer.status == 401 {
-            // The API token, not the query: the tenant's failure (#1658, E8).
+        if crate::error::refuses_credential(answer.status) {
+            // The API token or its role, not the query: the tenant's failure (#1658, E8).
             let reason = detail
                 .map(|detail| format!(": {detail}"))
                 .unwrap_or_default();
@@ -954,7 +977,10 @@ fn data(answer: &Answer, tenant: &str) -> Result<Data, ConnectorError> {
                 PLATFORM,
                 tenant,
                 Some(answer.status),
-                format!("SentinelOne refused the API token on {tenant} (HTTP 401){reason}"),
+                format!(
+                    "SentinelOne refused the API token on {tenant} (HTTP {}){reason}",
+                    answer.status
+                ),
             ));
         }
         return Err(ConnectorError::refused(
@@ -1719,8 +1745,7 @@ impl SentinelOne {
             ))
         };
         let mut marked = Vec::new();
-        let mut listed = std::collections::BTreeSet::new();
-        let mut total = 0;
+        let mut census = crate::paging::Census::new();
         let mut cursor: Option<String> = None;
         let mut pages = crate::paging::Pages::new(LIST_PAGE_CAP);
         let mut seen = crate::paging::Seen::new();
@@ -1756,20 +1781,23 @@ impl SentinelOne {
                     answer.not_json_detail(),
                 ));
             };
-            listed.extend(page.ids);
-            total = total.max(page.total.unwrap_or(0));
+            for id in page.ids {
+                census = census.item(Some(id)).0;
+            }
             marked.extend(page.marked);
+            census = census.total(page.total.unwrap_or(0));
             let Some(next) = page.next else {
                 // A listing that ends short of the total the console counts
                 // is not the whole scope: a rule it left out could carry the
                 // marker (deployment-state, the end of a listing).
-                if total > listed.len() as u64 {
+                if !census.whole() {
                     return Err(failed(
                         Some(answer.status),
                         format!(
                             "the listing of the STAR rules on {tenant} ended after {} rules of \
-                             the {total} SentinelOne counts",
-                            listed.len()
+                             the {} SentinelOne counts",
+                            census.held(),
+                            census.expected()
                         ),
                         None,
                     ));
@@ -1880,18 +1908,23 @@ impl Deployer for SentinelOne {
             };
             let tenant = cx.tenant.label.tenant.as_str();
             let forget = |id: &str| self.marked.forget(tenant, id);
-            let lookup = marker::is_uuid(&uuid).then(|| Lookup {
-                marked: &self.marked,
-                tenant,
-                uuid: &uuid,
-                bound: &request.bound_elsewhere,
-            });
+            // A recorded rule's marker that is not a UUID names no rule, but the
+            // listing still says whether the recorded id is gone.
+            let lookup =
+                (marker::is_uuid(&uuid) || !request.adopt && request.uuid.is_some()).then(|| {
+                    Lookup {
+                        marked: &self.marked,
+                        tenant,
+                        uuid: &uuid,
+                        bound: &request.bound_elsewhere,
+                    }
+                });
             let find = |gone: Option<String>| {
                 let lookup = &lookup;
                 async move {
                     match lookup {
                         Some(lookup) => lookup.listing(self, cx, gone.as_deref()).await,
-                        None => unmarked(request, tenant),
+                        None => Err(unmarked(request, tenant)),
                     }
                 }
             };
@@ -2080,24 +2113,22 @@ fn retire_error(error: SentinelOneError, tenant: &str) -> DeployError {
     .into_deploy(tenant)
 }
 
-/// The listing of a request whose UUID names no marker: an adoption must be
-/// looked up, so it fails [`RULE_LOOKUP_FAILED`] and nothing is written; any
-/// other request has nothing to find.
-fn unmarked(request: &DeployRequest, tenant: &str) -> Result<Listing, DeployError> {
-    if request.adopt {
-        return Err(DeployError::rule(
-            DeployFailure::new(
-                RULE_LOOKUP_FAILED,
-                format!(
-                    "{:?} is not a UUID, so no marker can name it",
-                    request.rule_id
-                ),
-            )
-            .with_field("platform", PLATFORM)
-            .with_field("tenant", tenant),
-        ));
-    }
-    Ok(Listing::Complete(Vec::new()))
+/// Why a request whose UUID names no marker is not looked up: an adoption is
+/// decided by its marker alone, so it fails [`RULE_LOOKUP_FAILED`] and
+/// nothing is written. Never an empty listing, which would say the tenant was
+/// read (a recorded rule answered not found is looked for by its id instead).
+fn unmarked(request: &DeployRequest, tenant: &str) -> DeployError {
+    DeployError::rule(
+        DeployFailure::new(
+            RULE_LOOKUP_FAILED,
+            format!(
+                "{:?} is not a UUID, so no marker can name it",
+                request.rule_id
+            ),
+        )
+        .with_field("platform", PLATFORM)
+        .with_field("tenant", tenant),
+    )
 }
 
 impl SentinelOne {
@@ -3005,7 +3036,7 @@ mod tests {
                 "{body}"
             );
         }
-        assert!(summary(200, "<html>").starts_with("refused: SentinelOne did not answer"));
+        assert!(summary(200, "<html>").starts_with("other: SentinelOne did not answer"));
     }
 
     #[test]
