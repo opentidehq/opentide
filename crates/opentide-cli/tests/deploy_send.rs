@@ -18560,8 +18560,8 @@ fn a_rule_the_tip_has_still_to_promote_is_production_s() {
 /// #4644 (deployment-state 1.47): the pull request that deployed a rule took
 /// its file back, or left the tenant out, and merged for its other changes.
 /// The push writes no shard for its copy, which the record keeps for the
-/// staging cleanup; one whose rule may be in a file that does not read goes to
-/// the shard, as production's.
+/// staging cleanup, as it does that of a rule that may be in a file that does
+/// not read.
 #[test]
 fn a_push_leaves_a_rule_the_default_branch_does_not_have_to_the_cleanup() {
     let uuid = "00000000-0000-4000-8099-000000004644";
@@ -18579,7 +18579,7 @@ fn a_push_leaves_a_rule_the_default_branch_does_not_have_to_the_cleanup() {
         ("the rule", has.clone(), true),
         ("no rule", rule("Other", other, "Other.", &block("")), false),
         ("another tenant", elsewhere, false),
-        ("an unread file", "name: [\n".to_owned(), true),
+        ("an unread file", "name: [\n".to_owned(), false),
     ] {
         let ws = workspace(
             "graylog",

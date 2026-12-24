@@ -379,7 +379,7 @@ fn not_yet_productions(
     let id = before.0.get(platform, tenant).unwrap_or_default();
     !derived(platform, id)
         && before.1.get(platform, tenant).is_none()
-        && answers.has(platform, tenant) == Some(false)
+        && answers.has(platform, tenant) != Some(true)
 }
 
 /// Whether a merged binding of another id than the shard's stays with the

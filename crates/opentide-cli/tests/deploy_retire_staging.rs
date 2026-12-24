@@ -1080,6 +1080,19 @@ fn a_merged_copy_of_a_rule_the_tip_does_not_have_is_pruned_on_a_release_tenant()
         assert!(calls.is_empty(), "{rules:?}: {calls:?}");
         assert!(recorded, "{rules:?}");
     }
+    // A tenant the configuration no longer has takes no delete, and fails no
+    // run: its record is kept.
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let toml = ws
+        .path()
+        .join(".opentide/configurations/platforms/bitdefender.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(&toml, text.replace("\"lab\"", "\"renamed\"")).unwrap();
+    let record = write_record(ws.path(), UUID, COPY, true, "");
+    commit_tip(ws.path());
+    let report = retire(ws.path(), &Args::default(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(record.exists());
     // A tip that does not read may have it: nothing is deleted.
     let (report, recorded, calls) = ran(gone, Some("name: [unclosed\n"), false);
     assert_ne!(report.outcome.exit_code, ExitCode::Success, "{report:?}");

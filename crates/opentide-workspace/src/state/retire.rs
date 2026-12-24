@@ -227,7 +227,8 @@ pub struct Facts<'f> {
     /// prune).
     pub tip_targets: &'f dyn Fn(&str, &str) -> Answer,
     /// Whether the tip holds this record's rule with a block that selects
-    /// `(platform, tenant)`, whatever its status: asked of a tenant that
+    /// `(platform, tenant)`, whatever its status, or the tenant is no longer
+    /// configured, so nothing can be deleted there: asked of a tenant that
     /// accepts `RELEASE`, whose binding only merged changes list and no
     /// shard binds.
     pub tip_has: &'f dyn Fn(&str, &str) -> Answer,

@@ -975,7 +975,14 @@ impl Retiring<'_> {
         let targets = |platform: &str, tenant: &str| {
             self.routes(uuid, (platform, tenant), StatusStrategy::Preview)
         };
+        // A tenant the configuration no longer has takes no delete: its
+        // binding is kept, not a failure of every run.
         let has = |platform: &str, tenant: &str| -> Answer {
+            let tables =
+                opentide_compile::plan::tenants(self.compile.config, &PlatformKey::new(platform));
+            if tables.iter().all(|table| table.name != tenant) {
+                return Ok(true);
+            }
             let rules = self.rules.as_ref().map_err(Clone::clone)?;
             Ok(super::deploy_send::selects(
                 &self.compile,

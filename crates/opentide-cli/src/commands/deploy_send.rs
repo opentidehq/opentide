@@ -540,8 +540,8 @@ pub(crate) fn fold_before_planning(
     };
     // A rule its pull request took back before the merge has no file here, nor
     // has one merged after the commit this push deploys: the record keeps its
-    // copy (#4644). One that may be in a file that does not read is taken for
-    // production's.
+    // copy (#4644), as that of one that may be in a file that does not read,
+    // which this push does not deploy either.
     let has_rule = |uuid: &str, at: (&str, &str)| {
         let rules = rules.get_or_init(|| derived::workspace_rules(workspace));
         derived::unread_rule(workspace, rules, uuid)

@@ -485,11 +485,11 @@ fn into_shard(
     let outcome = if stored {
         match shard.get(platform, tenant).map(str::to_owned) {
             // The change took the rule back before it merged, or merged after
-            // the commit this push deploys: in the shard, nothing would ever
+            // the commit this push deploys, or the rule's file does not read: in the shard, nothing would ever
             // delete the first. The record keeps both (deployment-state 1.47):
             // the push of the second moves it, and the staging cleanup, which
             // reads the tip, prunes the first.
-            None if production_deploys(platform, tenant, ProductionCopy::Rule) == Some(false) => {
+            None if production_deploys(platform, tenant, ProductionCopy::Rule) != Some(true) => {
                 return Ok(Some(Outcome::Kept));
             }
             None => {

@@ -1455,7 +1455,7 @@ fn a_sysdig_binding_stays_whole_while_productions_rule_cannot_be_read() {
 /// only when production has the rule for the tenant. Without it (its change
 /// took the rule back before the merge, or merged after the commit this push
 /// deploys) the binding stays with all its changes, and a later push that has
-/// the rule moves it; an answer that cannot be read is production's.
+/// the rule moves it. So does one whose rule cannot be read.
 #[test]
 fn a_merged_binding_of_a_rule_production_does_not_have_stays_out_of_the_shard() {
     let merged = (1, Merged::MergedIntoDefault);
@@ -1482,26 +1482,18 @@ fn a_merged_binding_of_a_rule_production_does_not_have_stays_out_of_the_shard() 
         record.validate().expect("a valid record");
         outcome(&folded)
     };
-    for has in [Some(true), None] {
-        let (mut record, mut shard) = (bound(S1, "41", &[change(1, 2)]), shard());
-        assert_eq!(fold_with(&mut record, &mut shard, has), Outcome::Moved);
-        assert_eq!(shard.get(S1, T), Some("41"), "{has:?}");
+    for has in [Some(false), None] {
+        let (mut record, mut empty) = (bound(S1, "41", &[change(1, 2)]), shard());
+        assert_eq!(fold_with(&mut record, &mut empty, has), Outcome::Kept);
+        assert_eq!(empty.get(S1, T), None, "{has:?}");
+        assert_eq!(record.get(S1, T), Some("41"), "{has:?}");
+        assert_eq!(states(&record), [(1, true)], "{has:?}");
+        assert!(record.duplicates.is_empty(), "{has:?}");
+        let moved = fold_with(&mut record, &mut empty, Some(true));
+        assert_eq!(moved, Outcome::Moved, "{has:?}");
+        assert_eq!(empty.get(S1, T), Some("41"), "{has:?}");
         assert!(record.is_empty(), "{has:?}");
     }
-    let (mut record, mut empty) = (bound(S1, "41", &[change(1, 2)]), shard());
-    assert_eq!(
-        fold_with(&mut record, &mut empty, Some(false)),
-        Outcome::Kept
-    );
-    assert_eq!(empty.get(S1, T), None);
-    assert_eq!(record.get(S1, T), Some("41"));
-    assert_eq!(states(&record), [(1, true)]);
-    assert!(record.duplicates.is_empty());
-    assert_eq!(
-        fold_with(&mut record, &mut empty, Some(true)),
-        Outcome::Moved
-    );
-    assert_eq!(empty.get(S1, T), Some("41"));
     let mut empty = shard();
     // Another open change deploys the rule still.
     let mut record = bound(S1, "41", &[change(1, 2), change(2, 3)]);
