@@ -413,7 +413,7 @@ impl Lowering<'_> {
             if i < last {
                 // The last map is the stage's.
                 let (span, via) = self.place(one);
-                table.plan = table.plan.at(span, &via);
+                table.plan = self.session.eased(table.plan.at(span, &via));
             }
         }
         Ok(table)

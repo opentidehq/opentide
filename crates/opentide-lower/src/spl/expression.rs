@@ -149,6 +149,18 @@ const BROKEN: &str = "%([^0-9A-Fa-f]|[0-9A-Fa-f][^0-9A-Fa-f]|[0-9A-Fa-f]?$)";
 /// How large a term may be to be written twice.
 const TWICE: usize = 400;
 
+/// How deep one expression may nest: a module has 64 levels, and the plan
+/// around the expression some of them.
+const DEEP: usize = 36;
+
+fn levels(of: &Json) -> usize {
+    match &of.kind {
+        Is::List(items) => 1 + items.iter().map(levels).max().unwrap_or(0),
+        Is::Object(members) => 1 + members.iter().map(|(_, v)| levels(v)).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
 fn parts(of: &Json) -> usize {
     match &of.kind {
         Is::List(items) => 1 + items.iter().map(parts).sum::<usize>(),
@@ -238,7 +250,14 @@ impl Lowering<'_> {
             Cond::Xor(a, b) => {
                 let a = Term::bool(Predicate::settle(self.cond(a, table, grammar)));
                 let b = Term::bool(Predicate::settle(self.cond(b, table, grammar)));
-                is(a, Op::Eq(None), b).negated()
+                let made = is(a, Op::Eq(None), b).negated();
+                if levels(made.draft()) > DEEP {
+                    let (span, via) = self.at(of.range());
+                    let unknown = Boxed::new("xor", Why::Unsupported, vec![Argument::Row]);
+                    Predicate::truth(Term::boxed(unknown).at(span, &via))
+                } else {
+                    made
+                }
             }
             Cond::One(node) => match grammar {
                 Grammar::Search => self.search_test(node, table),
@@ -379,7 +398,8 @@ impl Lowering<'_> {
                 for (join, side) in joins.iter().zip(sides) {
                     let right = self.value(side, table);
                     value = self.operate(*join, value, right);
-                    if parts(value.term.draft()) > 20_000 {
+                    let made = value.term.draft();
+                    if parts(made) > 20_000 || levels(made) > DEEP {
                         return self.unknown(of, table).into();
                     }
                 }
@@ -589,7 +609,12 @@ impl Lowering<'_> {
             None => None,
         };
         if let Some(made) = made {
-            return made;
+            return match &made {
+                Made::Value(value) if levels(value.term.draft()) > DEEP => {
+                    self.unknown(of, table).into()
+                }
+                _ => made,
+            };
         }
         let args = args
             .iter()

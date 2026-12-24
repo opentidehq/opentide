@@ -182,6 +182,44 @@ mod spl {
         assert!(unknown.contains("\"unresolved\""), "{unknown}");
     }
 
+    fn levels(of: &serde_json::Value) -> usize {
+        match of {
+            serde_json::Value::Array(all) => 1 + all.iter().map(levels).max().unwrap_or(0),
+            serde_json::Value::Object(all) => 1 + all.values().map(levels).max().unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    /// `opentide-mir` reads 64 levels. A long search stays under them, by plans
+    /// of their own for its stages and a box for an expression that nests more.
+    #[test]
+    fn a_long_search_nests_little() {
+        let of =
+            |join: &str, one: fn(usize) -> String| (0..70).map(one).collect::<Vec<_>>().join(join);
+        for search in [
+            format!("index=main | eval x={}", of("+", |i| format!("f{i}"))),
+            format!("index=main | eval x={}", of(".", |i| format!("f{i}"))),
+            format!("index=main | eval {}", of(", ", |i| format!("x=x+{i}"))),
+            format!("index=main {}", of(" ", |i| format!("| eval x=x+{i}"))),
+            format!("index=main | where {}", of(" XOR ", |i| format!("f{i}=1"))),
+            format!("index=main | where {}", of(" OR ", |i| format!("f{i}=1"))),
+            format!(
+                "index=main | eval x={}f{}",
+                "lower(".repeat(50),
+                ")".repeat(50)
+            ),
+        ] {
+            let lowered = lower(&search, &Context::default()).unwrap();
+            assert_eq!(lowered.gave_up, None, "{search}");
+            let module = serde_json::from_str(&lowered.module.write()).unwrap();
+            assert!(
+                levels(&module) <= 64,
+                "{} levels: {search}",
+                levels(&module)
+            );
+        }
+    }
+
     /// Without the user's zone, where a day begins is open.
     #[test]
     fn a_zone_nobody_gave_is_open() {
