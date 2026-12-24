@@ -1929,8 +1929,8 @@ jobs:
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
   # The TypeScript clients' tests against the native, worker and WASI servers, only when
-  # packages/ or the browser module change (`ts_packages`) and on every push: they check the
-  # client, not the parser. The native servers build in a target directory of their own, at the
+  # packages/, the browser module, the language server or the workspace change (`ts_packages`)
+  # and on every push: they check the client and the server without a disk, not the parser. The native servers build in a target directory of their own, at the
   # same time as the two modules: the release profile's link-time optimisation leaves cores idle.
   ts-packages:
     name: TypeScript clients (native, worker, WASI)

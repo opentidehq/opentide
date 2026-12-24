@@ -3038,3 +3038,155 @@ fn the_target_tips_files_are_the_folders_at_any_depth() {
         ]
     );
 }
+
+/// The files the commit holds and the work tree does not, under the folders
+/// asked for: from a sparse index too, and in a folder outside the one the
+/// search starts in. Not another folder's of a longer name, nor one that is
+/// there.
+#[test]
+fn the_files_only_the_commit_holds_are_listed() {
+    for sparse_index in ["--no-sparse-index", "--sparse-index"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        git_cmd(&root, &["init", "-q", "-b", "main"]);
+        write(&root, "ws/rules/top.yaml", "a: 1\n");
+        write(&root, "ws/rules/removed.yaml", "a: 2\n");
+        write(&root, "ws/rules/team/deep/r.yaml", "a: 3\n");
+        write(&root, "ws/rules/team/deep/r.txt", "a: 4\n");
+        write(&root, "ws/rules-old/r.yaml", "a: 5\n");
+        write(&root, "shared/s.yaml", "a: 6\n");
+        commit(&root, "all");
+        let start = root.join("ws");
+        let left_out = |folders: &[&str]| {
+            let folders: Vec<PathBuf> = folders.iter().map(|folder| root.join(folder)).collect();
+            git::left_out_files(&start, &|_| None, &folders, &|name| {
+                name.rsplit_once('.').is_some_and(|(_, end)| end == "yaml")
+            })
+            .unwrap()
+            .into_iter()
+            .map(|file| {
+                let path = file.path.strip_prefix(&root).unwrap().to_path_buf();
+                let text = String::from_utf8(file.bytes.unwrap()).unwrap();
+                (path.to_str().unwrap().replace('\\', "/"), text)
+            })
+            .collect::<Vec<_>>()
+        };
+        let held = |path: &str, text: &str| (path.to_owned(), text.to_owned());
+        assert_eq!(left_out(&["ws/rules", "shared"]), []);
+        // The files directly in ws/rules, and no other folder.
+        git_cmd(
+            &root,
+            &[
+                "sparse-checkout",
+                "set",
+                "--cone",
+                sparse_index,
+                "ws/rules/none",
+            ],
+        );
+        std::fs::remove_file(root.join("ws/rules/removed.yaml")).unwrap();
+        let removed = held("ws/rules/removed.yaml", "a: 2\n");
+        let deep = held("ws/rules/team/deep/r.yaml", "a: 3\n");
+        let shared = held("shared/s.yaml", "a: 6\n");
+        let old = held("ws/rules-old/r.yaml", "a: 5\n");
+        assert_eq!(left_out(&["ws/rules"]), [removed.clone(), deep.clone()]);
+        assert_eq!(
+            left_out(&["ws/rules", "ws/rules/team", "shared"]),
+            [shared.clone(), removed.clone(), deep.clone()]
+        );
+        assert_eq!(
+            left_out(&["ws/rules/team/deep"]),
+            std::slice::from_ref(&deep)
+        );
+        // The repository itself, and a folder outside it.
+        assert_eq!(left_out(&[""]), [shared, removed, deep, old]);
+        assert_eq!(left_out(&["../elsewhere"]), []);
+    }
+}
+
+/// A link reads as the file of the commit it leads to; one that leads to
+/// anything else has no known content.
+#[cfg(unix)]
+#[test]
+fn a_link_only_the_commit_holds_reads_as_its_target() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "shared/r.yaml", "a: 1\n");
+    write(&root, "rules/kept.yaml", "a: 2\n");
+    for (name, target) in [
+        ("a.yaml", ".././shared//r.yaml"),
+        ("b.yaml", "a.yaml"),
+        ("c.yaml", "/shared/r.yaml"),
+        ("d.yaml", "../../shared/r.yaml"),
+        ("e.txt", "../shared/r.yaml"),
+        ("f.txt", "../shared"),
+    ] {
+        symlink(target, root.join("rules").join(name)).unwrap();
+    }
+    commit(&root, "links");
+    for name in ["a.yaml", "b.yaml", "c.yaml", "d.yaml", "e.txt", "f.txt"] {
+        std::fs::remove_file(root.join("rules").join(name)).unwrap();
+    }
+    let yaml = |name: &str| name.rsplit_once('.').is_some_and(|(_, end)| end == "yaml");
+    let files = git::left_out_files(&root, &|_| None, &[root.join("rules")], &yaml).unwrap();
+    let files: Vec<(String, Option<&[u8]>)> = (files.iter())
+        .map(|file| {
+            let name = file.path.file_name().unwrap().to_str().unwrap();
+            (name.to_owned(), file.bytes.as_deref())
+        })
+        .collect();
+    let unknown = |name: &str| (name.to_owned(), None);
+    assert_eq!(
+        files,
+        [
+            ("a.yaml".to_owned(), Some(&b"a: 1\n"[..])),
+            unknown("b.yaml"),
+            unknown("c.yaml"),
+            unknown("d.yaml"),
+            unknown("f.txt"),
+        ]
+    );
+}
+
+#[test]
+fn no_file_is_left_out_without_a_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let ceiling = root.parent().unwrap().to_string_lossy().into_owned();
+    let env = move |name: &str| (name == "GIT_CEILING_DIRECTORIES").then(|| ceiling.clone());
+    let folders = [root.clone()];
+    let list = || git::left_out_files(&root, &env, &folders, &|_| true).unwrap();
+    assert_eq!(list(), []);
+    git_cmd(&root, &["init", "-q"]);
+    assert_eq!(list(), []);
+}
+
+/// A repository of SHA-256 names is not read: its commit is unknown, which is
+/// not one that holds nothing.
+#[test]
+fn a_commit_that_does_not_read_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "--object-format=sha256"]);
+    write(&root, "rules/a.yaml", "a: 1\n");
+    commit(&root, "all");
+    let folders = [root.join("rules")];
+    assert!(git::left_out_files(&root, &|_| None, &folders, &|_| true).is_err());
+}
+
+/// Scratch output is no rule (#4730), at the top of the folder or below it.
+#[test]
+fn debug_files_are_not_rule_paths() {
+    let paths = [
+        "objects/rules/a.yaml",
+        "objects/rules/a.debug.yaml",
+        "objects/rules/team/b.yml",
+        "objects/rules/team/b.debug.yml",
+    ]
+    .map(str::to_owned);
+    let (top, nested) = git::split_rule_paths(&paths, "objects/rules");
+    assert_eq!(top, ["objects/rules/a.yaml"]);
+    assert_eq!(nested, ["objects/rules/team/b.yml"]);
+}
