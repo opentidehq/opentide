@@ -85,7 +85,9 @@ const TEXTS: &[(&str, bool)] = &[
     ("if($a,)", true),
     // Literals, windows, joins.
     ("$a = /x/ nocase or $b = /y\\/z/", false),
-    ("$a = /x/ /y/", false),
+    // A `/` after an operand divides, a regular expression's too (#4665).
+    ("$a = /x/ /y/", true),
+    ("$x = 100 / 2 // half", false),
     ("window_start window_end", false),
     ("first every", false),
     ("cross join $a, $b", false),
@@ -220,7 +222,7 @@ const TEXTS: &[(&str, bool)] = &[
     ("rule r { events: [1, 2] }", false),
     ("rule r { events: [,] }", true),
     ("rule r { events: [\"a\" \"b\"] }", true),
-    ("rule r { events: $a = /x/ /y/ }", false),
+    ("rule r { events: $a = /x/ /y/ }", true),
     ("rule r { events: $a = \"x\" nocase nocase }", true),
     ("rule r { events: f(1) nocase nocase }", true),
     ("rule r { events: f(1) = 1 nocase }", false),

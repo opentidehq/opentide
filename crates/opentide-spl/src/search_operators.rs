@@ -221,6 +221,11 @@ fn scan(
             i += 1;
             continue;
         }
+        // A comment is a blank: the field before it is still the field of a comparison after it.
+        if let Some(next) = crate::hidden::comment_end_at(source, i, end) {
+            i = next;
+            continue;
+        }
         if brackets == 0
             && let Some(next) = crate::hidden::skip_hidden_at(source, i, end)
         {
@@ -501,6 +506,25 @@ mod tests {
             .into_iter()
             .filter(|d| d.code == codes::SPL_SEARCH_OPERATOR)
             .collect()
+    }
+
+    /// A comment is a blank: it hides no operator after a field, and brings
+    /// none after what is no field (#4666).
+    #[test]
+    fn a_comment_before_the_operator_changes_no_finding() {
+        for (plain, commented) in [
+            ("index=a a == 1", "index=a a ``` c ``` == 1"),
+            ("index=a a == 1", "index=a a``` c ```== 1"),
+            (
+                "index=a a == 1",
+                "index=a ``` c ``` a ``` d ``` ``` e ``` == 1",
+            ),
+            ("index=a (b) == 1", "index=a (b) ``` c ``` == 1"),
+            ("index=a \"b\" == 1", "index=a \"b\" ``` c ``` == 1"),
+        ] {
+            assert_eq!(found(plain).len(), found(commented).len(), "{commented}");
+        }
+        assert_eq!(found("index=a a ``` c ``` == 1").len(), 1);
     }
 
     /// The source text a diagnostic's range covers.

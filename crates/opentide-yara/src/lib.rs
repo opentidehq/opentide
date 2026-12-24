@@ -49,6 +49,7 @@ pub fn paren_pairs(source: &str) -> Vec<(usize, usize)> {
 
 use opentide_core::{Diagnostic, LineIndex, Range, Severity, codes};
 use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans};
+use std::rc::Rc;
 use yara_x_parser::Parser;
 use yara_x_parser::ast::AST;
 
@@ -288,8 +289,14 @@ fn diagnostics_of(source: &str, ctx: &Context, ast: &AST<'_>) -> Vec<Diagnostic>
     } else {
         cst::significant_end(source)
     };
+    // Read only for a text with errors: `significant_end` collected them.
+    let tokens = if ast.errors().is_empty() {
+        Rc::default()
+    } else {
+        cst::parsed_leaves(source)
+    };
     findings.extend(ast.errors().iter().map(|e| {
-        let mut finding = errors::classify(e, source);
+        let mut finding = errors::classify(e, source, &tokens);
         if finding.start > last {
             (finding.start, finding.end) = (last, last);
         }

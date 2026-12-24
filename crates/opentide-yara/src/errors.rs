@@ -3,15 +3,18 @@
 //! where YARA-X's text does not name the fix.
 
 use crate::Finding;
+use crate::cst::{Tok, is_trivia};
 use opentide_core::{Severity, codes};
 use yara_x_parser::Span;
 use yara_x_parser::ast::{AST, Error as ParseError, Pattern, TextPattern};
+use yara_x_parser::cst::SyntaxKind;
 
-/// The diagnostic for one yara-x-parser error.
-pub fn classify(error: &ParseError, source: &str) -> Finding {
+/// The diagnostic for one yara-x-parser error of `source`, whose tokens are
+/// `tokens` ([`crate::cst::parsed_leaves`]).
+pub fn classify(error: &ParseError, source: &str, tokens: &[Tok]) -> Finding {
     let (code, message, span) = match error {
         ParseError::SyntaxError { message, span } => {
-            let code = if in_hex_string(source, span.start()) {
+            let code = if in_hex_string(tokens, span.start()) {
                 codes::YARA_HEX_STRING
             } else {
                 codes::YARA_PARSE_ERROR
@@ -31,7 +34,7 @@ pub fn classify(error: &ParseError, source: &str) -> Finding {
             (code, format!("YARA syntax error: {message}"), span)
         }
         // A jump bound past `u32`.
-        ParseError::InvalidInteger { message, span } if in_hex_string(source, span.start()) => (
+        ParseError::InvalidInteger { message, span } if in_hex_string(tokens, span.start()) => (
             codes::YARA_HEX_STRING,
             format!("invalid jump bound: {message}"),
             span,
@@ -118,26 +121,21 @@ fn rule_wildcard_before(source: &str, offset: usize) -> Option<(usize, usize)> {
         .then_some((word.len(), before.len()))
 }
 
-/// Whether `offset` falls inside a hex string: after `$id = {` on a strings
-/// line, before its `}`.
-fn in_hex_string(source: &str, offset: usize) -> bool {
-    let before = text_before(source, offset);
-    let Some((head, inside)) = before.rsplit_once('{') else {
-        return false;
-    };
-    if inside.contains('}') {
-        return false;
-    }
-    let Some(head) = head.trim_end().strip_suffix('=') else {
-        return false;
-    };
-    // The identifier before the `=` is a string's: its sigil is the last
-    // character that no name holds.
-    head.trim_end()
-        .chars()
+/// Whether `offset` falls inside a hex string: after `$id = {`, before its
+/// `}`. Read in the text's tokens (`tokens`, every one in source order), so a
+/// comment between them, or a brace inside one, counts for nothing.
+fn in_hex_string(tokens: &[Tok], offset: usize) -> bool {
+    let end = tokens.partition_point(|t| t.span().start() < offset);
+    let mut before = tokens
+        .iter()
+        .take(end)
         .rev()
-        .find(|&c| !(c.is_ascii_alphanumeric() || c == '_'))
-        == Some('$')
+        .map(Tok::kind)
+        .filter(|&kind| !is_trivia(kind));
+    before.find(|kind| matches!(kind, SyntaxKind::L_BRACE | SyntaxKind::R_BRACE))
+        == Some(SyntaxKind::L_BRACE)
+        && before.next() == Some(SyntaxKind::EQUAL)
+        && before.next() == Some(SyntaxKind::PATTERN_IDENT)
 }
 
 /// The text before `offset`, a byte offset yara-x-parser gives: an offset
@@ -153,12 +151,39 @@ fn text_before(source: &str, offset: usize) -> &str {
 mod tests {
     use super::*;
 
+    fn in_hex(source: &str, offset: usize) -> bool {
+        in_hex_string(&crate::cst::parsed_leaves(source), offset)
+    }
+
     #[test]
     fn hex_string_offsets() {
         let source = "rule a { strings: $h = { 01 ( 02 | [-] 03 ) } condition: $h }";
-        assert!(in_hex_string(source, source.find("[-]").unwrap()));
-        assert!(!in_hex_string(source, source.find("condition").unwrap()));
-        assert!(!in_hex_string(source, 9));
+        assert!(in_hex(source, source.find("[-]").unwrap()));
+        assert!(!in_hex(source, source.find("condition").unwrap()));
+        assert!(!in_hex(source, 9));
+    }
+
+    /// A comment anywhere around a hex string's opening changes nothing, nor
+    /// does a brace inside one (#4670).
+    #[test]
+    fn comments_around_a_hex_string_change_no_code() {
+        for hex in [
+            "$h = { }",
+            "$h = /* c */ { }",
+            "$h /* c */ = { }",
+            "$h = // c\n{ }",
+            "$h = // { c =\n{ }",
+            "$h = { /* { */ }",
+            "$ /* } */ = { }",
+        ] {
+            let source = format!("rule a {{ strings: {hex} condition: any of them }}");
+            let found = crate::diagnostics(&source, &crate::Context::default());
+            assert_eq!(
+                found.first().map(|d| d.code.as_ref()),
+                Some(codes::YARA_HEX_STRING),
+                "{hex}: {found:?}"
+            );
+        }
     }
 
     #[test]
@@ -184,11 +209,11 @@ mod tests {
     fn offsets_in_multi_byte_text() {
         let source = "rule é { strings: $h = { 01 [😀-] 02 } condition: $h }";
         let inside = source.find("[😀").unwrap() + 2;
-        assert!(in_hex_string(source, inside));
-        assert!(in_hex_string(source, inside + 1));
-        assert!(!in_hex_string(source, source.len() + 10));
+        assert!(in_hex(source, inside));
+        assert!(in_hex(source, inside + 1));
+        assert!(!in_hex(source, source.len() + 10));
         let unnamed = "rule a { strings: é = { 01";
-        assert!(!in_hex_string(unnamed, unnamed.len()));
+        assert!(!in_hex(unnamed, unnamed.len()));
         assert_eq!(text_before("é😀", 1), "");
         assert_eq!(text_before("é😀", 3), "é");
         assert_eq!(text_before("é😀", 99), "é😀");

@@ -1403,7 +1403,8 @@ pub(crate) fn keyword_span(node: &SyntaxNode) -> ByteSpan {
     let mut end = start;
     let several = matches!(node.kind(), K::INLINE_STATS_COMMAND | K::JOIN_COMMAND);
     // Lazy: a command of 100,000 names is read up to its first name.
-    for child in gates::tree_children(node) {
+    let keywords = || gates::tree_children(node).filter(|c| c.kind() != K::COMMENT);
+    for child in keywords() {
         if is_named(&child) || matches!(child.kind(), K::PIPE | K::L_PAREN) {
             break;
         }
@@ -1414,7 +1415,7 @@ pub(crate) fn keyword_span(node: &SyntaxNode) -> ByteSpan {
     }
     // The join's kind and the child after it (`JOIN`).
     if node.kind() == K::JOIN_COMMAND && join_kind(node).is_some() {
-        for kid in gates::tree_children(node).take(2) {
+        for kid in keywords().take(2) {
             end = end.max(element_span(&kid).end);
         }
     }
