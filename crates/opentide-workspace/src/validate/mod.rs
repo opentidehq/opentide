@@ -441,6 +441,11 @@ pub struct CompileFailure {
     pub field_path: Vec<String>,
 }
 
+/// The date of the HEAD commit of the checkout at a workspace's root (UTC),
+/// which the host reads (`opentide-compile`'s `git::head_date`): reading a
+/// repository is above this crate. `None` without a checkout or a commit.
+pub type HeadDate = fn(&Path) -> Option<jiff::civil::Date>;
+
 /// The compile check (#660), which the host supplies: the platform compilers
 /// sit above this crate (`opentide-compile`'s `validate::Compilers`, UC-2.2,
 /// #817). What a deploy would compile must compile.
@@ -1914,7 +1919,7 @@ fn prepare(ws: &Workspace, options: &Options<'_>, release: bool) -> Option<Prepa
     graph.exclusions.reference = options
         .compile_check
         .and_then(|compile| compile.reference_date(ws))
-        .unwrap_or(graph.exclusions.today);
+        .unwrap_or_else(|| ws.reference_date(graph.exclusions.today));
     let work = run.work();
     let object_workers = workers(work.len());
     let id_workers = if run.has(Check::IdUniqueness) {
@@ -3450,7 +3455,7 @@ impl Workspace {
         let (enabled, _) = enabled_platforms(resolved.get("platforms"));
         exclusions::Context {
             today,
-            reference: today,
+            reference: self.reference_date(today),
             tenants: exclusions::configured_tenants(resolved.get("platforms"), &enabled),
             file: std::sync::Arc::clone(&resolved.exclusions),
         }

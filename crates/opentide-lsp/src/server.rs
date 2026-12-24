@@ -264,6 +264,22 @@ static HOST: RwLock<Option<(String, String)>> = RwLock::new(None);
 static DRIFT_POLICY: RwLock<Option<&'static dyn opentide_workspace::validate::DriftPolicyCheck>> =
     RwLock::new(None);
 
+/// The host's reader of a checkout's HEAD date, process-wide.
+static HEAD_DATE: RwLock<Option<opentide_workspace::validate::HeadDate>> = RwLock::new(None);
+
+/// Register the host's reader of a checkout's HEAD date, which an exclusion's
+/// longest lifetime counts from as in `opentide validate`; without one the
+/// server counts from today. It reads a git repository, which is above this
+/// crate: `opentide lsp start` registers its own.
+pub fn set_head_date(read: opentide_workspace::validate::HeadDate) {
+    *HEAD_DATE.write().unwrap_or_else(|p| p.into_inner()) = Some(read);
+}
+
+/// The registered reader of the HEAD date.
+pub(crate) fn head_date() -> Option<opentide_workspace::validate::HeadDate> {
+    *HEAD_DATE.read().unwrap_or_else(|p| p.into_inner())
+}
+
 /// Register the host's check of the drift policy (`drift.toml`), which an open
 /// buffer of that file is then held to as `opentide validate` holds the
 /// file. The policy is read with path patterns that live above this crate,
