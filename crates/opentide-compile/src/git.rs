@@ -1894,6 +1894,117 @@ pub fn target_tip_files(
     files_at(&repo, workspace, &os, &tip_name, tip, folder)
 }
 
+/// A file the checked-out commit holds and the work tree does not
+/// ([`left_out_files`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftOut {
+    /// Where it would be.
+    pub path: PathBuf,
+    /// What it holds, through a symbolic link too; `None` when that is not
+    /// known: a partial clone does not hold it, or it is a submodule or a link
+    /// to anything but a file of the commit.
+    pub bytes: Option<Vec<u8>>,
+}
+
+/// The files under *folders* (absolute, their links resolved) that the
+/// checked-out commit holds and the work tree does not, by path: a sparse
+/// checkout left them out, or nobody committed their deletion. Of the files
+/// only those whose name is *wanted*; what may be a folder (a submodule, a
+/// link) whatever its name. None outside a checkout, or when HEAD names no
+/// commit that reads.
+///
+/// # Errors
+///
+/// A tree of the commit does not read.
+pub fn left_out_files(
+    start: &Path,
+    env: Env<'_>,
+    folders: &[PathBuf],
+    wanted: &dyn Fn(&str) -> bool,
+) -> Result<Vec<LeftOut>, GitError> {
+    use gix_diff::tree::recorder::Change;
+    let os = os_env(env);
+    let Some((top, _)) = discover_with(start, &os) else {
+        return Ok(Vec::new());
+    };
+    let repo = open_with(start, &os)?;
+    let Some(head) = head_commit(&repo) else {
+        return Ok(Vec::new());
+    };
+    let top = dunce::canonicalize(&top).unwrap_or(top);
+    let scopes: Vec<String> = (folders.iter())
+        .filter_map(|folder| folder.strip_prefix(&top).ok())
+        .map(|below| {
+            let parts = below.components().map(|part| part.as_os_str());
+            parts.fold(String::new(), |scope, part| {
+                scope + &part.to_string_lossy() + "/"
+            })
+        })
+        .collect();
+    let mut committed = std::collections::BTreeMap::new();
+    for change in tree_changes(&repo, None, head)? {
+        if let Change::Addition {
+            entry_mode,
+            path,
+            oid,
+            ..
+        } = change
+            && !entry_mode.is_tree()
+        {
+            committed.insert(path.to_str_lossy().into_owned(), (entry_mode, oid));
+        }
+    }
+    let bytes = |id: &ObjectId| {
+        let mut buf = Vec::new();
+        let blob = repo.odb.find_blob(id, &mut buf).ok()?;
+        Some(blob.data.to_vec())
+    };
+    let mut files = Vec::new();
+    for (path, (mode, id)) in &committed {
+        let place = top.join(path);
+        if !scopes.iter().any(|scope| path.starts_with(scope)) || place.symlink_metadata().is_ok() {
+            continue;
+        }
+        let file = if mode.is_link() {
+            let target = bytes(id).and_then(|target| link_target(path, &target));
+            (target.and_then(|target| committed.get(&target)))
+                .filter(|(mode, _)| mode.is_blob())
+                .map(|(_, id)| id)
+        } else {
+            mode.is_blob().then_some(id)
+        };
+        if file.is_some() && !wanted(path.rsplit('/').next().unwrap_or(path)) {
+            continue;
+        }
+        files.push(LeftOut {
+            bytes: file.and_then(bytes),
+            path: place,
+        });
+    }
+    Ok(files)
+}
+
+/// The path from the top level that the symbolic link at *path* (from there
+/// too) names with *target*; `None` when it leads out of the repository.
+fn link_target(path: &str, target: &[u8]) -> Option<String> {
+    let target = std::str::from_utf8(target).ok()?;
+    if target.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<&str> = path.split('/').collect();
+    parts.pop();
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
 /// Every regular file under *folder* (relative to `workspace`) in the
 /// commit *tip* (named *tip_name* in errors): its path relative to
 /// `workspace` and its text, sorted by path.
@@ -2519,7 +2630,9 @@ pub fn split_rule_paths(changed: &[String], folder: &str) -> (Vec<String>, Vec<S
         let Some(rest) = rest else {
             continue;
         };
-        if rest.is_empty() {
+        // Scratch output (`x.debug.yaml`) is never an object (#4730).
+        let name = rest.rsplit('/').next().unwrap_or(rest);
+        if !opentide_workspace::discover::is_object_file_name(name) {
             continue;
         }
         if rest.contains('/') {

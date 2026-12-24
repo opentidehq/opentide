@@ -616,6 +616,227 @@ fn an_all_run_does_not_retire_a_rule_in_a_subfolder() {
     );
 }
 
+/// Removes `file` from the work tree of `ws` as a sparse checkout does.
+fn left_out(ws: &Path, file: &str) {
+    git(ws, &["update-index", "--skip-worktree", file]);
+    std::fs::remove_file(ws.join(file)).unwrap();
+}
+
+/// What a `--all` run of the workspace `ws` deletes, and its warnings. A run
+/// without `--prune` finds the same rules to retire.
+fn all_run(ws: &Path) -> (usize, Vec<String>) {
+    let mut args = release("sentinel_one", false);
+    args.all = true;
+    let (registry, _) = recorder("sentinel_one", Vec::new());
+    let (sent, _) = deploy(ws, &args, &registry);
+    let retirable = get(&sent, "retirable").is_some();
+    let (registry, recorder) = recorder("sentinel_one", Vec::new());
+    args.prune = true;
+    let (sent, _) = deploy(ws, &args, &registry);
+    let deletes = recorder.seen.lock().unwrap().len();
+    assert_eq!(retirable, deletes > 0, "{:?}", warnings(&sent));
+    (deletes, warnings(&sent))
+}
+
+/// The commit still holds the rule of a file the work tree lacks (#4729),
+/// wherever deploy or its walk would find the file: a sparse checkout left it
+/// out (its index marks it, lists only its folder, or does not list it), or
+/// nobody committed its deletion. The run names the file.
+#[test]
+fn a_rule_only_the_checked_out_commit_holds_is_not_retired() {
+    use std::os::unix::fs::symlink;
+    let block = "  sentinel_one:\n    status: PRODUCTION\n";
+    let team = "objects/rules/team/gone.yaml";
+    let top = "objects/rules/gone.yaml";
+    for (case, file) in [
+        ("marked", top),
+        ("marked", team),
+        ("marked", "objects/rules/gone.YAML"),
+        ("marked", "objects/threats/gone.yaml"),
+        ("marked", "shared/gone.yaml"),
+        ("sparse index", team),
+        ("not listed", top),
+        ("removed", top),
+    ] {
+        let ws = s1_state();
+        let path = ws.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, rule("Gone rule", GONE, block)).unwrap();
+        // Reached through a linked folder that stays in the work tree.
+        std::fs::create_dir_all(ws.path().join("shared")).unwrap();
+        std::fs::write(ws.path().join("shared/notes.txt"), "").unwrap();
+        symlink("../../shared", ws.path().join("objects/rules/linked")).unwrap();
+        committed(ws.path());
+        assert_eq!(all_run(ws.path()).0, 0, "{file} is there");
+        match case {
+            "marked" => left_out(ws.path(), file),
+            "sparse index" => {
+                // The files directly in objects/rules, but not `team`.
+                let set = "sparse-checkout set --cone --sparse-index objects/rules/none shared \
+                           .opentide";
+                git(ws.path(), &set.split_whitespace().collect::<Vec<_>>());
+                assert!(!path.exists());
+            }
+            "not listed" => git(ws.path(), &["rm", "-q", file]),
+            _ => std::fs::remove_file(&path).unwrap(),
+        }
+        let (deletes, warned) = all_run(ws.path());
+        assert_eq!(deletes, 0, "{case} {file}: {warned:?}");
+        let said = format!(
+            "rule {GONE} ({GONE}) was deployed earlier, and the checked-out commit holds its \
+             file {file}, which is not in the work tree"
+        );
+        assert!(
+            warned.iter().any(|warning| warning.starts_with(&said)),
+            "{case} {file}: {warned:?}"
+        );
+        // Once the deletion is committed, the rule is retired.
+        if case == "removed" {
+            git(ws.path(), &["commit", "-q", "-a", "-m", "delete"]);
+            assert_eq!(all_run(ws.path()).0, 1);
+        }
+    }
+}
+
+/// What a file the work tree lacks holds is not always known: a partial clone
+/// lacks it, it is a link out of the commit, or it is no YAML. Nothing is
+/// retired then, and the run names the file; one that is no rule's stops
+/// nothing.
+#[test]
+fn a_left_out_file_of_unknown_content_stops_every_retirement() {
+    use std::os::unix::fs::symlink;
+    let top = "objects/rules/a.yaml";
+    let pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 1\n";
+    let utf16: Vec<u8> = (rule("Gone rule", GONE, "").encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    for (file, bytes, link, stops) in [
+        (top, pointer.as_bytes(), "", true),
+        (top, &utf16[..], "", true),
+        (top, b"", "../../elsewhere.yaml", true),
+        ("objects/rules/shared", b"", "../../elsewhere", true),
+        ("objects/rules/shared", b"", "../../objects", true),
+        ("objects/rules/README.md", b"", "../../README.md", false),
+        (top, b"", "../../README.md", true),
+        ("objects/rules/a.txt", pointer.as_bytes(), "", false),
+        ("objects/rules/team/a.yaml", b"{{ range }}", "", false),
+        ("archive/a.yaml", pointer.as_bytes(), "", false),
+    ] {
+        let ws = s1_state();
+        std::fs::write(ws.path().join("README.md"), "read me").unwrap();
+        let path = ws.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        if link.is_empty() {
+            std::fs::write(&path, bytes).unwrap();
+        } else {
+            symlink(link, &path).unwrap();
+        }
+        committed(ws.path());
+        left_out(ws.path(), file);
+        let (deletes, warned) = all_run(ws.path());
+        let case = format!("{file} {link}: {warned:?}");
+        assert_eq!(deletes, usize::from(!stops), "{case}");
+        let said = format!("1 object file could not be read ({file})");
+        assert_eq!(warned.iter().any(|w| w.contains(&said)), stops, "{case}");
+    }
+}
+
+/// A partial clone lacks the content of what it leaves out, and one that
+/// lacks a tree says so.
+#[test]
+fn a_partial_clone_that_lacks_a_left_out_file_retires_nothing() {
+    let block = "  sentinel_one:\n    status: PRODUCTION\n";
+    let file = "objects/rules/gone.yaml";
+    for (object, said) in [
+        (
+            file,
+            "1 object file could not be read (objects/rules/gone.yaml)",
+        ),
+        ("objects", "the checked-out commit could not be read"),
+    ] {
+        let ws = s1_state();
+        std::fs::write(ws.path().join(file), rule("Gone rule", GONE, block)).unwrap();
+        committed(ws.path());
+        left_out(ws.path(), file);
+        let id = std::process::Command::new("git")
+            .args(["rev-parse", &format!("HEAD:{object}")])
+            .current_dir(ws.path())
+            .output()
+            .unwrap();
+        let id = String::from_utf8(id.stdout).unwrap();
+        let (folder, name) = id.trim().split_at(2);
+        let object = ws.path().join(".git/objects").join(folder).join(name);
+        std::fs::remove_file(object).unwrap();
+        let (deletes, warned) = all_run(ws.path());
+        assert_eq!(deletes, 0, "{warned:?}");
+        assert!(warned.iter().any(|w| w.contains(said)), "{warned:?}");
+    }
+}
+
+/// A file that is in the work tree speaks for itself, whatever the index says.
+#[test]
+fn a_file_in_the_work_tree_that_holds_another_rule_now_is_read_there() {
+    const OTHER: &str = "00000000-0000-4000-8113-0000000000ff";
+    let file = "objects/rules/gone.yaml";
+    let ws = s1_state();
+    let path = ws.path().join(file);
+    let block = "  sentinel_one:\n    status: DESIGN\n";
+    std::fs::write(&path, rule("Gone rule", GONE, block)).unwrap();
+    committed(ws.path());
+    left_out(ws.path(), file);
+    std::fs::write(&path, rule("Other", OTHER, block)).unwrap();
+    assert_eq!(all_run(ws.path()).0, 1);
+}
+
+/// A push's run too: it deleted one file of the rule, and the checkout leaves
+/// out another.
+#[test]
+fn a_deleted_file_whose_rule_a_left_out_one_holds_is_not_retired() {
+    let ws = sentinel_push();
+    git(ws.path(), &["reset", "-q", "--hard", "HEAD~1"]);
+    let rules = ws.path().join("objects/rules");
+    std::fs::copy(rules.join("gone.yaml"), rules.join("copy.yaml")).unwrap();
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "copy"]);
+    git(ws.path(), &["rm", "-q", "objects/rules/gone.yaml"]);
+    git(ws.path(), &["commit", "-q", "-m", "delete"]);
+    let copy = "objects/rules/copy.yaml";
+    left_out(ws.path(), copy);
+    let (registry, recorder) = recorder("sentinel", Vec::new());
+    let (sent, _) = deploy(ws.path(), &release("sentinel", true), &registry);
+    assert!(recorder.seen.lock().unwrap().is_empty());
+    let warned = warnings(&sent);
+    let said = format!("the checked-out commit holds its file {copy}");
+    assert!(
+        warned.iter().any(|warning| warning.contains(&said)),
+        "{warned:?}"
+    );
+}
+
+/// Scratch output is no rule: committing it plans nothing (#4730), and its
+/// deletion retires nothing.
+#[test]
+fn a_committed_debug_file_is_no_rule_of_the_run() {
+    for deleted in [false, true] {
+        let ws = sentinel_push();
+        git(ws.path(), &["reset", "-q", "--hard", "HEAD~1"]);
+        let debug = ws.path().join("objects/rules/x.debug.yaml");
+        std::fs::write(&debug, rule("Debug", GONE, &sentinel_block("PRODUCTION"))).unwrap();
+        if deleted {
+            std::fs::remove_file(ws.path().join("objects/rules/gone.yaml")).unwrap();
+            git(ws.path(), &["add", "-A"]);
+            git(ws.path(), &["commit", "-q", "-m", "debug only"]);
+            std::fs::remove_file(&debug).unwrap();
+        }
+        git(ws.path(), &["add", "-A"]);
+        git(ws.path(), &["commit", "-q", "-m", "change"]);
+        let (registry, recorder) = recorder("sentinel", Vec::new());
+        let (sent, _) = deploy(ws.path(), &release("sentinel", true), &registry);
+        assert!(recorder.seen.lock().unwrap().is_empty());
+        assert!(rows(&sent).is_empty(), "{:?}", rows(&sent));
+    }
+}
+
 /// What a file deploy does not read holds is not known when it does not parse,
 /// mistypes its UUID or is a broken link: nothing is retired, and the warning
 /// names it. A file that is no rule's stops nothing.
