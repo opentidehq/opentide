@@ -25,6 +25,7 @@ import tempfile
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import oracle  # noqa: E402  (the pinned jars)
+from compared import compared  # noqa: E402  (oracle.py puts scripts/ci on the path)
 
 #: The stack `OPENTIDE_LUCENE_REGEXP_STACK` names, and its Lucene.
 JARS = {"9": "lucene-core.jar", "8": "lucene-core-9.jar"}
@@ -158,10 +159,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--bodies", type=int, default=20_000, help="how many to generate")
+    parser.add_argument("--bodies", type=int, help="how many to generate (default: 20,000)")
     parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args()
-    lines = "".join(escaped(body) + "\n" for body in bodies(args.bodies, args.seed))
+    lines = "".join(escaped(body) + "\n" for body in bodies(args.bodies or 20_000, args.seed))
     status = 0
     for stack, jar in JARS.items():
         run = subprocess.run(
@@ -191,6 +192,9 @@ def main() -> int:
                 check=False,
             )
             status = status or test.returncode
+        # A run of `--bodies` few, by hand, is not held to the minimum.
+        if args.bodies is None:
+            compared("oracle.regexp", run.stdout.count("\n"))
     return status
 
 

@@ -59,6 +59,9 @@ import constants  # noqa: E402
 import feed  # noqa: E402  (the weekly feed: OPENTIDE_ORACLE_FEED)
 from sync_yara_conformance import verdicts  # noqa: E402
 
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+from compared import compared  # noqa: E402
+
 
 def check_pins() -> None:
     from importlib.metadata import version
@@ -209,6 +212,8 @@ def main() -> int:
     )
     for f in failures:
         print(f"  {f}")
+    compared("oracle.yara.cases", len(recorded))
+    compared("oracle.yara.files", len(report))
     return 1 if failures else 0
 
 
