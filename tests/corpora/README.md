@@ -1,8 +1,8 @@
 # Corpora
 
 The inputs that make the verifier near-perfect (plan §5.3; UC-0.6, #804): a deterministic heavy
-workspace for performance and scale, a fault catalogue in which every diagnostic code has a fault
-kind that triggers it, and the process for adding real-world repositories. The tooling is
+workspace for performance and scale, a fault catalogue in which every code of `codes.toml` has a
+fault kind that triggers it, and the process for adding real-world repositories. The tooling is
 `cargo xtask corpus` (`xtask/src/corpus/`), which runs this checkout's command line in process.
 
 | File | What it is | Written by |

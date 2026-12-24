@@ -25,11 +25,14 @@ rules = 700
 
 # Kinds whose expectation is right and whose run is not: a defect of the
 # product, each with the reason. `faults --check` prints them, and fails when one
-# passes, so the entry goes with the fix. None today. An entry:
-#
-#   [[known_failure]]
-#   kind = "the-kinds-id"
-#   reason = "what the product does instead, and where"
+# passes, so the entry goes with the fix.
+[[known_failure]]
+kind = "google-secops-rule-name"
+reason = "a second yaral_parse_error, on the correct `events:` key: the engine parses the rule deploy assembles, whose header the bad name breaks"
+
+[[known_failure]]
+kind = "google-secops-meta-key"
+reason = "a second yaral_parse_error, on the correct `events:` key: the engine parses the rule deploy assembles, whose header the bad meta key breaks"
 
 [[kind]]
 id = "uuid-invalid-rule"
@@ -2178,7 +2181,7 @@ ops = [
 
 [[kind]]
 id = "google-secops-rule-name"
-codes = ["google_secops_rule_name", "yaral_parse_error"]
+codes = ["google_secops_rule_name"]
 severity = "error"
 target = { family = "rule" }
 ops = [
@@ -2196,7 +2199,7 @@ ops = [
 ''' },
 ]
 isolated = true
-note = "the rule deploy assembles does not parse either, which the engine reports on its first section; isolated so the combined workspace the goldens record stays as it was"
+note = "isolated so the combined workspace the goldens record stays as it was"
 
 [[kind]]
 id = "google-secops-severity"
@@ -2268,7 +2271,7 @@ note = "a schedule on a DAILY rule; isolated so the combined workspace the golde
 
 [[kind]]
 id = "google-secops-meta-key"
-codes = ["google_secops_meta_key", "yaral_parse_error"]
+codes = ["google_secops_meta_key"]
 severity = "error"
 target = { family = "rule" }
 ops = [
@@ -2287,7 +2290,7 @@ ops = [
 ''' },
 ]
 isolated = true
-note = "the rule deploy assembles does not parse either, which the engine reports on its first section; isolated so the combined workspace the goldens record stays as it was"
+note = "isolated so the combined workspace the goldens record stays as it was"
 
 [[kind]]
 id = "google-secops-name-duplicate"
