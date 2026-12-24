@@ -8,30 +8,16 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
+use cli::Cli;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
-use opentide_cli::env::Env;
-use opentide_cli::logging::Sink;
-use opentide_cli::{Host, run};
 use serde_json::Value;
-
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
 
 const SIGMA: &str = "00000000-0000-4000-8005-0000000000a1";
 const YARA: &str = "00000000-0000-4000-8005-0000000000a2";
@@ -113,27 +99,8 @@ fn workspace() -> PathBuf {
 
 /// The JSON document and exit code of `opentide --json <args>` run in `ws`.
 fn json(ws: &Path, args: &[&str]) -> (i32, Value) {
-    let words: Vec<String> = ["--json"]
-        .into_iter()
-        .chain(args.iter().copied())
-        .map(str::to_owned)
-        .collect();
-    let env = Env::from_pairs(isolate::env());
-    let stderr = Buffer::default();
-    let sink: Sink = Arc::new(Mutex::new(stderr.clone()));
-    let host = Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: sink,
-        cwd: Some(ws.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let mut out = Vec::new();
-    let mut err = stderr;
-    let code = run(&words, &env, &host, &mut out, &mut err);
-    (code, serde_json::from_slice(&out).unwrap())
+    let ran = Cli::at(ws).run(&[&["--json"], args].concat());
+    (ran.code, ran.json())
 }
 
 #[test]

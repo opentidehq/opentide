@@ -14,17 +14,19 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
 #[path = "common/output_schema.rs"]
 mod output_schema;
+use cli::Cli;
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use opentide_cli::env::Env;
 use opentide_cli::json::Json;
 use opentide_connectors::connector::BoxFuture;
 use opentide_connectors::transport::{
@@ -35,20 +37,6 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 const TOKEN: &str = "splunk-stand-in-token-0123";
-
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
 
 /// The stand-in tenant: stanzas by (app, stanza), the requests seen, and
 /// the creates it refuses.
@@ -300,39 +288,12 @@ fn cli_with_env(
     argv: &[&str],
     extra: &[(&str, &str)],
 ) -> (i32, String, String) {
-    use opentide_cli::logging::Sink;
-    use opentide_cli::{Host, run as run_cli};
     let _installed = transport::install(Arc::new(stand.clone()));
-    let stderr = Buffer::default();
-    let sink: Sink = Arc::new(Mutex::new(stderr.clone()));
-    let host = Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: sink,
-        cwd: Some(ws.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
-    let mut out = Vec::new();
-    let mut err = stderr.clone();
-    let env = Env::from_pairs(
-        isolate::env()
-            .into_iter()
-            .chain([("SPLUNK_TOKEN".to_owned(), TOKEN.to_owned())])
-            .chain(
-                extra
-                    .iter()
-                    .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
-            ),
-    );
-    let code = run_cli(&argv, &env, &host, &mut out, &mut err);
-    let text = String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap();
+    let ran = Cli::at(ws).env("SPLUNK_TOKEN", TOKEN).envs(extra).run(argv);
     (
-        code,
-        output_schema::checked_stdout(String::from_utf8(out).unwrap()),
-        text,
+        ran.code,
+        output_schema::checked_stdout(ran.stdout),
+        ran.stderr,
     )
 }
 

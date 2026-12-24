@@ -7,10 +7,13 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
 #[path = "common/output_schema.rs"]
 mod output_schema;
+use cli::Cli;
 use isolate::git;
 
 use std::path::Path;
@@ -1298,42 +1301,10 @@ fn the_selection_warnings_are_in_the_document() {
     );
 }
 
-#[derive(Clone, Default)]
-struct Buffer(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// `opentide <args>`'s stdout and exit code, through the whole command line.
 fn cli(ws: &Path, args: &[&str]) -> (i32, String) {
-    let words: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-    let env = Env::from_pairs::<&str, &str>([]);
-    let stderr = Buffer::default();
-    let sink: opentide_cli::logging::Sink =
-        std::sync::Arc::new(std::sync::Mutex::new(stderr.clone()));
-    let host = opentide_cli::Host {
-        version: "1.0.0".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: sink,
-        cwd: Some(ws.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let mut out = Vec::new();
-    let mut err = stderr.clone();
-    let code = opentide_cli::run(&words, &env, &host, &mut out, &mut err);
-    (
-        code,
-        output_schema::checked_stdout(String::from_utf8(out).unwrap()),
-    )
+    let ran = Cli::at(ws).run(args);
+    (ran.code, output_schema::checked_stdout(ran.stdout))
 }
 
 /// `--plan --format json` prints the plan document whole, and `--output`

@@ -11,8 +11,11 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
+use cli::Buffer;
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -286,21 +289,6 @@ fn workspace(status: &str, recorded: Option<&str>) -> tempfile::TempDir {
     dir
 }
 
-/// What the run wrote on stderr.
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// `deploy --platform sentinel_one --strategy <strategy> --all` in `ws`.
 fn deploy(ws: &Path, strategy: &str, env: &Env, registry: &Registry) -> (Sent, String, String) {
     deploy_with(ws, args_of(strategy), env, registry)
@@ -333,7 +321,7 @@ fn deploy_with(ws: &Path, args: Args, env: &Env, registry: &Registry) -> (Sent, 
     let (sent, stderr) = tracing::subscriber::with_default(subscriber(layer), || {
         deploy_in(ws, &args, env, registry)
     });
-    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let log = captured.text();
     (sent, stderr, log)
 }
 
@@ -365,7 +353,7 @@ fn deploy_in(ws: &Path, args: &Args, env: &Env, registry: &Registry) -> (Sent, S
             debug: false,
         },
     );
-    let stderr = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+    let stderr = buffer.text();
     (sent, stderr)
 }
 

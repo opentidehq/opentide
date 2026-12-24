@@ -7,10 +7,13 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
 #[path = "common/output_schema.rs"]
 mod output_schema;
+use cli::Cli;
 use isolate::git;
 
 use std::path::Path;
@@ -1231,40 +1234,23 @@ fn ctrl_c_after_the_last_answer_writes_no_file() {
 /// and removes the earlier answer so the cleanup cannot read it.
 #[test]
 fn the_command_line_interrupted_removes_the_stale_file() {
-    use opentide_cli::logging::Sink;
-    use opentide_cli::{Host, run};
-    use std::sync::{Arc, Mutex};
     let ws = workspace();
     write_record(ws.path(), UUID, &[change("github", 41)]);
     write_stale(ws.path());
     let interrupt = opentide_cli::app::Interrupt::default();
     interrupt.request();
-    let sink: Sink = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let host = Host {
-        version: "0.0.0".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: sink,
-        cwd: Some(ws.path().to_path_buf()),
-        width: None,
-        interrupt,
-    };
-    let argv: Vec<String> = [
-        "deploy",
-        "change-states",
-        "--forge",
-        "github",
-        "--output",
-        OUTPUT,
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
-    let env = Env::from_pairs([("HOME".to_owned(), ws.path().display().to_string())]);
-    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let ran = Cli::at(ws.path())
+        .env("HOME", ws.path().display().to_string())
+        .interrupt(&interrupt)
+        .run(&[
+            "deploy",
+            "change-states",
+            "--forge",
+            "github",
+            "--output",
+            OUTPUT,
+        ]);
 
-    let code = run(&argv, &env, &host, &mut out, &mut err);
-
-    assert_eq!(code, 130, "{}", String::from_utf8_lossy(&err));
+    assert_eq!(ran.code, 130, "{}", ran.stderr);
     assert!(!ws.path().join(OUTPUT).exists());
 }
