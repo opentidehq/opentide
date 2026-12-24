@@ -438,11 +438,14 @@ fn shape(text: &str, lower: bool) -> Option<[u8; 32]> {
     let mut out = [0u8; 32];
     let mut chars = text.chars();
     let mut j: usize = 0;
+    // How many digits are read: where the next one goes.
+    let mut count: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             t == text@,
             j <= 36,
             j <= t.len(),
+            count == digit_count(j as int),
             chars.remaining() == t.skip(j as int),
             forall|m: int|
                 0 <= m < j ==> if hyphen_at(m) {
@@ -473,19 +476,8 @@ fn shape(text: &str, lower: bool) -> Option<[u8; 32]> {
                 return None;
             }
         } else {
-            let value = nibble(c, lower)?;
-            let at = if j < 8 {
-                j
-            } else if j < 13 {
-                j - 1
-            } else if j < 18 {
-                j - 2
-            } else if j < 23 {
-                j - 3
-            } else {
-                j - 4
-            };
-            out[at] = value;
+            out[count] = nibble(c, lower)?;
+            count += 1;
         }
         j += 1;
     }

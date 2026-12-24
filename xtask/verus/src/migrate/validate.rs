@@ -179,6 +179,8 @@ mod ghost_use_tests {
             "x..g",
             "S { g }",
             "S { a: g }",
+            // The `!` of `!=` calls no macro.
+            "if g != 0 {}",
             "verus_exec_expr!(o.read(g, Tracked(log)));",
         ] {
             assert!(found(read), "{read}");

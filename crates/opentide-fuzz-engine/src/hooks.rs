@@ -81,13 +81,18 @@ impl<const N: usize> CmpLog<N> {
     /// An empty log.
     #[must_use]
     pub const fn new() -> Self {
+        Self::starting(true)
+    }
+
+    /// An empty log that records at once, or only once it is turned on.
+    const fn starting(on: bool) -> Self {
         Self {
             next: AtomicUsize::new(0),
             left: [const { AtomicU64::new(0) }; N],
             right: [const { AtomicU64::new(0) }; N],
             width: [const { AtomicU8::new(0) }; N],
             per_site: AtomicU8::new(DEFAULT_PER_SITE),
-            enabled: AtomicBool::new(true),
+            enabled: AtomicBool::new(on),
             generation: AtomicU32::new(1),
             sites: [const { AtomicU64::new(0) }; SITES],
         }
@@ -144,6 +149,8 @@ impl<const N: usize> CmpLog<N> {
         if !self.enabled.load(Relaxed)
             || left == right
             || !matches!(width, 1 | 2 | 4 | 8)
+            // Past the capacity, and known to be: nothing is kept, so the site is not looked up.
+            || self.next.load(Relaxed) > N
             || self.site_is_full(left, right, width, left_is_constant)
         {
             return;
@@ -178,7 +185,8 @@ impl<const N: usize> CmpLog<N> {
         })
     }
 
-    /// Every entry the hooks tried to log since the last clear, the dropped ones included.
+    /// How many entries the hooks tried to log since the last clear, up to the first one past
+    /// the capacity: more than `N` says that some were dropped, not how many.
     #[must_use]
     pub fn attempts(&self) -> usize {
         self.next.load(Relaxed)
@@ -217,8 +225,14 @@ impl Entry {
     }
 }
 
-/// The log the hooks write to.
-static LOG: CmpLog<LOG_CAPACITY> = CmpLog::new();
+/// The log the hooks write to. It records nothing but the runs whose log is read: the ones
+/// LibAFL's tracing stage makes, one for each turn of a corpus entry, between the observer's
+/// reset ([`start_log`]) and the end of the run ([`stop_log`]). Recording was 40% of the time
+/// of a run on a large text, in every run, and such a run came near the time limit (#4664).
+static LOG: CmpLog<LOG_CAPACITY> = CmpLog::starting(false);
+
+/// Whether the runs whose log is read record one ([`set_cmplog`]).
+static WANTED: AtomicBool = AtomicBool::new(true);
 
 /// How full the log was when it was cleared, over every clear: the logs, the entries they held
 /// and the logs that had dropped some.
@@ -239,10 +253,16 @@ pub fn log_comparison(left: u64, right: u64) {
     LOG.record(left, right, 8, false);
 }
 
-/// Empties the comparison log: an execution starts with the log of its own input, not of the
-/// executions since the last observer reset.
-pub fn clear_log() {
+/// Empties the comparison log and has the next run record into it.
+fn start_log() {
     LOG.clear();
+    LOG.set_enabled(WANTED.load(Relaxed));
+}
+
+/// Ends the recording, at the end of every run: the log keeps what the run compared, and the
+/// runs after it add nothing.
+pub fn stop_log() {
+    LOG.set_enabled(false);
 }
 
 /// Sets how many entries one comparison site may log between clears (0: no bound).
@@ -254,7 +274,7 @@ pub fn set_per_site(most: u8) {
 /// replacement has no operands to work from, which is what `smoke` uses to show that it is
 /// what solves `magic`.
 pub fn set_cmplog(on: bool) {
-    LOG.set_enabled(on);
+    WANTED.store(on, Relaxed);
 }
 
 /// What the log held when it was cleared, summed: `(clears, entries, clears that dropped some)`.
@@ -300,7 +320,7 @@ impl CmpMap for GlobalCmpLog {
         if LOG.attempts() > LOG_CAPACITY {
             OVERFLOWED.fetch_add(1, Relaxed);
         }
-        LOG.clear();
+        start_log();
         Ok(())
     }
 }
@@ -625,7 +645,7 @@ mod tests {
     fn a_switch_logs_each_case_against_the_value() {
         // Serialised through the one process-wide log the hooks write to.
         let _guard = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-        LOG.clear();
+        start_log();
         let table: [u64; 5] = [3, 32, 10, 20, 30];
         __sanitizer_cov_trace_switch(20, table.as_ptr());
         // 20 equals the second case: that comparison taught nothing and is dropped.
@@ -637,7 +657,7 @@ mod tests {
         );
         assert_eq!(LOG.entry(1).map(|e| e.left), Some(30));
         // The hooks, and the CmpMap view of what they logged.
-        LOG.clear();
+        start_log();
         __sanitizer_cov_trace_cmp4(1, 2);
         __sanitizer_cov_trace_const_cmp8(3, 4);
         __sanitizer_cov_trace_cmp1(5, 6);
@@ -661,7 +681,7 @@ mod tests {
     #[test]
     fn a_degenerate_switch_logs_nothing() {
         let _guard = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-        LOG.clear();
+        start_log();
         __sanitizer_cov_trace_switch(1, std::ptr::null());
         record_switch(1, &[]);
         record_switch(1, &[0]);
@@ -789,20 +809,20 @@ mod tests {
         let _guard = SERIAL
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        clear_log();
+        start_log();
         set_per_site(2);
         for _ in 0..6 {
             log_comparison(5, 6);
         }
         assert_eq!(log_len(), 2);
         set_per_site(0);
-        clear_log();
+        start_log();
         for _ in 0..6 {
             log_comparison(5, 6);
         }
         assert_eq!(log_len(), 6);
         set_per_site(DEFAULT_PER_SITE);
-        clear_log();
+        start_log();
     }
 
     #[test]
@@ -810,14 +830,22 @@ mod tests {
         let _guard = SERIAL
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        clear_log();
+        start_log();
         set_cmplog(false);
+        start_log();
         log_comparison(5, 6);
         assert_eq!(log_len(), 0, "a log that is off drops the comparison");
         set_cmplog(true);
+        start_log();
         log_comparison(5, 6);
         assert_eq!(log_len(), 1, "a log that is on keeps it");
-        clear_log();
+        stop_log();
+        log_comparison(7, 8);
+        assert_eq!(
+            log_len(),
+            1,
+            "after its run, it keeps what it has and takes no more"
+        );
     }
 
     #[test]
@@ -833,7 +861,7 @@ mod tests {
             let after = fill();
             (after.0 - before.0, after.1 - before.1, after.2 - before.2)
         };
-        clear_log();
+        start_log();
         for n in 0..3 {
             log_comparison(n, n + 100);
         }

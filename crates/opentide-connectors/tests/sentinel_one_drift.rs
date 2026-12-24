@@ -134,13 +134,16 @@ fn the_id_is_read_as_text_and_never_a_float() {
 }
 
 #[test]
-fn an_empty_list_is_missing_even_when_expected_disabled() {
-    for (name, disabled) in [("compiled.json", false), ("compiled/disable.json", true)] {
+fn an_empty_list_is_missing_unless_expected_disabled() {
+    for (name, disabled, state) in [
+        ("compiled.json", false, AuditState::Missing),
+        ("compiled/disable.json", true, AuditState::InSync),
+    ] {
         let (audited, _) = audit(
             &request(name, Expect::Present, disabled),
             ok(r#"{"data":[],"pagination":{"totalItems":0,"nextCursor":null}}"#),
         );
-        assert_eq!(audited.unwrap().state, AuditState::Missing, "{name}");
+        assert_eq!(audited.unwrap().state, state, "{name}");
     }
     // A rule that should be gone, and is: in sync; one still there: lingering.
     let gone = AuditRequest {

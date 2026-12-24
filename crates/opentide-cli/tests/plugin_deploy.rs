@@ -184,6 +184,11 @@ fn shard(ws: &Path, uuid: &str) -> PathBuf {
 
 /// `opentide --json <words>` from *cwd*: the exit code and the document.
 fn opentide(cwd: &Path, words: &[&str]) -> (i32, Value) {
+    opentide_with(cwd, words, &[])
+}
+
+/// [`opentide`] with the CI variables *place* set.
+fn opentide_with(cwd: &Path, words: &[&str], place: &[(&str, &str)]) -> (i32, Value) {
     let host = Host {
         version: "0.28.1".into(),
         stdout_tty: false,
@@ -197,11 +202,20 @@ fn opentide(cwd: &Path, words: &[&str]) -> (i32, Value) {
     argv.extend(words.iter().map(|word| (*word).to_owned()));
     let home = cwd.with_file_name("home");
     std::fs::create_dir_all(&home).unwrap();
-    let env = Env::from_pairs(isolate::env().into_iter().chain([
-        ("HOME".to_owned(), home.display().to_string()),
-        ("ACME_URL".to_owned(), "http://127.0.0.1:9".to_owned()),
-        ("ACME_TOKEN".to_owned(), "acme-test-token".to_owned()),
-    ]));
+    let env = Env::from_pairs(
+        isolate::env()
+            .into_iter()
+            .chain([
+                ("HOME".to_owned(), home.display().to_string()),
+                ("ACME_URL".to_owned(), "http://127.0.0.1:9".to_owned()),
+                ("ACME_TOKEN".to_owned(), "acme-test-token".to_owned()),
+            ])
+            .chain(
+                place
+                    .iter()
+                    .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+            ),
+    );
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = run(&argv, &env, &host, &mut out, &mut err);
     let stdout = String::from_utf8(out).unwrap();
@@ -331,6 +345,42 @@ fn a_plugin_deploy_creates_updates_disables_and_deletes_from_deployment_state() 
     assert_eq!(code, 0, "{document}");
     assert!(sent(RULE).is_empty(), "{document}");
     assert_eq!(document["results"][0]["status"], "skipped", "{document}");
+}
+
+/// A plugin never adopts by marker, so a removal that nothing binds has no
+/// rule to keep for the production run: a pull request's dry run does not
+/// plan it as kept, as it does a built-in's marked rule.
+#[test]
+fn a_pull_requests_dry_run_keeps_no_unbound_plugin_removal_for_its_marker() {
+    let (_scratch, ws) = workspace();
+    edit(
+        &ws,
+        "status: STAGING\n    query",
+        "status: REMOVED\n    query",
+    );
+    let (code, plan) = opentide_with(
+        &ws,
+        &[
+            "deploy",
+            "--platform",
+            "acme",
+            "--strategy",
+            "RELEASE",
+            "--file",
+            rule_file(&ws).to_str().unwrap(),
+            "--dry-run",
+        ],
+        &[
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", "pull_request"),
+        ],
+    );
+    assert_eq!(code, 0, "{plan}");
+    let row = &plan["changes"][0];
+    assert_eq!(row["action"], "delete", "{plan}");
+    assert!(row.get("kept").is_none(), "{plan}");
+    assert!(!plan.to_string().contains("by its marker"), "{plan}");
+    assert!(sent(RULE).is_empty(), "a dry run sends nothing");
 }
 
 #[test]

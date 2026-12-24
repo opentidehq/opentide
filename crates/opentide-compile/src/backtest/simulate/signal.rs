@@ -100,11 +100,8 @@ pub fn open_signals(model: &AlertModel, candidates: &[Alert]) -> Result<Vec<Aler
         t <= r <= MAX_NANOS,
 )]
 pub(crate) fn add_saturating(t: i128, by: u128) -> i128 {
-    if by > (MAX_NANOS - t) as u128 {
-        MAX_NANOS
-    } else {
-        t + by as i128
-    }
+    let room = (MAX_NANOS - t) as u128;
+    t + by.min(room) as i128
 }
 
 /// When an open signal closes, in nanoseconds since the epoch:
@@ -126,7 +123,7 @@ pub(crate) fn add_saturating(t: i128, by: u128) -> i128 {
 pub(crate) fn end_nanos(start: i128, last: i128, keep_alive: u128, max_duration: u128) -> i128 {
     let alive = add_saturating(last, keep_alive);
     let longest = add_saturating(start, max_duration);
-    if alive < longest { alive } else { longest }
+    alive.min(longest)
 }
 
 /// Whether a match at `at` is absorbed by the open signal: iff it is before

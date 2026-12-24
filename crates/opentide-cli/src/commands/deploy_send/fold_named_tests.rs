@@ -349,7 +349,9 @@ fn a_link_or_a_name_that_is_not_utf8_is_no_tenants_record() {
     std::fs::write(dir.path().join("elsewhere.json"), "{}").unwrap();
     std::os::unix::fs::symlink(dir.path().join("elsewhere.json"), folder.join("lab.json")).unwrap();
     let odd = std::ffi::OsStr::from_bytes(b"odd\xff.json");
-    std::fs::write(folder.join(odd), "{}").unwrap();
+    // macOS (APFS) refuses to create such a name; anywhere else it is there.
+    let created = std::fs::write(folder.join(odd), "{}");
+    assert!(created.is_ok() || cfg!(target_os = "macos"), "{created:?}");
     let mut failed = Vec::new();
     assert_eq!(
         tenants(&OsFs, &folder, &mut failed, dir.path()),
