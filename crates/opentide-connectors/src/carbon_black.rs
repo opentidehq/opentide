@@ -3056,14 +3056,15 @@ mod tests {
     }
 
     /// #3619: a report holds the rule's IOC when one of its `iocs_v2` has the
-    /// rule's uuid as its `id`; anything else does not.
+    /// rule's uuid as its `id`, in either case; anything else does not.
     #[test]
     fn a_report_holds_the_ioc_whose_id_is_the_rules_uuid() {
         let report = |value: Value| value.as_object().unwrap().clone();
         assert!(holds_ioc(&report(held()), "ioc-1"));
         assert!(holds_ioc(&report(held()), "ioc-other"));
         assert!(!holds_ioc(&report(held()), "ioc-2"));
-        assert!(!holds_ioc(&report(held()), "IOC-1"));
+        // An id is a UUID, the same in either case.
+        assert!(holds_ioc(&report(held()), "IOC-1"));
         for iocs in [
             serde_json::json!(null),
             serde_json::json!([]),
