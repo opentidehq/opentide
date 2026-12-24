@@ -126,8 +126,10 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "drift.fix",
             "backtest",
             "exclusions.hygiene",
+            "exclusions.list",
+            "exclusions.explain",
         ],
-        149,
+        156,
     ),
     // Offline, and against tenants served from cassettes.
     // The commands that read a tenant: `query`, `validate query --live` and

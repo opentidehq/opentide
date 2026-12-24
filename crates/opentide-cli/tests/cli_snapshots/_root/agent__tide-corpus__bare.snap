@@ -65,7 +65,7 @@ Author:
 Ship:
   deploy      Deploy rules to platform tenants
   drift       Compare each tenant's rules with the repository and report drift
-  exclusions  Keep the rules' exclusions current on the tenants
+  exclusions  See the rules' exclusions and keep them current on the tenants
   backtest    Count the alerts a rule would raise over a past window and hold it to its budget
   share       Publish objects to intelligence platforms
 

@@ -921,6 +921,72 @@ pub enum ExclusionsCommand {
         after_help = "Examples:\n  $ opentide exclusions hygiene\n  $ opentide --json exclusions hygiene --rearm --format markdown --output exclusions.md\n  $ opentide exclusions hygiene --remove-expired"
     )]
     Hygiene(ExclusionsHygieneArgs),
+    #[command(
+        name = "list",
+        about = "List every exclusion, what it targets and whether tenants hold it",
+        long_about = "List every exclusion, what it targets and whether tenants hold it\n\nEvery entry of the rules' platform blocks and of exclusions.toml: its owner,\ntenants and expires, each rule and platform it targets, and per tenant\nwhether it applies today and what the record of applied exclusions says.\nReads the repository only.",
+        after_help = "Examples:\n  $ opentide exclusions list\n  $ opentide exclusions list --expiring 30d\n  $ opentide --json exclusions list --tenant prod"
+    )]
+    List(ExclusionsListArgs),
+    #[command(
+        name = "explain",
+        about = "Show one rule's exclusions on a tenant and the query deploy would send",
+        long_about = "Show one rule's exclusions on a tenant and the query deploy would send\n\nFor each platform of the rule that has the tenant: the base query, each entry\nthat reaches the tenant, and the query compiled with those that apply today,\nby the compiler deploy uses. Reads the repository only. Exits 1 when an entry\nthat applies cannot be compiled.",
+        after_help = "Examples:\n  $ opentide exclusions explain 9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40 --tenant prod\n  $ opentide --json exclusions explain \"Encoded PowerShell\" --tenant prod"
+    )]
+    Explain(ExclusionsExplainArgs),
+}
+
+/// `opentide exclusions list`.
+#[derive(Debug, Args)]
+pub struct ExclusionsListArgs {
+    #[arg(
+        long = "expiring",
+        help = "Only live entries whose last day is within this many days, such as 30d",
+        value_name = "DAYS",
+        value_parser = crate::commands::migrate_exclusions::days
+    )]
+    pub expiring: Option<i32>,
+    #[arg(long = "expired", help = "Only entries past their expires")]
+    pub expired: bool,
+    #[arg(
+        long = "tenant",
+        help = "Only entries that reach this tenant",
+        value_name = "TENANT"
+    )]
+    pub tenant: Option<String>,
+    #[arg(
+        long = "rule",
+        help = "Only entries that target this rule (uuid or name)",
+        value_name = "RULE"
+    )]
+    pub rule: Option<String>,
+    #[arg(
+        long = "owner",
+        help = "Only entries of this owner",
+        value_name = "OWNER"
+    )]
+    pub owner: Option<String>,
+}
+
+/// `opentide exclusions explain`.
+#[derive(Debug, Args)]
+pub struct ExclusionsExplainArgs {
+    #[arg(help = "The rule's uuid or name", value_name = "RULE")]
+    pub rule: String,
+    #[arg(
+        long = "tenant",
+        help = "The tenant to compile for",
+        value_name = "TENANT",
+        required = true
+    )]
+    pub tenant: String,
+    #[arg(
+        long = "platform",
+        help = "Only this platform of the rule",
+        value_name = "PLATFORM"
+    )]
+    pub platform: Option<String>,
 }
 
 /// `opentide exclusions hygiene`.
@@ -2384,8 +2450,8 @@ pub enum RootCommand {
     Drift(DriftArgs),
     #[command(
         name = "exclusions",
-        about = "Keep the rules' exclusions current on the tenants",
-        after_help = "Examples:\n  $ opentide exclusions hygiene\n  $ opentide exclusions hygiene --rearm",
+        about = "See the rules' exclusions and keep them current on the tenants",
+        after_help = "Examples:\n  $ opentide exclusions list\n  $ opentide exclusions explain <rule> --tenant prod\n  $ opentide exclusions hygiene --rearm",
         subcommand_required = true,
         arg_required_else_help = true,
         subcommand_value_name = "COMMAND"

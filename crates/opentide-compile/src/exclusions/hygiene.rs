@@ -20,10 +20,7 @@ pub fn applied(compiled: Vec<Compiled>) -> Vec<Applied> {
     compiled
         .into_iter()
         .map(|entry| Applied {
-            digest: format!(
-                "sha256:{}",
-                opentide_core::text::sha256_hex(entry.content.as_bytes())
-            ),
+            digest: digest(&entry.content),
             expires: entry.expires,
             name: entry.name,
             source: if entry.workspace {
@@ -33,6 +30,15 @@ pub fn applied(compiled: Vec<Compiled>) -> Vec<Applied> {
             },
         })
         .collect()
+}
+
+/// The record's digest of an entry whose compiled text is `content`
+/// ([`Compiled::content`]).
+pub fn digest(content: &str) -> String {
+    format!(
+        "sha256:{}",
+        opentide_core::text::sha256_hex(content.as_bytes())
+    )
 }
 
 /// How the record and today's entries differ for one name.

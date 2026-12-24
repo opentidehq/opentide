@@ -316,7 +316,7 @@ pub fn may_be_held_compiled(
 
 /// The text of an entry that its digest covers. `serde_json`'s map holds its
 /// keys in order, and its compact writer keeps non-ASCII text as it is.
-fn content(entry: &Json) -> String {
+pub fn content(entry: &Json) -> String {
     let covered: serde_json::Map<String, serde_json::Value> = ["match", "raw", "let"]
         .into_iter()
         .filter_map(|key| {

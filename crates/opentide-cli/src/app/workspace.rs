@@ -90,6 +90,26 @@ impl Run<'_> {
             RootCommand::Exclusions(ExclusionsArgs {
                 command: Some(ExclusionsCommand::Hygiene(args)),
             }) => self.exclusions_hygiene(args),
+            RootCommand::Exclusions(ExclusionsArgs {
+                command: Some(ExclusionsCommand::List(args)),
+            }) => crate::commands::exclusions::list(
+                &crate::commands::exclusions::Filters {
+                    expiring: args.expiring,
+                    expired: args.expired,
+                    tenant: args.tenant.clone(),
+                    rule: args.rule.clone(),
+                    owner: args.owner.clone(),
+                },
+                &self.exclusions_context(),
+            ),
+            RootCommand::Exclusions(ExclusionsArgs {
+                command: Some(ExclusionsCommand::Explain(args)),
+            }) => crate::commands::exclusions::explain(
+                &args.rule,
+                &args.tenant,
+                args.platform.as_deref(),
+                &self.exclusions_context(),
+            ),
             RootCommand::Backtest(args) => self.backtest(args),
             RootCommand::Migrate(MigrateArgs {
                 command: Some(MigrateCommand::VocabScope(args)),
@@ -134,6 +154,16 @@ impl Run<'_> {
             _ => return Ok(None),
         };
         self.emit_report(&report, out, err).map(Some)
+    }
+
+    /// What `opentide exclusions list` and `explain` read.
+    fn exclusions_context(&self) -> crate::commands::exclusions::Context<'_> {
+        crate::commands::exclusions::Context {
+            repo: self.globals.repo.as_deref(),
+            env: self.env,
+            cwd: &self.cwd,
+            now: jiff::Timestamp::now(),
+        }
     }
 
     /// `opentide exclusions hygiene`, from its parsed arguments.

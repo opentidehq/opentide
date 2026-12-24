@@ -226,9 +226,9 @@ fn as_error(mut report: Report) -> Report {
     report
 }
 
-fn refused(code: &str, message: impl Into<String>) -> Box<Report> {
+pub(super) fn refused(command: &str, code: &str, message: impl Into<String>) -> Box<Report> {
     Box::new(Report::failed(
-        COMMAND,
+        command,
         ExitCode::Usage,
         Failure::new(code, message.into()),
     ))
@@ -263,35 +263,49 @@ fn usage_error(args: &Args) -> Option<Report> {
     None
 }
 
-/// The workspace of the run, or why it cannot be judged.
-fn open(cx: &Context<'_>) -> Result<(Workspace, Owned), Box<Report>> {
-    let (_, options) = placement(cx.repo, cx.env, cx.cwd);
-    if let Some(report) = super::no_workspace(COMMAND, cx.repo, cx.env, cx.cwd) {
+/// The workspace of an `opentide exclusions` run, or why it cannot be judged.
+pub(super) fn open(
+    command: &str,
+    repo: Option<&str>,
+    env: &Env,
+    cwd: &Path,
+    now: jiff::Timestamp,
+) -> Result<(Workspace, Owned), Box<Report>> {
+    let (_, options) = placement(repo, env, cwd);
+    if let Some(report) = super::no_workspace(command, repo, env, cwd) {
         return Err(Box::new(report));
     }
-    let workspace = super::open_for(COMMAND, options)?;
+    let workspace = super::open_for(command, options)?;
+    let owned =
+        judged_by(&workspace, now).map_err(|(code, message)| refused(command, &code, message))?;
+    Ok((workspace, owned))
+}
+
+/// What judges the exclusions of `workspace` on the date of `now`, or the
+/// code and message of why nothing does.
+pub(crate) fn judged_by(
+    workspace: &Workspace,
+    now: jiff::Timestamp,
+) -> Result<Owned, (String, String)> {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
     )
-    .map_err(|error| refused(error.code(), error.to_string()))?
-    .with_today(compiled::day(cx.now));
+    .map_err(|error| (error.code().to_owned(), error.to_string()))?
+    .with_today(compiled::day(now));
     if let Some(fault) = owned.config.exclusions.fault() {
-        return Err(refused(opentide_core::codes::EXCLUSION_INVALID, fault));
+        return Err((opentide_core::codes::EXCLUSION_INVALID.to_owned(), fault));
     }
-    Ok((workspace, owned))
+    Ok(owned)
 }
 
 /// Every record of applied exclusions, by rule UUID. One that does not read
 /// stops the run: what a tenant holds would be a guess.
-fn records(root: &Path) -> Result<BTreeMap<String, Record>, Box<Report>> {
+pub(crate) fn records(root: &Path) -> Result<BTreeMap<String, Record>, String> {
     let unreadable = |file: &str, why: &dyn std::fmt::Display| {
-        refused(
-            EXCLUSIONS_RECORD_UNREADABLE,
-            format!(
-                "{STATE_DIR}/{file} does not read: {why}. Restore it from git, or delete it so \
-                 that the next run re-arms its rule"
-            ),
+        format!(
+            "{STATE_DIR}/{file} does not read: {why}. Restore it from git, or delete it so that \
+             the next run re-arms its rule"
         )
     };
     let folder = root.join(STATE_DIR);
@@ -317,7 +331,7 @@ fn records(root: &Path) -> Result<BTreeMap<String, Record>, Box<Report>> {
 }
 
 /// The rules a deploy would send: the files directly in the rules folder.
-fn deployable(workspace: &Workspace) -> Vec<(String, PathBuf, opentide_compile::Rule)> {
+pub(crate) fn deployable(workspace: &Workspace) -> Vec<(String, PathBuf, opentide_compile::Rule)> {
     let (folder, _) = dry_run::rules_folder(workspace);
     let mut rules: Vec<(String, PathBuf, opentide_compile::Rule)> = workspace
         .index()
@@ -774,8 +788,9 @@ fn judged(args: &Args, cx: &Context<'_>, registry: &Registry) -> Result<Report, 
     if let Some(usage) = usage_error(args) {
         return Err(Box::new(usage));
     }
-    let (workspace, owned) = open(cx)?;
-    let records = records(workspace.root())?;
+    let (workspace, owned) = open(COMMAND, cx.repo, cx.env, cx.cwd, cx.now)?;
+    let records = records(workspace.root())
+        .map_err(|message| refused(COMMAND, EXCLUSIONS_RECORD_UNREADABLE, message))?;
     let mut warnings = Vec::new();
     let mut findings = Findings {
         targets: stale(&workspace, &owned, &records, &mut warnings),

@@ -625,6 +625,26 @@
     },
     "exclusions": {
       "$ref": "#/$defs/CommandError"
+    },
+    "exclusions list": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExclusionsListResult"
+        },
+        {
+          "$ref": "#/$defs/CommandError"
+        }
+      ]
+    },
+    "exclusions explain": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExclusionsExplainResult"
+        },
+        {
+          "$ref": "#/$defs/CommandError"
+        }
+      ]
     }
   },
   "$defs": {
@@ -15429,6 +15449,563 @@
         "failure"
       ],
       "title": "ExclusionsHygieneError",
+      "type": "object"
+    },
+    "ExclusionsTenantRow": {
+      "additionalProperties": false,
+      "description": "One tenant of an entry's target.",
+      "properties": {
+        "tenant": {
+          "type": "string"
+        },
+        "applies": {
+          "type": "boolean",
+          "description": "The entry applies there today"
+        },
+        "record": {
+          "type": "string",
+          "enum": [
+            "applied",
+            "changed",
+            "none"
+          ],
+          "description": "What the record of applied exclusions says the tenant holds: this entry, another text under its name, or nothing"
+        }
+      },
+      "required": [
+        "tenant",
+        "applies",
+        "record"
+      ],
+      "title": "ExclusionsTenantRow",
+      "type": "object"
+    },
+    "ExclusionsEntryTarget": {
+      "additionalProperties": false,
+      "description": "One rule and platform an entry targets.",
+      "properties": {
+        "uuid": {
+          "type": "string"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "inline",
+            "native",
+            "unsupported"
+          ]
+        },
+        "compiles": {
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the platform's block compiles no exclusion"
+        },
+        "tenants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExclusionsTenantRow"
+          }
+        }
+      },
+      "required": [
+        "uuid",
+        "rule",
+        "platform",
+        "mode",
+        "compiles",
+        "reason",
+        "tenants"
+      ],
+      "title": "ExclusionsEntryTarget",
+      "type": "object"
+    },
+    "ExclusionsListed": {
+      "additionalProperties": false,
+      "description": "One written exclusion.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "rule",
+            "workspace"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "expired",
+            "disabled"
+          ]
+        },
+        "owner": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "ticket": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expires": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tenants": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The tenants it names; null for every tenant"
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExclusionsEntryTarget"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "status",
+        "owner",
+        "reason",
+        "ticket",
+        "expires",
+        "tenants",
+        "targets"
+      ],
+      "title": "ExclusionsListed",
+      "type": "object"
+    },
+    "ExclusionsReaching": {
+      "additionalProperties": false,
+      "description": "An entry that reaches the tenant.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "rule",
+            "workspace"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "applied",
+            "expired",
+            "disabled"
+          ]
+        },
+        "expires": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "filter": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "What is compiled: match, or raw and let, as written"
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "status",
+        "expires",
+        "reason",
+        "owner",
+        "filter"
+      ],
+      "title": "ExclusionsReaching",
+      "type": "object"
+    },
+    "ExclusionsQuery": {
+      "additionalProperties": false,
+      "description": "One query of the rule's block.",
+      "properties": {
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which of several queries"
+        },
+        "base": {
+          "type": "string"
+        },
+        "compiled": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The query with the exclusions that apply today; null when it cannot be written"
+        }
+      },
+      "required": [
+        "label",
+        "base",
+        "compiled"
+      ],
+      "title": "ExclusionsQuery",
+      "type": "object"
+    },
+    "ExclusionsPlatform": {
+      "additionalProperties": false,
+      "description": "The rule on one platform.",
+      "properties": {
+        "platform": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "inline",
+            "native",
+            "unsupported"
+          ]
+        },
+        "compiles": {
+          "type": "boolean"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExclusionsReaching"
+          }
+        },
+        "queries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExclusionsQuery"
+          }
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the block shows no query"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the exclusions that apply cannot be compiled"
+        }
+      },
+      "required": [
+        "platform",
+        "mode",
+        "compiles",
+        "entries",
+        "queries",
+        "note",
+        "error"
+      ],
+      "title": "ExclusionsPlatform",
+      "type": "object"
+    },
+    "ExclusionsListResult": {
+      "additionalProperties": true,
+      "description": "``opentide exclusions list``: every written exclusion and what it targets.",
+      "properties": {
+        "ok": {
+          "description": "false when the command failed",
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "status": {
+          "description": "passed, stale or rearm_failed",
+          "title": "Status",
+          "type": "string"
+        },
+        "message": {
+          "description": "The outcome in one sentence",
+          "title": "Message",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a failure: the error message",
+          "title": "Error"
+        },
+        "warnings": {
+          "description": "Present when the command has warnings",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "Version of the envelope",
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "command": {
+          "description": "The command that ran, such as 'validate query'",
+          "title": "Command",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Wall time of the command",
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "exit_code": {
+          "description": "The process exit code",
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "summary": {
+          "additionalProperties": true,
+          "description": "Counts behind the outcome line",
+          "title": "Summary",
+          "type": "object"
+        },
+        "next_actions": {
+          "description": "Commands worth running next",
+          "items": {
+            "$ref": "#/$defs/NextActionModel"
+          },
+          "title": "Next Actions",
+          "type": "array"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null exactly when exit_code is 0"
+        },
+        "exclusions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExclusionsListed"
+          }
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "message",
+        "schema_version",
+        "command",
+        "duration_ms",
+        "exit_code",
+        "next_actions",
+        "failure",
+        "summary",
+        "exclusions"
+      ],
+      "title": "ExclusionsListResult",
+      "type": "object"
+    },
+    "ExclusionsExplainResult": {
+      "additionalProperties": true,
+      "description": "``opentide exclusions explain``: one rule's exclusions on one tenant, compiled.",
+      "properties": {
+        "ok": {
+          "description": "false when the command failed",
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "status": {
+          "description": "passed, stale or rearm_failed",
+          "title": "Status",
+          "type": "string"
+        },
+        "message": {
+          "description": "The outcome in one sentence",
+          "title": "Message",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a failure: the error message",
+          "title": "Error"
+        },
+        "warnings": {
+          "description": "Present when the command has warnings",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "Version of the envelope",
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "command": {
+          "description": "The command that ran, such as 'validate query'",
+          "title": "Command",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Wall time of the command",
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "exit_code": {
+          "description": "The process exit code",
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "summary": {
+          "additionalProperties": true,
+          "description": "Counts behind the outcome line",
+          "title": "Summary",
+          "type": "object"
+        },
+        "next_actions": {
+          "description": "Commands worth running next",
+          "items": {
+            "$ref": "#/$defs/NextActionModel"
+          },
+          "title": "Next Actions",
+          "type": "array"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null exactly when exit_code is 0"
+        },
+        "uuid": {
+          "type": "string"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "tenant": {
+          "type": "string"
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExclusionsPlatform"
+          }
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "message",
+        "schema_version",
+        "command",
+        "duration_ms",
+        "exit_code",
+        "next_actions",
+        "failure",
+        "summary",
+        "uuid",
+        "rule",
+        "tenant",
+        "platforms"
+      ],
+      "title": "ExclusionsExplainResult",
       "type": "object"
     }
   }

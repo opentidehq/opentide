@@ -1,0 +1,29 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: exclusions.list/json/deploy-exclusions-released/expired-and-expiring
+---
+args: opentide --json exclusions list --expired --expiring 30d
+exit: 2
+
+━━━ stdout · json, 1 lines
+{
+  "command": "exclusions list",
+  "duration_ms": 0,
+  "error": "--expired and --expiring cannot be combined: an entry is one or the other",
+  "exit_code": 2,
+  "failure": {
+    "argument": "--expiring",
+    "code": "usage_conflicting_options",
+    "crash_log": null,
+    "message": "--expired and --expiring cannot be combined: an entry is one or the other",
+    "suggestion": null
+  },
+  "message": "--expired and --expiring cannot be combined: an entry is one or the other",
+  "next_actions": [],
+  "ok": false,
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {}
+}
+
+━━━ stderr · empty

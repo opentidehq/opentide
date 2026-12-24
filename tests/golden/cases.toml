@@ -5000,6 +5000,57 @@ variant = "orphan-prune"
 args = ["deploy", "--platform", "sentinel_one", "--strategy", "RELEASE", "--all", "--dry-run", "--prune"]
 fixtures = ["deploy-orphan"]
 
+# ---- exclusions list and explain ----
+
+# #4456: every entry a rule writes, what it targets and what the record says
+# (nothing is recorded): one that applies, one expired, one disabled.
+[[case]]
+command = "exclusions list"
+variant = "rules"
+args = ["exclusions", "list"]
+fixtures = ["deploy-exclusions-released"]
+
+# An entry of `exclusions.toml` beside the rule's own, narrowed by owner and
+# tenant.
+[[case]]
+command = "exclusions list"
+variant = "file-tenant"
+args = ["exclusions", "list", "--tenant", "lab", "--owner", "SOC"]
+fixtures = ["deploy-exclusions-file"]
+
+[[case]]
+command = "exclusions list"
+variant = "expired"
+args = ["exclusions", "list", "--expired"]
+fixtures = ["deploy-exclusions-released"]
+
+[[case]]
+command = "exclusions list"
+variant = "expired-and-expiring"
+args = ["exclusions", "list", "--expired", "--expiring", "30d"]
+fixtures = ["deploy-exclusions-released"]
+
+# #4456: the query as deploy sends it to the tenant, and every entry that
+# reaches it.
+[[case]]
+command = "exclusions explain"
+variant = "compiled"
+args = ["exclusions", "explain", "00000000-0000-4000-8047-0000000000d1", "--tenant", "lab"]
+fixtures = ["deploy-exclusions-released"]
+
+# An entry that applies on a platform that compiles none: exit 1.
+[[case]]
+command = "exclusions explain"
+variant = "unsupported"
+args = ["exclusions", "explain", "00000000-0000-4000-8047-000000000041", "--tenant", "lab"]
+fixtures = ["deploy-exclusions-unsupported"]
+
+[[case]]
+command = "exclusions explain"
+variant = "unknown-tenant"
+args = ["exclusions", "explain", "00000000-0000-4000-8047-0000000000d1", "--tenant", "nowhere"]
+fixtures = ["deploy-exclusions-released"]
+
 # ---- exclusions hygiene ----
 
 # #4457: the nightly exclusions job (exclusions 1.0). No network: without

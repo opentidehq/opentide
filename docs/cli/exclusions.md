@@ -1,9 +1,45 @@
 ---
 title: opentide exclusions
-description: Deploy again what an expiry changed, warn the owners before an exclusion ends, and remove the expired ones.
+description: List and explain the exclusions, deploy again what an expiry changed, and remove the expired ones.
 ---
 
 # opentide exclusions
+
+`opentide exclusions list` and `explain` show what is written and what a deploy would send; they read the repository only. [`hygiene`](#hygiene) keeps the tenants current.
+
+## list
+
+```bash
+opentide exclusions list
+opentide exclusions list --expiring 30d
+opentide exclusions list --tenant prod --owner detection-engineering
+opentide --json exclusions list --rule "Encoded PowerShell"
+```
+
+Every entry of the rules' platform blocks and of [`exclusions.toml`](../usage/configuration.md#exclusions), by name, with each rule and platform it targets and, per tenant, whether it applies today and what the [record of applied exclusions](../usage/concepts/deployment-state.md) says the tenant holds.
+
+| Option | Keeps |
+|--------|-------|
+| `--expiring <n>d` | Enabled entries whose last day is today or within `n` days |
+| `--expired` | Entries past their `expires`. Not with `--expiring` |
+| `--tenant` | Entries that reach the tenant, with only its rows |
+| `--rule` | Entries that target the rule (uuid or name) |
+| `--owner` | Entries of the owner (case ignored) |
+
+`--json` holds `exclusions`: `name`, `source` (`rule` or `workspace`), `status` (`active`, `expired` or `disabled` today), `owner`, `reason`, `ticket`, `expires`, `tenants` (the ones the entry names; `null` for every tenant) and `targets`. A target has `uuid`, `rule`, `platform`, `mode`, `compiles` with its `reason` when false, and `tenants`: `tenant`, `applies` and `record` (`applied`: the tenant holds this entry; `changed`: another text under its name; `none`). The record keeps what the last deploy wrote, so an expired entry can still read `applied` until the next one.
+
+## explain
+
+```bash
+opentide exclusions explain 9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40 --tenant prod
+opentide --json exclusions explain "Encoded PowerShell" --tenant prod --platform sentinel
+```
+
+The rule (by uuid, or by name, case ignored) on one tenant: for each of its platforms that sends it there, the entries that reach the tenant (`applied`, `expired` or `disabled`, with the `filter` as written), and each query's `base` and `compiled` text. Modifiers apply first, then the exclusions, with the compiler deploy uses. `--platform` keeps one platform.
+
+A platform whose entries that apply cannot be compiled has an `error`, the query's `compiled` is `null`, and the command exits `1` (status `issues`). `note` says why a block shows no query. An unknown rule or tenant exits `2`.
+
+## hygiene
 
 [Exclusions](../usage/concepts/platforms.md#exclusions) end by date, and a date changes no file. `opentide exclusions hygiene` compares what each tenant holds with the entries that apply today, and the nightly job [`setup ci --exclusions`](../usage/workflows/ci-cd.md#nightly-exclusions) writes runs it.
 
@@ -26,15 +62,15 @@ A (rule, platform, tenant) is **stale** when the record in `.opentide/states/exc
 
 Without `--rearm` and `--remove-expired` the command only reports, and reads no tenant.
 
-## The report
+### The report
 
 `targets` lists each stale (rule, platform, tenant) with its `differences` (`added`, `removed`, `changed`) and its `result`: `stale` (not deployed, without `--rearm`), `rearmed`, `failed` (with the `error`) or `left`. `expiring` (entries within `warn_before`), `over_lifetime` (further away than `max_lifetime` allows) and `expired` are grouped by `owner`. `open_issue` says whether anything needs a person. `removed` lists the entries `--remove-expired` took out, by file.
 
-## The clean-up branch
+### The clean-up branch
 
 The nightly job writes the branch `opentide/exclusions-expired` again each run, from the default branch's tip. It marks its commits with the trailer `Opentide-Exclusions-Hygiene: clean-up` and its own committer. When the branch holds any other commit (a renewal you made on it, a merge of the default branch, an amended or rebased clean-up commit), the job does not push to it and does not close its pull request: it warns in its log and comments on the pull request, or, with none open, on the exclusions issue (GitHub and GitLab). Merge the branch, or delete it to have the job write it again. A branch kept after a squash merge of your commits counts too: delete it.
 
-## Exit codes
+### Exit codes
 
 | Exit | Status | When |
 |------|--------|------|

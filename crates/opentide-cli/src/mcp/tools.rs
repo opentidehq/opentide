@@ -8,7 +8,7 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use super::args::Args;
-use super::{backtest, catalog, deploy, graph, queries};
+use super::{backtest, catalog, deploy, exclusions, graph, queries};
 use crate::env::Env;
 use crate::json::{Json, Object, document_text};
 
@@ -116,6 +116,8 @@ fn answer(name: &str, arguments: &Map<String, Value>, context: &Context<'_>) -> 
             let workspace = catalog::require(context)?;
             Ok(Payload::One(catalog::deployment_status(&workspace, &uuid)))
         })(),
+        "list_exclusions" => exclusions::list(&args, context).map(Payload::One),
+        "explain_exclusions" => exclusions::explain(&args, context).map(Payload::One),
         "validate_query" => (|| {
             let request = queries::QueryCheck {
                 query: args.required("query")?,
