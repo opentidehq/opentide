@@ -10,6 +10,7 @@
 
 use std::ops::Range;
 
+use opentide_core::json::Json;
 use serde_json::Value as Plain;
 
 use crate::configuration::merge::to_json;
@@ -297,7 +298,7 @@ pub fn file(text: &str, today: jiff::civil::Date) -> Result<Option<Removed>, Str
     let line_of = |byte: usize| text.get(..byte).unwrap_or_default().matches('\n').count();
     let mut ranges = Vec::new();
     let mut entries = Vec::new();
-    let mut expected: toml::Table = toml::from_str(text).map_err(|error| error.to_string())?;
+    let mut expected: Json = toml::from_str(text).map_err(|error| error.to_string())?;
     for (_, entry) in &gone {
         let start = entry
             .span()
@@ -326,18 +327,20 @@ pub fn file(text: &str, today: jiff::civil::Date) -> Result<Option<Removed>, Str
             .unwrap_or_default();
         entries.push((String::new(), name.to_owned()));
     }
-    if let Some(toml::Value::Array(list)) = expected.get_mut("exclusions") {
+    if let Json::Object(document) = &mut expected
+        && let Some(Json::Array(list)) = document.get_mut("exclusions")
+    {
         for (index, _) in gone.iter().rev() {
             if *index < list.len() {
                 list.remove(*index);
             }
         }
         if list.is_empty() {
-            expected.remove("exclusions");
+            document.shift_remove("exclusions");
         }
     }
     let updated = without(&all, &ranges);
-    let read: toml::Table =
+    let read: Json =
         toml::from_str(&updated).map_err(|error| format!("the edit does not parse: {error}"))?;
     if read != expected {
         return Err("the expired entries cannot be removed by whole lines".to_owned());

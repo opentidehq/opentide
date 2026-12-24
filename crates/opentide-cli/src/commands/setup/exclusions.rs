@@ -1,6 +1,8 @@
 //! `setup ci --exclusions` and its options: what the flags give over what the
 //! existing pipeline records, and what is refused (configuration 1.0,
 //! "Exclusions options").
+//!
+//! Verus: out of scope (rule 3): a handful of flags, checked and kept, held row by row by tests.
 
 use opentide_compile::ci;
 

@@ -12,6 +12,8 @@
 //! The command opens no issue and no pull request: the pipeline
 //! `opentide setup ci --exclusions` writes does, with the forge's own token, as
 //! the drift job does.
+//!
+//! Verus: out of scope (rule 4): a command's I/O, over the workspace's files, its tenants and the deploy.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
