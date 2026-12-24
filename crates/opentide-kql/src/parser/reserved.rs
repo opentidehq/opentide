@@ -137,10 +137,16 @@ pub(super) fn at(place: Place, word: &str) -> bool {
 }
 
 /// Whether Kusto refuses `word` as the name of a function that is called:
-/// `where(a)`, `T | sort by asc (a)` (#4788). `kind` is a name, and no
-/// function's.
+/// `where(a)`, `T | sort by asc (a)` (#4788). An option's name is a column's,
+/// and no function's.
 pub(super) fn in_calls(word: &str) -> bool {
-    word == "kind" || (in_expressions(word) && CALLED.binary_search(&word).is_err())
+    is_option(word) || (in_expressions(word) && CALLED.binary_search(&word).is_err())
+}
+
+/// Whether Kusto refuses `word` as the name of a function that returns a
+/// table: `where(1) | take 1`, `T | union toscalar()`.
+pub(super) fn in_table_calls(word: &str) -> bool {
+    in_calls(word) || matches!(word, "dynamic" | "materialize" | "toscalar")
 }
 
 /// Whether Kusto refuses `word` as a `find … project` column.

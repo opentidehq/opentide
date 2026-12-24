@@ -25,7 +25,7 @@
 // follows it, and one `;` after the last.
 SourceFile = (LetStatement | QueryParametersStatement | Query ';'?)* ControlCommand?
 
-LetStatement = 'let' name:'ident' '=' value:LetValue ';'?
+LetStatement = 'let' name:('ident' | 'quoted_ident') '=' value:LetValue ';'?
 
 // `declare query_parameters(p: string = "x");`
 QueryParametersStatement =
@@ -39,12 +39,12 @@ FunctionDefinition =
   view:'ident'? '(' (Parameter (',' Parameter)*)? ')'
   '{' LetStatement* body:LetValue ';'? '}'
 
-Parameter = name:'ident' ':' Type ('=' default:Expr)?
+Parameter = name:('ident' | 'quoted_ident') ':' Type ('=' default:Expr)?
 
 // A scalar type, or `(*)` / `(col: type, ...)` for a tabular parameter.
 Type = name:('ident' | 'dynamic') | TableType
 TableType = '(' ('*' | TableColumn (',' TableColumn)*) ')'
-TableColumn = name:'ident' ':' Type
+TableColumn = name:('ident' | 'quoted_ident') ':' Type
 
 Query = body:TabularExpression
 
@@ -76,8 +76,9 @@ TabularPrimary =
 ScalarSource = Expr
 
 TableRef = '['? table:('ident' | 'quoted_ident' | 'string') ']'?
-// A table in another scope: `cluster("c").database("d").T`, `workspace("w").['T']`.
-QualifiedTable = FunctionCall ('.' FunctionCall)* '.' (TableRef | TablePattern)
+// A table in another scope: `cluster("c").database("d").T`, `workspace("w").['T']`,
+// or a function stored there, `database("d").f(1)`.
+QualifiedTable = FunctionCall ('.' FunctionCall)* ('.' (TableRef | TablePattern))?
 // A union leg's or a search's tables by pattern: `Sec*`, `*Events`, `*`.
 TablePattern = pieces:('ident' | 'number' | 'timespan' | '*')*
 ParenTabular = '(' TabularExpression ')'
@@ -97,7 +98,7 @@ MaterializeExpression = 'materialize' '(' body:TabularExpression ')'
 DatatableExpression =
   'datatable' '(' DatatableColumn (',' DatatableColumn)* ')'
   '[' (Expr (',' Expr)* ','?)? ']'
-DatatableColumn = name:'ident' ':' Type
+DatatableColumn = name:('ident' | 'quoted_ident') ':' Type
 
 // `externaldata (c: string) [@"https://..."] with (format = "csv")`.
 ExternaldataExpression =
@@ -108,7 +109,7 @@ ExternaldataExpression =
 
 // `kind=inner`, `isfuzzy=true`, `hint.strategy=shuffle`.
 OperatorOption = name:('ident' | 'hint_name') '=' value:OptionValue
-OptionValue = sign:('-' | '+')? value:('ident' | 'boolean' | 'number' | 'timespan' | 'string')
+OptionValue = sign:('-' | '+')? value:('ident' | 'quoted_ident' | 'boolean' | 'number' | 'timespan' | 'string')
 // mv-expand and mv-apply options are a fixed set of names.
 MvOption = name:('kind' | 'bagexpansion' | 'with_itemindex' | 'hint_name') '=' value:OptionValue
 // summarize, make-series and evaluate take `hint.*` options only.
@@ -213,7 +214,7 @@ ParseWhereOperator =
 // A literal piece (`"id="`, `*`) or a typed column (`id:long`).
 ParsePart = ParsePiece | ParseColumn
 ParsePiece = piece:('string' | '*')
-ParseColumn = name:'ident' (':' Type)?
+ParseColumn = name:('ident' | 'quoted_ident') (':' Type)?
 // `parse-kv Message as (Level: string) with (pair_delimiter = ",")`.
 ParseKvOperator =
   keyword:'parse-kv' args:Expr?
@@ -248,7 +249,10 @@ MakeSeriesOperator =
 SeriesAggregate = ColumnItem SeriesDefault?
 SeriesDefault = 'default' '=' Expr
 
-EvaluateOperator = 'evaluate' HintOption* plugin:FunctionCall
+// `evaluate bag_unpack(d) : (*, Name: string)`.
+EvaluateOperator = 'evaluate' HintOption* plugin:FunctionCall (':' schema:EvaluateSchema)?
+// The columns the plugin returns; `*` is the input's own.
+EvaluateSchema = '(' '*'? ','? (DatatableColumn (',' DatatableColumn)* ','?)? ')'
 DistinctOperator = 'distinct' HintOption* (StarArg | ColumnItem (',' ColumnItem)*)?
 // `render timechart with (title = "x", ycolumns = a, b)`.
 RenderOperator = 'render' kind:'ident' (OperatorOption | NamedArgument)* RenderWith?
@@ -258,7 +262,7 @@ PrintOperator = 'print' ColumnItem (',' ColumnItem)*
 
 // `range x from 1 to 10 step 1`.
 RangeOperator =
-  'range' column:'ident' 'from' from:Expr 'to' to:Expr 'step' step:Expr
+  'range' column:('ident' | 'quoted_ident') 'from' from:Expr 'to' to:Expr 'step' step:Expr
 
 // `top-nested 3 of x with others = "other" by count() desc, top-nested 2 of y by count()`.
 TopNestedOperator = TopNestedClause (',' TopNestedClause)*
@@ -272,17 +276,17 @@ SampleDistinctOperator = keyword:'sample-distinct' HintOption* count:Expr 'of' c
 
 // `fork (where a > 1 | take 5) b = (count)`.
 ForkOperator = 'fork' ForkBranch ForkBranch*
-ForkBranch = (name:'ident' '=')? '(' subquery:Subquery ')'
+ForkBranch = (name:('ident' | 'quoted_ident') '=')? '(' subquery:Subquery ')'
 
 // `facet by a, b with (where x > 1 | take 5)` or `with take 5`.
 FacetOperator =
-  'facet' 'by' columns:'ident' (',' columns:'ident')*
+  'facet' 'by' columns:('ident' | 'quoted_ident') (',' columns:('ident' | 'quoted_ident'))*
   ('with' ('(' subquery:Subquery ')' | operator:TabularOperator))?
 
 // `partition hint.strategy=native by Account (top 1 by TimeGenerated)`, or the
 // legacy `partition by Account { T | ... }`.
 PartitionOperator =
-  'partition' HintOption* 'by' column:'ident'
+  'partition' HintOption* 'by' column:('ident' | 'quoted_ident')
   ('in' Expr)?
   ('(' Subquery ')' | '{' TabularExpression '}')
 
@@ -294,12 +298,12 @@ ScanOperator =
   ('declare' '(' (Parameter (',' Parameter)*)? ')')?
   'with' '(' ScanStep ScanStep* ')'
 ScanStep =
-  'step' name:'ident' 'optional'? ('output' '=' output:('all' | 'last' | 'none'))?
+  'step' name:('ident' | 'quoted_ident') 'optional'? ('output' '=' output:('all' | 'last' | 'none'))?
   ':' predicate:Expr ('=>' Assignment (',' Assignment)*)? ';'
 
 SerializeOperator = 'serialize' OperatorOption* (ColumnItem (',' ColumnItem)*)?
 // `as hint.materialized=true T2`.
-AsOperator = 'as' HintOption* name:'ident'
+AsOperator = 'as' HintOption* name:('ident' | 'quoted_ident')
 // `top-hitters 5 of x by y`.
 TopHittersOperator = keyword:'top-hitters' count:Expr 'of' value:Expr TopHittersBy?
 TopHittersBy = 'by' sum:Expr
@@ -419,17 +423,20 @@ ExpressionList = '(' (Expr (',' Expr)* | TabularExpression) ')'
 Range = '(' from:Expr '..' to:Expr ')'
 
 MemberExpr = object:Expr '.' member:'ident'
-// `a.b(1)`: a call on a member.
-MemberCallExpr = callee:MemberExpr ArgumentList
+// `a.b(1)`, `a.['b'](1)`: a call on a member, which an `IndexExpr` names when
+// it is bracketed.
+MemberCallExpr = callee:Expr ArgumentList
 ArgumentList = '(' (Argument (',' Argument)*)? ')'
 // `a[0]`, `d["k"]`, and the dotted form `d.["a.b"]`.
 IndexExpr = object:Expr '.'? '[' index:Expr ']'
 
-FunctionCall = name:'ident' '(' (Argument (',' Argument)*)? ')'
+// `strlen(a)`, `['strlen'](a)`.
+FunctionCall = name:('ident' | 'quoted_ident') '(' (Argument (',' Argument)*)? ')'
 // `f(datatable(a: long)[1])`: a tabular literal is an argument of its own.
-Argument = NamedArgument | StarArg | DatatableExpression | ExternaldataExpression | Expr
+// A `TableColumn` is one of `typeof(a: string)`.
+Argument = NamedArgument | StarArg | TableColumn | DatatableExpression | ExternaldataExpression | Expr
 // `_Im_NetworkSession(starttime = ago(1d))`.
-NamedArgument = name:'ident' '=' value:Expr
+NamedArgument = name:('ident' | 'quoted_ident') '=' value:Expr
 StarArg = '*'
 StarExpr = '*'
 

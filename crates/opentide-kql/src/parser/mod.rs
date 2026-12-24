@@ -37,7 +37,9 @@ pub(crate) const GRAMMAR: Grammar = Grammar {
 /// (`where step ['x']`, `step` a column). It reads a quoted name; where the
 /// parser then finds one right after an expression, the text is lexed again
 /// with an index there and parsed again (rare: a keyword used as a column and
-/// indexed), as the old grammar read it. A hyphen keyword where an
+/// indexed), as the old grammar read it. After a value it reads an index, and
+/// where the parser wants a name there (`mv-expand kind=array ['x']`) the text
+/// is lexed again with a name. A hyphen keyword where an
 /// expression starts is lexed again the same way: the lexer takes
 /// `project-away` after a `(` for an operator, which it is in
 /// `fork (project-away x)` and is not in `count(project-away)`.
@@ -104,12 +106,10 @@ pub(crate) struct P<'i>(Parser<'i>, Flood);
 pub(crate) struct Flood {
     consumed: u64,
     last_error: Option<u64>,
-    /// Where a quoted name stands right after an expression, or a hyphen
-    /// keyword starts one ([`parse`]): the places the lexer reads again.
+    /// Where a quoted name stands right after an expression, an index where a
+    /// name is wanted, or a hyphen keyword starts an expression ([`parse`]):
+    /// the places the lexer reads again.
     pub(crate) index_at: Vec<rowan::TextSize>,
-    /// Whether the parser is in the arguments of a `typeof(...)`, where a
-    /// type's name (`typeof(long)`) is no reserved word.
-    pub(crate) in_typeof: bool,
 }
 
 impl<'i> P<'i> {
@@ -218,6 +218,7 @@ impl<'i> P<'i> {
     /// Records "expected *what*" ([`P::report`]'s way): an error whose
     /// message says what was expected, which `diagnose` then leaves as it is.
     pub(crate) fn expected(&mut self, what: &str) {
+        self.note_open_name();
         if !self.flooding() {
             self.0.expected(what);
         }
@@ -230,6 +231,7 @@ impl<'i> P<'i> {
     /// Records `message` (unless [`P::report`] would not) and wraps the tokens
     /// up to one in `stop` in an error node.
     pub(crate) fn err_until(&mut self, message: &str, stop: TokenSet) {
+        self.note_open_name();
         if self.flooding() {
             let m = self.0.start();
             while !self.0.at_eof() && !stop.contains(self.0.current()) {
@@ -286,8 +288,65 @@ impl<'i> P<'i> {
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_'))
     }
 
-    /// Consumes a name (a word, or a quoted name) as an identifier, or
-    /// records "expected a name".
+    /// Whether the token `n` ahead can be a name, bracketed or not: Kusto
+    /// takes `['f']` wherever a query names something, as it takes `f`
+    /// (#4879). Not a type, a chart or an option's own name, which are words.
+    pub(crate) fn any_name_at(&self, n: usize) -> bool {
+        self.name_at(n) || self.nth(n) == K::QUOTED_IDENT
+    }
+
+    /// Whether a call starts at the token `n` ahead: `f(`, `['f'](`.
+    pub(crate) fn call_at(&self, n: usize) -> bool {
+        self.nth(n + 1) == K::L_PAREN && self.any_name_at(n)
+    }
+
+    /// Consumes the name at the front, for which [`P::any_name_at`] holds.
+    pub(crate) fn bump_any_name(&mut self) {
+        if self.current() == K::QUOTED_IDENT {
+            self.bump();
+        } else {
+            self.bump_as(K::IDENT);
+        }
+    }
+
+    /// Whether a bracketed name starts here as the three tokens the lexer
+    /// makes of it after a value or a dot, where a `[` is an index.
+    pub(crate) fn at_open_name(&self) -> bool {
+        self.current() == K::L_BRACKET
+            && self.nth(1) == K::STRING
+            && self.nth(2) == K::R_BRACKET
+            && self.tokens_touch(0, 1)
+            && self.tokens_touch(1, 2)
+            && self.nth_text(1).starts_with(['\'', '"'])
+    }
+
+    /// Consumes the three tokens of [`P::at_open_name`], when it holds.
+    pub(crate) fn eat_open_name(&mut self) -> bool {
+        let found = self.at_open_name();
+        if found {
+            self.bump();
+            self.bump();
+            self.bump();
+        }
+        found
+    }
+
+    /// Reports the bracketed name of [`P::at_open_name`], which the lexer
+    /// then reads again as a name ([`parse`]).
+    pub(crate) fn reread_name(&mut self) {
+        self.expected("a name");
+    }
+
+    /// Notes where an error is a bracketed name the lexer read as an index.
+    fn note_open_name(&mut self) {
+        if self.at_open_name()
+            && let Some(range) = self.current_range()
+        {
+            self.1.index_at.push(range.start());
+        }
+    }
+
+    /// Consumes a word as an identifier, or records "expected a name".
     pub(crate) fn expect_name(&mut self) -> bool {
         if self.name_at(0) {
             self.bump_as(K::IDENT);
@@ -317,8 +376,13 @@ impl<'i> P<'i> {
         }
     }
 
-    /// [`P::expect_name`], reporting a word Kusto keeps for itself there.
+    /// Consumes a name, bracketed or not, or records "expected a name", and
+    /// reports a word Kusto keeps for itself there.
     pub(crate) fn expect_name_at(&mut self, place: Place) -> bool {
+        if self.current() == K::QUOTED_IDENT {
+            self.bump();
+            return true;
+        }
         self.refuse_reserved(place);
         self.expect_name()
     }
@@ -468,10 +532,10 @@ impl<'i> P<'i> {
             | K::SEARCH_KW
             | K::FIND_KW => true,
             K::MATERIALIZE_KW => self.nth(from + 1) == K::L_PAREN,
-            K::RANGE_KW if self.name_at(from + 1) && self.nth(from + 2) == K::FROM_KW => true,
+            K::RANGE_KW if self.any_name_at(from + 1) && self.nth(from + 2) == K::FROM_KW => true,
             K::DYNAMIC_KW | K::TOSCALAR_KW if self.nth(from + 1) == K::L_PAREN => false,
             K::BOOLEAN | K::NULL_KW => false,
-            _ if self.name_at(from) => {
+            _ if self.any_name_at(from) => {
                 from + 1 == close
                     || (self.nth(from + 1) == K::L_PAREN && self.after_group(from + 1) == close)
             }

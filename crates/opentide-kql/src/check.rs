@@ -7,7 +7,7 @@
 use crate::highlight::highlight_span;
 use crate::parser::{parse, parse_once};
 use crate::syntax::SyntaxElement;
-use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
+use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken, name_text};
 use crate::syntax_util::{is_operator, legacy_kind, span, text, token_at};
 use crate::{
     Catalog, CatalogRef, Hir, HirOp, TYPED_LITERAL_TYPES, ast, check_table_named, declares_exactly,
@@ -325,7 +325,7 @@ fn pipelines(nodes: &[SyntaxNode], clean: bool) -> Vec<perf::Pipeline> {
         .filter(|node| {
             with_ast(node, |call: ast::FunctionCall| call.name())
                 .flatten()
-                .is_some_and(|name| perf::reads_row_order(name.text()))
+                .is_some_and(|name| perf::reads_row_order(name_text(&name)))
         })
         .map(span)
         .collect();
@@ -418,7 +418,7 @@ fn lower_nodes<N: std::borrow::Borrow<SyntaxNode>>(
                 };
                 let name = statement
                     .name()
-                    .map(|t| t.text().to_owned())
+                    .map(|t| name_text(&t).to_owned())
                     .unwrap_or_default();
                 // The value is the statement's one child node (`LetStatement` in
                 // `kql.ungram`); recovery can put an error node there instead.
@@ -645,7 +645,7 @@ fn let_names(nodes: &[SyntaxNode]) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     let mut add = |name: Option<SyntaxToken>| {
         if let Some(name) = name {
-            names.insert(name.text().to_owned());
+            names.insert(name_text(&name).to_owned());
         }
     };
     // One walk over the nodes: a second one, for the parameters alone, cost
@@ -682,9 +682,9 @@ fn functions(
         let Some(name_token) = call.name() else {
             continue;
         };
-        let name = name_token.text().to_owned();
+        let name = name_text(&name_token).to_owned();
         let name_range = range_of(lines, name_token.text_range());
-        if name == "typeof" {
+        if name == "typeof" && name_token.kind() == K::IDENT {
             for argument in node.children().filter(|a| a.kind() == K::NAME_REF) {
                 if let Some(type_token) = argument.first_token() {
                     type_name(&type_token, lines, out);
@@ -705,7 +705,10 @@ fn functions(
             // `database("d")`, `workspace("w")`, `app("a")`), not a function.
         } else if lets.contains(&name) {
             // A function the query declares with `let`.
-        } else if !is_plugin && TYPED_LITERAL_TYPES.contains(&name.as_str()) {
+        } else if !is_plugin
+            && name_token.kind() == K::IDENT
+            && TYPED_LITERAL_TYPES.contains(&name.as_str())
+        {
             out.push(Diagnostic::error(
                 codes::KQL_PARSE_ERROR,
                 format!(
@@ -890,7 +893,7 @@ fn tabular_parameters(definition: &ast::FunctionDefinition) -> Vec<String> {
     definition
         .parameters()
         .filter(|p| p.r#type().and_then(|t| t.table_type()).is_some())
-        .filter_map(|p| p.name().map(|t| t.text().to_owned()))
+        .filter_map(|p| p.name().map(|t| name_text(&t).to_owned()))
         .collect()
 }
 
@@ -2584,8 +2587,8 @@ fn tables(
                     .find_map(|(_, n)| {
                         with_ast(n, |s: ast::LetStatement| s.name())
                             .flatten()
-                            .filter(|t| same(t.text()))
-                            .map(|t| t.text().to_owned())
+                            .filter(|t| same(name_text(t)))
+                            .map(|t| name_text(&t).to_owned())
                     })
                     .or_else(|| {
                         over.iter().find_map(|&j| {
