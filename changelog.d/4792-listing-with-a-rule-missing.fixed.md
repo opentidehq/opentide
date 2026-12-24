@@ -1,0 +1,2 @@
+- **A rule is not created twice when another is deleted during the lookup** ([#4792](https://github.com/opentidehq/opentide/issues/4792)). On Datadog, CrowdStrike and HarfangLab (YARA), a rule deleted while `opentide deploy` read the tenant's rules page by page could hide another one, and deploy created that one again. The lookup now fails with `<platform>_rule_lookup_failed`, nothing is written, and the next run finds the rule.
+  - `datadog_rule_lookup_failed`: also when a listed rule has no id, or tags that are not a list, instead of reading it as a rule without our marker
