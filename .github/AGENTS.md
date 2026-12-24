@@ -272,7 +272,7 @@ pull request runs its release check before it is queued.
 | `deploy-histories` | 300 random histories of deploys a platform and layout; a pull request plays ten |
 | `clients` | Real editors' clients. Informational: never fails the run |
 | `coverage` | [`coverage.yml`](workflows/coverage.yml): each crate's line coverage ([`test-strength.md`](../docs/internal/test-strength.md)) |
-| `benchmarks` | [`bench.yml`](workflows/bench.yml): each command against its budgets ([`xtask/AGENTS.md`](../xtask/AGENTS.md), "bench") |
+| `benchmarks` | [`bench.yml`](workflows/bench.yml): each command against its budgets, and its growth from 500 to 5,000 rules ([`xtask/AGENTS.md`](../xtask/AGENTS.md), "bench") |
 | `throughput-drift` | Fails on a count over its budget by more than 1% in each of the last three pushes |
 | `oracle` | [`oracle.yml`](workflows/oracle.yml): the vendors' own parsers ([README](../scripts/engine/oracles/README.md)) |
 | `platform-e2e` | [`platform-e2e.yml`](workflows/platform-e2e.yml): Elastic, Splunk and Graylog in containers ([README](../scripts/platform_e2e/README.md)) |

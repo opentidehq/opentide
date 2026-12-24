@@ -5,6 +5,7 @@
 //!                   [--warmup N] [--only ID,...] [--workspace DIR]
 //!                   [--opentide PATH] [--lsp PATH] [--launcher PATH]
 //! cargo xtask bench --check BUDGETS BENCH.json [--previous LAST.json] [--summary FILE]
+//! cargo xtask bench --growth SMALL.json LARGE.json
 //! ```
 //!
 //! The run builds the heavy workspace (seed 20261107), runs every command of
@@ -14,12 +15,15 @@
 //! `--check` holds such a report to `tests/bench/budgets.toml` and the last
 //! results of the base branch ([`check`]): the median of the last three on
 //! its CPU model gates; with fewer, the last one alone is shown and advisory.
+//! `--growth` compares a scale 1 and a scale 10 report of one run ([`growth`]):
+//! a command that grows faster than its workspace fails, on any machine.
 //!
-//! The modules split computing from running: [`report`] and [`check`] are
+//! The modules split computing from running: [`report`], [`check`] and [`growth`] are
 //! pure and tested without a process; [`measure`], [`lsp`], [`oracle`] and
 //! [`workspace`] spawn processes and touch files.
 
 pub mod check;
+pub mod growth;
 pub mod lsp;
 pub mod measure;
 pub mod oracle;
@@ -53,6 +57,11 @@ const INTERNAL_GENERATE: &str = "--internal-generate";
 /// alone is compared with as advice (reported, never failed), since one sample
 /// cannot tell a runner from a regression. It prints a Markdown table per command
 /// (median, RSS, budget, deltas), and appends it to FILE with --summary.
+///
+/// --growth compares two reports of one binary on one machine, at --scale 1 and
+/// at --scale 10: a command of LARGE.json that takes more than 1.5 times the
+/// workspaces' ratio (15 times the time for 10 times the objects) fails. It
+/// needs no budget, and prints a Markdown table.
 #[derive(clap::Args, Debug)]
 #[command(
     after_help = "Exit status: 0 done or passed, 1 a budget or regression check \
@@ -62,6 +71,17 @@ pub struct BenchArgs {
     /// Hold BENCH.json to BUDGETS instead of running the benchmarks
     #[arg(long, num_args = 2, value_names = ["BUDGETS", "BENCH.json"])]
     check: Option<Vec<PathBuf>>,
+    /// Compare a run at --scale 1 and one at --scale 10 instead of running the benchmarks
+    #[arg(
+        long,
+        num_args = 2,
+        value_names = ["SMALL.json", "LARGE.json"],
+        conflicts_with_all = [
+            "check", "engine", "scale", "json", "out", "runs", "warmup", "only", "workspace",
+            "opentide", "lsp", "launcher",
+        ]
+    )]
+    growth: Option<Vec<PathBuf>>,
     /// With --check: also hold the report to the base branch's last results
     /// (one report, or a JSON array of them)
     #[arg(long, value_name = "LAST.json", requires = "check")]
@@ -153,6 +173,11 @@ impl BenchArgs {
                 summary: self.summary,
                 require_reference: self.require_reference,
             });
+        }
+        if let Some(files) = self.growth
+            && let [small, large] = files.as_slice()
+        {
+            return Mode::Growth(small.clone(), large.clone());
         }
         Mode::Run(Options {
             engine: match self.engine {
@@ -525,6 +550,8 @@ pub enum Mode {
     Run(Options),
     /// Check a report.
     Check(CheckOptions),
+    /// Compare a report of a small workspace with one of a large workspace.
+    Growth(PathBuf, PathBuf),
 }
 
 /// A path argument made absolute against the working directory: the
@@ -570,6 +597,14 @@ pub fn main(args: BenchArgs) -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        Mode::Growth(small, large) => match run_growth(&small, &large) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(err) => {
+                eprintln!("xtask bench --growth: {err:#}");
+                ExitCode::from(2)
+            }
+        },
         Mode::Run(options) => match run(&options) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
@@ -611,6 +646,25 @@ fn run_check(options: &CheckOptions) -> Result<bool> {
         );
     }
     Ok(outcome.passed())
+}
+
+fn run_growth(small: &Path, large: &Path) -> Result<bool> {
+    let read = |path: &Path| {
+        std::fs::read_to_string(path)
+            .context("read it")
+            .and_then(|text| check::parse_report(&text))
+            .with_context(|| path.display().to_string())
+    };
+    let growths = growth::growth(&read(small)?, &read(large)?)?;
+    print!("{}", growth::table(&growths));
+    let failed: Vec<&growth::Growth> = growths.iter().filter(|growth| !growth.passed()).collect();
+    for growth in &failed {
+        eprintln!(
+            "error: {} took {:.3} s on the large workspace, over {:.3} s: it grows faster than the workspace",
+            growth.id, growth.large_s, growth.limit_s
+        );
+    }
+    Ok(failed.is_empty())
 }
 
 /// The workspace root and the target directory, from `cargo metadata`, found
@@ -1615,6 +1669,15 @@ mod tests {
             panic!("not a check");
         };
         assert_eq!(check.report, PathBuf::from("bench.json"));
+        let Mode::Growth(small, large) =
+            parse_args(&args("--growth bench.json bench-10.json")).unwrap()
+        else {
+            panic!("not a comparison");
+        };
+        assert_eq!(
+            (small, large),
+            (PathBuf::from("bench.json"), PathBuf::from("bench-10.json"))
+        );
     }
 
     #[test]
@@ -1626,6 +1689,9 @@ mod tests {
             "--only nonesuch",
             "--check budgets.toml",
             "--check a b --engine rust",
+            "--growth a",
+            "--growth a b --check a b",
+            "--growth a b --scale 10",
             "--previous x",
             "--frobnicate",
         ] {
