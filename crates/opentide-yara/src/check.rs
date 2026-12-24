@@ -36,8 +36,8 @@ const YARA_X_READERS: &[(&str, Ty)] = &[
     ("float64be", Ty::Float),
 ];
 
-/// libyara's `YR_STRING_CHAINING_THRESHOLD`: the longest jump inside a hex
-/// alternative.
+/// libyara's `YR_STRING_CHAINING_THRESHOLD`: a string is split at a jump whose
+/// upper bound is above it.
 const CHAINING_THRESHOLD: u32 = 200;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -3261,8 +3261,8 @@ impl Folds {
 }
 
 /// A hex string's chain fragments, as libyara splits it at a jump that is
-/// unbounded or spans more than `YR_STRING_CHAINING_THRESHOLD` bytes: each
-/// fragment's runs of fixed or masked bytes.
+/// unbounded or whose upper bound is above `YR_STRING_CHAINING_THRESHOLD`,
+/// whatever its lower bound: each fragment's runs of fixed or masked bytes.
 #[expect(
     clippy::unwrap_used,
     reason = "`fragments` starts with one fragment and only grows"
@@ -3281,9 +3281,7 @@ fn hex_fragments(sub: &HexSubPattern) -> Vec<Vec<Vec<MaskedByte>>> {
                         .unwrap()
                         .push(std::mem::take(&mut current));
                 }
-                let long = j.end.is_none_or(|end| {
-                    end.saturating_sub(j.start.unwrap_or(0)) > CHAINING_THRESHOLD
-                });
+                let long = j.end.is_none_or(|end| end > CHAINING_THRESHOLD);
                 if long {
                     fragments.push(Vec::new());
                 }

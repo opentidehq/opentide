@@ -1813,3 +1813,33 @@ fn a_shift_of_64_or_more_gives_zero_also_for_a_negative_number() {
         }
     }
 }
+
+/// libyara splits a hex string at a jump whose upper bound is above 200, not
+/// whose span is, and then wants an atom on both sides (#4761). The verdicts
+/// are libyara's (yara-python's "may slow down scanning").
+#[test]
+fn a_hex_jump_splits_the_string_by_its_upper_bound() {
+    for (jump, warns) in [
+        ("[200]", false),
+        ("[2-200]", false),
+        ("[201]", true),
+        ("[100-201]", true),
+        ("[150-300]", true),
+        ("[0-300]", true),
+        ("[300]", true),
+        ("[300-]", true),
+    ] {
+        let source =
+            format!("rule a {{ strings: $a = {{ 41 42 43 44 {jump} 00 00 }} condition: $a }}");
+        let expected: &[(&str, Severity)] = if warns {
+            &[("yara_slow_pattern", W)]
+        } else {
+            &[]
+        };
+        let expected: Vec<(String, Severity)> = expected
+            .iter()
+            .map(|&(code, severity)| (code.to_owned(), severity))
+            .collect();
+        assert_eq!(codes(&source, &raw()), expected, "{source}");
+    }
+}
