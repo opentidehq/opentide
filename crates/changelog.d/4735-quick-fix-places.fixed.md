@@ -1,0 +1,2 @@
+#### `opentide-lsp`
+- **Two quick fixes no longer write inside a comment, a quoted name or another comparison** ([#4735](https://github.com/opentidehq/opentide/issues/4735)). In rare queries the fix that adds `METADATA` wrote into a comment or a name in backticks, or before the end of the list, and the one that writes `like` for `==` could change an earlier comparison. Where the place cannot be read, the editor now offers no edit.
