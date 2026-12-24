@@ -315,6 +315,13 @@ impl Sysdig {
         push(ws, "sysdig", &sysdig_env())
     }
 
+    /// The pull request's `--strategy RELEASE --all`, which removes a rule at
+    /// the status that says so.
+    fn remove(&self, ws: &Path) -> Sent {
+        let place = Place::PullRequest;
+        send(ws, "sysdig", &sysdig_env(), place, "RELEASE", false)
+    }
+
     fn held(&self) -> Vec<i64> {
         self.rules.lock().unwrap().keys().copied().collect()
     }
@@ -479,7 +486,8 @@ fn a_sysdig_rename_replaces_a_copy_two_changes_share() {
         assert_eq!(sysdig.held(), [own + 1], "{merged}: {:?}", sysdig.calls());
 
         write_rule(ws, &sysdig_rule("New", "REMOVED"));
-        sysdig.push(ws);
+        let sent = sysdig.remove(ws);
+        assert_eq!(outcome(&sent).0, "skipped", "{merged}: {sent:?}");
         assert_eq!(sysdig.held(), [own + 1], "{merged}: {:?}", sysdig.calls());
     }
 }
@@ -516,7 +524,7 @@ fn a_production_delete_goes_by_its_own_shard() {
         let sent = run();
         assert_eq!(sysdig.held().is_empty(), goes, "{sent:?}");
         if goes {
-            assert_eq!(outcome(&sent).0, "deleted", "{sent:?}");
+            assert_eq!(outcome(&sent).0, "deployed", "{sent:?}");
             continue;
         }
         assert_eq!(outcome(&sent).0, "failed", "{sent:?}");
@@ -547,7 +555,11 @@ fn a_pull_requests_delete_waits_for_state_that_does_not_read() {
     std::fs::write(shards.join(format!("{OTHER}.json")), "{").unwrap();
     for (name, status) in [("Old", "REMOVED"), ("New", "DEVELOPMENT")] {
         write_rule(ws, &sysdig_rule(name, status));
-        let sent = sysdig.push(ws);
+        let sent = if status == "REMOVED" {
+            sysdig.remove(ws)
+        } else {
+            sysdig.push(ws)
+        };
         assert_eq!(outcome(&sent).0, "failed", "{sent:?}");
         let error = sent.result.get("error").and_then(Json::as_str);
         assert!(error.is_some_and(|error| error.contains(OTHER)), "{sent:?}");

@@ -989,7 +989,6 @@ fn a_delete_with_no_permit_is_sent_nowhere_and_keeps_the_rule() {
     let by_marker = request(Operation::Delete).with_clearance(production());
     for (request, found, looks) in [
         (by_id("prod-1"), "prod-1", 0),
-        (by_id("other-1"), "other-1", 0),
         (by_marker.clone(), "prod-1", 1),
     ] {
         let (result, targets, looked) = run_all(&request, ids(&[found]), Vec::new());
@@ -1014,6 +1013,12 @@ fn a_delete_with_no_permit_is_sent_nowhere_and_keeps_the_rule() {
         };
         assert_eq!(StateChange::of(&done, &plan), StateChange::Keep);
     }
+    // One that state binds to another rule too is a failure to repair.
+    let (result, targets, _) = run_all(&by_id("other-1"), ids(&[]), Vec::new());
+    assert!(targets.is_empty(), "{targets:?}");
+    let failure = result.unwrap_err().failure;
+    assert_eq!(failure.code, "deployment_state_delete_undecided");
+    assert!(failure.message.contains("bound to another rule"));
     // The change's own copy goes, by its id or found by its marker.
     for (request, looks) in [(by_id("copy-1"), 0), (by_marker, 1)] {
         let answer = DeployOutcome::new(None, Operation::Delete);

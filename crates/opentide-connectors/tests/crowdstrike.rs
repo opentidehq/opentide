@@ -752,6 +752,46 @@ fn crowdstrike_a_removed_stop_leaves_productions_rule_in_place() {
     assert!(done.warnings.is_empty());
 }
 
+/// A copy another change uses too is created again for both, disabled or not
+/// (#4756). While nobody can say whose the rule is, the update fails with
+/// nothing written rather than leave the stop bound in place unsaid.
+#[test]
+fn crowdstrike_a_removed_stop_of_a_shared_copy_creates_it_again() {
+    use opentide_workspace::state::delete::{Clearance, Reason};
+    let cleared = |others: Option<Vec<String>>| Clearance {
+        reason: Reason::Asked,
+        persists: false,
+        production: Vec::new(),
+        others,
+        shared: vec!["cs-rule-1".to_owned()],
+    };
+    let created = r#"{"meta":{},"resources":[{"id":"cs-rule-2"}],"errors":[]}"#;
+    let (done, replay) = deploy_with(
+        Operation::Disable,
+        update("cs-rule-1", "Encoded PowerShell", "active"),
+        recreation_interactions(1, Some(created)),
+        |request| request.with_clearance(cleared(Some(Vec::new()))),
+    );
+    assert_eq!(replay.proxy.verify(), Vec::new());
+    assert_eq!(done.unwrap().remote_id.as_deref(), Some("cs-rule-2"));
+
+    let mut read = recreation_interactions(1, None);
+    read.truncate(2);
+    let (done, replay) = deploy_with(
+        Operation::Update,
+        update("cs-rule-1", "Encoded PowerShell", "active"),
+        read,
+        |request| {
+            let request = request.with_clearance(cleared(None));
+            request.bound_unknown("a.json cannot be read")
+        },
+    );
+    assert_eq!(replay.proxy.verify(), Vec::new());
+    let failure = done.unwrap_err().failure;
+    assert_eq!(failure.code, "deployment_state_delete_undecided");
+    assert!(failure.message.contains("a.json"), "{}", failure.message);
+}
+
 /// A rule deleted to be created again whose create the tenant refuses is
 /// gone from the tenant: the rule fails, saying so and that it is to be
 /// deployed again, and deployment state forgets the id of the deleted rule
