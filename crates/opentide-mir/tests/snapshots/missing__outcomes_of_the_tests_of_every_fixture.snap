@@ -1,0 +1,108 @@
+---
+source: crates/opentide-mir/tests/missing.rs
+expression: told
+---
+aggregates main[13]: of no filter
+alert-stream main[1]: goes
+any-value-of-the-row main[1]: goes
+apply main[0, 0, 0, 1]: goes
+apply main[0, 1, 0, 1, 0]: goes
+apply main[0, 1, 0, 1, 1]: goes
+both-missing main[1]: depends
+case-and-glob main[1, 0]: depends
+case-and-glob main[1, 1]: depends
+case-simple-full main[1]: goes
+cidr main[1]: goes
+cidr-of-one-address main[1]: goes
+compare-auto main[1]: goes
+empty-list-of-values main[1, 0]: stays
+failed-run-raises-nothing main[1]: goes
+fails-beside-false main[1, 1]: goes
+functions-lists main[4, 1]: of no filter
+functions-more main[16, 0, 1]: of no filter
+glob-of-like main[1]: goes
+join-where main[0, 4]: of no filter
+list-among-the-values main[1]: goes
+list-among-the-values-whole main[1]: goes
+list-no-value main[1]: stays
+list-single main[1]: goes
+list-some-value-is-not main[1]: goes
+lookup-all-matches main[1, 0, 1]: goes
+missing-ne-dropped main[1]: goes
+missing-ne-kept main[1]: stays
+missing-not-settled main[1, 0, 0]: stays
+missing-not-three-valued main[1, 0]: goes
+open-value main[0, 1, 0]: depends
+open-value main[0, 1, 1]: depends
+own-columns main[0, 0, 0, 1]: goes
+own-columns main[0, 1, 0, 1]: goes
+path main[0, 4]: of no filter
+path main[0, 5]: of no filter
+ref-twice main[1, 1]: goes
+ref-twice xs[1]: goes
+reference-valid-in-an-interval main[0, 4, 0]: of no filter
+reference-valid-in-an-interval main[0, 4, 1]: of no filter
+scalar main[1]: goes
+scan main[0, 5]: of no filter
+scan main[0, 9, 0]: of no filter
+sequence-absent-settled main[0, 0, 0, 1]: goes
+sequence-absent-settled main[0, 1, 0, 1]: goes
+sequence-absent-so-far main[0, 0, 0, 1]: goes
+sequence-absent-so-far main[0, 1, 0, 1]: goes
+sequence-any-order main[0, 0, 0, 1]: goes
+sequence-any-order main[0, 1, 0, 1]: goes
+sequence-every main[0, 0, 0, 1]: goes
+sequence-every main[0, 1, 0, 1]: goes
+sequence-forbidden-between main[0, 0, 0, 1]: goes
+sequence-forbidden-between main[0, 1, 0, 1]: goes
+sequence-forbidden-between main[0, 2, 0, 1]: goes
+sequence-forbidden-ties-apart main[0, 0, 0, 1]: goes
+sequence-forbidden-ties-apart main[0, 1, 0, 1]: goes
+sequence-forbidden-ties-together main[0, 0, 0, 1]: goes
+sequence-forbidden-ties-together main[0, 1, 0, 1]: goes
+sequence-key-each main[0, 0, 0, 1]: goes
+sequence-key-each main[0, 1, 0, 1]: goes
+sequence-pending main[0, 0, 0, 1]: goes
+sequence-pending main[0, 1, 0, 1]: goes
+sequence-pending-forbidden-last main[0, 0, 0, 1]: goes
+sequence-pending-forbidden-last main[0, 1, 0, 1]: goes
+sequence-pending-ruled-out main[0, 0, 0, 1]: goes
+sequence-pending-ruled-out main[0, 1, 0, 1]: goes
+sequence-pending-ruled-out main[0, 1, 1]: of no filter
+sequence-pending-ruled-out main[0, 2, 0, 1]: goes
+sequence-pending-runs main[0, 0, 0, 1]: goes
+sequence-pending-tie-of-one-event main[0, 0, 0, 1]: goes
+sequence-pending-tie-of-one-event main[0, 1, 0, 1]: goes
+sequence-reuse-no main[0, 0, 0, 1]: goes
+sequence-reuse-no main[0, 1, 0, 1]: goes
+sequence-reuse-yes main[0, 0, 0, 1]: goes
+sequence-reuse-yes main[0, 1, 0, 1]: goes
+sequence-step-within main[0, 0, 0, 1]: goes
+sequence-step-within main[0, 1, 0, 1]: goes
+sequence-step-within-once main[0, 0, 0, 1]: goes
+sequence-step-within-once main[0, 1, 0, 1]: goes
+sequence-ties-apart main[0, 0, 0, 1]: goes
+sequence-ties-apart main[0, 1, 0, 1]: goes
+sequence-ties-together main[0, 0, 0, 1]: goes
+sequence-ties-together main[0, 1, 0, 1]: goes
+sequence-until-closed main[0, 0, 0, 1]: goes
+sequence-until-closed main[0, 1, 0, 1]: goes
+sequence-until-closed main[0, 3, 1]: goes
+sequence-until-open main[0, 0, 0, 1]: goes
+sequence-until-open main[0, 1, 0, 1]: goes
+sequence-until-open main[0, 3, 1]: goes
+session-ends main[0, 4]: of no filter
+types-differ main[1, 0]: depends
+types-differ main[1, 1]: depends
+undecided-does-not-matter main[1]: goes
+union-tag main[0, 1]: goes
+union-tag main[1, 1]: goes
+window-all main[1]: goes
+window-lag main[1]: goes
+window-reset main[0, 2]: of no filter
+word-all main[1]: goes
+word-custom-tokenizer main[1]: goes
+word-pattern main[1]: goes
+word-prefix main[1]: goes
+word-whole main[1]: goes
+write-changes-nothing main[1]: goes
