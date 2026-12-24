@@ -616,24 +616,122 @@ fn an_all_run_does_not_retire_a_rule_in_a_subfolder() {
     );
 }
 
-/// A file deploy does not read that itself cannot be read may hold the rule:
-/// nothing is retired, and the warning names it.
+/// What a file deploy does not read holds is not known when it does not parse,
+/// mistypes its UUID or is a broken link: nothing is retired, and the warning
+/// names it. A file that is no rule's stops nothing.
 #[test]
-fn an_unreadable_file_in_a_subfolder_stops_every_retirement() {
-    let typo = rule("Gone rule", "not-a-uuid", &sentinel_block("PRODUCTION"));
-    for text in ["name: [\n", typo.as_str()] {
+fn a_file_that_may_hold_the_rule_stops_every_retirement() {
+    let block = sentinel_block("PRODUCTION");
+    let typo = rule("Gone rule", "00000000-0000-4000-8113-00000000000", &block);
+    let number = rule("Gone rule", "17", &block);
+    let template = rule("Template", "<uuid>", &block);
+    let link = |to: &str| format!("-> {to}");
+    for (file, text, stops) in [
+        (
+            "objects/rules/team/a.yaml",
+            format!("name: [\n{typo}"),
+            true,
+        ),
+        ("objects/rules/team/a.yaml", typo.clone(), true),
+        ("objects/rules/team/a.yaml", number, true),
+        ("objects/rules/typo.yaml", typo, true),
+        ("objects/rules/shared", link("../../missing/rules"), true),
+        (
+            "objects/rules/team/a.yaml",
+            link("../../../missing.yaml"),
+            true,
+        ),
+        ("objects/rules/a.yaml", link("../../missing.yaml"), true),
+        ("objects/rules/team/a.yaml", template, false),
+        ("objects/rules/team/a.yaml", "uuid: 17\n".into(), false),
+        (
+            "objects/rules/team/a.yaml",
+            "a: 1\n---\nb: 2\n".into(),
+            false,
+        ),
+        ("objects/rules/team/a.yaml", "{{ range }}\n".into(), false),
+        ("objects/rules/team/a.txt", "name: [\n".into(), false),
+    ] {
         let ws = sentinel_push();
-        let team = ws.path().join("objects/rules/team");
-        std::fs::create_dir_all(&team).unwrap();
-        std::fs::write(team.join("broken.yaml"), text).unwrap();
+        let path = ws.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        match text.strip_prefix("-> ") {
+            Some(to) => std::os::unix::fs::symlink(to, &path).unwrap(),
+            None => std::fs::write(&path, &text).unwrap(),
+        }
         let (registry, recorder) = recorder("sentinel", Vec::new());
         let (sent, _) = deploy(ws.path(), &release("sentinel", true), &registry);
-        assert!(recorder.seen.lock().unwrap().is_empty());
-        let said = "1 rule deployed earlier has no rule file, but 1 object file could not be read \
-                    (objects/rules/team/broken.yaml), so";
         let warned = warnings(&sent);
+        let deletes = usize::from(!stops);
+        assert_eq!(
+            recorder.seen.lock().unwrap().len(),
+            deletes,
+            "{file} {text}: {warned:?}"
+        );
+        let said = format!(
+            "1 rule deployed earlier has no rule file, but 1 object file could not be read ({file})"
+        );
+        let said = warned.iter().any(|warning| warning.starts_with(&said));
+        assert_eq!(said, stops, "{file} {text}: {warned:?}");
+    }
+}
+
+/// A link that leads out of the workspace to more than the walk lists is not
+/// read whole, so what it holds is not known.
+#[test]
+fn a_link_to_a_large_tree_is_bounded() {
+    let large = tempfile::tempdir().unwrap();
+    for n in 0..20_001 {
+        std::fs::write(large.path().join(format!("{n}.txt")), "").unwrap();
+    }
+    let ws = sentinel_push();
+    std::os::unix::fs::symlink(large.path(), ws.path().join("objects/rules/large")).unwrap();
+    let (registry, recorder) = recorder("sentinel", Vec::new());
+    let (sent, _) = deploy(ws.path(), &release("sentinel", true), &registry);
+    assert!(recorder.seen.lock().unwrap().is_empty());
+    let warned = warnings(&sent);
+    assert!(
+        warned
+            .iter()
+            .any(|warning| warning.contains("(objects/rules/large)")),
+        "{warned:?}"
+    );
+}
+
+/// A rule whose file moved to where deploy does not read it is retired once
+/// that file is deleted: no other run would find it. It may never have been
+/// deployed, so a saved search goes only with the rule's marker.
+#[test]
+fn a_file_deleted_where_deploy_does_not_read_it_retires_its_rule() {
+    for file in [
+        "team/gone.yaml",
+        "team/gone.YML",
+        "gone.YAML",
+        "team/data.yaml",
+    ] {
+        let block = "  splunk:\n    status: PRODUCTION\n    query: index=main\n";
+        let ws = workspace("splunk", SPLUNK_SETUP, &[]);
+        let path = ws.path().join("objects/rules").join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let data = file.contains("data");
+        let text = if data {
+            "a: 1\n".into()
+        } else {
+            rule("Gone search", GONE, block)
+        };
+        std::fs::write(path, text).unwrap();
+        deleted_in_last_commit(ws.path(), file);
+        let (registry, recorder) = recorder("splunk", Vec::new());
+        let (sent, _) = deploy(ws.path(), &release("splunk", true), &registry);
+        let marked: &[bool] = if data { &[] } else { &[true] };
+        let warned = warnings(&sent);
+        assert_eq!(
+            *recorder.only_marked.lock().unwrap(),
+            marked,
+            "{file}: {warned:?}"
+        );
         assert!(
-            warned.iter().any(|warning| warning.starts_with(said)),
+            !warned.iter().any(|w| w.contains("names no rule UUID")),
             "{warned:?}"
         );
     }

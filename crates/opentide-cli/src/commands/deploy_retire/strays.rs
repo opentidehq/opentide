@@ -6,7 +6,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use opentide_workspace::discover::{DEBUG_SUFFIXES, MAX_DEPTH, OBJECT_SUFFIXES};
+use opentide_schema::tree::Value;
+use opentide_workspace::discover::{
+    DEBUG_SUFFIXES, MAX_DEPTH, OBJECT_SUFFIXES, is_object_file_name,
+};
 use opentide_workspace::fs::EntryKind;
 use opentide_workspace::{FileSystem, Workspace};
 
@@ -29,8 +32,26 @@ fn named_yaml(name: &str) -> bool {
     ends(OBJECT_SUFFIXES) && !ends(DEBUG_SUFFIXES)
 }
 
+/// How many entries the walk under the rules folder lists: a link may lead to
+/// anywhere, and what is past the bound is not known.
+const MAX_ENTRIES: usize = 20_000;
+
+/// Whether *path*, from the git top level, names a file under the rules folder
+/// *folder* that deploy does not read ([`strays`]).
+pub(super) fn is_stray(path: &str, folder: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if !named_yaml(name) {
+        return false;
+    }
+    // The folder alone decides: `x.YAML` is as good as `x.yaml`.
+    let beside = path.strip_suffix(name).unwrap_or_default();
+    let (top, nested) =
+        opentide_compile::git::split_rule_paths(&[format!("{beside}x.yaml")], folder);
+    !nested.is_empty() || (!top.is_empty() && !is_object_file_name(name))
+}
+
 /// The strays of *workspace*. A file that names no UUID holds no rule; one
-/// that does not parse, or whose UUID is not one, may.
+/// that looks like a rule and does not parse, or whose UUID is mistyped, may.
 pub(super) fn strays(workspace: &Workspace) -> Strays {
     let fs = workspace.fs().as_ref();
     let index = workspace.index();
@@ -43,6 +64,7 @@ pub(super) fn strays(workspace: &Workspace) -> Strays {
         }
     }
     let (folder, _) = opentide_compile::dry_run::rules_folder(workspace);
+    let mut listed = 0usize;
     let mut entered = HashSet::from([fs.resolve(&folder)]);
     let mut stack = vec![(folder, 0usize)];
     while let Some((folder, depth)) = stack.pop() {
@@ -53,18 +75,31 @@ pub(super) fn strays(workspace: &Workspace) -> Strays {
             }
             continue;
         };
+        listed += entries.len();
+        if listed > MAX_ENTRIES {
+            strays.unread.push(folder);
+            break;
+        }
         entries.sort_by(|a, b| a.file_name.cmp(&b.file_name));
         for entry in entries {
             let path = folder.join(&entry.file_name);
             if entry.kind == EntryKind::Dir {
-                // A link may lead back to a folder already entered.
-                if depth < MAX_DEPTH && entered.insert(fs.resolve(&path)) {
+                if depth == MAX_DEPTH {
+                    strays.unread.push(path);
+                } else if entered.insert(fs.resolve(&path)) {
+                    // A link may lead back to a folder already entered.
                     stack.push((path, depth + 1));
                 }
                 continue;
             }
-            let read = depth == 0 && opentide_workspace::discover::is_object_file_name(&entry.name);
-            if read || !named_yaml(&entry.name) {
+            if entry.kind == EntryKind::Other {
+                // A broken link: to a rule file, or to a folder of them.
+                if entry.symlink {
+                    strays.unread.push(path);
+                }
+                continue;
+            }
+            if (depth == 0 && is_object_file_name(&entry.name)) || !named_yaml(&entry.name) {
                 continue;
             }
             match uuids(fs, &path) {
@@ -81,20 +116,43 @@ pub(super) fn strays(workspace: &Workspace) -> Strays {
 }
 
 /// The UUIDs the file at *path* gives itself (`uuid` and `metadata.uuid`),
-/// canonical; `None` when the file, or one of them, does not read.
+/// canonical; `None` when it cannot be read, or looks like a rule
+/// (`configurations`) and does not parse or mistypes its UUID.
 fn uuids(fs: &dyn FileSystem, path: &Path) -> Option<Vec<String>> {
-    let document = opentide_schema::node::load_bytes(&fs.read(path).ok()?).ok()?;
+    let bytes = fs.read(path).ok()?;
+    let Ok(document) = opentide_schema::node::load_bytes(&bytes) else {
+        // A chart's template or a file of several documents is no rule.
+        let rule = String::from_utf8_lossy(&bytes).contains("configurations");
+        return (!rule).then(Vec::new);
+    };
     let Some(root) = document.root_node() else {
         return Some(Vec::new());
     };
-    [
+    let rule = root.get("configurations").is_some();
+    let metadata = root.get("metadata");
+    let mut uuids = Vec::new();
+    for value in [
         root.get("uuid"),
-        root.get("metadata")
-            .and_then(|metadata| metadata.get("uuid")),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|uuid| !matches!(uuid.value(), opentide_schema::tree::Value::Null))
-    .map(|uuid| deploy_state::canonical(uuid.as_str()?))
-    .collect()
+        metadata.and_then(|metadata| metadata.get("uuid")),
+    ] {
+        let Some(value) = value else {
+            continue;
+        };
+        match value.as_str().and_then(deploy_state::canonical) {
+            Some(uuid) => uuids.push(uuid),
+            None if rule && mistyped(&value.value()) => return None,
+            None => {}
+        }
+    }
+    Some(uuids)
+}
+
+/// Whether *value*, which is not a UUID, may have been one: a template's
+/// placeholder (`<uuid>`) or a blank has no digit.
+fn mistyped(value: &Value<'_>) -> bool {
+    match value {
+        Value::Str(text) => text.contains(|c: char| c.is_ascii_digit()),
+        Value::Null | Value::Bool(_) => false,
+        _ => true,
+    }
 }

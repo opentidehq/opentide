@@ -71,6 +71,9 @@ struct Orphan {
     description: String,
     /// The deleted file's `configurations`, when the diff gave it.
     blocks: Option<CJson>,
+    /// Whether the deleted file was one deploy did not read (#4728): the rule
+    /// was deployed before the file moved there, or never.
+    stray: bool,
     /// Its deployment state shard, when it is evidence of the rule: the
     /// shard of a file the diff deleted, or an orphan shard of an `--all`
     /// run. `None` for a rule found by its inflight id record alone, whose
@@ -148,7 +151,8 @@ pub struct Retirement {
     /// Its block's status as its file last had it; empty when unknown.
     pub status: String,
     /// Whether only the status `[promotion]` moves the block to reaches the
-    /// tenant: the rule may never have been deployed there (#4709).
+    /// tenant (#4709), or deploy did not read the deleted file (#4728): the
+    /// rule may never have been deployed there.
     pub promoted: bool,
     /// What is sent.
     pub request: Request,
@@ -379,19 +383,30 @@ pub fn find(search: &Search<'_>) -> Found {
     if orphans.is_empty() {
         return found;
     }
-    // A rule file that does not load holds a UUID the index does not: its
-    // rule would look deleted. So does a file deploy does not read.
-    let strays = strays::strays(workspace);
+    // A rule file that does not load, or mistypes its UUID, holds a UUID the
+    // index does not: its rule would look deleted. So does a file deploy does
+    // not read.
+    let mut strays = strays::strays(workspace);
+    strays.unread.extend(
+        (index.rules())
+            .filter(|object| deploy_state::canonical(&object.uuid).is_none())
+            .map(|object| object.path.clone()),
+    );
     let unread = index.load_errors.len() + strays.unread.len();
     if unread > 0 {
         found.warnings.push(format!(
             "{} deployed earlier {} no rule file, but {} could not be read{}, so deploy cannot \
-             tell a deleted rule from an unreadable one: nothing is retired; fix the files \
-             (opentide validate shows where)",
+             tell a deleted rule from an unreadable one: nothing is retired; fix {}",
             plan::plural(orphans.len(), "rule"),
             if orphans.len() == 1 { "has" } else { "have" },
             plan::plural(unread, "object file"),
             named(&root, &strays.unread),
+            if index.load_errors.is_empty() {
+                "what is named: a broken link, or a file that does not parse or whose uuid is not \
+                 a UUID"
+            } else {
+                "the files (opentide validate shows where)"
+            }
         ));
         return found;
     }
@@ -434,7 +449,7 @@ fn stray_warning(root: &Path, orphan: &Orphan, path: &Path) -> String {
     format!(
         "rule {} ({}) was deployed earlier and is now in {}, which deploy does not read, so it is \
          neither updated nor retired: deploy reads the .yaml and .yml files directly in the rules \
-         folder. Move the file there, or delete it to retire the rule",
+         folder. Move the file back there; to retire the rule, delete it after",
         orphan.name,
         orphan.uuid,
         opentide_workspace::index::shown_path(path, root)
@@ -544,8 +559,15 @@ fn deleted_orphans(
     };
     let paths: Vec<String> = deleted.iter().map(|file| file.path.clone()).collect();
     let (top, _) = opentide_compile::git::split_rule_paths(&paths, &folder);
+    // A rule deleted from the rules folder itself is known by that file.
+    let files = (deleted.iter())
+        .filter(|file| top.contains(&file.path))
+        .map(|file| (file, false));
+    let strays = (deleted.iter())
+        .filter(|file| !top.contains(&file.path) && strays::is_stray(&file.path, &folder))
+        .map(|file| (file, true));
     let mut orphans: Vec<Orphan> = Vec::new();
-    for file in deleted.iter().filter(|file| top.contains(&file.path)) {
+    for (file, stray) in files.chain(strays) {
         let data = opentide_schema::node::load_bytes(&file.content)
             .ok()
             .and_then(|document| document.root_node().map(CJson::from_node));
@@ -556,6 +578,10 @@ fn deleted_orphans(
             .and_then(CJson::as_str)
             .and_then(deploy_state::canonical);
         let Some(uuid) = uuid else {
+            if stray {
+                // Not known to be a rule's.
+                continue;
+            }
             warnings.push(format!(
                 "{} was deleted, but its last version names no rule UUID, so its rule cannot be \
                  retired: remove it from the tenants by hand",
@@ -584,6 +610,7 @@ fn deleted_orphans(
                 .as_ref()
                 .and_then(|data| data.get("configurations"))
                 .cloned(),
+            stray,
             uuid,
             shard,
             record,
@@ -612,6 +639,7 @@ fn state_orphans(
                 name: uuid.clone(),
                 description: String::new(),
                 blocks: None,
+                stray: false,
                 record: record_of(fs, root, &uuid, records),
                 uuid,
                 shard: Some(shard),
@@ -656,6 +684,7 @@ fn recorded_orphans(
                 name: uuid.clone(),
                 description: String::new(),
                 blocks: None,
+                stray: false,
                 uuid,
                 shard: None,
                 record: Some(record),
@@ -833,7 +862,7 @@ fn retire_orphan(
             let table = tables.iter().find(|table| table.name == tenant.name);
             let request = stateless_request(&platform, orphan, block, table);
             found.retirements.push(Retirement {
-                promoted: only_promoted,
+                promoted: only_promoted || orphan.stray,
                 ..row(&tenant.name, request)
             });
         }
@@ -1232,6 +1261,7 @@ mod tests {
             name: name.into(),
             description: description.into(),
             blocks: None,
+            stray: false,
             shard: None,
             record: None,
         }
