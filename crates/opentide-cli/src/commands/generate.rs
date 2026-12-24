@@ -1734,6 +1734,10 @@ mod tests {
                 .args(["-c", "user.name=t", "-c", "user.email=t@t"])
                 .args(args)
                 .current_dir(&root)
+                // A git hook running the tests exports these.
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
                 .status()
                 .unwrap();
             assert!(status.success(), "git {args:?}");
@@ -1799,6 +1803,10 @@ mod tests {
                 .args(["-c", "user.name=t", "-c", "user.email=t@t"])
                 .args(args)
                 .current_dir(&real)
+                // A git hook running the tests exports these.
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
                 .status()
                 .unwrap();
             assert!(status.success(), "git {args:?}");

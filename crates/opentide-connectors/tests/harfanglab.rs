@@ -1235,7 +1235,8 @@ fn a_failed_yara_write_reads_no_sigma_rule() {
         (200, own.as_str()),
         400,
     );
-    assert!(outcome.is_err());
+    let refused = outcome.unwrap_err().connector.unwrap();
+    assert_eq!(refused.status(), Some(400));
     assert!(
         requests.iter().all(|(verb, _)| verb != "GET"),
         "{requests:?}"

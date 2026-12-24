@@ -5,8 +5,6 @@
 //! ones its grammar expects as keywords ([`SyntaxKind::from_keyword`]), or as
 //! an identifier, because ES|QL's keywords are contextual.
 
-use opentide_parse::{TokenKind, TokenSet};
-
 macro_rules! kinds {
     (
         keywords: [$($text:literal => $kw:ident),* $(,)?],
@@ -100,28 +98,6 @@ kinds! {
 }
 
 impl SyntaxKind {
-    /// The raw rowan kind.
-    pub const fn raw(self) -> rowan::SyntaxKind {
-        rowan::SyntaxKind(self as u16)
-    }
-
-    /// A set of token kinds.
-    ///
-    /// Call it in a `const` (an item or a `const { }` block): a node kind
-    /// there fails the build instead of a run.
-    pub const fn set(kinds: &[Self]) -> TokenSet {
-        let mut set = TokenSet::EMPTY;
-        let mut i = 0;
-        while i < kinds.len() {
-            let Some(kind) = TokenKind::new(kinds[i].raw()) else {
-                panic!("a node kind in a token set");
-            };
-            set = set.with(kind);
-            i += 1;
-        }
-        set
-    }
-
     /// The keyword spelled `word` in any case.
     pub fn from_keyword(word: &str) -> Option<Self> {
         KEYWORD_KINDS
@@ -131,20 +107,11 @@ impl SyntaxKind {
     }
 }
 
-/// The rowan language of ES|QL.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Lang {}
+opentide_parse::kind_plumbing! {
+    pub impl SyntaxKind { all: ALL, first_node: SOURCE_FILE, error: ERROR }
 
-impl rowan::Language for Lang {
-    type Kind = SyntaxKind;
-    fn kind_from_raw(raw: rowan::SyntaxKind) -> SyntaxKind {
-        ALL.get(usize::from(raw.0))
-            .copied()
-            .unwrap_or(SyntaxKind::ERROR)
-    }
-    fn kind_to_raw(kind: SyntaxKind) -> rowan::SyntaxKind {
-        kind.raw()
-    }
+    /// The rowan language of ES|QL.
+    pub enum Lang {}
 }
 
 /// A node of the ES|QL tree.

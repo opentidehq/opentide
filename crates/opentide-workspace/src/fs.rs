@@ -523,6 +523,10 @@ const TEMPORARY_NAME_CHARS: usize = 50;
 /// # Errors
 ///
 /// The folder or the file cannot be written.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a device or a pipe (`/dev/stdout`) is written, not replaced"
+)]
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
     let target = match settled(|| dunce::canonicalize(path)) {

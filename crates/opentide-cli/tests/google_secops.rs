@@ -11,6 +11,12 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/cli.rs"]
+mod cli;
+#[path = "common/isolate.rs"]
+mod isolate;
+use cli::Buffer;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -119,21 +125,6 @@ async fn mount_verify(server: &MockServer, answer: serde_json::Value) {
         .await;
 }
 
-/// What the run wrote on stderr.
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// Runs `deploy --platform google_secops --all` in `ws` with `env`.
 fn deploy(ws: &Path, env: &Env) -> (Sent, String) {
     let buffer = Buffer::default();
@@ -175,7 +166,7 @@ fn deploy(ws: &Path, env: &Env) -> (Sent, String) {
             debug: false,
         },
     );
-    let stderr = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+    let stderr = buffer.text();
     (sent, stderr)
 }
 
