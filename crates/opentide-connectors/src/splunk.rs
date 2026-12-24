@@ -1153,20 +1153,24 @@ impl Splunk {
         name: &str,
         search: &str,
     ) -> Result<SavedSearch, ConnectorError> {
-        self.create_noting(cx, (name, search), &mut false).await
+        self.create_noting(cx, (name, search, None), &mut false)
+            .await
     }
 
     /// [`Splunk::create_saved_search`], *wrote* set once Splunk accepted the
-    /// create, whatever its answer then says.
+    /// create, whatever its answer then says. The *description* goes with the
+    /// create, so that a saved search whose update then fails carries its
+    /// rule's marker, and the next deploy knows it (#4653).
     async fn create_noting(
         &self,
         cx: TenantContext<'_>,
-        (name, search): (&str, &str),
+        (name, search, description): (&str, &str, Option<&str>),
         wrote: &mut bool,
     ) -> Result<SavedSearch, ConnectorError> {
         let path = format!("{}saved/searches/", Self::namespace(cx)?);
         let body = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs([("name", name), ("search", search)])
+            .extend_pairs(description.map(|text| ("description", text)))
             .finish();
         let reply = Self::send(cx, crate::transport::Method::POST, &path, Some(body)).await?;
         reply.log_failure();
@@ -1452,7 +1456,7 @@ impl Splunk {
         let Some(found) = self.saved_search(cx, name).await? else {
             return Ok((false, None));
         };
-        let left = uuid.and_then(|uuid| left_by_delete(cx, &found, (name, uuid), request));
+        let left = uuid.and_then(|uuid| left_by_delete(cx, &found, (name, uuid)));
         if left.is_some() {
             return Ok((false, left));
         }
@@ -1481,12 +1485,7 @@ impl Splunk {
                 .into());
             }
         };
-        let uuid = settings
-            .get("description")
-            .map(Json::to_text)
-            .as_deref()
-            .and_then(opentide_compile::splunk::marked_rule)
-            .map(str::to_owned);
+        let uuid = rule_of(&settings);
         let name = &request.rule_id;
         let mut warnings = Vec::new();
         // The earlier names the cleanup left on purpose ([`SAVED_SEARCH_KEPT`]).
@@ -1517,8 +1516,16 @@ impl Splunk {
                 });
             let mut wrote = false;
             let body = (&settings, template.as_ref());
+            let found = self.saved_search(cx, name).await?;
+            // One that carries another rule's marker is replaced: that rule
+            // left the name, or was deleted, in the same push.
+            if let (Some(uuid), Some(held)) = (&uuid, &found)
+                && owner_of(held).is_none()
+            {
+                return Err(name_taken(cx, name, uuid));
+            }
             let applied = self
-                .write_saved_search(cx, name, body, false, &mut wrote)
+                .write_saved_search(cx, (name, found), body, false, &mut wrote)
                 .await
                 .map_err(|error| {
                     let written = wrote.then(|| name.clone());
@@ -1615,8 +1622,15 @@ impl Splunk {
         deletion: bool,
     ) -> Result<Option<bool>, ConnectorError> {
         let mut wrote = false;
-        self.write_saved_search(cx, name, (settings, template), deletion, &mut wrote)
-            .await
+        let found = self.saved_search(cx, name).await?;
+        self.write_saved_search(
+            cx,
+            (name, found),
+            (settings, template),
+            deletion,
+            &mut wrote,
+        )
+        .await
     }
 
     /// [`Splunk::apply_saved_search_checked`] of the settings and template of
@@ -1626,7 +1640,7 @@ impl Splunk {
     async fn write_saved_search(
         &self,
         cx: TenantContext<'_>,
-        name: &str,
+        (name, found): (&str, Option<SavedSearch>),
         (settings, template): (&Object, Option<&Object>),
         deletion: bool,
         wrote: &mut bool,
@@ -1635,10 +1649,15 @@ impl Splunk {
             .get("search")
             .map(Json::to_text)
             .unwrap_or_default();
-        let saved = match self.saved_search(cx, name).await? {
+        let saved = match found {
             Some(saved) => saved,
             None if deletion => return Ok(None),
-            None => self.create_noting(cx, (name, &query), wrote).await?,
+            None => {
+                let description = (settings.get("description").map(Json::to_text))
+                    .filter(|text| opentide_compile::splunk::marked_rule(text).is_some());
+                self.create_noting(cx, (name, &query, description.as_deref()), wrote)
+                    .await?
+            }
         };
         if deletion {
             self.delete_saved_search(cx, name).await?;
@@ -1647,7 +1666,9 @@ impl Splunk {
         // The body checked is the body sent: `wanted` (RFC 0024 §11.2).
         let inherited = self.inherited_for(cx, template.unwrap_or(settings)).await;
         if saved.unchanged_with(template.unwrap_or(settings), &inherited) {
-            return Ok(Some(false));
+            // One just created may hold every setting already: it is new all
+            // the same.
+            return Ok(Some(*wrote));
         }
         let (first, second) = saved.stages_with(settings, &inherited);
         self.update_saved_search(cx, &saved, &first).await?;
@@ -1968,25 +1989,53 @@ pub const RENAMED_CLEANUP_FAILED: &str = "splunk_renamed_search_not_deleted";
 /// that rule's, so the delete left it.
 pub const NOT_THE_RULES: &str = "splunk_saved_search_not_the_rules";
 
+/// The code of a rule whose name a saved search no rule wrote has: a person
+/// made it, so nothing is written (#4653).
+pub const NAME_TAKEN: &str = "splunk_saved_search_name_taken";
+
+/// The rule the *settings* a deploy sends name, by the marker of their
+/// description.
+fn rule_of(settings: &Object) -> Option<String> {
+    let description = settings.get("description")?.to_text();
+    opentide_compile::splunk::marked_rule(&description).map(str::to_owned)
+}
+
+/// The rule *found* is of, by the marker of its description; `None` for a
+/// saved search no rule wrote.
+fn owner_of(found: &SavedSearch) -> Option<&str> {
+    let description = found.content.iter().find(|(key, _)| key == "description");
+    description.and_then(|(_, text)| opentide_compile::splunk::marked_rule(text))
+}
+
+/// The refusal of a write of the rule *uuid* over the saved search a person
+/// made under its *name* ([`NAME_TAKEN`]).
+fn name_taken(cx: TenantContext<'_>, name: &str, uuid: &str) -> DeployError {
+    let tenant = cx.tenant.label.tenant.trim();
+    let marker = opentide_compile::splunk::RULE_MARKER;
+    let message = format!(
+        "Splunk already has a saved search named {name:?} on tenant {tenant:?} whose \
+         description does not end with opentide's line, so a person may have made it and \
+         nothing was written. Rename the rule, or rename or delete the saved search. To let the \
+         rule replace it, make \"{marker}{uuid}\" the last line of its description"
+    );
+    DeployError::rule(DeployFailure::new(NAME_TAKEN, message))
+}
+
 /// Why the delete of the rule *uuid* leaves *found*, the saved search under
 /// its *name*, as the warning it is reported with; `None` when it is deleted
 /// (#4709). One whose marker names another rule is that rule's, such as the
-/// rule that took the name in the same push. An unmarked one is deleted
-/// where the rule was deployed (it may predate the marker), and left where
-/// the rule may never have been ([`DeployRequest::only_marked`]).
+/// rule that took the name in the same push. An unmarked one is a person's
+/// (#4653).
 fn left_by_delete(
     cx: TenantContext<'_>,
     found: &SavedSearch,
     (name, uuid): (&str, &str),
-    request: &DeployRequest,
 ) -> Option<DeployWarning> {
-    let description = found.content.iter().find(|(key, _)| key == "description");
-    let owner = description.and_then(|(_, text)| opentide_compile::splunk::marked_rule(text));
+    let owner = owner_of(found);
     let why = match owner {
         Some(rule) if rule == uuid => return None,
         Some(other) => format!("is rule {other}'s"),
-        None if request.only_marked => "does not carry the rule's marker".to_owned(),
-        None => return None,
+        None => "does not carry the rule's marker".to_owned(),
     };
     let tenant = cx.tenant.label.tenant.trim();
     let message = format!(
@@ -2499,9 +2548,14 @@ impl crate::connector::Auditor for Splunk {
             } else {
                 let (name, settings) = expected_settings(&request.body)
                     .ok_or(AuditError::new(AuditFailure::Unreadable))?;
+                // One that is not the rule's is not compared with it: the
+                // rule is missing, and a person's search is never written
+                // into its file (#4653).
+                let uuid = rule_of(&settings);
                 let held = self
                     .saved_search(cx, &name)
                     .await?
+                    .filter(|saved| uuid.is_none() || owner_of(saved) == uuid.as_deref())
                     .map(|saved| saved.to_json());
                 (held, self.inherited_for(cx, &settings).await)
             };

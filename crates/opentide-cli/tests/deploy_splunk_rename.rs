@@ -634,6 +634,31 @@ fn a_push_rename_deletes_the_old_saved_search() {
     );
 }
 
+/// #4653: a person's saved search has the rule's name. The rule fails with a
+/// code of its own, nothing is written, the old name's copy still runs, and a
+/// pull request's record binds nothing its cleanup would later delete.
+#[test]
+fn a_rule_never_takes_a_persons_saved_search() {
+    let ws = workspace("[\"PREVIEW\", \"RELEASE\"]");
+    let stand = Stand::holding(&[(OLD, marked()), (NEW, "Made by hand.".to_owned())]);
+    let place = PUSH;
+    let (code, document, err) = deploy(&stand, ws.path(), &["PREVIEW", "RELEASE"], place);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    assert_eq!(row(&document), "failed", "{}", document.to_compact());
+    let text = document.to_compact();
+    let says = "\"error\":\"splunk_saved_search_name_taken: Splunk already has";
+    assert!(text.contains(says), "{text}");
+    assert_eq!(writes(&stand), Vec::<String>::new());
+    assert_eq!(stand.names(), [OLD, NEW]);
+
+    let ws = workspace("[\"PREVIEW\"]");
+    let (code, _, err) = deploy(&stand, ws.path(), &["PREVIEW"], PR_41);
+    assert_eq!(code, 1, "{err}");
+    assert_eq!(writes(&stand), Vec::<String>::new());
+    let held: serde_json::Value = serde_json::from_str(&record(ws.path())).unwrap_or_default();
+    assert_eq!(held["platforms"]["splunk"]["lab"], serde_json::Value::Null);
+}
+
 /// #4646: a saved search is written in several requests. The one that creates
 /// it is accepted and the one that turns its schedule on refused: the rule
 /// fails, and the record names the saved search the tenant holds. A failure

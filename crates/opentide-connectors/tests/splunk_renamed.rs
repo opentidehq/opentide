@@ -1130,6 +1130,49 @@ fn the_read_back_is_the_deploys_check_and_sends_only_reads() {
     assert!(writes.is_empty(), "{writes:?}");
 }
 
+/// #4653: a saved search of the rule's name that is a person's, or another
+/// rule's, is not the rule's to compare: the rule is missing.
+#[test]
+fn drift_does_not_compare_a_rule_with_a_saved_search_that_is_not_its_own() {
+    let writes = expected_writes();
+    for (held, state) in [
+        (splunk_rule::described("A rule.", A), AuditState::InSync),
+        (splunk_rule::described("A rule.", B), AuditState::Missing),
+        ("A rule.".to_owned(), AuditState::Missing),
+    ] {
+        let fake = FakeSplunk::default();
+        send_outcomes(&fake, &[scheduled("07 */2 * * *", None)]);
+        let mut saved = fake.0.lock().unwrap();
+        saved.saved.insert("Rule".into(), held.clone());
+        drop(saved);
+        let request = AuditRequest {
+            uuid: None,
+            rule_id: A.to_owned(),
+            expect: Expect::Present,
+            disabled: false,
+            body: writes.clone(),
+            compiled: None,
+        };
+        assert_eq!(audit(&fake, &request).state, state, "{held:?}");
+    }
+}
+
+/// #4653: a saved search the deploy just created is not `unchanged`, even
+/// when Splunk's answer to the create already holds every setting it sends.
+#[test]
+fn a_create_that_needs_no_update_is_not_unchanged() {
+    let fake = holding(&[]);
+    let mut settings = Object::new();
+    settings.insert("search".into(), Json::str("index=main"));
+    let description = splunk_rule::described("A rule.", A);
+    settings.insert("description".into(), Json::str(description.as_str()));
+    let bytes = Json::Object(settings).to_compact().into_bytes();
+    let create = || DeployRequest::new("Name", Operation::Create, bytes.clone());
+    let outcomes = send_outcomes(&fake, &[create(), create()]);
+    assert!(!outcomes[0].as_ref().unwrap().unchanged());
+    assert!(outcomes[1].as_ref().unwrap().unchanged());
+}
+
 /// How many times the deploy asked who the token signs in as.
 fn context_reads(fake: &FakeSplunk) -> usize {
     fake.0
@@ -1447,34 +1490,26 @@ fn a_delete_that_removes_a_renamed_copy_is_not_gone() {
 
 /// #4709: a delete goes by the rule's name, so it reads whose saved search
 /// has it. One another rule marks is never deleted (the rule that took the
-/// name in the same push); an unmarked one is, but where the rule may never
-/// have been deployed (`only_marked`), where it is a person's and the run
-/// warns. The rule's own is always deleted.
+/// name in the same push), nor is an unmarked one, which is a person's and
+/// the run warns (#4653). The rule's own is always deleted.
 #[test]
 fn a_delete_leaves_a_saved_search_of_its_name_that_is_not_the_rules() {
-    for (marked, only_marked, left) in [
-        (Some(A), false, None),
-        (Some(A), true, None),
-        (Some(B), false, Some((format!("is rule {B}'s"), false))),
-        (Some(B), true, Some((format!("is rule {B}'s"), false))),
-        (None, false, None),
+    for (marked, left) in [
+        (Some(A), None),
+        (Some(B), Some((format!("is rule {B}'s"), false))),
         (
             None,
-            true,
             Some(("does not carry the rule's marker".to_owned(), true)),
         ),
     ] {
-        let case = format!("{marked:?} {only_marked}");
+        let case = format!("{marked:?}");
         let fake = holding(&[("Name", marked.unwrap_or(A))]);
         if marked.is_none() {
             let mut state = fake.0.lock().unwrap();
             state.saved.insert("Name".into(), "By hand.".into());
         }
         let body = body(Operation::Delete, A, "");
-        let mut request = DeployRequest::new("Name", Operation::Delete, body);
-        if only_marked {
-            request = request.only_marked();
-        }
+        let request = DeployRequest::new("Name", Operation::Delete, body);
         let outcomes = send_outcomes(&fake, &[request]);
         let outcome = outcomes[0].as_ref().unwrap();
         assert_eq!(outcome.gone(), left.is_some(), "{case}");
@@ -1497,13 +1532,78 @@ fn a_delete_leaves_a_saved_search_of_its_name_that_is_not_the_rules() {
     }
 }
 
+/// #4653: a write goes by the rule's name too, so it reads whose saved search
+/// has it. A person's (no marker, or a marker that is not the last line) is
+/// refused and left as it was, whatever the write is; another rule's is
+/// replaced (it left the name in the same push), and so is the rule's own.
+#[test]
+fn a_write_never_replaces_a_saved_search_a_person_made() {
+    let by_hand = [
+        String::new(),
+        "By hand.".to_owned(),
+        format!("opentide rule {A}\nCopied by hand."),
+        "opentide rule tuning copy".to_owned(),
+    ];
+    for operation in [Operation::Create, Operation::Update, Operation::Disable] {
+        for held in &by_hand {
+            let case = format!("{operation:?} {held:?}");
+            let fake = holding(&[("Old name", A)]);
+            let mut state = fake.0.lock().unwrap();
+            state.saved.insert("Name".into(), held.clone());
+            drop(state);
+            let request = DeployRequest::new("Name", operation, body(operation, A, "index=main"));
+            let done = send_outcomes(&fake, &[request]);
+            let failed = done[0].as_ref().unwrap_err();
+            assert_eq!(failed.failure.code, splunk::NAME_TAKEN, "{case}");
+            assert!(failed.partial.is_none(), "{case}: {failed:?}");
+            assert_eq!(
+                failed.failure.message,
+                format!(
+                    "Splunk already has a saved search named \"Name\" on tenant \"lab\" \
+                     whose description does not end with opentide's line, so a person may have \
+                     made it and nothing was written. Rename the rule, or rename or delete the \
+                     saved search. To let the rule replace it, make \"opentide rule {A}\" the \
+                     last line of its description"
+                ),
+                "{case}"
+            );
+            let state = fake.0.lock().unwrap();
+            // Nothing is written, and the copy of an earlier name still runs.
+            assert_eq!(state.seen, ["GET Name"], "{case}");
+            assert_eq!(state.saved["Name"], *held, "{case}");
+            assert!(state.saved.contains_key("Old name"), "{case}");
+        }
+    }
+    for owner in [A, B] {
+        let fake = holding(&[("Name", owner)]);
+        assert!(deploy(&fake, &[("Name", A, "index=main")])[0].is_ok());
+        let held = fake.0.lock().unwrap().saved["Name"].clone();
+        assert_eq!(held, splunk_rule::described("A rule.", A), "{owner}");
+    }
+}
+
+/// #4653: the create carries the rule's marker, so a rule whose first update
+/// fails is written by the next deploy instead of refused as a person's.
+#[test]
+fn a_create_whose_update_fails_is_still_the_rules() {
+    let fake = holding(&[]);
+    let refused = (Method::POST, "Name".to_owned());
+    fake.0.lock().unwrap().refuse.push(refused);
+    let step = [("Name", A, "index=main")];
+    assert!(deploy(&fake, &step)[0].is_err());
+    let held = fake.0.lock().unwrap().saved["Name"].clone();
+    assert_eq!(held, splunk_rule::described("A rule.", A));
+    fake.0.lock().unwrap().refuse.clear();
+    assert!(deploy(&fake, &step)[0].is_ok());
+}
+
 /// A saved search left under the name does not stop the cleanup of the
 /// rule's own copies: they are deleted, so the rule is not gone.
 #[test]
 fn a_delete_that_leaves_another_rules_search_still_deletes_its_own_copies() {
     let fake = holding(&[("Name", B), ("Old name", A)]);
     let body = body(Operation::Delete, A, "");
-    let request = DeployRequest::new("Name", Operation::Delete, body).only_marked();
+    let request = DeployRequest::new("Name", Operation::Delete, body);
     let outcomes = send_outcomes(&fake, &[request]);
     assert!(!outcomes[0].as_ref().unwrap().gone());
     assert_eq!(names(&fake), ["Name"]);
