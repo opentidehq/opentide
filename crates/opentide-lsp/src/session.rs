@@ -3902,7 +3902,7 @@ impl Session {
 /// `cargo test` runs the tests as threads of one process: without a turn, a test's query is
 /// checked against the declarations of another's session (#4340).
 #[cfg(test)]
-mod installation {
+pub(crate) mod installation {
     use std::cell::Cell;
     use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -3914,7 +3914,7 @@ mod installation {
 
     /// This thread's turn, until it drops.
     #[must_use = "dropping it at once ends the turn at once"]
-    pub(super) struct Turn {
+    pub(crate) struct Turn {
         _held: MutexGuard<'static, ()>,
     }
 
@@ -3925,14 +3925,14 @@ mod installation {
     }
 
     /// Waits for the turn, even after a test that held it failed.
-    pub(super) fn turn() -> Turn {
+    pub(crate) fn turn() -> Turn {
         let held = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         MINE.set(true);
         Turn { _held: held }
     }
 
     /// Whether this thread has the turn.
-    pub(super) fn is_mine() -> bool {
+    pub(crate) fn is_mine() -> bool {
         MINE.get()
     }
 }

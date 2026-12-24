@@ -522,9 +522,6 @@ impl Pending {
 /// have asked, as often ([`HELD_FOR`]), and answers once there is something.
 struct Held {
     pending: Pending,
-    /// The answer it would have had: what a `shutdown`, the end of input or
-    /// another workspace pull gives it.
-    reply: Reply,
     /// When the workspace is looked at again for it.
     due: Instant,
 }
@@ -537,7 +534,7 @@ const HELD_FOR: Duration = Duration::from_secs(2);
 /// `partialResultToken`, the reports of the files that are ready are sent
 /// (`$/progress`) while the others are analysed (#4817).
 pub(crate) struct PullParts<'a> {
-    token: &'a Value,
+    token: Option<&'a Value>,
     /// The id of each report sent, by its file's URI. Kept with a pull that
     /// yields: what the client has is not sent again.
     pub sent: &'a mut HashMap<String, String>,
@@ -548,6 +545,11 @@ pub(crate) struct PullParts<'a> {
 }
 
 impl PullParts<'_> {
+    /// Whether the client takes the answer in parts.
+    pub(crate) fn wanted(&self) -> bool {
+        self.token.is_some()
+    }
+
     /// Send `items`, whose files and ids are `ids`.
     pub(crate) fn send(
         &mut self,
@@ -588,10 +590,12 @@ impl Driver {
         Some(held.due.saturating_duration_since(Instant::now()))
     }
 
-    /// Answer the held pull with what it would have had.
+    /// Answer the held pull that there is nothing new: no report at all, so
+    /// the client keeps what it holds now, which may not be what it held when
+    /// it asked.
     fn release_held(&mut self, writer: &mut dyn Write) -> io::Result<()> {
         match self.held.take() {
-            Some(held) => held.reply.write(writer),
+            Some(held) => Reply::ok(held.pending.request.id, &json!({ "items": [] })).write(writer),
             None => Ok(()),
         }
     }
@@ -634,6 +638,12 @@ impl Driver {
             .take_if(|held| cancelled.contains(&held.pending.request.id))
         {
             cancelled_reply(&held.pending.request).write(writer)?;
+        }
+        if !closes.is_empty() {
+            // The client may show what a document's own pull said of the text
+            // it closed, and the held pull names what it held before: it asks
+            // again, with what it holds now.
+            self.release_held(writer)?;
         }
         for (i, frame) in batch.into_iter().enumerate() {
             let message = match frame {
@@ -735,6 +745,7 @@ impl Driver {
         may_yield: bool,
     ) -> io::Result<()> {
         let mut queue = std::mem::take(deferred);
+        let own = queue.len();
         queue.append(&mut self.carried);
         if !may_yield || queue.iter().any(|p| p.request.method == WORKSPACE_PULL) {
             // The session ends, or the client asks anew.
@@ -743,6 +754,15 @@ impl Driver {
         if let Some(held) = self.held.take_if(|held| held.due <= Instant::now()) {
             queue.push(held.pending);
         }
+        // Only the last workspace pull the client sent is held: one it sent
+        // before (carried, or earlier in the batch) is answered. The batch's
+        // own come first in the queue.
+        let is_pull = |pending: &&Pending| pending.request.method == WORKSPACE_PULL;
+        let newest = queue[..own]
+            .iter()
+            .rfind(is_pull)
+            .or_else(|| queue[own..].iter().rfind(is_pull))
+            .map(|pending| pending.request.id.clone());
         for pending in queue {
             let Pending {
                 request,
@@ -750,17 +770,15 @@ impl Driver {
                 first,
                 mut sent,
             } = pending;
-            let mut parts = request
-                .params
-                .get("partialResultToken")
-                .filter(|token| request.method == WORKSPACE_PULL && !token.is_null())
-                .map(|token| PullParts {
-                    token,
-                    sent: &mut sent,
-                    nothing_new: false,
-                    writer: &mut *writer,
-                    failed: Ok(()),
-                });
+            let token = request.params.get("partialResultToken");
+            let token = token.filter(|token| !token.is_null());
+            let mut parts = (request.method == WORKSPACE_PULL).then_some(PullParts {
+                token,
+                sent: &mut sent,
+                nothing_new: false,
+                writer: &mut *writer,
+                failed: Ok(()),
+            });
             let yields = may_yield
                 && self.state == Lifecycle::Running
                 && request.method == WORKSPACE_PULL
@@ -794,13 +812,15 @@ impl Driver {
                     continue;
                 }
                 write_outbox(session, writer)?;
-                if nothing_new && self.can_hold && session.caps.holds_pulls() {
-                    // The one held before it, if the batch asked twice.
-                    self.release_held(writer)?;
+                if nothing_new
+                    && token.is_some()
+                    && self.can_hold
+                    && session.caps.holds_pulls()
+                    && newest.as_ref() == Some(&request.id)
+                {
                     session.held_pulls.set(session.held_pulls.get() + 1);
                     self.held = Some(Held {
                         pending: Pending::new(request, staled_by),
-                        reply,
                         due: Instant::now() + HELD_FOR,
                     });
                     continue;
@@ -1055,6 +1075,155 @@ fn write_raw(writer: &mut dyn Write, body: &Value) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A workspace of three rules, a session that opened it for a client that
+    /// watches files and wants its pulls held, and the reports of its files.
+    fn opened(name: &str) -> (std::path::PathBuf, Session, Driver, Vec<(String, String)>) {
+        let root = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let rules = root.join("objects/rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        std::fs::create_dir_all(root.join(".opentide")).unwrap();
+        for i in 1..=3 {
+            std::fs::write(rules.join(format!("{i}.yaml")), rule(i, "One")).unwrap();
+        }
+        let mut session = Session::default();
+        let mut driver = Driver {
+            can_hold: true,
+            ..Driver::default()
+        };
+        let uri = |path: &std::path::Path| crate::server::path_to_uri_value(path);
+        let answers = sent(
+            &mut driver,
+            &mut session,
+            &[
+                json!({ "id": 1, "method": "initialize", "params": {
+                    "rootUri": uri(&root),
+                    "initializationOptions": { "holdWorkspaceDiagnostics": true },
+                    "capabilities": {
+                        "textDocument": { "diagnostic": {} },
+                        "workspace": {
+                            "diagnostics": { "refreshSupport": true },
+                            "didChangeWatchedFiles": { "dynamicRegistration": true }
+                        }
+                    }
+                } }),
+                json!({ "method": "initialized", "params": {} }),
+                pull(2, &[]),
+            ],
+        );
+        let reports = answers.iter().find(|answer| answer["id"] == 2).unwrap();
+        let ids: Vec<(String, String)> = reports["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                let text = |key: &str| item[key].as_str().unwrap().to_owned();
+                (text("uri"), text("resultId"))
+            })
+            .collect();
+        assert_eq!(ids.len(), 3, "{reports}");
+        (root, session, driver, ids)
+    }
+
+    fn rule(i: usize, name: &str) -> String {
+        format!(
+            "name: {name} {i}\nmetadata:\n  schema: rule::1.0\n  uuid: 00000000-0000-4000-8003-{i:012}\n"
+        )
+    }
+
+    fn pull(id: i32, previous: &[(String, String)]) -> Value {
+        let previous: Vec<Value> = previous
+            .iter()
+            .map(|(uri, value)| json!({ "uri": uri, "value": value }))
+            .collect();
+        json!({ "id": id, "method": WORKSPACE_PULL, "params": {
+            "previousResultIds": previous, "partialResultToken": "parts"
+        } })
+    }
+
+    /// What the server writes for `messages`, one batch.
+    fn sent(driver: &mut Driver, session: &mut Session, messages: &[Value]) -> Vec<Value> {
+        let batch = messages
+            .iter()
+            .map(|message| {
+                let mut message = message.clone();
+                message["jsonrpc"] = json!("2.0");
+                frame_of(&message.to_string())
+            })
+            .collect();
+        let mut out = Vec::new();
+        assert!(driver.batch(session, &mut out, batch).unwrap().is_none());
+        frame_bodies(&out)
+            .iter()
+            .map(|body| serde_json::from_str(body).unwrap())
+            .collect()
+    }
+
+    fn pending(request: &Value, sent: &[(String, String)]) -> Pending {
+        let request = serde_json::from_value(request.clone()).unwrap();
+        Pending {
+            sent: sent.iter().cloned().collect(),
+            ..Pending::new(request, HashSet::new())
+        }
+    }
+
+    /// A pull that sent its reports and yielded to a change goes on from what
+    /// it sent: the file that changed is reported again, the one that is gone
+    /// is cleared, and the one that did not change is not sent twice.
+    #[test]
+    fn a_carried_pull_corrects_the_parts_it_sent() {
+        let _turn = crate::session::installation::turn();
+        let (root, mut session, mut driver, ids) = opened("opentide-lsp-carried-parts");
+        let rules = root.join("objects/rules");
+        std::fs::write(rules.join("1.yaml"), "name: [").unwrap();
+        std::fs::remove_file(rules.join("2.yaml")).unwrap();
+        let uri = |i: usize| ids[i - 1].0.clone();
+        driver.carried.push(pending(&pull(3, &[]), &ids));
+        let written = sent(
+            &mut driver,
+            &mut session,
+            &[
+                json!({ "method": "workspace/didChangeWatchedFiles", "params": { "changes": [
+                { "uri": uri(1), "type": 2 }, { "uri": uri(2), "type": 3 }
+            ] } }),
+            ],
+        );
+        let part = written
+            .iter()
+            .find(|message| message["method"] == "$/progress")
+            .unwrap_or_else(|| panic!("{written:?}"));
+        let items = part["params"]["value"]["items"].as_array().unwrap();
+        let mut reported: Vec<&str> = items
+            .iter()
+            .map(|item| item["uri"].as_str().unwrap())
+            .collect();
+        reported.sort_unstable();
+        assert_eq!(reported, [uri(1), uri(2)], "{part}");
+        assert!(items.iter().all(|item| item["kind"] == "full"), "{part}");
+        let gone = items.iter().find(|item| item["uri"] == uri(2)).unwrap();
+        assert_eq!(gone["items"], json!([]));
+        let answer = written.iter().find(|message| message["id"] == 3).unwrap();
+        assert_eq!(answer["result"], json!({ "items": [] }));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Of a pull an earlier batch carried and the one the client sent since,
+    /// the later is held, whichever is looked at last.
+    #[test]
+    fn the_newest_workspace_pull_is_the_one_held() {
+        let _turn = crate::session::installation::turn();
+        let (root, mut session, mut driver, ids) = opened("opentide-lsp-newest-held");
+        driver.carried.push(pending(&pull(3, &ids), &[]));
+        let written = sent(&mut driver, &mut session, &[pull(4, &ids), pull(5, &ids)]);
+        let mut answered: Vec<i64> = written.iter().filter_map(|m| m["id"].as_i64()).collect();
+        answered.sort_unstable();
+        assert_eq!(answered, [3, 4], "{written:?}");
+        let held = driver.held.as_ref().unwrap();
+        assert_eq!(held.pending.request.id, RequestId::from(5));
+        assert!(driver.wait().is_some_and(|wait| wait <= HELD_FOR));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     fn framed(body: &str) -> Vec<u8> {
         format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes()

@@ -5741,13 +5741,16 @@ fn a_file_that_changes_after_its_part_was_sent_is_reported_again() {
     pull_in_parts(&mut lsp, 700, &json!([]));
     // What the client shows: the last report of each file.
     let mut shown = std::collections::BTreeMap::new();
+    let mut ids = std::collections::BTreeMap::new();
     let mut show = |items: &Value| {
         for item in items.as_array().unwrap() {
             if item["kind"] == "full" {
                 let uri = item["uri"].as_str().unwrap().to_owned();
+                ids.insert(uri.clone(), item["resultId"].clone());
                 shown.insert(uri, item["items"].clone());
             }
         }
+        ids.clone()
     };
     let mut changed = false;
     loop {
@@ -5782,12 +5785,13 @@ fn a_file_that_changes_after_its_part_was_sent_is_reported_again() {
         );
     }
     assert!(changed, "no part was sent");
-    // On a machine that made every report before the change came, the pull has
-    // nothing to correct, and the next one reports it.
-    let stats = lsp.request("opentide/__stats", Value::Null);
-    if stats["result"]["pullYields"] == 0 {
-        return;
-    }
+    // Made before the change came, on a fast machine: the next pull says it.
+    let held: Vec<Value> = show(&json!([]))
+        .iter()
+        .map(|(uri, id)| json!({ "uri": uri, "value": id }))
+        .collect();
+    let next = lsp.request("workspace/diagnostic", json!({ "previousResultIds": held }));
+    show(&next["result"]["items"]);
     shown.retain(|_, items| !items.as_array().unwrap().is_empty());
     let (mut fresh, _) = start(params);
     let fresh = fresh.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
@@ -5903,12 +5907,12 @@ fn a_held_workspace_pull_is_answered_once_something_changes() {
     assert!(!is_answered(&mut lsp, 703, in_parts(703, &held)));
     pull_in_parts(&mut lsp, 704, &held);
     let replaced = until_response(&mut lsp, 703).pop().unwrap();
-    assert_eq!(result_ids(&replaced), held, "{replaced}");
+    assert_eq!(replaced["result"], json!({ "items": [] }));
     send(&mut lsp, 705, "shutdown", Value::Null);
     let last = until_response(&mut lsp, 705);
     let ids: Vec<&Value> = last.iter().map(|message| &message["id"]).collect();
     assert_eq!(ids, [704, 705], "{last:?}");
-    assert_eq!(result_ids(&last[0]), held);
+    assert_eq!(last[0]["result"], json!({ "items": [] }));
 }
 
 /// A pull is held only for a host that asked: a client that pulls once and
@@ -5941,4 +5945,111 @@ fn a_workspace_pull_is_not_held_unasked() {
         };
         assert!(is_answered(&mut lsp, 701, params), "{options}");
     }
+}
+
+/// A server for the workspace at `root`, whose client asked for its pulls to
+/// be held, and the ids of its first one.
+fn holding(root: &std::path::Path) -> (Lsp, Value) {
+    let (mut lsp, _) = start(json!({
+        "capabilities": pulling_and_watching(),
+        "rootUri": file_uri(root),
+        "initializationOptions": { "holdWorkspaceDiagnostics": true }
+    }));
+    let first = lsp.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
+    let ids = result_ids(&first);
+    assert_eq!(ids.as_array().unwrap().len(), 2, "{first}");
+    (lsp, ids)
+}
+
+/// A client that spells a URI its own way (VS Code escapes a drive's `:`, and
+/// a `+`) is told its reports are unchanged, and its pull is held.
+#[test]
+fn a_report_is_unchanged_however_the_client_spells_its_uri() {
+    let scratch = workspace("pull-a+b", true);
+    let (mut lsp, ids) = holding(&scratch.0);
+    let respelled: Value = ids
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| {
+            let uri = id["uri"].as_str().unwrap();
+            let own = uri.replace('+', "%2B").replace("rules", "%72ules");
+            assert_ne!(own, uri);
+            json!({ "uri": own, "value": id["value"] })
+        })
+        .collect();
+    let again = json!({ "previousResultIds": respelled });
+    let again = lsp.request("workspace/diagnostic", again);
+    let items = again["result"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{again}");
+    assert!(
+        items.iter().all(|item| item["kind"] == "unchanged"),
+        "{again}"
+    );
+    // Held, though a pull without a token was answered the same just before.
+    assert!(!is_answered(&mut lsp, 701, in_parts(701, &respelled)));
+}
+
+/// A held pull names what the client held when it asked. A document closed
+/// since may leave it with another report, so the pull is answered, and the
+/// client asks again with what it holds now.
+#[test]
+fn closing_a_document_answers_the_held_pull() {
+    let scratch = workspace("pull-held-close", true);
+    let (mut lsp, ids) = holding(&scratch.0);
+    let uri = file_uri(&scratch.0.join("objects/rules/rule-1.0.yaml"));
+    assert!(!is_answered(&mut lsp, 701, in_parts(701, &ids)));
+    let text = fixture(RULE).replace("schema: rule::", "schema: rul::");
+    open(&mut lsp, &uri, "opentide-yaml", &text);
+    let params = json!({ "textDocument": { "uri": uri } });
+    let shown = lsp.request("textDocument/diagnostic", params.clone());
+    lsp.notify("textDocument/didClose", params);
+    let released = until_response(&mut lsp, 701).pop().unwrap();
+    assert_eq!(released["result"], json!({ "items": [] }));
+
+    let now: Value = ids
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| {
+            if id["uri"] == uri.as_str() {
+                json!({ "uri": uri, "value": shown["result"]["resultId"] })
+            } else {
+                id.clone()
+            }
+        })
+        .collect();
+    assert_ne!(now, ids);
+    pull_in_parts(&mut lsp, 702, &now);
+    let answer = until_response(&mut lsp, 702).pop().unwrap();
+    assert_eq!(result_ids(&answer), ids, "{answer}");
+}
+
+/// A file two roots hold is reported once, so a pull that repeats what the
+/// client holds finds nothing new.
+#[test]
+fn a_file_of_two_nested_roots_is_reported_once() {
+    let scratch = workspace("pull-nested-once", true);
+    let folders = json!([
+        { "uri": file_uri(&scratch.0.join("objects/rules")), "name": "inner" },
+        { "uri": file_uri(&scratch.0), "name": "outer" }
+    ]);
+    let (mut lsp, _) = start(json!({
+        "capabilities": pulling_and_watching(), "workspaceFolders": folders
+    }));
+    let first = lsp.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
+    let ids = result_ids(&first);
+    let uris: std::collections::BTreeSet<&str> = ids
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| id["uri"].as_str().unwrap())
+        .collect();
+    assert_eq!(uris.len(), ids.as_array().unwrap().len(), "{first}");
+    let again = lsp.request("workspace/diagnostic", json!({ "previousResultIds": ids }));
+    let items = again["result"]["items"].as_array().unwrap();
+    assert!(
+        items.iter().all(|item| item["kind"] == "unchanged"),
+        "{again}"
+    );
 }

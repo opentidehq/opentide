@@ -1626,11 +1626,8 @@ fn handle_workspace_diagnostics(
     params: WorkspacePullParams,
     mut parts: Option<&mut PullParts<'_>>,
 ) -> lsp::WorkspaceDiagnosticReportResult {
-    let mut previous: HashMap<String, String> = params
-        .previous_result_ids
-        .into_iter()
-        .map(|p| (p.uri, p.value))
-        .collect();
+    let ids = params.previous_result_ids.into_iter();
+    let mut previous = PreviousIds::new(ids.map(|p| (p.uri, p.value)).collect());
     // A pull that has done nothing yet gives way to a message already sent
     // (#2502), before it reads the disk or checks a file.
     if session.should_yield_at_start() {
@@ -1676,7 +1673,7 @@ fn handle_workspace_diagnostics(
         None => {
             let mut ready = Vec::new();
             let entries = Arc::new(workspace_report(session, &mut |entries| {
-                if let Some(parts) = parts.as_deref_mut() {
+                if let Some(parts) = parts.as_deref_mut().filter(|parts| parts.wanted()) {
                     send_ready(parts, &previous, &mut ready, entries);
                 }
             }));
@@ -1694,7 +1691,8 @@ fn handle_workspace_diagnostics(
     // reported is left out, unless it is another report now.
     let sent = parts.as_ref().map(|parts| parts.sent.clone());
     let sent = sent.unwrap_or_default();
-    previous.extend(sent.iter().map(|(uri, id)| (uri.clone(), id.clone())));
+    let said = sent.iter().map(|(uri, id)| (uri.clone(), id.clone()));
+    previous.by_uri.extend(said);
     let mut items: Vec<lsp::WorkspaceDocumentDiagnosticReport> = entries
         .iter()
         .filter(|entry| sent.get(entry.0.as_str()) != Some(&entry.1))
@@ -1716,7 +1714,7 @@ fn handle_workspace_diagnostics(
             }
         })
         .collect();
-    items.extend(cleared(session, &previous, &entries));
+    items.extend(cleared(session, &previous.by_uri, &entries));
     if let Some(parts) = parts {
         if !sent.is_empty() {
             if !items.is_empty() {
@@ -1731,7 +1729,40 @@ fn handle_workspace_diagnostics(
     lsp::WorkspaceDiagnosticReportResult::Report(lsp::WorkspaceDiagnosticReport { items })
 }
 
-/// How many files a part of a workspace pull's answer reports: enough that a
+/// The id of the report the client holds of each file (`previousResultIds`).
+struct PreviousIds {
+    by_uri: HashMap<String, String>,
+    /// The same by the file's path: a client may spell a URI another way than
+    /// the server does (VS Code escapes a drive's `:`, and a `+`). Made when a
+    /// file is not found as the server spells it.
+    by_path: std::cell::OnceCell<HashMap<String, String>>,
+}
+
+impl PreviousIds {
+    fn new(by_uri: HashMap<String, String>) -> Self {
+        Self {
+            by_uri,
+            by_path: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn get(&self, uri: &str) -> Option<&String> {
+        if self.by_uri.is_empty() {
+            return None;
+        }
+        let key = |uri: &str| crate::session::path_key(&uri_to_path(uri));
+        self.by_uri.get(uri).or_else(|| {
+            let by_path = self.by_path.get_or_init(|| {
+                let ids = self.by_uri.iter();
+                ids.map(|(uri, id)| (key(uri), id.clone())).collect()
+            });
+            by_path.get(&key(uri))
+        })
+    }
+}
+
+/// How many files a part of a workspace pull's answer reports, but for the
+/// last: enough that a
 /// small workspace is answered at once, few enough that the first part of a
 /// large one comes soon.
 const PART: usize = 500;
@@ -1740,7 +1771,7 @@ const PART: usize = 500;
 /// `parts` sent, and send it once it makes a [`PART`].
 fn send_ready(
     parts: &mut PullParts<'_>,
-    previous: &HashMap<String, String>,
+    previous: &PreviousIds,
     ready: &mut Vec<crate::session::ReportEntry>,
     entries: &[crate::session::ReportEntry],
 ) {
@@ -1863,6 +1894,15 @@ fn workspace_report(
         };
         entries.extend(session.closed_entries(root, &open, &host, &build, None, ready));
         entries.extend(session.closed_falco_entries(root, &open, &build, None));
+    }
+    if session.roots.len() > 1 {
+        // A file two roots hold (a folder inside another) is reported once, as
+        // the last of them finds it: a client keeps the last report, and two
+        // that differ would make the file new at every pull.
+        let mut seen: HashSet<String> = HashSet::new();
+        entries.reverse();
+        entries.retain(|entry| seen.insert(entry.0.as_str().to_owned()));
+        entries.reverse();
     }
     entries
 }
