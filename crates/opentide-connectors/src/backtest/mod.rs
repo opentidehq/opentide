@@ -56,6 +56,7 @@ pub(crate) fn run_id() -> u64 {
 
 pub mod cache;
 pub mod exec;
+pub mod extent;
 pub mod kql;
 pub mod plan;
 pub mod rule;

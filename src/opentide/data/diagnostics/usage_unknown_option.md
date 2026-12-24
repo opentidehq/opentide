@@ -6,7 +6,7 @@ Exit 2, as `failure.code`. `failure.argument` is the option; `failure.suggestion
 
 ## Example
 
-```text
+```bash exit=2
 opentide validate --strictt
 ```
 

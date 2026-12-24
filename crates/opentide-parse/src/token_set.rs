@@ -62,7 +62,7 @@ impl TokenSet {
 
     /// No kind.
     #[verus_spec(r => ensures r@ == ISet::<u16>::empty())]
-    const fn empty() -> Self {
+    pub(crate) const fn empty() -> Self {
         let r = Self([0, 0, 0, 0, 0, 0, 0, 0]);
         proof! {
             lemma_zero_iff_no_bit(0);

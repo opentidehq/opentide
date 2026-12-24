@@ -75,8 +75,12 @@ pub(super) async fn retire(
              rule there as a YARA file, so it is production's"
         )));
     }
-    let url = copy.url(kind)?;
-    let answer = copy.send(Method::DELETE, &url).await?;
+    let what = format!("the {} {id}", noun(kind));
+    let permit = match request.permit(&what, &cx.tenant.label.tenant) {
+        Ok(permit) => permit,
+        Err(left) => return Ok(left),
+    };
+    let answer = copy.client.send_delete(kind, permit).await?;
     if (200..300).contains(&answer.status) {
         return Ok(Retired::Deleted);
     }

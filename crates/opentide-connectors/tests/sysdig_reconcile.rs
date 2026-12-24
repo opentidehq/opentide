@@ -17,9 +17,17 @@ use opentide_connectors::runtime::block_on;
 use opentide_connectors::sysdig::{
     self, Action, Client, IdChange, PolicyIndex, RuleDeploy, RuleOutcome,
 };
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use opentide_workspace::state::sysdig::Recorded;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
+
+/// The permit to delete the rule *id*, on this caller's word.
+fn permit(id: &str) -> DeletePermit {
+    Clearance::by_caller()
+        .permit(id, Identity::Recorded)
+        .unwrap()
+}
 
 const TOKEN: (&str, &str) = ("SYSDIG_SECURE_API_TOKEN", "sysdig-test-token-only");
 const NAME: &str = "Shell in container (opentide)";
@@ -476,11 +484,7 @@ fn a_delete_leaves_every_holding_policy_first() {
     let stand = Stand::new(&[(101, &[NAME]), (102, &[]), (104, &[NAME, "Other"])]);
     let (outcomes, requests) = deploy(
         &stand,
-        &[rule(
-            Action::Delete("42".to_owned()),
-            &[102],
-            recorded(&[101]),
-        )],
+        &[rule(Action::Delete(permit("42")), &[102], recorded(&[101]))],
     );
     let outcome = &outcomes[0];
     assert_eq!(outcome.failure, None);
@@ -510,7 +514,7 @@ fn a_tuning_delete_leaves_the_policies_of_the_rule_it_tunes_alone() {
         tuning["version"] = 1.into();
         held.rules.insert(50, tuning);
     });
-    let mut tuning = rule(Action::Delete("50".to_owned()), &[], None);
+    let mut tuning = rule(Action::Delete(permit("50")), &[], None);
     tuning.name = "Base rule".to_owned();
     tuning.tuning = true;
     tuning.body = serde_json::to_vec(&rule_body("Base rule", true)).unwrap();
@@ -538,7 +542,7 @@ fn a_delete_whose_name_another_rule_holds_fails_with_nothing_written() {
         });
         let (outcomes, requests) = deploy(
             &stand,
-            &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
+            &[rule(Action::Delete(permit("42")), &[], recorded(&[101]))],
         );
         let outcome = &outcomes[0];
         assert_eq!(outcome.state, IdChange::Keep, "{origin}");
@@ -586,7 +590,7 @@ fn a_delete_looks_the_name_up_again_whatever_the_run_kept() {
         other["id"] = 60.into();
         held.rules.insert(60, other);
     }));
-    let delete = rule(Action::Delete("42".to_owned()), &[], recorded(&[101]));
+    let delete = rule(Action::Delete(permit("42")), &[], recorded(&[101]));
     let deleted = block_on(client.deploy(&delete)).unwrap().unwrap();
     let failure = deleted.failure.unwrap();
     assert_eq!(failure.code, "sysdig_rule_name_taken");
@@ -626,7 +630,7 @@ fn a_delete_whose_name_only_a_tuning_shares_retires_the_rule() {
     });
     let (outcomes, _) = deploy(
         &stand,
-        &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
+        &[rule(Action::Delete(permit("42")), &[], recorded(&[101]))],
     );
     assert_eq!(outcomes[0].failure, None);
     assert_eq!(outcomes[0].state, IdChange::Forget);
@@ -648,7 +652,7 @@ fn a_delete_whose_name_lookup_fails_writes_nothing() {
         let stand = Stand::new(&[(101, &[NAME])]).with(|held| held.lookup = Some(answer));
         let (outcomes, requests) = deploy(
             &stand,
-            &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
+            &[rule(Action::Delete(permit("42")), &[], recorded(&[101]))],
         );
         let outcome = &outcomes[0];
         assert_eq!(outcome.state, IdChange::Keep);
@@ -674,7 +678,7 @@ fn a_delete_refused_as_in_use_fails_with_its_code() {
     let stand = Stand::new(&[(101, &[])]).with(|held| held.joined_meanwhile = 1);
     let (outcomes, _) = deploy(
         &stand,
-        &[rule(Action::Delete("42".to_owned()), &[], recorded(&[]))],
+        &[rule(Action::Delete(permit("42")), &[], recorded(&[]))],
     );
     let outcome = &outcomes[0];
     assert_eq!(outcome.state, IdChange::Keep);
@@ -737,7 +741,7 @@ fn a_run_decides_from_its_one_listing_and_its_own_writes() {
         &stand,
         &[
             rule(update(), &[102], recorded(&[101])),
-            rule(Action::Delete("42".to_owned()), &[], recorded(&[102])),
+            rule(Action::Delete(permit("42")), &[], recorded(&[102])),
         ],
     );
     assert_eq!(outcomes[1].failure, None);
@@ -796,7 +800,7 @@ fn a_delete_of_a_rule_sysdig_no_longer_has_writes_nothing_and_is_gone() {
         });
         let (outcomes, requests) = deploy(
             &stand,
-            &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
+            &[rule(Action::Delete(permit("42")), &[], recorded(&[101]))],
         );
         let outcome = &outcomes[0];
         assert_eq!(outcome.failure, None, "{other}");
@@ -834,7 +838,7 @@ fn a_delete_of_a_rule_the_read_answers_retires_it() {
     let stand = Stand::new(&[(101, &[NAME])]);
     let (outcomes, requests) = deploy(
         &stand,
-        &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
+        &[rule(Action::Delete(permit("42")), &[], recorded(&[101]))],
     );
     let outcome = &outcomes[0];
     assert_eq!(outcome.failure, None);
@@ -872,7 +876,7 @@ fn a_delete_whose_read_says_404_but_the_lookup_lists_the_id_fails() {
     let stand = Stand::new(&[(101, &[NAME])]).with(|held| held.read = Some(not_found()));
     let (outcomes, requests) = deploy(
         &stand,
-        &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
+        &[rule(Action::Delete(permit("42")), &[], recorded(&[101]))],
     );
     let outcome = &outcomes[0];
     assert_eq!(outcome.state, IdChange::Keep);
@@ -932,7 +936,7 @@ fn a_delete_the_tenant_does_not_confirm_gone_fails_and_writes_nothing() {
         });
         let (outcomes, requests) = deploy(
             &stand,
-            &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
+            &[rule(Action::Delete(permit("42")), &[], recorded(&[101]))],
         );
         let outcome = &outcomes[0];
         assert_eq!(outcome.state, IdChange::Keep, "{message}");
@@ -1213,7 +1217,7 @@ fn a_delete_refused_for_another_reason_is_not_in_use() {
     let stand = Stand::new(&[(101, &[])]).with(|held| held.refused = true);
     let (outcomes, _) = deploy(
         &stand,
-        &[rule(Action::Delete("42".to_owned()), &[], recorded(&[]))],
+        &[rule(Action::Delete(permit("42")), &[], recorded(&[]))],
     );
     let failure = outcomes[0].failure.as_ref().unwrap();
     assert_ne!(failure.code, "sysdig_rule_in_use");

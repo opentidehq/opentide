@@ -242,7 +242,11 @@ pub fn inflight_created(
     inflight_write(fs, workspace, object_uuid, |record| {
         // A HarfangLab YARA file takes the place of the change's Sigma rule,
         // which is still on the tenant (#4851).
-        let former = record.sigma_address(platform, tenant).map(str::to_owned);
+        let address = |id: &ExternalId| matches!(id, ExternalId::Text(id) if id == object_uuid);
+        let former = record
+            .sigma_address(platform, tenant)
+            .filter(|_| !address(external_id))
+            .map(str::to_owned);
         if former.is_some() {
             record.unbind(platform, tenant);
         }

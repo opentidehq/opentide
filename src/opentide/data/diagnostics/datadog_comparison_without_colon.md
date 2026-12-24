@@ -8,7 +8,7 @@ A comparison goes right after the field's colon. Without it Datadog takes the qu
 
 ## Example
 
-```text
+```datadog
 @scamalytics.risk_score>50
 ```
 

@@ -17,6 +17,7 @@ use opentide_analysis::{
     completions, configuration_completions, configuration_hover, declare_dataset, hover,
     signature_help, workspace_index,
 };
+use opentide_core::datasets::UndeclaredDataset;
 use opentide_core::{
     ByteSpan, CompletionKind, LanguageId, LineIndex, Position, Range, span_to_range,
 };
@@ -1432,8 +1433,19 @@ fn lsp_diagnostic(
         message: d.message.clone(),
         related_information,
         tags,
-        data: Some(json!({ "field_path": d.field_path, "suggestion": d.suggestion })),
+        data: Some(finding_data(d)),
     }
+}
+
+/// What the server reads back from a finding a client returns
+/// ([`Finding::from_client`]). `undeclared` is there only for a dataset the
+/// workspace does not declare.
+fn finding_data(d: &opentide_core::Diagnostic) -> Value {
+    let mut data = json!({ "field_path": d.field_path, "suggestion": d.suggestion });
+    if let Some(undeclared) = &d.undeclared {
+        data["undeclared"] = json!(undeclared);
+    }
+    data
 }
 
 /// Whether an editor strikes through what a finding covers.
@@ -2811,13 +2823,13 @@ fn handle_code_lens(
 struct Finding {
     diagnostic: lsp::Diagnostic,
     code: String,
-    field_path: Option<Vec<String>>,
     suggestion: Option<String>,
+    undeclared: Option<UndeclaredDataset>,
 }
 
 impl Finding {
-    /// A diagnostic the client sends back: its `data` carries the field path
-    /// and suggestion the server put there.
+    /// A diagnostic the client sends back: its `data` carries the suggestion
+    /// and the undeclared dataset the server put there ([`finding_data`]).
     fn from_client(d: lsp::Diagnostic) -> Option<Self> {
         let lsp::NumberOrString::String(code) = d.code.clone()? else {
             return None;
@@ -2825,8 +2837,8 @@ impl Finding {
         let data = d.data.clone().unwrap_or(Value::Null);
         Some(Self {
             code,
-            field_path: data
-                .get("field_path")
+            undeclared: data
+                .get("undeclared")
                 .and_then(|v| serde_json::from_value(v.clone()).ok()),
             suggestion: data
                 .get("suggestion")
@@ -2835,6 +2847,25 @@ impl Finding {
             diagnostic: d,
         })
     }
+}
+
+/// `d` with the `data` the server put on it, read again from the document's
+/// findings for a client that does not send it back (one without
+/// `publishDiagnostics.dataSupport`).
+fn with_data(session: &Session, uri: &str, mut d: lsp::Diagnostic) -> lsp::Diagnostic {
+    if d.data.is_none()
+        && let Some(lsp::NumberOrString::String(code)) = &d.code
+        && let Some(analysis) = session.analysis(uri)
+    {
+        d.data = analysis
+            .diagnostics
+            .iter()
+            .find(|own| {
+                own.code == *code && lsp_range(own.range) == d.range && own.message == d.message
+            })
+            .map(finding_data);
+    }
+    d
 }
 
 fn fix_all_kind() -> lsp::CodeActionKind {
@@ -2880,8 +2911,8 @@ fn handle_code_action(
             .map(|d| Finding {
                 diagnostic: lsp_diagnostic(session, root, &path, d),
                 code: d.code.clone(),
-                field_path: d.field_path.clone(),
                 suggestion: d.suggestion.clone(),
+                undeclared: d.undeclared.clone(),
             })
             .collect()
     } else {
@@ -2891,6 +2922,7 @@ fn handle_code_action(
             .iter()
             .filter(|d| d.source.as_deref().is_none_or(|s| s == "opentide"))
             .cloned()
+            .map(|d| with_data(session, uri.as_str(), d))
             .filter_map(Finding::from_client)
             .collect()
     };
@@ -3111,13 +3143,13 @@ fn declare_actions(
     let mut seen = BTreeSet::new();
     let mut actions = Vec::new();
     for finding in findings {
-        let Some((platform, name)) = undeclared_dataset(finding) else {
+        let Some(UndeclaredDataset { platform, name }) = &finding.undeclared else {
             continue;
         };
-        if !seen.insert((platform, name.clone())) {
+        if !seen.insert((platform, name)) {
             continue;
         }
-        let edit = match declare_dataset(existing.as_deref(), platform, &name) {
+        let edit = match declare_dataset(existing.as_deref(), platform.as_str(), name) {
             DatasetDeclaration::Edit(edit) => edit,
             // Declared already (the diagnostic is stale): nothing to add.
             DatasetDeclaration::AlreadyDeclared => continue,
@@ -3292,41 +3324,6 @@ fn fix_all(session: &Session, uri: &lsp::Uri) -> Option<lsp::CodeActionOrCommand
         }),
         ..Default::default()
     }))
-}
-
-/// The dataset a "declare it in visibility.toml" diagnostic names: its
-/// platform and name (quoted in the message: `'X'` for KQL, `` `X` `` for
-/// SPL and Elastic).
-fn undeclared_dataset(finding: &Finding) -> Option<(&'static str, String)> {
-    let message = &finding.diagnostic.message;
-    let name = message.split('\'').nth(1).unwrap_or_default().to_string();
-    let in_defender = finding
-        .field_path
-        .as_ref()
-        .is_some_and(|p| p.iter().any(|s| s == "microsoft_defender"));
-    let kql = if in_defender {
-        "microsoft_defender"
-    } else {
-        "sentinel"
-    };
-    match finding.code.as_str() {
-        codes::KQL_TABLE_NOT_DECLARED => Some((kql, name)),
-        // A near miss of a known table may still be a real one the workspace
-        // holds: declaring it is the way out.
-        codes::KQL_TABLE_MISSPELT => Some((kql, name)),
-        // An unknown table whose message names the declaration: Sentinel's
-        // warning (#111), and Defender's error once it declares tables (#147).
-        codes::KQL_UNKNOWN_TABLE if message.contains("visibility.toml") => Some((kql, name)),
-        // `sourcetype `syslog` is not declared ...`
-        codes::SPL_DATASET_NOT_DECLARED => Some(("splunk", backticked(message)?)),
-        // `index pattern `logs-*` is not declared ...`
-        codes::ELASTIC_DATASET_NOT_DECLARED => Some(("elastic", backticked(message)?)),
-        _ => None,
-    }
-}
-
-fn backticked(message: &str) -> Option<String> {
-    Some(message.split('`').nth(1)?.to_string())
 }
 
 // ---------------------------------------------------------------------------

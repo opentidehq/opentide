@@ -208,7 +208,7 @@ pub const TABLE: &[Row] = &[
         ("splunk", CREDENTIAL),
         ("sentinel_one", CREDENTIAL),
         ("crowdstrike", NO_LIVE_CHECK),
-        ("harfanglab", NO_LIVE_CHECK),
+        ("harfanglab", CREDENTIAL),
         ("carbon_black_cloud", CREDENTIAL),
         ("elastic", CREDENTIAL),
         ("sysdig", NO_LIVE_CHECK),

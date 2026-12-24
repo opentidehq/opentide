@@ -37,12 +37,20 @@ use opentide_connectors::runtime::block_on;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, HttpSettings, Tenant};
 use opentide_schema::platforms::PlatformId;
 use opentide_schema::vocab::Vocabularies;
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use shared::Recorded;
+
+/// The permit to delete the rule *id*, on this caller's word.
+fn permit(id: &str) -> DeletePermit {
+    Clearance::by_caller()
+        .permit(id, Identity::Recorded)
+        .unwrap()
+}
 
 const FIRST_ID: &str = "6372b7a3897aaa77ee021642";
 const NEXT_ID: &str = "6372b7a3897aaa77ee021643";
@@ -456,10 +464,7 @@ fn deletion_deletes_and_forgets_even_a_rule_already_gone() {
     run.state()
         .rules
         .insert(FIRST_ID.to_owned(), json!({"name": "old"}));
-    let delete = rule(
-        Action::Delete(FIRST_ID.to_owned()),
-        StatusStrategy::Deletion,
-    );
+    let delete = rule(Action::Delete(permit(FIRST_ID)), StatusStrategy::Deletion);
     let outcome = run.deploy(&delete).unwrap();
     assert_eq!(run.state().calls[0]["method"], "deleteCustomRule");
     assert_eq!(
@@ -479,10 +484,7 @@ fn deletion_deletes_and_forgets_even_a_rule_already_gone() {
 fn a_delete_refused_otherwise_fails_the_rule_and_keeps_its_id() {
     let run = Run::new();
     run.script(|body| answer(200, &error(&body["id"], -32000, "Server error", None)));
-    let delete = rule(
-        Action::Delete(FIRST_ID.to_owned()),
-        StatusStrategy::Deletion,
-    );
+    let delete = rule(Action::Delete(permit(FIRST_ID)), StatusStrategy::Deletion);
     let outcome = run.deploy(&delete).unwrap();
     assert_eq!(outcome.state, IdChange::Keep);
     assert_eq!(code(&outcome), Some("bitdefender_request_failed"));
@@ -505,10 +507,7 @@ fn an_api_error_that_echoes_the_key_is_quoted_without_it() {
             ),
         )
     });
-    let delete = rule(
-        Action::Delete(FIRST_ID.to_owned()),
-        StatusStrategy::Deletion,
-    );
+    let delete = rule(Action::Delete(permit(FIRST_ID)), StatusStrategy::Deletion);
     let outcome = run
         .deploy_with_key(&delete, KEY, "", Duration::from_secs(5))
         .unwrap();
@@ -1046,7 +1045,7 @@ fn creates_and_deletes_are_paced_five_per_minute_per_key() {
     }
     for index in 0..6 {
         let delete = rule(
-            Action::Delete(format!("{index:024x}")),
+            Action::Delete(permit(&format!("{index:024x}"))),
             StatusStrategy::Deletion,
         );
         assert_eq!(run.deploy(&delete).unwrap().state, IdChange::Forget);
@@ -1060,12 +1059,12 @@ fn creates_and_deletes_are_paced_five_per_minute_per_key() {
     assert!(run.slept().is_empty(), "an update is not paced");
     // Another tenant with another key has its own budget.
     for _ in 0..5 {
-        let delete = rule(Action::Delete(GONE.to_owned()), StatusStrategy::Deletion);
+        let delete = rule(Action::Delete(permit(GONE)), StatusStrategy::Deletion);
         run.deploy_with_key(&delete, "other", "", Duration::from_secs(5))
             .unwrap();
     }
     assert!(run.slept().is_empty(), "another key has its own budget");
-    let delete = rule(Action::Delete(GONE.to_owned()), StatusStrategy::Deletion);
+    let delete = rule(Action::Delete(permit(GONE)), StatusStrategy::Deletion);
     run.deploy_with_key(&delete, "other", "", Duration::from_secs(5))
         .unwrap();
     assert_eq!(run.slept(), [Duration::from_secs(60)]);
@@ -1109,7 +1108,7 @@ fn deploy_never_lists_rules() {
     run.deploy(&create()).unwrap();
     run.deploy(&update(FIRST_ID)).unwrap();
     run.deploy(&rule(
-        Action::Delete(FIRST_ID.to_owned()),
+        Action::Delete(permit(FIRST_ID)),
         StatusStrategy::Deletion,
     ))
     .unwrap();

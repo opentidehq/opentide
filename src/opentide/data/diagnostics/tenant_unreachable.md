@@ -8,7 +8,7 @@ Exit 1, as `failure.code` of `validate query --live`, after three queries in a r
 
 ## Example
 
-```text
+```bash
 opentide validate query --live --platform splunk
 ```
 

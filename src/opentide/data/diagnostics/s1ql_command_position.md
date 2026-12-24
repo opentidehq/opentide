@@ -8,7 +8,7 @@ Severity: error. Reported by the analysis engine on a SentinelOne hunt (`respons
 
 ## Example
 
-```text
+```s1ql
 event.type = 'Login'
 | union (event.type = 'Logout'), (event.type = 'DNS Resolved')
 ```

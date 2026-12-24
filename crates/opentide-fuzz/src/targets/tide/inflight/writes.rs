@@ -20,7 +20,7 @@ use opentide_workspace::state::inflight::{
 use opentide_workspace::state::shard::{ExternalId, Shard, StateError, state_dir};
 use opentide_workspace::state::sysdig::{self, OffTenant, SysdigBinding};
 use opentide_workspace::state::{
-    inflight_created, inflight_deleted, inflight_derived, inflight_sysdig, inflight_sysdig_used,
+    inflight_created, inflight_derived, inflight_forgotten, inflight_sysdig, inflight_sysdig_used,
     inflight_used, record_created, record_deleted, record_sysdig,
 };
 
@@ -31,6 +31,9 @@ use crate::generate::Draw;
 use crate::generate::inflight::{
     self, Act, DERIVED, FORGES, Op, PLACES, PLATFORMS, TENANTS, UUID, state_text, worn,
 };
+
+/// The platform whose Sigma rules' address is the rule's UUID.
+const HARFANGLAB: &str = "harfanglab";
 
 /// A disk in memory that refuses every write while it is full.
 struct Disk {
@@ -255,7 +258,7 @@ impl<'o> Call<'o> {
                 inflight_derived(fs, root, UUID, platform, tenant, self.id, change).map(Some)
             }
             (Act::Use | Act::Keep, _) => inflight_used(fs, root, UUID, platform, tenant, change),
-            (Act::Delete, _) => inflight_deleted(fs, root, UUID, platform, tenant).map(|()| None),
+            (Act::Delete, _) => inflight_forgotten(fs, root, UUID, platform, tenant).map(|()| None),
             (Act::Release, Some(binding)) => {
                 record_sysdig(fs, root, UUID, tenant, &binding).map(Some)
             }
@@ -288,6 +291,32 @@ impl<'o> Call<'o> {
                     .filter_map(|entry| sysdig::read(entry).ok())
                     .any(|(id, listed)| id == given.id && !listed.policies.is_empty())
         })
+    }
+
+    /// The address of the HarfangLab Sigma rule the record binds, which this
+    /// write of a YARA file's id leaves on the tenant (#4851): the rule's own
+    /// UUID.
+    fn leaves_sigma(&self, was: &State) -> Option<&'static str> {
+        let writes = match self.act {
+            Act::Create => self.id != UUID,
+            Act::Delete => true,
+            _ => false,
+        };
+        (writes && self.platform == HARFANGLAB)
+            .then(|| was.record.get(self.platform, self.tenant))
+            .flatten()
+            .and_then(|had| (had == UUID).then_some(UUID))
+    }
+
+    /// The ids `duplicates` lists of its place after it, but for a Sysdig
+    /// rule's: a file bound is no copy to delete, and a Sigma rule left is one.
+    fn lists_after(&self, was: &State) -> BTreeSet<String> {
+        duplicates(&was.record, self.platform, self.tenant)
+            .iter()
+            .map(|held| id_of(held).to_owned())
+            .filter(|id| self.act != Act::Create || id != self.id)
+            .chain(self.leaves_sigma(was).map(str::to_owned))
+            .collect()
     }
 
     /// Whether it writes the shard: a production run's.
@@ -624,6 +653,11 @@ fn bound(call: &Call<'_>, was: &State, now: &State, answer: Option<&str>) -> Ver
     // The record's rename of the shard's own rule, which a run reads over the
     // shard's (row 3c, "Who reads it").
     let of_shards = was.record.replaces_shards(&was.shard, platform, tenant);
+    let lists = platform == sysdig::PLATFORM || {
+        let lists = duplicates(&now.record, platform, tenant).iter();
+        let lists: BTreeSet<String> = lists.map(|held| id_of(held).to_owned()).collect();
+        lists == call.lists_after(was)
+    };
     let expected = match call.act {
         Act::Create => {
             if platform == sysdig::PLATFORM {
@@ -633,8 +667,12 @@ fn bound(call: &Call<'_>, was: &State, now: &State, answer: Option<&str>) -> Ver
             let left = platform == sysdig::PLATFORM
                 && had.is_some_and(|had| had != call.id)
                 && had == was.shard.get(platform, tenant);
-            let shared = if left { others(now).is_empty() } else { shared };
-            answer == Some(call.id) && has == answer && listed && shared
+            let shared = if left || call.leaves_sigma(was).is_some() {
+                others(now).is_empty()
+            } else {
+                shared
+            };
+            answer == Some(call.id) && has == answer && listed && shared && lists
         }
         // The shard's binding is the one used.
         Act::Keep if shards && !of_shards => return older_left(call, was, now),
@@ -665,6 +703,8 @@ fn bound(call: &Call<'_>, was: &State, now: &State, answer: Option<&str>) -> Ver
         // The record's rename of the shard's rule is the one a run uses.
         Act::Use if of_shards => answer == had && has == had && listed && shared,
         Act::Delete if of_shards => has.is_none(),
+        // The Sigma rule the record binds is left to the cleanup.
+        Act::Delete if call.leaves_sigma(was).is_some() => has.is_none() && lists,
         // The shard's binding wins: the record is left alone.
         Act::Use if shards || had.is_none() => answer.is_none() && was.record == now.record,
         Act::Use => answer == had && has == had && listed && shared,
@@ -802,11 +842,14 @@ fn elsewhere(call: &Call<'_>, was: &State, now: &State) -> Verdict {
         "changes what the fold displaced".to_owned()
     })?;
     // A rename leaves its old address or Sysdig rule in its own place's list,
-    // which [`bound`] holds.
+    // a change of kind its Sigma rule, and a rule bound leaves it: [`bound`]
+    // holds them.
     let duplicates = |state: &State| {
         let sysdig = call.platform == sysdig::PLATFORM
             && matches!(call.act, Act::Create | Act::Keep | Act::Release);
-        let own = (call.act == Act::Derive || sysdig).then_some((call.platform, call.tenant));
+        let lists =
+            matches!(call.act, Act::Create | Act::Derive) || call.leaves_sigma(was).is_some();
+        let own = (lists || sysdig).then_some((call.platform, call.tenant));
         let mut out = Vec::new();
         for (platform, tenants) in &state.record.duplicates {
             for (tenant, list) in tenants {
@@ -841,7 +884,9 @@ fn seen(fs: &dyn FileSystem, after: &Files) -> Verdict {
                 continue;
             };
             let shards = state.shard.get(platform, tenant);
-            let record = state.record.get(platform, tenant);
+            // A HarfangLab Sigma rule's address is no id a run goes by.
+            let record = (state.record.get(platform, tenant))
+                .filter(|id| platform != HARFANGLAB || *id != UUID);
             let replaces = state.record.replaces_shards(&state.shard, platform, tenant);
             let expected = if replaces { record } else { shards.or(record) };
             agrees(read(true), expected)?;

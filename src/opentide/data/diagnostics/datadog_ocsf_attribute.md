@@ -8,7 +8,7 @@ Datadog Cloud SIEM puts an OCSF event under the dedicated `ocsf` attribute (`@oc
 
 ## Example
 
-```text
+```datadog
 @ocsf.src_endpoint.ipp:10.0.0.1
 ```
 

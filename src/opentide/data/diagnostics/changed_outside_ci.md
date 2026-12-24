@@ -6,7 +6,7 @@ Exit 1, as `failure.code` and `preflight`.
 
 ## Example
 
-```text
+```bash
 opentide share push --changed
 ```
 

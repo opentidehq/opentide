@@ -6,7 +6,7 @@ Exit 2, as `failure.code`, with `failure.argument` naming the option. `opentide 
 
 ## Example
 
-```text
+```bash
 opentide new rule --name "LSASS Access" --objective 00000000-0000-4000-8000-000000000000
 ```
 

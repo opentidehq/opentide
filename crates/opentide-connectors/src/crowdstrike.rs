@@ -31,6 +31,7 @@ use crate::segment::seg;
 use opentide_compile::Json;
 use opentide_compile::json::Object;
 use opentide_compile::marker::{self, Marked};
+use opentide_workspace::state::delete::{DeletePermit, Identity, Reason};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
@@ -38,10 +39,11 @@ use tokio_util::sync::CancellationToken;
 use crate::Secret;
 use crate::answer::Answer;
 use crate::connector::{
-    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DELETE_PASSES, DeployError,
-    DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope, DeployWarning, Deployer,
-    Operation, Platform, Prober, QueryOutcome, QueryRequest, QueryRunner, RULE_UNCHANGED, Retired,
-    Row, StagedDelete, TenantContext, columns_of, flatten, probe_verdict,
+    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DELETE_PASSES, DELETE_UNDECIDED,
+    DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
+    DeployWarning, Deployer, Operation, Platform, Prober, QueryOutcome, QueryRequest, QueryRunner,
+    RULE_UNCHANGED, Retired, Row, StagedDelete, TenantContext, columns_of, flatten, kept_undeleted,
+    probe_verdict, refused_naming, undecided,
 };
 use crate::deploy::adopt::{self, Codes, Listing, Sent, Target};
 use crate::deploy::listing::Listings;
@@ -1334,7 +1336,7 @@ impl<'a> Session<'a> {
         })
     }
 
-    /// Deletes the rule *rule_id* (`delete_detection_rule`: `DELETE ?ids=`,
+    /// Deletes the rule *permit* is for (`delete_detection_rule`: `DELETE ?ids=`,
     /// 200); `Ok(true)` when the tenant had it no longer. A `DELETE` answered
     /// `404` (CrowdStrike's for a rule it does not hold, and a route's) or
     /// `409` (a rule being deleted) is followed by a read of the rule
@@ -1343,7 +1345,12 @@ impl<'a> Session<'a> {
     /// read again, after a pause, [`DELETE_PASSES`] reads in all; else the
     /// `DELETE`'s refusal fails the rule, with what the last read showed
     /// (#3849).
-    pub async fn delete_detection_rule(&self, rule_id: &str) -> Result<bool, ConnectorError> {
+    pub async fn delete_detection_rule(
+        &self,
+        permit: DeletePermit,
+    ) -> Result<bool, ConnectorError> {
+        let rule_id = permit.spend();
+        let rule_id = rule_id.as_str();
         let url = self.ids_url(rule_id);
         let answer = self
             .call(crate::transport::Method::DELETE, &url, None, self.cx.cancel)
@@ -1390,7 +1397,7 @@ impl<'a> Session<'a> {
         ))
     }
 
-    /// Deletes the rule *rule_id* and creates it again from *create*, the
+    /// Deletes the rule *permit* is for and creates it again from *create*, the
     /// body of the create that replaces it ([`recreation`]), returning the
     /// new rule's id. A delete that fails fails the rule with the tenant's
     /// refusal and nothing is created: the rule is still there. A create that
@@ -1400,10 +1407,11 @@ impl<'a> Session<'a> {
     /// rule ([`RULE_DELETED`]): the next deploy creates the rule.
     async fn recreate(
         &self,
-        rule_id: &str,
+        permit: DeletePermit,
         create: &[u8],
     ) -> Result<String, crate::connector::DeployError> {
-        self.delete_detection_rule(rule_id).await?;
+        let rule_id = permit.id().to_owned();
+        self.delete_detection_rule(permit).await?;
         match self.create_detection_rule(create).await {
             Ok(created) => Ok(created),
             Err(error) => {
@@ -1863,10 +1871,7 @@ impl Deployer for Crowdstrike {
                 }
             };
             let apply = |target: Target| async {
-                let addressed = match &target {
-                    Target::Existing(id) => Some(id.clone()),
-                    Target::Create => None,
-                };
+                let addressed = target.id().map(str::to_owned);
                 let sent = apply(&session, request, target).await;
                 match (&addressed, &sent) {
                     // The rule this run created is found by its marker for
@@ -1903,7 +1908,7 @@ impl Deployer for Crowdstrike {
                 }
                 sent
             };
-            adopt::deploy(&CODES, request, find, apply).await
+            adopt::deploy(&CODES, (tenant, request), find, apply).await
         })
     }
 
@@ -1980,7 +1985,12 @@ impl Crowdstrike {
                 )));
             }
         }
-        let gone = session.delete_detection_rule(id).await.map_err(|error| {
+        let permit = match request.permit(&format!("CrowdStrike rule {id}"), tenant) {
+            Ok(permit) => permit,
+            Err(left) => return Ok(left),
+        };
+        let deleted = session.delete_detection_rule(permit).await;
+        let gone = deleted.map_err(|error| {
             // A `403` refuses the credentials; a `401` already did: it gets a
             // new token and one resend, and a second is the credentials'
             // refusal ([`ConnectorError::Authentication`]).
@@ -2235,6 +2245,66 @@ fn stop_kept(tenant: &str, id: &str, bound: bool) -> DeployWarning {
     )
 }
 
+/// Whether *request* may delete the rule *id* to create it again without its
+/// stop bound: the permit, or `None` with why the bound stays among
+/// *warnings*. The rest of the update is sent either way.
+///
+/// Row 3c (deployment-state 1.45): the rule production's binding names keeps
+/// its id in a run that cannot persist state, as does any rule while
+/// production's binding is not written, and any found by its marker: the shard
+/// this run reads may be older than production's rule (#4895). For the same
+/// reason a rule recorded under another id than the shard's is the change's own
+/// only while the tenant holds the shard's.
+///
+/// # Errors
+///
+/// The shard's rule cannot be read, or nobody can say whose *id* is
+/// ([`DELETE_UNDECIDED`]): nothing was sent.
+async fn permit_to_recreate(
+    session: &Session<'_>,
+    request: &DeployRequest,
+    id: &str,
+    warnings: &mut Vec<DeployWarning>,
+) -> Result<Option<DeletePermit>, DeployError> {
+    let tenant = session.cx.tenant.label.tenant.as_str();
+    let by_marker = request.adopt || id != request.rule_id;
+    let bound = request.shard_bound.as_deref();
+    let is_bound = bound == Some(id);
+    let kept = request.keep_bound.is_some()
+        && match bound {
+            Some(bound) if !is_bound && !by_marker => {
+                session.read_before_update(bound).await?.is_none()
+            }
+            _ => true,
+        };
+    if kept {
+        warnings.push(stop_kept(tenant, id, is_bound));
+        return Ok(None);
+    }
+    // Made again for every change that uses it, disabled or not.
+    let replacing = request.cleared().on_account_of(Reason::Replaced);
+    match replacing.permit(id, Identity::Recorded) {
+        Ok(permit) => Ok(Some(permit)),
+        // Nobody can say whose it is: not a bound kept on purpose.
+        Err(why) if undecided(why) => {
+            let what = format!("nothing was sent: CrowdStrike rule {id}");
+            Err(DeployError::rule(DeployFailure::new(
+                DELETE_UNDECIDED,
+                refused_naming(&what, (tenant, request.bound_unknown.as_deref()), why),
+            )))
+        }
+        // As the row above, of a rule the clearance keeps.
+        Err(why) => {
+            let what = format!(
+                "rule {id} keeps its stop bound: removing one takes deleting the rule and \
+                 creating it again, and that rule"
+            );
+            warnings.push(kept_undeleted(&what, tenant, why));
+            Ok(None)
+        }
+    }
+}
+
 /// *request* sent to *target* (the rule found by its marker, or a create):
 /// what [`Deployer::deploy`] reports. A recorded rule the tenant does not
 /// hold is [`Sent::Gone`], nothing written: [`adopt::deploy`] looks it up by
@@ -2247,14 +2317,15 @@ async fn apply(
     let mut events = Vec::new();
     let mut warnings = Vec::new();
     let mut id_change = None;
-    let remote_id = match (target, request.operation) {
-        (Target::Create, _) => Some(
+    let remote_id = match target {
+        Target::Create => Some(
             session
                 .create_detection_rule(&create_body(&request.body))
                 .await?,
         ),
-        (Target::Existing(id), Operation::Delete) => {
-            if session.delete_detection_rule(&id).await? {
+        Target::Delete(permit) => {
+            let id = permit.id().to_owned();
+            if session.delete_detection_rule(permit).await? {
                 events
                     .push(DeployEvent::new(crate::connector::RULE_GONE).with_field("rule_id", id));
                 return Ok(Sent::Gone(DeployOutcome {
@@ -2270,7 +2341,7 @@ async fn apply(
             }
             None
         }
-        (Target::Existing(mut id), _) => {
+        Target::Existing(mut id) => {
             // Read before writing: a rule the tenant already holds as the
             // update would write it is not written (`unchanged`), so its
             // modification time stays.
@@ -2283,45 +2354,31 @@ async fn apply(
             }
             let mut body = update_body(&request.body, &id);
             let recreated = held.as_ref().and_then(|held| recreation(&body, held));
-            // Row 3c (deployment-state 1.45): the rule production's binding
-            // names keeps its id in a run that cannot persist state, as does
-            // any rule while production's binding is not written, and any
-            // found by its marker: the shard this run reads may be older than
-            // production's rule (#4895). For the same reason a rule recorded
-            // under another id than the shard's is the change's own only
-            // while the tenant holds the shard's. The rest of the update is
-            // sent; the stop bound stays.
-            let by_marker = request.adopt || id != request.rule_id;
-            let is_bound = request.shard_bound.as_deref() == Some(id.as_str());
-            let kept = recreated.is_some()
-                && request.keep_bound.is_some()
-                && match request.shard_bound.as_deref() {
-                    Some(bound) if !is_bound && !by_marker => {
-                        session.read_before_update(bound).await?.is_none()
-                    }
-                    _ => true,
-                };
-            if kept {
-                let tenant = &session.cx.tenant.label.tenant;
-                warnings.push(stop_kept(tenant, &id, is_bound));
-                // The rule is sent, compared and later verified with the bound
-                // the run leaves on it: a difference the run chose is none (#4839).
-                if let Some(stop) = held.as_ref().and_then(|held| bound(held, "stop_on")) {
-                    if let Ok(sent) = serde_json::from_slice::<Json>(&body) {
-                        body = serde_json::to_vec(&with_stop(&sent, stop)).unwrap_or(body);
-                    }
-                    events.push(
-                        DeployEvent::new(STOP_BOUND_KEPT)
-                            .with_field("rule_id", id.as_str())
-                            .with_field("stop_on", stop),
-                    );
+            let removes_stop = recreated.is_some();
+            let recreated = match recreated {
+                Some(create) => permit_to_recreate(session, request, &id, &mut warnings)
+                    .await?
+                    .map(|permit| (permit, create)),
+                None => None,
+            };
+            // The rule is sent, compared and later verified with the bound the
+            // run leaves on it: a difference the run chose is none (#4839).
+            let left = held.as_ref().and_then(|held| bound(held, "stop_on"));
+            if let Some(stop) = left.filter(|_| removes_stop && recreated.is_none()) {
+                if let Ok(sent) = serde_json::from_slice::<Json>(&body) {
+                    body = serde_json::to_vec(&with_stop(&sent, stop)).unwrap_or(body);
                 }
+                events.push(
+                    DeployEvent::new(STOP_BOUND_KEPT)
+                        .with_field("rule_id", id.as_str())
+                        .with_field("stop_on", stop),
+                );
             }
-            if let Some(create) = recreated.filter(|_| !kept) {
+            if let Some((permit, create)) = recreated {
                 // A stop bound the block no longer sets cannot be cleared by
                 // a `PATCH`: delete the rule, create it again, and hand its
                 // new id to deployment state.
-                let created = session.recreate(&id, &create).await?;
+                let created = session.recreate(permit, &create).await?;
                 events.push(
                     DeployEvent::new(RULE_RECREATED)
                         .with_field("rule_id", id)

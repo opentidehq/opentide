@@ -658,8 +658,9 @@ pub(super) async fn deploy(
                 done.id_change = Some(IdChange::Record(id.unwrap_or_default()));
                 Ok(Sent::Done(done))
             }
-            Target::Existing(id) if request.operation == Operation::Delete => {
-                if client.delete_rule(super::Kind::Yara, &id).await? {
+            Target::Delete(permit) => {
+                let id = permit.id().to_owned();
+                if client.delete_rule(super::Kind::Yara, permit).await? {
                     noted(cache, tenant, &id, None);
                     Ok(Sent::Done(DeployOutcome::new(Some(id), Operation::Delete)))
                 } else {
@@ -688,7 +689,7 @@ pub(super) async fn deploy(
     };
     adopt::deploy(
         &CODES,
-        request,
+        (tenant, request),
         |_| find(client, cache, source, uuid),
         apply,
     )

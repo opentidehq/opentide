@@ -524,6 +524,7 @@ fn deploy(
             debug: false,
             quiet: false,
             json_lines: true,
+            colour: Colour::None,
         },
         Arc::new(Mutex::new(logged.clone())),
         opentide_cli::redact::Redactor::new(Vec::new(), Vec::new()),

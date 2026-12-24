@@ -6,7 +6,7 @@ Exit 1, as `failure.code`. Each record in the document says why its object faile
 
 ## Example
 
-```text
+```bash
 opentide share push
 ```
 

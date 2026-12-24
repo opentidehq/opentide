@@ -8,7 +8,7 @@ The exclusion is written against what it excludes. With a space after it, a read
 
 ## Example
 
-```text
+```datadog
 - @login_type:k
 ```
 

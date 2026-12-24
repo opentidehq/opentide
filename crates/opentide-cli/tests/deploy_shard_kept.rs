@@ -295,6 +295,7 @@ fn deploy_failing(
             debug: false,
             quiet: false,
             json_lines: true,
+            colour: opentide_cli::render::text::Colour::None,
         },
         Arc::new(Mutex::new(captured.clone())),
         Redactor::new(Vec::new(), Vec::new()),

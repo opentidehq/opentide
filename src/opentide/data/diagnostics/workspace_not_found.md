@@ -8,7 +8,7 @@ The MCP server reports it as an error from every tool and resource that reads th
 
 ## Example
 
-```text
+```bash
 cd ~ && opentide new threat --name "Credential Dumping"
 ```
 

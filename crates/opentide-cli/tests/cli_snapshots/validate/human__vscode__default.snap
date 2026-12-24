@@ -6,65 +6,65 @@ args: opentide validate
 exit: 1
 
 ━━━ stdout
-␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field "description"␛[0m
+␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field ␛[0m␛[1m␛[32m"description"␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/detections/rules/custom-folder-rule.yaml␛\detections/rules/custom-folder-rule.yaml:1:1␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m1 │␛[0m name: Suspicious LSASS Access
-␛[34m  │␛[0m ␛[1m␛[31m━━━━ add "description" at the top level␛[0m
+␛[34m1 │␛[0m ␛[36mname␛[0m: ␛[32mSuspicious LSASS Access␛[0m
+␛[34m  │␛[0m ␛[1m␛[31m━━━━ add ␛[0m␛[1m␛[32m"description"␛[0m␛[1m␛[31m at the top level␛[0m
 ␛[34m  │␛[0m
   ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m the template in .opentide/templates/ shows the field and its values
 
-␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field "created" in metadata␛[0m
+␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field ␛[0m␛[1m␛[32m"created"␛[0m␛[1m in metadata␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/detections/rules/custom-folder-rule.yaml␛\detections/rules/custom-folder-rule.yaml:2:1␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m1 │␛[0m name: Suspicious LSASS Access
-␛[34m2 │␛[0m metadata:
-␛[34m  │␛[0m ␛[1m␛[31m━━━━━━━━ add "created" under this key␛[0m
+␛[34m1 │␛[0m ␛[36mname␛[0m: ␛[32mSuspicious LSASS Access␛[0m
+␛[34m2 │␛[0m ␛[36mmetadata␛[0m:
+␛[34m  │␛[0m ␛[1m␛[31m━━━━━━━━ add ␛[0m␛[1m␛[32m"created"␛[0m␛[1m␛[31m under this key␛[0m
 ␛[34m  │␛[0m
   ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m the template in .opentide/templates/ shows the field and its values
 
-␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field "modified" in metadata␛[0m
+␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field ␛[0m␛[1m␛[32m"modified"␛[0m␛[1m in metadata␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/detections/rules/custom-folder-rule.yaml␛\detections/rules/custom-folder-rule.yaml:2:1␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m1 │␛[0m name: Suspicious LSASS Access
-␛[34m2 │␛[0m metadata:
-␛[34m  │␛[0m ␛[1m␛[31m━━━━━━━━ add "modified" under this key␛[0m
+␛[34m1 │␛[0m ␛[36mname␛[0m: ␛[32mSuspicious LSASS Access␛[0m
+␛[34m2 │␛[0m ␛[36mmetadata␛[0m:
+␛[34m  │␛[0m ␛[1m␛[31m━━━━━━━━ add ␛[0m␛[1m␛[32m"modified"␛[0m␛[1m␛[31m under this key␛[0m
 ␛[34m  │␛[0m
   ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m the template in .opentide/templates/ shows the field and its values
 
-␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field "version" in metadata␛[0m
+␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field ␛[0m␛[1m␛[32m"version"␛[0m␛[1m in metadata␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/detections/rules/custom-folder-rule.yaml␛\detections/rules/custom-folder-rule.yaml:2:1␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m1 │␛[0m name: Suspicious LSASS Access
-␛[34m2 │␛[0m metadata:
-␛[34m  │␛[0m ␛[1m␛[31m━━━━━━━━ add "version" under this key␛[0m
+␛[34m1 │␛[0m ␛[36mname␛[0m: ␛[32mSuspicious LSASS Access␛[0m
+␛[34m2 │␛[0m ␛[36mmetadata␛[0m:
+␛[34m  │␛[0m ␛[1m␛[31m━━━━━━━━ add ␛[0m␛[1m␛[32m"version"␛[0m␛[1m␛[31m under this key␛[0m
 ␛[34m  │␛[0m
   ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m the template in .opentide/templates/ shows the field and its values
 
-␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field "alert" in configurations.sentinel␛[0m
+␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field ␛[0m␛[1m␛[32m"alert"␛[0m␛[1m in configurations.sentinel␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/detections/rules/custom-folder-rule.yaml␛\detections/rules/custom-folder-rule.yaml:8:3␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m7 │␛[0m configurations:
-␛[34m8 │␛[0m   sentinel:
-␛[34m  │␛[0m   ␛[1m␛[31m━━━━━━━━ add "alert" under this key␛[0m
+␛[34m7 │␛[0m ␛[36mconfigurations␛[0m:
+␛[34m8 │␛[0m   ␛[36msentinel␛[0m:
+␛[34m  │␛[0m   ␛[1m␛[31m━━━━━━━━ add ␛[0m␛[1m␛[32m"alert"␛[0m␛[1m␛[31m under this key␛[0m
 ␛[34m  │␛[0m
   ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m the template in .opentide/templates/ shows the field and its values
 
-␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field "scheduling" in configurations.sentinel␛[0m
+␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field ␛[0m␛[1m␛[32m"scheduling"␛[0m␛[1m in configurations.sentinel␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/detections/rules/custom-folder-rule.yaml␛\detections/rules/custom-folder-rule.yaml:8:3␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m7 │␛[0m configurations:
-␛[34m8 │␛[0m   sentinel:
-␛[34m  │␛[0m   ␛[1m␛[31m━━━━━━━━ add "scheduling" under this key␛[0m
+␛[34m7 │␛[0m ␛[36mconfigurations␛[0m:
+␛[34m8 │␛[0m   ␛[36msentinel␛[0m:
+␛[34m  │␛[0m   ␛[1m␛[31m━━━━━━━━ add ␛[0m␛[1m␛[32m"scheduling"␛[0m␛[1m␛[31m under this key␛[0m
 ␛[34m  │␛[0m
   ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m the template in .opentide/templates/ shows the field and its values
 
-␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field "status" in configurations.sentinel␛[0m
+␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field ␛[0m␛[1m␛[32m"status"␛[0m␛[1m in configurations.sentinel␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/detections/rules/custom-folder-rule.yaml␛\detections/rules/custom-folder-rule.yaml:8:3␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m7 │␛[0m configurations:
-␛[34m8 │␛[0m   sentinel:
-␛[34m  │␛[0m   ␛[1m␛[31m━━━━━━━━ add "status" under this key␛[0m
+␛[34m7 │␛[0m ␛[36mconfigurations␛[0m:
+␛[34m8 │␛[0m   ␛[36msentinel␛[0m:
+␛[34m  │␛[0m   ␛[1m␛[31m━━━━━━━━ add ␛[0m␛[1m␛[32m"status"␛[0m␛[1m␛[31m under this key␛[0m
 ␛[34m  │␛[0m
   ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m the template in .opentide/templates/ shows the field and its values
 
@@ -72,80 +72,80 @@ exit: 1
   ␛[1mworkspace␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/detections/rules/custom-folder-rule.yaml␛\detections/rules/custom-folder-rule.yaml:8:3␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m7 │␛[0m configurations:
-␛[34m8 │␛[0m   sentinel:
+␛[34m7 │␛[0m ␛[36mconfigurations␛[0m:
+␛[34m8 │␛[0m   ␛[36msentinel␛[0m:
 ␛[34m  │␛[0m   ␛[1m␛[33m━━━━━━━━␛[0m
 ␛[34m  │␛[0m
-  ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m enable sentinel with 'opentide setup platforms --sentinel'
+  ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m enable sentinel with ␛[32m'opentide setup platforms --sentinel'␛[0m
 
-␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field "description"␛[0m
+␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field ␛[0m␛[1m␛[32m"description"␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/detections/rules/misspelled-tlp.yaml␛\detections/rules/misspelled-tlp.yaml:1:1␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m1 │␛[0m name: Misspelled TLP
-␛[34m  │␛[0m ␛[1m␛[31m━━━━ add "description" at the top level␛[0m
+␛[34m1 │␛[0m ␛[36mname␛[0m: ␛[32mMisspelled TLP␛[0m
+␛[34m  │␛[0m ␛[1m␛[31m━━━━ add ␛[0m␛[1m␛[32m"description"␛[0m␛[1m␛[31m at the top level␛[0m
 ␛[34m  │␛[0m
   ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m the template in .opentide/templates/ shows the field and its values
 
-␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field "created" in metadata␛[0m
+␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field ␛[0m␛[1m␛[32m"created"␛[0m␛[1m in metadata␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/detections/rules/misspelled-tlp.yaml␛\detections/rules/misspelled-tlp.yaml:2:1␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m1 │␛[0m name: Misspelled TLP
-␛[34m2 │␛[0m metadata:
-␛[34m  │␛[0m ␛[1m␛[31m━━━━━━━━ add "created" under this key␛[0m
+␛[34m1 │␛[0m ␛[36mname␛[0m: ␛[32mMisspelled TLP␛[0m
+␛[34m2 │␛[0m ␛[36mmetadata␛[0m:
+␛[34m  │␛[0m ␛[1m␛[31m━━━━━━━━ add ␛[0m␛[1m␛[32m"created"␛[0m␛[1m␛[31m under this key␛[0m
 ␛[34m  │␛[0m
   ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m the template in .opentide/templates/ shows the field and its values
 
-␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field "modified" in metadata␛[0m
+␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field ␛[0m␛[1m␛[32m"modified"␛[0m␛[1m in metadata␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/detections/rules/misspelled-tlp.yaml␛\detections/rules/misspelled-tlp.yaml:2:1␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m1 │␛[0m name: Misspelled TLP
-␛[34m2 │␛[0m metadata:
-␛[34m  │␛[0m ␛[1m␛[31m━━━━━━━━ add "modified" under this key␛[0m
+␛[34m1 │␛[0m ␛[36mname␛[0m: ␛[32mMisspelled TLP␛[0m
+␛[34m2 │␛[0m ␛[36mmetadata␛[0m:
+␛[34m  │␛[0m ␛[1m␛[31m━━━━━━━━ add ␛[0m␛[1m␛[32m"modified"␛[0m␛[1m␛[31m under this key␛[0m
 ␛[34m  │␛[0m
   ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m the template in .opentide/templates/ shows the field and its values
 
-␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field "version" in metadata␛[0m
+␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field ␛[0m␛[1m␛[32m"version"␛[0m␛[1m in metadata␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/detections/rules/misspelled-tlp.yaml␛\detections/rules/misspelled-tlp.yaml:2:1␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m1 │␛[0m name: Misspelled TLP
-␛[34m2 │␛[0m metadata:
-␛[34m  │␛[0m ␛[1m␛[31m━━━━━━━━ add "version" under this key␛[0m
+␛[34m1 │␛[0m ␛[36mname␛[0m: ␛[32mMisspelled TLP␛[0m
+␛[34m2 │␛[0m ␛[36mmetadata␛[0m:
+␛[34m  │␛[0m ␛[1m␛[31m━━━━━━━━ add ␛[0m␛[1m␛[32m"version"␛[0m␛[1m␛[31m under this key␛[0m
 ␛[34m  │␛[0m
   ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m the template in .opentide/templates/ shows the field and its values
 
-␛[1m␛[31merror[vocab_unknown]␛[0m␛[1m: "ambr" is not a TLP value␛[0m
+␛[1m␛[31merror[vocab_unknown]␛[0m␛[1m: ␛[0m␛[1m␛[32m"ambr"␛[0m␛[1m is not a TLP value␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/detections/rules/misspelled-tlp.yaml␛\detections/rules/misspelled-tlp.yaml:5:8␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m4 │␛[0m   schema: rule::1.1
-␛[34m5 │␛[0m   tlp: ambr
+␛[34m4 │␛[0m   ␛[36mschema␛[0m: ␛[96mrule::1.1␛[0m
+␛[34m5 │␛[0m   ␛[36mtlp␛[0m: ␛[32mambr␛[0m
 ␛[34m  │␛[0m        ␛[1m␛[31m━━━━ not in tlp::1.0␛[0m
 ␛[34m  │␛[0m
-  ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m did you mean "amber"?
+  ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m did you mean ␛[32m"amber"␛[0m?
 
-␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field "alert" in configurations.sentinel␛[0m
+␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field ␛[0m␛[1m␛[32m"alert"␛[0m␛[1m in configurations.sentinel␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/detections/rules/misspelled-tlp.yaml␛\detections/rules/misspelled-tlp.yaml:8:3␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m7 │␛[0m configurations:
-␛[34m8 │␛[0m   sentinel:
-␛[34m  │␛[0m   ␛[1m␛[31m━━━━━━━━ add "alert" under this key␛[0m
+␛[34m7 │␛[0m ␛[36mconfigurations␛[0m:
+␛[34m8 │␛[0m   ␛[36msentinel␛[0m:
+␛[34m  │␛[0m   ␛[1m␛[31m━━━━━━━━ add ␛[0m␛[1m␛[32m"alert"␛[0m␛[1m␛[31m under this key␛[0m
 ␛[34m  │␛[0m
   ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m the template in .opentide/templates/ shows the field and its values
 
-␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field "scheduling" in configurations.sentinel␛[0m
+␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field ␛[0m␛[1m␛[32m"scheduling"␛[0m␛[1m in configurations.sentinel␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/detections/rules/misspelled-tlp.yaml␛\detections/rules/misspelled-tlp.yaml:8:3␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m7 │␛[0m configurations:
-␛[34m8 │␛[0m   sentinel:
-␛[34m  │␛[0m   ␛[1m␛[31m━━━━━━━━ add "scheduling" under this key␛[0m
+␛[34m7 │␛[0m ␛[36mconfigurations␛[0m:
+␛[34m8 │␛[0m   ␛[36msentinel␛[0m:
+␛[34m  │␛[0m   ␛[1m␛[31m━━━━━━━━ add ␛[0m␛[1m␛[32m"scheduling"␛[0m␛[1m␛[31m under this key␛[0m
 ␛[34m  │␛[0m
   ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m the template in .opentide/templates/ shows the field and its values
 
-␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field "status" in configurations.sentinel␛[0m
+␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field ␛[0m␛[1m␛[32m"status"␛[0m␛[1m in configurations.sentinel␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/detections/rules/misspelled-tlp.yaml␛\detections/rules/misspelled-tlp.yaml:8:3␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m7 │␛[0m configurations:
-␛[34m8 │␛[0m   sentinel:
-␛[34m  │␛[0m   ␛[1m␛[31m━━━━━━━━ add "status" under this key␛[0m
+␛[34m7 │␛[0m ␛[36mconfigurations␛[0m:
+␛[34m8 │␛[0m   ␛[36msentinel␛[0m:
+␛[34m  │␛[0m   ␛[1m␛[31m━━━━━━━━ add ␛[0m␛[1m␛[32m"status"␛[0m␛[1m␛[31m under this key␛[0m
 ␛[34m  │␛[0m
   ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m the template in .opentide/templates/ shows the field and its values
 
@@ -153,44 +153,44 @@ exit: 1
   ␛[1mworkspace␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/detections/rules/misspelled-tlp.yaml␛\detections/rules/misspelled-tlp.yaml:8:3␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m7 │␛[0m configurations:
-␛[34m8 │␛[0m   sentinel:
+␛[34m7 │␛[0m ␛[36mconfigurations␛[0m:
+␛[34m8 │␛[0m   ␛[36msentinel␛[0m:
 ␛[34m  │␛[0m   ␛[1m␛[33m━━━━━━━━␛[0m
 ␛[34m  │␛[0m
-  ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m enable sentinel with 'opentide setup platforms --sentinel'
+  ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m enable sentinel with ␛[32m'opentide setup platforms --sentinel'␛[0m
 
-␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field "objective"␛[0m
+␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field ␛[0m␛[1m␛[32m"objective"␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/objects/objectives/detect-lsass-access.yaml␛\objects/objectives/detect-lsass-access.yaml:1:1␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m1 │␛[0m name: Detect LSASS access
-␛[34m  │␛[0m ␛[1m␛[31m━━━━ add "objective" at the top level␛[0m
+␛[34m1 │␛[0m ␛[36mname␛[0m: ␛[32mDetect LSASS access␛[0m
+␛[34m  │␛[0m ␛[1m␛[31m━━━━ add ␛[0m␛[1m␛[32m"objective"␛[0m␛[1m␛[31m at the top level␛[0m
 ␛[34m  │␛[0m
   ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m the template in .opentide/templates/ shows the field and its values
 
-␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field "created" in metadata␛[0m
+␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field ␛[0m␛[1m␛[32m"created"␛[0m␛[1m in metadata␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/objects/objectives/detect-lsass-access.yaml␛\objects/objectives/detect-lsass-access.yaml:2:1␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m1 │␛[0m name: Detect LSASS access
-␛[34m2 │␛[0m metadata:
-␛[34m  │␛[0m ␛[1m␛[31m━━━━━━━━ add "created" under this key␛[0m
+␛[34m1 │␛[0m ␛[36mname␛[0m: ␛[32mDetect LSASS access␛[0m
+␛[34m2 │␛[0m ␛[36mmetadata␛[0m:
+␛[34m  │␛[0m ␛[1m␛[31m━━━━━━━━ add ␛[0m␛[1m␛[32m"created"␛[0m␛[1m␛[31m under this key␛[0m
 ␛[34m  │␛[0m
   ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m the template in .opentide/templates/ shows the field and its values
 
-␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field "modified" in metadata␛[0m
+␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field ␛[0m␛[1m␛[32m"modified"␛[0m␛[1m in metadata␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/objects/objectives/detect-lsass-access.yaml␛\objects/objectives/detect-lsass-access.yaml:2:1␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m1 │␛[0m name: Detect LSASS access
-␛[34m2 │␛[0m metadata:
-␛[34m  │␛[0m ␛[1m␛[31m━━━━━━━━ add "modified" under this key␛[0m
+␛[34m1 │␛[0m ␛[36mname␛[0m: ␛[32mDetect LSASS access␛[0m
+␛[34m2 │␛[0m ␛[36mmetadata␛[0m:
+␛[34m  │␛[0m ␛[1m␛[31m━━━━━━━━ add ␛[0m␛[1m␛[32m"modified"␛[0m␛[1m␛[31m under this key␛[0m
 ␛[34m  │␛[0m
   ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m the template in .opentide/templates/ shows the field and its values
 
-␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field "version" in metadata␛[0m
+␛[1m␛[31merror[schema_validation]␛[0m␛[1m: missing required field ␛[0m␛[1m␛[32m"version"␛[0m␛[1m in metadata␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/objects/objectives/detect-lsass-access.yaml␛\objects/objectives/detect-lsass-access.yaml:2:1␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m1 │␛[0m name: Detect LSASS access
-␛[34m2 │␛[0m metadata:
-␛[34m  │␛[0m ␛[1m␛[31m━━━━━━━━ add "version" under this key␛[0m
+␛[34m1 │␛[0m ␛[36mname␛[0m: ␛[32mDetect LSASS access␛[0m
+␛[34m2 │␛[0m ␛[36mmetadata␛[0m:
+␛[34m  │␛[0m ␛[1m␛[31m━━━━━━━━ add ␛[0m␛[1m␛[32m"version"␛[0m␛[1m␛[31m under this key␛[0m
 ␛[34m  │␛[0m
   ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m the template in .opentide/templates/ shows the field and its values
 
