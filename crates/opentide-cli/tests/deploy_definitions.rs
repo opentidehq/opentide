@@ -1273,23 +1273,9 @@ fn recorded_entries_are_no_bulk(dry: bool) {
     for args in [
         &["init", "-q"][..],
         &["add", "-A"],
-        &[
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@example.invalid",
-            "commit",
-            "-q",
-            "-m",
-            "x",
-        ],
+        &["commit", "-q", "-m", "x"],
     ] {
-        let status = std::process::Command::new("git")
-            .args(args)
-            .current_dir(ws.path())
-            .status()
-            .unwrap();
-        assert!(status.success());
+        isolate::git(ws.path(), args);
     }
     let mut argv = vec![
         "--json",

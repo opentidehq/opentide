@@ -10,6 +10,7 @@
 
 #[path = "common/isolate.rs"]
 mod isolate;
+use isolate::git;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -131,34 +132,6 @@ fn merged(forge: &Path) -> String {
     let path = forge.join("states.json");
     std::fs::write(&path, r#"{"github": {"41": "merged"}}"#).unwrap();
     path.to_str().unwrap().to_owned()
-}
-
-/// Runs git in *ws*, with no user configuration and none of its background
-/// maintenance, whose files [`copy`] would find and lose (#4622).
-fn git(ws: &Path, args: &[&str]) -> String {
-    let output = isolate::command(&mut std::process::Command::new("git"))
-        .args([
-            "-c",
-            "init.defaultBranch=main",
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "maintenance.auto=false",
-            "-c",
-            "gc.auto=0",
-        ])
-        .args(args)
-        .current_dir(ws)
-        .envs([
-            ("GIT_AUTHOR_NAME", "t"),
-            ("GIT_AUTHOR_EMAIL", "t@opentide.invalid"),
-            ("GIT_COMMITTER_NAME", "t"),
-            ("GIT_COMMITTER_EMAIL", "t@opentide.invalid"),
-        ])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
 /// A `RELEASE` push in GitHub Actions of *ws*'s last commit.

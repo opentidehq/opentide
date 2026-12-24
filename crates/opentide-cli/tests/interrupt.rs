@@ -217,26 +217,7 @@ fn pushed_workspace(ws: &std::path::Path, port: u16) {
     .unwrap();
     let rule = ws.join("objects/rules/r.yaml");
     std::fs::write(&rule, PROMOTED_RULE).unwrap();
-    let git = |args: &[&str]| {
-        let output = isolate::command(&mut Command::new("git"))
-            .args([
-                "-c",
-                "init.defaultBranch=main",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .current_dir(ws)
-            .envs([
-                ("GIT_AUTHOR_NAME", "t"),
-                ("GIT_AUTHOR_EMAIL", "t@opentide.invalid"),
-                ("GIT_COMMITTER_NAME", "t"),
-                ("GIT_COMMITTER_EMAIL", "t@opentide.invalid"),
-            ])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-    };
+    let git = |args: &[&str]| isolate::git(ws, args);
     git(&["init", "-q"]);
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "base"]);

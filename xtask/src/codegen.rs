@@ -888,6 +888,10 @@ mod tests {
         let status = std::process::Command::new("git")
             .args(args)
             .current_dir(dir)
+            // A git hook running the tests exports these.
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .envs([

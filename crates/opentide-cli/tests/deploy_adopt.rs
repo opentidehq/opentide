@@ -1553,26 +1553,7 @@ fn a_push_that_deploys_nothing_still_fails_on_a_record_it_could_not_fold() {
     let dir = ws.path().join(".opentide/inflight/deployment");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(format!("{UUID}.json")), "{ not json").unwrap();
-    let git = |args: &[&str]| {
-        let output = isolate::command(&mut std::process::Command::new("git"))
-            .args([
-                "-c",
-                "init.defaultBranch=main",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .current_dir(ws.path())
-            .envs([
-                ("GIT_AUTHOR_NAME", "t"),
-                ("GIT_AUTHOR_EMAIL", "t@opentide.invalid"),
-                ("GIT_COMMITTER_NAME", "t"),
-                ("GIT_COMMITTER_EMAIL", "t@opentide.invalid"),
-            ])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-    };
+    let git = |args: &[&str]| isolate::git(ws.path(), args);
     git(&["init", "-q"]);
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "base"]);

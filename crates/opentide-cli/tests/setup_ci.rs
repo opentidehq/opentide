@@ -1656,13 +1656,7 @@ fn check_drift_argv(cases: &[(&str, &[&str], &str)]) {
             &["init", "-q"][..],
             &["commit", "-q", "--allow-empty", "-m", "x"],
         ] {
-            let status = std::process::Command::new("git")
-                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(args)
-                .current_dir(&work)
-                .status()
-                .unwrap();
-            assert!(status.success());
+            isolate::git(&work, args);
         }
         let log = ws.join("argv.log");
         for step in [
@@ -1670,7 +1664,7 @@ fn check_drift_argv(cases: &[(&str, &[&str], &str)]) {
             "Write the repository findings back in a pull request",
         ] {
             let script = step_script(&workflow, step);
-            let output = std::process::Command::new("bash")
+            let output = isolate::command(&mut std::process::Command::new("bash"))
                 .current_dir(&work)
                 .env(
                     "PATH",

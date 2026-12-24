@@ -25,6 +25,7 @@ use opentide_cli::{Host, run};
 mod isolate;
 #[path = "common/replay.rs"]
 mod replay;
+use isolate::git;
 use replay::{Buffer, fixture};
 
 /// A phase that fails writes nothing: a threat without `metadata.version`
@@ -388,20 +389,6 @@ fn a_failed_docs_run_leaves_the_previous_pages() {
         assert_eq!(files_under(&docs), before, "{words:?}");
         assert_eq!(siblings(), around, "{words:?}");
     }
-}
-
-/// Runs git in `dir`, without the host's configuration or a repository
-/// above the scratch folders.
-fn git(dir: &Path, args: &[&str]) {
-    let status = isolate::command(
-        std::process::Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
-            .args(args)
-            .current_dir(dir),
-    )
-    .status()
-    .unwrap();
-    assert!(status.success(), "git {args:?}");
 }
 
 /// A rule changed on a feature branch gets a shard naming its file, and the
@@ -1219,29 +1206,6 @@ fn run_at(ws: &Path, words: &[&str]) -> (i32, String) {
     (exit_code, String::from_utf8(out).unwrap())
 }
 
-/// Runs git in `ws`, with no system configuration, `ws` as its home and no
-/// repository above the scratch folders.
-fn git_at(ws: &Path, args: &[&str]) {
-    let status = isolate::command(&mut std::process::Command::new("git"))
-        .args(args)
-        .current_dir(ws)
-        // No automatic maintenance or gc: either works in `.git` in the
-        // background after a commit, while the test reads the repository (#934).
-        .env("GIT_CONFIG_COUNT", "2")
-        .env("GIT_CONFIG_KEY_0", "maintenance.auto")
-        .env("GIT_CONFIG_VALUE_0", "false")
-        .env("GIT_CONFIG_KEY_1", "gc.auto")
-        .env("GIT_CONFIG_VALUE_1", "0")
-        .env("HOME", ws)
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?}");
-}
-
 /// `generate docs --changed` after a rule is renamed: its page moves (the old
 /// one is removed), and the pages of the objective and threat above it are
 /// rewritten; nothing else is.
@@ -1252,9 +1216,9 @@ fn changed_docs_rewrite_a_renamed_rule_and_its_parents() {
     fixture("tide-corpus", &ws);
     let (code, stdout) = run_at(&ws, &["--json", "generate", "docs"]);
     assert_eq!(code, 0, "{stdout}");
-    git_at(&ws, &["init", "-q", "-b", "main"]);
-    git_at(&ws, &["add", "-A"]);
-    git_at(&ws, &["commit", "-q", "-m", "base"]);
+    git(&ws, &["init", "-q", "-b", "main"]);
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "base"]);
     let rule = ws.join("objects/rules/rule-0001-sentinel-kql.yaml");
     let text = std::fs::read_to_string(&rule).unwrap();
     std::fs::write(
@@ -1309,8 +1273,8 @@ fn changed_docs_rewrite_a_renamed_rule_and_its_parents() {
         "an unrelated page was rewritten"
     );
     // Nothing changed against HEAD once it is committed: nothing is written.
-    git_at(&ws, &["add", "-A"]);
-    git_at(&ws, &["commit", "-q", "-m", "renamed"]);
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "renamed"]);
     let (code, stdout) = run_at(&ws, &["--json", "generate", "docs", "--changed"]);
     assert_eq!(code, 0, "{stdout}");
     let document: serde_json::Value = serde_json::from_str(&stdout).unwrap();
@@ -1402,9 +1366,9 @@ fn changed_docs_rewrite_the_pages_below_a_renamed_objective() {
     fixture("tide-corpus", &ws);
     let (code, stdout) = run_at(&ws, &["--json", "generate", "docs"]);
     assert_eq!(code, 0, "{stdout}");
-    git_at(&ws, &["init", "-q", "-b", "main"]);
-    git_at(&ws, &["add", "-A"]);
-    git_at(&ws, &["commit", "-q", "-m", "base"]);
+    git(&ws, &["init", "-q", "-b", "main"]);
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "base"]);
     let objective = ws.join("objects/objectives/objective-0001-credential-access.yaml");
     let text = std::fs::read_to_string(&objective).unwrap();
     std::fs::write(

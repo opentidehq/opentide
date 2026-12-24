@@ -13,6 +13,7 @@
 
 #[path = "common/isolate.rs"]
 mod isolate;
+use isolate::git;
 
 use opentide_cli::env::Env;
 use opentide_cli::logging::Sink;
@@ -64,17 +65,6 @@ fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
-}
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = isolate::command(&mut std::process::Command::new("git"))
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "git {args:?}");
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
 /// A repository on disk, removed when dropped.
