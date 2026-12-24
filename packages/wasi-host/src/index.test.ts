@@ -1700,7 +1700,7 @@ test("mcp (wasi): with OPENTIDE_FETCH=stdio, cancelling the call withdraws its r
   });
 });
 
-// ---- `opentide lsp start` in the WASI module, under each host's poll_oneoff ----
+// ---- `opentide lsp start` in the WASI module, under each host's answers ----
 
 /** A workspace of *count* rules: enough that a workspace pull runs past the 20 ms after which it asks about its input. */
 function lspWorkspace(count: number): string {
@@ -1800,9 +1800,11 @@ const PULLING_CLIENT = {
 // WASI host (@vscode/wasm-wasi) answers poll_oneoff for every subscription at once, a pipe's with an error: taken
 // for input, every pull yielded and waited, unanswered, for a message the client had no reason to send (the
 // editor's closed files never got their diagnostics). Under each host a pull with nothing behind it is answered.
+// That host also fails to close the workspace's root, listed twice in a window: the server stopped there (#4885).
 for (const [host, flags] of [
   ["node:wasi", []],
   ["VS Code's poll_oneoff", ["--poll-oneoff=vscode"]],
+  ["VS Code's close of the workspace's root", ["--poll-oneoff=vscode", "--root-close=vscode"]],
 ] as const) {
   test(
     `lsp (wasi): a workspace pull with no input behind it is answered, under ${host}`,
