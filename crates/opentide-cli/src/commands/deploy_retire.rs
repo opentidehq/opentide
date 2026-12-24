@@ -408,7 +408,9 @@ pub fn find(search: &Search<'_>) -> Found {
             .map(|object| object.path.clone()),
     );
     let enabled = plan::enabled_with(&search.owned.config, &crate::plugins::plugin_ids());
-    let unread = index.load_errors.len() + strays.unread.len();
+    // A broken link in the rules folder is in both.
+    let failed = (index.load_errors.iter()).filter(|error| !strays.unread.contains(&error.path));
+    let unread = failed.count() + strays.unread.len();
     if unread > 0 {
         let unread = format!(
             "{} could not be read{}",

@@ -358,3 +358,30 @@ fn a_platform_that_is_off_does_not_stop_the_load() {
         ("platforms/splunk.toml", "platform.enabled")
     );
 }
+
+#[test]
+fn a_tenant_name_that_is_padded_or_taken_stops_the_configuration() {
+    let load = |tenants: &str, enabled: bool| {
+        load(&format!(
+            "[platforms.splunk.platform]\nenabled = {enabled}\n{tenants}"
+        ))
+    };
+    let table = |name: &str| format!("[[platforms.splunk.tenants]]\nname = \"{name}\"\n");
+    let error = load(&(table("lab") + &table("lab")), true).unwrap_err();
+    assert_eq!(
+        (error.code(), error.to_string()),
+        (
+            "tenant_duplicate_name",
+            "platforms/splunk.toml: tenants.1.name: two [[tenants]] are named \"lab\": give \
+             each tenant its own name"
+                .to_owned()
+        )
+    );
+    let error = load(&table("lab "), true).unwrap_err();
+    assert_eq!(error.code(), "tenant_name_padded");
+    assert!(load(&(table("lab") + &table("Lab")), true).is_ok());
+    // As any fault of a platform that is not enabled: the run goes on
+    // without it, and `opentide validate` reports it.
+    let config = load(&(table("lab") + &table("lab")), false).unwrap();
+    assert!(config.tenants("splunk").is_empty());
+}
