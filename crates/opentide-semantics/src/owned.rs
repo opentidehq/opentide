@@ -232,6 +232,31 @@ pub proof fn one_heeds(w: World, of: Parts, columns: Columns, i: int)
     hide(asks);
 }
 
+/// What reads some columns reads what it asks for.
+pub proof fn heed_least(w: World, of: Parts, columns: Columns)
+    requires
+        parts_heed(w, of, columns),
+    ensures
+        parts_heed(w, of, own_of(of, None)),
+{
+    hide(part_heeds);
+    hide(asks);
+}
+
+/// One of them alone does too.
+pub proof fn heed_one(w: World, of: Parts, one: Parts, columns: Columns, i: int)
+    requires
+        parts_heed(w, of, columns),
+        0 <= i < of.len(),
+        one.len() == 1,
+        one[0].0 == of[i].0,
+    ensures
+        parts_heed(w, one, columns),
+{
+    hide(part_heeds);
+    hide(asks);
+}
+
 /// Asking for more is no harm.
 pub proof fn heed_more(w: World, of: Parts, columns: Columns, more: Columns)
     requires

@@ -25,9 +25,10 @@ with it.
 | `spent`, `unfilled`, `strict` | the theorem that an empty position is strict: `position_is_strict` (M7) |
 | `each`, `backed`, `filled`, `brought`, `provenance` | the sources whose events may stand behind a plan's rows, `provenance`, and the theorem that no others do, `provenance_is_right` (M5) |
 | `missing` | what happens to a filter's row when a tested value is missing, `missing_in_place`, and the theorem that it does, `missing_in_place_is_right` (M8) |
-| `demand`, `lineage` | which columns a part asks of a row, `asks`; what a plan asks of its inputs, `need`, and so of its sources, `agree` (M6, in progress) |
+| `demand`, `lineage` | which columns a part asks of a row, `asks`; what a plan asks of its inputs, `need`, and so of its sources, `agree` (M6) |
 | `equation`, `reading`, `near`, `depends`, `smaller` | the proof that a plan gives the same in two runs whose sources agree: one equation for each node, its terms, and the induction |
 | `heeds`, `owned`, `kept_columns`, `merged_near`, `nodes_near`, `groups_near`, `windows_near`, `joins_near` | what the induction rests on: a term reads only the columns it asks for, and each node gives the same, in some columns, from tables that are the same in what `need` says |
+| `sources`, `alerts_near`, `alerts_alike` | the same from a trace to its alerts: what a plan asks of the events of a source, `asks_source`; what each part of a rule makes of rows that are near; and `module_asks`, with the theorem that two traces that agree on it have the same `meaning` (`lemma_reads`). `lineage`, `decides` and `reads` as sets of sources, and their functions, are still to come |
 | `grammar`, `json`, `form`, `canonical` | the JSON a text writes, the module it is, its canonical form |
 
 ## Invariants

@@ -17,7 +17,7 @@ use crate::module::{Alert as Rule, Dedup, Module, Schedule};
 #[cfg(verus_keep_ghost)]
 use crate::nodes::named;
 #[cfg(verus_keep_ghost)]
-use crate::part::{At, Part, at};
+use crate::part::{At, Part, Parts, Way, at, maybe_order, part_at, set_terms, some_terms};
 #[cfg(verus_keep_ghost)]
 use crate::text::{civil, day_number, digits_value};
 use crate::value::*;
@@ -72,14 +72,42 @@ pub ghost struct Moment {
 
 /// Whether a module reads the events of a source: "each event that a `source`
 /// or `alerts` node of its module names, whatever filters stand above that
-/// node".
+/// node". A term of the alert may hold a node too, in a `scalar`.
 pub open spec fn is_read(m: Module, source: Text) -> bool {
-    exists|place: At|
+    ||| exists|place: At|
         #![trigger at(m, place)]
-        at(m, place) matches Some(Part::Plan(p)) && names_of(p) matches Some(names) && named(
-            names,
-            source,
-        )
+        at(m, place) is Some && is_named(at(m, place)->0, source)
+    ||| m.alert is Some && exists|i: int, way: Way|
+        #![trigger part_at(alert_parts(m.alert->0)[i].0, way)]
+        0 <= i < alert_parts(m.alert->0).len() && part_at(alert_parts(m.alert->0)[i].0, way) is Some
+            && is_named(part_at(alert_parts(m.alert->0)[i].0, way)->0, source)
+}
+
+/// Whether a part is a `source` or `alerts` node that names a source.
+pub open spec fn is_named(of: Part, source: Text) -> bool {
+    of matches Part::Plan(p) && names_of(p) matches Some(names) && named(names, source)
+}
+
+/// The terms that decide which alerts a rule raises, and with which rows.
+pub open spec fn deciding(rule: Rule) -> Parts {
+    some_terms(rule.group_by) + (match rule.consumes {
+        Some(per) => some_terms(per),
+        None => Seq::empty(),
+    }) + (match rule.dedup {
+        Some(Dedup::SameValues(of, _)) | Some(Dedup::Joins(_, _, of)) => some_terms(of),
+        _ => Seq::empty(),
+    }) + (match rule.suppression {
+        Some((_, by, _)) => some_terms(by.terms),
+        None => Seq::empty(),
+    }) + (match rule.cap {
+        Some(cap) => maybe_order(cap.order),
+        None => Seq::empty(),
+    })
+}
+
+/// Every term of a rule: those, and its payload's.
+pub open spec fn alert_parts(rule: Rule) -> Parts {
+    deciding(rule) + set_terms(rule.payload)
 }
 
 /// The moments a schedule runs at, in order.
@@ -170,13 +198,23 @@ pub open spec fn rows_of(m: Module, plan: Text, e: Env, run: Run) -> Fate<Table>
     }
 }
 
+/// A row as a consumer sees it: what each column holds, without the module's
+/// own columns, and without those that are `missing`, which is what a column
+/// that is not there is. The order of the columns says nothing.
+pub ghost struct Shown {
+    /// Its columns.
+    pub row: IMap<Text, Value>,
+    /// The events behind it.
+    pub behind: Set<Text>,
+}
+
 /// An alert as a consumer sees it. It does not hold its run, whose events
 /// include those that nothing reads.
 pub ghost struct Alert {
     /// The time of the run.
     pub at: int,
-    /// Its rows, without the module's own columns, and the events behind each.
-    pub rows: Multiset<Tuple>,
+    /// Its rows, and the events behind each.
+    pub rows: Multiset<Shown>,
     /// Its payload.
     pub payload: Record,
 }
@@ -251,6 +289,7 @@ pub open spec fn consumed(
     exists|i: int, j: int|
         0 <= i < raised.len() && 0 <= j < w.run.events.len() && {
             let last = #[trigger] w.run.events[j];
+            &&& is_read(w.module, last.source)
             &&& behind((#[trigger] raised[i]).rows).contains(last.id)
             &&& v.time <= last.time
             &&& alert_key(w, per, raised[i].rows) is Ok
@@ -295,14 +334,20 @@ pub open spec fn by_events(rows: Table) -> Seq<Table>
     if rows.len() == 0 {
         Seq::empty()
     } else {
-        let (before, last) = (by_events(rows.drop_last()), rows.last());
-        if exists|i: int| 0 <= i < before.len() && (#[trigger] before[i])[0].behind == last.behind {
-            let i = choose|i: int|
-                0 <= i < before.len() && (#[trigger] before[i])[0].behind == last.behind;
-            before.update(i, before[i].push(last))
-        } else {
-            before.push(seq![last])
-        }
+        with_events(by_events(rows.drop_last()), rows.last())
+    }
+}
+
+/// A row put with those that have the same events behind them, or by itself.
+pub open spec fn with_events(of: Seq<Table>, row: Tuple) -> Seq<Table>
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        seq![seq![row]]
+    } else if of.last()[0].behind == row.behind {
+        of.drop_last().push(of.last().push(row))
+    } else {
+        with_events(of.drop_last(), row).push(of.last())
     }
 }
 
@@ -584,8 +629,14 @@ pub open spec fn capped(w: World, rule: Rule, h: History, now: Seq<Table>) -> Fa
                     Err(stop) => Err(stop),
                     Ok(rows) => {
                         let all = rows.map_values(|p: Placed| now[p.row]);
-                        let kept = plain(all.take(left as int));
-                        let rest = all.skip(left as int);
+                        // A box in `order` may have dropped some.
+                        let left = if left <= all.len() {
+                            left as int
+                        } else {
+                            all.len() as int
+                        };
+                        let kept = plain(all.take(left));
+                        let rest = all.skip(left);
                         Ok(
                             match taken(w.env, cap.past) {
                                 PastCap::Drop => (kept, Seq::empty()),
@@ -674,6 +725,26 @@ pub open spec fn is_active(rule: Rule, now: int) -> bool {
     }
 }
 
+/// What is left after a run that raises some alerts, and lets others wait.
+pub open spec fn left_after(
+    w: World,
+    rule: Rule,
+    h: History,
+    run: Run,
+    capped: (Seq<(Table, bool)>, Seq<Table>),
+    open: Seq<Opened>,
+) -> History {
+    let raised = |rows: Table, more: bool| Raised { run, at: run.now, rows, more };
+    let after = History {
+        raised: h.raised + capped.0.map_values(|o: (Table, bool)| raised(o.0, o.1)),
+        waiting: capped.1.map_values(|rows: Table| raised(rows, false)),
+        open,
+        counts: h.counts.push((w.run.now, guarded(w, rule))),
+        off: false,
+    };
+    History { off: broken(w, rule, after), ..after }
+}
+
 /// What one run adds: "the parts act in this order: `consumes`, `unit` and
 /// `trigger`, `dedup`, `suppression`, `cap`, `guardrails`".
 pub open spec fn ran(w: World, rule: Rule, h: History) -> Fate<History> {
@@ -696,18 +767,7 @@ pub open spec fn ran(w: World, rule: Rule, h: History) -> Fate<History> {
                     match capped(w, rule, h, let_through(w, rule, h, all)) {
                         Err(stop) => Err(stop),
                         Ok((out, waiting)) => {
-                            let raised = |rows: Table, more: bool|
-                                Raised { run, at: run.now, rows, more };
-                            let after = History {
-                                raised: h.raised + out.map_values(
-                                    |o: (Table, bool)| raised(o.0, o.1),
-                                ),
-                                waiting: waiting.map_values(|rows: Table| raised(rows, false)),
-                                open,
-                                counts: h.counts.push((w.run.now, guarded(w, rule))),
-                                off: false,
-                            };
-                            Ok(History { off: broken(w, rule, after), ..after })
+                            Ok(left_after(w, rule, h, run, (out, waiting), open))
                         },
                     }
                 },
@@ -743,21 +803,28 @@ pub open spec fn history(m: Module, rule: Rule, e: Env, all: Seq<Run>, n: nat) -
     }
 }
 
+/// What a payload's term reads of a row; `missing` where it can't.
+pub open spec fn carried_of(w: World, x: crate::module::Term, i: nat, row: Record) -> Value {
+    match term(w, x, alert_scope(w.run.id, 4, Seq::empty()).on(i, row)) {
+        Ok(v) => v,
+        Err(_) => Value::Missing,
+    }
+}
+
+/// The same of each row, or of none.
+pub open spec fn each_carried(w: World, x: crate::module::Term, rows: Table) -> Seq<Value> {
+    if rows.len() == 0 {
+        seq![carried_of(w, x, 0, Seq::empty())]
+    } else {
+        Seq::new(rows.len(), |i: int| carried_of(w, x, i as nat, rows[i].row))
+    }
+}
+
 /// "`payload`: terms over an alert's rows, each giving their different
 /// values": the value when there is one, a list of several, and `missing` for
 /// none.
 pub open spec fn carried(w: World, x: crate::module::Term, rows: Table) -> Value {
-    let read = |i: int, row: Record|
-        match term(w, x, alert_scope(w.run.id, 4, Seq::empty()).on(i as nat, row)) {
-            Ok(v) => v,
-            Err(_) => Value::Missing,
-        };
-    let values = if rows.len() == 0 {
-        seq![read(0, Seq::empty())]
-    } else {
-        Seq::new(rows.len(), |i: int| read(i, rows[i].row))
-    };
-    let kept = different(present(values));
+    let kept = different(present(each_carried(w, x, rows)));
     if kept.len() == 0 {
         Value::Missing
     } else {
@@ -779,8 +846,19 @@ pub open spec fn as_alert(m: Module, rule: Rule, e: Env, r: Raised) -> Alert {
 }
 
 /// Rows without the module's own columns.
-pub open spec fn shown_rows(rows: Table) -> Multiset<Tuple> {
-    rows.map_values(|t: Tuple| Tuple { row: visible(t.row), ..t }).to_multiset()
+pub open spec fn shown_rows(rows: Table) -> Multiset<Shown> {
+    rows.map_values(|t: Tuple| shown(t)).to_multiset()
+}
+
+/// A row without them.
+pub open spec fn shown(t: Tuple) -> Shown {
+    Shown {
+        row: IMap::new(
+            |c: Text| !own(c) && !(value_at(t.row, c) is Missing),
+            |c: Text| value_at(t.row, c),
+        ),
+        behind: t.behind,
+    }
 }
 
 /// "A module means a function from a trace and an environment to alerts." A

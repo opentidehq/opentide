@@ -23,6 +23,8 @@
 pub mod address;
 pub mod aggregate;
 pub mod alert;
+pub mod alerts_alike;
+pub mod alerts_near;
 pub mod alike;
 pub mod backed;
 pub mod brought;
@@ -75,6 +77,7 @@ pub mod same_plan;
 pub mod same_term;
 pub mod sequence;
 pub mod smaller;
+pub mod sources;
 pub mod spent;
 pub mod still;
 pub mod strict;
