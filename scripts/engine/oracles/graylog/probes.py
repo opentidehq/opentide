@@ -31,7 +31,10 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
-PROBES = ROOT / "testdata" / "oracles" / "graylog"
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+from compared import compared  # noqa: E402
+
+PROBES = ROOT / "crates" / "testdata" / "oracles" / "graylog"
 EXPECTED = PROBES / "expected.tsv"
 STATUS = {"OK": "OK", "WARNING": "WARN", "ERROR": "ERR"}
 
@@ -76,6 +79,7 @@ def main() -> int:
         cells = [STATUS[request(url, "/api/search/validate", auth, body)["status"]] for url in urls]
         lines.append(f"{probe.name}\t" + "\t".join(cells))
     rendered = "\n".join(lines) + "\n"
+    compared("oracle.graylog", len(probes))
     if args.write:
         EXPECTED.write_text(rendered, encoding="utf-8")
         print(f"wrote {EXPECTED.relative_to(ROOT)} ({len(probes)} probes)")

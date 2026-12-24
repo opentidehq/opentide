@@ -1,1 +1,0 @@
-1. If you have deployed HarfangLab Sigma rules, redeploy them. The Sigma document now carries the rule's references and dates, so `opentide drift` reports each rule deployed by an earlier version as `drifted` on `content` until it is redeployed.

@@ -34,6 +34,8 @@
 //! - `yara_symbol`: a string defined alone on its line has that line, trimmed,
 //!   as its document symbol's detail.
 
+use std::collections::HashMap;
+
 use opentide_analysis::HighlightToken;
 use opentide_core::{Diagnostic, LineIndex, Severity, codes};
 use opentide_yara::assist::{self, Span, Symbol, SymbolKind};
@@ -164,10 +166,10 @@ fn tree_fault(text: &str, diagnostics: &[Diagnostic]) -> Option<(&'static str, S
     if let Some(fault) = eof_fault(text, &lines, diagnostics) {
         return Some(("yara_eof", fault));
     }
-    if let Some(fault) = symbol_fault(text, &assist::symbols(text)) {
+    let ast = AST::from(text);
+    if let Some(fault) = symbol_fault(text, &assist::symbols(text), &definition_ends(&ast)) {
         return Some(("yara_symbol", fault));
     }
-    let ast = AST::from(text);
     let pairs = paren_pairs(text);
     let labels = |at: usize| -> Vec<String> {
         assist::completions(text, at)
@@ -215,10 +217,19 @@ fn trimmed_line(text: &str, offset: usize) -> Option<&str> {
     text.get(start..end).map(str::trim)
 }
 
-/// One of the first [`NAMES`] strings of `symbols` that starts on a line no
-/// other starts on, and whose detail is not that line: an outline shows a
-/// string by its definition. Two on a line share it out, and are not held.
-fn symbol_fault(text: &str, symbols: &[Symbol]) -> Option<String> {
+/// Where each string definition of `ast` ends, by where it starts.
+fn definition_ends(ast: &AST<'_>) -> HashMap<usize, usize> {
+    ast.rules()
+        .flat_map(|rule| rule.patterns.iter().flatten())
+        .map(|p| (p.identifier().span().start(), p.span().end()))
+        .collect()
+}
+
+/// One of the first [`NAMES`] strings of `symbols` whose detail is not its
+/// definition as an outline shows it, trimmed: its line, when no other string
+/// starts there, else its own part of it, up to where it ends (`ends`, by
+/// where it starts).
+fn symbol_fault(text: &str, symbols: &[Symbol], ends: &HashMap<usize, usize>) -> Option<String> {
     let strings: Vec<&Symbol> = symbols
         .iter()
         .filter(|s| s.kind == SymbolKind::String)
@@ -234,10 +245,16 @@ fn symbol_fault(text: &str, symbols: &[Symbol]) -> Option<String> {
             || i.checked_sub(1)
                 .and_then(|before| strings.get(before))
                 .is_some_and(|before| same_line(before, Some(string)));
-        let line = trimmed_line(text, string.span.0);
-        if !shared && string.detail.as_deref() != line {
+        let want = if shared {
+            ends.get(&string.span.0)
+                .and_then(|&end| text.get(string.span.0..end))
+                .map(str::trim)
+        } else {
+            trimmed_line(text, string.span.0)
+        };
+        if want.is_some() && string.detail.as_deref() != want {
             return Some(format!(
-                "the detail of `{}` is {:?}, its line {line:?}",
+                "the detail of `{}` is {:?}, its definition {want:?}",
                 string.name, string.detail
             ));
         }
@@ -740,25 +757,29 @@ mod tests {
     }
 
     /// The symbol check fails on a string alone on its line whose detail is
-    /// missing, another line or more than its line; two strings on one line
-    /// are not held; and the engine's own symbols pass it.
+    /// missing, another line or more than its line, and on one of two strings
+    /// on a line whose detail is not its own definition; the engine's own
+    /// symbols pass it.
     #[test]
     fn a_string_symbol_that_does_not_show_its_line_is_reported() {
         let text = "rule a {\n  strings:\n    $x = \"abc\" wide\n    $y = \"d\" $z = \"e\"\n  condition:\n    any of them\n}\n";
         let real = assist::symbols(text);
-        assert_eq!(symbol_fault(text, &real), None);
+        let ends = definition_ends(&AST::from(text));
+        assert_eq!(symbol_fault(text, &real, &ends), None);
         let with = |name: &str, detail: Option<&str>| {
             let mut symbols = real.clone();
             let symbol = symbols.iter_mut().find(|s| s.name == name).unwrap();
             symbol.detail = detail.map(str::to_owned);
-            symbol_fault(text, &symbols)
+            symbol_fault(text, &symbols, &ends)
         };
         assert_eq!(with("$x", Some("$x = \"abc\" wide")), None);
         assert!(with("$x", None).unwrap().contains("`$x` is None"));
         assert!(with("$x", Some("strings:")).is_some());
         assert!(with("$x", Some("$x = \"abc\" wide\n    $y")).is_some());
-        assert_eq!(with("$y", None), None, "the next is on its line");
-        assert_eq!(with("$z", None), None, "the one before is on its line");
+        assert_eq!(with("$y", Some("$y = \"d\"")), None, "up to its end");
+        assert!(with("$y", Some("$y = \"d\" $z = \"e\"")).is_some());
+        assert!(with("$z", Some("$y = \"d\" $z = \"e\"")).is_some());
+        assert!(with("$z", None).is_some());
         assert_eq!(with("a", None), None, "a rule");
         assert_eq!(trimmed_line(text, 0), Some("rule a {"));
         assert_eq!(trimmed_line("a\n b", 3), Some("b"), "no line end");

@@ -28,6 +28,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run
 
 ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+from compared import compared  # noqa: E402
+
 PROBES = ROOT / "crates/testdata/oracles/elasticsearch"
 EXPECTED = PROBES / "expected.tsv"
 
@@ -119,6 +122,7 @@ def main() -> int:
         failures += 1
         print(f"{stale}: recorded in expected.tsv but the probe file is gone")
     print(f"{line}: {len(seen)} probes, {failures} differ from expected.tsv", file=sys.stderr)
+    compared("oracle.elasticsearch.probes", len(seen))
     return 1 if failures else 0
 
 

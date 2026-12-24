@@ -244,8 +244,23 @@ const HOSTILE: &str = "\"('|[";
 
 /// The text of the comments put between tokens: [`HOSTILE`], but where the
 /// text has a quote that closes nowhere, which one in a comment would close.
-fn between(text: &str, lexemes: &[ByteSpan]) -> &'static str {
-    let open = |l: &ByteSpan| matches!(cut(text, l.start, l.end), "\"" | "'");
+///
+/// Such a quote need not be a token of its own: SPL reads `'h` and `h'` as
+/// words when no `'` follows.
+fn between(comments: &Comments, text: &str, lexemes: &[ByteSpan]) -> &'static str {
+    let is_comment = |token: &str| {
+        let block = comments.block.map(|(open, _)| open);
+        [comments.line, block]
+            .into_iter()
+            .flatten()
+            .any(|mark| token.starts_with(mark))
+    };
+    let open = |l: &ByteSpan| {
+        let token = cut(text, l.start, l.end);
+        let closed =
+            |quote: char| token.len() > 1 && token.starts_with(quote) && token.ends_with(quote);
+        token.contains(['"', '\'']) && !closed('"') && !closed('\'') && !is_comment(token)
+    };
     if lexemes.iter().any(open) {
         "note"
     } else {
@@ -263,7 +278,7 @@ pub(super) fn rewrites(language: LanguageId, text: &str, lexemes: &[ByteSpan]) -
     };
     let comments = comments(language);
     let gaps = gaps(text, lexemes);
-    let body = between(text, lexemes);
+    let body = between(&comments, text, lexemes);
     // A byte order mark is one at the start of the text only.
     let start = text.len() - text.trim_start_matches('\u{feff}').len();
     if let Some(mark) = comments.line {
@@ -787,6 +802,17 @@ mod tests {
             written(LanguageId::Spl, "x \"b")[0],
             ("block_comments", "x ``` note ``` \"b".to_owned())
         );
+        // The quote is part of a word: no other follows it.
+        for (text, commented) in [
+            ("'h\t", "'h\t``` note ``` "),
+            ("~h'\t*", "~h'\t``` note ``` *"),
+            ("\"it's\" b", "\"it's\" ``` \"('|[ ``` b"),
+        ] {
+            assert_eq!(
+                written(LanguageId::Spl, text)[0],
+                ("block_comments", commented.to_owned())
+            );
+        }
     }
 
     #[test]

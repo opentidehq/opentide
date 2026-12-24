@@ -55,6 +55,10 @@ import tomllib
 from importlib.metadata import version
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
+
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+from compared import compared  # noqa: E402
+
 EXCEPTIONS = ROOT / "crates/testdata/oracles/exceptions.toml"
 FIXTURES = ROOT / "crates/testdata/conformance/sigma"
 #: The pySigma series the oracle is calibrated on (the specification names 2.5.0).
@@ -216,6 +220,9 @@ def main() -> int:
     )
     for failure in failures:
         print(f"  {failure}")
+    if args.sigma is not None:
+        compared("oracle.sigma.sigmahq", rules)
+    compared("oracle.sigma.fixtures", len(report) - rules)
     return 1 if failures else 0
 
 

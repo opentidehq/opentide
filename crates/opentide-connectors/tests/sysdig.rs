@@ -126,6 +126,7 @@ fn ok_named(name: &str, state: IdChange, policies: Option<&[i64]>, landed: &[&st
         lost: false,
         ended: opentide_workspace::state::sysdig::OffTenant::default(),
         released: None,
+        beside: None,
     }
 }
 

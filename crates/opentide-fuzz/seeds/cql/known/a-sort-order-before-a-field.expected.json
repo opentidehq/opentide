@@ -1,0 +1,25 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "sort(-foo) | groupBy(+bar*)",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:4 function.builtin",
+      "0:4-0:5 punctuation.bracket",
+      "0:5-0:9 string",
+      "0:9-0:10 punctuation.bracket",
+      "0:11-0:12 operator.pipe",
+      "0:13-0:20 function.builtin",
+      "0:20-0:21 punctuation.bracket",
+      "0:21-0:26 string",
+      "0:26-0:27 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

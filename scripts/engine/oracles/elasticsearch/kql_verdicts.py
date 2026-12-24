@@ -19,6 +19,9 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import repeat
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts" / "ci"))
+from compared import compared
+
 VERDICTS = (
     Path(__file__).resolve().parents[4] / "crates/testdata/oracles/elasticsearch/kql-verdicts.tsv"
 )
@@ -91,6 +94,7 @@ def main() -> int:
     for was, now in differ:
         print(f"recorded {was}\n     now {now}")
     print(f"{len(found)} queries, {len(differ)} differ")
+    compared("oracle.elasticsearch.kql-verdicts", len(found))
     return 1 if differ else 0
 
 

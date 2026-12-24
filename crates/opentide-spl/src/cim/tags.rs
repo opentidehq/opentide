@@ -44,14 +44,6 @@ const DEFAULT_FIELDS: &[&str] = &[
     "_sourcetype",
     "_subsecond",
     "_time",
-    "date_hour",
-    "date_mday",
-    "date_minute",
-    "date_month",
-    "date_second",
-    "date_wday",
-    "date_year",
-    "date_zone",
     "earliest",
     "eventtype",
     "host",
@@ -67,6 +59,24 @@ const DEFAULT_FIELDS: &[&str] = &[
     "timeendpos",
     "timestartpos",
 ];
+
+/// What follows `date_` in the fields Splunk reads from an event's time stamp.
+///
+/// Kept without the prefix: the compiler lays string literals end to end, and
+/// `_subsecond` or `date_second` before a `date_` field spells `seconddate`, the
+/// name of an implant that a public YARA rule
+/// (`FVEY_ShadowBroker_Auct_Dez16_Strings`) looks for in Linux binaries.
+const DATE_PARTS: &[&str] = &[
+    "hour", "mday", "minute", "month", "second", "wday", "year", "zone",
+];
+
+/// Whether every event has the field `name`, or it is a search keyword.
+fn is_default_field(name: &str) -> bool {
+    DEFAULT_FIELDS.contains(&name)
+        || name
+            .strip_prefix("date_")
+            .is_some_and(|part| DATE_PARTS.contains(&part))
+}
 
 /// Commands that read fields but create and rename none: the scope stays open
 /// after them.
@@ -204,7 +214,7 @@ fn check_names(
 ) {
     for (start, end) in names {
         let name = cut(source, start, end);
-        if !is_plain(name) || scoped.known.contains(name) || DEFAULT_FIELDS.contains(&name) {
+        if !is_plain(name) || scoped.known.contains(name) || is_default_field(name) {
             continue;
         }
         let Some(best) = one_edit_away(name, scoped.known) else {
@@ -253,7 +263,7 @@ fn one_edit_away(name: &str, known: &BTreeSet<&'static str>) -> Option<&'static 
         .filter(|c| {
             c.chars().count() >= 4
                 && !c.starts_with('_')
-                && !DEFAULT_FIELDS.contains(c)
+                && !is_default_field(c)
                 && strsim::osa_distance(name, c) == 1
                 && squeezed(name) != squeezed(c)
                 && !inflected(name, c)
@@ -561,7 +571,10 @@ fn by_names(source: &str, start: usize, end: usize) -> Vec<(usize, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{by_names, is_plain, named_tags, search_terms, short_word_swapped, where_names};
+    use super::{
+        by_names, is_default_field, is_plain, named_tags, search_terms, short_word_swapped,
+        where_names,
+    };
 
     fn names(source: &str, spans: &[(usize, usize)]) -> Vec<String> {
         spans
@@ -695,5 +708,28 @@ mod tests {
         assert!(!is_plain("Ab"));
         assert!(!is_plain("aB"));
         assert!(!is_plain(""));
+    }
+
+    /// The fields of an event's time stamp are fields every event has, by their
+    /// whole name only.
+    #[test]
+    fn the_date_fields_are_default_fields() {
+        for name in [
+            "date_hour",
+            "date_mday",
+            "date_minute",
+            "date_month",
+            "date_second",
+            "date_wday",
+            "date_year",
+            "date_zone",
+            "_time",
+            "host",
+        ] {
+            assert!(is_default_field(name), "{name}");
+        }
+        for name in ["second", "date_", "date_secnd", "date_date_second", "hosts"] {
+            assert!(!is_default_field(name), "{name}");
+        }
     }
 }

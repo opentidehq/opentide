@@ -17,7 +17,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::interrupt::watched;
-use opentide_connectors::connector::{QueryOutcome, QueryRequest, TenantContext, TimeWindow};
+use opentide_connectors::connector::{
+    Completeness, QueryOutcome, QueryRequest, TenantContext, TimeWindow,
+};
 use opentide_connectors::credentials::{self, Mode as Resolve};
 use opentide_connectors::{ConnectorError, Environment, HttpClient, HttpSettings, Tenant};
 use opentide_schema::configuration::exclusions::WorkspaceExclusions;
@@ -388,6 +390,23 @@ impl TenantResult {
         self.result.is_some()
     }
 
+    /// What is said of the tenant's rows: the warnings, and why they are
+    /// partial where no warning says it.
+    fn all_warnings(&self) -> Vec<&String> {
+        let result = self.result.as_ref();
+        let mut all: Vec<&String> = self
+            .warnings
+            .iter()
+            .chain(result.into_iter().flat_map(|result| &result.warnings))
+            .collect();
+        if let Some(Completeness::Partial(why)) = result.map(|result| &result.completeness)
+            && !all.contains(&why)
+        {
+            all.push(why);
+        }
+        all
+    }
+
     /// The entry of the payload's `results`.
     fn to_json(&self) -> Json {
         let mut members = Object::from([
@@ -400,9 +419,8 @@ impl TenantResult {
         if let Some(label) = &self.label {
             members.insert("label".into(), Json::str(label));
         }
-        let mut warnings: Vec<Json> = self.warnings.iter().map(Json::str).collect();
+        let warnings: Vec<Json> = self.all_warnings().into_iter().map(Json::str).collect();
         if let Some(result) = &self.result {
-            warnings.extend(result.warnings.iter().map(Json::str));
             members.insert(
                 "columns".into(),
                 Json::Array(
@@ -421,7 +439,10 @@ impl TenantResult {
             members.insert("rows".into(), Json::Array(rows(result)));
             members.insert("row_count".into(), Json::from(result.rows.len()));
             members.insert("truncated".into(), Json::Bool(result.truncated));
-            members.insert("partial".into(), Json::Bool(result.partial));
+            members.insert(
+                "partial".into(),
+                Json::Bool(!result.completeness.is_complete()),
+            );
             if let Some(language) = &result.language {
                 members.insert("language".into(), Json::str(language));
             }
@@ -1526,7 +1547,7 @@ fn tables(args: &Args, outcomes: &[TenantResult], terminal: &Terminal) -> Vec<Bl
         blocks.push(Block::Raw(out));
         if !terminal.quiet {
             let mut warnings = String::new();
-            for warning in outcome.warnings.iter().chain(&result.warnings) {
+            for warning in outcome.all_warnings() {
                 let mut line = Text::styled("warning", &AnsiColor::Yellow.on_default().bold());
                 line.push_str(&format!(": {warning}"));
                 warnings.push_str(&terminal.stderr.line(&line));
@@ -1774,13 +1795,19 @@ mod tests {
 
     /// A result with `columns` (untyped) and `rows`.
     fn answered(columns: &[&str], rows: Vec<opentide_connectors::connector::Row>) -> QueryOutcome {
+        use opentide_connectors::connector::Completeness;
         QueryOutcome {
             columns: columns
                 .iter()
                 .map(|name| opentide_connectors::connector::QueryColumn::named(*name))
                 .collect(),
             rows,
-            ..QueryOutcome::default()
+            truncated: false,
+            completeness: Completeness::Complete,
+            warnings: Vec::new(),
+            vendor_query_id: None,
+            sent: None,
+            language: None,
         }
     }
 
@@ -1833,13 +1860,32 @@ mod tests {
         (out, err)
     }
 
+    /// A plugin may say its rows are partial and warn of nothing: the reason
+    /// is still shown, once.
+    #[test]
+    fn a_partial_result_says_why() {
+        let mut result = answered(&["n"], Vec::new());
+        result.completeness = Completeness::Partial("the job was cancelled".into());
+        let json = compact_of(&ok("soc", result.clone()).to_json());
+        assert!(
+            json.contains(r#""warnings":["the job was cancelled"]"#),
+            "{json}"
+        );
+        result.warnings = vec!["the job was cancelled".into()];
+        let json = compact_of(&ok("soc", result).to_json());
+        assert!(
+            json.contains(r#""warnings":["the job was cancelled"]"#),
+            "{json}"
+        );
+    }
+
     #[test]
     fn a_tenants_entry_is_written_as_tenant_outcome_writes_it() {
         use opentide_compile::Json as J;
         let mut result = answered(&["n"], vec![row(&[("n", J::Int(1))])]);
         result.columns[0].kind = Some("long".into());
         result.truncated = true;
-        result.partial = true;
+        result.completeness = Completeness::Partial("slow".into());
         result.warnings = vec!["slow".into()];
         result.language = Some("esql".into());
         result.sent = Some("FROM x | LIMIT 2".into());

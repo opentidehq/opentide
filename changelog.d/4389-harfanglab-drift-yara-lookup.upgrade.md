@@ -1,1 +1,0 @@
-1. If you write a platform plugin in Rust and build an `Audit`, an `AuditError` or an `AuditRequest` with a struct literal, add `found: None` to the `Audit`, `code: None` to the `AuditError` (or build a coded one with `AuditError::coded`), and `uuid` to the `AuditRequest` (the rule's `metadata.uuid`, or `None`) ([#4389](https://github.com/opentidehq/opentide/issues/4389)).

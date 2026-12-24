@@ -3595,22 +3595,22 @@ fn handle_custom_analyze(
 ) -> Result<Value, String> {
     let language = requested_language(params.language.as_deref(), LanguageId::TideYaml)?;
     let uri = params.uri.unwrap_or_else(|| "memory".to_string());
-    // The object checks are validate's, as for an open document.
-    let mut diagnostics = if language == LanguageId::TideYaml {
-        session.analyze_findings(&uri, opentide_core::strip_bom(&params.text))
-    } else {
-        Vec::new()
-    };
     let host = session.host_for(&uri);
     let response = opentide_analysis::analyze(
         &host,
         opentide_analysis::AnalyzeRequest {
-            uri,
+            uri: uri.clone(),
             language,
-            text: params.text,
+            text: params.text.clone(),
         },
     );
-    diagnostics.extend(response.diagnostics);
+    // The object checks are validate's, as for an open document.
+    let diagnostics = if language == LanguageId::TideYaml {
+        let text = opentide_core::strip_bom(&params.text);
+        session.analyze_findings(&uri, text, &response.diagnostics)
+    } else {
+        response.diagnostics
+    };
     Ok(json!({ "diagnostics": diagnostics }))
 }
 

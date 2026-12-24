@@ -1,0 +1,20 @@
+{
+  "changes": {},
+  "joined": {
+    "sysdig": {
+      "sysdig-lab": [
+        {
+          "id": "20541",
+          "name": "Shell in container",
+          "policies": [
+            7,
+            12
+          ]
+        }
+      ]
+    }
+  },
+  "object_uuid": "00000000-0000-4000-8003-000000000045",
+  "platforms": {},
+  "schema": "inflight.deployment::1.0"
+}

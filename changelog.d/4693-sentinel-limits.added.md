@@ -1,3 +1,0 @@
-- **`opentide validate` checks Microsoft's limits on a Sentinel rule** ([#4693](https://github.com/opentidehq/opentide/issues/4693)). Each is an error:
-  - `sentinel_entity_mapping_limit`: more than 10 entity mappings, or more than 3 identifiers in one
-  - `sentinel_custom_details_limit`: more than 20 custom details

@@ -536,9 +536,15 @@ fn the_report_says_what_changed(world: &World, ran: &Ran) -> Verdict {
             let one_did = told_of_it.any(|row| row.action == "delete" && row.status == "deployed");
             let found_gone = |row: &Row| row.status == "skipped" && one_did && after.is_empty();
             // Turned off is production's copy, not a pull request's own, which
-            // a record lists and no shard binds.
+            // a record lists and no shard binds, and not one whose state was
+            // lost under a name the rule has no more (law 5).
+            let rule = world.main.get(&letter);
             let mut still_on = after.iter().filter(|copy| {
-                copy.enabled && (bound.contains(&copy.id) || !recorded.contains(&copy.id))
+                let forgotten =
+                    rule.is_some_and(|rule| is_lost_under_another_name(world, *tenant, rule, copy));
+                copy.enabled
+                    && !forgotten
+                    && (bound.contains(&copy.id) || !recorded.contains(&copy.id))
             });
             let off = still_on.next().is_none();
             let lie = rows.find(|row| {

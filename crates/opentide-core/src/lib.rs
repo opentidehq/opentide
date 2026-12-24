@@ -4256,7 +4256,7 @@ pub mod codes {
 
         // --- SPL (Splunk).
         SPL_UNKNOWN_COMMAND = "spl_unknown_command" suggests Replacement
-            => "The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command.";
+            => "The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command or a subsearch starts with search terms.";
         SPL_PARSE_ERROR = "spl_parse_error" => "The SPL search does not parse.";
         SPL_WILDCARD = "spl_wildcard"
             => "A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event.";

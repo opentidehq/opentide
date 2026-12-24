@@ -2541,6 +2541,7 @@ impl<'c> Sender<'_, 'c> {
             // A retirement deletes through the shard's binding, which only a
             // run that may delete it reaches (row 3c, `unless_kept`).
             change: None,
+            beside: &[],
         };
         let effect = apply_state(&target, &StateChange::Forget);
         self.render_effect(result, (platform, tenant), effect, &String::new);
