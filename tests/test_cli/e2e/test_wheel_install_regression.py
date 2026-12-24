@@ -516,7 +516,7 @@ def test_concurrent_wheel_builds_share_one_build(
 def test_a_wheelhouse_wheel_is_used_without_building(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """CI builds opentide's wheel once (the gate's `build` job): the tests install that one."""
+    """CI builds opentide's wheel once (the gate's `native` job): the tests install that one."""
 
     def no_build(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         raise AssertionError(f"built a wheel: {cmd}")

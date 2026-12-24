@@ -21,6 +21,7 @@ use crate::tide::yaml_keys::YamlKey;
 use crate::tide::yaml_path::mapping_key;
 use opentide_core::ByteSpan;
 use opentide_core::node::scalar::{Form, read};
+use std::borrow::Cow;
 
 /// A scalar's value, and for each byte of it the source byte it comes from: what the one reader
 /// of the workspace ([`opentide_core::node::scalar`]) says, which the loader takes a file's
@@ -408,9 +409,15 @@ pub(crate) fn decode_loaded(
         .filter(|scalar| text.is_none_or(|text| scalar.is_value(text)))
 }
 
-/// The value of `key` as a string, for a scalar key.
-pub(crate) fn scalar_text(source: &str, key: &YamlKey) -> Option<String> {
-    key.read(source).map(Scalar::into_text)
+/// The value of `key` as a string, for a scalar key: [`YamlKey::read`]'s text, without finding
+/// where each byte of it is written when the loader has it.
+pub(crate) fn scalar_text<'k>(source: &str, key: &'k YamlKey) -> Option<Cow<'k, str>> {
+    match key.loaded_text(source) {
+        Some(text) => Some(Cow::Borrowed(text)),
+        None => key
+            .read(source)
+            .map(|scalar| Cow::Owned(scalar.into_text())),
+    }
 }
 
 /// Where a plain scalar's line ends: before ` #` (a comment), and before

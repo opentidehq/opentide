@@ -126,6 +126,17 @@ impl YamlKey {
         })
     }
 
+    /// The text [`Self::read`] gives, when the loader has it and the value is a scalar.
+    pub(super) fn loaded_text(&self, source: &str) -> Option<&str> {
+        self.scalar?;
+        let text = self.loaded.as_ref()?.text()?;
+        Some(if self.style(source)? == ScalarStyle::Block {
+            text.trim_end_matches('\n')
+        } else {
+            text
+        })
+    }
+
     /// The value as deploy has it, with the line breaks that end a block scalar, and the source
     /// byte of each of its bytes.
     pub(crate) fn deployed(&self, source: &str) -> Option<(String, Vec<usize>)> {
@@ -139,7 +150,9 @@ impl YamlKey {
             start: self.scalar?,
             end: scalar.end(),
             indent: scalar.indent().unwrap_or(self.column),
-            flow: self.loaded.as_ref().is_some_and(|loaded| loaded.flow),
+            // A block scalar, which alone has an indentation, is in no flow collection.
+            flow: scalar.indent().is_none()
+                && self.loaded.as_ref().is_some_and(|loaded| loaded.flow),
         })
     }
 
@@ -270,7 +283,7 @@ impl Walk<'_> {
                     let (start, end) = self.span(item);
                     let token = Token {
                         start,
-                        end,
+                        end: scalar_end(self.source, start, end),
                         column: column(node),
                         item: true,
                     };
@@ -336,11 +349,30 @@ mod tests {
             .unwrap_or_else(|| panic!("{path}: {source}"))
     }
 
+    /// The text taken from the loader alone is the one read in place.
+    #[test]
+    fn a_text_is_the_same_read_in_place_or_not() {
+        let source = "a: |\n  x\n\n\nb: \"y\\n\"\nc: 012\nd: >-\n  p\n  q\ne: 'é'\nf: [|\n  t]\n";
+        for (path, text) in [
+            ("a", "x"),
+            ("b", "y\n"),
+            ("c", "012"),
+            ("d", "p q"),
+            ("e", "é"),
+            ("f.0", "| t"),
+        ] {
+            let key = key(source, path);
+            assert_eq!(key.loaded_text(source), Some(text), "{path}");
+            assert_eq!(key.read(source).unwrap().text(), text, "{path}");
+        }
+        assert_eq!(key(source, "f").loaded_text(source), None);
+    }
+
     /// A finding on a key or an item is on what is written there, not on the next place that
     /// holds the same characters: an item's name is its index.
     #[test]
     fn a_finding_stands_on_the_key_or_the_item_itself() {
-        let source = "a:\n  - x y # c\n  - 'é 1'\n'b': 01\n\"\\x63\": c\n";
+        let source = "a:\n  - x y # c\n  - 'é 1'   # é\n'b': 01\n\"\\x63\": c\n";
         for (path, token) in [
             ("a", "a"),
             ("a.0", "x y"),
@@ -379,11 +411,16 @@ mod tests {
     /// not its text, and nothing is counted as a decoder's bug.
     #[test]
     fn an_empty_anchored_block_scalar_reads_as_empty() {
-        let source = "x:\n          -  y: &q |\n           # c\nz: *q\n";
-        let before = thread_repairs();
-        let scalar = key(source, "z").read(source);
-        assert_eq!(scalar.map(Scalar::into_text).as_deref(), Some(""));
-        assert_eq!(thread_repairs(), before);
+        for source in [
+            "x:\n          -  y: &q |\n           # c\nz: *q\n",
+            "é:\n   a: &q >2+ # c\n   ? h\n   : ~ # c\nz: *q\n",
+        ] {
+            let before = thread_repairs();
+            let scalar = key(source, "z").read(source).unwrap();
+            assert_eq!(scalar.text(), "");
+            assert!(scalar.is_placed());
+            assert_eq!(thread_repairs(), before);
+        }
     }
 
     /// Every value of a file that loads reads back in place, whole: the loader read it with the

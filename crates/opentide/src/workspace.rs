@@ -548,6 +548,10 @@ fn drift_policy() -> Option<&'static dyn opentide_workspace::validate::DriftPoli
 
 /// Whether the variable `name` is set and not blank, as a connection reads
 /// it: in `environment`, else in the process's.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the caller gave no environment: the process's is the documented default"
+)]
 pub(crate) fn is_set(
     environment: Option<&std::collections::BTreeMap<String, String>>,
     name: &str,

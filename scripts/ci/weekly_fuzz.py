@@ -270,7 +270,7 @@ def unreached(
 
 
 #: Mutants drawn from each crate: a crate's sample must fit a shard's 100-minute box
-#: (nightly.yml's MUTANTS_MINUTES), the build and baseline before it included. A mutant took
+#: (mutants.yml's MUTANTS_MINUTES), the build and baseline before it included. A mutant took
 #: about 180 s in the first run's log (60 to 330 s of build, 120 s of replay), so 30 mutants
 #: are 90 minutes and a bigger sample is a box the time ends. `--shuffle` makes what a box
 #: reaches a sample, as the nightly's: not the alphabetically first files every week.
@@ -557,20 +557,11 @@ def group_by_crate(mutants: Sequence[Any]) -> list[Any]:
     return sorted(groups.values(), key=lambda g: (-len(g.mutants), g.reference))
 
 
-def shard_folder(root: Path, index: int) -> Path:
-    """Where shard `index`'s artifact is: `replay-shard-<index>` under `root`, or `root` itself
-    when it is the only one (download-artifact puts a single match straight into its path)."""
-    named = root / f"replay-shard-{index}"
-    if not named.is_dir() and (root / "mutants.out").is_dir():
-        return root
-    return named
-
-
 def mutants_report(args: argparse.Namespace, run_gh: Run = gh, cargo: Run = run) -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     run_url = f"{server}/{repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '0')}"
-    shards = [nm.read_shard(shard_folder(args.shards, i), i) for i in range(args.shard_count)]
+    shards = nm.read_shards(args.shards, "replay-shard", args.shard_count)
     missing = [s.index for s in shards if not s.reported]
     listed = [m for s in shards for m in s.listed]
     outcomes = {name: o for s in shards for name, o in s.outcomes.items()}
@@ -653,6 +644,11 @@ def mutants_report(args: argparse.Namespace, run_gh: Run = gh, cargo: Run = run)
         lines.append("\n</details>")
         lines += [f"- left out by a `cfg`: `{m.name}`" for m in gated]
     summarise("\n".join(lines) + "\n")
+    if listed and not tested:
+        sys.stdout.write(
+            "::error::No mutant was tested: every one failed to build or was not reached\n"
+        )
+        return 1
     return 0
 
 

@@ -1,0 +1,4 @@
+SecurityEvent
+| extend not = EventID
+| where not == 1
+| sort by not

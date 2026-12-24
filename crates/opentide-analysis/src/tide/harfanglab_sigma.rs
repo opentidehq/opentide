@@ -847,9 +847,9 @@ pub(crate) fn assembled_injection(
         language: LanguageId::Sigma,
         platform: "harfanglab".into(),
         field_path: block_path,
-        inner: text,
-        host_map: map,
-        escapes: decoded,
+        inner: text.into(),
+        host_map: map.into(),
+        escapes: decoded.into(),
         host_span: ByteSpan::new(start, end),
         parts,
         style: ScalarStyle::Assembled,
@@ -928,7 +928,7 @@ mod tests {
         let source = rule(BASIC);
         let inj = assemble(&source).unwrap();
         assert_eq!(
-            inj.inner,
+            &*inj.inner,
             "title: Whoami\nid: 0a52f0b5-4a1c-4d38-9d0f-7a3c0a6a1d2e\ndescription: Desc\n\
              author: Me\nlogsource:\n    category: process_creation\n    product: windows\n\
              detection:\n    selection:\n        Image|endswith: \\whoami.exe\n\
@@ -1559,7 +1559,7 @@ mod tests {
         ));
         // Every byte on the block's key.
         let key = source.find("harfanglab").unwrap();
-        inj.host_map.fill(key);
+        inj.host_map = vec![key; inj.host_map.len()].into();
         let edit = remap_span(&inj, ByteSpan::new(from, from + end));
         assert!(!written_as_read(&source, &inj, (from, from + end), edit));
         assert!(!written_as_read(

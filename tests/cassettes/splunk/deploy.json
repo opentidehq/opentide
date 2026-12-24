@@ -12,7 +12,7 @@
     "--",
     "deploy"
   ],
-  "digest": "sha256:b4a3e6f021881dc3ef0c2d6374ed86e5374b46278f559f17bc1ab06e87d89b97",
+  "digest": "sha256:28793bd879e0c788fc7cbfb30701cc547e90374594e5e8fb7943f917c15c25f8",
   "interactions": [
     {
       "request": {
@@ -55,7 +55,7 @@
             "application/x-www-form-urlencoded"
           ]
         ],
-        "body": "name=Splunk+SPL+Rule&search=index%3Dmain+%7C+head+1"
+        "body": "name=Splunk+SPL+Rule&search=index%3Dmain+%7C+head+1&description=Simulated+Splunk+rule+for+CLI+E2E+corpus.%0A%0Aopentide+rule+00000000-0000-4000-8003-000000000003"
       },
       "response": {
         "status": 201,

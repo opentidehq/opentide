@@ -76,7 +76,7 @@ fn analysed(text: &str) -> String {
     assert_eq!(found.len(), 1, "{text}");
     let query = &found[0];
     assert_eq!(query.host_map.len(), query.inner.len(), "{text}");
-    query.inner.clone()
+    query.inner.to_string()
 }
 
 /// The two texts are one, and it parses: no field breaks out of its string.

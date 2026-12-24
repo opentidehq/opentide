@@ -1051,9 +1051,10 @@ fn derived(platform: &str, id: &str) -> bool {
     }
 }
 
-/// Whether the cleanup leaves the Sysdig rule `binding` under `duplicates`
-/// (deployment-state 1.39): production is about to take it back, or it has,
-/// and the record still binds another rule that this plan does not retire.
+/// Whether the cleanup leaves the Sysdig rule `binding` under `duplicates` or
+/// `displaced` (deployment-state 1.39, 1.50): production is about to take it
+/// back, or, under `duplicates` alone, it has, and the record still binds
+/// another rule that this plan does not retire.
 fn stays(
     (record, shard, answers): (&DeploymentRecord, &Shard, &Answers),
     plan: &Plan,
@@ -1061,11 +1062,18 @@ fn stays(
 ) -> bool {
     let id = id_of(binding);
     let place = (platform, tenant, id);
-    if platform != sysdig::PLATFORM || lists(record, List::Displaced, place) {
+    if platform != sysdig::PLATFORM {
         return false;
     }
     let bound = record.get(platform, tenant);
+    if bound == Some(id) && plan.record.get(platform, tenant).is_none() {
+        // The binding, which the plan moved to the list it was on already.
+        return moves((record, shard, answers), place);
+    }
     if shard.get(platform, tenant) == Some(id) {
+        if !lists(record, List::Duplicates, place) {
+            return false;
+        }
         // A binding the plan moved to the list is no longer beside it.
         return bound.is_some_and(|bound| bound != id)
             && plan.record.get(platform, tenant) == bound
@@ -1074,7 +1082,13 @@ fn stays(
                     && (&*retirement.platform, &*retirement.tenant) == (platform, tenant)
             });
     }
-    let Ok((_, listed)) = sysdig::read(binding) else {
+    // An id in both lists, which opentide never writes, is the `displaced`
+    // entry's: the kind it gives counts.
+    let entry = listed(record, List::Displaced)
+        .into_iter()
+        .find(|(on, at, held)| (*on, *at, id_of(held)) == place)
+        .map_or(binding, |(_, _, held)| held);
+    let Ok((_, listed)) = sysdig::read(entry) else {
         return false;
     };
     // The generator names each rule for its id, so no two share a name.
@@ -1168,6 +1182,17 @@ fn name_in(record: &DeploymentRecord, tenant: &str, id: &str) -> Option<(String,
     Some((old.name, old.tuning))
 }
 
+/// Whether the record's binding is the shard's own rule created again, under
+/// its name and kind: the tip deploys the shard's by them, and says nothing of
+/// the copy (deployment-state 1.49).
+fn recreates(record: &DeploymentRecord, shard: &Shard, platform: &str, tenant: &str) -> bool {
+    record.replaces_shards(shard, platform, tenant)
+        && record.sysdig_binding(tenant).is_some_and(|bound| {
+            let own = bound.recorded;
+            (own.replaces).is_some_and(|old| old.name == own.name && old.tuning == own.tuning)
+        })
+}
+
 /// Whether the cleanup moves the Sysdig rule `id`, the record's binding or
 /// the rule that replaces, to `duplicates`: nobody holds it, and the tip
 /// deploys it on a `RELEASE` tenant, by its name when the shard binds another
@@ -1181,9 +1206,11 @@ fn moves(
     let place = (platform, tenant, id);
     if platform != sysdig::PLATFORM
         || shard.get(platform, tenant) == Some(id)
-        || (own && record.replaces_shards(shard, platform, tenant))
-        || lists(record, List::Displaced, place)
-        || lists(record, List::Duplicates, place)
+        || (own && recreates(record, shard, platform, tenant))
+        // A binding the record lists too, which opentide never writes, is
+        // moved as any other; a listed rule it replaces is that entry's.
+        || (!own
+            && (lists(record, List::Displaced, place) || lists(record, List::Duplicates, place)))
         || owned((record, shard, answers), place, held)
     {
         return false;
@@ -1240,7 +1267,7 @@ fn spares(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &Pl
                     && shard.get(platform, tenant).is_none();
                 let bound = from == Held::Binding
                     && !(retirement.held == Held::Binding
-                        && record.replaces_shards(shard, platform, tenant));
+                        && recreates(record, shard, platform, tenant));
                 let copy = if file {
                     TipCopy::YaraFile
                 } else {
@@ -1324,7 +1351,11 @@ fn complete(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &
                     .into_iter()
                     .map(|change| (platform.clone(), tenant.clone(), change)),
             );
-            let wrong = |what: &str| format!("{what}: {platform} on {tenant}, {taken:?}\n{plan:?}");
+            let wrong = |what: &str| {
+                format!(
+                    "{what}: {platform} on {tenant}, {taken:?}\n{plan:?}\nof {record:?}\nshard {shard:?}"
+                )
+            };
             let binding =
                 retired((platform, tenant, id)).filter(|found| found.held == Held::Binding);
             let left = plan.record.changes_of(platform, tenant);
@@ -1379,8 +1410,7 @@ fn complete(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &
     })?;
     for list in [List::Displaced, List::Duplicates] {
         for (platform, tenant, binding) in listed(record, list) {
-            let stays = list == List::Duplicates
-                && stays((record, shard, answers), plan, (platform, tenant, binding));
+            let stays = stays((record, shard, answers), plan, (platform, tenant, binding));
             ensure(
                 retired((platform, tenant, id_of(binding))).is_some() != stays,
                 || {
@@ -1401,6 +1431,7 @@ fn complete(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &
         ensure(
             retired(place).is_some()
                 || owned((record, shard, answers), place, Held::Replaced)
+                || lists(record, List::Displaced, place)
                 || lists(record, List::Duplicates, place)
                 || lists(&plan.record, List::Duplicates, place),
             || format!("the rule {binding:?} of {tenant} replaces is not retired: {plan:?}"),
@@ -2241,5 +2272,108 @@ mod tests {
         let holds = shard(&json!({S1: {"lab": "9"}}));
         assert!(deletes_nothing_held(&open, &holds, &no, &plan).is_err());
         assert!(deletes_nothing_held(&open, &empty, &answers(true), &plan).is_err());
+    }
+
+    /// Answers where the tip deploys each Sysdig rule of `lab` as `deploys`
+    /// says, by id and kind, production deploys to `lab`, and nobody else
+    /// holds a rule. Change 3 is closed, as in [`answers`].
+    fn tip(deploys: &[(&str, bool, bool)]) -> Answers {
+        // An answer hangs on the question's place in the list: one of the
+        // lengths keeps these questions apart.
+        (6..=14)
+            .flat_map(|len| (0..1_u32 << len).map(move |mask| (len, mask)))
+            .map(|(len, mask)| {
+                let mut answers = answers(true);
+                answers.facts.answers = (0..len).map(|bit| Some(mask >> bit & 1 == 1)).collect();
+                answers
+            })
+            .find(|answers| {
+                answers.release("sysdig", "lab") == Some(true)
+                    && deploys.iter().all(|(id, tuning, deploys)| {
+                        let name = &format!("Rule {id}");
+                        let copy = TipCopy::SysdigRule {
+                            name,
+                            tuning: *tuning,
+                        };
+                        answers.elsewhere("sysdig", "lab", id) == Some(false)
+                            && answers.deploys("sysdig", "lab", copy) == Some(*deploys)
+                    })
+            })
+            .expect("one of the masks answers so")
+    }
+
+    /// #4779: a displaced rule the tip deploys waits for production (#4702),
+    /// as does one the record lists too or that replaces the shard's.
+    #[test]
+    fn a_rule_that_waits_for_production_is_not_missed() {
+        let rule = |id: &str, more: &Value| {
+            let mut rule = json!({"id": id, "name": format!("Rule {id}"), "policies": []});
+            for (key, value) in more.as_object().into_iter().flatten() {
+                rule[key] = value.clone();
+            }
+            rule
+        };
+        let (none, tuning) = (json!({}), json!({"tuning": true}));
+        let lab = |rules: &[Value]| json!({"sysdig": {"lab": rules}});
+        let bound = |rule: Value| json!({"sysdig": {"lab": rule}});
+        let empty = shard(&none);
+        let judged = |record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &Plan| {
+            spares(record, shard, answers, plan)
+                .and_then(|()| complete(record, shard, answers, plan))
+        };
+
+        // The tip deploys 42, which only the list names.
+        let displaced = record(&none, 3, &json!({"displaced": lab(&[rule("42", &none)])}));
+        let (back, gone) = (tip(&[("42", false, true)]), tip(&[("42", false, false)]));
+        let waits = back.plan(&displaced, &empty).0.expect("plans");
+        let deletes = gone.plan(&displaced, &empty).0.expect("plans");
+        assert_eq!((waits.retirements.len(), deletes.retirements.len()), (0, 1));
+        assert_eq!(judged(&displaced, &empty, &back, &waits), Ok(()));
+        assert_eq!(judged(&displaced, &empty, &gone, &deletes), Ok(()));
+        assert!(judged(&displaced, &empty, &back, &deletes).is_err());
+        assert!(judged(&displaced, &empty, &gone, &waits).is_err());
+
+        // 41 replaces 42, which waits.
+        let chain = json!({"replaces": "42", "replaces_name": "Rule 42"});
+        let chain = json!({"displaced": lab(&[rule("41", &chain), rule("42", &none)])});
+        let chain = record(&none, 3, &chain);
+        let both = tip(&[("41", false, false), ("42", false, true)]);
+        let plan = both.plan(&chain, &empty).0.expect("plans");
+        assert_eq!(plan.retirements.len(), 1);
+        assert_eq!(judged(&chain, &empty, &both, &plan), Ok(()));
+
+        // In both lists, as two kinds: the displaced entry's counts.
+        let kinds = json!({"displaced": lab(&[rule("42", &none)]),
+                           "duplicates": lab(&[rule("42", &tuning)])});
+        let kinds = record(&none, 3, &kinds);
+        let other = tip(&[("42", false, false), ("42", true, true)]);
+        let plan = other.plan(&kinds, &empty).0.expect("plans");
+        assert_eq!(plan.retirements.len(), 1);
+        assert_eq!(judged(&kinds, &empty, &other, &plan), Ok(()));
+
+        // The binding, listed already, and one that replaces the shard's rule
+        // under another name: both are listed, neither is retired.
+        let twice = json!({"duplicates": lab(&[rule("42", &none)])});
+        let twice = record(&bound(rule("42", &none)), 3, &twice);
+        let over = json!({"replaces": "41", "replaces_name": "Rule 41"});
+        let over = record(&bound(rule("42", &over)), 3, &none);
+        let shards = shard(&bound(rule("41", &none)));
+        for (record, shard) in [(&twice, &shards), (&over, &shards)] {
+            let plan = back.plan(record, shard).0.expect("plans");
+            assert_eq!(plan.retirements, []);
+            assert!(lists(
+                &plan.record,
+                List::Duplicates,
+                ("sysdig", "lab", "42")
+            ));
+            assert_eq!(judged(record, shard, &back, &plan), Ok(()));
+        }
+        // The shard's own rule created again is no rule the tip deploys.
+        let again = json!({"name": "Rule 41", "replaces": "41", "replaces_name": "Rule 41"});
+        let again = record(&bound(rule("42", &again)), 3, &none);
+        let named = tip(&[("41", false, true), ("42", false, true)]);
+        let plan = named.plan(&again, &shards).0.expect("plans");
+        assert_eq!(plan.retirements.len(), 1);
+        assert_eq!(judged(&again, &shards, &named, &plan), Ok(()));
     }
 }

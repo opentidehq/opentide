@@ -27,7 +27,7 @@
 //!   build script, which an explicit target builds for the host), not a proc macro,
 //!   and neither the engine (`opentide_fuzz_engine`, whose hooks would call
 //!   themselves) nor xtask. `OPENTIDE_FUZZ_INSTRUMENT`, a comma-separated list of
-//!   crate names, narrows that set (the PR tier fuzzes the crates a diff touches).
+//!   crate names, narrows that set.
 
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;

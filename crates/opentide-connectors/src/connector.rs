@@ -273,7 +273,9 @@ pub struct DeployRequest {
     /// With [`DeployRequest::keep_bound`]: the id the shard binds on this
     /// tenant, the rule row 3c keeps (deployment-state, Deploy decisions).
     /// A binding the run read from the shard is that rule; one it read from
-    /// the inflight id record is the change's own. `None` when not known.
+    /// the inflight id record is the change's own. While production's binding
+    /// is not written to the shard, the Sysdig rule that may be production's.
+    /// `None` when not known: any rule found may then be the one to keep.
     pub shard_bound: Option<String>,
     /// With [`DeployRequest::keep_bound`]: the id of the Sysdig rule that the
     /// shard's binding still `replaces`: until production finishes, any
@@ -285,13 +287,6 @@ pub struct DeployRequest {
     /// #1657): every one, unless the run cannot persist state
     /// (deployment 1.21, #4587).
     pub rename_cleanup: RenameCleanup,
-    /// Whether a delete by a name (a Splunk saved search) removes it only
-    /// when it carries this rule's marker: `opentide deploy --prune` sets it
-    /// on a tenant the rule may never have reached (#4709), where an
-    /// unmarked one is a person's. One that carries another rule's marker is
-    /// not deleted, whatever this says. A delete whose body names no rule
-    /// deletes by the name alone.
-    pub only_marked: bool,
     /// The id the inflight id record binds on this tenant, whatever the shard
     /// binds: the rule the changes of [`DeployRequest::shared_with`] hold.
     /// `None` when not known.
@@ -335,7 +330,6 @@ impl DeployRequest {
             shard_bound: None,
             shard_replaces: None,
             rename_cleanup: RenameCleanup::All,
-            only_marked: false,
             record_bound: None,
             shared_with: Vec::new(),
             state: TenantState::none(),
@@ -408,14 +402,6 @@ impl DeployRequest {
     #[must_use]
     pub fn keeping_bound(mut self, warning: DeployWarning) -> Self {
         self.keep_bound = Some(warning);
-        self
-    }
-
-    /// The same request, deleting by name only what carries the rule's marker
-    /// ([`DeployRequest::only_marked`]).
-    #[must_use]
-    pub fn only_marked(mut self) -> Self {
-        self.only_marked = true;
         self
     }
 
