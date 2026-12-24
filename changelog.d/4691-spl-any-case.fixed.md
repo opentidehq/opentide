@@ -1,0 +1,1 @@
+- **SPL commands and operators are read in any case** ([#4691](https://github.com/opentidehq/opentide/issues/4691)), as Splunk reads them. `| WHERE (a > 1) AND (b < 2)`, `where a in (1, 2)`, `And`, `Like` and `XOR` failed `opentide validate` with `spl_parse_error`.

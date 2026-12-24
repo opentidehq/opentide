@@ -70,6 +70,7 @@ through `.claude/skills` (a symlink to `.agents/skills`); cloud sessions run
 | PRs | `gh pr create --base development`; a stacked PR targets the branch below it |
 | Trunk | `development` |
 | Scope | One concern per change / PR |
+| Issues | Every issue is on the milestone of the release that ships it, from the moment it is filed ([orchestration](.agents/skills/orchestration/SKILL.md), section 9) |
 | Issues | An assigned issue is taken, unless the user or your orchestrator gave it to you. Before the first edit, claim yours: assign it and comment with the owner ([`orchestration`](.agents/skills/orchestration/SKILL.md) section 9) |
 | Commits | Conventional Commits (`feat`, `fix`, `refactor`, `docs`, `chore`, `test`, `ci`) |
 

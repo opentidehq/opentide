@@ -272,10 +272,8 @@ pub fn apply_profile(
         codes::KQL_UNSCOPED_UNION => Some(codes::KQL_RULE_UNION_STAR),
         _ => None,
     };
-    diagnostics.retain(|d| {
-        replaces(&d.code)
-            .is_none_or(|rule| !found.iter().any(|f| f.code == rule && f.range == d.range))
-    });
+    let places: HashSet<(&str, Range)> = found.iter().map(|f| (f.code.as_str(), f.range)).collect();
+    diagnostics.retain(|d| replaces(&d.code).is_none_or(|rule| !places.contains(&(rule, d.range))));
     diagnostics.extend(found);
 }
 
@@ -2485,6 +2483,7 @@ mod tests {
             found("SecurityEvent | union * | take 1", sentinel, rule),
             [error(codes::KQL_RULE_UNION_STAR, "*")]
         );
+        sentinel_rule_nested_scope();
         // Not `search *` or `union *`: scoped, a pattern, or a term.
         for source in [
             "search in (SecurityEvent) * | take 1",
@@ -2518,6 +2517,79 @@ mod tests {
         }
         assert_eq!(Profile::default(), Profile::Search);
         sentinel_rule_length_limit();
+    }
+
+    /// `search *` and `union *` wherever a tabular expression starts (#4690):
+    /// each is one error, in place of the warning at the same place.
+    fn sentinel_rule_nested_scope() {
+        let found = |source: &str| {
+            let mut diagnostics = analyze(source, Dialect::Sentinel).diagnostics;
+            apply_profile(source, Dialect::Sentinel, Profile::Rule, &mut diagnostics);
+            let mut codes: Vec<String> = diagnostics
+                .into_iter()
+                .map(|d| d.code)
+                .filter(|code| {
+                    code.starts_with("kql_rule_")
+                        || code == codes::KQL_UNSCOPED_SEARCH
+                        || code == codes::KQL_UNSCOPED_UNION
+                })
+                .collect();
+            codes.sort();
+            codes
+        };
+        let search = codes::KQL_RULE_SEARCH_STAR;
+        let union = codes::KQL_RULE_UNION_STAR;
+        for (source, expected) in [
+            ("let T = search *; T | take 1", vec![search]),
+            ("let T = union *; T | take 1", vec![union]),
+            ("let T = materialize(search *); T", vec![search]),
+            ("let n = toscalar(union * | count); print n", vec![union]),
+            ("SecurityEvent | join (search *) on Computer", vec![search]),
+            (
+                "SecurityEvent | join (union * | take 5) on Computer",
+                vec![union],
+            ),
+            ("SecurityEvent | lookup (union *) on Computer", vec![union]),
+            ("union (search *), SecurityEvent", vec![search]),
+            ("union SecurityEvent, (union *)", vec![union]),
+            ("let f = () { union * | take 1 }; f()", vec![union]),
+            (
+                "let f = (n: long) { search * | take n }; f(1)",
+                vec![search],
+            ),
+            ("(search *) | take 1", vec![search]),
+            (
+                "SecurityEvent | where Computer in ((union * | project Computer))",
+                vec![union],
+            ),
+            (
+                "let A = search *; let B = union *; A | union B",
+                vec![search, union],
+            ),
+        ] {
+            assert_eq!(found(source), expected, "{source}");
+        }
+        // Scoped, a pattern, a search of the rows before it, a column of the
+        // name, a string and a comment.
+        for source in [
+            "let T = search in (SecurityEvent) *; T",
+            "SecurityEvent | join (union Sec*) on Computer",
+            "SecurityEvent | extend x = (Level * 2) | union SecurityAlert",
+            "SecurityEvent | where (search * 2) > 1",
+            "SecurityEvent | extend union = 1 | where (union * 2) > 1",
+            "SecurityEvent | where Account == \"(search *)\"",
+            "SecurityEvent // let T = (union *)",
+        ] {
+            assert_eq!(found(source), Vec::<String>::new(), "{source}");
+        }
+        // A body ends the statement in it, also where a `;` is missing.
+        let broken = "let f = () { union SecurityEvent, Heartbeat }\nlet g = 3 * 2; f()";
+        assert_eq!(found(broken), Vec::<String>::new());
+        // A search on a term keeps the warning, now where it is nested too.
+        assert_eq!(
+            found("let T = search \"x\"; T | take 1"),
+            [codes::KQL_UNSCOPED_SEARCH]
+        );
     }
 
     /// The length half of `sentinel_rule_profile_limits`.

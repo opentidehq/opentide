@@ -69,6 +69,7 @@ pub(super) const KEYWORDS: Option<Keywords> = Some(&[
     ("!=", Capture::OPERATOR),
     ("LIKE", Capture::OPERATOR),
     ("like", Capture::OPERATOR),
+    ("xor", Capture::OPERATOR),
     ("timechart", Capture::KEYWORD),
     ("chart", Capture::KEYWORD),
     ("eventstats", Capture::KEYWORD),

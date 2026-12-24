@@ -697,6 +697,14 @@ fn yara_meta_refused(yara: &HarfangLabYara) -> Option<CompileError> {
     None
 }
 
+/// A text line of the generated `meta`, `key = "value"`. Every text deploy
+/// writes there goes through here, so each is escaped, whatever its schema
+/// lets through: a line break or a quote in one is a rule that does not
+/// parse (#4721).
+fn meta_line(lines: &mut Vec<String>, key: &str, value: &str) {
+    lines.push(format!("        {key} = \"{}\"", escape(value)));
+}
+
 /// The one YARA rule the decomposed form builds: imports,
 /// the derived name, the meta deploy generates, and the bodies.
 fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> String {
@@ -704,7 +712,7 @@ fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> St
     let imports = yara.imports.as_deref().unwrap_or_default();
     if !imports.is_empty() {
         for module in imports {
-            lines.push(format!("import \"{module}\""));
+            lines.push(format!("import \"{}\"", escape(module)));
         }
         lines.push(String::new());
     }
@@ -713,51 +721,41 @@ fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> St
         .or_else(|| deploy::rule_text(rule, &["metadata", "organisation", "name"]))
         .unwrap_or_default();
     lines.push("    meta:".into());
-    lines.push(format!("        id = \"{}\"", rule.uuid));
-    lines.push(format!("        title = \"{}\"", escape(&rule.name)));
-    lines.push(format!(
-        "        description = \"{}\"",
-        escape(rule.description())
-    ));
-    lines.push(format!("        author = \"{}\"", escape(author)));
+    meta_line(&mut lines, "id", &rule.uuid);
+    meta_line(&mut lines, "title", &rule.name);
+    meta_line(&mut lines, "description", rule.description());
+    meta_line(&mut lines, "author", author);
     for (key, field) in [("created", "date"), ("modified", "modified")] {
         if let Some(value) = deploy::rule_value(rule, &["metadata", key]).filter(|v| v.is_filled())
         {
-            lines.push(format!("        {field} = \"{}\"", Json::to_text(value)));
+            meta_line(&mut lines, field, &Json::to_text(value));
         }
     }
     let references = public_references(rule);
     if !references.is_empty() {
-        lines.push(format!(
-            "        references = \"{}\"",
-            references.join("\\n")
-        ));
+        // One reference a line of the value: each break is written `\n`.
+        meta_line(&mut lines, "references", &references.join("\n"));
     }
     let tags = block.tags.as_deref().unwrap_or_default();
     if !tags.is_empty() {
-        lines.push(format!("        tags = \"{}\"", tags.join(";")));
+        meta_line(&mut lines, "tags", &tags.join(";"));
     }
     let meta = yara.meta.as_ref();
     let os = meta.map(|meta| meta.os.names()).unwrap_or_default();
     let contexts = meta.map(|meta| meta.context.as_slice()).unwrap_or_default();
     if !contexts.is_empty() {
-        lines.push(format!(
-            "        context = \"{}\"",
-            yara_meta::decomposed_context(contexts, &os)
-        ));
+        let context = yara_meta::decomposed_context(contexts, &os);
+        meta_line(&mut lines, "context", &context);
     }
-    lines.push(format!("        os = \"{}\"", yara_meta::deployed_os(&os)));
+    meta_line(&mut lines, "os", &yara_meta::deployed_os(&os));
     if let Some(arch) = meta
         .and_then(|meta| meta.arch.as_ref())
         .filter(|arch| !arch.is_empty())
     {
-        lines.push(format!("        arch = \"{}\"", arch.join(",")));
+        meta_line(&mut lines, "arch", &arch.join(","));
     }
     if let Some(classification) = set(meta.and_then(|meta| meta.classification.as_ref())) {
-        lines.push(format!(
-            "        classification = \"{}\"",
-            escape(classification)
-        ));
+        meta_line(&mut lines, "classification", classification);
     }
     let given = match meta.and_then(|meta| meta.score.as_ref()) {
         Some(HarfangLabYaraScore::Number(number)) => Some(*number),
@@ -766,10 +764,7 @@ fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> St
     };
     let score = given.or_else(|| score(rule.alert_severity())).unwrap_or(50);
     lines.push(format!("        score = {score}"));
-    lines.push(format!(
-        "        confidence = \"{}\"",
-        confidence(&block.confidence)
-    ));
+    meta_line(&mut lines, "confidence", confidence(&block.confidence));
     // Without `strings` the rule has no `strings:` section (harfanglab-1.0 1.14, #4222).
     if let Some(strings) = yara.strings.as_deref() {
         lines.push("    strings:".into());
