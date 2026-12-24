@@ -95,6 +95,73 @@ pub trait FileSystem: Send + Sync {
         false
     }
 
+    /// Whether the entry at `path` is itself a symbolic link, whatever it
+    /// leads to.
+    fn is_link(&self, path: &Path) -> bool {
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            return false;
+        };
+        self.read_dir(parent).is_ok_and(|entries| {
+            entries
+                .iter()
+                .any(|entry| entry.symlink && entry.file_name == name)
+        })
+    }
+
+    /// What `path` names, links followed, or `None` when nothing is there:
+    /// neither a file or folder by that name, nor a symbolic link on the way
+    /// to it.
+    ///
+    /// # Errors
+    ///
+    /// Something is there and cannot be examined: a link that leads to
+    /// nothing (an error of kind `Other`), or any error but `NotFound`.
+    fn kind_if_present(&self, path: &Path) -> io::Result<Option<EntryKind>> {
+        match self.kind(path) {
+            Ok(kind) => return Ok(Some(kind)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        for part in path.ancestors() {
+            if part.as_os_str().is_empty() {
+                break;
+            }
+            if self.is_link(part) {
+                return Err(io::Error::other(format!(
+                    "{} is a symbolic link to a file or folder that is not there",
+                    part.display()
+                )));
+            }
+            if self.kind(part).is_ok() {
+                break;
+            }
+        }
+        Ok(None)
+    }
+
+    /// The bytes of the file at `path`, or `None` when nothing is there
+    /// ([`kind_if_present`](Self::kind_if_present)). What reads a file that
+    /// may be absent uses this: one that is there and cannot be read is never
+    /// taken for absent.
+    ///
+    /// # Errors
+    ///
+    /// Something is there and cannot be read as a file.
+    fn read_if_present(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
+        match self.kind_if_present(path)? {
+            None => Ok(None),
+            Some(EntryKind::File) => self.read(path).map(Some),
+            Some(EntryKind::Dir) => Err(io::Error::new(
+                io::ErrorKind::IsADirectory,
+                format!("{} is a folder, not a file", path.display()),
+            )),
+            Some(EntryKind::Other) => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is not a regular file", path.display()),
+            )),
+        }
+    }
+
     /// Whether `path` is a directory.
     fn is_dir(&self, path: &Path) -> bool {
         matches!(self.kind(path), Ok(EntryKind::Dir))
@@ -272,6 +339,10 @@ impl FileSystem for OsFs {
 
     fn shared(&self) -> bool {
         true
+    }
+
+    fn is_link(&self, path: &Path) -> bool {
+        std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink())
     }
 
     fn stamp(&self, path: &Path) -> io::Result<Stamp> {

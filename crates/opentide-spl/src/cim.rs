@@ -1465,6 +1465,7 @@ mod tests {
             "| tstats count from datamodel=Authentication where Authentication.action IN (\"sucess\")",
             "| tstats count from datamodel=Authentication where Authentication.action==sucess",
             "| tstats count from datamodel=Authentication where Authentication.action>sucess",
+            "| tstats count from datamodel=Authentication where Authentication.action ```c``` >sucess",
             // A field with no values; a name that is not a field.
             "| tstats count from datamodel=Authentication where Authentication.user=sucess",
             "| tstats count from datamodel=Authentication where Authentication.nothing=sucess",

@@ -16,6 +16,7 @@
 use std::path::{Path, PathBuf};
 
 use opentide_compile::json::{Json, Object};
+use opentide_workspace::fs::{FileSystem as _, OsFs};
 use vstd::prelude::*;
 
 /// A record's key: the object's uuid, the integration and the target.
@@ -1013,16 +1014,18 @@ fn line(slot: &Slot<Line>) -> &Line {
 
 impl Ledger {
     /// Reads the ledger at `path`; a missing or empty file is empty (`load`).
-    pub fn load(path: &Path) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// Something is at `path` and cannot be read: what was shared is unknown,
+    /// so nothing may be planned or written from an empty ledger.
+    pub fn load(path: &Path) -> std::io::Result<Self> {
         let mut ledger = Self {
             path: path.to_path_buf(),
             entries: Vec::new(),
         };
-        if !path.is_file() {
-            return ledger;
-        }
-        let Ok(bytes) = std::fs::read(path) else {
-            return ledger;
+        let Some(bytes) = OsFs.read_if_present(path)? else {
+            return Ok(ledger);
         };
         let entries = split_lines(&bytes)
             .iter()
@@ -1030,7 +1033,7 @@ impl Ledger {
             .map(|bytes| slot(bytes))
             .collect();
         ledger.entries = collapse_slots(entries);
-        ledger
+        Ok(ledger)
     }
 
     /// The identity lines, opaque ones left out (`records`).
@@ -1102,6 +1105,16 @@ mod tests {
         record
     }
 
+    /// #4682: a ledger that is there and cannot be read is not an empty one.
+    #[test]
+    fn a_ledger_that_cannot_be_read_is_an_error() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let file = dir.path().join("sharing.jsonl");
+        std::fs::create_dir(&file).expect("a folder in its place");
+        let error = Ledger::load(&file).expect_err("not empty");
+        assert!(error.to_string().contains("sharing.jsonl"), "{error}");
+    }
+
     #[test]
     fn the_ledger_keeps_the_last_line_and_opaque_ones() {
         let dir = std::env::temp_dir().join(format!("opentide-ledger-{}", std::process::id()));
@@ -1114,7 +1127,7 @@ mod tests {
              {\"object_uuid\":\"a\",\"integration\":\"misp\",\"target\":\"t\",\"state\":\"new\"}\n",
         )
         .unwrap();
-        let mut ledger = Ledger::load(&file);
+        let mut ledger = Ledger::load(&file).unwrap();
         assert_eq!(ledger.records().len(), 1);
         assert_eq!(
             ledger.get("a", "misp", "t").unwrap().get("state"),
@@ -1135,9 +1148,9 @@ mod tests {
             "{\"state\":\"synced\",\"object_uuid\":\"c\",\"integration\":\"misp\",\"target\":\"t\"}\r\n\r\n[1]\r\n",
         )
         .unwrap();
-        assert_eq!(Ledger::load(&file).records().len(), 1);
+        assert_eq!(Ledger::load(&file).unwrap().records().len(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert!(Ledger::load(&file).records().is_empty());
+        assert!(Ledger::load(&file).unwrap().records().is_empty());
     }
 
     #[test]
@@ -1150,7 +1163,7 @@ mod tests {
         let old: &[u8] = b"caf\xe9 \xff\xfe\n\
             {\"object_uuid\":\"a\",\"integration\":\"misp\",\"target\":\"t\",\"note\":\"\xff\"}\n";
         std::fs::write(&file, old).unwrap();
-        let mut ledger = Ledger::load(&file);
+        let mut ledger = Ledger::load(&file).unwrap();
         ledger.put(record("b", "synced"));
         ledger.save().unwrap();
         let saved = std::fs::read(&file).unwrap();
@@ -1159,14 +1172,14 @@ mod tests {
             "{:?}",
             String::from_utf8_lossy(&saved)
         );
-        let loaded = Ledger::load(&file);
+        let loaded = Ledger::load(&file).unwrap();
         assert!(loaded.get("b", "misp", "t").is_some());
         // The record whose note is not UTF-8 is still a record: its key
         // finds it, and a `put` of its key replaces it rather than adding
         // a second line (for MISP, an update rather than a create).
         assert!(ledger.get("a", "misp", "t").is_some());
         assert!(loaded.get("a", "misp", "t").is_some());
-        let mut again = Ledger::load(&file);
+        let mut again = Ledger::load(&file).unwrap();
         again.put(record("a", "synced"));
         again.save().unwrap();
         let saved = std::fs::read(&file).unwrap();
@@ -1193,7 +1206,7 @@ mod tests {
               last line, no line feed",
         )
         .unwrap();
-        let mut ledger = Ledger::load(&file);
+        let mut ledger = Ledger::load(&file).unwrap();
         assert_eq!(ledger.records().len(), 2);
         assert_eq!(
             ledger.get("a", "misp", "t").unwrap().get("state"),
@@ -1204,7 +1217,7 @@ mod tests {
         assert!(ledger.discard("a", "misp", "t"));
         ledger.save().unwrap();
         let saved = std::fs::read(&file).unwrap();
-        let mut again = Ledger::load(&file);
+        let mut again = Ledger::load(&file).unwrap();
         assert_eq!(again.records().len(), 2);
         assert_eq!(
             again.get("b", "misp", "t").unwrap().get("state"),
@@ -1238,13 +1251,13 @@ mod tests {
                 let file = &file;
                 scope.spawn(move || {
                     for _ in 0..10 {
-                        let mut ledger = Ledger::load(file);
+                        let mut ledger = Ledger::load(file).unwrap();
                         ledger.put(record(&format!("r{run}"), "synced"));
                         ledger.save().unwrap();
                     }
                 });
             }
         });
-        assert!(!Ledger::load(&file).records().is_empty());
+        assert!(!Ledger::load(&file).unwrap().records().is_empty());
     }
 }

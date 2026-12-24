@@ -581,13 +581,21 @@ fn take_in_fresh(cache: &mut HashMap<PathBuf, Arc<Parsed>>, fresh: Vec<(PathBuf,
     }
 }
 
+/// Whether the file's bytes could not be read.
+fn unread(parsed: &Parsed) -> bool {
+    matches!(parsed, Parsed::Failed(failure) if failure.kind == load::FailureKind::Unreadable)
+}
+
 /// Reads and parses `paths` in parallel, each exactly once.
 fn read_and_parse(fs: &dyn FileSystem, paths: &[PathBuf]) -> Vec<(PathBuf, Arc<Parsed>)> {
     paths
         .par_iter()
         .map(|path| {
-            let parsed = match fs.read(path) {
-                Ok(bytes) => load::parse(&bytes),
+            // A listed file that is not there was removed since; a link to
+            // nothing says it is one.
+            let parsed = match fs.read_if_present(path) {
+                Ok(Some(bytes)) => load::parse(&bytes),
+                Ok(None) => load::unreadable(&std::io::ErrorKind::NotFound.into()),
                 Err(error) => load::unreadable(&error),
             };
             (path.clone(), Arc::new(parsed))
@@ -987,7 +995,16 @@ impl Workspace {
         // and the fresh parses taken in: each a proved kernel, and together a
         // full load's cache on every listed file (`lemma_refresh_is_full_load`).
         let files = listed(&scans);
-        let (cache, missing) = keep_unnamed(std::mem::take(&mut self.parsed), &files, stale);
+        // A file that could not be read is read again: what stopped it (a
+        // link's missing target) may be a path no change names.
+        let mut stale = stale.clone();
+        stale.extend(
+            self.parsed
+                .iter()
+                .filter(|(_, parsed)| unread(parsed))
+                .map(|(path, _)| path.clone()),
+        );
+        let (cache, missing) = keep_unnamed(std::mem::take(&mut self.parsed), &files, &stale);
         self.parsed = cache;
         let fresh = read_and_parse(self.fs.as_ref(), &missing);
         self.stats.file_reads += fresh.len();

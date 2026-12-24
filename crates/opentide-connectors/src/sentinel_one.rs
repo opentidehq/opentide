@@ -1909,12 +1909,12 @@ impl Deployer for SentinelOne {
                             lookup.created(id);
                         }
                     }
-                    // A rule the run deleted, or found gone, is never found
-                    // again in the run (a delete then a create of the same
-                    // rule on one SDK connection).
+                    // A rule the run deleted is never found again in the run
+                    // (a delete then a create of the same rule on one SDK
+                    // connection); one answered not found is listed again.
                     (Some(id), Ok(Sent::Gone(_))) => {
                         if lookup.is_none() || !adopt::looks_up_gone(request, id) {
-                            forget(id);
+                            self.marked.doubt(tenant, id);
                         }
                     }
                     (Some(id), Ok(Sent::Done(_))) if request.operation == Operation::Delete => {
@@ -1984,7 +1984,7 @@ impl SentinelOne {
         };
         if request.marker_required() {
             let Some(rule) = read_staged(cx, text).await? else {
-                self.marked.forget(tenant, text);
+                self.marked.doubt(tenant, text);
                 return Ok(Retired::Gone);
             };
             // A rule of another scope is never this deploy's (sentinel-one-1.0,
@@ -2009,7 +2009,11 @@ impl SentinelOne {
             .delete_unless_gone(cx, id)
             .await
             .map_err(|error| retire_error(error, tenant))?;
-        self.marked.forget(tenant, text);
+        if gone {
+            self.marked.doubt(tenant, text);
+        } else {
+            self.marked.forget(tenant, text);
+        }
         Ok(if gone {
             Retired::Gone
         } else {

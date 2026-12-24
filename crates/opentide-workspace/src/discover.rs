@@ -4,6 +4,10 @@
 //! subfolder is listed as nested and never read. Names are matched
 //! case-sensitively: `.yaml` and `.yml`, but not `.debug.yaml` or
 //! `.debug.yml`, which are scratch output.
+//!
+//! What is there and cannot be read is never taken for absent: a symbolic
+//! link to nothing under an object name is listed (and fails to read, a load
+//! error), and a folder that cannot be listed is a load error.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -36,6 +40,8 @@ pub struct Scan {
     /// The objects that are symbolic links: a change to what one points at
     /// changes the object.
     pub links: Vec<PathBuf>,
+    /// Subfolders that could not be listed, and why.
+    pub unreadable: Vec<(PathBuf, String)>,
 }
 
 /// Why an object folder was not scanned.
@@ -49,8 +55,9 @@ pub enum FolderProblem {
     Unreadable(String),
 }
 
-/// Scans the object folder `dir`. A subfolder that cannot be listed is
-/// skipped, as `rglob` skips it; a linked subfolder is not entered.
+/// Scans the object folder `dir`. A subfolder that cannot be listed is named
+/// in [`Scan::unreadable`] (a hidden one is skipped); a linked subfolder is
+/// not entered.
 ///
 /// # Errors
 ///
@@ -77,12 +84,10 @@ fn scan_with(
     dir: &Path,
     is_object: fn(&str) -> bool,
 ) -> Result<Scan, FolderProblem> {
-    match fs.kind(dir) {
-        Ok(EntryKind::Dir) => {}
-        Ok(_) => return Err(FolderProblem::NotADirectory),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Err(FolderProblem::Missing);
-        }
+    match fs.kind_if_present(dir) {
+        Ok(Some(EntryKind::Dir)) => {}
+        Ok(Some(_)) => return Err(FolderProblem::NotADirectory),
+        Ok(None) => return Err(FolderProblem::Missing),
         Err(error) => return Err(FolderProblem::Unreadable(error.to_string())),
     }
     let top = fs
@@ -93,14 +98,23 @@ fn scan_with(
     while let Some((folder, entries, depth)) = stack.pop() {
         for entry in entries {
             let path = folder.join(&entry.file_name);
-            if entry.kind == EntryKind::Dir
-                && !entry.symlink
-                && depth < MAX_DEPTH
-                && let Ok(children) = fs.read_dir(&path)
-            {
-                stack.push((path.clone(), children, depth + 1));
+            if entry.kind == EntryKind::Dir && !entry.symlink && depth < MAX_DEPTH {
+                match fs.read_dir(&path) {
+                    Ok(children) => stack.push((path.clone(), children, depth + 1)),
+                    // Removed since it was listed.
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(_) if entry.name.starts_with('.') => {}
+                    Err(error) => scan.unreadable.push((path.clone(), error.to_string())),
+                }
             }
-            if entry.kind != EntryKind::File || !is_object(&entry.name) {
+            // A link to nothing, or a file that cannot be examined, directly
+            // in the folder: listed, so that reading it says why it cannot
+            // be. `.#name` is an editor's lock, a link to nothing by design.
+            let broken = entry.kind == EntryKind::Other
+                && depth == 0
+                && !entry.name.starts_with(".#")
+                && fs.kind(&path).is_err();
+            if !(entry.kind == EntryKind::File || broken) || !is_object(&entry.name) {
                 continue;
             }
             if depth == 0 {
@@ -116,6 +130,7 @@ fn scan_with(
     scan.files.sort();
     scan.nested.sort();
     scan.links.sort();
+    scan.unreadable.sort();
     Ok(scan)
 }
 

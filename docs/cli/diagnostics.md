@@ -710,6 +710,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`technique_not_enterprise`](#technique_not_enterprise) | The ATT&CK technique is not in the Enterprise matrix that Elastic maps. |
 | [`template_missing`](#template_missing) | `opentide new` found no generated template or schema for the object type it was asked for. |
 | [`templates_fresh`](#templates_fresh) | Every template this opentide version generates exists and matches what it would write. |
+| [`tenant_duplicate_name`](#tenant_duplicate_name) | Two `[[tenants]]` of one platform file have the same `name`. |
+| [`tenant_name_padded`](#tenant_name_padded) | A tenant `name` has white space at the start or the end. |
 | [`tenant_unreachable`](#tenant_unreachable) | A tenant did not answer, so nothing was checked on it. |
 | [`threshold_lookback`](#threshold_lookback) | A threshold rule's lookback exceeds its interval, so windows overlap and alerts repeat. |
 | [`unknown_connector`](#unknown_connector) | `sharing.toml` has a top-level array that names a sharing connector opentide does not have; it was skipped. |
@@ -9493,7 +9495,7 @@ Nothing to fix: no command reports this code any more. A suppression list or SAR
 
 An object file has no UUID, so it cannot be indexed.
 
-Severity: error. Reported by `opentide validate` (schema check).
+Severity: error. Reported by `opentide validate` (schema and queries checks).
 
 ### Example
 
@@ -13308,6 +13310,49 @@ Reported by `opentide doctor`. Warns when a template is missing or differs, usua
 ### How to fix
 
 Run `opentide generate templates`. When the warning names a `lint.toml` key, fix that key first: `generate` fails on the same file, so regenerating does not clear it. A `lint.toml` that is not valid TOML is reported by the `configuration` check instead, and this check is skipped.
+
+## tenant_duplicate_name
+
+Two `[[tenants]]` of one platform file have the same `name`.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the second table's `name`. Every command that reads the platform files refuses the configuration with this code before it sends a request, also when the platform is disabled: a name is how a run, a rule's `tenants` list and deployment state pick a tenant, so it must name one.
+
+Names are compared exactly, white space at either end aside (see [`tenant_name_padded`](#tenant_name_padded)). One name on two platforms is two tenants.
+
+### Example
+
+```toml
+[[tenants]]
+name = "lab"
+[tenants.setup]
+url = "$SPLUNK_EU_URL"
+
+[[tenants]]
+name = "lab"
+[tenants.setup]
+url = "$SPLUNK_US_URL"
+```
+
+### How to fix
+
+Give each tenant its own `name`, and name the renamed one wherever it is meant: rules' `tenants` lists and `[[modifiers]]` conditions.
+
+## tenant_name_padded
+
+A tenant `name` has white space at the start or the end.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the table's `name`. Every command that reads the platform files refuses the configuration with this code before it sends a request, also when the platform is disabled: deployment state is kept under the name without that white space, while a tenant is looked up by the name as written.
+
+### Example
+
+```toml
+[[tenants]]
+name = "lab "
+```
+
+### How to fix
+
+Remove the white space, here and wherever the tenant is named: rules' `tenants` lists and `[[modifiers]]` conditions. What opentide recorded of the tenant is already under the name without it.
 
 ## tenant_unreachable
 

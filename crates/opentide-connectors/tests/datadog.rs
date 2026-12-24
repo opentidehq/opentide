@@ -3290,12 +3290,14 @@ async fn a_refused_second_listing_does_not_fail_the_lookups_after_it() {
 }
 
 /// An adopting request whose rule another process deleted since the run listed
-/// the org fails, and drops it: the next one finds no rule and creates it.
+/// the org fails, and the org is listed again (#4724): the next one finds no
+/// rule and creates it.
 #[tokio::test]
 async fn an_adopted_rule_found_gone_is_not_found_again() {
     let stand = Stand::start().await;
     read_404(&stand).await;
-    stand.page(0, vec![listed(ID, &[UUID_TAG])]).await;
+    stand.page_once(vec![listed(ID, &[UUID_TAG])]).await;
+    stand.page(0, other_rule()).await;
     stand.validation(204, 1).await;
     stand.creates(&[200], "new-id").await;
     let platform = Datadog::new();

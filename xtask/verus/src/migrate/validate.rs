@@ -44,7 +44,6 @@ pub fn plain_rust(text: &str, shape: Shape) -> Option<String> {
     ghost_name(tokens).map(|name| format!("`{name}` outside a proof block"))
 }
 
-/// The first ghost name outside a ghost macro or an attribute.
 /// The first of `names` (the ghost references and ghost locals of a
 /// function) that its rewritten `text` still reads where a normal build
 /// compiles it: outside the attributes, the proof macros and the `Ghost(..)`
@@ -112,6 +111,7 @@ fn ghost_read(tokens: TokenStream, names: &BTreeSet<String>, in_verus: bool) -> 
     None
 }
 
+/// The first ghost name outside a ghost macro or an attribute.
 fn ghost_name(tokens: TokenStream) -> Option<String> {
     let trees: Vec<TokenTree> = tokens.into_iter().collect();
     let mut at = 0;
@@ -119,11 +119,8 @@ fn ghost_name(tokens: TokenStream) -> Option<String> {
         match &trees[at] {
             TokenTree::Punct(hash) if hash.as_char() == '#' => {
                 // An attribute: `#[..]` or `#![..]`.
-                at += 1;
-                if matches!(trees.get(at), Some(TokenTree::Punct(bang)) if bang.as_char() == '!') {
-                    at += 1;
-                }
-                at += 1;
+                let inner = matches!(trees.get(at + 1), Some(TokenTree::Punct(bang)) if bang.as_char() == '!');
+                at += if inner { 3 } else { 2 };
                 continue;
             }
             // A result that is a `Ghost<..>` alone: the type is in the

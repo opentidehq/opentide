@@ -1024,7 +1024,7 @@ async fn update(
 /// adopted: its id is recorded as a create's ([`RULE_ADOPTED`]). As the seam
 /// does ([`crate::deploy::adopt`]), whatever fails after the lookup leaves it
 /// adopted, so the next run updates it by id (#4323); only a rule that is
-/// gone is not, and it leaves the run's listing.
+/// gone is not, and the tenant is listed again for the next lookup.
 async fn adopt_found(
     client: &Client<'_>,
     rule: &RuleDeploy,
@@ -1035,7 +1035,7 @@ async fn adopt_found(
     outcome.state = IdChange::Record(rule_id.to_owned());
     outcome.adopted = Some(rule_id.to_owned());
     if !update(client, rule, rule_id, outcome, Some(lookup)).await? {
-        lookup.marked.forget(lookup.tenant, rule_id);
+        lookup.marked.doubt(lookup.tenant, rule_id);
         outcome.state = IdChange::Keep;
         outcome.adopted = None;
         outcome.fail(
@@ -1283,7 +1283,7 @@ fn noted(
         }
         (Some(id), Ok(Sent::Gone(_))) => {
             if lookup.is_none() || !looks_up_gone(request, id) {
-                marked.forget(tenant, id);
+                marked.doubt(tenant, id);
             }
         }
         // The rule addressed was gone, and created again under a new id by a
@@ -1525,7 +1525,11 @@ impl Bitdefender {
                 }
                 Err(error) => return Err(tenant_failure(tenant_error(error, tenant))),
             };
-            self.marked.forget(tenant, id);
+            if matches!(retired, Retired::Gone) {
+                self.marked.doubt(tenant, id);
+            } else {
+                self.marked.forget(tenant, id);
+            }
             Ok(retired)
         })
     }
