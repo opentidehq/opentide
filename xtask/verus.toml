@@ -153,6 +153,9 @@ verified = [
   # multiplied into those it nests in, at most 1000) and `balanced` (every
   # group and class closed, no stray `)`), by a spec twin of the reader
   # that `read` is tied to step by step (#4121).
+  # `node::scalar`: a YAML scalar's text is the reference's, written from YAML 1.2.2, and there
+  # is none exactly when the reference has none; `node::span_map`: its map back to the source
+  # is well formed and inside it, and a remap stays inside it (#4757).
   "opentide-core",
   # The dataset container: the header `header` reads is the one the build
   # writes, from any input, and a decode is the header's length (#2610).
@@ -184,9 +187,7 @@ verified = [
   # code sets are sets of the universe, `len` their count; `loader`: list
   # expansion is core's resolve_list, its offset maps in order and in range.
   "opentide-falco",
-  # `tide::span_map`, `tide::parts`: a scalar's map back to the source is well formed, inside
-  # the source the decoder read, and a remap stays inside it; a query keeps the escapes its
-  # bytes need; an assembled query's parts are disjoint and cover its text.
+  # `tide::parts`: an assembled query's parts are disjoint and cover its text.
   "opentide-analysis",
   # `platforms`: the registry's identifiers are unique and round-trip;
   # the platforms' windows and durations: total and saturating;
