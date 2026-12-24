@@ -713,6 +713,30 @@ async fn a_warning_on_a_page_makes_it_partial() {
 }
 
 #[tokio::test]
+async fn a_page_with_no_list_of_results_is_partial_never_an_empty_one() {
+    let mut uncounted = job_of(1);
+    uncounted["entry"][0]["content"]["resultCount"] = serde_json::Value::Null;
+    let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    for page in [
+        serde_json::json!({}),
+        serde_json::json!({"results": null}),
+        serde_json::json!({"results": {"a": 1}}),
+    ] {
+        let stand = Stand::new().await;
+        stand.job(&uncounted, &page).await;
+        let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
+        assert!(rows.partial, "{page}");
+        assert!(rows.observations.is_empty(), "{page}");
+    }
+    let stand = Stand::new().await;
+    stand
+        .job(&uncounted, &serde_json::json!({"results": []}))
+        .await;
+    let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
+    assert!(!rows.partial && !rows.truncated);
+}
+
+#[tokio::test]
 async fn an_info_message_is_not_a_warning() {
     // job_done carries an INFO message about the time range
     let stand = Stand::new().await;
