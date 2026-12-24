@@ -1,4 +1,7 @@
 //! The commands.
+//!
+//! Verus: out of scope (rule 4): it reads a `rowan` tree; `crate::seal` checks what it
+//! makes
 
 use std::collections::BTreeMap;
 
@@ -312,7 +315,9 @@ impl Lowering<'_> {
                 put(table, &field, one, Column::one(Kind::Text))
             }
             "mvexpand" => {
-                let field = of.children().find(|n| n.kind() == K::IDENTIFIER);
+                let field = of
+                    .children()
+                    .find(|n| matches!(n.kind(), K::IDENTIFIER | K::STR));
                 let limit = option("limit").map(value);
                 let (Some(field), None | Some("0")) = (field, limit.as_deref()) else {
                     return Err(table);
@@ -392,6 +397,11 @@ impl Lowering<'_> {
             || all
                 .iter()
                 .any(|a| a.kind() != K::ASSIGNMENT || tree::has(a, K::MINUS))
+            // `eval "a{f}"=1` sets the field that `a` and the value of `f` name.
+            || all
+                .iter()
+                .filter_map(|a| a.children().next())
+                .any(|name| tree::name(&name).contains('{'))
         {
             return Err(table);
         }

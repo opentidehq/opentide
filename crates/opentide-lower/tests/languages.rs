@@ -182,6 +182,22 @@ mod spl {
         assert!(unknown.contains("\"unresolved\""), "{unknown}");
     }
 
+    /// `eval "a{f}"=1` sets the field that `a` and the value of `f` name, so
+    /// which one is not known (measured).
+    #[test]
+    fn a_field_named_by_a_value_is_a_box() {
+        for search in [
+            "index=main | eval \"a{f}\"=1",
+            "index=main | eval b=1, \"{f}\"=2",
+        ] {
+            let lowered = lower(search, &Context::default()).unwrap();
+            assert_eq!(lowered.gave_up, None, "{search}");
+            let module = lowered.module.write();
+            assert!(module.contains("\"box\""), "{module}");
+            assert!(!module.contains("{f}\","), "{module}");
+        }
+    }
+
     fn levels(of: &serde_json::Value) -> usize {
         match of {
             serde_json::Value::Array(all) => 1 + all.iter().map(levels).max().unwrap_or(0),

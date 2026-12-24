@@ -4367,6 +4367,66 @@
     ]
   },
   {
+    "name": "where: a ! before a comparison",
+    "query": "index=main | where !h=\"web1\"",
+    "covers": ["command::search", "command::where"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "h": "web1"}},
+      {"fields": {"index": "main", "h": "db2"}},
+      {"fields": {"index": "main"}},
+      {"fields": {"index": "main", "h": "WEB1"}}
+    ],
+    "ids": ["b", "c", "d"]
+  },
+  {
+    "name": "where: a ! before a parenthesis",
+    "query": "index=main | where !(h=\"web1\")",
+    "covers": ["command::search", "command::where"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "h": "web1"}},
+      {"fields": {"index": "main", "h": "db2"}},
+      {"fields": {"index": "main"}},
+      {"fields": {"index": "main", "h": "WEB1"}}
+    ],
+    "ids": ["b", "c", "d"]
+  },
+  {
+    "name": "where: a ! before a call",
+    "query": "index=main | where !match(h, \"web\")",
+    "covers": ["command::search", "command::where", "eval::match"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "h": "web1"}},
+      {"fields": {"index": "main", "h": "db2"}},
+      {"fields": {"index": "main"}},
+      {"fields": {"index": "main", "h": "WEB1"}}
+    ],
+    "ids": ["b", "c", "d"]
+  },
+  {
+    "name": "mvexpand: a field in quotes",
+    "query": "index=main | mvexpand \"t{}\" | stats count by \"t{}\"",
+    "covers": ["command::search", "command::mvexpand", "command::stats", "aggregate::count", "option::stats:by"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"open": {"spl:mvexpand": 1}},
+    "events": [
+      {"fields": {"index": "main", "t{}": ["x", "y", "x"]}},
+      {"fields": {"index": "main", "t{}": "y"}},
+      {"fields": {"index": "main"}}
+    ],
+    "rows": [
+      {"t{}": "", "count": 1},
+      {"t{}": "x", "count": 2},
+      {"t{}": "y", "count": 2}
+    ]
+  },
+  {
     "name": "eval: now is when the search started",
     "query": "index=main | where _time>relative_time(now(), \"-1d\")",
     "covers": ["eval::now", "eval::relative_time"],

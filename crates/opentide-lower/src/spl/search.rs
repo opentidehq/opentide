@@ -1,4 +1,7 @@
 //! The terms of `search`: tests of fields, words of the event, subsearches.
+//!
+//! Verus: out of scope (rule 4): it reads a `rowan` tree; `crate::seal` checks what it
+//! makes
 
 use opentide_spl::SyntaxKind as K;
 use opentide_spl::SyntaxNode as Node;

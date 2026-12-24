@@ -1,4 +1,6 @@
 //! Where a part of the expanded search is in the search as it is written.
+//!
+//! Verus: pending #4959
 
 use opentide_core::ByteSpan;
 use opentide_core::splunk_macros::Expanded;

@@ -1,4 +1,7 @@
 //! What is known of the rows between two stages.
+//!
+//! Verus: out of scope (rule 1): the state between two stages, and the terms that
+//! read it
 
 use std::collections::BTreeMap;
 

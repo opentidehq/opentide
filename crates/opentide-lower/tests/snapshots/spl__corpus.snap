@@ -1,7 +1,7 @@
 ---
 source: crates/opentide-lower/tests/common/mod.rs
 ---
-208 queries: 113 with neither, 89 with a box, 6 with an open value
+208 queries: 111 with neither, 91 with a box, 6 with an open value
     17  box tstats (unsupported)
     14  box `security_content_ctime` (unresolved)
     13  box `drop_dm_object_name` (unresolved)
@@ -12,6 +12,7 @@ source: crates/opentide-lower/tests/common/mod.rs
      4  box `sysmon` (unresolved)
      4  box eventstats (unsupported)
      4  box tojson (unsupported)
+     3  box eval (unsupported)
      3  box fillnull (unsupported)
      3  box foreach (unsupported)
      3  box inputlookup (unsupported)
@@ -42,7 +43,6 @@ source: crates/opentide-lower/tests/common/mod.rs
      1  box `probe_detection_filter` (unresolved)
      1  box bogus (unsupported)
      1  box convert (unsupported)
-     1  box eval (unsupported)
      1  box geostats (unsupported)
      1  box metadata (closed)
      1  box metasearch (closed)

@@ -1,4 +1,6 @@
 //! The functions of `stats` and its kin.
+//!
+//! Verus: out of scope (rule 5): what Splunk counts, which moves with Splunk
 
 use opentide_spl::SyntaxKind as K;
 use opentide_spl::SyntaxNode as Node;

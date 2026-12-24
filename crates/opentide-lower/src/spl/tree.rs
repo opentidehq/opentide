@@ -1,5 +1,7 @@
 //! What the lowering reads of an SPL tree: its parts, its texts, and the
 //! connectives and stages that the module is then held to.
+//!
+//! Verus: out of scope (rule 4): it reads a `rowan` tree
 
 use opentide_core::ByteSpan;
 use opentide_spl::SyntaxKind as K;

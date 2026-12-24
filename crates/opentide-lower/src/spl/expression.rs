@@ -3,6 +3,9 @@
 //! Splunk's fields hold texts, and what a comparison compares is said by how
 //! its sides are written: a number asks for numbers, a quoted text for texts,
 //! and two fields are numbers when both read as one.
+//!
+//! Verus: out of scope (rule 4): it reads a `rowan` tree; `crate::seal` checks what it
+//! makes
 
 use opentide_spl::SyntaxKind as K;
 use opentide_spl::SyntaxNode as Node;

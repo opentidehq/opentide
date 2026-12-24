@@ -1,4 +1,6 @@
 //! Splunk's words for times: `-1d@d`, `now`, `1h`.
+//!
+//! Verus: out of scope (rule 5): Splunk's words for times, which move with Splunk
 
 use super::Lowering;
 use crate::form::{Constant, Duration, Term};

@@ -1,5 +1,8 @@
 //! The commands that count: `stats`, `eventstats`, `streamstats`, `top`,
 //! `tstats` and `bin`.
+//!
+//! Verus: out of scope (rule 4): it reads a `rowan` tree; `crate::seal` checks what it
+//! makes
 
 use std::collections::BTreeMap;
 
