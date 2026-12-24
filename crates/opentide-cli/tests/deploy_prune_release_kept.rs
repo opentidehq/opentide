@@ -534,6 +534,13 @@ fn harfanglab_changed(
         ),
         &[("gone.yaml", rule("Gone rule", GONE, block))],
     );
+    // No promotion moves the rule's staging status, so production does not
+    // deploy it: a YARA file the record binds is the change's own.
+    std::fs::write(
+        ws.path().join(".opentide/configurations/deployment.toml"),
+        "[promotion]\nenabled = false\n",
+    )
+    .unwrap();
     let changed = changed.map(|changed| rule("Gone rule", GONE, changed));
     changed_by_the_change(ws.path(), "gone.yaml", changed.as_deref());
     ws

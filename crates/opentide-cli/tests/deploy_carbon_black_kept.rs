@@ -205,6 +205,13 @@ const PR_41: &[(&str, &str)] = &[
 /// A push's CI, on the default branch.
 const PUSH: &[(&str, &str)] = &[("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_NAME", "push")];
 
+/// A push's CI, on another branch than the default one.
+const PUSH_TOPIC: &[(&str, &str)] = &[
+    ("GITHUB_ACTIONS", "true"),
+    ("GITHUB_EVENT_NAME", "push"),
+    ("GITHUB_REF", "refs/heads/topic"),
+];
+
 /// A workspace whose tenant `lab` has *strategies* (TOML), holding the rule
 /// named *name* in *status*.
 fn workspace(strategies: &str, name: &str, status: &str) -> tempfile::TempDir {
@@ -369,6 +376,48 @@ fn a_pull_request_rename_leaves_productions_report() {
     assert_eq!(stand.titles(), [OLD]);
 }
 
+/// A push run without `RELEASE` cannot persist state either, and names no
+/// target branch: the pushed commit says whether production deploys the rule
+/// there. Where it does, under its status or the promoted one, the report is
+/// left to the `RELEASE` run; where it does not, the rename goes through. On
+/// another branch, the default branch says.
+#[test]
+fn a_push_without_release_renames_a_report_production_does_not_deploy() {
+    for (status, promotion, place, main, renamed) in [
+        ("STAGING", false, PUSH, "STAGING", true),
+        ("STAGING", true, PUSH, "STAGING", false),
+        ("STAGING", false, PUSH_TOPIC, "STAGING", true),
+        ("STAGING", false, PUSH_TOPIC, "PRODUCTION", false),
+    ] {
+        let case = format!("{status} {promotion} {main} {place:?}");
+        let ws = workspace(RELEASE, OLD, main);
+        if !promotion {
+            std::fs::write(
+                ws.path().join(".opentide/configurations/deployment.toml"),
+                "[promotion]\nenabled = false\n",
+            )
+            .unwrap();
+        }
+        tip(ws.path());
+        rule(ws.path(), NEW, status);
+        git(ws.path(), &["commit", "-q", "-am", "pushed"]);
+        let stand = Stand::holding(&[(OLD, &[UUID])]);
+        let (row, _, err) = deploy(&stand, ws.path(), "PREVIEW", place);
+        let (wanted, title) = if renamed {
+            ("deployed", NEW)
+        } else {
+            ("skipped", OLD)
+        };
+        assert_eq!(row, wanted, "{case}: {err}");
+        assert_eq!(stand.titles(), [title], "{case}: {err}");
+        assert_eq!(
+            err.contains("deployment_state_shard_kept"),
+            !renamed,
+            "{case}: {err}"
+        );
+    }
+}
+
 /// The production run after the merge writes the new name and removes the old
 /// report.
 #[test]
@@ -410,7 +459,11 @@ fn a_pull_request_rename_on_a_preview_tenant_removes_the_old_report() {
 fn a_pull_request_renames_its_own_new_rule_on_a_release_tenant() {
     let ws = workspace(RELEASE, OLD, "PRODUCTION");
     std::fs::remove_file(ws.path().join("objects/rules/rule.yaml")).unwrap();
-    std::fs::write(ws.path().join("README"), "tip").unwrap();
+    std::fs::write(
+        ws.path().join("objects/rules/other.yaml"),
+        "name: Other\nmetadata:\n  uuid: 00000000-0000-4000-8099-000000004598\n",
+    )
+    .unwrap();
     tip(ws.path());
     let stand = Stand::default();
     rule(ws.path(), OLD, "STAGING");

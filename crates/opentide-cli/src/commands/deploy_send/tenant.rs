@@ -156,7 +156,8 @@ impl<R: Ruled> Run<'_, '_, '_, '_, '_, R> {
     }
 
     /// [`keep_bound`](Self::keep_bound) while no shard binds the rule *uuid*
-    /// and production may have deployed it ([`Sender::unwritten_production`]):
+    /// and production may have deployed it
+    /// ([`unwritten_production`](opentide_compile::state_plan::Settings::unwritten_production)):
     /// a rule found by its marker, or that the inflight id record binds, is
     /// kept as one the shard binds is. A platform that keeps no id guards the
     /// addresses it derives.
@@ -165,8 +166,13 @@ impl<R: Ruled> Run<'_, '_, '_, '_, '_, R> {
             return None;
         }
         let at = (self.platform, self.tenant);
+        let root = self.sender.workspace.root();
+        // A shard that does not read: planning refused its rule.
+        let shard = opentide_workspace::state::shard::Shard::load(&OsFs, root, uuid).ok()?;
         self.sender
-            .unwritten_production(uuid, at, self.release_tenant)
+            .with_planning(|planning| {
+                planning.unwritten_production(uuid, at, &shard, self.release_tenant)
+            })
             .map(|kept| DeployWarning::new(kept.code, kept.message))
     }
 

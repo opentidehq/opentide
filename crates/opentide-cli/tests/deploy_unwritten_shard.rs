@@ -3,8 +3,10 @@
 //! takes both `PREVIEW` and `RELEASE`, and no shard says so. A pull request
 //! finds production's rule by its marker and records it. It may update that
 //! rule in place; it never deletes it to replace it, on Sysdig (a rename) or
-//! CrowdStrike (a stop bound removed). What the target branch deploys there
-//! tells it whose the rule is. Every answer of the tenants is synthetic.
+//! CrowdStrike (a stop bound removed), nor to remove it (a `DELETION` status, or
+//! `--prune` once its file is gone, #4763). What the target branch deploys there
+//! tells it whose the rule is; on a push without `RELEASE`, the pushed commit.
+//! Every answer of the tenants is synthetic.
 
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
@@ -23,6 +25,7 @@ use opentide_cassette::{Cassette, Mode, Proxy, Redaction};
 use opentide_cli::commands::deploy_send::{Args, Context, Lines, Sent, run};
 use opentide_cli::commands::result::ExitCode;
 use opentide_cli::env::Env;
+use opentide_cli::json::Json;
 use opentide_cli::render::outcome::Console;
 use opentide_cli::render::text::Colour;
 use serde_json::{Value, json};
@@ -59,6 +62,31 @@ fn write_rule(ws: &Path, text: &str) {
     std::fs::write(ws.join("objects/rules/a.yaml"), text).unwrap();
 }
 
+/// The file of a rule of no platform: the rules folder is never empty, at the
+/// tip or in the change.
+const BYSTANDER: &str = "name: Bystander\nmetadata:\n  uuid: \
+    00000000-0000-4000-8099-000000000612\n  schema: rule::1.0\n  version: 1\n  created: \
+    2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: Rule.\nresponse:\n  \
+    alert_severity: High\nconfigurations: {}\n";
+
+const PROMOTION_OFF: &str = "[promotion]\nenabled = false\n";
+
+/// Commits *ws* as `main`, which `origin/main` names too.
+fn commit(ws: &Path) {
+    git(ws, &["add", "-A"]);
+    git(ws, &["commit", "-q", "--allow-empty", "-m", "tip"]);
+    git(ws, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+}
+
+/// Turns `[promotion]` off in *ws*.
+fn promotion_off(ws: &Path) {
+    std::fs::write(
+        ws.join(".opentide/configurations/deployment.toml"),
+        PROMOTION_OFF,
+    )
+    .unwrap();
+}
+
 /// A workspace whose *platform* tenant `lab`, of *setup*, takes `PREVIEW` and
 /// `RELEASE`. `origin/main` holds the rule as *tip* writes it; `None`: not the
 /// rule.
@@ -76,39 +104,72 @@ fn workspace(platform: &str, setup: &str, tip: Option<&str>) -> tempfile::TempDi
         ),
     )
     .unwrap();
+    std::fs::write(ws.join("objects/rules/bystander.yaml"), BYSTANDER).unwrap();
     if let Some(tip) = tip {
         write_rule(ws, tip);
     }
     git(ws, &["init", "-q", "-b", "main"]);
-    git(ws, &["add", "-A"]);
-    git(ws, &["commit", "-q", "-m", "tip"]);
-    git(ws, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    commit(ws);
     dir
+}
+
+/// Where a run is: pull request 41 to `main`, or a push to a branch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    PullRequest,
+    Push(&'static str),
+}
+
+/// *place*'s CI and *env*; the pull request's event is written in *events*.
+fn environment(place: Place, events: &Path, env: &[(String, String)]) -> Env {
+    let event = events.join("event.json");
+    let (name, branch, text) = match place {
+        Place::PullRequest => (
+            "pull_request",
+            ("GITHUB_BASE_REF", "main".to_owned()),
+            "{\"pull_request\": {\"number\": 41, \"html_url\": \
+             \"https://github.com/o/r/pull/41\"}}",
+        ),
+        Place::Push(branch) => (
+            "push",
+            ("GITHUB_REF", format!("refs/heads/{branch}")),
+            "{\"repository\": {\"default_branch\": \"main\"}}",
+        ),
+    };
+    std::fs::write(&event, text).unwrap();
+    Env::from_pairs(
+        [
+            ("GITHUB_ACTIONS", "true".to_owned()),
+            ("GITHUB_EVENT_NAME", name.to_owned()),
+            ("GITHUB_EVENT_PATH", event.to_str().unwrap().to_owned()),
+            branch,
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .chain(env.iter().cloned()),
+    )
 }
 
 /// A push of pull request 41 to `main`: `--strategy PREVIEW --all`.
 fn push(ws: &Path, platform: &str, env: &[(String, String)]) -> Sent {
+    send(ws, platform, env, Place::PullRequest, "PREVIEW", false)
+}
+
+/// `--strategy` *strategy* `--all`, with `--prune` when *prune*, in *place*.
+fn send(
+    ws: &Path,
+    platform: &str,
+    env: &[(String, String)],
+    place: Place,
+    strategy: &str,
+    prune: bool,
+) -> Sent {
     let events = tempfile::tempdir().unwrap();
-    let event = events.path().join("event.json");
-    std::fs::write(
-        &event,
-        "{\"pull_request\": {\"number\": 41, \"html_url\": \"https://github.com/o/r/pull/41\"}}",
-    )
-    .unwrap();
-    let env = Env::from_pairs(
-        [
-            ("GITHUB_ACTIONS", "true"),
-            ("GITHUB_EVENT_NAME", "pull_request"),
-            ("GITHUB_BASE_REF", "main"),
-            ("GITHUB_EVENT_PATH", event.to_str().unwrap()),
-        ]
-        .into_iter()
-        .map(|(name, value)| (name.to_owned(), value.to_owned()))
-        .chain(env.iter().cloned()),
-    );
+    let env = environment(place, events.path(), env);
     let args = Args {
-        strategies: vec!["PREVIEW".into()],
+        strategies: vec![strategy.into()],
         all: true,
+        prune,
         platform: Some(platform.to_owned()),
         keep_deprecated: Some(true),
         ..Args::default()
@@ -139,6 +200,57 @@ fn push(ws: &Path, platform: &str, env: &[(String, String)]) -> Sent {
             debug: false,
         },
     )
+}
+
+/// The real run's row of the rule: its status and its reason.
+fn outcome(sent: &Sent) -> (String, String) {
+    let Some(Json::Array(rows)) = sent.result.get("results") else {
+        panic!("no results: {sent:?}")
+    };
+    let row = (rows.iter())
+        .find(|row| row.get("id").and_then(Json::as_str) == Some(UUID))
+        .unwrap_or_else(|| panic!("no row: {rows:?}"));
+    let text = |key| {
+        row.get(key)
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    (text("status"), text("reason"))
+}
+
+/// The dry run of a pull request's `--strategy RELEASE --all` run, with
+/// `--prune` when *prune*: whether its row of the rule is `kept`, and the
+/// document as text.
+fn dry_run(ws: &Path, platform: &str, env: &[(String, String)], prune: bool) -> (bool, String) {
+    let events = tempfile::tempdir().unwrap();
+    let env: Vec<(String, String)> = (isolate::env().into_iter())
+        .chain(env.iter().cloned())
+        .collect();
+    let env = environment(Place::PullRequest, events.path(), &env);
+    let mut words = vec!["--json", "deploy", "--platform", platform, "--all"];
+    words.extend(["--strategy", "RELEASE", "--keep-deprecated", "--dry-run"]);
+    words.extend(prune.then_some("--prune"));
+    let words: Vec<String> = words.into_iter().map(str::to_owned).collect();
+    let host = opentide_cli::Host {
+        version: "0.28.1".into(),
+        stdout_tty: false,
+        stderr_tty: false,
+        log_sink: Arc::new(Mutex::new(Vec::<u8>::new())),
+        cwd: Some(ws.to_path_buf()),
+        width: None,
+        interrupt: opentide_cli::app::Interrupt::default(),
+    };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    opentide_cli::run(&words, &env, &host, &mut out, &mut err);
+    let text = String::from_utf8(out).unwrap();
+    let document: Value = serde_json::from_str(&text).unwrap();
+    let rows = document["changes"].as_array().cloned().unwrap_or_default();
+    let row = (rows.iter())
+        .find(|row| row["uuid"] == UUID)
+        .unwrap_or_else(|| panic!("no row: {text}"));
+    assert_eq!(row["action"], "delete", "{text}");
+    (row["kept"] == true, text)
 }
 
 /// The rule's inflight id record, `null` without one.
@@ -200,11 +312,7 @@ impl Sysdig {
     }
 
     fn push(&self, ws: &Path) -> Sent {
-        push(
-            ws,
-            "sysdig",
-            &[("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())],
-        )
+        push(ws, "sysdig", &sysdig_env())
     }
 
     fn held(&self) -> Vec<i64> {
@@ -219,6 +327,10 @@ impl Sysdig {
             .map(|request| format!("{} {}", request.method, request.url.path()))
             .collect()
     }
+}
+
+fn sysdig_env() -> Vec<(String, String)> {
+    vec![("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]
 }
 
 /// Sysdig's answer: a rule keeps its name on update, each write raises the
@@ -408,14 +520,204 @@ fn a_sysdig_rename_deletes_a_copy_the_shard_shows_is_not_productions() {
     }
 }
 
+/// How a change removes its rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Removal {
+    /// A status that deletes it.
+    Status,
+    /// Its file deleted, and `--prune`.
+    Prune,
+}
+
+impl Removal {
+    /// Writes the removal in *ws*; *text* is the rule's file at a status.
+    fn write(self, ws: &Path, text: &dyn Fn(&str) -> String) {
+        match self {
+            Self::Status => write_rule(ws, &text("REMOVED")),
+            Self::Prune => std::fs::remove_file(ws.join("objects/rules/a.yaml")).unwrap(),
+        }
+    }
+}
+
+/// A pull request that adopted production's rule while no shard binds it, and
+/// then removes it, keeps it (#4763), and its dry run says so. The change's own
+/// copy (the tip has the rule at a status promotion does not move, or not at
+/// all) goes with it.
+#[test]
+fn a_sysdig_removal_keeps_productions_rule_while_its_shard_is_not_written() {
+    for removal in [Removal::Status, Removal::Prune] {
+        for (tip, promoted, productions) in [
+            (Some("PRODUCTION"), true, true),
+            (Some("STAGING"), true, true),
+            (Some("STAGING"), false, false),
+            (None, true, false),
+        ] {
+            let case = format!("{removal:?} {tip:?} {promoted}");
+            let sysdig = Sysdig::new(productions);
+            let old = tip.map(|status| sysdig_rule("Old", status));
+            let ws = workspace("sysdig", &sysdig.setup(), old.as_deref());
+            let ws = ws.path();
+            if !promoted {
+                promotion_off(ws);
+                commit(ws);
+            }
+            write_rule(ws, &sysdig_rule("Old", "DEVELOPMENT"));
+            sysdig.push(ws);
+            let first = sysdig.held();
+            assert_eq!(first == [42], productions, "{case}: {first:?}");
+            let recorded = record(ws);
+
+            removal.write(ws, &|status| sysdig_rule("Old", status));
+            let prune = removal == Removal::Prune;
+            let (kept, document) = dry_run(ws, "sysdig", &sysdig_env(), prune);
+            assert_eq!(kept, productions, "{case}: {document}");
+            let sent = send(
+                ws,
+                "sysdig",
+                &sysdig_env(),
+                Place::PullRequest,
+                "RELEASE",
+                prune,
+            );
+            assert_eq!(sent.result.exit, ExitCode::Success, "{case}: {sent:?}");
+            let (status, reason) = outcome(&sent);
+            if productions {
+                assert_eq!(sysdig.held(), [42], "{case}: {:?}", sysdig.calls());
+                assert_eq!(status, "skipped", "{case}");
+                assert!(reason.contains("does not delete it"), "{case}: {reason}");
+                assert_eq!(record(ws), recorded, "{case}");
+            } else {
+                assert_eq!(status, "deployed", "{case}: {reason}");
+                assert_eq!(sysdig.held(), Vec::<i64>::new(), "{case}");
+                assert_eq!(record(ws), Value::Null, "{case}");
+            }
+        }
+    }
+}
+
+/// After a rename beside production's rule 42, `--prune` deletes the change's
+/// own rule alone, as where the shard binds 42, and a `DELETION` status sends
+/// nothing, as there too.
+#[test]
+fn a_sysdig_removal_after_a_rename_keeps_productions_rule() {
+    for removal in [Removal::Status, Removal::Prune] {
+        let sysdig = Sysdig::new(true);
+        let tip = sysdig_rule("Old", "PRODUCTION");
+        let ws = workspace("sysdig", &sysdig.setup(), Some(&tip));
+        let ws = ws.path();
+        for name in ["Old", "New"] {
+            write_rule(ws, &sysdig_rule(name, "DEVELOPMENT"));
+            sysdig.push(ws);
+        }
+        assert_eq!(sysdig.held(), [42, 43], "{removal:?}");
+        removal.write(ws, &|status| sysdig_rule("New", status));
+        let prune = removal == Removal::Prune;
+        let (kept, document) = dry_run(ws, "sysdig", &sysdig_env(), prune);
+        assert_eq!(kept, !prune, "{removal:?}: {document}");
+        assert_eq!(
+            document.contains("leaves rule 42"),
+            prune,
+            "{removal:?}: {document}"
+        );
+        let place = Place::PullRequest;
+        let sent = send(ws, "sysdig", &sysdig_env(), place, "RELEASE", prune);
+        assert_eq!(sent.result.exit, ExitCode::Success, "{removal:?}: {sent:?}");
+        let held = sysdig.held();
+        let calls = sysdig.calls();
+        assert_eq!(
+            held,
+            if prune { vec![42] } else { vec![42, 43] },
+            "{removal:?}: {calls:?}"
+        );
+        assert_eq!(record(ws) == Value::Null, prune, "{removal:?}");
+    }
+}
+
+/// The tip's rules are read from the folder its own configuration names: a
+/// pull request that moves the rules folder does not make production's rule
+/// its own. A folder the tip does not have cannot tell.
+#[test]
+fn the_tips_rules_are_read_where_its_own_configuration_says() {
+    for (rules_at_tip, status) in [(true, "PRODUCTION"), (false, "")] {
+        let sysdig = Sysdig::new(rules_at_tip);
+        let tip = sysdig_rule("Old", status);
+        let ws = workspace(
+            "sysdig",
+            &sysdig.setup(),
+            rules_at_tip.then_some(tip.as_str()),
+        );
+        let ws = ws.path();
+        if rules_at_tip {
+            std::fs::rename(ws.join("objects/rules"), ws.join("detections")).unwrap();
+            std::fs::create_dir_all(ws.join("objects/rules")).unwrap();
+            std::fs::remove_file(ws.join("detections/a.yaml")).unwrap();
+            std::fs::write(
+                ws.join(".opentide/configurations/paths.toml"),
+                "[paths.objects]\nrule = \"detections\"\n",
+            )
+            .unwrap();
+        } else {
+            std::fs::remove_file(ws.join("objects/rules/bystander.yaml")).unwrap();
+            commit(ws);
+        }
+        let folder = if rules_at_tip {
+            "detections"
+        } else {
+            "objects/rules"
+        };
+        for name in ["Old", "New"] {
+            let text = sysdig_rule(name, "DEVELOPMENT");
+            std::fs::write(ws.join(folder).join("a.yaml"), text).unwrap();
+            let sent = sysdig.push(ws);
+            assert_eq!(sent.result.exit, ExitCode::Success, "{folder}: {sent:?}");
+        }
+        assert_eq!(sysdig.held().len(), 2, "{folder}: {:?}", sysdig.calls());
+    }
+}
+
 const CS_RULES: &str = "https://api.eu-1.crowdstrike.com/correlation-rules/entities/rules/v1";
+const CS_LISTING: &str =
+    "https://api.eu-1.crowdstrike.com/correlation-rules/queries/rules/v1?limit=100&offset=0";
 const CS_SECRET: &str = "replayed-credential-value";
 const CS_RULE: &str = "cs-rule-1";
 
-/// The requests a push sends whose block has no stop bound, while the tenant
-/// holds the recorded rule with one. The tip has the rule at *status*; `None`:
-/// not the rule.
-fn crowdstrike_calls(status: Option<&str>) -> Vec<String> {
+/// What a CrowdStrike run is: the status of the tip's rule (`None`: not the
+/// rule), whether `[promotion]` is on, what the change writes, and the run.
+struct Falcon {
+    tip: Option<&'static str>,
+    promotion: bool,
+    change: Change,
+    place: Place,
+}
+
+/// What the change of a [`Falcon`] does.
+#[derive(Clone, Copy, Debug)]
+enum Change {
+    /// The rule without its stop bound, `--strategy PREVIEW`.
+    Unbounded,
+    /// The rule removed, `--strategy RELEASE`.
+    Removed(Removal),
+}
+
+/// The requests a push of the pull request sends whose block has no stop
+/// bound. The tip has the rule at *status*; `None`: not the rule.
+fn crowdstrike_calls(status: Option<&'static str>) -> Vec<String> {
+    let calls = falcon(&Falcon {
+        tip: status,
+        promotion: true,
+        change: Change::Unbounded,
+        place: Place::PullRequest,
+    });
+    assert!(
+        calls.contains(&format!("GET {CS_RULES}?ids={CS_RULE}")),
+        "{calls:?}"
+    );
+    calls
+}
+
+/// The requests *run* sends while the tenant holds the recorded rule with a
+/// stop bound. A removal's dry run says whether they delete it.
+fn falcon(run: &Falcon) -> Vec<String> {
     let cassette =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cassettes/crowdstrike/deploy.json");
     let mut cassette = Cassette::parse(&std::fs::read_to_string(cassette).unwrap()).unwrap();
@@ -430,7 +732,20 @@ fn crowdstrike_calls(status: Option<&str>) -> Vec<String> {
         .to_string(),
     );
     let delete = cassette.interactions[4].clone();
-    cassette.interactions = vec![cassette.interactions[0].clone(), read, delete];
+    let mut listing = read.clone();
+    CS_LISTING.clone_into(&mut listing.request.url);
+    listing.response.body = Body::Text(
+        json!({"meta": {"pagination": {"offset": 0, "limit": 100, "total": 1}}, "errors": [],
+            "resources": [CS_RULE]})
+        .to_string(),
+    );
+    // A push reads no record: it finds the rule by its marker first.
+    let found = match run.place {
+        Place::PullRequest => Vec::new(),
+        Place::Push(_) => vec![listing, read.clone()],
+    };
+    let token = cassette.interactions[0].clone();
+    cassette.interactions = [vec![token], found, vec![read, delete]].concat();
     let proxy = Proxy::start(
         Mode::Replay { cassette },
         Redaction::new([CS_SECRET.to_owned()]),
@@ -442,17 +757,29 @@ fn crowdstrike_calls(status: Option<&str>) -> Vec<String> {
     env.push(("CROWDSTRIKE_CLIENT_SECRET".to_owned(), CS_SECRET.to_owned()));
     let block = "    query: index=main\n    details:\n      trigger: verbose\n      outcome: \
                  detection\n    schedule:\n      frequency: 1h\n      lookback: 2h\n";
-    let tip = status.map(|status| rule("Rule", "crowdstrike", status, block));
+    let tip = (run.tip).map(|status| rule("Rule", "crowdstrike", status, block));
     let ws = workspace(
         "crowdstrike",
         "ssl = true\napi = \"EU-1\"\nclient_id = \"opentide-client\"\nclient_secret = \
          \"$CROWDSTRIKE_CLIENT_SECRET\"\ncustomer_id = \"0123456789ABCDEF-12\"\n",
         tip.as_deref(),
     );
-    write_rule(
-        ws.path(),
-        &rule("Rule", "crowdstrike", "DEVELOPMENT", block),
-    );
+    if !run.promotion {
+        promotion_off(ws.path());
+        commit(ws.path());
+    }
+    let (strategy, prune) = match run.change {
+        Change::Unbounded => ("PREVIEW", false),
+        Change::Removed(removal) => ("RELEASE", removal == Removal::Prune),
+    };
+    let text = |status: &str| rule("Rule", "crowdstrike", status, block);
+    match run.change {
+        Change::Unbounded => write_rule(ws.path(), &text("DEVELOPMENT")),
+        Change::Removed(removal) => {
+            write_rule(ws.path(), &text("DEVELOPMENT"));
+            removal.write(ws.path(), &text);
+        }
+    }
     // What an earlier push of the change recorded: the rule it adopted.
     let dir = ws.path().join(".opentide/inflight/deployment");
     std::fs::create_dir_all(&dir).unwrap();
@@ -467,17 +794,46 @@ fn crowdstrike_calls(status: Option<&str>) -> Vec<String> {
         .unwrap(),
     )
     .unwrap();
-    let sent = push(ws.path(), "crowdstrike", &env);
+    let planned = matches!(run.change, Change::Removed(_))
+        .then(|| dry_run(ws.path(), "crowdstrike", &env, prune).0);
+    let sent = send(ws.path(), "crowdstrike", &env, run.place, strategy, prune);
     let calls: Vec<String> = proxy
         .requests()
         .iter()
         .map(|request| format!("{} {}", request.method, request.url))
         .collect();
-    assert!(
-        calls.contains(&format!("GET {CS_RULES}?ids={CS_RULE}")),
-        "{calls:?} {sent:?}"
-    );
+    let deleted = calls.contains(&format!("DELETE {CS_RULES}?ids={CS_RULE}"));
+    assert!(planned.is_none_or(|kept| kept != deleted), "{sent:?}");
     calls
+}
+
+/// A `DELETION` status and `--prune` keep production's CrowdStrike rule as
+/// they keep its Sysdig rule (#4763), and delete the change's own.
+#[test]
+fn a_crowdstrike_removal_keeps_productions_rule_while_its_shard_is_not_written() {
+    for removal in [Removal::Status, Removal::Prune] {
+        for (tip, promotion, productions) in [
+            (Some("PRODUCTION"), true, true),
+            (Some("STAGING"), true, true),
+            (Some("STAGING"), false, false),
+            (None, true, false),
+        ] {
+            let calls = falcon(&Falcon {
+                tip,
+                promotion,
+                change: Change::Removed(removal),
+                place: Place::PullRequest,
+            });
+            let deletes = (calls.iter())
+                .filter(|call| call.starts_with("DELETE"))
+                .count();
+            assert_eq!(
+                deletes,
+                usize::from(!productions),
+                "{removal:?} {tip:?} {promotion}: {calls:?}"
+            );
+        }
+    }
 }
 
 /// Removing a CrowdStrike stop bound takes a delete and a create: production's
@@ -494,4 +850,30 @@ fn a_crowdstrike_stop_bound_keeps_productions_rule_while_its_shard_is_not_writte
     }
     let calls = crowdstrike_calls(None);
     assert!(calls.contains(&delete), "{calls:?}");
+}
+
+/// A push without `RELEASE` names no target branch. On the default branch the
+/// pushed commit says whether production deploys the rule; on another branch,
+/// the default branch does. Where neither deploys it, the stop bound goes.
+#[test]
+fn a_push_without_release_reads_what_production_deploys_from_the_pushed_commit() {
+    let delete = format!("DELETE {CS_RULES}?ids={CS_RULE}");
+    for (tip, promotion, branch, kept) in [
+        ("STAGING", true, "main", true),
+        ("STAGING", false, "main", false),
+        ("STAGING", false, "topic", false),
+        ("PRODUCTION", false, "topic", true),
+    ] {
+        let calls = falcon(&Falcon {
+            tip: Some(tip),
+            promotion,
+            change: Change::Unbounded,
+            place: Place::Push(branch),
+        });
+        assert_eq!(
+            !calls.contains(&delete),
+            kept,
+            "{tip} {promotion} {branch}: {calls:?}"
+        );
+    }
 }

@@ -92,8 +92,9 @@ impl Sender<'_, '_> {
     /// ([`DeployRequest::keep_bound`]) when this run cannot persist state and
     /// production uses the tenant: a report is found by its title, so after a
     /// rename the one under the old title is production's (deployment 1.20,
-    /// as a Splunk rename's). Unless the rule is this change's alone and
-    /// production does not deploy it there: its copy moves with the rename.
+    /// as a Splunk rename's). Unless production does not deploy the rule there
+    /// and, in a pull or merge request run, it is this change's alone: its copy
+    /// moves with the rename.
     pub(super) fn carbon_black_keeping(
         &self,
         batch: &Batch,
@@ -110,13 +111,14 @@ impl Sender<'_, '_> {
         {
             return request;
         }
-        // The record holds the IOC id, the rule's uuid.
-        let own = self.records()
-            && DeploymentRecord::load(&OsFs, self.workspace.root(), uuid).is_ok_and(|record| {
+        // The record holds the IOC id, the rule's uuid. A push reads none: only
+        // production's own report is not its to move.
+        let own = (!self.records()
+            || DeploymentRecord::load(&OsFs, self.workspace.root(), uuid).is_ok_and(|record| {
                 record.get(PLATFORM, tenant) == Some(uuid)
                     && this_change(self.cx.env)
                         .is_some_and(|change| held_by(&record, PLATFORM, tenant, change))
-            })
+            }))
             && self.not_productions(PLATFORM, tenant, (uuid, uuid));
         if own {
             return request;

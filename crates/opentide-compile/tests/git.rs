@@ -3037,3 +3037,55 @@ fn the_target_tips_files_are_the_folders_at_any_depth() {
         ]
     );
 }
+
+/// On a push the pushed commit is the tip, whatever `origin/main` says; on a
+/// push known to be to another branch, or of a tag, the default branch's tip
+/// is. A run that names neither cannot tell.
+#[test]
+fn a_pushs_tip_is_its_own_commit_or_the_default_branchs() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&top, &["init", "-q", "-b", "main"]);
+    write(&top, "rules/a.yaml", "main\n");
+    commit(&top, "one");
+    git_cmd(&top, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    write(&top, "rules/a.yaml", "pushed\n");
+    commit(&top, "two");
+    write(&top, "rules/a.yaml", "work tree\n");
+    let read = |pairs: &[(&str, &str)]| {
+        let env = |name: &str| {
+            let pair = pairs.iter().find(|(key, _)| *key == name)?;
+            Some(pair.1.to_owned())
+        };
+        git::target_tip_files(&top, &env, "rules").map(|files| files[0].1.clone())
+    };
+    let github = ("GITHUB_ACTIONS", "true");
+    let push = ("GITHUB_EVENT_NAME", "push");
+    let default = ("OPENTIDE_DEFAULT_BRANCH", "main");
+    let on = |reference| ("GITHUB_REF", reference);
+    for (pairs, text) in [
+        (vec![github, push], "pushed\n"),
+        (
+            vec![github, push, on("refs/heads/main"), default],
+            "pushed\n",
+        ),
+        (
+            vec![github, push, on("refs/heads/topic"), default],
+            "main\n",
+        ),
+        (vec![github, push, on("refs/tags/v1"), default], "main\n"),
+    ] {
+        assert_eq!(read(&pairs).as_deref(), Ok(text), "{pairs:?}");
+    }
+    for (pairs, why) in [
+        (vec![github, push, on("refs/tags/v1")], "no default branch"),
+        (
+            vec![github, ("GITHUB_EVENT_NAME", "pull_request")],
+            "no target branch",
+        ),
+        (vec![], "no target branch"),
+    ] {
+        let error = read(&pairs).unwrap_err();
+        assert!(error.contains(why), "{pairs:?}: {error}");
+    }
+}

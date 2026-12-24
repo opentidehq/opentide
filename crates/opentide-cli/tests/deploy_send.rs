@@ -17305,6 +17305,19 @@ impl Default for DerivedRun<'_> {
     }
 }
 
+/// A rule every tip holds: one with no rules folder tells nothing.
+fn bystander() -> (&'static str, String) {
+    (
+        "objects/rules/bystander.yaml",
+        rule(
+            "Bystander",
+            "00000000-0000-4000-8099-0000000004fe",
+            "Another rule.",
+            "  splunk: null\n",
+        ),
+    )
+}
+
 /// [`derived_on_a_release_tenant`], as *run* varies it. A tip file the
 /// pull request's work tree also has (its configuration) is committed at
 /// the tip's text and put back after.
@@ -17355,7 +17368,8 @@ fn derived_run(run: &DerivedRun<'_>) -> (String, String) {
     };
     git(&["init", "-q"]);
     let mut kept = Vec::new();
-    for (file, text) in run.tip {
+    let bystander = bystander();
+    for (file, text) in std::iter::once(&bystander).chain(run.tip) {
         let path = root.join(file);
         kept.push((path.clone(), std::fs::read(&path).ok()));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

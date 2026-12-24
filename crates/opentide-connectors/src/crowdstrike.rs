@@ -2114,8 +2114,8 @@ fn stop_kept(tenant: &str, id: &str, bound: bool) -> DeployWarning {
         format!(
             "rule {id} on tenant {:?} keeps its stop bound: removing one takes deleting the rule \
              and creating it again, {whose}, and this run cannot persist state. The rest of the \
-             update was sent; the production run (--strategy RELEASE on the default branch) \
-             creates the rule again after merge.",
+             update was sent; the next production run (--strategy RELEASE on the default branch) \
+             creates the rule again.",
             tenant.trim()
         ),
     )
