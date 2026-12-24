@@ -518,3 +518,50 @@ fn info_and_a_plan_look_credentials_up_in_the_callers_environment() {
         "{shown}"
     );
 }
+
+/// The reference checker's verdict on each Exabeam block of
+/// `crates/testdata/conformance/exabeam` (`blocks` in `reference.json`, which
+/// `scripts/engine/sync_exabeam_conformance.py` records): `validate` reports
+/// the same codes at the same fields, and what the schema refuses besides (the
+/// record leaves unknown keys out).
+#[cfg(feature = "queries")]
+#[test]
+fn the_exabeam_blocks_have_the_reference_checkers_errors() {
+    use std::collections::BTreeSet;
+    let folder =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/conformance/exabeam");
+    let read = |file: &str| std::fs::read(folder.join(file)).unwrap();
+    let reference: serde_json::Value = serde_json::from_slice(&read("reference.json")).unwrap();
+    let blocks = reference["blocks"].as_array().unwrap();
+    assert!(blocks.len() >= 59, "{}", blocks.len());
+    for block in blocks {
+        let file = block["file"].as_str().unwrap();
+        let expected: BTreeSet<(String, String)> =
+            serde_json::from_value(block["errors"].clone()).unwrap();
+        let rule = ("objects/rules/rule.yaml", read(file));
+        let validation = Workspace::from_files("/ws", [rule])
+            .unwrap()
+            .validate(&ValidateOptions::default());
+        let found: BTreeSet<(String, String)> = validation
+            .report
+            .issues
+            .iter()
+            .map(|issue| (issue.code.clone(), issue.field_path.join(".")))
+            .collect();
+        // Where the schema refuses a field (a required one that is missing),
+        // it is the one to tell.
+        let schema = |path: &String| ("schema_validation".to_owned(), path.clone());
+        let missed: Vec<_> = expected
+            .iter()
+            .filter(|error| !found.contains(error) && !found.contains(&schema(&error.1)))
+            .collect();
+        let new: Vec<_> = found
+            .iter()
+            .filter(|error| error.0 != "schema_validation" && !expected.contains(error))
+            .collect();
+        assert!(
+            missed.is_empty() && new.is_empty(),
+            "{file}: not told: {missed:?}, not the reference's: {new:?}"
+        );
+    }
+}

@@ -11,8 +11,11 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
+use cli::Buffer;
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -286,21 +289,6 @@ fn workspace(status: &str, recorded: Option<&str>) -> tempfile::TempDir {
     dir
 }
 
-/// What the run wrote on stderr.
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// `deploy --platform sentinel_one --strategy <strategy> --all` in `ws`.
 fn deploy(ws: &Path, strategy: &str, env: &Env, registry: &Registry) -> (Sent, String, String) {
     deploy_with(ws, args_of(strategy), env, registry)
@@ -344,7 +332,7 @@ fn deploy_logging(
     let (sent, stderr) = tracing::subscriber::with_default(subscriber(layer), || {
         deploy_in(ws, &args, env, registry)
     });
-    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let log = captured.text();
     (sent, stderr, log)
 }
 
@@ -376,7 +364,7 @@ fn deploy_in(ws: &Path, args: &Args, env: &Env, registry: &Registry) -> (Sent, S
             debug: false,
         },
     );
-    let stderr = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+    let stderr = buffer.text();
     (sent, stderr)
 }
 
@@ -1618,26 +1606,7 @@ fn a_push_that_deploys_nothing_still_fails_on_a_record_it_could_not_fold() {
     let dir = ws.path().join(".opentide/inflight/deployment");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(format!("{UUID}.json")), "{ not json").unwrap();
-    let git = |args: &[&str]| {
-        let output = isolate::command(&mut std::process::Command::new("git"))
-            .args([
-                "-c",
-                "init.defaultBranch=main",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .current_dir(ws.path())
-            .envs([
-                ("GIT_AUTHOR_NAME", "t"),
-                ("GIT_AUTHOR_EMAIL", "t@opentide.invalid"),
-                ("GIT_COMMITTER_NAME", "t"),
-                ("GIT_COMMITTER_EMAIL", "t@opentide.invalid"),
-            ])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-    };
+    let git = |args: &[&str]| isolate::git(ws.path(), args);
     git(&["init", "-q"]);
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "base"]);

@@ -36,7 +36,6 @@ use super::text::{
 use super::vocab::{Enriched, Vocab};
 use crate::json::Json;
 use crate::strategy::StatusStrategy;
-use opentide_schema::vocab::technique;
 
 /// What renders pages: the catalogue, the settings, the vocabularies and
 /// the deployment facts.
@@ -528,17 +527,10 @@ impl Pages<'_, '_> {
         unique(techniques)
             .into_iter()
             .map(|technique| {
-                let wanted = technique::fold(technique);
                 let rules = self
                     .catalog
-                    .rules
-                    .iter()
-                    .filter(|record| {
-                        self.catalog
-                            .rule_techniques_folded(&record.uuid)
-                            .iter()
-                            .any(|found| technique::covers_folded(&wanted, found))
-                    })
+                    .rules_covering(technique)
+                    .into_iter()
                     .map(|record| self.link_to(&record.uuid, from, false))
                     .collect();
                 (technique.clone(), rules)
@@ -955,11 +947,11 @@ impl Pages<'_, '_> {
                 }
             }
         }
-        for record in &self.catalog.rules {
-            if self.catalog.names_objective(&record.uuid, uuid) && !found.contains(&record.uuid) {
-                found.push(record.uuid.clone());
-            }
-        }
+        found.extend(
+            self.catalog
+                .rules_naming(uuid)
+                .map(|record| record.uuid.clone()),
+        );
         let mut ordered: Vec<String> = self
             .catalog
             .rules
@@ -1277,11 +1269,8 @@ impl Pages<'_, '_> {
         }
         let direct: Vec<&Record> = self
             .catalog
-            .rules
-            .iter()
-            .filter(|record| {
-                self.catalog.names_objective(&record.uuid, uuid) && !listed.contains(&record.uuid)
-            })
+            .rules_naming(uuid)
+            .filter(|record| !listed.contains(&record.uuid))
             .collect();
         if !direct.is_empty() {
             rows.push([
@@ -2608,12 +2597,6 @@ impl Pages<'_, '_> {
                 }
             }
         }
-        let detected: Vec<&String> = self
-            .catalog
-            .rules
-            .iter()
-            .flat_map(|record| self.catalog.rule_techniques_folded(&record.uuid))
-            .collect();
         let order = self.vocab.attack_tactics();
         let mut by_tactic: Vec<(String, Vec<&String>)> = Vec::new();
         for technique in used {
@@ -2646,12 +2629,7 @@ impl Pages<'_, '_> {
                 techniques.sort();
                 let gaps: Vec<String> = techniques
                     .iter()
-                    .filter(|technique| {
-                        let wanted = technique::fold(technique);
-                        !detected
-                            .iter()
-                            .any(|found| technique::covers_folded(&wanted, found))
-                    })
+                    .filter(|technique| self.catalog.rules_covering(technique).is_empty())
                     .map(|technique| inline_code(technique))
                     .collect();
                 let done = techniques.len() - gaps.len();

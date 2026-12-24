@@ -28,6 +28,7 @@
 //! `docs/internal/proofs.md` points at it for the exact contracts.
 
 pub mod consts;
+mod source;
 
 use crate::pin::Pin;
 use anyhow::{Context, Result, bail};

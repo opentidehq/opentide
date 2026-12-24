@@ -1,0 +1,35 @@
+# Three kinds on a small workspace: one that passes, one that is known to fail
+# and one that fails.
+[base]
+seed = 1
+threats = 2
+objectives = 2
+rules = 9
+layout = "explicit"
+
+[[known_failure]]
+kind = "known"
+reason = "a defect of the product"
+
+[[kind]]
+id = "passes"
+codes = ["invalid_uuid"]
+severity = "error"
+target = { family = "rule" }
+ops = [{ op = "set", path = "metadata.uuid", value = "bad-{n}" }]
+
+[[kind]]
+id = "known"
+codes = ["duplicate_id"]
+severity = "error"
+target = { family = "rule" }
+per_target = false
+ops = [{ op = "set", path = "metadata.uuid", value = "bad-{n}" }]
+
+[[kind]]
+id = "fails"
+codes = ["duplicate_id"]
+severity = "error"
+target = { family = "rule" }
+per_target = false
+ops = [{ op = "set", path = "metadata.uuid", value = "bad-{n}" }]

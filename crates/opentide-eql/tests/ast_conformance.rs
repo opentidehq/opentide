@@ -3,13 +3,16 @@
 //! without an error has the shape the `.ungram` states, node by node; hand-built trees check
 //! the accessors and that a tree of the wrong shape is reported.
 
+#[path = "../../testdata/corpus_files.rs"]
+mod corpus_files;
+
 use opentide_eql::{SyntaxKind, SyntaxNode, ast, parser};
 
 use opentide_parse::Grammar;
 use opentide_parse::ast::AstNode;
 use opentide_parse::conformance::{Visits, assert_accessors, check};
 use rowan::GreenNodeBuilder;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use SyntaxKind as K;
 
@@ -297,26 +300,7 @@ fn a_tree_of_the_wrong_shape_is_reported() {
 }
 
 fn eql_files() -> Vec<PathBuf> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|e| e == "eql") {
-                out.push(path);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
-        &mut out,
-    );
-    out.sort();
-    out
+    corpus_files::corpus("eql", 150)
 }
 
 #[test]

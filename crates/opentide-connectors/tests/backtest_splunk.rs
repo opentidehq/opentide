@@ -9,10 +9,11 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
-use std::path::Path;
+#[path = "support/stand.rs"]
+mod shared;
+
 use std::time::{Duration, Instant};
 
-use jiff::Timestamp;
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
 use opentide_compile::backtest::{Clock, Observation};
@@ -22,7 +23,7 @@ use opentide_connectors::backtest::{
     Backtester, Bin, BinsRequest, Invocation, NativeRequest, Rows, RowsRequest, SourceEvents,
     SourceRequest,
 };
-use opentide_connectors::connector::{TenantContext, TimeWindow};
+use opentide_connectors::connector::TenantContext;
 use opentide_connectors::credentials::Mode;
 use opentide_connectors::retry::RetryPolicy;
 use opentide_connectors::{
@@ -33,6 +34,8 @@ use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
+use shared::{at, window as span};
+
 const SECRET: &str = "splunk-token-s3cr3t";
 const JOBS: &str = "/servicesNS/nobody/search/search/jobs";
 const JOB: &str = "/servicesNS/nobody/search/search/jobs/1796119200.42";
@@ -42,13 +45,7 @@ const SETUP: &str = "ssl = true\nurl = \"splunk.invalid\"\nport = 8089\napp = \"
 
 /// A fixture's `answer`, as the stand-in serves it.
 fn fixture(name: &str) -> serde_json::Value {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/backtest/splunk")
-        .join(format!("{name}.json"));
-    let whole: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
-    assert_eq!(whole["synthetic"], true, "{name} must say it is synthetic");
-    whole["answer"].clone()
+    shared::answer("splunk", name)
 }
 
 /// A finished job's entry saying it holds `count` results.
@@ -56,17 +53,6 @@ fn job_of(count: usize) -> serde_json::Value {
     let mut entry = fixture("job_done");
     entry["entry"][0]["content"]["resultCount"] = serde_json::json!(count);
     entry
-}
-
-fn at(text: &str) -> Timestamp {
-    text.parse().unwrap()
-}
-
-fn span(from: &str, to: &str) -> TimeWindow {
-    TimeWindow {
-        start: at(from),
-        end: at(to),
-    }
 }
 
 /// One request the tenant received.

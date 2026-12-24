@@ -14,17 +14,20 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
 #[path = "common/output_schema.rs"]
 mod output_schema;
+use cli::Cli;
+use isolate::git;
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use opentide_cli::env::Env;
 use opentide_cli::json::Json;
 use opentide_connectors::connector::BoxFuture;
 use opentide_connectors::transport::{
@@ -42,20 +45,6 @@ const OLD: &str = "Original rule";
 /// A name the rule had earlier in the pull request, which production never
 /// deployed.
 const MIDDLE: &str = "Interim rule";
-
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
 
 /// The stand-in tenant: its saved searches (name to the settings written,
 /// `description` among them), all of
@@ -416,42 +405,15 @@ fn run(
 /// `opentide --json` with *args* in *ws* against *stand*, in the CI
 /// *place*: the exit code, the document and stderr.
 fn cli(stand: &Stand, ws: &Path, args: &[&str], place: &[(&str, &str)]) -> (i32, Json, String) {
-    use opentide_cli::logging::Sink;
-    use opentide_cli::{Host, run as run_cli};
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let _installed = transport::install(Arc::new(stand.clone()));
-    let stderr = Buffer::default();
-    let sink: Sink = Arc::new(Mutex::new(stderr.clone()));
-    let host = Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: sink,
-        cwd: Some(ws.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let command: Vec<String> = std::iter::once("--json")
-        .chain(args.iter().copied())
-        .map(str::to_owned)
-        .collect();
-    let env = Env::from_pairs(
-        isolate::env()
-            .into_iter()
-            .chain([("SPLUNK_TOKEN".to_owned(), TOKEN.to_owned())])
-            .chain(
-                place
-                    .iter()
-                    .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
-            ),
-    );
-    let mut out = Vec::new();
-    let mut err = stderr.clone();
-    let code = run_cli(&command, &env, &host, &mut out, &mut err);
-    let out = output_schema::checked_stdout(String::from_utf8(out).unwrap());
-    let text = String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap();
+    let ran = Cli::at(ws)
+        .env("SPLUNK_TOKEN", TOKEN)
+        .envs(place)
+        .run(&[&["--json"], args].concat());
+    let (out, text) = (output_schema::checked_stdout(ran.stdout), ran.stderr);
     let document = Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{text}"));
-    (code, document, text)
+    (ran.code, document, text)
 }
 
 /// The rule's row's status.
@@ -634,6 +596,31 @@ fn a_push_rename_deletes_the_old_saved_search() {
     );
 }
 
+/// #4653: a person's saved search has the rule's name. The rule fails with a
+/// code of its own, nothing is written, the old name's copy still runs, and a
+/// pull request's record binds nothing its cleanup would later delete.
+#[test]
+fn a_rule_never_takes_a_persons_saved_search() {
+    let ws = workspace("[\"PREVIEW\", \"RELEASE\"]");
+    let stand = Stand::holding(&[(OLD, marked()), (NEW, "Made by hand.".to_owned())]);
+    let place = PUSH;
+    let (code, document, err) = deploy(&stand, ws.path(), &["PREVIEW", "RELEASE"], place);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    assert_eq!(row(&document), "failed", "{}", document.to_compact());
+    let text = document.to_compact();
+    let says = "\"error\":\"splunk_saved_search_name_taken: Splunk already has";
+    assert!(text.contains(says), "{text}");
+    assert_eq!(writes(&stand), Vec::<String>::new());
+    assert_eq!(stand.names(), [OLD, NEW]);
+
+    let ws = workspace("[\"PREVIEW\"]");
+    let (code, _, err) = deploy(&stand, ws.path(), &["PREVIEW"], PR_41);
+    assert_eq!(code, 1, "{err}");
+    assert_eq!(writes(&stand), Vec::<String>::new());
+    let held: serde_json::Value = serde_json::from_str(&record(ws.path())).unwrap_or_default();
+    assert_eq!(held["platforms"]["splunk"]["lab"], serde_json::Value::Null);
+}
+
 /// #4646: a saved search is written in several requests. The one that creates
 /// it is accepted and the one that turns its schedule on refused: the rule
 /// fails, and the record names the saved search the tenant holds. A failure
@@ -663,23 +650,6 @@ fn a_saved_search_written_in_part_is_recorded() {
             assert_eq!(held["platforms"]["splunk"]["lab"], bound, "{held}");
         }
     }
-}
-
-/// Runs git with *args* in *dir*, kept below the scratch folders.
-fn git(dir: &Path, args: &[&str]) {
-    let status = isolate::command(&mut std::process::Command::new("git"))
-        .current_dir(dir)
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
-        .args([
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "init.defaultBranch=main",
-        ])
-        .args(args)
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?}");
 }
 
 /// #4587 on a tenant that accepts `RELEASE`: a pull request renamed the rule

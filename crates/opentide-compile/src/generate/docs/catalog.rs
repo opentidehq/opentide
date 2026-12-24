@@ -1,7 +1,7 @@
 //! The objects a documentation run writes pages for, read into their models,
 //! and the relations between them the pages show.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use indexmap::IndexMap;
 use opentide_schema::error::SchemaError;
@@ -14,7 +14,9 @@ use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::technique;
 use opentide_schema::{PinTable, Pins};
 use opentide_workspace::Index;
-use opentide_workspace::coverage::{IndirectCoverage, IndirectReason, RuleCoverage};
+use opentide_workspace::coverage::{
+    IndirectCoverage, IndirectReason, RuleCoverage, RuleTechniques, rule_technique_index,
+};
 use opentide_workspace::index::fold_uuid;
 use opentide_workspace::lint::stems::MAX_STEM_BYTES;
 
@@ -277,10 +279,13 @@ pub struct Catalog<'i> {
     /// Each rule's `configurations` as written, by UUID.
     written: HashMap<String, crate::json::Json>,
     /// Each rule's techniques, kept apart by where they come from, by UUID.
-    techniques: HashMap<String, opentide_workspace::coverage::RuleTechniques>,
-    /// Each rule's techniques as `rule_techniques` lists them, folded
-    /// (`technique::fold`) once for the coverage checks, by UUID.
-    folded: HashMap<String, Vec<String>>,
+    techniques: HashMap<String, RuleTechniques>,
+    /// The positions in `rules` of the rules that cover each technique, as `rule_techniques`
+    /// lists it, by the technique's id folded (`technique::fold`).
+    covering: HashMap<String, Vec<usize>>,
+    /// The positions in `rules` of the rules whose `detection_model` names each objective
+    /// itself, not a signal of it, by lower-case objective UUID.
+    naming: HashMap<String, Vec<usize>>,
 }
 
 impl<'i> Catalog<'i> {
@@ -366,12 +371,14 @@ impl<'i> Catalog<'i> {
                 .or_insert(position);
         }
         let signal_by_lower = signals_by_lower(&signals, index);
-        let objective_by_lower = objectives_by_lower(&objectives);
         let (coverage, bound, mut implementing) = reuse(index);
         order_by_name(&mut implementing, &rules);
         let indirect = indirect_by_objective(&coverage, &rules);
-        let (techniques, folded) = technique_maps(index);
+        let techniques = rule_technique_index(index).into_iter().collect();
         Ok(Self {
+            objective_by_lower: objectives_by_lower(&objectives),
+            naming: rules_by_objective(&coverage, &rules),
+            covering: rules_by_technique(&techniques, &rules),
             rules,
             objectives,
             threats,
@@ -380,7 +387,6 @@ impl<'i> Catalog<'i> {
             by_lower,
             signal_by_uuid,
             signal_by_lower,
-            objective_by_lower,
             coverage,
             implementing,
             indirect,
@@ -388,7 +394,6 @@ impl<'i> Catalog<'i> {
             relations: Relations::new(index),
             statuses,
             written,
-            folded,
             techniques,
         })
     }
@@ -401,10 +406,20 @@ impl<'i> Catalog<'i> {
         })
     }
 
-    /// [`Self::rule_techniques`], each folded as `technique::covers_folded`
-    /// reads an id: once, when the catalogue is built.
-    pub fn rule_techniques_folded(&self, uuid: &str) -> &[String] {
-        self.folded.get(uuid).map_or(&[], Vec::as_slice)
+    /// The rules that cover `technique` or a sub-technique of it, in catalogue order. Each id a
+    /// rule covers is asked once, not each rule: a page asks for every technique it names.
+    pub fn rules_covering(&self, technique: &str) -> Vec<&Record> {
+        let wanted = technique::fold(technique);
+        let positions: BTreeSet<usize> = self
+            .covering
+            .iter()
+            .filter(|(id, _)| technique::covers_folded(&wanted, id))
+            .flat_map(|(_, positions)| positions.iter().copied())
+            .collect();
+        positions
+            .into_iter()
+            .filter_map(|position| self.rules.get(position))
+            .collect()
     }
 
     /// The techniques a rule covers only through its detection model.
@@ -859,6 +874,9 @@ impl<'i> Catalog<'i> {
                             .threats
                             .iter()
                             .flatten()
+                            // Its own UUID is `threat` in some case: compared before it is
+                            // looked up, each threat's page reads every objective.
+                            .filter(|threat| opentide_core::ids::same_case(threat, uuid))
                             .any(|threat| self.own_uuid(threat) == uuid)
                     {
                         self.add_objective(&mut graph, &objective.uuid);
@@ -926,12 +944,14 @@ impl<'i> Catalog<'i> {
         }
     }
 
-    /// Whether the rule's `detection_model` names the objective `objective` (a UUID in any
-    /// case), not a signal of it.
-    pub fn names_objective(&self, rule: &str, objective: &str) -> bool {
-        self.coverage.get(rule).is_some_and(|covered| {
-            covered.scope.is_none() && opentide_core::ids::same_case(&covered.direct, objective)
-        })
+    /// The rules whose `detection_model` names the objective `objective` (a UUID in any case),
+    /// not a signal of it, in catalogue order.
+    pub fn rules_naming(&self, objective: &str) -> impl Iterator<Item = &Record> {
+        self.naming
+            .get(opentide_core::ids::fold_case(objective).as_ref())
+            .into_iter()
+            .flatten()
+            .filter_map(|position| self.rules.get(*position))
     }
 
     /// The objective `uuid` names in any case, the first of its UUID.
@@ -1019,10 +1039,7 @@ impl<'i> Catalog<'i> {
                 linked.insert(rule);
             }
         }
-        for rule in &self.rules {
-            if !self.names_objective(&rule.uuid, uuid) {
-                continue;
-            }
+        for rule in self.rules_naming(uuid) {
             graph.add_node(&rule.uuid, &rule.name, "rule");
             if !linked.contains(&rule.uuid) {
                 graph.add_edge(uuid, &rule.uuid, Some("implements"), false);
@@ -1212,30 +1229,45 @@ fn rule_model(document: &opentide_schema::node::Document) -> Result<RuleModel, P
     }
 }
 
-/// Each rule's techniques by where they come from, and the same folded for the coverage checks.
-fn technique_maps(
-    index: &Index,
-) -> (
-    HashMap<String, opentide_workspace::coverage::RuleTechniques>,
-    HashMap<String, Vec<String>>,
-) {
-    let techniques: HashMap<String, opentide_workspace::coverage::RuleTechniques> =
-        opentide_workspace::coverage::rule_technique_index(index)
-            .into_iter()
-            .collect();
-    let folded = techniques
-        .iter()
-        .map(|(uuid, found)| {
-            let ids = found
-                .own
-                .iter()
-                .chain(&found.inherited)
-                .map(|id| technique::fold(id))
-                .collect();
-            (uuid.clone(), ids)
-        })
-        .collect();
-    (techniques, folded)
+/// The rules that cover each technique, by its id folded for the coverage checks, each list in
+/// the catalogue's order.
+fn rules_by_technique(
+    techniques: &HashMap<String, RuleTechniques>,
+    rules: &[Record],
+) -> HashMap<String, Vec<usize>> {
+    let mut covering: HashMap<String, Vec<usize>> = HashMap::new();
+    for (position, rule) in rules.iter().enumerate() {
+        let Some(found) = techniques.get(&rule.uuid) else {
+            continue;
+        };
+        for id in found.own.iter().chain(&found.inherited) {
+            covering
+                .entry(technique::fold(id))
+                .or_default()
+                .push(position);
+        }
+    }
+    covering
+}
+
+/// The rules whose `detection_model` is each objective itself, by lower-case objective UUID,
+/// each list in the catalogue's order.
+fn rules_by_objective(
+    coverage: &HashMap<String, RuleCoverage>,
+    rules: &[Record],
+) -> HashMap<String, Vec<usize>> {
+    let mut naming: HashMap<String, Vec<usize>> = HashMap::new();
+    for (position, rule) in rules.iter().enumerate() {
+        if let Some(covered) = coverage.get(&rule.uuid)
+            && covered.scope.is_none()
+        {
+            naming
+                .entry(covered.direct.clone())
+                .or_default()
+                .push(position);
+        }
+    }
+    naming
 }
 
 /// The library signals by lower-case UUID: the record of the definition that is the first

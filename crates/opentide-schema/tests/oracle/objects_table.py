@@ -1,6 +1,6 @@
 """Write objects_table.json: what the Pydantic models reports for each case of objects_cases.toml.
 
-Run it with the Pydantic models' interpreter (tests/corpora/oracle.in, tests/corpora/README.md):
+Run it with the Pydantic models' interpreter (one with `opentide==0.28.1` installed):
 
     <oracle python> crates/opentide-schema/tests/oracle/objects_table.py
 

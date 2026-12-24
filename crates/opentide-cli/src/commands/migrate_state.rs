@@ -602,6 +602,10 @@ mod tests {
         let git = std::process::Command::new("git")
             .args(["init", "-q"])
             .current_dir(dir.path())
+            // A git hook running the tests exports these.
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
             .status();
         if !git.is_ok_and(|status| status.success()) {
             return;

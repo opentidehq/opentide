@@ -45,6 +45,7 @@ members = [
     "crates/opentide-fuzz-engine",
     "bindings/python",
     "bindings/node",
+    "crates/opentide-ci-anchor",
     "xtask/verus",
     "xtask",
 ]
@@ -179,9 +180,8 @@ rowan = "0.17.0"
 # xtask/verus.toml pins: Verus refuses a vstd of another commit, and
 # `cargo xtask verify` refuses a pin this line does not match.
 vstd = "=0.0.0-2026-11-29-0413"
-# The syntax crate Verus's own macros parse `verus!` with, for `cargo xtask
-# verus-migrate` (xtask/verus/src/migrate, #4116) alone: it moves exec code out of
-# `verus!` into `#[verus_spec]` by the spans this parses. The release `vstd`'s
+# The syntax crate Verus's own macros parse `verus!` with, for the proof
+# driver alone (xtask/verus: `verify --compare`, `verusdoc`). The release `vstd`'s
 # `verus_builtin_macros` locks: pinned exactly, so a Verus upgrade moves it on
 # purpose (Cargo.lock holds one `verus_syn`).
 verus_syn = { version = "=0.0.0-2026-11-01-0251", features = ["full", "visit", "visit-mut", "extra-traits"] }
@@ -363,6 +363,7 @@ format_push_string = "allow" # an allocation per diagnostic message; not a hot p
 needless_raw_string_hashes = "allow" # fixtures keep `r#"` so they can gain a quote
 items_after_statements = "allow" # a OnceLock cache sits next to its one use
 single_match_else = "allow" # style, at 10 sites
+disallowed_methods = "allow" # clippy.toml's list is for the library crates that warn on it at their root
 assert_is_empty = "allow" # new in clippy 1.99: 196 test sites of `assert!(v.is_empty())`, whose rewrite `assert_eq!(v, [] as [T; 0])` names each element type
 
 [profile.release]
@@ -420,15 +421,34 @@ debug-assertions = true
 overflow-checks = true
 panic = "abort"
 
-# Dependencies optimised in dev and test builds; workspace crates stay at
-# opt-level 0 with full debuginfo. The tests spend most of their time in toml,
-# serde and regex: opt-level 1 cuts the suite from ~100s to ~26s of
-# test time on 4 cores, as fast as 2 for less compile time. Line tables keep
-# file:line in a dependency's backtrace frames at a third less target/ than full
-# debuginfo. CI caches the dependencies (Swatinem/rust-cache).
-[profile.dev.package."*"]
-opt-level = 1
+# Line tables only: a backtrace has file:line, at a third less target/ than full debuginfo. A
+# debugger that needs the variables: CARGO_PROFILE_DEV_DEBUG=2.
+[profile.dev]
 debug = "line-tables-only"
+
+# Dev and test builds: the workspace at opt-level 0, its dependencies at 1, since the tests spend
+# most of their time in toml, serde and regex (the suite in a quarter of the time, and 2 is no
+# faster).
+[profile.dev.package]
+"*" = { opt-level = 1 }
+# Every query parser runs on it: a quarter off the language crates' tests.
+opentide-parse = { opt-level = 1 }
+# The slowest proc macros to compile, which run for moments: optimised, they held up the first
+# crate of every build, and a compiler cache holds no proc macro.
+clap_derive = { opt-level = 0 }
+garde_derive = { opt-level = 0 }
+schemars_derive = { opt-level = 0 }
+serde_derive = { opt-level = 0 }
+strum_macros = { opt-level = 0 }
+thiserror-impl = { opt-level = 0 }
+tracing-attributes = { opt-level = 0 }
+verus_builtin_macros = { opt-level = 0 }
+verus_prettyplease = { opt-level = 0 }
+verus_state_machines_macros = { opt-level = 0 }
+verus_syn = { opt-level = 0 }
+yoke-derive = { opt-level = 0 }
+zerofrom-derive = { opt-level = 0 }
+zerovec-derive = { opt-level = 0 }
 
 # Two crates with a WASI backend (vendor/README.md). memmap2: gix reads git objects,
 # packs and the index through memmap2, which has no mmap on WASI preview 1,

@@ -60,6 +60,7 @@ mod debug;
 mod fuel;
 mod green;
 mod input;
+mod kinds;
 mod memo;
 mod parser;
 mod quote;

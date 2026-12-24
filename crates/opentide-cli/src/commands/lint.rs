@@ -164,7 +164,7 @@ fn run_lint(
             .map(|check| check as &dyn opentide_workspace::lint::LintQueryCheck),
         selected: None,
     };
-    ws.lint(Some(&OsFs), &options)
+    ws.lint_just_opened(Some(&OsFs), &options)
 }
 
 /// The envelope a lint run reports, before any rendering.

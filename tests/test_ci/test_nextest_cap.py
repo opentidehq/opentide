@@ -29,8 +29,8 @@ def step_env(path: Path, job: str, name: str) -> dict[str, str]:
 
 
 def test_the_pull_requests_run_has_the_nightlys_cap() -> None:
-    nightly = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))
-    cap = nightly["jobs"]["mutants"]["env"]["MUTANTS_TEST_AS_MB"]
+    nightly = yaml.safe_load((ROOT / ".github/workflows/mutants.yml").read_text(encoding="utf-8"))
+    cap = nightly["jobs"]["shards"]["env"]["MUTANTS_TEST_AS_MB"]
     ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     runs = [
         step
