@@ -546,7 +546,7 @@ def test_the_nightlys_features_are_a_full_runs() -> None:
         ("src/opentide/_native/models.pyi", {"stubs"}),
         ("xtask/src/stubs.rs", {"stubs", "wiring"}),
         ("src/opentide/data/pins/specifications.toml", {"vocab"}),
-        ("data/specifications.lock.json", {"vocab"}),
+        ("data/specifications.lock.json", {"vocab", "fields"}),
         ("xtask/src/vocab/sync.rs", {"vocab", "wiring"}),
         ("crates/opentide-schema/src/objects/tide.rs", {"fields", "stubs", "verify", "wiring"}),
         ("xtask/src/spec_fields.rs", {"fields", "wiring"}),

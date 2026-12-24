@@ -282,6 +282,8 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
     "fields": (
         "crates/opentide-schema/src/objects/*",
         "crates/opentide-schema/src/platforms.rs",
+        # The commit of the specifications it reads.
+        "data/specifications.lock.json",
         "xtask/src/spec_fields.rs",
     ),
     # `cargo xtask stubs --check` (the `stubs` job): the committed stubs of
