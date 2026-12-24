@@ -59,7 +59,7 @@ pub const KNOWN: [Known; 4] = [
     },
     Known {
         bug: "A pull request that renames a rule is never staged on Splunk once an earlier pull \
-              request staged the rule and merged: the merged one stays listed on the copy, and \
+              request staged the rule and merged (#4694): the merged one stays listed on the copy, and \
               `decide` in crates/opentide-cli/src/commands/deploy_send/splunk_rename.rs takes it \
               for another open one. The row says `skipped` (docs/cli/deploy.md: \"when the \
               record's binding also lists another open change\").",
@@ -76,7 +76,7 @@ pub const KNOWN: [Known; 4] = [
     },
     Known {
         bug: "Turning off a rule a person deleted makes it again, turned off, where opentide \
-              should say `external_id_missing` and forget the id (deployment-state 1.22, \"Deploy \
+              should say `external_id_missing` and forget the id (#4695; deployment-state 1.22, \"Deploy \
               decisions\", row 3b): `sentinel_one_request` in \
               crates/opentide-connectors/src/deploy.rs sends an update whatever the rule's \
               status.",
