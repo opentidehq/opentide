@@ -4961,3 +4961,22 @@ fn graylog_validate_sends_the_recorded_requests() {
     }
     assert_eq!(replay.proxy.verify(), Vec::new());
 }
+
+/// A listed definition whose marker's member is there in another shape can't
+/// be told from the rule's own copy: the lookup fails, nothing is created.
+#[test]
+fn a_listed_marker_member_of_another_type_fails_the_lookup_and_creates_nothing() {
+    let odd = [
+        serde_json::json!({"id": FIRST, "tags": [], "description": {"text": "x"}}),
+        serde_json::json!({"id": FIRST, "tags": format!("opentide.{UUID}"), "description": ""}),
+        serde_json::json!({"id": FIRST, "tags": [{"name": "x"}], "description": ""}),
+        serde_json::json!({"id": 7, "tags": [], "description": format!("opentide: {UUID}")}),
+    ];
+    for definition in odd {
+        let request = adopting(UUID, Operation::Create, Version(7, 2, 2));
+        let (outcome, requests) = deployed_to(std::slice::from_ref(&definition), &request);
+        assert!(!wrote(&requests), "{definition}: {:?}", seen(&requests));
+        let failed = outcome.unwrap_err();
+        assert_eq!(failed.failure.code, "graylog_rule_lookup_failed");
+    }
+}

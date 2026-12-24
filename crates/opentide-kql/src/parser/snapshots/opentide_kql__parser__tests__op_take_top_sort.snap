@@ -85,3 +85,5 @@ SOURCE_FILE@0..101
         SORT_ITEM@100..101
           NAME_REF@100..101
             IDENT@100..101 "a"
+errors:
+99..100: expected `by` (expected `by`)

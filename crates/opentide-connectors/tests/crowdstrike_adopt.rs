@@ -61,6 +61,9 @@ struct State {
     /// The ids of the rules held with a `stop_on` bound set, which an update
     /// that sets none deletes and creates again.
     stopped: Vec<String>,
+    /// What the rule [`HELD`] is read back with as its `description`, instead
+    /// of the text held.
+    odd_description: Option<Value>,
 }
 
 struct Fake(Arc<Mutex<State>>);
@@ -111,6 +114,9 @@ impl Respond for Fake {
                             "name": "Renamed on the console",
                             "description": description,
                         });
+                        if let Some(odd) = state.odd_description.as_ref().filter(|_| id == HELD) {
+                            rule["description"] = odd.clone();
+                        }
                         if state.stopped.contains(id) {
                             rule["operation"] = json!({"stop_on": "2027-01-01T00:00:00Z"});
                         }
@@ -1348,6 +1354,28 @@ async fn a_recorded_rule_an_earlier_listing_holds_is_listed_again_before_it_coun
     let count = |what: &str| calls.iter().filter(|call| *call == what).count();
     // The one `POST` is the other rule's.
     assert_eq!((count("LIST"), count("POST")), (2, 1), "{calls:?}");
+}
+
+/// A listed rule whose description is there but is no text can't be told from
+/// the rule's own copy: the lookup fails and nothing is created beside it.
+#[tokio::test]
+async fn a_listed_description_that_is_not_text_fails_the_lookup_and_creates_nothing() {
+    for odd in [json!([described(UUID)]), json!({"text": "x"}), json!(7)] {
+        let run = Run::new().await;
+        run.hold(TWIN, &described(OTHER_UUID));
+        run.hold(HELD, &described(UUID));
+        run.state.lock().unwrap().odd_description = Some(odd.clone());
+        let sent = run
+            .send(&run.platform(), &adoption(Operation::Create))
+            .await;
+        assert_eq!(
+            run.calls().await,
+            ["LIST", "READ twin-0002,held-0001"],
+            "{odd}"
+        );
+        let failed = sent.unwrap_err();
+        assert_eq!(failed.failure.code, crowdstrike::RULE_LOOKUP_FAILED);
+    }
 }
 
 /// A marker that is no UUID names no rule: two rules that carry the same one

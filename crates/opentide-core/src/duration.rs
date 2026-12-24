@@ -1081,8 +1081,9 @@ pub fn elastic_format(total: u64) -> String {
 /// seconds.
 ///
 /// Proved: `Ok` exactly when the duration is positive and at most
-/// [`ELASTIC_MAX_SECONDS`], and the text reads back as the same seconds:
-/// `elastic_seconds(elastic_date_math(v)) == elastic_seconds(v)`.
+/// [`ELASTIC_MAX_SECONDS`]; the text is the canonical one for those seconds
+/// (`elastic_text`: `PT60M` and `60m` are both `1h`), and it reads back as the
+/// same seconds: `elastic_seconds(elastic_date_math(v)) == elastic_seconds(v)`.
 ///
 /// # Errors
 ///
@@ -1090,6 +1091,7 @@ pub fn elastic_format(total: u64) -> String {
 #[verus_spec(r =>
     ensures
         r is Ok == (elastic_spec(value@, false) is Ok),
+        r matches Ok(text) ==> text@ == elastic_text(elastic_spec(value@, false)->Ok_0 as nat),
         r matches Ok(text) ==> elastic_spec(text@, false) == elastic_spec(value@, false),
 )]
 pub fn elastic_date_math(value: &str) -> Result<String, DurationError> {

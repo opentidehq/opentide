@@ -1703,3 +1703,50 @@ fn carbon_black_the_org_key_is_one_segment_of_the_path_it_is_asked_for_by() {
     );
     assert_eq!(received[0].url.query(), None);
 }
+
+/// The first rule's report with a member of another type can't be told from
+/// someone else's report: the rule fails and no second report is created.
+#[test]
+fn carbon_black_a_report_member_of_another_type_fails_the_rule_and_writes_nothing() {
+    type Change = fn(&mut serde_json::Value);
+    let changes: [Change; 4] = [
+        |held| held["title"] = serde_json::json!({"text": "x"}),
+        |held| held["iocs_v2"] = serde_json::json!({"items": []}),
+        |held| held["iocs_v2"][0] = serde_json::json!("x"),
+        |held| held["iocs_v2"][0]["id"] = serde_json::json!(7),
+    ];
+    for change in changes {
+        let mut held = first_rules_report();
+        change(&mut held);
+        let (tenant, outcome) = first_rule_over(lookup_of(&["report-1"], &[&held]));
+        assert_eq!(tenant.verify(), Vec::new());
+        let failed = outcome.unwrap_err();
+        assert!(
+            failed.failure.message.contains("so nothing was written"),
+            "{failed:?}"
+        );
+    }
+}
+
+/// A watchlist that lists an id that is no text is not written back: the id
+/// would be dropped from it.
+#[test]
+fn carbon_black_a_report_id_that_is_not_text_fails_the_rule_and_writes_nothing() {
+    let mut interactions = lookup_of(&["report-other"], &[]);
+    let Body::Text(listed) = &interactions[0].response.body else {
+        panic!("the watchlists' answer is text");
+    };
+    let mut listed: serde_json::Value = serde_json::from_str(listed).unwrap();
+    listed["results"][0]["report_ids"] = serde_json::json!(["report-other", 7]);
+    interactions[0].response.body = Body::Text(listed.to_string());
+    let (tenant, outcome) = first_rule_over(interactions);
+    assert_eq!(tenant.verify(), Vec::new());
+    let failed = outcome.unwrap_err();
+    assert!(
+        failed
+            .failure
+            .message
+            .contains("lists report ids that are not text"),
+        "{failed:?}"
+    );
+}

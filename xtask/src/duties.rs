@@ -182,7 +182,7 @@ pub const TABLE: &[Row] = &[
         ("exabeam", Kept("docs/cli/diagnostics.md#exabeam_schedule_retained")),
         // A `run_frequency` the block no longer names is Google's to keep (deploy.md#unchanged-rules).
         ("google_secops", Test("crates/opentide-connectors/tests/google_secops_failures.rs::a_scope_the_block_no_longer_names_is_cleared")),
-        ("datadog", Missing("#4778: `calculatedFields` removed beside a kept schedule is left out of the `PUT`, not sent as `[]` (that Datadog then keeps them is assumed)")),
+        ("datadog", Test("crates/opentide-connectors/tests/datadog.rs::an_update_clears_what_the_rule_no_longer_has")),
     ]},
     Row { duty: Duty::LimitsChecked, cells: &[
         ("sentinel", Test("crates/opentide-schema/src/objects/platform/sentinel.rs::entity_mapping_limits")),

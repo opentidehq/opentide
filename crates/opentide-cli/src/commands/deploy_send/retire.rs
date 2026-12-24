@@ -5,6 +5,7 @@ use opentide_compile::plan;
 use opentide_compile::state_plan::Settings;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{DeployRequest, Deployer, Operation};
+use opentide_connectors::deploy::outcome::{Plan, RuleOutcome, Unwritten, settle};
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_workspace::state::inflight::DeploymentRecord;
 use opentide_workspace::state::shard::{Shard, StateError};
@@ -320,8 +321,17 @@ impl Sender<'_, '_> {
         let answer = self
             .block(async { Ok(deployer.deploy(context, request).await) })
             .map_err(|error| raised(&error))?;
-        match answer {
-            Ok(done) => {
+        // Settled as every deploy's is: what each answer means is decided once.
+        let adopts = self.adopts_by_marker(platform);
+        let answer = answer.map(|done| super::tenant::echoed(adopts, request, done));
+        let plan = Plan {
+            stored: Some(&request.rule_id),
+            keeps: super::tenant::keeps_of(platform),
+            refusal: None,
+            absent_on_not_found: a_404_is_gone(platform),
+        };
+        match settle(answer, &plan) {
+            RuleOutcome::Done { done, applied, .. } => {
                 // Not the retired rule: its read-back leaves them (#4594).
                 result.kept_copies = kept_copies(&done);
                 for warning in &done.warnings {
@@ -342,21 +352,18 @@ impl Sender<'_, '_> {
                         tracing::warn!(name = warning.message.as_str(), "{}", code);
                     }
                 }
-                // The connector read the tenant's own "no such rule": nothing
-                // was deleted, as on a status-driven delete (#3910).
-                if done.gone() {
-                    result.skip(gone_reason(&done));
+                // Nothing was deleted, as on a status-driven delete (#3910): a
+                // rule found gone is forgotten below, and one kept is not.
+                if let Some(Unwritten::Kept | Unwritten::Waits) =
+                    super::render::skip_unwritten(result, applied, &done)
+                {
+                    return Ok(());
                 }
             }
             // Gone already: nothing to retire, and nothing to keep. A
             // Defender rule opentide 1.0.0 deployed under the bare uuid may
             // still run, so the row names the id asked for (#1886).
-            Err(failed)
-                if failed.failure.status == Some(404)
-                    && failed.failure.code
-                        != opentide_connectors::microsoft_defender::ROUTE_NOT_FOUND
-                    && a_404_is_gone(platform) =>
-            {
+            RuleOutcome::Absent(_) => {
                 if PlatformId::parse(platform) == Some(PlatformId::MicrosoftDefender) {
                     result.skip(&format!(
                         "no rule {} on the tenant",
@@ -368,13 +375,16 @@ impl Sender<'_, '_> {
             }
             // A lookup by marker that found no file: nothing to delete, and
             // never "already gone" (a copy without the marker may run).
-            Err(failed)
+            RuleOutcome::RuleFailed { error, .. }
                 if request.adopt
-                    && failed.failure.code == opentide_connectors::deploy::adopt::MISSING =>
+                    && error.failure.code == opentide_connectors::deploy::adopt::MISSING =>
             {
-                result.skip(&failed.failure.message);
+                result.skip(&error.failure.message);
             }
-            Err(failed) => return Err(coded_failure(failed)),
+            RuleOutcome::RuleFailed { error, .. }
+            | RuleOutcome::Refused { error, .. }
+            | RuleOutcome::TenantFailed { error, .. }
+            | RuleOutcome::Interrupted { error, .. } => return Err(coded_failure(error)),
         }
         match binding {
             Binding::Record { .. } => self.forget_recorded(result, platform, tenant),

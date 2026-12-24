@@ -296,10 +296,11 @@ jobs:
 
   # Random histories of pull requests and deploys, against vendors in memory
   # that remember (crates/opentide-cli/tests/deploy_model.rs): a pull request
-  # plays the same ten a platform and layout, this plays 300 others. A failure
+  # plays the same few a platform and layout, this plays 300 others. A failure
   # prints its shrunk history, ready to pin, and the command that plays it
   # again. `cargo test`, because nextest's default profile ends a test after
-  # five minutes.
+  # five minutes, and a process for each platform, because the histories of one
+  # process play one at a time (86 minutes for all, a quarter of that in four).
   deploy-histories:
     name: Random deploy histories (300 a platform)
     runs-on: ubuntu-latest
@@ -326,7 +327,13 @@ jobs:
           tools: sccache@0.19.0
           cache: full-set-${{ runner.os }}
       - name: Random histories of deploys
-        run: cargo test --locked -p opentide-cli --test deploy_model random_histories
+        shell: bash
+        run: |
+          histories() { cargo test --locked -p opentide-cli --test deploy_model -- "$@"; }
+          export -f histories
+          histories --list | sed -n 's/^\(random_histories_of_.*\): test$/\1/p' > platforms.txt
+          grep -q . platforms.txt
+          xargs -P 4 -I {} bash -c 'histories --exact {}' < platforms.txt
 
   # The incremental analysis against a fresh server after random edit
   # sequences (#1777): the pull request gate runs 200 of them in the

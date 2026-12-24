@@ -170,6 +170,10 @@ mod tests {
             ("count", true),
             ("where", false),
             ("by", false),
+            // Kusto's reserved words are no names (#4812).
+            ("string", false),
+            ("first", false),
+            ("kind", false),
             ("true", false),
             ("null", false),
             ("a b", false),
