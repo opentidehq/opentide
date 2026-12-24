@@ -345,12 +345,8 @@ fn check(args: &ThroughputArgs, counts: &[Count], environment: &str) -> Result<b
         if verdict.fails() {
             ok &= !args.check;
         }
-        if verdict == Verdict::Under {
-            println!(
-                "::notice::throughput: {} {} is under its budget ({change}): a gain to record \
-                 (docs/engine/THROUGHPUT.md, \"Record the budgets\")",
-                c.language, c.key
-            );
+        if let Some(notice) = gain(c, verdict, &change) {
+            println!("{notice}");
         }
     }
     // A budget no pass counted: a language or a pass gone from the bench.
@@ -675,6 +671,18 @@ impl Verdict {
             Self::Missing => "**no budget**",
         }
     }
+}
+
+/// The notice of a count under its budget by *change*, for the pull request's
+/// page on GitHub: it passes, and its budget is to be recorded.
+fn gain(count: &Count, verdict: Verdict, change: &str) -> Option<String> {
+    (verdict == Verdict::Under).then(|| {
+        format!(
+            "::notice::throughput: {} {} is under its budget ({change}): a gain to record \
+             (docs/engine/THROUGHPUT.md, \"Record the budgets\")",
+            count.language, count.key
+        )
+    })
 }
 
 #[expect(
@@ -1357,6 +1365,27 @@ fn=(1)
             let verdict = judge("parse_corpus", count, 1_000_000, pinned);
             assert_eq!(verdict, expected, "{pass} {change}%");
             assert_eq!(verdict.fails(), change > 0.0, "{pass} {change}%");
+        }
+    }
+
+    #[test]
+    fn a_gain_alone_is_a_notice() {
+        let count = Count {
+            language: "kql".into(),
+            key: "parse_corpus".into(),
+            instructions: 900,
+            runs: vec![900],
+            bytes: 1,
+        };
+        assert_eq!(
+            gain(&count, Verdict::Under, "-10.0%").as_deref(),
+            Some(
+                "::notice::throughput: kql parse_corpus is under its budget (-10.0%): a gain to \
+                 record (docs/engine/THROUGHPUT.md, \"Record the budgets\")"
+            )
+        );
+        for quiet in [Verdict::Within, Verdict::Over, Verdict::Missing] {
+            assert_eq!(gain(&count, quiet, "+0.0%"), None);
         }
     }
 
