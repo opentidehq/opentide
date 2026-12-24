@@ -57,7 +57,7 @@ fn pr(number: u64) -> Change {
 #[test]
 fn every_valid_fixture_loads_and_renders_back_byte_for_byte() {
     let valid = fixtures("valid");
-    assert_eq!(valid.len(), 4);
+    assert_eq!(valid.len(), 5);
     for (name, text) in valid {
         let fs = MemoryFs::new();
         put(&fs, &name, &text);
@@ -117,6 +117,56 @@ fn the_second_valid_fixture_keeps_its_merged_change_and_displaced_id() {
     assert!(!record.is_empty());
 }
 
+/// `joined` (#4780): a record may hold nothing else, what it says of a rule
+/// is known with the rest, and clearing it empties the record.
+#[test]
+fn the_fifth_valid_fixture_holds_only_the_policies_joined_beside_the_shard() {
+    const JOINED: &str = "00000000-0000-4000-8003-000000000045";
+    let fs = MemoryFs::new();
+    let (name, text) = fixtures("valid").remove(4);
+    put(&fs, &name, &text);
+    let mut record = DeploymentRecord::load(&fs, Path::new(WS), JOINED).expect("loads");
+    assert!(record.platforms.is_empty() && !record.is_empty());
+    let known = record.sysdig_known(" sysdig-lab ");
+    assert_eq!(known.len(), 1);
+    assert_eq!(known[0].0, "20541");
+    assert_eq!(known[0].1.policies, [7, 12]);
+    assert!(record.sysdig_known("other").is_empty());
+    let before = record.clone();
+    let none = json!({"id": "1", "name": "A", "policies": []});
+    let error = record
+        .set_joined("sysdig-lab", vec![none])
+        .expect_err("no policy");
+    assert_eq!(error.code, "deployment_state_shape");
+    assert!(error.message.contains("names no policy"), "{error}");
+    assert_eq!(record, before);
+    record
+        .set_joined(" sysdig-lab ", Vec::new())
+        .expect("clears");
+    assert!(record.is_empty());
+}
+
+/// All the record says of a tenant's Sysdig rules, the binding first.
+#[test]
+fn every_section_says_which_policies_a_sysdig_rule_is_in() {
+    let entry = |id: &str, policy: i64| json!({"id": id, "name": "A", "policies": [policy]});
+    let mut record = read(&record_text(|_| {})).expect("reads");
+    let bound = sysdig::SysdigBinding::new("1", sysdig::Recorded::new("A", vec![1]));
+    record.bind_sysdig("t", &bound, pr(1)).expect("binds");
+    record
+        .set_displaced("sysdig", "t", vec![entry("2", 2)])
+        .expect("sets");
+    record
+        .set_duplicates("sysdig", "t", vec![entry("3", 3)])
+        .expect("sets");
+    record.set_joined("t", vec![entry("4", 4)]).expect("sets");
+    let known: Vec<_> = (record.sysdig_known("t").into_iter())
+        .map(|(id, recorded)| (id, recorded.policies))
+        .collect();
+    let of = |id: &str, policy: i64| (id.to_owned(), vec![policy]);
+    assert_eq!(known, [of("1", 1), of("2", 2), of("3", 3), of("4", 4)]);
+}
+
 /// What the specification's fixture script expects of each invalid file:
 /// the file name it is checked under, and the code.
 fn expected(name: &str) -> (&'static str, &'static str) {
@@ -141,7 +191,7 @@ fn expected(name: &str) -> (&'static str, &'static str) {
 #[test]
 fn every_invalid_fixture_fails_with_its_code_and_names_the_file() {
     let invalid = fixtures("invalid");
-    assert_eq!(invalid.len(), 20);
+    assert_eq!(invalid.len(), 24);
     for (name, text) in invalid {
         let (file, code) = expected(&name);
         let fs = MemoryFs::new();

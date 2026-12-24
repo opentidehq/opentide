@@ -1079,6 +1079,18 @@ fn pruned_across_tenants(
     promotion: bool,
     status: &str,
 ) -> (Vec<String>, Vec<bool>) {
+    let (tenants, marked, _) = pruned_beside((platform, setup, block), promotion, status, None);
+    (tenants, marked)
+}
+
+/// [`pruned_across_tenants`] beside an inflight id record of the rule whose
+/// text is *record*, and the run's warnings.
+fn pruned_beside(
+    (platform, setup, block): (&'static str, &str, &str),
+    promotion: bool,
+    status: &str,
+    record: Option<&str>,
+) -> (Vec<String>, Vec<bool>, Vec<String>) {
     let block = block.replace("STATUS", status);
     let ws = workspace(
         platform,
@@ -1099,6 +1111,11 @@ fn pruned_across_tenants(
         format!("[promotion]\nenabled = {promotion}\npromotion_target = \"PRODUCTION\"\n"),
     )
     .unwrap();
+    if let Some(record) = record {
+        let folder = ws.path().join(".opentide/inflight/deployment");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(format!("{GONE}.json")), record).unwrap();
+    }
     deleted_in_last_commit(ws.path(), "gone.yaml");
     let (registry, recorder) = recorder(platform, Vec::new());
     let (sent, _) = deploy(ws.path(), &release(platform, true), &registry);
@@ -1109,7 +1126,83 @@ fn pruned_across_tenants(
             .collect(),
         _ => Vec::new(),
     };
-    (tenants, recorder.only_marked.lock().unwrap().clone())
+    let marked = recorder.only_marked.lock().unwrap().clone();
+    (tenants, marked, warnings(&sent))
+}
+
+/// #4794: the delete sent again when a retired rule's file goes leaves the
+/// copy another open pull request staged, which the inflight id record binds:
+/// on a tenant that takes only staging under any name, on one that accepts
+/// `RELEASE` at the address the delete goes to. A merged change's copy goes,
+/// and with a record that does not read the staging tenant's retirement fails.
+#[test]
+fn a_retired_rules_delete_leaves_the_copy_an_open_change_staged() {
+    let elastic = ("elastic", ELASTIC_SETUP, "  elastic:\n    status: STATUS\n");
+    let query = "  splunk:\n    status: STATUS\n    query: index=main\n";
+    let splunk = ("splunk", SPLUNK_SETUP, query);
+    let record = |platform: &str, tenant: &str, address: &str, merged: &str| {
+        format!(
+            "{{\"changes\": {{\"{platform}\": {{\"{tenant}\": [{{{merged}\"number\": 42, \
+             \"platform\": \"github\", \"recorded_at\": \"2026-12-24T10:15:00+00:00\", \"url\": \
+             \"https://github.com/o/r/pull/42\", \"version\": 1}}]}}}}, \"object_uuid\": \"{GONE}\", \
+             \"platforms\": {{\"{platform}\": {{\"{tenant}\": \"{address}\"}}}}, \"schema\": \
+             \"inflight.deployment::1.0\"}}\n"
+        )
+    };
+    let merged = "\"merged\": true, ";
+    let both = &["lab", "production"][..];
+    for (platform, record, sent, left) in [
+        (
+            elastic,
+            record("elastic", "lab", GONE, ""),
+            &both[1..],
+            Some("lab"),
+        ),
+        (
+            splunk,
+            record("splunk", "lab", "Gone rule", ""),
+            &both[1..],
+            Some("lab"),
+        ),
+        (
+            splunk,
+            record("splunk", "lab", "Renamed", ""),
+            &both[1..],
+            Some("lab"),
+        ),
+        (elastic, record("elastic", "lab", GONE, merged), both, None),
+        (
+            elastic,
+            record("elastic", "production", GONE, ""),
+            &both[..1],
+            Some("production"),
+        ),
+        (
+            splunk,
+            record("splunk", "production", "Renamed", ""),
+            both,
+            None,
+        ),
+        // Planned on `lab`, where it then fails.
+        (elastic, "{".to_owned(), both, None),
+    ] {
+        let case = format!("{} {record}", platform.0);
+        let (tenants, marked, warnings) = pruned_beside(platform, true, "REMOVED", Some(&record));
+        assert_eq!(tenants, sent, "{case}");
+        let deletes = if record == "{" { 1 } else { sent.len() };
+        assert_eq!(marked.len(), deletes, "{case}");
+        let kept: Vec<&String> = (warnings.iter())
+            .filter(|warning| warning.contains("https://github.com/o/r/pull/42, which is open"))
+            .collect();
+        assert_eq!(
+            kept.len(),
+            usize::from(left.is_some()),
+            "{case}: {warnings:?}"
+        );
+        if let Some(tenant) = left {
+            assert!(kept[0].contains(&format!("tenant {tenant:?}")), "{kept:?}");
+        }
+    }
 }
 
 /// #4709: the production job deploys a rule under the status `[promotion]`

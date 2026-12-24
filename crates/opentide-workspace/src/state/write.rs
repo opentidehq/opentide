@@ -2558,6 +2558,65 @@ mod inflight_tests {
         assert_eq!(write("45"), Some(vec![older, new, next]));
     }
 
+    /// #4780: a run that goes by the shard's rule and cannot write the shard
+    /// records the policies the shard does not name, beside it; its next run
+    /// what is left of them; and a run that writes the shard clears them.
+    #[test]
+    fn the_policies_the_shards_rule_joined_are_recorded_until_the_shard_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let of =
+            |id: &str, policies: Vec<i64>| SysdigBinding::new(id, Recorded::new("Rule", policies));
+        super::record_sysdig(&OsFs, ws, UUID, "lab", &of("50", vec![7])).unwrap();
+        let used = |binding: &SysdigBinding| {
+            let ended = OffTenant::default();
+            super::inflight_sysdig_used(&OsFs, ws, UUID, "lab", binding, &ended, &change(41))
+                .unwrap();
+            let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+            assert!(record.platforms.is_empty());
+            (record.sysdig_known("lab").into_iter())
+                .map(|(id, recorded)| (id, recorded.policies))
+                .collect::<Vec<_>>()
+        };
+        let beside = |policies: Vec<i64>| vec![("50".to_owned(), policies)];
+        assert_eq!(used(&of("50", vec![7])), []);
+        assert_eq!(used(&of("50", vec![7, 8, 9])), beside(vec![8, 9]));
+        assert_eq!(used(&of("50", vec![9])), beside(vec![9]));
+        // The policies of another rule than the shard's are not its.
+        super::inflight_joined(&OsFs, ws, UUID, "lab", &of("51", vec![5])).unwrap();
+        assert_eq!(used(&of("50", vec![9])), beside(vec![9]));
+        // Production writes the same binding again: the record is cleared too.
+        super::record_sysdig(&OsFs, ws, UUID, "lab", &of("50", vec![7])).unwrap();
+        assert!(!DeploymentRecord::load(&OsFs, ws, UUID).unwrap().exists);
+        assert_eq!(used(&of("50", vec![7, 8])), beside(vec![8]));
+        super::record_sysdig(&OsFs, ws, UUID, "lab", &of("50", vec![6])).unwrap();
+        assert!(!DeploymentRecord::load(&OsFs, ws, UUID).unwrap().exists);
+    }
+
+    /// #4785: a pull request's run that takes a displaced rule back takes it
+    /// out of `displaced`, with the policies its entry names.
+    #[test]
+    fn a_displaced_rule_a_pull_request_takes_back_leaves_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let mut record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        let entry = |id: &str| json!({"id": id, "name": "Rule", "policies": [9]});
+        record
+            .set_displaced("sysdig", "lab", vec![entry("43"), entry("45")])
+            .unwrap();
+        record.save(&OsFs).unwrap();
+        let binding = SysdigBinding::new("43", Recorded::new("Rule", vec![7]));
+        let ended = OffTenant::default();
+        inflight_sysdig(&OsFs, ws, UUID, "lab", &binding, &ended, &change(41)).unwrap();
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.displaced["sysdig"]["lab"], [entry("45")]);
+        let bound = record.sysdig_binding("lab").unwrap();
+        assert_eq!(
+            (bound.id.as_str(), &bound.recorded.policies[..]),
+            ("43", &[7, 9][..])
+        );
+    }
+
     /// The shard's rule was used and the record does not read: it may still
     /// list this change, so the write fails as every other does, and the file
     /// stays as it is.

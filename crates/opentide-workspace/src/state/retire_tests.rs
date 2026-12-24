@@ -477,6 +477,26 @@ fn a_displaced_sysdig_rule_production_takes_back_stays_listed() {
     }
 }
 
+/// The policies a pull request joined the shard's rule to stay recorded while
+/// the shard binds that rule, and go once it binds another or none (#4780).
+#[test]
+fn joined_policies_stay_while_the_shard_binds_their_rule() {
+    let joined = |id: &str| json!({"id": id, "name": "A", "policies": [7]});
+    for (bound, kept) in [(Some("42"), true), (Some("43"), false), (None, false)] {
+        let mut record = record();
+        record.set_joined(T, vec![joined("42")]).unwrap();
+        let mut shard = shard();
+        if let Some(id) = bound {
+            let binding = SysdigBinding::new(id, Recorded::new("A", []));
+            shard.set_sysdig(T, &binding).unwrap();
+        }
+        let plan = planned(&record, &shard, &Given::default());
+        assert!(plan.retirements.is_empty(), "{bound:?}");
+        let left = settle(&plan, &[]).unwrap();
+        assert_eq!(left.is_empty(), !kept, "{bound:?}");
+    }
+}
+
 /// A rule the shard binds stays under `duplicates` only while the record
 /// binds another, which tells the fold that binding is the older one: not
 /// with none, nor with one this plan retires.
