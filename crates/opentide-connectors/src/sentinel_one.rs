@@ -1719,8 +1719,7 @@ impl SentinelOne {
             ))
         };
         let mut marked = Vec::new();
-        let mut listed = std::collections::BTreeSet::new();
-        let mut total = 0;
+        let mut census = crate::paging::Census::new();
         let mut cursor: Option<String> = None;
         let mut pages = crate::paging::Pages::new(LIST_PAGE_CAP);
         let mut seen = crate::paging::Seen::new();
@@ -1756,20 +1755,23 @@ impl SentinelOne {
                     answer.not_json_detail(),
                 ));
             };
-            listed.extend(page.ids);
-            total = total.max(page.total.unwrap_or(0));
+            for id in page.ids {
+                census = census.item(Some(id)).0;
+            }
             marked.extend(page.marked);
+            census = census.total(page.total.unwrap_or(0));
             let Some(next) = page.next else {
                 // A listing that ends short of the total the console counts
                 // is not the whole scope: a rule it left out could carry the
                 // marker (deployment-state, the end of a listing).
-                if total > listed.len() as u64 {
+                if !census.whole() {
                     return Err(failed(
                         Some(answer.status),
                         format!(
                             "the listing of the STAR rules on {tenant} ended after {} rules of \
-                             the {total} SentinelOne counts",
-                            listed.len()
+                             the {} SentinelOne counts",
+                            census.held(),
+                            census.expected()
                         ),
                         None,
                     ));

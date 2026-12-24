@@ -2950,6 +2950,65 @@ async fn an_adoption_whose_listing_falls_short_of_its_total_creates_nothing() {
     }
 }
 
+/// A rule deleted between two pages moves the ones after it up by one, so the
+/// first of the second page is on no page read, while the rows read still add
+/// up to the total that fell with it (deployment-state, "Page caps and the end
+/// of a listing"). Here that rule is ours: the lookup fails, and nothing is
+/// created beside it.
+#[tokio::test]
+async fn an_adoption_whose_rule_slipped_between_two_pages_creates_nothing() {
+    let stand = Stand::start().await;
+    let others = |ids: std::ops::Range<usize>| -> Vec<serde_json::Value> {
+        ids.map(|at| listed(&format!("rule-{at}"), &["source:okta"]))
+            .collect()
+    };
+    // The tenant holds rule-0 to rule-99, ours, then rule-101 to rule-199;
+    // rule-0 is deleted after the first page.
+    stand.page_of(0, others(0..100), 200).await;
+    stand.page_of(1, others(101..200), 199).await;
+    stand.no_writes().await;
+    let error = Datadog::new()
+        .deployer()
+        .unwrap()
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap_err();
+    assert_eq!(error.failure.code, "datadog_rule_lookup_failed");
+    assert!(
+        error
+            .failure
+            .message
+            .contains("the listing read 199 rules of the 200"),
+        "{error:?}"
+    );
+}
+
+/// A listed rule deploy cannot read could be the one it looks for: no id, or
+/// tags that are no list, is not a rule without our marker.
+#[tokio::test]
+async fn a_listed_rule_that_does_not_read_fails_the_lookup() {
+    for (rule, why) in [
+        (serde_json::json!({"name": "a", "tags": []}), "has no id"),
+        (
+            serde_json::json!({"id": "a", "tags": "opentide_uuid:x"}),
+            "tags are not a list",
+        ),
+        (serde_json::json!("a"), "is not an object"),
+    ] {
+        let stand = Stand::start().await;
+        stand.page_of(0, vec![rule], 1).await;
+        stand.no_writes().await;
+        let error = Datadog::new()
+            .deployer()
+            .unwrap()
+            .deploy(stand.cx(), &adopting(Operation::Create))
+            .await
+            .unwrap_err();
+        assert_eq!(error.failure.code, "datadog_rule_lookup_failed", "{why}");
+        assert!(error.failure.message.contains(why), "{error:?}");
+    }
+}
+
 /// A full page that reaches the total ends the listing: no second page is
 /// asked for, and a rule on it is adopted.
 #[tokio::test]
