@@ -1071,6 +1071,20 @@ fn cps_names_after_a_step_that_makes_fields_are_not_read() {
 }
 
 #[test]
+fn cps_names_inside_a_join_subquery_are_read() {
+    // The join's subquery runs against the fields as they are before the join: its names are
+    // read, in the CPS check and in the Falcon one.
+    cps_hit(
+        "join({ #Vendor=okta process.nmae=x }, field=aid)",
+        "process.name",
+    );
+    let falcon = "join({ #event_simpleName=ProcessRollup2 | CommandLin=x }, field=aid)";
+    assert_eq!(field_findings(falcon).len(), 1);
+    // A correct name inside the subquery is silent, and the names after the join stay unread.
+    no_field_finding("join({ #Vendor=okta process.name=x }, field=aid) | process.nmae=1");
+}
+
+#[test]
 fn cps_vendor_tag_metadata_and_custom_names_are_never_reported() {
     no_field_finding("#Vendor=okta Vendor.process.nmae=x");
     no_field_finding("#Vendor=okta @rawstring=x #event.kind=event");

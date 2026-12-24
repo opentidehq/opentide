@@ -223,7 +223,7 @@ impl<'s> Schema<'s> {
                 self.named_groups(t);
                 self.mention(unquote(t));
             }
-            K::SAVED_QUERY => self.dynamic(node),
+            K::SAVED_QUERY => self.dynamic(u32::from(node.text_range().start())),
             _ => {}
         }
     }
@@ -234,8 +234,9 @@ impl<'s> Schema<'s> {
         }
     }
 
-    fn dynamic(&mut self, node: &SyntaxNode) {
-        let at = u32::from(node.text_range().start());
+    /// Marks `at` as the start of the names the step makes: the names from there on are not
+    /// read, the ones before it are.
+    fn dynamic(&mut self, at: u32) {
         self.dynamic_from = Some(self.dynamic_from.map_or(at, |d| d.min(at)));
     }
 
@@ -362,7 +363,10 @@ impl<'s> Schema<'s> {
         let name = crate::check::call_name(call, source);
         let (function, dynamic) = catalog.function_and_dynamic(name);
         if dynamic {
-            self.dynamic(call.syntax());
+            // Cut at the call's end, not its start: its own arguments (a join's subquery and
+            // its `field=`) run against the fields as they were before the step, so they are
+            // read; only the names after the call are not.
+            self.dynamic(u32::from(call.syntax().text_range().end()));
         }
         let mut unnamed_taken = false;
         for (arg_name, value) in arguments(call) {
