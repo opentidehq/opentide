@@ -1,0 +1,64 @@
+linux-lab-01 is attacked anyway: a rule there cannot take its exception and could raise a real alert.
+  elastic::lab  "Accounts created, counted without a host"  it maps no host, address or account
+linux-lab-02 is attacked anyway: a rule there cannot take its exception and could raise a real alert.
+  elastic::lab  "Accounts created, counted without a host"  it maps no host, address or account
+
+Plan: 6 units on 2 machines
+  +   0s  linux-lab-01  A loader that collects and sends files
+  +   0s  linux-lab-02  Create a local account
+  +  20s  linux-lab-02  Install a systemd service
+  +  40s  linux-lab-02  Drop a file in /etc/cron.d
+  +  60s  linux-lab-01  A tool that is not installed
+  + 120s  linux-lab-01  Try to sign in to another host over SSH
+  left out  Known only from a report: no cleanup, so it never runs
+
+Machines
+  linux-lab-01  ready  (clock -11.468s, 13.3s)
+  linux-lab-02  ready  (clock -6.537s, 11.0s)
+  quiet run 1.4s
+
+Attacks
+  + -10s  linux-lab-01  Decode a script and pipe it to a shell       1.0s  sent
+  +  -9s  linux-lab-01  Pack files for exfiltration                  0.9s  sent
+  +  -9s  linux-lab-01  Send the archive over HTTP                   0.9s  sent
+  +  -5s  linux-lab-02  Create a local account                       1.7s  sent
+  +  -4s  linux-lab-01  A tool that is not installed                 0.5s  FAILED (exit 127: bash: line 3: psexec.py: command not found)
+  +   4s  linux-lab-02  Install a systemd service                    15.9s  sent
+  +  34s  linux-lab-02  Drop a file in /etc/cron.d                   1.0s  sent
+  +  55s  linux-lab-01  Try to sign in to another host over SSH      2.2s  sent
+
+Waited 10.0s for the logs: linux-lab-01 0.0s, linux-lab-02 4.6s
+
+Results
+  Decode a script and pipe it to a shell  (linux-lab-01, opentide-c98c58bc)
+      trace  Auditbeat::executed                arrived on linux-lab-01
+      Not proven      Shell started by the SSH server (noisy)  (it also matched before the attack)
+      Caught          Base64 decoded on the command line  (at 6 of 6 start times, by the machine)
+  Pack files for exfiltration  (linux-lab-01, opentide-c601427f)
+      trace  Auditbeat::executed                arrived on linux-lab-01
+      Caught          Archive packed and then sent  (at 6 of 6 start times, by the run's id)
+  Send the archive over HTTP  (linux-lab-01, opentide-99a39c56)
+      trace  Auditbeat::executed                arrived on linux-lab-01
+      trace  Auditbeat::connected-to            arrived on linux-lab-01
+  Create a local account  (linux-lab-02, opentide-902387b3)
+      trace  Auditbeat::executed                arrived on linux-lab-02
+      trace  Auditbeat::added-user-account      arrived on linux-lab-02
+      Unclear         Accounts created, counted without a host
+      Caught          useradd anywhere in a command line  (at 6 of 6 start times, by the run's id)
+      Missed          Account created (looks for adduser only)
+  A tool that is not installed  (linux-lab-01, opentide-fb1e0432)
+      Did not run     Impacket's psexec  (exit 127: bash: line 3: psexec.py: command not found)
+  Install a systemd service  (linux-lab-02, opentide-40d21d32)
+      trace  Auditbeat::executed                arrived on linux-lab-02
+      Excluded        Service enabled, with an exclusion that is too wide
+  Drop a file in /etc/cron.d  (linux-lab-02, opentide-bf407467)
+      trace  Auditbeat::file changed            arrived on linux-lab-02
+      Caught          File written to cron.d  (at 6 of 6 start times, by the run's id)
+  Try to sign in to another host over SSH  (linux-lab-01, opentide-5cc06e60)
+      trace  Auditbeat::executed                arrived on linux-lab-01
+      trace  Auditbeat::logged-in               arrived on linux-lab-02
+      Not proven      Shell started by the SSH server (noisy)  (it also matched before the attack)
+
+simulation_failed
+
+274 queries in 3.9s. The whole run took 110s.

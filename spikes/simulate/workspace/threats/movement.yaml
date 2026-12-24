@@ -1,0 +1,26 @@
+name: Moving to another server
+uuid: 00000000-0000-4000-8000-0000000000a3
+kind: technique
+surface: ["OS::Linux"]
+procedures:
+  - name: Try to sign in to another host over SSH
+    uuid: 00000000-0000-4000-8000-0000000000b7
+    steps:
+      - action: A sign-in with an unknown account is refused
+        command: ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null {{run}}@{{target.host}} true || true
+        traces:
+          - {log: "Auditbeat::executed", find: "process.name:ssh"}
+      - action: The other host writes the refused sign-in
+        machine: target
+        traces:
+          - {log: "Auditbeat::logged-in", find: "event.category:authentication AND event.outcome:failure"}
+    cleanup: none
+  - name: A tool that is not installed
+    uuid: 00000000-0000-4000-8000-0000000000b8
+    steps:
+      - {action: Runs a tool that the machine does not have, command: "psexec.py {{target.host}}"}
+    cleanup: none
+  - name: Known only from a report
+    uuid: 00000000-0000-4000-8000-0000000000b9
+    steps:
+      - {action: Would wipe the disk, command: "rm -rf /"}

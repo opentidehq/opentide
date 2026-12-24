@@ -1,0 +1,41 @@
+# Written by `simulate-spike generate` from simulation.toml. Do not edit.
+
+[[exclusions]]
+name = "range-linux-lab-01-host"
+reason = "Test machine linux-lab-01 in simulation.toml"
+owner = "detection-lab"
+conditions = { tenants = ["elastic::lab"] }
+
+[[exclusions.match.entities]]
+entity = "Host"
+is = ["linux-lab-01", "linux-lab-01.lab.example"]
+
+[[exclusions]]
+name = "range-linux-lab-01-ip"
+reason = "Test machine linux-lab-01 in simulation.toml"
+owner = "detection-lab"
+conditions = { tenants = ["elastic::lab"] }
+
+[[exclusions.match.entities]]
+entity = "IP"
+is = ["10.20.0.11"]
+
+[[exclusions]]
+name = "range-linux-lab-02-host"
+reason = "Test machine linux-lab-02 in simulation.toml"
+owner = "detection-lab"
+conditions = { tenants = ["elastic::lab"] }
+
+[[exclusions.match.entities]]
+entity = "Host"
+is = ["linux-lab-02", "linux-lab-02.lab.example"]
+
+[[exclusions]]
+name = "range-linux-lab-02-ip"
+reason = "Test machine linux-lab-02 in simulation.toml"
+owner = "detection-lab"
+conditions = { tenants = ["elastic::lab"] }
+
+[[exclusions.match.entities]]
+entity = "IP"
+is = ["10.20.0.12"]
