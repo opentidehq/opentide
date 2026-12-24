@@ -1183,8 +1183,14 @@ def test_compiler_caches_are_saved_per_run_and_restored_newest_first() -> None:
         "${{ steps.key.outputs.week }}",
         "${{ steps.key.outputs.prefix }}",
     ]
-    # A pull request saves only when it found no copy of the family at all.
-    assert "steps.restore.outputs.cache-matched-key == ''" in setup["outputs"]["save"]["value"]
+    # A pull request saves nothing: its copy would push one of the base branch's out.
+    may_save = setup["outputs"]["save"]["value"]
+    assert set(re.findall(r"github\.event_name == '(\w+)'", may_save)) == {
+        "push",
+        "schedule",
+        "workflow_dispatch",
+    }
+    assert "cache-matched-key" not in may_save
 
     save = load(ROOT / ".github" / "actions" / "sccache-save" / "action.yml")
     stats, store = save["runs"]["steps"]

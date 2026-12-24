@@ -39,9 +39,10 @@ outputs:
   save:
     description: >-
       Whether this run may save the family (sccache-save then decides whether
-      it does): a push, Run workflow or the nightly, or any run that found no
-      copy of the family.
-    value: ${{ inputs.cache != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.restore.outputs.cache-matched-key == '') }}
+      it does): a push, Run workflow or the nightly. A pull request never: only
+      its own later runs could read the copy, and the store is full, so each
+      copy costs the base branch one that every pull request reads.
+    value: ${{ inputs.cache != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') }}
 
 runs:
   using: composite

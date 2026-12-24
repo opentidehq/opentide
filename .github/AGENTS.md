@@ -187,7 +187,7 @@ what was read longest ago, so **every save costs another family its copy**.
 - **One job saves each family**, from a push or Run workflow, when it restored no copy of this week or a
   stale one. [`sccache-save`](actions/sccache-save/action.yml) says when a copy is stale, and how a job
   calls it.
-- **A pull request saves nothing**, but the first copy of a family its base has none of.
+- **A pull request saves nothing.** When its base has no copy of a family, it builds that family cold.
 - **Change the family's version** (`build-v6`) when you change the build's settings: `RUSTFLAGS`, the
   profile or `CARGO_PROFILE_*`.
 - **Linux only.** macOS and Windows build cold: their copies crowded the others out.

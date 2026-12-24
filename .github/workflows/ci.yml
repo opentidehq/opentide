@@ -46,7 +46,7 @@ env:
 
 # Compiler caches: sccache, kept by actions/cache as `sccache-<family>-...`, restored by
 # .github/actions/rust-setup (`cache:`) and saved by one job a family through
-# .github/actions/sccache-save, from a push (a pull request saves only a family its base lacks).
+# .github/actions/sccache-save, from a push (a pull request saves none).
 # Linux only: the store holds 10 GB. When a run saves, and which copy is dropped: .github/AGENTS.md,
 # "Compiler caches".
 #
