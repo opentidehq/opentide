@@ -5,9 +5,8 @@
 //! Proved with Verus (#2617, `.agents/skills/verus/SKILL.md`):
 //!
 //! - **Every decoder's map is well formed.** A [`ScalarBuf`] is the only
-//!   way a decoder (`block_scalar`, `plain_scalar`, `quoted_scalar` and
-//!   `fold_break` of `yaml_scalar`) makes a scalar's text and map, and it
-//!   holds `map_wf` as a type invariant, for every sequence of pushes: one
+//!   way the scalar reader (`node::scalar`) makes a scalar's text and map, and
+//!   it holds `map_wf` as a type invariant, for every sequence of pushes: one
 //!   map entry per text byte, a later byte never mapped before an earlier
 //!   one, every mapped byte inside the scalar, and the escapes sorted,
 //!   disjoint and inside the scalar. The scalar ends at its limit at the
@@ -15,7 +14,7 @@
 //!   the source the decoder reads), so "inside" is not just "where the
 //!   pushes went". A position a decoder gives that would break it (none
 //!   does) is moved to the nearest one that does not, and the move is
-//!   counted (`crate::tide::repair`): the decoder tests and the fuzz
+//!   counted ([`crate::node::repair`]): the decoder tests and the fuzz
 //!   targets hold the count at zero.
 //! - **A remapped span stays where it should.** [`remap`] never returns a
 //!   reversed span; one that starts at or past the text's end starts right
@@ -30,25 +29,21 @@
 //!
 //! A map that is not a scalar's, an assembled injection's (HarfangLab's
 //! decomposed YARA rule: text from several fields, so a later byte can map
-//! before an earlier one), is [`crate::tide::parts`]'s: [`remap`] needs
+//! before an earlier one), is opentide-analysis's `tide::parts`: [`remap`] needs
 //! nothing of it, and gives the same answers there as before.
 //!
 //! Positions are kept at most [`MAX_POS`]: a source that long does not
 //! exist (it is a quarter of the address space), and this is what keeps
 //! every sum below from overflowing, for any input.
 
-use opentide_core::ByteSpan;
+use crate::ByteSpan;
 use vstd::prelude::*;
 
-use crate::tide::repair::note_repair;
+use crate::node::repair::note_repair;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
-use vstd::utf8::{encode_utf8, encode_utf8_concat, encode_utf8_push};
-
-// opentide-core's `ByteSpan`: two public offsets, read through its fields. Declared once,
-// in opentide-core (`ExByteSpan`; Verus refuses a second declaration in a crate
-// that depends on it). Trusted: docs/internal/proofs.md.
+use vstd::utf8::{encode_utf8, encode_utf8_concat, encode_utf8_push, is_char_boundary};
 
 /// The largest position a map holds.
 #[verus_verify]
@@ -356,6 +351,7 @@ impl ScalarBuf {
             r.map_view().len() == 0,
             r.escapes_view().len() == 0,
             r.text_len() == 0,
+            r.bytes_view() == Seq::<u8>::empty(),
             r.span_view().start == clamp_spec(start),
             r.span_view().end == r.span_view().start,
             r.span_view().start < r.limit_view() <= MAX_POS + 1,
@@ -389,13 +385,14 @@ impl ScalarBuf {
 
     /// The decoded text.
     #[must_use]
-    #[verus_spec(r => ensures r@ == self.text_view())]
+    #[verus_spec(r => ensures r@ == self.text_view(), encode_utf8(r@) == self.bytes_view())]
     pub fn text(&self) -> &str {
         self.text.as_str()
     }
 
     /// The decoded text, by value.
     #[must_use]
+    #[verus_spec(r => ensures r@ == self.text_view(), encode_utf8(r@) == self.bytes_view())]
     pub fn into_text(self) -> String {
         self.text
     }
@@ -457,6 +454,7 @@ impl ScalarBuf {
     #[verus_spec(r =>
         ensures
             r.text_len() == self.text_len() + encode_scalar_len(c),
+            r.bytes_view() == self.bytes_view() + vstd::utf8::encode_scalar(c as u32),
             r.span_view().start == self.span_view().start,
             r.limit_view() == self.limit_view(),
     )]
@@ -492,6 +490,7 @@ impl ScalarBuf {
     #[verus_spec(r =>
         ensures
             r.text_len() == self.text_len() + encode_utf8(s@).len(),
+            r.bytes_view() == self.bytes_view() + encode_utf8(s@),
             r.span_view().start == self.span_view().start,
             r.limit_view() == self.limit_view(),
     )]
@@ -537,6 +536,7 @@ impl ScalarBuf {
     #[verus_spec(r =>
         ensures
             r.text_len() == self.text_len() + encode_scalar_len(c),
+            r.bytes_view() == self.bytes_view() + vstd::utf8::encode_scalar(c as u32),
             r.span_view().start == self.span_view().start,
             r.limit_view() == self.limit_view(),
     )]
@@ -638,86 +638,6 @@ impl ScalarBuf {
         }
     }
 
-    /// Removes the last character of the text with its map entries: the
-    /// character and the buffer, `None` for empty text.
-    #[must_use]
-    #[verus_spec(r =>
-        ensures
-            r.0 is None ==> r.1.text_len() == 0 && self.text_len() == 0,
-            r.0 matches Some(c) ==> r.1.text_len() + encode_scalar_len(c) == self.text_len(),
-            r.1.span_view() == self.span_view(),
-            r.1.limit_view() == self.limit_view(),
-    )]
-    pub fn pop(self) -> (Option<char>, Self) {
-        proof! {
-            use_type_invariant(&self);
-        }
-        proof_decl! { let ghost before = self.text@; }
-        let mut text = self.text;
-        let map = self.map;
-        let escapes = self.escapes;
-        let start = self.start;
-        let end = self.end;
-        let limit = self.limit;
-        let popped = text.pop();
-        match popped {
-            None => (
-                None,
-                Self {
-                    text,
-                    map,
-                    escapes,
-                    start,
-                    end,
-                    limit,
-                },
-            ),
-            Some(c) => {
-                let n = c.len_utf8();
-                proof! {
-                    assert(before =~= before.drop_last().push(before.last()));
-                    encode_utf8_push(before.drop_last(), before.last());
-                }
-                proof_decl! { let ghost old_map = map@; }
-                let mut map = map;
-                let mut k = 0;
-                #[cfg_attr(verus_keep_ghost, verus_spec(
-                    invariant
-                        k <= n,
-                        n <= old_map.len(),
-                        map@.len() + k == old_map.len(),
-                        forall|i: int| 0 <= i < map@.len() ==> #[trigger] map@[i] == old_map[i],
-                    decreases n - k,
-                ))]
-                while k < n {
-                    let _ = map.pop();
-                    k += 1;
-                }
-                proof! {
-                    assert forall|i: int, j: int| 0 <= i <= j < map@.len() implies #[trigger] map@[i]
-                        <= #[trigger] map@[j] by {
-                        assert(old_map[i] <= old_map[j]);
-                    }
-                    assert forall|i: int| 0 <= i < map@.len() implies start <= #[trigger] map@[i]
-                        < end by {
-                        assert(map@[i] == old_map[i]);
-                    }
-                }
-                (
-                    Some(c),
-                    Self {
-                        text,
-                        map,
-                        escapes,
-                        start,
-                        end,
-                        limit,
-                    },
-                )
-            }
-        }
-    }
-
     /// The scalar ends no earlier than source byte `end`, and at its limit
     /// at the latest: an `end` past it is cut there (a repair).
     #[must_use]
@@ -728,6 +648,7 @@ impl ScalarBuf {
             r.map_view() == self.map_view(),
             r.escapes_view() == self.escapes_view(),
             r.text_len() == self.text_len(),
+            r.bytes_view() == self.bytes_view(),
             r.span_view().end >= self.span_view().end,
             end <= self.limit_view() ==> r.span_view().end >= end,
             r.span_view().end <= r.limit_view(),
@@ -777,7 +698,7 @@ pub struct QueryMap {
 /// bytes at its end (the line breaks around it) are cut off: its map, its
 /// span (from its first byte, to the scalar's end or after its last byte)
 /// and the escapes that end inside that span, each from the span's start
-/// on. `None` when nothing is left.
+/// on. `None` exactly when nothing is left (`something_left`).
 ///
 /// Proved: the map is the scalar's from `lead` to `len - trail`, and map,
 /// escapes and span are well formed (`map_wf`), inside the scalar's limit.
@@ -791,6 +712,7 @@ pub struct QueryMap {
 )]
 #[verus_spec(r =>
     ensures
+        r is Some <==> something_left(buf.map_view().len(), lead, trail),
         r matches Some(q) ==> {
             &&& q.map@.len() > 0
             &&& lead < buf.map_view().len() && trail < buf.map_view().len() - lead
@@ -956,10 +878,14 @@ pub fn query_map(buf: &ScalarBuf, lead: usize, trail: usize) -> Option<QueryMap>
 /// `text`'s bytes from `from` to `to`, as a `String`: `None` when the range
 /// is not inside the text or does not fall on character boundaries.
 /// Trusted (docs/internal/proofs.md): `str::get` with a byte range returns
-/// exactly those bytes, as `str` documents.
+/// exactly those bytes, and `None` in those cases alone, as `str` documents.
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
+        r is Some <==> from <= to <= encode_utf8(text@).len() && is_char_boundary(
+            encode_utf8(text@),
+            from as int,
+        ) && is_char_boundary(encode_utf8(text@), to as int),
         r matches Some(s) ==> from <= to <= encode_utf8(text@).len() && encode_utf8(s@)
             == encode_utf8(text@).subrange(from as int, to as int),
 )]
@@ -974,9 +900,15 @@ fn byte_range(text: &str, from: usize, to: usize) -> Option<String> {
 ///
 /// Proved: the text is the scalar's bytes from `lead` to `len - trail`, the
 /// same range as the map, so it has one map entry per byte: an
-/// `InjectedQuery`'s `inner` and `host_map` are made here, together.
+/// `InjectedQuery`'s `inner` and `host_map` are made here, together. There is
+/// one whenever something is left between two character boundaries: a query
+/// is never passed over unsaid.
 #[verus_spec(r =>
     ensures
+        r is Some <==> something_left(buf.map_view().len(), lead, trail) && is_char_boundary(
+            encode_utf8(buf.text_view()),
+            lead as int,
+        ) && is_char_boundary(encode_utf8(buf.text_view()), buf.map_view().len() - trail),
         r matches Some(p) ==> {
             &&& encode_utf8(p.0@).len() == p.1.map@.len()
             &&& encode_utf8(p.0@) == encode_utf8(buf.text_view()).subrange(
@@ -1097,6 +1029,12 @@ pub fn remap(
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
+/// Whether a text of `len` bytes has any left once `lead` at its start and
+/// `trail` at its end are cut off.
+pub open spec fn something_left(len: nat, lead: usize, trail: usize) -> bool {
+    lead + trail < len
+}
+
 /// `map` is a scalar's map: for the scalar `[span.start, span.end)`, the
 /// text's byte `i` comes from the source byte `map[i]`, and the source text
 /// of each escape the scalar decodes is `escapes[j]`.
@@ -1209,6 +1147,11 @@ impl ScalarBuf {
     /// The text's UTF-8 length, which is also the map's.
     pub closed spec fn text_len(self) -> nat {
         encode_utf8(self.text@).len()
+    }
+
+    /// The text's UTF-8 bytes.
+    pub closed spec fn bytes_view(self) -> Seq<u8> {
+        encode_utf8(self.text@)
     }
 
     /// The text as a sequence of chars.
@@ -1377,14 +1320,6 @@ pub open spec fn encode_scalar_len(c: char) -> nat {
 
 } // verus!
 
-impl Default for ScalarBuf {
-    /// An empty buffer at source byte 0: what a push takes the place of while
-    /// it gives the buffer back.
-    fn default() -> Self {
-        Self::new(0, 1)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1426,12 +1361,11 @@ mod tests {
             let mut buf = ScalarBuf::new(start, start + 1 + dice.next(100));
             for _ in 0..40 {
                 let at = dice.next(120);
-                buf = match dice.next(6) {
+                buf = match dice.next(5) {
                     0 => buf.push('a', at),
                     1 => buf.push('é', at),
                     2 => buf.push_str("αβγ", at),
                     3 => buf.push_escape('\u{2028}', at, dice.next(7)),
-                    4 => buf.pop().1,
                     _ => buf.finish(dice.next(200)),
                 };
                 assert!(well_formed(&buf, start), "round {round}: {buf:?}");
@@ -1449,7 +1383,7 @@ mod tests {
     /// the positions given, and no repair is counted.
     #[test]
     fn in_order_pushes_map_where_they_say() {
-        let repairs = crate::tide::repair::thread_repairs();
+        let repairs = crate::node::repair::thread_repairs();
         let buf = ScalarBuf::new(10, 20)
             .push('a', 10)
             .push_str("bc", 11)
@@ -1464,14 +1398,14 @@ mod tests {
         assert_eq!(host_escape_end(buf.escapes(), 12), 13);
         assert_eq!(host_escape_end(buf.escapes(), 19), 20);
         assert_eq!(host_escape_end(&[], usize::MAX), usize::MAX);
-        assert_eq!(crate::tide::repair::thread_repairs(), repairs);
+        assert_eq!(crate::node::repair::thread_repairs(), repairs);
     }
 
     /// A position out of order is moved, and the move is counted: what the
     /// decoder tests and the fuzz targets hold at zero.
     #[test]
     fn a_moved_position_is_a_repair() {
-        let count = crate::tide::repair::thread_repairs;
+        let count = crate::node::repair::thread_repairs;
         let before = count();
         let buf = ScalarBuf::new(10, 30).push('a', 12).push('b', 11);
         assert_eq!(buf.map(), [12, 12]);
@@ -1561,7 +1495,7 @@ mod tests {
     /// position, an escape or an end past it is cut there, and counted.
     #[test]
     fn nothing_passes_the_limit() {
-        let count = crate::tide::repair::thread_repairs;
+        let count = crate::node::repair::thread_repairs;
         let before = count();
         let buf = ScalarBuf::new(5, 8).push_str("ab", 6);
         assert_eq!((buf.map(), buf.end(), count()), (&[6, 7][..], 8, before));

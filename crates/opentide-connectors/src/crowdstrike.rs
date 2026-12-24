@@ -952,8 +952,9 @@ fn listing_ends(taken: usize, census: &crate::paging::Census) -> Option<bool> {
 
 /// The rules of an answer to a read of rules (`resources`), each with its
 /// `rule_id` (what a deploy records) and the opentide marker its description
-/// ends with, beside its version `id` when it has one. `None` when the answer has no `resources` list or an item has
-/// no text `rule_id`.
+/// ends with, beside its version `id` when it has one. `None` when the answer
+/// has no `resources` list, or an item has no text `rule_id` or a
+/// `description` that is there but is no text (#4825).
 fn marked_rules(body: &Json) -> Option<Vec<(Marked, Option<String>)>> {
     body.get("resources")?
         .as_array()?
@@ -961,9 +962,8 @@ fn marked_rules(body: &Json) -> Option<Vec<(Marked, Option<String>)>> {
         .map(|resource| {
             let id = resource.get("rule_id").and_then(Json::as_str)?;
             let version = resource.get("id").and_then(Json::as_str).map(str::to_owned);
-            let description = resource
-                .get("description")
-                .and_then(Json::as_str)
+            let description = crate::reply::text_or_none(resource.get("description"))
+                .ok()?
                 .unwrap_or_default();
             let marked = Marked {
                 id: id.to_owned(),
@@ -2510,6 +2510,7 @@ mod tests {
             r#"{"resources":[{"id":"v"}]}"#,
             r#"{"resources":[{"rule_id":7}]}"#,
             r#"{"resources":[{"rule_id":"a"},"x"]}"#,
+            r#"{"resources":[{"rule_id":"a","description":["x"]}]}"#,
         ] {
             assert!(marked_rules(&parsed(bad)).is_none(), "{bad}");
         }

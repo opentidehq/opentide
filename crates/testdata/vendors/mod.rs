@@ -23,8 +23,17 @@
 //! `#[path = "../../testdata/vendors/mod.rs"] mod vendors;`, and its crate
 //! needs `serde_json`, `url` and `percent-encoding`.
 
+pub mod bitdefender;
+pub mod carbon_black;
+pub mod crowdstrike;
+pub mod datadog;
 pub mod elastic;
+pub mod exabeam;
+pub mod google_secops;
 pub mod graylog;
+pub mod harfanglab;
+pub mod microsoft_defender;
+pub mod sentinel;
 pub mod sentinel_one;
 pub mod splunk;
 pub mod sysdig;
@@ -71,9 +80,12 @@ impl Asked {
         fields.into_owned().collect()
     }
 
-    /// Whether it only reads.
+    /// Whether it changes no rule: it reads (a JSON-RPC listing is a `POST`),
+    /// or it is CrowdStrike's sign-in.
     pub fn reads(&self) -> bool {
         self.method == "GET"
+            || self.path == "/oauth2/token"
+            || self.body.contains("\"getCustomRulesList\"")
     }
 }
 

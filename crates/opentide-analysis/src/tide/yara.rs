@@ -100,65 +100,6 @@ fn deployed_text(source: &str, keys: &[YamlKey], p: &[&str]) -> Option<String> {
     find(keys, p)?.deployed(source).map(|(text, _)| text)
 }
 
-/// The value of the scalar at `at`, which [`scalar_at`] read as `scalar`,
-/// with the final line breaks [`scalar_at`] leaves out of a block scalar:
-/// chomping decides them: clip (`|`) keeps one, strip (`|-`) none, keep
-/// (`|+`) every one, including the empty lines after the text.
-pub(crate) fn chomped(source: &str, at: usize, scalar: Scalar) -> String {
-    let last_mapped = scalar.map().last().copied();
-    let mut text = scalar.into_text();
-    // `scalar_at` read a scalar at `at`: a char boundary.
-    debug_assert!(source.is_char_boundary(at), "{at}");
-    let tail = source.get(at..).unwrap_or_default();
-    // The header token: `|` or `>`, then indicators up to a blank or comment.
-    let header: String = tail
-        .chars()
-        .take_while(|c| !c.is_whitespace() && *c != '#')
-        .collect();
-    let Some(indicators) = header.strip_prefix(['|', '>']) else {
-        return text;
-    };
-    if text.is_empty() || indicators.contains('-') {
-        return text;
-    }
-    text.push('\n');
-    if indicators.contains('+') {
-        // Every empty line after the last line of text, up to the next
-        // line with text (less indented: the scalar has ended) or the end.
-        // `last` is the source byte of the text's last byte: inside a
-        // multi-byte character when the text ends with one.
-        let last = last_mapped.unwrap_or(at);
-        // A line ends at `\n`, `\r\n` or a lone `\r` (YAML 1.2 5.4).
-        let mut offset = 0;
-        loop {
-            let start = at + offset;
-            let (end, next) = opentide_core::text::next_line(tail, offset);
-            let line = tail.get(offset..end).unwrap_or_default();
-            let last_line = end == next;
-            offset = next;
-            if start > last {
-                if !line.trim().is_empty() || last_line {
-                    break;
-                }
-                text.push('\n');
-            } else if last_line {
-                break;
-            }
-        }
-    }
-    text
-}
-
-/// [`chomped`] with its source map: the line breaks chomping keeps are at the
-/// last byte of the text.
-fn chomped_in_place(source: &str, at: usize, scalar: Scalar) -> (String, Vec<usize>) {
-    let mut map = scalar.map().to_vec();
-    let text = chomped(source, at, scalar);
-    let last = map.last().copied().unwrap_or(at);
-    map.resize(text.len(), last);
-    (text, map)
-}
-
 /// `text` as [`escape`] writes it, with the source byte of each byte of the
 /// result: an escape stands at the byte of the character it writes. The
 /// escape works on one character at a time, so the characters' escapes side
@@ -498,7 +439,7 @@ fn block_items(source: &str, from: usize, end: usize) -> Vec<(String, Vec<usize>
         // scalar, with its comment dropped.
         match scalar_at(source, item_at, column) {
             Some(s) => {
-                let (text, map) = chomped_in_place(source, item_at, s);
+                let (text, map) = s.into_deployed();
                 out.push((text, map, item_at, true));
             }
             None => out.push((String::new(), Vec::new(), item_at, false)),

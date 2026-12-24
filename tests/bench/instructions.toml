@@ -117,13 +117,13 @@ parse_external = 7205122
 parse_external_allocations = 12059
 
 [kql]
-analyze_corpus = 12105654
+analyze_corpus = 12152583
 analyze_corpus_allocations = 27936
-analyze_external = 35395961
+analyze_external = 35422183
 analyze_external_allocations = 71270
-parse_corpus = 2778777
-parse_corpus_allocations = 5153
-parse_external = 9716808
+parse_corpus = 2817000
+parse_corpus_allocations = 5154
+parse_external = 9763575
 parse_external_allocations = 4777
 
 [kuery]

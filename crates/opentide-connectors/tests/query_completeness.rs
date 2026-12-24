@@ -503,6 +503,15 @@ fn special_answers() -> Vec<String> {
         Ok(found) if !partial(&found) => {}
         found => wrong.push(format!("datadog, no meta.status: {found:?}")),
     }
+    // A cursor that can't be read is no last page (#4803).
+    match run(
+        datadog,
+        r#"{"data":[{"id":"1","attributes":{}}],"meta":{"status":"done","page":{"after":7}}}"#,
+        10,
+    ) {
+        Err(ConnectorError::Inconclusive { .. }) => {}
+        found => wrong.push(format!("datadog, an unreadable cursor: {found:?}")),
+    }
     // A partial first page stays partial after a page that is done.
     let paged = Script {
         first: Some(

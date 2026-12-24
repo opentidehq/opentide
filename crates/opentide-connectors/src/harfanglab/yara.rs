@@ -30,7 +30,7 @@ use crate::connector::{
     DeployRequest, DeployScope, Operation, RULE_GONE, TenantContext, TenantState,
 };
 use crate::deploy::adopt::{self, Codes, Listing, Sent, Target};
-use crate::deploy::listing::Listings;
+use crate::deploy::listing::{Listings, lists};
 use crate::deploy::outcome::IdChange;
 use crate::error::ConnectorError;
 
@@ -387,6 +387,7 @@ pub(super) async fn not_proven_gone(
         )));
     }
     Ok(match listing(client, cache).await? {
+        Ok(files) if !lists(&files, |file| file.id.as_deref() == Some(id)) => None,
         Ok(files) => files
             .iter()
             .find(|file| file.id.as_deref() == Some(id))

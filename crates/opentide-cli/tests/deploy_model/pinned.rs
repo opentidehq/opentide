@@ -3,7 +3,10 @@
 
 use super::ops::{self, Op};
 use super::pipeline::Layout;
-use super::platforms::{ELASTIC, GRAYLOG, Platform, SENTINEL_ONE, SPLUNK, SYSDIG};
+use super::platforms::{
+    CARBON_BLACK_CLOUD, CROWDSTRIKE, ELASTIC, GRAYLOG, HARFANGLAB, Platform, SENTINEL_ONE, SPLUNK,
+    SYSDIG,
+};
 
 /// A history that breaks a law today, and must until its bug is fixed.
 pub struct Known {
@@ -25,22 +28,112 @@ pub struct Known {
 
 /// The bugs the model knows. When one is fixed its history keeps the laws,
 /// `known_failures_still_fail` fails, and the entry moves to [`FIXED`].
-pub const KNOWN: [Known; 1] = [Known {
-    bug: "Production refuses a merged tuning whose own job was killed, while the record of an \
-          open pull request that renamed it names it as the one its own replaces: nothing is \
-          deployed until that one merges (#4836).",
-    platforms: &[&SYSDIG],
-    layout: Layout::TwoNames,
-    history: "push 1: new a
-              push 1: toggle field a
-              next job: request 0 killed
-              merge 1
-              push 2: rename 2 a
-              push 1: edit live a
-              merge 1",
-    takes: None,
-    says: &["sysdig_rule_name_taken"],
-}];
+pub const KNOWN: [Known; 7] = [
+    Known {
+        bug: "A pull request on production's tenant keeps the stop bound of production's rule, and \
+              the comparison with the tenant is not told: the job run again sends the same \
+              `PATCH` again, and never reads `unchanged` (#4839).",
+        platforms: &[&CROWDSTRIKE],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  merge 1
+                  push 1: toggle field a
+                  run again",
+        takes: Some(&["merge", "edit"]),
+        says: &["the job run again wrote: PATCH /correlation-rules/entities/rules/v1"],
+    },
+    Known {
+        bug: "A pull request's Sigma rule becomes a YARA file: the inflight record's binding, \
+              the uuid, is replaced by the file's id and listed nowhere else, so \
+              `retire-staging` never deletes the Sigma rule, which runs on staging after the \
+              close (#4851).",
+        platforms: &[&HARFANGLAB],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  push 1: toggle field a",
+        takes: None,
+        says: &["no deployment state names this copy", "\"kind\":\"sigma\""],
+    },
+    Known {
+        bug: "The same, seen after the close: where the model lets the unnamed copy pass while \
+              the job runs, the Sigma rule of the closed pull request is still on staging (#4851).",
+        platforms: &[&HARFANGLAB],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  merge 1
+                  a person deletes a on tenant 1
+                  push 1: toggle field a",
+        takes: Some(&["edit"]),
+        says: &[
+            "a closed pull request's copy is still there",
+            "\"kind\":\"sigma\"",
+        ],
+    },
+    Known {
+        bug: "A pull request's YARA file becomes a Sigma rule and a YARA file again: the record \
+              lists the file in `duplicates`, which no lookup adopts from, so the create meets \
+              its own file's name and is refused `400`. Every run fails until the change closes (#4852).",
+        platforms: &[&HARFANGLAB],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  a person deletes a on tenant 0
+                  push 1: toggle field a
+                  push 1: toggle field a
+                  push 1: toggle field a",
+        takes: Some(&["edit"]),
+        says: &[
+            "the job failed, though nothing went wrong",
+            "a rule with this name already exists in this source",
+        ],
+    },
+    Known {
+        bug: "#4838: a rule adopted by its marker whose stop bound is to go is deleted and created again, \
+              and the report says `created`, `adopted: found on tenant` of the new id: no row says \
+              the rule found was deleted (docs/cli/deploy.md says such a row reads `updated`; the \
+              action is the plan's, and `adopted` in deploy/adopt.rs keeps the recreation's id).",
+        platforms: &[&CROWDSTRIKE],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  lose the state
+                  push 1: toggle field a",
+        // A merge leads to the adoption too, on a tenant both jobs share.
+        takes: Some(&["edit"]),
+        says: &[
+            "the report does not say what happened",
+            "create (deployed)",
+            "adopted: found on tenant",
+        ],
+    },
+    Known {
+        bug: "Production refuses a merged tuning whose own job was killed, while the record of an \
+              open pull request that renamed it names it as the one its own replaces: nothing is \
+              deployed until that one merges (#4836).",
+        platforms: &[&SYSDIG],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  push 1: toggle field a
+                  next job: request 0 killed
+                  merge 1
+                  push 2: rename 2 a
+                  push 1: edit live a
+                  merge 1",
+        takes: None,
+        says: &["sysdig_rule_name_taken"],
+    },
+    Known {
+        bug: "A pull request's rename that stops between the new report and the old one leaves two \
+              reports with the rule's IOC, and `retire-staging` refuses both on every run, so both \
+              alert after the close (#4856).",
+        platforms: &[&CARBON_BLACK_CLOUD],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  next job: request 3 killed
+                  push 1: rename 3 a
+                  push 1: edit live a",
+        takes: Some(&["edit"]),
+        says: &["cannot prove where IOC", "each hold it"],
+    },
+];
 
 impl Known {
     /// The kinds of step the bug takes. Every history adds a rule, and closes
