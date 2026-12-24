@@ -6,7 +6,7 @@ Exit 2, as `failure.code`. The document lists the values.
 
 ## Example
 
-```text
+```bash
 opentide migrate vocab-scope
 ```
 

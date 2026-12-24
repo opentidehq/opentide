@@ -8,7 +8,7 @@ The stages counted are those of the pipeline the subquery stands in: a `group` i
 
 ## Example
 
-```text
+```s1ql
 event.type = 'Login'
 | group logins = count() by src.process.user
 | filter src.process.user in (event.type = 'Logout' | columns src.process.user)

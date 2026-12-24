@@ -123,7 +123,12 @@ def _is_executable(argv: tuple[str, ...], roots: frozenset[str] = EXECUTABLE_ROO
     return not any(marker in token for token in argv for marker in PLACEHOLDER_MARKERS)
 
 
-EXECUTABLE_COMMANDS = [command for command in DOC_COMMANDS if _is_executable(command.argv)]
+#: The first place each command is documented: most diagnostic pages end on the same few.
+EXECUTABLE_COMMANDS = list(
+    {
+        command.argv: command for command in reversed(DOC_COMMANDS) if _is_executable(command.argv)
+    }.values()
+)
 
 DOC_OUTPUTS = documented_outputs()
 #: An output sample may also pair with `deploy`: its tests stub the vendor
@@ -464,6 +469,22 @@ def test_every_cli_output_sample_is_checked_or_marked_illustrative() -> None:
     )
 
 
+def test_a_command_sample_names_its_language() -> None:
+    """#4888: a command in a ``text`` fence is neither highlighted nor resolved."""
+    commands = [
+        f"{page.relative_to(ROOT).as_posix()}:{fence.line}: {fence.body[0]}"
+        for directory in CLI_OUTPUT_DIRS
+        for page in sorted(directory.rglob("*.md"))
+        for fence in iter_fences(page.read_text(encoding="utf-8"))
+        if fence.language in GUARDED_LANGUAGES
+        and fence.body
+        and all(line.startswith(("opentide ", "#")) or not line.strip() for line in fence.body)
+        and normalise(next(split_invocations(fence.body[0]))) is not None
+        and not resolve(normalise(next(split_invocations(fence.body[0]))) or ())
+    ]
+    assert not commands, "Use a ```bash fence for a command:\n  " + "\n  ".join(commands)
+
+
 @pytest.mark.parametrize("output", [o for o in DOC_OUTPUTS if o.exit_code], ids=_where)
 def test_a_failing_sample_states_its_exit_code(output: DocOutput) -> None:
     """Issue #299: troubleshooting said `deploy metadata` logs intent; it exits `2`."""
@@ -519,6 +540,13 @@ def test_every_documented_command_resolves(command: DocCommand) -> None:
     """A published invocation must parse against the CLI that ships with it."""
     problems = resolve(command.argv)
     assert not problems, f"{command}\n  " + "\n  ".join(problems)
+
+
+def test_a_command_shown_as_a_mistake_is_one() -> None:
+    """``exit=2`` on a ``bash`` fence exempts no command that the CLI takes."""
+    refused = documented_commands(refused=True)
+    assert refused
+    assert not [str(command) for command in refused if not resolve(command.argv)]
 
 
 @pytest.mark.parametrize(

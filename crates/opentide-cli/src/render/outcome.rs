@@ -10,7 +10,7 @@
 //! inside one, and continued under its text.
 
 use super::text::{Colour, Text, cell_len};
-use super::{brand, glyphs};
+use super::{brand, code, glyphs};
 use crate::envelope::NextAction;
 use crate::mode::Mode;
 use anstyle::{AnsiColor, Style};
@@ -110,14 +110,14 @@ impl Console {
     /// `label: message`, continued under the message when it wraps.
     pub fn labelled(self, label: &str, message: &str, indent: usize) -> String {
         self.print_line(
-            &labelled_text(label, message, indent),
+            &labelled_text(label, message, indent, self.colour),
             indent + cell_len(label) + 2,
         )
     }
 
     /// The one outcome line a command ends with.
     pub fn outcome(self, kind: OutcomeKind, message: &str) -> String {
-        let line = outcome_text(kind, message);
+        let line = outcome_text(kind, message, self.colour);
         let lead = line
             .as_plain()
             .chars()
@@ -200,7 +200,7 @@ impl Console {
 }
 
 /// `✓ message`, `! message`, `✗ message`, `Skipped: message` or `Plan: …`.
-pub fn outcome_text(kind: OutcomeKind, message: &str) -> Text {
+pub fn outcome_text(kind: OutcomeKind, message: &str, colour: Colour) -> Text {
     let style = kind.style();
     let mut line = Text::default();
     match kind {
@@ -230,12 +230,21 @@ pub fn outcome_text(kind: OutcomeKind, message: &str) -> Text {
         }
     }
     line.push_str(" ");
-    line.push_str(message);
+    append_message(&mut line, message, colour);
     line
 }
 
+/// Adds `message`, the code it quotes highlighted on a stream with colours.
+fn append_message(line: &mut Text, message: &str, colour: Colour) {
+    if colour == Colour::Full {
+        code::append_message(line, message, &Style::new(), None);
+    } else {
+        line.push_str(message);
+    }
+}
+
 /// The style of a line's label.
-fn label_style(label: &str) -> Style {
+pub(crate) fn label_style(label: &str) -> Style {
     match label {
         "error" => AnsiColor::Red.on_default().bold(),
         "warning" => AnsiColor::Yellow.on_default().bold(),
@@ -246,11 +255,11 @@ fn label_style(label: &str) -> Style {
 }
 
 /// `error: message`, `  help: message` and so on.
-pub fn labelled_text(label: &str, message: &str, indent: usize) -> Text {
+pub fn labelled_text(label: &str, message: &str, indent: usize, colour: Colour) -> Text {
     let mut line = Text::plain(&" ".repeat(indent));
     line.append(&format!("{label}:"), &label_style(label));
     line.push_str(" ");
-    line.push_str(message);
+    append_message(&mut line, message, colour);
     line
 }
 

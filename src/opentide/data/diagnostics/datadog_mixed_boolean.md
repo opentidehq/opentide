@@ -8,7 +8,7 @@ In Datadog's search syntax, a space between two clauses is AND, and AND binds ti
 
 ## Example
 
-```text
+```datadog
 service:azure-service-bus status:error OR warning
 ```
 

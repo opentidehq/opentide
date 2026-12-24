@@ -8,7 +8,7 @@ Datadog refuses the query. The engine reports the first fault only: what follows
 
 ## Example
 
-```text
+```datadog
 service:(web OR api
 @usr.email:
 @session.view.count :> 3

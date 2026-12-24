@@ -8,7 +8,7 @@ It is one finding for the whole query, wherever the two stand, on the first `nol
 
 ## Example
 
-```text
+```s1ql
 src.process.user in (event.type = 'Login' | columns src.process.user)
 | nolimit
 | columns src.process.user

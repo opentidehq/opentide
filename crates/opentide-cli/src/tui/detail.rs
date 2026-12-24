@@ -75,14 +75,11 @@ fn bold() -> Style {
 
 /// The style of a highlight capture, as the editor colours it.
 pub fn capture_style(capture: &str) -> Option<Style> {
-    if let Some(style) = crate::render::codeframe::query_style(capture) {
+    if let Some(style) = crate::render::code::capture_style(capture) {
         return Some(style.into());
     }
     Some(match capture {
-        "tide.keyword" => bold().fg(Color::Magenta),
-        "tide.property" | "markdown.heading" | "markdown.strong" => bold(),
-        "tide.schema" => Style::new().fg(Color::LightCyan),
-        "tide.uuid" => Style::new().fg(Color::Yellow),
+        "markdown.heading" | "markdown.strong" => bold(),
         "punctuation" | "punctuation.bracket" | "punctuation.delimiter" | "markdown.list" => dim(),
         "markdown.emphasis" => Style::new().add_modifier(Modifier::ITALIC),
         "markdown.code" => Style::new().fg(Color::Green),

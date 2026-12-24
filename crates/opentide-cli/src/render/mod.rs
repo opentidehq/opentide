@@ -11,6 +11,7 @@
 //! | [`text`] | Styled text, written as SGR runs and OSC 8 links; terminal cells |
 //! | [`glyphs`] | `✓ ✗ ! ○ → ·` and the frame characters |
 //! | [`diagnostic`] | The finding every renderer reads, and its source lines |
+//! | [`code`] | Queries and YAML in a message, a frame, a diff or a page, highlighted |
 //! | [`codeframe`] | `error[code]: …` frames; `validate --fix`'s diff and `fixed:` lines |
 //! | [`outcome`] | Outcome, warning, error and next-step lines; a result's text |
 //! | [`report`] | SARIF 2.1.0 and GitLab Code Quality, `--format` and `--output` |
@@ -21,6 +22,7 @@
 
 pub mod brand;
 pub mod ci;
+pub mod code;
 pub mod codeframe;
 pub mod diagnostic;
 mod fit;

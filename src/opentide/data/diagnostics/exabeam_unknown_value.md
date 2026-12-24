@@ -6,7 +6,7 @@ Severity: warning. Reported by the analysis engine in an Exabeam Query Language 
 
 ## Example
 
-```text
+```exabeam
 activity_type:"network-connection" AND process_name:"powershell.exe"
 ```
 
@@ -14,6 +14,6 @@ activity_type:"network-connection" AND process_name:"powershell.exe"
 
 Use the CIM's value, which the message suggests when one is close (`process_create` → `process-create`) and the editor completes: here `network-session` or `network-traffic`. An `activity_type` is `<subject>-<activity>`. If the tenant really emits the value, confirm it with `opentide query --platform exabeam` and keep it. Then run `opentide lint --check queries` again.
 
-```text
+```exabeam
 activity_type:"network-session" AND process_name:"powershell.exe"
 ```

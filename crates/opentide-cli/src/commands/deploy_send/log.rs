@@ -13,9 +13,9 @@ use super::{
     VERBS, reached,
 };
 use crate::json::{Json, Object};
-use crate::render::glyphs;
 use crate::render::progress::{plural, seconds_text};
 use crate::render::text::Text;
+use crate::render::{code, glyphs};
 
 // ------------------------------------------------------------------ results
 
@@ -875,12 +875,10 @@ pub(super) fn result_line(
             }
             detail = pieces.join(&format!("\n{}", " ".repeat(lead)));
         }
-        line.append(&detail, &AnsiColor::Red.on_default());
+        code::append_message(&mut line, &detail, &AnsiColor::Red.on_default(), None);
     } else if skipped {
-        line.append(
-            result.reason.as_deref().unwrap_or_default(),
-            &Style::new().dimmed(),
-        );
+        let reason = result.reason.as_deref().unwrap_or_default();
+        code::append_message(&mut line, reason, &Style::new().dimmed(), None);
     } else {
         // The id recorded and why the row reads as it does, then the time:
         // `id 4321 · recreated: missing on tenant · 0.4s` (#3455).

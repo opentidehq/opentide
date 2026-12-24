@@ -998,10 +998,10 @@ fn lines_of(result: &RuleResult, verdict: &Verdict) -> Vec<Text> {
             }
             shown
         };
-        lines.push(Text::styled(
-            &format!("      differs: {detail}"),
-            &Style::new().dimmed(),
-        ));
+        let dim = Style::new().dimmed();
+        let mut line = Text::styled("      differs: ", &dim);
+        crate::render::code::append_message(&mut line, &detail, &dim, None);
+        lines.push(line);
     }
     lines
 }
