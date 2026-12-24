@@ -5252,7 +5252,7 @@ impl ScanOperator {
     }
 }
 
-/// `SerializeOperator = 'serialize' (ColumnItem (',' ColumnItem)*)?`
+/// `SerializeOperator = 'serialize' OperatorOption* (ColumnItem (',' ColumnItem)*)?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SerializeOperator {
     syntax: SyntaxNode,
@@ -5277,6 +5277,11 @@ impl SerializeOperator {
             "serialize_token",
             self.serialize_token(),
             &[T![serialize] as u16],
+        );
+        probe.nodes(
+            "operator_options",
+            self.operator_options(),
+            &[SyntaxKind::OPERATOR_OPTION as u16],
         );
         probe.nodes(
             "column_items",
@@ -5309,6 +5314,10 @@ impl SerializeOperator {
     /// The token child.
     pub fn serialize_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![serialize])
+    }
+    /// The `OperatorOption` children.
+    pub fn operator_options(&self) -> AstChildren<OperatorOption> {
+        support::children(&self.syntax)
     }
     /// The `ColumnItem` children.
     pub fn column_items(&self) -> AstChildren<ColumnItem> {
@@ -13781,9 +13790,10 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::SERIALIZE_OPERATOR as u16,
         name: "SerializeOperator",
-        text: "'serialize' (ColumnItem (',' ColumnItem)*)?",
+        text: "'serialize' OperatorOption* (ColumnItem (',' ColumnItem)*)?",
         rule: Rule::Seq(&[
             Rule::Kind(T![serialize] as u16),
+            Rule::Rep(&Rule::Kind(SyntaxKind::OPERATOR_OPTION as u16)),
             Rule::Opt(&Rule::Seq(&[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::ASSIGNMENT as u16),

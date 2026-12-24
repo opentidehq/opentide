@@ -23,7 +23,7 @@ use opentide_compile::marker::{self, Marked};
 
 use crate::connector::{CodedError, TenantContext};
 use crate::deploy::adopt::Listing;
-use crate::deploy::listing::Listings;
+use crate::deploy::listing::{Listings, Shown, shown};
 use crate::error::ConnectorError;
 
 use super::auth::Authorizer;
@@ -955,13 +955,13 @@ async fn confirm_gone(
     error: &ApiError,
     outcome: &mut Traced,
 ) -> Result<(), CodedError> {
-    let shown = match client.rule_listed(rule_id).await {
-        Ok(false) => {
+    let shown = match shown(client.rule_listed(rule_id).await) {
+        Shown::Gone => {
             retired_gone(outcome);
             return Ok(());
         }
-        Ok(true) => "the instance still lists the rule".to_owned(),
-        Err(failure) => format!(
+        Shown::Listed => "the instance still lists the rule".to_owned(),
+        Shown::Unread(failure) => format!(
             "listing the instance's rules to confirm it gone failed ({})",
             api(failure)?.short()
         ),

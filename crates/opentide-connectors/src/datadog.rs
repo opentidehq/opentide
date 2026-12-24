@@ -64,7 +64,9 @@ use crate::connector::{
     DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryOutcome,
     QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext, columns_of, flatten,
 };
-use crate::deploy::adopt::{Listing, Sent, Target, looks_up_gone};
+use crate::deploy::adopt::{
+    Listing, Sent, Settled, Target, Unknown, looks_up_gone, settle_unconfirmed,
+};
 use crate::deploy::listing::Moment;
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
@@ -2126,9 +2128,10 @@ async fn recover(
             return Ok(());
         }
     };
-    let found = marked_ids(&listed, &tag);
-    match found.as_slice() {
-        [] => {
+    // The org was listed whole after the create was sent: the same proved
+    // reading as a lookup before a create.
+    match settle_unconfirmed(marked_ids(&listed, &tag)) {
+        Settled::Create => {
             outcome.calls.push("POST");
             match post(session, rule, quoted).await? {
                 Posted::Created(rule_id) => posted(session, rule, outcome, listings, rule_id),
@@ -2137,7 +2140,7 @@ async fn recover(
                 }
             }
         }
-        [rule_id] => {
+        Settled::Adopt(rule_id) => {
             outcome.warnings.push(
                 Event::new(
                     CREATE_CONFIRMED,
@@ -2149,9 +2152,9 @@ async fn recover(
                 .with("detail", unconfirmed.message),
             );
             // The run made it: a later listing may lack it still.
-            posted(session, rule, outcome, listings, rule_id.clone());
+            posted(session, rule, outcome, listings, rule_id);
         }
-        many => {
+        Settled::Unknown(Unknown::Several(many)) => {
             outcome.failure = Some(Event::new(
                 RULE_DUPLICATED,
                 format!(
@@ -2162,6 +2165,10 @@ async fn recover(
                     many.join(", ")
                 ),
             ));
+        }
+        // No other answer is one to a create that read the whole listing.
+        Settled::Done | Settled::Missing | Settled::Unknown(_) => {
+            outcome.failure = Some(unconfirmed);
         }
     }
     Ok(())

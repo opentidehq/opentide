@@ -36,8 +36,14 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 use crate::connector::{DeployError, DeployFailure, DeployOutcome, DeployScope, Operation};
+#[cfg(verus_keep_ghost)]
+use crate::connector::{
+    RULE_KEPT, RULE_UNCHANGED, events_of, found_gone, operation_of, raised, waiting,
+};
 
 /// The id a platform gives a rule, in the type deployment state keeps it in.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RemoteId {
     /// A text (a UUID, a Graylog definition id, an Exabeam rule id).
@@ -205,6 +211,9 @@ pub enum Said {
     Record,
     /// The rule is gone: forget its id.
     Forget,
+    /// Production's rule was kept, whatever was asked of it
+    /// (`DeployOutcome::kept`, #4725): its id is not forgotten.
+    Kept,
 }
 
 /// The decision table (#2940), for a deploy that succeeded or, with
@@ -228,7 +237,8 @@ pub enum Said {
 /// - what a by-id connector said is followed (#2939): its `Forget` forgets
 ///   (on a create, where nothing is stored, `NoId`), its `Record` is never a
 ///   forget;
-/// - and nothing it should write is dropped: a delete always forgets, a
+/// - a rule kept for production is always `Keep`, a delete's included;
+/// - and nothing it should write is dropped: any other delete always forgets, a
 ///   partial that says the rule is missing always forgets, a create answered
 ///   without an id is always `NoId`, and so are a connector's `Record` of a
 ///   blank id and its `Keep` on a create, a non-create answered without an
@@ -246,7 +256,7 @@ pub enum Said {
             == IdKind::Text || (keeps.id == IdKind::NumberOrText && !decimal_id(
             remote->Some_0.spec_bytes(),
         ))),
-        r == Decision::Forget ==> (!partial && did == Did::Delete) || (!partial && said
+        r == Decision::Forget ==> (!partial && did == Did::Delete && said != Said::Kept) || (!partial && said
             == Said::Answer && !answered(remote) && did != Did::Create && keeps.gone_without_id)
             || (!partial && said == Said::Forget && did != Did::Create) || (partial
             && rule_missing),
@@ -261,7 +271,9 @@ pub enum Said {
             stored,
         ) && !decimal_id(remote->Some_0.spec_bytes()),
         r == Decision::Keep ==> !partial,
-        keeps.id != IdKind::Nothing && !partial && did == Did::Delete ==> r == Decision::Forget,
+        keeps.id != IdKind::Nothing && !partial && said == Said::Kept ==> r == Decision::Keep,
+        keeps.id != IdKind::Nothing && !partial && did == Did::Delete && said != Said::Kept ==> r
+            == Decision::Forget,
         keeps.id != IdKind::Nothing && partial && rule_missing ==> r == Decision::Forget,
         keeps.id != IdKind::Nothing && !partial && did == Did::Create && said == Said::Answer
             && !answered(remote) ==> r == Decision::NoId,
@@ -310,6 +322,9 @@ pub fn decide(
             _ => Decision::Nothing,
         };
     }
+    if let Said::Kept = said {
+        return Decision::Keep;
+    }
     if let Did::Delete = did {
         return Decision::Forget;
     }
@@ -317,7 +332,7 @@ pub fn decide(
         // A forget or a keep on a create has nothing to act on: loud.
         (Said::Forget | Said::Keep, Did::Create, _) => Decision::NoId,
         (Said::Forget, _, _) => Decision::Forget,
-        (Said::Keep, _, _) => Decision::Keep,
+        (Said::Keep | Said::Kept, _, _) => Decision::Keep,
         // A `Record` of no id is a create that gave none, whatever the
         // operation (#2939): never a forget.
         (Said::Record | Said::Answer, Did::Create, None) | (Said::Record, _, None) => {
@@ -357,6 +372,23 @@ fn recorded(kind: IdKind, id: &[u8]) -> Decision {
 
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
+
+/// Whether `done` says it wrote nothing: the tenant held the rule already, or
+/// production's rule was kept.
+pub open spec fn wrote_nothing(done: DeployOutcome) -> bool {
+    raised(events_of(done), RULE_UNCHANGED@) || raised(events_of(done), RULE_KEPT@)
+}
+
+/// Whether `done` answers that it did `wanted`, and wrote.
+pub open spec fn took(done: DeployOutcome, wanted: Operation) -> bool {
+    operation_of(done) == wanted && !wrote_nothing(done)
+}
+
+/// Whether the vendor's own answer says there is no such rule: its `404`,
+/// and not one for a route it does not have.
+spec fn no_such_rule(failed: Failed) -> bool {
+    failed.status == Some(404u16) && !failed.route_missing
+}
 
 /// Whether every byte of `s` is an ASCII digit.
 pub open spec fn all_digits(s: Seq<u8>) -> bool {
@@ -438,6 +470,8 @@ pub const fn keeps(platform: PlatformId) -> Keeps {
 }
 
 /// What a deploy does to the id deployment state holds for the rule.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StateChange {
     /// The platform keeps no ids, or the deploy leaves the state as it is.
@@ -466,6 +500,8 @@ pub enum StateChange {
 /// Google SecOps) says a deploy did to the id deployment state holds for the
 /// rule (#2939): the one enum they share, carried on the [`DeployOutcome`]
 /// so that [`StateChange::of`] reads what was meant, not an id decoded back.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IdChange {
     /// Nothing changes: the stored id still names the rule.
@@ -491,6 +527,7 @@ impl IdChange {
 
 /// What a deploy applied to the rule, as data (not parsed back from event
 /// names).
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Applied {
     /// The tenant did not have the rule; it does.
@@ -517,18 +554,93 @@ impl Applied {
     /// shows as the row's action.
     #[must_use]
     pub fn of(done: &DeployOutcome) -> Self {
-        if done.unchanged() || done.kept() {
-            return Self::Unchanged;
+        applied(done, created_or_updated(done))
+    }
+}
+
+/// What *done*, a deploy that did not fail, applied: *hint* what its events
+/// say an update did ([`created_or_updated`]).
+///
+/// Proved, for every outcome, from the operation it answers and its events:
+/// - [`Applied::Unchanged`] exactly when it says the tenant held the rule
+///   already or that production's rule was kept (`wrote_nothing`);
+/// - [`Applied::Deleted`] exactly for a delete the vendor took (`took`, and
+///   not found gone), [`Applied::Gone`] exactly for one that found the rule
+///   gone (`found_gone`: never when it acted on an adopted rule, #4385): no
+///   delete is reported that was not made, and none that was is dropped;
+/// - a write that is not a delete is reported as what it was (`Created`,
+///   `Updated`, `Disabled`).
+#[verus_spec(r =>
+    ensures
+        r == Applied::Unchanged <==> wrote_nothing(*done),
+        r == Applied::Deleted <==> took(*done, Operation::Delete) && !found_gone(events_of(*done)),
+        r == Applied::Gone <==> took(*done, Operation::Delete) && found_gone(events_of(*done)),
+        r == Applied::Disabled <==> took(*done, Operation::Disable),
+        r == Applied::Created <==> took(*done, Operation::Create) || (took(
+            *done,
+            Operation::Update,
+        ) && hint == Some(Applied::Created)),
+        r == Applied::Updated <==> took(*done, Operation::Update) && hint != Some(
+            Applied::Created,
+        ),
+)]
+fn applied(done: &DeployOutcome, hint: Option<Applied>) -> Applied {
+    if done.unchanged() || done.kept() {
+        return Applied::Unchanged;
+    }
+    match (done.operation, hint) {
+        (Operation::Delete, _) => {
+            if done.gone() {
+                Applied::Gone
+            } else {
+                Applied::Deleted
+            }
         }
-        if done.operation == Operation::Delete && done.gone() {
-            return Self::Gone;
-        }
-        match done.operation {
-            Operation::Create => Self::Created,
-            Operation::Disable => Self::Disabled,
-            Operation::Delete => Self::Deleted,
-            Operation::Update => created_or_updated(done).unwrap_or(Self::Updated),
-        }
+        (Operation::Create, _) | (Operation::Update, Some(Applied::Created)) => Applied::Created,
+        (Operation::Disable, _) => Applied::Disabled,
+        (Operation::Update, _) => Applied::Updated,
+    }
+}
+
+/// Why a deploy that did not fail wrote nothing on the tenant, so its row is
+/// `skipped`, never deployed, disabled or deleted.
+#[verus_verify]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unwritten {
+    /// A deletion found the rule gone already ([`Applied::Gone`]).
+    Gone,
+    /// The rule waits for another open change ([`DeployOutcome::waits`]).
+    Waits,
+    /// The run kept the rule deployment state binds (row 3c, #4549).
+    Kept,
+}
+
+/// Why the row of *done*, a deploy that did not fail, is `skipped`:
+/// *applied* what it applied ([`Applied::of`]). `None`: the row is what was
+/// applied.
+///
+/// Proved: `None` exactly when the rule was not gone and the deploy neither
+/// waits nor kept the rule. So a kept disable is never counted as disabled
+/// (#4591), and a write is never reported as skipped.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        r is None <==> applied != Applied::Gone && !waiting(*done) && !raised(
+            events_of(*done),
+            RULE_KEPT@,
+        ),
+        r == Some(Unwritten::Kept) <==> raised(events_of(*done), RULE_KEPT@),
+        r == Some(Unwritten::Waits) <==> waiting(*done) && !raised(events_of(*done), RULE_KEPT@),
+)]
+pub fn unwritten(applied: Applied, done: &DeployOutcome) -> Option<Unwritten> {
+    if done.kept() {
+        Some(Unwritten::Kept)
+    } else if done.waits().is_some() {
+        Some(Unwritten::Waits)
+    } else if let Applied::Gone = applied {
+        Some(Unwritten::Gone)
+    } else {
+        None
     }
 }
 
@@ -612,8 +724,7 @@ impl StateChange {
             // A Sysdig rule another open change also lists, left as it is with
             // its binding (sysdig-1.1 1.29).
             Some(IdChange::Keep) if done.waits().is_some() => return Self::None,
-            // Production's rule, not deleted: its id is not forgotten (#4725).
-            Some(IdChange::Keep) if done.kept() => return Self::Keep,
+            Some(IdChange::Keep) if done.kept() => (Said::Kept, None),
             Some(IdChange::Keep) => (Said::Keep, None),
             Some(IdChange::Record(id)) => (Said::Record, Some(id.as_str())),
             Some(IdChange::Forget) => (Said::Forget, None),
@@ -665,6 +776,8 @@ impl StateChange {
 }
 
 /// How one rule's deploy ended.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug)]
 pub enum RuleOutcome {
     /// The tenant took the rule.
@@ -735,42 +848,112 @@ pub fn failures(error: &DeployError) -> impl Iterator<Item = &DeployFailure> {
     std::iter::once(&error.failure).chain(&error.more)
 }
 
+/// A deploy's failure, as [`failed_as`] reads it.
+#[verus_verify]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Failed {
+    /// The HTTP status the vendor answered with, when it answered.
+    status: Option<u16>,
+    /// The vendor has no such route (`ROUTE_NOT_FOUND`): its `404` says
+    /// nothing of the rule.
+    route_missing: bool,
+    /// The failure is the refusal the request carried ([`Plan::refusal`]).
+    refused: bool,
+    /// The run was interrupted.
+    interrupted: bool,
+    /// What the failure stops.
+    scope: DeployScope,
+}
+
+impl Failed {
+    /// *error* as [`failed_as`] reads it, *refusal* the one the request carried.
+    fn of(error: &DeployError, refusal: Option<&DeployFailure>) -> Self {
+        Self {
+            status: error.failure.status,
+            route_missing: error.failure.code == crate::microsoft_defender::ROUTE_NOT_FOUND,
+            refused: refusal.is_some_and(|refusal| refusal.code == error.failure.code),
+            interrupted: error.is_interrupted(),
+            scope: error.scope,
+        }
+    }
+}
+
+/// Whether a deploy that failed found no such rule, where that is no failure:
+/// *absent_on_not_found* whether a `404` for the rule says there is nothing to
+/// delete ([`Plan::absent_on_not_found`]).
+#[verus_spec(r =>
+    ensures
+        r <==> absent_on_not_found && no_such_rule(failed),
+)]
+fn absent(failed: Failed, absent_on_not_found: bool) -> bool {
+    let not_found = match failed.status {
+        Some(status) => status == 404,
+        None => false,
+    };
+    absent_on_not_found && not_found && !failed.route_missing
+}
+
+/// How a deploy that failed ended: *failed* what it says of *error*, *state*
+/// the change it left.
+///
+/// Proved, for every failure: it is never [`RuleOutcome::Done`];
+/// [`RuleOutcome::Absent`], the one ending that is no failure, exactly when
+/// the caller allows it and the vendor's own answer says there is no such rule
+/// (`no_such_rule`); every other failure is one, the rule's exactly when its
+/// scope is the rule (the refusal's exactly when it is that) and the tenant's
+/// otherwise (the interrupt's exactly when it is one); and each carries the
+/// error and the state change it was given.
+#[verus_spec(r =>
+    ensures
+        r == (if absent_on_not_found && no_such_rule(failed) {
+            RuleOutcome::Absent(error)
+        } else if failed.scope == DeployScope::Rule && failed.refused {
+            RuleOutcome::Refused { error, state }
+        } else if failed.scope == DeployScope::Rule {
+            RuleOutcome::RuleFailed { error, state }
+        } else if failed.interrupted {
+            RuleOutcome::Interrupted { error, state }
+        } else {
+            RuleOutcome::TenantFailed { error, state }
+        }),
+)]
+fn failed_as(
+    failed: Failed,
+    absent_on_not_found: bool,
+    error: DeployError,
+    state: StateChange,
+) -> RuleOutcome {
+    if absent(failed, absent_on_not_found) {
+        return RuleOutcome::Absent(error);
+    }
+    match failed.scope {
+        DeployScope::Rule if failed.refused => RuleOutcome::Refused { error, state },
+        DeployScope::Rule => RuleOutcome::RuleFailed { error, state },
+        DeployScope::Tenant if failed.interrupted => RuleOutcome::Interrupted { error, state },
+        DeployScope::Tenant => RuleOutcome::TenantFailed { error, state },
+    }
+}
+
 /// Sorts a deploy's result into its [`RuleOutcome`] under *plan*.
 #[must_use]
 pub fn settle(deployed: Result<DeployOutcome, DeployError>, plan: &Plan<'_>) -> RuleOutcome {
-    match deployed {
-        Err(error)
-            if plan.absent_on_not_found
-                && error.failure.status == Some(404)
-                && error.failure.code != crate::microsoft_defender::ROUTE_NOT_FOUND =>
-        {
-            RuleOutcome::Absent(error)
+    let error = match deployed {
+        Ok(done) => {
+            return RuleOutcome::Done {
+                applied: Applied::of(&done),
+                state: StateChange::of(&done, plan),
+                done,
+            };
         }
-        Ok(done) => RuleOutcome::Done {
-            applied: Applied::of(&done),
-            state: StateChange::of(&done, plan),
-            done,
-        },
-        Err(error) if error.scope == DeployScope::Rule => {
-            let state = partial_state(&error, plan);
-            if plan
-                .refusal
-                .is_some_and(|refusal| refusal.code == error.failure.code)
-            {
-                RuleOutcome::Refused { error, state }
-            } else {
-                RuleOutcome::RuleFailed { error, state }
-            }
-        }
-        Err(error) if error.is_interrupted() => RuleOutcome::Interrupted {
-            state: partial_state(&error, plan),
-            error,
-        },
-        Err(error) => RuleOutcome::TenantFailed {
-            state: partial_state(&error, plan),
-            error,
-        },
-    }
+        Err(error) => error,
+    };
+    let state = partial_state(&error, plan);
+    failed_as(
+        Failed::of(&error, plan.refusal),
+        plan.absent_on_not_found,
+        error,
+        state,
+    )
 }
 
 /// The change *error*'s partial deploy leaves ([`StateChange::of_partial`]),
@@ -839,6 +1022,19 @@ mod tests {
             change(Some("a"), Operation::Disable, Some("a")),
             StateChange::Keep
         );
+    }
+
+    /// A delete that kept production's rule (#4725): nothing was written, so
+    /// the row is `skipped`, never deleted, and the id is not forgotten.
+    #[test]
+    fn a_kept_delete_is_unchanged_keeps_its_id_and_skips_its_row() {
+        use crate::connector::{DeployEvent, RULE_KEPT};
+        let done = DeployOutcome::with_id_change(IdChange::Keep, "7", Operation::Delete)
+            .with_events(vec![DeployEvent::new(RULE_KEPT)]);
+        let plan = plan(Some("7"), kept(IdKind::Number));
+        assert_eq!(StateChange::of(&done, &plan), StateChange::Keep);
+        assert_eq!(Applied::of(&done), Applied::Unchanged);
+        assert_eq!(unwritten(Applied::of(&done), &done), Some(Unwritten::Kept));
     }
 
     #[test]

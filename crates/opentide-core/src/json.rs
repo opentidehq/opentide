@@ -525,15 +525,22 @@ impl Json {
 impl Json {
     /// The value of `key`, if this is an object that has it.
     ///
-    /// Proved: the value of the member with that key.
+    /// Proved: the value of the member with that key, and `None` only when
+    /// this is no object or the object has no such key (`has_key`).
     #[verus_spec(r =>
         ensures
+            r is Some <==> has_key(*self, key@),
             r matches Some(value) ==> self matches Json::Object(members) && index_of(
                 members@,
                 key@,
             ) matches Some(i) && *value == members@[i].1,
     )]
     pub fn get(&self, key: &str) -> Option<&Json> {
+        proof! {
+            if let Json::Object(members) = self {
+                lemma_index_of(members@, key@);
+            }
+        }
         match self {
             Json::Object(members) => members.member(key),
             _ => None,
@@ -585,6 +592,11 @@ pub open spec fn unique_keys(members: Seq<(String, Json)>) -> bool {
 /// The keys of `members`, in order.
 pub open spec fn keys_of(members: Seq<(String, Json)>) -> Seq<Seq<char>> {
     Seq::new(members.len(), |i: int| members[i].0@)
+}
+
+/// `json` is an object, and `key` is one of its keys.
+pub open spec fn has_key(json: Json, key: Seq<char>) -> bool {
+    json matches Json::Object(members) && keys_of(members@).contains(key)
 }
 
 /// Where `key` is in `members`: the last member with that key (the only one

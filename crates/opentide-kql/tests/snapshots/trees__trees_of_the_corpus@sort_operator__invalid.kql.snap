@@ -18,4 +18,4 @@ SOURCE_FILE@0..51
         SORT_KW@46..50 "sort"
         WHITESPACE@50..51 "\n"
         SORT_ITEM@51..51
-50..51: expected an expression (expected BY_KW)
+50..51: expected `by` (expected BY_KW)

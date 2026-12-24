@@ -80,7 +80,7 @@ enum Pending {
 
 /// What a platform's deployment state keeps, for a platform plugin too: a
 /// text id, which a create must give.
-fn keeps_of(platform: &str) -> Keeps {
+pub(super) fn keeps_of(platform: &str) -> Keeps {
     PlatformId::parse(platform).map_or(
         Keeps {
             id: IdKind::Text,
@@ -918,7 +918,11 @@ fn again(error: &opentide_connectors::ConnectorError) -> opentide_connectors::Co
 /// (a create that updated, disabled or deleted the rule it found), an
 /// adopted rule, or an update whose recorded rule was gone, created again
 /// (deployment-state 1.22, row 3b). A plugin never adopts.
-fn echoed(adopts: bool, request: &DeployRequest, mut done: DeployOutcome) -> DeployOutcome {
+pub(super) fn echoed(
+    adopts: bool,
+    request: &DeployRequest,
+    mut done: DeployOutcome,
+) -> DeployOutcome {
     let on_purpose = adopts
         && (request.adopt
             || done.adopted()

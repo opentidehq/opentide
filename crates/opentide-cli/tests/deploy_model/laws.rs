@@ -2,9 +2,12 @@
 //! and the code that checks it; a broken one says what it found.
 
 use super::pipeline::{Job, Ran, Row, Tenant, deployed_afresh};
-use super::platforms::{Address, owner};
+use super::platforms::{
+    Address, adopts_its_own_create, deletes_first, of_the_other_kind, owner, without_kept,
+};
 use super::rules::{Letter, Rule, Status};
 use super::vendors::Remote;
+use super::wire::Trouble;
 use super::world::{World, policies};
 
 /// `Err` says how a law was broken.
@@ -22,12 +25,19 @@ type AfterAJob = fn(&World, &Ran) -> Verdict;
 
 /// Whether *why*, a row's, says that a rule's name is taken on the tenant.
 pub fn name_is_taken(why: &str) -> bool {
-    let codes = ["splunk_saved_search_name_taken", "sysdig_rule_name_taken"];
+    let codes = [
+        "splunk_saved_search_name_taken",
+        "sysdig_rule_name_taken",
+        "exabeam_name_conflict",
+        "bitdefender_name_conflict",
+        // Graph's words for a display name or alert title another rule holds.
+        "with this name, title, or rule ID already exists",
+    ];
     codes.iter().any(|code| why.contains(code))
 }
 
 /// The laws that speak of one job, by the name a failure gives them.
-const AFTER_A_JOB: [(&str, AfterAJob); 9] = [
+const AFTER_A_JOB: [(&str, AfterAJob); 10] = [
     (
         "a job without trouble succeeds",
         a_job_without_trouble_succeeds,
@@ -62,6 +72,10 @@ const AFTER_A_JOB: [(&str, AfterAJob); 9] = [
     (
         "10, staging holds the open pull requests",
         staging_holds_the_open_pull_requests,
+    ),
+    (
+        "11, the state names every policy a job joined",
+        every_policy_joined_is_in_the_state,
     ),
 ];
 
@@ -164,7 +178,16 @@ fn some_copy_still_runs(
     let mut ran_before = of(&ran.before[tenant.host], rule.letter);
     ran_before.retain(|copy| copy.enabled);
     let has_alike = ran_before.iter().any(|copy| alike(copy));
+    let platform = world.pipeline.platform;
     let copies = of(held, rule.letter);
+    // Deleted and not created again yet: never turned off.
+    if copies.is_empty()
+        && ran_before
+            .iter()
+            .any(|copy| deletes_first(platform, copy, &wanted))
+    {
+        return Ok(());
+    }
     let mut running = copies.iter().filter(|copy| copy.enabled);
     require!(
         ran_before.is_empty() || running.any(|copy| alike(copy) || !has_alike),
@@ -219,6 +242,14 @@ fn production_copies<'r>(
             let id = (rule.status != Status::Removed).then(|| address(rule));
             copies.retain(|copy| id.as_ref() == Some(&copy.id));
         }
+        Address::Mixed(address) => {
+            let rule = &world.main[&letter];
+            let mut ids = world.bound_by_shards(tenant);
+            if rule.status != Status::Removed {
+                ids.extend(address(rule));
+            }
+            copies.retain(|copy| ids.contains(&copy.id));
+        }
     }
     copies
 }
@@ -241,7 +272,13 @@ fn a_rule_has_one_copy_per_holder(world: &World, ran: &Ran) -> Verdict {
         );
         for letter in Letter::ALL {
             let mut copies = of(&ran.after[tenant.host], letter);
-            copies.retain(|copy| !listed.contains(&copy.id) && !is_adrift(world, *tenant, copy));
+            copies.retain(|copy| {
+                let outkinded = (tenant.host, copy.id.clone());
+                !listed.contains(&copy.id)
+                    && !is_adrift(world, *tenant, copy)
+                    && !world.second_reports.contains(&outkinded)
+                    && !world.outkinded.contains(&outkinded)
+            });
             let production = tenant.takes_releases() && world.main.contains_key(&letter);
             let previews = world.is_being_changed(letter) || world.unfinished.contains(&letter);
             let holders = usize::from(production) + usize::from(previews);
@@ -260,18 +297,27 @@ fn a_rule_has_one_copy_per_holder(world: &World, ran: &Ran) -> Verdict {
 
 /// Law 4. Every copy of a rule on a tenant is named by the deployment state
 /// (or is at the address its file derives), unless a job was cut off or the
-/// state was lost before it could be.
+/// state was lost before it could be, or a cleanup left it to a production
+/// that has lost its shard ([`World::adrift`]).
 fn every_copy_is_named_by_the_state(world: &World, ran: &Ran) -> Verdict {
     for copy in world.unnamed() {
         let (tenant, id) = &copy;
         let held = find(&ran.after[tenant], id);
         let letter = held.and_then(owner);
         let owed = letter.is_some_and(|letter| world.owed.contains(&letter));
-        let derived = matches!(world.pipeline.platform.address, Address::Derived(_));
+        let derived = match world.pipeline.platform.address {
+            Address::Recorded => false,
+            Address::Derived(_) => true,
+            Address::Mixed(_) => {
+                held.is_some_and(|copy| letter.is_some_and(|it| copy.id == it.uuid()))
+            }
+        };
         let rows = ran.rows.iter().filter(|row| row.id.as_ref() == Some(id));
         let rows: Vec<String> = rows.map(ToString::to_string).collect();
         require!(
-            world.adrift.contains(&copy) || (derived && owed),
+            world.adrift.contains(&copy)
+                || (derived && owed)
+                || letter.is_some_and(|letter| left_by_hand(world, tenant, letter)),
             "{tenant}: no deployment state names this copy:{}\n  the job said of its id: {}",
             shown(held),
             rows.join("; ")
@@ -310,7 +356,8 @@ fn production_holds_the_default_branch(world: &World, ran: &Ran) -> Verdict {
             // A pull request's run writes over a tenant that takes both, and
             // the next production job that has the rule writes it back.
             let staged = tenant.takes_previews() && world.is_being_changed(letter);
-            if staged || world.owed.contains(&letter) {
+            let by_hand = left_by_hand(world, tenant.host, letter);
+            if staged || by_hand || world.owed.contains(&letter) {
                 continue;
             }
             let rule = world.main.get(&letter);
@@ -330,7 +377,9 @@ fn production_holds_the_default_branch(world: &World, ran: &Ran) -> Verdict {
                     let renamed = is_lost_under_another_name(world, *tenant, rule, copy);
                     unmarked || renamed || deleted_one
                 });
-                !(staged || lost && is_adrift(world, *tenant, copy))
+                !(staged
+                    || left_as_the_other_kind(world, *tenant, copy)
+                    || lost && is_adrift(world, *tenant, copy))
             });
             let same = match (held.as_slice(), &expected) {
                 ([], None) => true,
@@ -353,17 +402,46 @@ fn production_holds_the_default_branch(world: &World, ran: &Ran) -> Verdict {
     Ok(())
 }
 
+/// Whether what *host* holds of *letter*'s rule is a person's to remove: the
+/// default branch had its file and deleted it, and the platform does not
+/// retire it from a tenant that accepts `RELEASE`
+/// ([`Platform::leaves_deleted_rules`](super::platforms::Platform)). The copy
+/// of a pull request that never merged is the cleanup's.
+fn left_by_hand(world: &World, host: &str, letter: Letter) -> bool {
+    let releases = releases(world).any(|tenant| tenant.host == host);
+    let deleted = !world.main.contains_key(&letter) && world.deleted.contains(&letter);
+    releases && deleted && world.pipeline.platform.leaves_deleted_rules()
+}
+
+/// Whether *copy* is what a change of kind on the default branch left on
+/// *tenant*: of the other kind than its rule is there now.
+fn left_as_the_other_kind(world: &World, tenant: Tenant, copy: &Remote) -> bool {
+    let rule = owner(copy).and_then(|letter| world.main.get(&letter));
+    let platform = world.pipeline.platform;
+    (world.outkinded_by_production).contains(&(tenant.host, copy.id.clone()))
+        && rule.is_none_or(|rule| of_the_other_kind(platform, copy, rule))
+}
+
 /// The copy of *rule* the production job *ran* leaves on *tenant*: a rule to
 /// disable is the rule as it would run, turned off.
 fn production_leaves(world: &World, tenant: Tenant, rule: &Rule, ran: &Ran) -> Option<Remote> {
     if rule.status != Status::Disabled {
         return deployed_afresh(&world.pipeline, tenant, "RELEASE", rule);
     }
-    let gives_ids = matches!(world.pipeline.platform.address, Address::Recorded);
     let mut found = of(&ran.before[tenant.host], rule.letter);
-    found.retain(|copy| !is_lost_under_another_name(world, tenant, rule, copy));
-    if gives_ids && found.is_empty() {
+    found.retain(|copy| {
+        !is_lost_under_another_name(world, tenant, rule, copy)
+            && !of_the_other_kind(world.pipeline.platform, copy, rule)
+    });
+    if world.pipeline.platform.disables_only_what_is_there(rule) && found.is_empty() {
         return None;
+    }
+    if world.pipeline.platform.turns_off_in_place {
+        let bound = world.bound_by_shards(tenant);
+        let held = found.iter().find(|copy| bound.contains(&copy.id));
+        if let Some(held) = held.or(found.first()) {
+            return (world.pipeline.platform.turned_off)((*held).clone());
+        }
     }
     let running = Rule {
         status: Status::Production,
@@ -390,6 +468,7 @@ fn is_lost_under_another_name(world: &World, tenant: Tenant, rule: &Rule, copy: 
 fn derived_address(world: &World, rule: &Rule) -> Option<String> {
     match world.pipeline.platform.address {
         Address::Derived(address) if rule.status != Status::Removed => Some(address(rule)),
+        Address::Mixed(address) if rule.status != Status::Removed => address(rule),
         _ => None,
     }
 }
@@ -452,13 +531,15 @@ fn staging_holds_nothing_of_closed_pull_requests(world: &World) -> Verdict {
     for tenant in world.pipeline.tenants {
         let held = world.pipeline.wire.rules(tenant.host);
         for letter in Letter::ALL {
-            if world.unfinished.contains(&letter) {
+            if world.unfinished.contains(&letter) || left_by_hand(world, tenant.host, letter) {
                 continue;
             }
             let rule = world.main.get(&letter);
             let runs = rule.is_some_and(|rule| rule.status != Status::Removed);
             let mut copies = of(&held, letter);
-            copies.retain(|copy| !is_adrift(world, *tenant, copy));
+            copies.retain(|copy| {
+                !(is_adrift(world, *tenant, copy) || left_as_the_other_kind(world, *tenant, copy))
+            });
             let off = rule.is_some_and(|rule| rule.status == Status::Disabled);
             let off = off && !world.owed.contains(&letter);
             let left_on = |copy: &&Remote| world.runs_where_no_state_says(tenant.host, copy);
@@ -496,7 +577,20 @@ fn staging_holds_the_open_pull_requests(world: &World, ran: &Ran) -> Verdict {
         require!(
             copies.iter().any(|copy| {
                 let productions = world.policies_of_production(tenant, &copy.id);
-                is_as(world, tenant, copy, &expected, &productions)
+                // Production's own copy: what a preview may not take off it
+                // stays there until the merge.
+                let kept = tenant.takes_releases()
+                    && (world.bound_by_shards(tenant).contains(&copy.id)
+                        || world.production_deploys(rule.letter));
+                let platform = world.pipeline.platform;
+                let cut = kept.then(|| without_kept(platform, copy, &expected));
+                is_as(
+                    world,
+                    tenant,
+                    cut.as_ref().unwrap_or(copy),
+                    &expected,
+                    &productions,
+                )
             }),
             "{host}: rule {} is not there as an open pull request has it\n  holds:{}\n  \
              expected:{}{}\n  the job said of it: {}{}",
@@ -541,19 +635,28 @@ fn the_report_says_what_changed(world: &World, ran: &Ran) -> Verdict {
             // lost under a name the rule has no more (law 5), nor one left in
             // policies no state recorded, which the job warns of.
             let rule = world.main.get(&letter);
+            let warned = (ran.text).contains("Some rules reported deployment warnings");
             let mut still_on = after.iter().filter(|copy| {
                 let forgotten =
                     rule.is_some_and(|rule| is_lost_under_another_name(world, *tenant, rule, copy));
                 copy.enabled
                     && !forgotten
-                    && !world.runs_where_no_state_says(tenant.host, copy)
+                    && !(world.runs_where_no_state_says(tenant.host, copy) && warned)
                     && (bound.contains(&copy.id) || !recorded.contains(&copy.id))
             });
             let off = still_on.next().is_none();
             let lie = rows.find(|row| {
                 let deletes = row.action == "delete" && (half_made_went || found_gone(row));
                 let disables = row.action == "disable" && off;
-                !(deletes || disables || is_true(row, &before, &after))
+                // A create with no answer, found again by the same job.
+                let one = matches!(after.as_slice(), [copy] if row.id.as_ref() == Some(&copy.id));
+                let own = ran.met == Some(Trouble::Unanswered)
+                    && adopts_its_own_create(world.pipeline.platform)
+                    && row.action == "create"
+                    && row.adopted
+                    && before.is_empty()
+                    && one;
+                !(deletes || disables || own || is_true(row, &before, &after))
             });
             require!(
                 told && lie.is_none(),
@@ -567,6 +670,17 @@ fn the_report_says_what_changed(world: &World, ran: &Ran) -> Verdict {
             );
         }
     }
+    Ok(())
+}
+
+/// Law 11. A job without trouble records every policy it put a rule in:
+/// unrecorded, the rule would go on running there once it is disabled.
+fn every_policy_joined_is_in_the_state(world: &World, ran: &Ran) -> Verdict {
+    let unsaid = world.joined_unsaid(ran);
+    require!(
+        !matches!(ran.met, None | Some(Trouble::Refused)) || unsaid.is_empty(),
+        "the job put a rule in a policy that no deployment state records: {unsaid:?}"
+    );
     Ok(())
 }
 
@@ -612,16 +726,17 @@ fn find<'r>(rules: impl IntoIterator<Item = &'r Remote>, id: &str) -> Option<&'r
 }
 
 /// Whether *copy* on *tenant* is *expected*, whatever id the tenant gave it.
-/// It may be in the policies *also* besides, and where a job may have been cut
-/// off before it recorded one ([`World::maybe_joined`]), in any.
+/// It may be in the policies *also* besides, and in those no state records
+/// because a job was cut off or the state was lost ([`World::is_unrecorded`]).
 fn is_as(world: &World, tenant: Tenant, copy: &Remote, expected: &Remote, also: &[i64]) -> bool {
     if (copy.enabled, &copy.name, &copy.body) == (expected.enabled, &expected.name, &expected.body)
     {
         return true;
     }
     let joined = policies_beyond(copy, expected);
-    let unrecorded = (world.maybe_joined).contains(&(tenant.host, copy.id.clone()));
-    !joined.is_empty() && (unrecorded || joined.iter().all(|policy| also.contains(policy)))
+    let excused =
+        |policy: &i64| also.contains(policy) || world.is_unrecorded(tenant.host, &copy.id, *policy);
+    !joined.is_empty() && joined.iter().all(excused)
 }
 
 /// The policies *copy* is in beside those of *expected*: none unless that is

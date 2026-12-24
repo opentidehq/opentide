@@ -1070,6 +1070,23 @@ fn holds_ioc(report: &Map<String, Value>, uuid: &str) -> bool {
         .is_some_and(|iocs| iocs.iter().any(|ioc| is_ioc_of(ioc, uuid)))
 }
 
+/// Whether *report* shows whose it is: its title, its `iocs_v2` and each
+/// IOC's id are absent, `null` or of their type. Any other type can't be told
+/// from the rule's own report, and read as not the rule's it would have a
+/// second one created (#4825).
+fn recognisable(report: &Map<String, Value>) -> bool {
+    let text =
+        |member: Option<&Value>| matches!(member, None | Some(Value::Null | Value::String(_)));
+    text(report.get("title"))
+        && match report.get("iocs_v2") {
+            None | Some(Value::Null) => true,
+            Some(Value::Array(iocs)) => iocs
+                .iter()
+                .all(|ioc| ioc.is_object() && text(ioc.get("id"))),
+            Some(_) => false,
+        }
+}
+
 /// Whether *ioc* is the rule *uuid*'s: its id is that uuid, whatever its case.
 /// Up to 0.28 a deploy wrote the uuid as the rule file spells it, upper case
 /// included; since then it is lower case.
@@ -1113,14 +1130,14 @@ impl ReportRun<'_> {
                 None,
             ));
         };
-        let report_ids: Vec<String> = watchlist
-            .get("report_ids")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
+        // An id that can't be read would be dropped from the watchlist the
+        // deploy writes back (#4825).
+        let Ok(report_ids) = report_ids(watchlist.get("report_ids")) else {
+            return Err(self.unreadable(&format!(
+                "the watchlist {} lists report ids that are not text",
+                plan.watchlist
+            )));
+        };
         let mut reports: Vec<Map<String, Value>> = Vec::with_capacity(report_ids.len());
         for id in &report_ids {
             let found = CarbonBlack::get(
@@ -1129,8 +1146,15 @@ impl ReportRun<'_> {
                 &format!("{}/{}", self.reports_path, seg(&cx.tenant.label, id)?),
             )
             .await?;
-            if let Value::Object(object) = found {
-                reports.push(object);
+            match found {
+                Value::Object(report) if recognisable(&report) => reports.push(report),
+                _ => {
+                    return Err(self.unreadable(&format!(
+                        "the title or the IOCs of the report {id} of the watchlist {} can't be \
+                         read, and it could be the rule's",
+                        plan.watchlist
+                    )));
+                }
             }
         }
         let own = reports.iter().rposition(|report| is_own(report, plan));
@@ -1159,6 +1183,18 @@ impl ReportRun<'_> {
             elsewhere,
             namesakes,
         })
+    }
+
+    /// The rule's failure when the lookup's answer can't be read: nothing is
+    /// written.
+    fn unreadable(&self, why: &str) -> ConnectorError {
+        ConnectorError::refused(
+            PLATFORM,
+            &self.cx.tenant.label.tenant,
+            None,
+            format!("Carbon Black Cloud's answer can't be read, so nothing was written: {why}"),
+            None,
+        )
     }
 
     /// Takes the rule's IOC out of *report*, a report other than the rule's
@@ -1972,16 +2008,16 @@ fn watchlist_named<'a>(watchlists: &'a [Value], name: &str) -> Option<&'a Value>
         .rfind(|item| item.get("name").and_then(Value::as_str) == Some(name))
 }
 
-/// The ids of the reports a watchlist holds, as the deploy reads them
-/// (the ones that are text); `report_ids` that is not a list is unreadable.
-fn report_ids(watchlist: &Value) -> Result<Vec<String>, AuditError> {
-    match watchlist.get("report_ids") {
+/// The ids of the reports a watchlist's `report_ids` (*listed*) holds, for a
+/// deploy and for drift; anything but a list of texts is unreadable.
+fn report_ids(listed: Option<&Value>) -> Result<Vec<String>, AuditError> {
+    match listed {
         None | Some(Value::Null) => Ok(Vec::new()),
-        Some(Value::Array(ids)) => Ok(ids
+        Some(Value::Array(ids)) => ids
             .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect()),
+            .map(|id| id.as_str().map(str::to_owned))
+            .collect::<Option<_>>()
+            .ok_or(AuditError::new(crate::connector::AuditFailure::Unreadable)),
         Some(_) => Err(AuditError::new(crate::connector::AuditFailure::Unreadable)),
     }
 }
@@ -2189,7 +2225,7 @@ impl CarbonBlack {
         };
         let mut found = None;
         let mut unreadable = None;
-        for id in report_ids(watchlist)? {
+        for id in report_ids(watchlist.get("report_ids"))? {
             let report = match reads.reports.get(&id) {
                 Some(kept) => std::sync::Arc::clone(kept),
                 None => {
@@ -2613,16 +2649,18 @@ mod tests {
         assert!(watchlist_named(&all, "c").is_none());
         assert!(watchlists_of(&serde_json::json!({})).is_err());
         assert!(watchlists_of(&serde_json::json!({"results": {}})).is_err());
-        let ids = |value: serde_json::Value| report_ids(&value);
+        let ids = |value: serde_json::Value| report_ids(value.get("report_ids"));
         assert_eq!(ids(serde_json::json!({})).unwrap(), Vec::<String>::new());
         assert_eq!(
             ids(serde_json::json!({"report_ids": null})).unwrap(),
             Vec::<String>::new()
         );
         assert_eq!(
-            ids(serde_json::json!({"report_ids": ["a", 1, "b"]})).unwrap(),
+            ids(serde_json::json!({"report_ids": ["a", "b"]})).unwrap(),
             ["a", "b"]
         );
+        // Dropped, the id would leave the watchlist a deploy writes back.
+        assert!(ids(serde_json::json!({"report_ids": ["a", 1, "b"]})).is_err());
         assert!(ids(serde_json::json!({"report_ids": "a"})).is_err());
     }
 

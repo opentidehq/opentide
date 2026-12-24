@@ -297,7 +297,7 @@ ScanStep =
   'step' name:'ident' 'optional'? ('output' '=' output:('all' | 'last' | 'none'))?
   ':' predicate:Expr ('=>' Assignment (',' Assignment)*)? ';'
 
-SerializeOperator = 'serialize' (ColumnItem (',' ColumnItem)*)?
+SerializeOperator = 'serialize' OperatorOption* (ColumnItem (',' ColumnItem)*)?
 // `as hint.materialized=true T2`.
 AsOperator = 'as' HintOption* name:'ident'
 // `top-hitters 5 of x by y`.

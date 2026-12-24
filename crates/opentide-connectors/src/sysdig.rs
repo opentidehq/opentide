@@ -55,6 +55,7 @@ use crate::connector::{
     TenantContext, TenantState,
 };
 use crate::deploy::adopt;
+use crate::deploy::listing::lists;
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::pace::{Clock, SystemClock};
@@ -2182,11 +2183,11 @@ async fn still_named(
     for name in std::iter::once(name).chain(former) {
         let kept = client.policies.looked_up(name).is_some();
         let mut listed = named_ids(client, name).await?;
-        if kept && listed.iter().any(|id| id == gone) {
+        if kept && lists(&listed, |id| id == gone) {
             client.policies.forget_lookup(name);
             listed = named_ids(client, name).await?;
         }
-        if listed.iter().any(|id| id == gone) {
+        if lists(&listed, |id| id == gone) {
             return Ok(true);
         }
     }
@@ -2749,9 +2750,10 @@ async fn rejoin(
     if rule.tuning || rule.disable {
         return Ok(());
     }
-    let wanted = |id: &i64| targets.iter().any(|(target, _)| target == id);
-    let leaving = held.iter().copied().filter(|id| !wanted(id)).collect();
-    leave(client, rule, leaving, &mut held, record).await
+    let wanted: BTreeSet<i64> = targets.iter().map(|(target, _)| *target).collect();
+    let known = &held | &wanted;
+    leave(client, rule, &held - &wanted, &mut held, record).await?;
+    unrecorded(client, rule, &known, outcome).await
 }
 
 /// A block back under the name of the rule the shard binds, *back*, in a run
@@ -4765,7 +4767,7 @@ pub const RULE_CREATED: &str = "sysdig_rule_created";
 /// The event of a rule to disable that row 3c kept, nothing written for it
 /// (deployment-state, Deploy decisions): `opentide deploy` reports its row
 /// as kept, not disabled.
-pub const RULE_KEPT: &str = "sysdig_rule_kept";
+pub use crate::connector::RULE_KEPT;
 
 /// The code of a rule Sysdig refused, or answered without what it needs.
 pub const REQUEST_FAILED: &str = crate::tenant_codes::SYSDIG.request_failed;
@@ -4809,7 +4811,7 @@ pub const RULE_RECREATED: &str = "sysdig_rule_recreated";
 /// The warning of a rule of this change another open change also holds: left
 /// to it when the block is back under the shard rule's name, and not replaced
 /// when the block is renamed again (sysdig-1.1 1.28 and 1.29).
-pub const RULE_SHARED: &str = "sysdig_rule_shared";
+pub use crate::connector::RULE_SHARED;
 
 /// The event of a rule with no binding that deploy found on the tenant by its
 /// name and marker tag and adopted instead of creating (raised by
