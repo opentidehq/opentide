@@ -13,7 +13,7 @@ use opentide_workspace::{FileSystem, OsFs};
 
 use super::deploy_retire::{Binding, Request};
 use super::log::Retired;
-use super::tenant::bound_on;
+use super::tenant::{Bound, bound_on};
 use super::{
     Connection, DeployLog, Raised, RuleResult, Sender, coded_failure, raised, tenant_batch,
 };
@@ -98,6 +98,7 @@ impl Sender<'_, '_> {
                 }
                 continue;
             };
+            let bound = self.bound_ids(platform, tenant);
             let batch = tenant_batch(&tables, tenant);
             let Some(connection) = self.open_or_fail(platform, &batch, log, deployer)? else {
                 continue;
@@ -109,14 +110,14 @@ impl Sender<'_, '_> {
             for (retirement, rule_id, body, binding) in sendable {
                 let mut result = row(retirement);
                 connection.rule_begins();
-                let state = *binding != Binding::None;
-                let request = DeployRequest::new(rule_id.clone(), Operation::Delete, body.clone())
-                    .at(self.cx.now);
+                let request = DeployRequest::new(rule_id.clone(), Operation::Delete, body.clone());
+                let request = request.at(self.cx.now);
                 let request =
                     self.sysdig_retirement(platform, retirement, binding, &listing, request);
-                let request =
-                    self.yara_retirement(platform, retirement, (body, state), &yara, request);
+                let state = (body.as_slice(), *binding != Binding::None);
+                let request = self.yara_retirement(platform, retirement, state, &yara, request);
                 let request = self.splunk_retirement(platform, &batch, retirement, request);
+                let request = self.cleared_retirement(platform, &bound, retirement, request);
                 let outcome = self.retire_rule(
                     platform,
                     tenant,
@@ -181,6 +182,44 @@ impl Sender<'_, '_> {
             log.finished(result);
         }
         sendable
+    }
+
+    /// The ids every rule binds on *tenant* of *platform*.
+    fn bound_ids(&self, platform: &str, tenant: &str) -> Bound {
+        let persists = self.with_planning(|planning| planning.persists());
+        bound_on(self.workspace.root(), platform, tenant, (false, persists))
+    }
+
+    /// *request* with what the run knows of the rule *retirement* deletes
+    /// ([`clearance`](Self::clearance)), as a rule's own request has it. A
+    /// HarfangLab retirement names a YARA file by the id state binds, and any
+    /// other by the rule's uuid.
+    fn cleared_retirement(
+        &self,
+        platform: &str,
+        bound: &Bound,
+        retirement: &super::deploy_retire::Retirement,
+        request: DeployRequest,
+    ) -> DeployRequest {
+        let (uuid, tenant) = (retirement.uuid.as_str(), retirement.tenant.as_str());
+        let derived = super::derived::DERIVED.contains(&platform)
+            && request.body != super::super::deploy_retire::yara_delete_body();
+        let others = if derived {
+            Some(Vec::new())
+        } else {
+            (bound.unknown.is_none()).then(|| bound.of_others(uuid))
+        };
+        let tables = plan::tenants(self.compile.config, &PlatformKey::new(platform));
+        let at = (platform, tenant, accepts_release(tables, tenant));
+        let clearance = self.clearance(at, (uuid, derived), Operation::Delete, others);
+        // What a refusal for want of an answer names; production has one.
+        let request = match &bound.unknown {
+            Some(why) if clearance.others.is_none() && !clearance.persists => {
+                request.bound_unknown(why.clone())
+            }
+            _ => request,
+        };
+        request.with_clearance(clearance)
     }
 
     /// *request* for a HarfangLab YARA file's retirement: on the tenant's one

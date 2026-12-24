@@ -1,6 +1,7 @@
 //! Google Security Operations' sender: the [`Sender`]
 //! methods that deploy the rules of `--platform google_secops`.
 
+use super::verdict::RowStatus;
 use opentide_connectors::connector::{DeployError, DeployFailure, Deployer};
 use opentide_connectors::deploy::BuildError;
 use opentide_connectors::google_secops::auth::{CREDENTIALS_MISSING, TENANT_UNAUTHORIZED};
@@ -66,7 +67,7 @@ impl Sender<'_, '_> {
                 log.unreached_on(
                     platform,
                     &tenant,
-                    "not_attempted",
+                    RowStatus::NotAttempted,
                     &format!("not attempted: tenant {tenant} failed"),
                 );
                 return Ok(());

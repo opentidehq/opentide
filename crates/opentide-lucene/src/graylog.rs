@@ -28,7 +28,7 @@
 use crate::check::Cx;
 use crate::syntax::SyntaxKind as K;
 use crate::tree::Node;
-use opentide_core::{ByteSpan, CompletionItem, Diagnostic, codes};
+use opentide_core::{ByteSpan, CompletionItem, CompletionKind, Diagnostic, codes};
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{lemma_encode_scalar, lemma_encode_utf8_len, lemma_prefix_monotonic, utf8_len};
 use vstd::prelude::*;
@@ -1159,13 +1159,13 @@ pub fn completions() -> Vec<CompletionItem> {
     MESSAGE_FIELDS
         .iter()
         .map(|(n, d)| {
-            CompletionItem::new(*n, "property")
+            CompletionItem::new(*n, CompletionKind::Property)
                 .with_detail("Graylog message field")
                 .with_docs(*d)
         })
         .chain(crate::graylog_schema::completions())
         .chain(std::iter::once(
-            CompletionItem::new("_exists_", "keyword")
+            CompletionItem::new("_exists_", CompletionKind::Keyword)
                 .with_detail("Graylog")
                 .with_docs("`_exists_:field` matches messages that have the field."),
         ))

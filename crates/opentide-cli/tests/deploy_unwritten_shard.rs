@@ -315,6 +315,13 @@ impl Sysdig {
         push(ws, "sysdig", &sysdig_env())
     }
 
+    /// The pull request's `--strategy RELEASE --all`, which removes a rule at
+    /// the status that says so.
+    fn remove(&self, ws: &Path) -> Sent {
+        let place = Place::PullRequest;
+        send(ws, "sysdig", &sysdig_env(), place, "RELEASE", false)
+    }
+
     fn held(&self) -> Vec<i64> {
         self.rules.lock().unwrap().keys().copied().collect()
     }
@@ -445,6 +452,118 @@ fn a_sysdig_rename_keeps_productions_rule_while_its_shard_is_not_written() {
         let sent = sysdig.push(ws.path());
         assert_eq!(sent.result.exit, ExitCode::Success, "{case}: {sent:?}");
         assert_eq!(sysdig.held(), [42], "{case}: {:?}", sysdig.calls());
+    }
+}
+
+/// A copy another change uses too, where production has none: a rename makes the
+/// new rule for both and deletes the old one, in the first run, whether that
+/// change is open or merged (#4782). A removal keeps it for the other change.
+#[test]
+fn a_sysdig_rename_replaces_a_copy_two_changes_share() {
+    for merged in [false, true] {
+        let sysdig = Sysdig::new(false);
+        let ws = workspace("sysdig", &sysdig.setup(), None);
+        let ws = ws.path();
+        write_rule(ws, &sysdig_rule("Old", "DEVELOPMENT"));
+        assert_eq!(sysdig.push(ws).result.exit, ExitCode::Success);
+        let own = sysdig.held()[0];
+
+        let mut shared = record(ws);
+        let list = shared["changes"]["sysdig"]["lab"].as_array_mut().unwrap();
+        let mut other = list[0].clone();
+        other["number"] = 42.into();
+        other["url"] = "https://github.com/o/r/pull/42".into();
+        if merged {
+            other["merged"] = true.into();
+        }
+        list.push(other);
+        let path = ws.join(format!(".opentide/inflight/deployment/{UUID}.json"));
+        std::fs::write(path, shared.to_string()).unwrap();
+
+        write_rule(ws, &sysdig_rule("New", "DEVELOPMENT"));
+        let sent = sysdig.push(ws);
+        assert_eq!(sent.result.exit, ExitCode::Success, "{merged}: {sent:?}");
+        assert_eq!(sysdig.held(), [own + 1], "{merged}: {:?}", sysdig.calls());
+
+        write_rule(ws, &sysdig_rule("New", "REMOVED"));
+        let sent = sysdig.remove(ws);
+        assert_eq!(outcome(&sent).0, "skipped", "{merged}: {sent:?}");
+        assert_eq!(sysdig.held(), [own + 1], "{merged}: {:?}", sysdig.calls());
+    }
+}
+
+/// The shard of the rule *uuid*, which binds the Sysdig rule 42.
+fn sysdig_shard(uuid: &str) -> String {
+    format!(
+        "{{\"object_uuid\": \"{uuid}\", \"platforms\": {{\"sysdig\": {{\"lab\": {{\"id\": \"42\", \
+         \"name\": \"Old\", \"policies\": [7]}}}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+    )
+}
+
+/// A production run deletes the rule its own shard binds, also beside another
+/// rule's state that does not read. Where that state binds the id too, it says
+/// it failed until somebody repairs it.
+#[test]
+fn a_production_delete_goes_by_its_own_shard() {
+    const OTHER: &str = "00000000-0000-4000-8099-000000000613";
+    for (text, goes) in [("{".to_owned(), true), (sysdig_shard(OTHER), false)] {
+        let sysdig = Sysdig::new(true);
+        let ws = workspace("sysdig", &sysdig.setup(), None);
+        let ws = ws.path();
+        let shards = ws.join(".opentide/states/deployment");
+        std::fs::create_dir_all(&shards).unwrap();
+        std::fs::write(shards.join(format!("{UUID}.json")), sysdig_shard(UUID)).unwrap();
+        let other = shards.join(format!("{OTHER}.json"));
+        std::fs::write(&other, text).unwrap();
+        write_rule(ws, &sysdig_rule("Old", "REMOVED"));
+        commit(ws);
+        let run = || {
+            let place = Place::Push("main");
+            send(ws, "sysdig", &sysdig_env(), place, "RELEASE", false)
+        };
+        let sent = run();
+        assert_eq!(sysdig.held().is_empty(), goes, "{sent:?}");
+        if goes {
+            assert_eq!(outcome(&sent).0, "deployed", "{sent:?}");
+            continue;
+        }
+        assert_eq!(outcome(&sent).0, "failed", "{sent:?}");
+        assert_ne!(sent.result.exit, ExitCode::Success);
+        let error = sent.result.get("error").and_then(Json::as_str);
+        assert!(error.is_some_and(|error| error.contains("another rule")));
+
+        std::fs::remove_file(&other).unwrap();
+        let sent = run();
+        assert_eq!(sent.result.exit, ExitCode::Success, "{sent:?}");
+        assert!(sysdig.held().is_empty(), "{:?}", sysdig.calls());
+    }
+}
+
+/// A pull request deletes nothing while another rule's state does not read:
+/// it may be what names the rule production's. The failure names the file.
+#[test]
+fn a_pull_requests_delete_waits_for_state_that_does_not_read() {
+    const OTHER: &str = "00000000-0000-4000-8099-000000000613";
+    let sysdig = Sysdig::new(false);
+    let ws = workspace("sysdig", &sysdig.setup(), None);
+    let ws = ws.path();
+    write_rule(ws, &sysdig_rule("Old", "DEVELOPMENT"));
+    assert_eq!(sysdig.push(ws).result.exit, ExitCode::Success);
+    let own = sysdig.held();
+    let shards = ws.join(".opentide/states/deployment");
+    std::fs::create_dir_all(&shards).unwrap();
+    std::fs::write(shards.join(format!("{OTHER}.json")), "{").unwrap();
+    for (name, status) in [("Old", "REMOVED"), ("New", "DEVELOPMENT")] {
+        write_rule(ws, &sysdig_rule(name, status));
+        let sent = if status == "REMOVED" {
+            sysdig.remove(ws)
+        } else {
+            sysdig.push(ws)
+        };
+        assert_eq!(outcome(&sent).0, "failed", "{sent:?}");
+        let error = sent.result.get("error").and_then(Json::as_str);
+        assert!(error.is_some_and(|error| error.contains(OTHER)), "{sent:?}");
+        assert_eq!(sysdig.held(), own, "{name}: {:?}", sysdig.calls());
     }
 }
 
@@ -994,5 +1113,137 @@ fn a_push_without_release_reads_what_production_deploys_from_the_pushed_commit()
             kept,
             "{tip} {promotion} {branch}: {calls:?}"
         );
+    }
+}
+
+/// A Kibana space holding one rule by its `rule_id`, of a type.
+struct Kibana {
+    rt: tokio::runtime::Runtime,
+    server: MockServer,
+    rule: Arc<Mutex<Option<Value>>>,
+}
+
+impl Kibana {
+    /// Holding the rule as a `query` rule.
+    fn new() -> Self {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+        let rule = Arc::new(Mutex::new(Some(json!({"id": "kb-1", "rule_id": UUID,
+            "type": "query", "name": "Rule", "tags": ["opentide"], "immutable": false}))));
+        let held = Arc::clone(&rule);
+        rt.block_on(
+            Mock::given(wiremock::matchers::any())
+                .respond_with(move |request: &Request| {
+                    let mut held = held.lock().unwrap();
+                    if !request.url.path().ends_with("/api/detection_engine/rules") {
+                        return ResponseTemplate::new(200).set_body_json(json!({}));
+                    }
+                    let answer = match (request.method.as_str(), held.as_ref()) {
+                        ("POST" | "PUT", _) => {
+                            let sent = serde_json::from_slice(&request.body).unwrap();
+                            held.insert(sent).clone()
+                        }
+                        ("DELETE", Some(_)) => held.take().unwrap(),
+                        ("GET", Some(rule)) => rule.clone(),
+                        _ => {
+                            let message = format!("rule_id: \"{UUID}\" not found");
+                            return ResponseTemplate::new(404)
+                                .set_body_json(json!({"message": message, "status_code": 404}));
+                        }
+                    };
+                    ResponseTemplate::new(200).set_body_json(answer)
+                })
+                .mount(&server),
+        );
+        Self { rt, server, rule }
+    }
+
+    fn setup(&self) -> String {
+        let uri = self.server.uri();
+        format!(
+            "url = \"{uri}\"\nelasticsearch_url = \"{uri}\"\napi_key = \"$ELASTIC_API_KEY\"\n\
+             space = \"soc\"\nindex = [\"logs-*\"]\n"
+        )
+    }
+
+    /// The type of the rule it holds.
+    fn held(&self) -> Option<String> {
+        let held = self.rule.lock().unwrap();
+        held.as_ref()
+            .map(|rule| rule["type"].as_str().unwrap().to_owned())
+    }
+
+    /// The writes it saw.
+    fn writes(&self) -> Vec<String> {
+        let seen = self.rt.block_on(self.server.received_requests()).unwrap();
+        seen.iter()
+            .filter(|request| request.url.path().ends_with("/api/detection_engine/rules"))
+            .map(|request| request.method.to_string())
+            .filter(|method| method != "GET")
+            .collect()
+    }
+}
+
+/// The rule as an Elastic rule of *kind* in *status*.
+fn elastic_rule(kind: &str, status: &str) -> String {
+    let query = match kind {
+        "eql" => "    query: 'process where process.name == \"a.exe\"'\n",
+        _ => "    language: kuery\n    query: 'process.name: \"a.exe\"'\n",
+    };
+    let block = format!(
+        "    type: {kind}\n{query}    scheduling:\n      interval: 5m\n      lookback: 1m\n"
+    );
+    rule("Rule", "elastic", status, &block)
+}
+
+fn elastic_env() -> Vec<(String, String)> {
+    vec![("ELASTIC_API_KEY".to_owned(), "key".to_owned())]
+}
+
+/// Kibana changes a rule's type only when the rule is deleted and created
+/// again. In a pull request that is a delete of production's rule wherever
+/// production deploys it, or may, so nothing is sent; a rule of the change's
+/// own is replaced. The push after the merge replaces production's.
+#[test]
+fn a_pull_request_changing_an_elastic_rules_type_keeps_productions_rule() {
+    // At the tip: production's, production's once promoted, a file that names
+    // the rule and does not load, the rule removed, and no rule.
+    let broken = format!("name: [\n# {UUID}\n");
+    for (tip, kept) in [
+        (Some(elastic_rule("query", "PRODUCTION")), true),
+        (Some(elastic_rule("query", "STAGING")), true),
+        (Some(broken), true),
+        (Some(elastic_rule("query", "REMOVED")), false),
+        (None, false),
+    ] {
+        let kibana = Kibana::new();
+        let ws = workspace("elastic", &kibana.setup(), tip.as_deref());
+        write_rule(ws.path(), &elastic_rule("eql", "STAGING"));
+        let sent = push(ws.path(), "elastic", &elastic_env());
+        let (status, reason) = outcome(&sent);
+        let case = format!("{tip:?}: {sent:?}");
+        if kept {
+            assert_eq!(kibana.writes(), Vec::<String>::new(), "{case}");
+            assert_eq!(kibana.held().as_deref(), Some("query"), "{case}");
+            assert_eq!(status, "skipped", "{case}");
+            assert!(reason.contains("persist state"), "{case}");
+            assert!(reason.contains("type change"), "{case}");
+            assert!(reason.contains("held until the merge"), "{case}");
+            assert_eq!(record(ws.path()), Value::Null, "{case}");
+            write_rule(ws.path(), &elastic_rule("eql", "PRODUCTION"));
+            commit(ws.path());
+            let place = Place::Push("main");
+            let sent = send(
+                ws.path(),
+                "elastic",
+                &elastic_env(),
+                place,
+                "RELEASE",
+                false,
+            );
+            assert_eq!(outcome(&sent).0, "deployed", "{case}\n{sent:?}");
+        }
+        assert_eq!(kibana.writes(), ["DELETE", "POST"], "{case}");
+        assert_eq!(kibana.held().as_deref(), Some("eql"), "{case}");
     }
 }

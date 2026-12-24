@@ -33,7 +33,15 @@ use opentide_connectors::sentinel::{self, Sentinel};
 use opentide_connectors::sentinel_one::{self, SentinelOne};
 use opentide_connectors::splunk::{self, Splunk};
 use opentide_connectors::{Environment, HttpClient, HttpSettings, Tenant};
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use tokio_util::sync::CancellationToken;
+
+/// The permit to delete the rule *id*, on this caller's word.
+fn permit(id: &str) -> DeletePermit {
+    Clearance::by_caller()
+        .permit(id, Identity::Recorded)
+        .unwrap()
+}
 
 /// The test tenant of *platform*; a panic when its variable is unset.
 fn tenant(
@@ -117,8 +125,11 @@ fn live_microsoft_defender_deploy_validate_query_disable() {
             "disable {id}: {:?}",
             connector.disable(cx, &id, &disabled).await
         );
-        println!("delete {id}: {:?}", connector.delete(cx, &id).await);
-        println!("delete again {id}: {:?}", connector.delete(cx, &id).await);
+        println!("delete {id}: {:?}", connector.delete(cx, permit(&id)).await);
+        println!(
+            "delete again {id}: {:?}",
+            connector.delete(cx, permit(&id)).await
+        );
     })
     .unwrap();
 }
@@ -225,7 +236,10 @@ fn live_sentinel_one_deploy_validate_query_disable() {
         );
         SentinelOne::default().disable_rule(cx, id).await.unwrap();
         println!("disabled {id}");
-        SentinelOne::default().delete_rule(cx, id).await.unwrap();
+        SentinelOne::default()
+            .delete_rule(cx, permit(&id.to_string()))
+            .await
+            .unwrap();
         println!("deleted {id}");
     })
     .unwrap();
@@ -338,7 +352,7 @@ fn live_sentinel_deploy_validate_query_delete() {
             "listed {:?}",
             connector.list(cx).await.map(|rules| rules.map(|r| r.len()))
         );
-        println!("deleted {:?}", connector.delete(cx, rule_id).await);
+        println!("deleted {:?}", connector.delete(cx, permit(rule_id)).await);
     })
     .unwrap();
 }

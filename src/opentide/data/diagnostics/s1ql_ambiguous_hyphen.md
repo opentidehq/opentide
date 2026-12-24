@@ -8,7 +8,7 @@ A hyphen is a character of a name in S1QL (`user-agent`). Reported in `let`, `gr
 
 ## Example
 
-```text
+```s1ql
 event.type = 'Login'
 | group total = count(), errors = count(event.login.loginIsSuccessful = false) by src.process.user
 | let ok = total-errors

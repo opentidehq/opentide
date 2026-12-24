@@ -103,6 +103,7 @@ use opentide_compile::backtest::Clock;
 use opentide_compile::json::Object;
 use opentide_core::LanguageId;
 
+use super::extent::{Extent, Parts};
 use super::kql::{self, Table, chunks};
 pub use super::slots::Pace;
 use super::slots::{SharedPaces, key_of};
@@ -465,8 +466,8 @@ impl DefenderBacktest {
                 .table
                 .observations(&request.columns)
                 .map_err(|_| unreadable(&tenant))?,
-            truncated: joined.truncated,
-            partial: joined.partial,
+            truncated: joined.extent.truncated(),
+            partial: joined.extent.partial(),
         })
     }
 
@@ -488,8 +489,8 @@ impl DefenderBacktest {
                 .table
                 .bins(&request.columns)
                 .map_err(|_| unreadable(&tenant))?,
-            truncated: joined.truncated,
-            partial: joined.partial,
+            truncated: joined.extent.truncated(),
+            partial: joined.extent.partial(),
         })
     }
 
@@ -508,32 +509,36 @@ impl DefenderBacktest {
         chunk: Duration,
         build: impl Fn(TimeWindow) -> Option<String>,
     ) -> Result<Joined, ConnectorError> {
-        let mut joined = Joined::default();
+        let mut table = Table::default();
         let oldest = oldest_kept(self.now());
-        for part in chunks(span, chunk) {
+        let parts = chunks(span, chunk);
+        let mut read = Parts::new(parts.len());
+        for part in parts {
             let text = build(part).ok_or_else(|| unplaceable(&cx.tenant.label.tenant))?;
             let Some(sent) = within_retention(kql::api_span(clock, part), part, oldest) else {
                 // Wholly before what Defender keeps: nothing to ask, and the
                 // count is a lower bound by what was there.
-                joined.partial = true;
+                read.add(Extent::of(true, false));
                 continue;
             };
-            joined.partial |= sent.clipped;
             let reply = self.query(cx, &text, sent.window).await?;
-            joined.partial |= reply.partial;
-            joined.truncated |= reply.truncated;
-            let mut table = reply.table;
-            if joined.table.columns.is_empty() {
-                joined.table.columns = std::mem::take(&mut table.columns);
+            let extent = reply.extent.and(Extent::of(sent.clipped, false));
+            let mut answered = reply.table;
+            if table.columns.is_empty() {
+                table.columns = std::mem::take(&mut answered.columns);
             }
-            joined.table.rows.append(&mut table.rows);
-            if joined.table.rows.len() >= MAX_LEN {
-                joined.table.rows.truncate(MAX_LEN);
-                joined.truncated = true;
+            table.rows.append(&mut answered.rows);
+            if table.rows.len() >= MAX_LEN {
+                table.rows.truncate(MAX_LEN);
+                read.add(extent.and(Extent::cut()));
                 break;
             }
+            read.add(extent);
         }
-        Ok(joined)
+        Ok(Joined {
+            table,
+            extent: read.extent(),
+        })
     }
 
     /// One query on the tenant over `span`, answered.
@@ -630,8 +635,7 @@ impl DefenderBacktest {
         };
         Ok(Reply {
             table: parsed.table,
-            partial: parsed.partial,
-            truncated: parsed.truncated,
+            extent: parsed.extent,
             cut: false,
         })
     }
@@ -726,11 +730,9 @@ impl DefenderBacktest {
 }
 
 /// The rows of a span's chunks, joined, and whether they are a lower bound.
-#[derive(Default)]
 struct Joined {
     table: Table,
-    truncated: bool,
-    partial: bool,
+    extent: Extent,
 }
 
 /// What one query came to: an answer and how long the request took, or the
@@ -752,14 +754,12 @@ enum Sent {
 }
 
 /// What a query answered, read.
-#[derive(Default)]
 struct Reply {
     table: Table,
-    /// The answer carries an `error` beside its results.
-    partial: bool,
-    /// The rows are a lower bound by a limit: the row cap, or the server's
-    /// time.
-    truncated: bool,
+    /// `partial`: the answer carries an `error` beside its results.
+    /// `truncated`: the rows are a lower bound by a limit, the row cap or the
+    /// server's time.
+    extent: Extent,
     /// The server's own limit cut the query before it answered: no table at
     /// all.
     cut: bool,
@@ -769,9 +769,9 @@ impl Reply {
     /// The answer of a query the server's limit cut before it answered.
     fn cut() -> Self {
         Self {
-            truncated: true,
+            table: Table::default(),
+            extent: Extent::cut(),
             cut: true,
-            ..Self::default()
         }
     }
 }
@@ -779,8 +779,7 @@ impl Reply {
 /// An advanced hunting answer, read.
 struct Parsed {
     table: Table,
-    partial: bool,
-    truncated: bool,
+    extent: Extent,
     /// The query time the answer reports (`Stats.ExecutionTime`, seconds).
     executed: Option<Duration>,
 }
@@ -859,8 +858,10 @@ fn parse(answer: &Json) -> Option<Parsed> {
         .and_then(|stats| member(stats, "executionTime"))
         .and_then(seconds);
     Some(Parsed {
-        truncated: rows.len() >= MAX_LEN || cut_by_code(error),
-        partial: !crate::completeness::error_beside_rows(error).is_complete(),
+        extent: Extent::of(
+            !crate::completeness::error_beside_rows(error).is_complete(),
+            rows.len() >= MAX_LEN || cut_by_code(error),
+        ),
         table: Table { columns, rows },
         executed,
     })
@@ -1090,7 +1091,7 @@ impl Backtester for DefenderBacktest {
             let events = kql::count_of(&reply.table).map_err(|_| unreadable(&tenant))?;
             Ok(SourceEvents {
                 events,
-                partial: reply.partial || sent.clipped,
+                partial: reply.extent.lower_bound() || sent.clipped,
             })
         })
     }
@@ -1188,7 +1189,7 @@ mod tests {
                 vec![Json::Int(3), Json::Null, Json::Null],
             ]
         );
-        assert!(!parsed.partial && !parsed.truncated);
+        assert!(!parsed.extent.partial() && !parsed.extent.truncated());
         assert_eq!(parsed.executed, None);
     }
 
@@ -1218,9 +1219,9 @@ mod tests {
             )))
             .unwrap()
         };
-        assert!(!many(MAX_LEN - 1).truncated);
-        assert!(many(MAX_LEN).truncated);
-        assert!(many(MAX_LEN + 1).truncated);
+        assert!(!many(MAX_LEN - 1).extent.truncated());
+        assert!(many(MAX_LEN).extent.truncated());
+        assert!(many(MAX_LEN + 1).extent.truncated());
     }
 
     #[test]
@@ -1228,11 +1229,11 @@ mod tests {
         let part =
             |error: &str| parse(&json(&format!(r#"{{"results":[],"error":{error}}}"#))).unwrap();
         let null = part("null");
-        assert!(!null.partial && !null.truncated);
+        assert!(!null.extent.partial() && !null.extent.truncated());
         let words = part(
             r#"{"code":"PartialError","message":"timeout exceeded","details":[{"code":"EngineError","message":"timed out"}]}"#,
         );
-        assert!(words.partial && !words.truncated);
+        assert!(words.extent.partial() && !words.extent.truncated());
         for error in [
             r#"{"code":"Timeout"}"#,
             r#"{"code":"RequestTimeout"}"#,
@@ -1242,7 +1243,7 @@ mod tests {
             r#"{"code":"BadRequest","innererror":{"code":"Timeout"}}"#,
         ] {
             let cut = part(error);
-            assert!(cut.partial && cut.truncated, "{error}");
+            assert!(cut.extent.partial() && cut.extent.truncated(), "{error}");
         }
     }
 

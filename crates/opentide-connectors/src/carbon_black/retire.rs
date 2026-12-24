@@ -22,11 +22,14 @@
 //! not-found only when the body is JSON naming the report id
 //! ([`names_report`]); any other `404` is a failed read.
 
+use opentide_workspace::state::delete::{DeletePermit, Identity};
 use serde_json::Value;
 
 use super::{CarbonBlack, NO_BODY, Org, PLATFORM, SdkError, sdk_error};
 use crate::answer::Answer;
-use crate::connector::{DeployError, DeployScope, Retired, StagedDelete, TenantContext};
+use crate::connector::{
+    DeployError, DeployScope, Retired, StagedDelete, TenantContext, refused_delete,
+};
 use crate::error::ConnectorError;
 use crate::segment::seg;
 use crate::transport::Method;
@@ -56,12 +59,32 @@ impl CarbonBlack {
         let reports = format!("{ORGS}/{}/reports", seg(&cx.tenant.label, &org.key)?);
         let holders = Self::holders(cx, &org, ioc).await?;
         let (own, others): (Vec<_>, Vec<_>) = holders.into_iter().partition(|(_, held)| *held == 1);
+        let mut left: Vec<String> = (others.iter())
+            .map(|(report, held)| {
+                format!(
+                    "Carbon Black Cloud report {report:?} of tenant {tenant:?} holds IOC {ioc:?} \
+                     among {held} IOCs, where deploy writes the rule's alone: not proven \
+                     opentide's, so it is not edited"
+                )
+            })
+            .collect();
         // Every report of the rule's is asked for before a refusal fails the
         // rule: the next run finds those that are left.
-        let (mut deleted, mut refused) = (false, None);
+        let (mut deleted, mut refused) = (Vec::new(), None);
+        let cleared = request.cleared();
         for (report, _) in &own {
-            match Self::retire_report(cx, &org, &reports, report, ioc).await {
-                Ok(done) => deleted |= done,
+            // A report of the rule's IOC, and of no other.
+            let permit = match cleared.permit_addressed(ioc, report, Identity::Proven) {
+                Ok(permit) => permit,
+                Err(why) => {
+                    let what = format!("Carbon Black Cloud report {report:?}");
+                    left.push(refused_delete(&what, tenant, why));
+                    continue;
+                }
+            };
+            match Self::retire_report(cx, &org, &reports, permit, (report, ioc)).await {
+                Ok(true) => deleted.push(format!("{report:?}")),
+                Ok(false) => {}
                 Err(error) if error.scope == DeployScope::Rule => {
                     refused.get_or_insert(error);
                 }
@@ -71,34 +94,32 @@ impl CarbonBlack {
         if let Some(error) = refused {
             return Err(error);
         }
-        if !others.is_empty() {
-            let each: Vec<String> = (others.iter())
-                .map(|(report, held)| format!("report {report:?} holds it among {held} IOCs"))
-                .collect();
-            return Ok(Retired::Left(format!(
-                "IOC {ioc:?} on Carbon Black Cloud tenant {tenant:?}: {}, where deploy writes the \
-                 rule's alone: not proven opentide's, so not edited",
-                each.join(", ")
-            )));
+        if left.is_empty() {
+            return Ok(if deleted.is_empty() {
+                Retired::Gone
+            } else {
+                Retired::Deleted
+            });
         }
-        Ok(if deleted {
-            Retired::Deleted
-        } else {
-            Retired::Gone
-        })
+        if !deleted.is_empty() {
+            left.push(format!(
+                "report {}, which held it alone, was deleted",
+                deleted.join(" and report ")
+            ));
+        }
+        Ok(Retired::Left(left.join("; ")))
     }
 
-    /// Deletes the report *report* under *reports*, which holds the IOC *ioc*
-    /// alone; `false` when the tenant answers its own not-found.
+    /// Deletes, by *permit*, the report *report* under *reports*, which holds
+    /// the IOC *ioc* alone; `false` when the tenant answers its own not-found.
     async fn retire_report(
         cx: TenantContext<'_>,
         org: &Org,
         reports: &str,
-        report: &str,
-        ioc: &str,
+        permit: DeletePermit,
+        (report, ioc): (&str, &str),
     ) -> Result<bool, DeployError> {
-        let path = format!("{reports}/{}", seg(&cx.tenant.label, report)?);
-        let (uri, answer) = Self::send(cx, org, Method::DELETE, &path, NO_BODY).await?;
+        let (uri, answer) = Self::delete_report(cx, org, reports, permit).await?;
         if names_report(&answer, report) {
             return Ok(false);
         }

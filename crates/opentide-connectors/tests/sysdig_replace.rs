@@ -19,9 +19,17 @@ use opentide_connectors::runtime::block_on;
 use opentide_connectors::sysdig::{
     self, Action, IdChange, RuleDeploy, RuleOutcome, Warning, deploy_rule,
 };
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use opentide_workspace::state::sysdig::{OffTenant, Recorded, Replaced};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
+
+/// The permit to delete the rule *id*, on this caller's word.
+fn permit(id: &str) -> DeletePermit {
+    Clearance::by_caller()
+        .permit(id, Identity::Recorded)
+        .unwrap()
+}
 
 const TOKEN: (&str, &str) = ("SYSDIG_SECURE_API_TOKEN", "sysdig-test-token-only");
 const OLD: &str = "opentide-scratch rule";
@@ -946,7 +954,7 @@ fn sysdig_a_delete_of_a_binding_whose_old_rule_is_gone_retires_the_bound_rule_on
     let stand = Stand::new(&[NEW, OLD], &[OLD]);
     stand.hold(43, NEW, false).hold(60, OLD, false);
     let mut rule = replacing(update("43", NEW, &["7"]), &[7]);
-    rule.action = Action::Delete("43".to_owned());
+    rule.action = Action::Delete(permit("43"));
     let (outcome, sent) = deploy(&stand, &rule);
     assert_eq!(outcome.failure, None);
     assert_eq!(outcome.state, IdChange::Forget);
@@ -1084,7 +1092,7 @@ fn sysdig_a_delete_retires_a_pending_replacement_first() {
     let stand = Stand::new(&[OLD, NEW], &[OLD]);
     stand.hold(42, OLD, false).hold(43, NEW, false);
     let mut rule = replacing(update("43", NEW, &["7"]), &[7]);
-    rule.action = Action::Delete("43".to_owned());
+    rule.action = Action::Delete(permit("43"));
     let (outcome, sent) = deploy(&stand, &rule);
     assert_eq!(outcome.failure, None);
     assert_eq!(outcome.state, IdChange::Forget);
@@ -1126,7 +1134,7 @@ fn sysdig_a_delete_that_retired_a_replacement_and_found_its_rule_gone_is_a_delet
     let stand = Stand::new(&[OLD, NEW], &[OLD]);
     stand.hold(42, OLD, false);
     let mut rule = replacing(update("43", NEW, &["7"]), &[7]);
-    rule.action = Action::Delete("43".to_owned());
+    rule.action = Action::Delete(permit("43"));
     let (outcome, sent) = deploy(&stand, &rule);
     assert_eq!(outcome.failure, None);
     assert_eq!(outcome.state, IdChange::Forget);

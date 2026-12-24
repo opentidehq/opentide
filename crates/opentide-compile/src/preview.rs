@@ -6,7 +6,7 @@ use opentide_schema::objects::platform::{
     ExabeamConfig, GoogleSecopsConfig, GraylogConfig, HarfangLabConfig, MicrosoftDefenderConfig,
     SentinelConfig, SentinelOneConfig, SplunkConfig, SysdigConfig,
 };
-use opentide_schema::platforms::{PlatformId, PlatformKey};
+use opentide_schema::platforms::{Platform, PlatformId, PlatformKey};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -45,7 +45,7 @@ macro_rules! deployer {
 pub fn offline() -> Vec<PlatformId> {
     PlatformId::ALL
         .into_iter()
-        .filter(|platform| platform.spec().compiles_offline)
+        .filter(|platform| Platform::of(*platform).compiles_offline)
         .collect()
 }
 
@@ -57,8 +57,7 @@ pub fn compile_offline(
     platform: PlatformId,
     rule: &Rule,
 ) -> Option<Result<Json, CompileError>> {
-    platform
-        .spec()
+    Platform::of(platform)
         .compiles_offline
         .then(|| compiler::request(cx, platform, rule, None))
 }
@@ -115,7 +114,7 @@ pub fn deployers() -> Vec<PlatformId> {
     PlatformId::ALL
         .into_iter()
         .filter(|platform| {
-            let spec = platform.spec();
+            let spec = Platform::of(*platform);
             spec.deploys && !spec.compiles_offline
         })
         .collect()
@@ -704,7 +703,7 @@ fn no_body(cx: &Context<'_>, platform: PlatformId, rule: &Rule, known: Option<&s
     match strategy_of(cx, platform, rule) {
         Some(StatusStrategy::Deletion) => true,
         Some(StatusStrategy::Disablement) => {
-            platform.spec().external_id.is_stored()
+            Platform::of(platform).external_id.is_stored()
                 && !crate::plan::keeps_no_id(platform.as_str(), rule.block(platform.as_str()))
                 && known.is_none()
         }

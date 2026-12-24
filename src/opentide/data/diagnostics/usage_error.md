@@ -6,7 +6,7 @@ Exit 2, as `failure.code`. For example, options that cannot be combined.
 
 ## Example
 
-```text
+```bash
 opentide generate docs --changed --rules
 ```
 

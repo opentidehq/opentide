@@ -582,7 +582,7 @@ mod tests {
         assert_eq!(can("sentinel_one"), (true, true, true));
         assert_eq!(can("elastic"), (true, true, true));
         assert_eq!(can("crowdstrike"), (true, false, true));
-        assert_eq!(can("harfanglab"), (true, false, true));
+        assert_eq!(can("harfanglab"), (true, true, true));
         assert_eq!(can("sysdig"), (true, false, false));
         assert_eq!(can("bitdefender"), (true, false, false));
         assert_eq!(can("exabeam"), (true, true, true));

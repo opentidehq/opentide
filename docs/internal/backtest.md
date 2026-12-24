@@ -1150,3 +1150,9 @@ the clock of its zone (`schedule/zone.rs`); the refusal of a Datadog rule in a z
   own instants) and read `BYHOUR` and `BYDAY` on the zone's clock; `DAILY` and `WEEKLY` step in calendar days and weeks on the zone's clock.
   A cron expression and a mask read the zone's clock. Splunk's cron (the search head's zone, **unverified**) and Exabeam's mask stay UTC.
 
+## 05c. Whole or a lower bound
+
+Issue [#4805](https://github.com/opentidehq/opentide/issues/4805). A backtester that reads its answer in parts (the chunks of a span, the
+pages of a chunk, a rule's sources) joins what each part says of itself with `extent::Parts`, never with flags of its own.
+`Parts::new(n)` knows how many parts are to be read, so a loop that stops early is `truncated` by itself: only what a part says of itself is
+the caller's to pass on. The join is proved ([`proofs.md`](proofs.md), `backtest::extent`).

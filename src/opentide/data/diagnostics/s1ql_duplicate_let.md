@@ -8,7 +8,7 @@ A name is defined once in a pipeline, in one `let` stage or in two. The queries 
 
 ## Example
 
-```text
+```s1ql
 event.type = 'Login'
 | let score = 1
 | let score = score + 1

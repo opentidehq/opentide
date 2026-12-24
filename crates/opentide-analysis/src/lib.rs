@@ -15,8 +15,9 @@
 )]
 
 pub use opentide_core::datasets::{
-    DatasetKind, Declaration, DeclaredColumn, DeclaredDatasets, DeclaredSource,
+    DatasetKind, Declaration, DeclaredColumn, DeclaredDatasets, DeclaredSource, UndeclaredDataset,
 };
+pub use opentide_core::platform::PlatformId;
 pub use visibility::{DatasetDeclaration, DatasetEdit, VISIBILITY_CONFIGURATION, declare_dataset};
 
 mod visibility;
@@ -376,6 +377,25 @@ pub fn analyze_queries(host: &dyn WorkspaceHost, text: &str) -> Vec<QueryReport>
     let queries = with_sysdig(host, || {
         crate::tide::analyze_queries(text, &elastic_tenants_for(host, text))
     });
+    query_reports(text, queries)
+}
+
+/// [`analyze_queries`] of the text `document` was read from
+/// ([`opentide_core::node::load`]), on its tree: the text is not parsed again
+/// (#4806).
+pub fn analyze_queries_parsed(
+    host: &dyn WorkspaceHost,
+    document: &opentide_core::node::Document,
+) -> Vec<QueryReport> {
+    let text = document.source();
+    let queries = with_sysdig(host, || {
+        crate::tide::analyze_queries_parsed(document, &elastic_tenants_for(host, text))
+    });
+    query_reports(text, queries)
+}
+
+/// `queries` of the object file `text` as a host reads them.
+fn query_reports(text: &str, queries: Vec<crate::tide::QueryAnalysis>) -> Vec<QueryReport> {
     if queries.is_empty() {
         return Vec::new();
     }
@@ -433,6 +453,30 @@ pub fn tide_diagnostics_parsed(
     with_sysdig(host, || {
         crate::tide::diagnostics_parsed(text, document, &elastic_tenants_for(host, text))
     })
+}
+
+/// The diagnostics of [`analyze`] of the Tide object `text`
+/// ([`LanguageId::TideYaml`]), all of them, without the tokens and symbols
+/// only an open document shows. `document` is the host's parse of `text`
+/// after its byte-order mark, where it has one: the text is parsed here only
+/// without it.
+pub fn tide_diagnostics(
+    host: &dyn WorkspaceHost,
+    text: &str,
+    document: Option<&opentide_core::node::Document>,
+) -> Vec<Diagnostic> {
+    let text = opentide_core::strip_bom(text);
+    let mut diagnostics = match document {
+        Some(document) => tide_diagnostics_parsed(host, text, document),
+        // A text that is not YAML is `validate`'s `yaml_parse`: nothing here.
+        None => opentide_core::node::load(text)
+            .map(|document| tide_diagnostics_parsed(host, text, &document))
+            .unwrap_or_default(),
+    };
+    if let Some(policies) = sysdig_policies_for(host, text) {
+        diagnostics.extend(crate::tide::sysdig_policies::diagnostics(text, &policies));
+    }
+    diagnostics
 }
 
 /// Where a query on its own will sit: the profile [`analyze_query_at`]

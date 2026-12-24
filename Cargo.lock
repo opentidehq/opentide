@@ -3732,6 +3732,7 @@ dependencies = [
  "regex",
  "schemars",
  "serde",
+ "serde-saphyr",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -3739,6 +3740,7 @@ dependencies = [
  "toml_edit",
  "tracing",
  "unicode-properties",
+ "uuid",
  "vstd",
 ]
 
@@ -4240,6 +4242,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "opentide-semantics"
+version = "1.5.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "opentide-sigma"
 version = "1.5.0"
 dependencies = [
@@ -4308,6 +4317,7 @@ dependencies = [
  "proptest",
  "rayon",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "similar 3.3.0",

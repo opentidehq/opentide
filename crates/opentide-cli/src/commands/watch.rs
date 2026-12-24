@@ -15,6 +15,7 @@ use super::placement;
 use super::validate::{Args, Context, outcome_line};
 use crate::mode::Mode;
 use crate::queries::EngineQueries;
+use crate::render::codeframe::QueryHighlighter;
 use crate::render::diagnostic::{Diagnostic, SourceFiles};
 use crate::render::outcome::{OutcomeKind, outcome_text};
 use crate::render::text::Text;
@@ -179,12 +180,17 @@ fn pass_text(
     .map(diagnostic)
     .filter(|item| !terminal.quiet || item.severity == crate::render::diagnostic::Severity::Error)
     .collect();
-    let outcome = outcome_text(kind(pass), &describe(pass));
+    let outcome = outcome_text(kind(pass), &describe(pass), terminal.stdout.colour);
     if human {
         let mut sources = SourceFiles::default();
+        let mut highlighter = QueryHighlighter::default();
         let mut lines = Vec::new();
         for item in crate::render::diagnostic::sort_diagnostics(&shown) {
-            lines.extend(frames.diagnostic_lines(item, &mut sources, None));
+            lines.extend(frames.diagnostic_lines(
+                item,
+                &mut sources,
+                frames.highlight.then_some(&mut highlighter),
+            ));
             lines.push(Text::default());
         }
         let (width, height) = terminal_size::terminal_size()

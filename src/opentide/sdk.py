@@ -939,7 +939,7 @@ class Connection:
         Raises :class:`OpentideError`: ``tenant_refused`` for a query the
         tenant refuses (the vendor's words in ``detail``), the other codes of
         :meth:`query`, and ``operation_unsupported`` on a platform that cannot
-        check a query live (CrowdStrike, HarfangLab, Sysdig): never a faked
+        check a query live (CrowdStrike, Bitdefender, Sysdig): never a faked
         verdict.
         """
         data = await _document(

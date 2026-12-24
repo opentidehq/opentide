@@ -6,7 +6,7 @@
 
 use crate::tide::IndexedObject;
 use crate::tide::yaml_path::{YamlCursor, document_schema_id, yaml_cursor};
-use opentide_core::{CompletionItem, Position, offset_to_position};
+use opentide_core::{CompletionItem, CompletionKind, Position, offset_to_position};
 use opentide_highlight::{TideField, TideFieldRef, load_tide_fields, tide_children, tide_field_at};
 
 #[derive(Debug, Clone)]
@@ -261,7 +261,7 @@ fn complete_keys(cursor: &YamlCursor, schema: &str) -> Vec<CompletionItem> {
             } else {
                 field.type_name.as_str()
             };
-            CompletionItem::new(field.name.clone(), "property")
+            CompletionItem::new(field.name.clone(), CompletionKind::Property)
                 .with_detail(format!("{ty} · {req}"))
                 .with_docs(field_markdown(&field))
         })
@@ -375,7 +375,7 @@ fn complete_values(
         {
             continue;
         }
-        let mut item = CompletionItem::new(value.clone(), "enum")
+        let mut item = CompletionItem::new(value.clone(), CompletionKind::Enum)
             .with_detail(format!("{} {}", field.schema, field.path));
         if let Some(entry) = entry {
             // One item per value: the name is shown beside it, and the
@@ -403,7 +403,7 @@ fn complete_values(
         {
             if prefix.is_empty() || uuid.starts_with(&prefix) || object.name.contains(&prefix) {
                 items.push(
-                    CompletionItem::new(uuid.clone(), "reference")
+                    CompletionItem::new(uuid.clone(), CompletionKind::Reference)
                         .with_detail(format!("{} ({kind})", object.name))
                         .with_docs(format!("**{}** `{kind}::1.0`\n\n`{uuid}`", object.name)),
                 );
@@ -413,7 +413,7 @@ fn complete_values(
     if field.type_name == "boolean" {
         for value in ["true", "false"] {
             if prefix_match(&prefix, value) {
-                items.push(CompletionItem::new(value, "enum").with_detail("boolean"));
+                items.push(CompletionItem::new(value, CompletionKind::Enum).with_detail("boolean"));
             }
         }
     }
@@ -646,7 +646,10 @@ detection_model: 00000000-0000-4000-8002-000000000001
         let off = RULE.find("clear").unwrap() + 1;
         let items = completions_tide(RULE, off, &[]);
         assert!(items.iter().any(|i| i.label == "amber"), "{items:?}");
-        assert!(items.iter().all(|i| i.kind == "enum"), "{items:?}");
+        assert!(
+            items.iter().all(|i| i.kind == CompletionKind::Enum),
+            "{items:?}"
+        );
         assert!(!items.iter().any(|i| i.label == "High"));
     }
 
@@ -701,7 +704,10 @@ detection_model: 00000000-0000-4000-8002-000000000001
             "{:?}",
             items.iter().map(|item| &item.label).collect::<Vec<_>>()
         );
-        assert!(items.iter().all(|item| item.kind == "enum"), "{items:?}");
+        assert!(
+            items.iter().all(|item| item.kind == CompletionKind::Enum),
+            "{items:?}"
+        );
     }
 
     #[test]

@@ -18,8 +18,7 @@
 use crate::ast;
 use crate::catalog::Sources;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
-use opentide_core::CompletionItem;
-use opentide_core::codes;
+use opentide_core::{CompletionItem, CompletionKind, codes};
 use opentide_ocsf::{EnumValue, LIST_LIMIT, Resolved, ValueKind, is_unheld_extension_uid, listed};
 use opentide_parse::ast::AstNode;
 use rowan::{NodeOrToken, TextRange};
@@ -369,7 +368,9 @@ pub(crate) fn complete_path(word: &str) -> Vec<CompletionItem> {
     };
     let Some(typed) = typed.strip_prefix('.') else {
         // `@ocsf` alone: the namespace itself.
-        return vec![CompletionItem::new("@ocsf", "module").with_detail("OCSF event")];
+        return vec![
+            CompletionItem::new("@ocsf", CompletionKind::Module).with_detail("OCSF event"),
+        ];
     };
     // The object the path is inside: everything before the last dot.
     let parent = typed.rsplit_once('.').map_or("", |(parent, _)| parent);
@@ -382,8 +383,8 @@ pub(crate) fn complete_path(word: &str) -> Vec<CompletionItem> {
                 format!("{parent}.{}", a.name)
             };
             let kind = match opentide_ocsf::resolve(&path).map(|r| r.kind) {
-                Ok(ValueKind::Object(_)) => "module",
-                _ => "property",
+                Ok(ValueKind::Object(_)) => CompletionKind::Module,
+                _ => CompletionKind::Property,
             };
             CompletionItem::new(format!("{PREFIX}{path}"), kind).with_detail(format!(
                 "{} ({})",
@@ -408,13 +409,19 @@ pub(crate) fn complete_values(field: &str) -> Vec<CompletionItem> {
     if let Some(captions) = resolved.caption_values() {
         return captions
             .iter()
-            .map(|v| CompletionItem::new(spelled(&v.caption), "enum").with_detail(v.value.clone()))
+            .map(|v| {
+                CompletionItem::new(spelled(&v.caption), CompletionKind::Enum)
+                    .with_detail(v.value.clone())
+            })
             .collect();
     }
     resolved
         .enum_values()
         .iter()
-        .map(|v| CompletionItem::new(v.value.clone(), "enum").with_detail(v.caption.clone()))
+        .map(|v| {
+            CompletionItem::new(v.value.clone(), CompletionKind::Enum)
+                .with_detail(v.caption.clone())
+        })
         .collect()
 }
 
@@ -422,7 +429,7 @@ pub(crate) fn complete_values(field: &str) -> Vec<CompletionItem> {
 mod tests {
     use crate::check::Profile;
     use crate::{analyze_with, assist, findings};
-    use opentide_core::{Severity, codes};
+    use opentide_core::{CompletionKind, Severity, codes};
 
     fn ocsf(source: &str) -> Vec<crate::Finding> {
         findings(source, Profile::Search)
@@ -1038,8 +1045,8 @@ mod tests {
             .filter(|i| i.label == "@ocsf.src_endpoint" || i.label == "@ocsf.time")
             .map(|i| (i.label, i.kind))
             .collect();
-        assert!(kinds.contains(&("@ocsf.src_endpoint".to_owned(), "module".to_owned())));
-        assert!(kinds.contains(&("@ocsf.time".to_owned(), "property".to_owned())));
+        assert!(kinds.contains(&("@ocsf.src_endpoint".to_owned(), CompletionKind::Module)));
+        assert!(kinds.contains(&("@ocsf.time".to_owned(), CompletionKind::Property)));
     }
 
     #[test]

@@ -20,9 +20,10 @@ use crate::session::Session;
 use lsp_server::{ErrorCode, Message, Notification, Request, RequestId};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// One frame from the client.
 pub(crate) enum Frame {
@@ -179,8 +180,17 @@ fn names_an_id(body: &[u8]) -> bool {
 
 /// Where the loop's batches come from.
 pub(crate) trait Source {
-    /// The next batch, never empty; `None` at the end of input.
-    fn next_batch(&mut self) -> io::Result<Option<Vec<Frame>>>;
+    /// The next batch; `None` at the end of input. An empty batch says that
+    /// `wait` passed without input: only a source that
+    /// [waits so long](Self::can_wait) gives one.
+    fn next_batch(&mut self, wait: Option<Duration>) -> io::Result<Option<Vec<Frame>>>;
+
+    /// Whether [`next_batch`](Self::next_batch) comes back once its `wait`
+    /// passed: where it does not, no pull is held ([`Held`]), since nothing
+    /// would look at the workspace again for it.
+    fn can_wait(&self) -> bool {
+        false
+    }
 
     /// What tells, while a batch is handled, whether the client sent more
     /// ([`InputProbe`]): `None` where the source cannot tell, and a long
@@ -233,7 +243,7 @@ impl<R: Read> Source for Direct<R> {
         self.probe.clone()
     }
 
-    fn next_batch(&mut self) -> io::Result<Option<Vec<Frame>>> {
+    fn next_batch(&mut self, _: Option<Duration>) -> io::Result<Option<Vec<Frame>>> {
         let Some(first) = read_frame(&mut self.reader)? else {
             return Ok(None);
         };
@@ -357,7 +367,12 @@ impl Source for Threaded {
         }))
     }
 
-    fn next_batch(&mut self) -> io::Result<Option<Vec<Frame>>> {
+    fn can_wait(&self) -> bool {
+        true
+    }
+
+    fn next_batch(&mut self, wait: Option<Duration>) -> io::Result<Option<Vec<Frame>>> {
+        use std::sync::mpsc::RecvTimeoutError;
         if let Some(end) = self.end.take() {
             return end.map(|()| None);
         }
@@ -367,14 +382,19 @@ impl Source for Threaded {
         let taken = |queued: &std::sync::atomic::AtomicUsize| {
             queued.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
         };
-        let first = match self.frames.recv() {
+        let received = match wait {
+            None => self.frames.recv().map_err(RecvTimeoutError::from),
+            Some(wait) => self.frames.recv_timeout(wait),
+        };
+        let first = match received {
             Ok(frame) => {
                 if matches!(frame, Ok(Some(_))) {
                     taken(&self.queued);
                 }
                 frame?
             }
-            Err(_) => None,
+            Err(RecvTimeoutError::Timeout) => return Ok(Some(Vec::new())),
+            Err(RecvTimeoutError::Disconnected) => None,
         };
         let Some(first) = first else {
             return Ok(None);
@@ -444,13 +464,14 @@ pub(crate) fn run(
 ) -> io::Result<bool> {
     let mut driver = Driver::default();
     session.set_input_probe(source.probe());
-    while let Some(batch) = source.next_batch()? {
+    driver.can_hold = source.can_wait();
+    while let Some(batch) = source.next_batch(driver.wait())? {
         if let Some(clean) = driver.batch(session, writer, batch)? {
             return Ok(clean);
         }
     }
-    // The input ended with a workspace pull carried: it is answered, as it
-    // was when it ran to its end before the input was read again.
+    // The input ended with a workspace pull carried or held: it is answered,
+    // as it was when it ran to its end before the input was read again.
     driver.answer_carried(session, writer)?;
     Ok(driver.state == Lifecycle::ShuttingDown)
 }
@@ -463,9 +484,91 @@ pub(crate) struct Driver {
     /// Workspace pulls that yielded to the messages behind them
     /// ([`Session::should_yield`](crate::session::Session::should_yield)):
     /// answered at the end of the next batch, after its own requests.
-    /// Each with when its first attempt began
+    carried: Vec<Pending>,
+    /// Whether the source comes back without input ([`Source::can_wait`]).
+    can_hold: bool,
+    /// The workspace pull the client waits on while nothing changes.
+    held: Option<Held>,
+}
+
+/// A request [`DEFERRED`] put off.
+struct Pending {
+    request: Request,
+    /// The documents the client edited or closed after it.
+    staled_by: HashSet<String>,
+    /// When a workspace pull's first attempt began
     /// ([`Session::begin_yieldable`](crate::session::Session::begin_yieldable)).
-    carried: Vec<(Request, HashSet<String>, Option<std::time::Instant>)>,
+    first: Option<Instant>,
+    /// What a workspace pull already sent the client in parts ([`PullParts`]).
+    sent: HashMap<String, String>,
+}
+
+impl Pending {
+    fn new(request: Request, staled_by: HashSet<String>) -> Self {
+        Self {
+            request,
+            staled_by,
+            first: None,
+            sent: HashMap::new(),
+        }
+    }
+}
+
+/// A workspace pull with nothing new to say, for a client that asked for it to
+/// be held (`initializationOptions.holdWorkspaceDiagnostics`): LSP lets the
+/// request run for as long as the server likes, and a client that repeats it
+/// after every answer (VS Code, two seconds later) then sends and reads
+/// nothing while nothing changes. The server asks itself what the client would
+/// have asked, as often ([`HELD_FOR`]), and answers once there is something.
+struct Held {
+    pending: Pending,
+    /// When the workspace is looked at again for it.
+    due: Instant,
+}
+
+/// How long a held pull waits before the workspace is looked at again: what
+/// `vscode-languageclient` waits between an answer and its next pull.
+const HELD_FOR: Duration = Duration::from_secs(2);
+
+/// The parts of a workspace pull's answer: for a client that gave a
+/// `partialResultToken`, the reports of the files that are ready are sent
+/// (`$/progress`) while the others are analysed (#4817).
+pub(crate) struct PullParts<'a> {
+    token: Option<&'a Value>,
+    /// The id of each report sent, by its file's URI. Kept with a pull that
+    /// yields: what the client has is not sent again.
+    pub sent: &'a mut HashMap<String, String>,
+    /// Set by the handler when its answer tells the client nothing new.
+    pub nothing_new: bool,
+    writer: &'a mut dyn Write,
+    failed: io::Result<()>,
+}
+
+impl PullParts<'_> {
+    /// Whether the client takes the answer in parts.
+    pub(crate) fn wanted(&self) -> bool {
+        self.token.is_some()
+    }
+
+    /// Send `items`, whose files and ids are `ids`.
+    pub(crate) fn send(
+        &mut self,
+        items: Vec<lsp_types::WorkspaceDocumentDiagnosticReport>,
+        ids: impl IntoIterator<Item = (String, String)>,
+    ) {
+        if self.failed.is_err() {
+            return;
+        }
+        self.sent.extend(ids);
+        let report = lsp_types::WorkspaceDiagnosticReport { items };
+        self.failed = write(
+            self.writer,
+            Message::Notification(Notification::new(
+                "$/progress".to_owned(),
+                json!({ "token": self.token, "value": report }),
+            )),
+        );
+    }
 }
 
 impl Default for Driver {
@@ -473,11 +576,30 @@ impl Default for Driver {
         Self {
             state: Lifecycle::Uninitialized,
             carried: Vec::new(),
+            can_hold: false,
+            held: None,
         }
     }
 }
 
 impl Driver {
+    /// How long the next batch may take to come before the held pull is
+    /// looked at again; `None` when none is held.
+    fn wait(&self) -> Option<Duration> {
+        let held = self.held.as_ref()?;
+        Some(held.due.saturating_duration_since(Instant::now()))
+    }
+
+    /// Answer the held pull that there is nothing new: no report at all, so
+    /// the client keeps what it holds now, which may not be what it held when
+    /// it asked.
+    fn release_held(&mut self, writer: &mut dyn Write) -> io::Result<()> {
+        match self.held.take() {
+            Some(held) => Reply::ok(held.pending.request.id, &json!({ "items": [] })).write(writer),
+            None => Ok(()),
+        }
+    }
+
     /// Handle one batch and write what it answers and publishes. `Some`
     /// once the client sent `exit`, with whether it shut the server down
     /// first; nothing after `exit` is handled.
@@ -510,7 +632,19 @@ impl Driver {
         // answer: a hover or a completion that waits in the same batch is
         // answered first. A deferred request still answers `ContentModified`
         // when the batch edits its document later.
-        let mut deferred: Vec<(Request, HashSet<String>)> = Vec::new();
+        let mut deferred: Vec<Pending> = Vec::new();
+        if let Some(held) = self
+            .held
+            .take_if(|held| cancelled.contains(&held.pending.request.id))
+        {
+            cancelled_reply(&held.pending.request).write(writer)?;
+        }
+        if !closes.is_empty() {
+            // The client may show what a document's own pull said of the text
+            // it closed, and the held pull names what it held before: it asks
+            // again, with what it holds now.
+            self.release_held(writer)?;
+        }
         for (i, frame) in batch.into_iter().enumerate() {
             let message = match frame {
                 Frame::Invalid { id, code, message } => {
@@ -560,7 +694,7 @@ impl Driver {
                             .filter(|(at, _)| *at > i)
                             .map(|(_, uri)| uri.clone()),
                     );
-                    deferred.push((request, staled_by));
+                    deferred.push(Pending::new(request, staled_by));
                 }
                 Message::Request(request) => {
                     if request.method == "shutdown" {
@@ -569,7 +703,14 @@ impl Driver {
                         self.answer_deferred(session, writer, &mut deferred, &cancelled, false)?;
                     }
                     let staled_by = &edited_after[i + 1];
-                    let reply = respond(session, &mut self.state, &request, &cancelled, staled_by);
+                    let reply = respond(
+                        session,
+                        &mut self.state,
+                        &request,
+                        &cancelled,
+                        staled_by,
+                        None,
+                    );
                     // What the handler queued (a publish before `shutdown`)
                     // goes first.
                     write_outbox(session, writer)?;
@@ -594,48 +735,120 @@ impl Driver {
     /// `shutdown` or `exit` the batch holds), a workspace pull that finds the
     /// client sent more stops without an answer and is carried to the next
     /// batch: what it found so far is kept, so it goes on where it stopped.
+    /// One with nothing new to say may be [held](Held).
     fn answer_deferred(
         &mut self,
         session: &mut Session,
         writer: &mut dyn Write,
-        deferred: &mut Vec<(Request, HashSet<String>)>,
+        deferred: &mut Vec<Pending>,
         cancelled: &HashSet<RequestId>,
         may_yield: bool,
     ) -> io::Result<()> {
-        let mut queue: Vec<_> = std::mem::take(deferred)
-            .into_iter()
-            .map(|(request, staled_by)| (request, staled_by, None))
-            .collect();
+        let mut queue = std::mem::take(deferred);
+        let own = queue.len();
         queue.append(&mut self.carried);
-        for (request, staled_by, first) in queue {
+        if !may_yield || queue.iter().any(|p| p.request.method == WORKSPACE_PULL) {
+            // The session ends, or the client asks anew.
+            self.release_held(writer)?;
+        }
+        if let Some(held) = self.held.take_if(|held| held.due <= Instant::now()) {
+            queue.push(held.pending);
+        }
+        // Only the last workspace pull the client sent is held: one it sent
+        // before (carried, or earlier in the batch) is answered. The batch's
+        // own come first in the queue.
+        let is_pull = |pending: &&Pending| pending.request.method == WORKSPACE_PULL;
+        let newest = queue[..own]
+            .iter()
+            .rfind(is_pull)
+            .or_else(|| queue[own..].iter().rfind(is_pull))
+            .map(|pending| pending.request.id.clone());
+        for pending in queue {
+            let Pending {
+                request,
+                staled_by,
+                first,
+                mut sent,
+            } = pending;
+            let token = request.params.get("partialResultToken");
+            let token = token.filter(|token| !token.is_null());
+            let mut parts = (request.method == WORKSPACE_PULL).then_some(PullParts {
+                token,
+                sent: &mut sent,
+                nothing_new: false,
+                writer: &mut *writer,
+                failed: Ok(()),
+            });
             let yields = may_yield
                 && self.state == Lifecycle::Running
                 && request.method == WORKSPACE_PULL
                 && !cancelled.contains(&request.id);
             if yields {
                 let first = session.begin_yieldable(first);
-                let reply = respond(session, &mut self.state, &request, cancelled, &staled_by);
+                let reply = respond(
+                    session,
+                    &mut self.state,
+                    &request,
+                    cancelled,
+                    &staled_by,
+                    parts.as_mut(),
+                );
+                let nothing_new = match parts {
+                    Some(parts) => {
+                        parts.failed?;
+                        parts.nothing_new
+                    }
+                    None => false,
+                };
                 if session.end_yieldable() {
                     // A yielded pull is not answered; what its handler
                     // queued (a log, a refresh) goes out with the batch.
-                    self.carried.push((request, staled_by, first));
+                    self.carried.push(Pending {
+                        request,
+                        staled_by,
+                        first,
+                        sent,
+                    });
                     continue;
                 }
                 write_outbox(session, writer)?;
+                if nothing_new
+                    && token.is_some()
+                    && self.can_hold
+                    && session.caps.holds_pulls()
+                    && newest.as_ref() == Some(&request.id)
+                {
+                    session.held_pulls.set(session.held_pulls.get() + 1);
+                    self.held = Some(Held {
+                        pending: Pending::new(request, staled_by),
+                        due: Instant::now() + HELD_FOR,
+                    });
+                    continue;
+                }
                 reply.write(writer)?;
                 continue;
             }
-            let reply = respond(session, &mut self.state, &request, cancelled, &staled_by);
+            let reply = respond(
+                session,
+                &mut self.state,
+                &request,
+                cancelled,
+                &staled_by,
+                parts.as_mut(),
+            );
+            if let Some(parts) = parts {
+                parts.failed?;
+            }
             write_outbox(session, writer)?;
             reply.write(writer)?;
         }
         Ok(())
     }
 
-    /// Answer the workspace pulls a batch carried, none yielding: the input
-    /// ended, and no batch is left to carry them to.
+    /// Answer the workspace pulls a batch carried or held, none yielding: the
+    /// input ended, and no batch is left to carry them to.
     fn answer_carried(&mut self, session: &mut Session, writer: &mut dyn Write) -> io::Result<()> {
-        if self.carried.is_empty() {
+        if self.carried.is_empty() && self.held.is_none() {
             return Ok(());
         }
         self.answer_deferred(session, writer, &mut Vec::new(), &HashSet::new(), false)?;
@@ -678,6 +891,14 @@ pub(crate) fn frame_bodies(mut bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
+fn cancelled_reply(request: &Request) -> Reply {
+    Reply::err(
+        request.id.clone(),
+        ErrorCode::RequestCanceled,
+        "the request was cancelled",
+    )
+}
+
 /// The answer to one request, whatever the lifecycle and the batch say.
 fn respond(
     session: &mut Session,
@@ -685,6 +906,7 @@ fn respond(
     request: &Request,
     cancelled: &HashSet<RequestId>,
     staled_by: &HashSet<String>,
+    parts: Option<&mut PullParts<'_>>,
 ) -> Reply {
     let refusal = match (*state, request.method.as_str()) {
         (Lifecycle::Uninitialized, "initialize") => None,
@@ -705,11 +927,7 @@ fn respond(
         return Reply::err(request.id.clone(), code, message);
     }
     if cancelled.contains(&request.id) {
-        return Reply::err(
-            request.id.clone(),
-            ErrorCode::RequestCanceled,
-            "the request was cancelled",
-        );
+        return cancelled_reply(request);
     }
     if DOCUMENT_STATE.contains(&request.method.as_str())
         && document_uri(&request.params).is_some_and(|uri| staled_by.contains(&uri))
@@ -728,7 +946,7 @@ fn respond(
     let method = request.method.as_str();
     let _span = crate::timing::Span::named("request ", method);
     let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        crate::handlers::request(session, request)
+        crate::handlers::request(session, request, parts)
     }));
     let reply = match handled {
         Ok(reply) => reply,
@@ -858,6 +1076,155 @@ fn write_raw(writer: &mut dyn Write, body: &Value) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    /// A workspace of three rules, a session that opened it for a client that
+    /// watches files and wants its pulls held, and the reports of its files.
+    fn opened(name: &str) -> (std::path::PathBuf, Session, Driver, Vec<(String, String)>) {
+        let root = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let rules = root.join("objects/rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        std::fs::create_dir_all(root.join(".opentide")).unwrap();
+        for i in 1..=3 {
+            std::fs::write(rules.join(format!("{i}.yaml")), rule(i, "One")).unwrap();
+        }
+        let mut session = Session::default();
+        let mut driver = Driver {
+            can_hold: true,
+            ..Driver::default()
+        };
+        let uri = |path: &std::path::Path| crate::server::path_to_uri_value(path);
+        let answers = sent(
+            &mut driver,
+            &mut session,
+            &[
+                json!({ "id": 1, "method": "initialize", "params": {
+                    "rootUri": uri(&root),
+                    "initializationOptions": { "holdWorkspaceDiagnostics": true },
+                    "capabilities": {
+                        "textDocument": { "diagnostic": {} },
+                        "workspace": {
+                            "diagnostics": { "refreshSupport": true },
+                            "didChangeWatchedFiles": { "dynamicRegistration": true }
+                        }
+                    }
+                } }),
+                json!({ "method": "initialized", "params": {} }),
+                pull(2, &[]),
+            ],
+        );
+        let reports = answers.iter().find(|answer| answer["id"] == 2).unwrap();
+        let ids: Vec<(String, String)> = reports["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                let text = |key: &str| item[key].as_str().unwrap().to_owned();
+                (text("uri"), text("resultId"))
+            })
+            .collect();
+        assert_eq!(ids.len(), 3, "{reports}");
+        (root, session, driver, ids)
+    }
+
+    fn rule(i: usize, name: &str) -> String {
+        format!(
+            "name: {name} {i}\nmetadata:\n  schema: rule::1.0\n  uuid: 00000000-0000-4000-8003-{i:012}\n"
+        )
+    }
+
+    fn pull(id: i32, previous: &[(String, String)]) -> Value {
+        let previous: Vec<Value> = previous
+            .iter()
+            .map(|(uri, value)| json!({ "uri": uri, "value": value }))
+            .collect();
+        json!({ "id": id, "method": WORKSPACE_PULL, "params": {
+            "previousResultIds": previous, "partialResultToken": "parts"
+        } })
+    }
+
+    /// What the server writes for `messages`, one batch.
+    fn sent(driver: &mut Driver, session: &mut Session, messages: &[Value]) -> Vec<Value> {
+        let batch = messages
+            .iter()
+            .map(|message| {
+                let mut message = message.clone();
+                message["jsonrpc"] = json!("2.0");
+                frame_of(&message.to_string())
+            })
+            .collect();
+        let mut out = Vec::new();
+        assert!(driver.batch(session, &mut out, batch).unwrap().is_none());
+        frame_bodies(&out)
+            .iter()
+            .map(|body| serde_json::from_str(body).unwrap())
+            .collect()
+    }
+
+    fn pending(request: &Value, sent: &[(String, String)]) -> Pending {
+        let request = serde_json::from_value(request.clone()).unwrap();
+        Pending {
+            sent: sent.iter().cloned().collect(),
+            ..Pending::new(request, HashSet::new())
+        }
+    }
+
+    /// A pull that sent its reports and yielded to a change goes on from what
+    /// it sent: the file that changed is reported again, the one that is gone
+    /// is cleared, and the one that did not change is not sent twice.
+    #[test]
+    fn a_carried_pull_corrects_the_parts_it_sent() {
+        let _turn = crate::session::installation::turn();
+        let (root, mut session, mut driver, ids) = opened("opentide-lsp-carried-parts");
+        let rules = root.join("objects/rules");
+        std::fs::write(rules.join("1.yaml"), "name: [").unwrap();
+        std::fs::remove_file(rules.join("2.yaml")).unwrap();
+        let uri = |i: usize| ids[i - 1].0.clone();
+        driver.carried.push(pending(&pull(3, &[]), &ids));
+        let written = sent(
+            &mut driver,
+            &mut session,
+            &[
+                json!({ "method": "workspace/didChangeWatchedFiles", "params": { "changes": [
+                { "uri": uri(1), "type": 2 }, { "uri": uri(2), "type": 3 }
+            ] } }),
+            ],
+        );
+        let part = written
+            .iter()
+            .find(|message| message["method"] == "$/progress")
+            .unwrap_or_else(|| panic!("{written:?}"));
+        let items = part["params"]["value"]["items"].as_array().unwrap();
+        let mut reported: Vec<&str> = items
+            .iter()
+            .map(|item| item["uri"].as_str().unwrap())
+            .collect();
+        reported.sort_unstable();
+        assert_eq!(reported, [uri(1), uri(2)], "{part}");
+        assert!(items.iter().all(|item| item["kind"] == "full"), "{part}");
+        let gone = items.iter().find(|item| item["uri"] == uri(2)).unwrap();
+        assert_eq!(gone["items"], json!([]));
+        let answer = written.iter().find(|message| message["id"] == 3).unwrap();
+        assert_eq!(answer["result"], json!({ "items": [] }));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Of a pull an earlier batch carried and the one the client sent since,
+    /// the later is held, whichever is looked at last.
+    #[test]
+    fn the_newest_workspace_pull_is_the_one_held() {
+        let _turn = crate::session::installation::turn();
+        let (root, mut session, mut driver, ids) = opened("opentide-lsp-newest-held");
+        driver.carried.push(pending(&pull(3, &ids), &[]));
+        let written = sent(&mut driver, &mut session, &[pull(4, &ids), pull(5, &ids)]);
+        let mut answered: Vec<i64> = written.iter().filter_map(|m| m["id"].as_i64()).collect();
+        answered.sort_unstable();
+        assert_eq!(answered, [3, 4], "{written:?}");
+        let held = driver.held.as_ref().unwrap();
+        assert_eq!(held.pending.request.id, RequestId::from(5));
+        assert!(driver.wait().is_some_and(|wait| wait <= HELD_FOR));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     fn framed(body: &str) -> Vec<u8> {
         format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes()
     }
@@ -931,8 +1298,8 @@ mod tests {
         let mut input = framed(r#"{"jsonrpc":"2.0","method":"a"}"#);
         input.extend(framed(r#"{"jsonrpc":"2.0","method":"b"}"#));
         let mut source = Direct::new(&input[..]);
-        assert_eq!(source.next_batch().unwrap().unwrap().len(), 2);
-        assert!(source.next_batch().unwrap().is_none());
+        assert_eq!(source.next_batch(None).unwrap().unwrap().len(), 2);
+        assert!(source.next_batch(None).unwrap().is_none());
     }
 
     /// #2010: a batch with `opentide/__hold { frames: n }` ends exactly `n`
@@ -950,9 +1317,9 @@ mod tests {
             )));
         }
         let mut source = Direct::new(&input[..]);
-        assert_eq!(source.next_batch().unwrap().unwrap().len(), 4);
-        assert_eq!(source.next_batch().unwrap().unwrap().len(), 1);
-        assert!(source.next_batch().unwrap().is_none());
+        assert_eq!(source.next_batch(None).unwrap().unwrap().len(), 4);
+        assert_eq!(source.next_batch(None).unwrap().unwrap().len(), 1);
+        assert!(source.next_batch(None).unwrap().is_none());
     }
 
     /// #2010: the threaded source waits for the frames a hold asks for,
@@ -979,19 +1346,19 @@ mod tests {
                 .write_all(&framed(r#"{"jsonrpc":"2.0","method":"c"}"#))
                 .unwrap();
         });
-        let batch = source.next_batch().unwrap().unwrap();
+        let batch = source.next_batch(None).unwrap().unwrap();
         assert_eq!(batch.len(), 3);
         assert!(matches!(
             &batch[2],
             Frame::Message(Message::Notification(n)) if n.method == "b"
         ));
         late.join().unwrap();
-        let rest = source.next_batch().unwrap().unwrap();
+        let rest = source.next_batch(None).unwrap().unwrap();
         assert!(matches!(
             &rest[..],
             [Frame::Message(Message::Notification(n))] if n.method == "c"
         ));
-        assert!(source.next_batch().unwrap().is_none());
+        assert!(source.next_batch(None).unwrap().is_none());
     }
 
     /// #2041: input that ends during a hold ends the batch with what came,
@@ -1003,8 +1370,8 @@ mod tests {
             framed(r#"{"jsonrpc":"2.0","id":1,"method":"opentide/__hold","params":{"frames":3}}"#);
         input.extend(framed(r#"{"jsonrpc":"2.0","method":"é😀"}"#));
         let mut source = Direct::new(&input[..]);
-        assert_eq!(source.next_batch().unwrap().unwrap().len(), 2);
-        assert!(source.next_batch().unwrap().is_none());
+        assert_eq!(source.next_batch(None).unwrap().unwrap().len(), 2);
+        assert!(source.next_batch(None).unwrap().is_none());
     }
 
     /// #2041: the threaded source, the same: the reader's end of input ends
@@ -1023,8 +1390,8 @@ mod tests {
             .write_all(&framed(r#"{"jsonrpc":"2.0","method":"é😀"}"#))
             .unwrap();
         drop(writer);
-        assert_eq!(source.next_batch().unwrap().unwrap().len(), 2);
-        assert!(source.next_batch().unwrap().is_none());
+        assert_eq!(source.next_batch(None).unwrap().unwrap().len(), 2);
+        assert!(source.next_batch(None).unwrap().is_none());
     }
 
     /// #2041: the source reads a hold's params as the dispatcher does:
@@ -1040,13 +1407,13 @@ mod tests {
                 r#"{"jsonrpc":"2.0","id":1,"method":"opentide/__hold","params":{"frames":"2"}}"#,
             ))
             .unwrap();
-        assert_eq!(source.next_batch().unwrap().unwrap().len(), 1);
+        assert_eq!(source.next_batch(None).unwrap().unwrap().len(), 1);
         writer
             .write_all(&framed(r#"{"jsonrpc":"2.0","method":"b"}"#))
             .unwrap();
         drop(writer);
-        assert_eq!(source.next_batch().unwrap().unwrap().len(), 1);
-        assert!(source.next_batch().unwrap().is_none());
+        assert_eq!(source.next_batch(None).unwrap().unwrap().len(), 1);
+        assert!(source.next_batch(None).unwrap().is_none());
     }
 
     #[test]

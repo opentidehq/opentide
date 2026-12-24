@@ -3,7 +3,7 @@
 use crate::check::text;
 use crate::parser;
 use crate::syntax::SyntaxKind as K;
-use opentide_core::CompletionItem;
+use opentide_core::{CompletionItem, CompletionKind};
 use rowan::{NodeOrToken, TextRange, TextSize};
 
 const KQL_DOCS: &str = "https://www.elastic.co/docs/reference/query-languages/kql";
@@ -94,13 +94,13 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
         .is_some_and(|c| !matches!(c, ':' | '(' | '{' | '<' | '>' | '='));
     if after_value && before.ends_with(char::is_whitespace) {
         for kw in ["and", "or", "not"] {
-            items.push(CompletionItem::new(kw, "keyword"));
+            items.push(CompletionItem::new(kw, CompletionKind::Keyword));
         }
     }
     items.extend(
         fields(source)
             .into_iter()
-            .map(|f| CompletionItem::new(f, "property")),
+            .map(|f| CompletionItem::new(f, CompletionKind::Property)),
     );
     items
 }

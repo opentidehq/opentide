@@ -8,7 +8,7 @@ Calculated fields are defined in a Log Explorer view; a real-time detection rule
 
 ## Example
 
-```text
+```datadog
 #duration_ms:>500
 ```
 

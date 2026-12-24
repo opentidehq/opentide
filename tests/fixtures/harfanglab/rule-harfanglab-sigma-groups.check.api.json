@@ -1,0 +1,18 @@
+{
+  "method": "POST",
+  "path": "/api/data/threat_intelligence/SigmaRule/",
+  "body": {
+    "id": "60997089-1269-5b8f-ace1-9db927e4bfec",
+    "name": "HarfangLab Sigma rule with OR groups",
+    "content": "title: HarfangLab Sigma rule with OR groups\nid: 60997089-1269-5b8f-ace1-9db927e4bfec\ndescription: |\n    HarfangLab Sigma rule on the Windows security event log, with OR groups,\n    a number list, and a null value (platform::harfanglab::1.0, 1.14).\ndate: \"2026-12-22\"\nmodified: \"2026-12-22\"\nstatus: stable\ntags:\n    - attack.initial_access\n    - attack.t1078\nlogsource:\n    product: windows\n    service: security\ndetection:\n    logon:\n        EventID:\n            - 4624\n            - 4625\n    account:\n        -   event_data.TargetUserName|endswith: $\n        -   event_data.TargetUserName: ANONYMOUS LOGON\n            event_data.WorkstationName: null\n    condition: logon and not account\nfalsepositives:\n    - Service accounts that log on interactively\nlevel: medium\n",
+    "source_id": "11111111-2222-4333-8444-555555555555",
+    "enabled": false,
+    "global_state": "disabled",
+    "hl_status": "stable",
+    "block_on_agent": false,
+    "quarantine_on_agent": false,
+    "rule_confidence_override": "strong",
+    "rule_level_override": "medium",
+    "dry_run": true
+  }
+}

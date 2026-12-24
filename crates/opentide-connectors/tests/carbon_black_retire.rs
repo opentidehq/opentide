@@ -413,7 +413,9 @@ fn every_report_that_holds_the_ioc_alone_is_deleted() {
     let Retired::Left(reason) = run.retire_rule().unwrap() else {
         panic!("{A} was not left");
     };
-    assert!(reason.contains(A) && !reason.contains(B), "{reason}");
+    // Both are told (#4944).
+    let deleted = format!("report {B:?}, which held it alone, was deleted");
+    assert!(reason.contains(A) && reason.ends_with(&deleted), "{reason}");
     assert!(run.holds(A) && !run.holds(B));
     assert_eq!(
         run.calls(),

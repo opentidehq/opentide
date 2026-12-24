@@ -88,7 +88,89 @@ fn a_parse_given_finds_what_the_engine_s_own_parse_finds() {
     assert!(with_blocks > 0);
 }
 
-/// A host with one snapshotted Sysdig tenant that has no rule.
+/// `validate`'s queries check on the document the workspace loaded (#4806)
+/// finds what the check finds in the file's text, whatever ends its lines.
+#[cfg(feature = "queries")]
+#[test]
+fn a_document_s_queries_are_checked_as_its_text_s() {
+    let mut files = Vec::new();
+    yaml_files(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
+        &mut files,
+    );
+    let profiles = opentide_analysis::queries::Profiles::install(
+        &opentide_workspace::MemoryFs::new(),
+        Some(Path::new("/ws")),
+    );
+    let (mut queries, mut findings) = (0, 0);
+    for text in files.iter().filter_map(|f| std::fs::read_to_string(f).ok()) {
+        let unix = text.replace("\r\n", "\n");
+        for text in [
+            format!("\u{feff}{unix}"),
+            unix.replace('\n', "\r\n"),
+            unix.replace('\n', "\r"),
+            unix,
+        ] {
+            let Ok(document) = opentide_core::node::load(&text) else {
+                continue;
+            };
+            let checked = profiles.check_document(&document);
+            assert_eq!(checked, profiles.check_object(document.source()), "{text}");
+            queries += checked.len();
+            findings += checked.iter().map(|q| q.findings.len()).sum::<usize>();
+        }
+    }
+    assert!(queries > 0 && findings > 0, "{queries} {findings}");
+}
+
+/// What the language server shows of a file no editor has open (#4816):
+/// [`analyze`](opentide_analysis::analyze)'s diagnostics, every one, with the
+/// host's parse, without it, and on a text that is not YAML.
+#[test]
+fn tide_diagnostics_are_the_analysis_s() {
+    let mut files = Vec::new();
+    yaml_files(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
+        &mut files,
+    );
+    let policy = "name: r\nconfigurations:\n  sysdig:\n    schema: platform::sysdig::1.1\n    \
+                  source: syscall\n    condition: evt.type=execve\n    policies: [999]\n";
+    let mut sources = vec![policy.to_owned(), "a: [\n".to_owned()];
+    sources.extend(files.iter().filter_map(|f| std::fs::read_to_string(f).ok()));
+    let mut found = 0;
+    for source in &sources {
+        for text in [source.clone(), format!("\u{feff}{source}")] {
+            let request = opentide_analysis::AnalyzeRequest {
+                uri: "objects/rules/a.yaml".to_owned(),
+                language: opentide_core::LanguageId::TideYaml,
+                text: text.clone(),
+            };
+            let whole = opentide_analysis::analyze(&Snapshotted, request).diagnostics;
+            let document = opentide_core::node::load(&text).ok();
+            for held in [None, document.as_ref()] {
+                assert_eq!(
+                    format!("{whole:?}"),
+                    format!(
+                        "{:?}",
+                        opentide_analysis::tide_diagnostics(&Snapshotted, &text, held)
+                    ),
+                    "{text}"
+                );
+            }
+            found += whole.len();
+        }
+    }
+    assert!(found > 0);
+    let policies = opentide_analysis::tide_diagnostics(&Snapshotted, policy, None);
+    assert!(
+        policies
+            .iter()
+            .any(|d| d.code == opentide_analysis::codes::SYSDIG_POLICY_MISSING),
+        "{policies:?}"
+    );
+}
+
+/// A host with one snapshotted Sysdig tenant that has no rule and no policy.
 struct Snapshotted;
 
 impl opentide_analysis::WorkspaceHost for Snapshotted {
@@ -98,6 +180,13 @@ impl opentide_analysis::WorkspaceHost for Snapshotted {
 
     fn documents(&self) -> Vec<(String, String)> {
         Vec::new()
+    }
+
+    fn sysdig_policies(&self) -> std::sync::Arc<[opentide_analysis::SysdigTenantPolicies]> {
+        std::sync::Arc::from([opentide_analysis::SysdigTenantPolicies {
+            tenant: "eu3".to_owned(),
+            ..opentide_analysis::SysdigTenantPolicies::default()
+        }])
     }
 
     fn sysdig_tenants(&self) -> Option<std::sync::Arc<opentide_core::sysdig::Tenants>> {

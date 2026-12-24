@@ -2,7 +2,7 @@
 
 Shared, I/O-free types every engine crate uses: `LanguageId`, positions, ranges and spans
 (`ByteSpan`, `Range`, `position_to_offset`, `span_to_range`), `Diagnostic`, `Severity`,
-`CompletionItem`, the diagnostic codes (`codes`), the declared datasets of a workspace's
+`CompletionItem`, the built-in platforms by name (`platform::PlatformId`), the diagnostic codes (`codes`), the declared datasets of a workspace's
 `visibility.toml` (`datasets`), the Elastic duration grammar (`duration`) and Falco's terms for the
 Sysdig block's constraints (`falco`: operators, modifiers, priorities, keywords, the name rule,
 Python's `strip()`), each the one copy opentide-schema's model and opentide-analysis's `tide` findings share,

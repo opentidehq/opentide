@@ -346,6 +346,7 @@ fn diagnostics_of(source: &str, ctx: &Context, ast: &AST<'_>) -> Vec<Diagnostic>
             suggestion: None,
             object_uuid: None,
             object_type: None,
+            undeclared: None,
         })
         .collect()
 }

@@ -2,7 +2,7 @@
 //! surface the corpus gate and the benchmark read: each returns what the
 //! grammar says, not a value of its type.
 
-use opentide_core::CompletionItem;
+use opentide_core::{CompletionItem, CompletionKind};
 use opentide_highlight::{Profile, QueryEngine, Setting};
 use opentide_kuery::{
     Engine, completions, debug_error_kinds, debug_kinds, debug_node_kinds, hover, parse_tree,
@@ -50,16 +50,16 @@ fn the_engine_completes_the_keywords_after_a_value() {
             .collect::<Vec<_>>()
     };
     let keywords = vec![
-        ("and".to_string(), "keyword".to_string()),
-        ("or".to_string(), "keyword".to_string()),
-        ("not".to_string(), "keyword".to_string()),
+        ("and".to_string(), CompletionKind::Keyword),
+        ("or".to_string(), CompletionKind::Keyword),
+        ("not".to_string(), CompletionKind::Keyword),
     ];
     assert_eq!(labels(engine().completions("a ", 2, &setting())), keywords);
     assert_eq!(labels(completions("a ", 2)), keywords);
     // A field name read from the text completes as a property.
     let items = labels(engine().completions("response:200 and ", 16, &setting()));
     assert!(
-        items.contains(&("response".to_string(), "property".to_string())),
+        items.contains(&("response".to_string(), CompletionKind::Property)),
         "{items:?}"
     );
 }
