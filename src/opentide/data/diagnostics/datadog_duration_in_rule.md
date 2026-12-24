@@ -8,7 +8,7 @@ The Log Explorer converts a duration unit (`ns`, `us`, `ms`, `s`, `m`, `h`, `d`,
 
 ## Example
 
-```text
+```datadog
 @duration:>1s
 @http.elapsed:[100ms TO 2s]
 ```

@@ -6,7 +6,7 @@ Exit 2, as `failure.code`. The message says why, for example a removed option su
 
 ## Example
 
-```text
+```bash
 opentide deploy --plan plan.json
 ```
 

@@ -6,7 +6,7 @@ Exit 2, as `failure.code`. Raised under `--json`, in a pipe, in CI, under a codi
 
 ## Example
 
-```text
+```bash
 opentide --json tui
 ```
 

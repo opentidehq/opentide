@@ -5,14 +5,15 @@
 //! pulldown-cmark, styled and wrapped by this crate's renderers); `plain`
 //! and `agent` print its source; `--json` gives `{code, meaning, markdown}`.
 
-use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Parser, Tag, TagEnd};
 
 use super::{Block, Report, Terminal, USAGE_INVALID_CHOICE};
 use crate::explain::{self, Page};
 use crate::json::{Json, Object};
 use crate::mode::Mode;
+use crate::render::code;
 use crate::render::text::{Text, layer};
-use anstyle::{AnsiColor, Style};
+use anstyle::Style;
 
 /// The shortest code that starts with `value` (three characters or more,
 /// in any case), the first in code order on a tie.
@@ -118,8 +119,8 @@ enum Part {
     Heading(Text),
     /// A paragraph or a list item's text, with its indent and bullet.
     Para(Text, String),
-    /// A fenced or indented code block's lines.
-    Code(Vec<String>),
+    /// A code block's text, and the language its fence names.
+    Code(String, String),
 }
 
 /// The Markdown events' running state while the page is collected into parts.
@@ -128,7 +129,7 @@ struct Collector {
     parts: Vec<Part>,
     current: Text,
     styles: Vec<Style>,
-    code: Option<Vec<String>>,
+    code: Option<(String, String)>,
     lists: Vec<Option<u64>>,
     bullet: String,
     target: Option<String>,
@@ -177,8 +178,8 @@ impl Collector {
 
     /// Plain text: a code block's lines, or styled text of the paragraph.
     fn text(&mut self, text: &str) {
-        if let Some(lines) = self.code.as_mut() {
-            lines.extend(text.lines().map(str::to_owned));
+        if let Some((_, code)) = self.code.as_mut() {
+            code.push_str(text);
         } else {
             let style = self.style();
             self.current.append(text, &style);
@@ -217,18 +218,22 @@ impl Collector {
                 self.target = Some(dest_url.to_string());
             }
             Event::End(TagEnd::Link) => self.end_link(),
-            Event::Start(Tag::CodeBlock(_)) => {
-                self.code = Some(Vec::new());
+            Event::Start(Tag::CodeBlock(kind)) => {
+                let info = match kind {
+                    CodeBlockKind::Fenced(info) => info.to_string(),
+                    CodeBlockKind::Indented => String::new(),
+                };
+                self.code = Some((info, String::new()));
             }
             Event::End(TagEnd::CodeBlock) => {
-                if let Some(lines) = self.code.take() {
-                    self.parts.push(Part::Code(lines));
+                if let Some((info, code)) = self.code.take() {
+                    self.parts.push(Part::Code(info, code));
                 }
             }
             Event::Text(text) => self.text(&text),
             Event::Code(text) => {
-                let style = layer(self.style(), AnsiColor::Cyan.on_default().bold());
-                self.current.append(&text, &style);
+                let style = layer(self.style(), Style::new().bold());
+                code::append_snippet(&mut self.current, &text, &style, None);
             }
             Event::SoftBreak => {
                 let style = self.style();
@@ -262,15 +267,40 @@ pub fn render_markdown(markdown: &str, terminal: &Terminal) -> String {
                 line.append_text(text);
                 out.push_str(&console.print_line(&line, bullet.chars().count()));
             }
-            Part::Code(lines) => {
-                let style = AnsiColor::Cyan.on_default();
-                for line in lines {
-                    out.push_str(&console.line(&Text::styled(&format!("    {line}"), &style)));
+            Part::Code(info, code) => {
+                for row in code_lines(info, code) {
+                    let mut line = Text::plain("    ");
+                    line.append_text(&row);
+                    out.push_str(&console.line(&line));
                 }
             }
         }
     }
     out
+}
+
+/// A code block's lines: a command bold, what a command prints with the code
+/// it quotes highlighted, anything else in the language its fence names.
+fn code_lines(info: &str, code: &str) -> Vec<Text> {
+    let code = code.strip_suffix('\n').unwrap_or(code);
+    match info.split(' ').next().unwrap_or_default() {
+        "bash" | "sh" => code
+            .split('\n')
+            .map(|line| {
+                if line.trim_start().starts_with('#') {
+                    Text::styled(line, &Style::new().dimmed())
+                } else {
+                    Text::styled(line, &Style::new().bold())
+                }
+            })
+            .collect(),
+        "text" => {
+            let mut text = Text::default();
+            code::append_message(&mut text, code, &Style::new(), None);
+            text.split_lines()
+        }
+        _ => code::block(code, code::fence_language(info)).split_lines(),
+    }
 }
 
 #[cfg(test)]

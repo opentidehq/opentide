@@ -8,7 +8,7 @@ SentinelOne AI SIEM normalises third-party data to the Open Cybersecurity Schema
 
 ## Example
 
-```text
+```s1ql
 actor.usr.name = 'alice'
 ```
 
