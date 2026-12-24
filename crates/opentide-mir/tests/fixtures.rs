@@ -47,7 +47,7 @@ fn told(text: &str, problems: &[Problem]) -> String {
 #[test]
 fn every_valid_module_is_read() {
     let all = fixtures("valid");
-    assert!(all.len() >= 133, "{} fixtures", all.len());
+    assert!(all.len() >= 134, "{} fixtures", all.len());
     for (name, (text, _)) in all {
         if let Err(problems) = read(&text) {
             panic!("{name}: {}", told(&text, &problems));

@@ -4,6 +4,7 @@ expression: told
 ---
 aggregates main[13]: of no filter
 alert-stream main[1]: goes
+alert-stream-sources main[1]: goes
 any-value-of-the-row main[1]: goes
 apply main[0, 0, 0, 1]: goes
 apply main[0, 1, 0, 1, 0]: goes

@@ -4,6 +4,8 @@
 use vstd::multiset::Multiset;
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::brought::names_of;
 use crate::env::*;
 #[cfg(verus_keep_ghost)]
 use crate::function::{different, present, sorted};
@@ -12,6 +14,10 @@ use crate::meaning::*;
 #[cfg(verus_keep_ghost)]
 use crate::module::entry;
 use crate::module::{Alert as Rule, Dedup, Module, Schedule};
+#[cfg(verus_keep_ghost)]
+use crate::nodes::named;
+#[cfg(verus_keep_ghost)]
+use crate::part::{At, Part, at};
 #[cfg(verus_keep_ghost)]
 use crate::text::{civil, day_number, digits_value};
 use crate::value::*;
@@ -64,8 +70,20 @@ pub ghost struct Moment {
     pub started_by: Option<Text>,
 }
 
+/// Whether a module reads the events of a source: "each event that a `source`
+/// or `alerts` node of its module names, whatever filters stand above that
+/// node".
+pub open spec fn is_read(m: Module, source: Text) -> bool {
+    exists|place: At|
+        #![trigger at(m, place)]
+        at(m, place) matches Some(Part::Plan(p)) && names_of(p) matches Some(names) && named(
+            names,
+            source,
+        )
+}
+
 /// The moments a schedule runs at, in order.
-pub open spec fn moments(e: Env, s: Schedule, t: Trace) -> Seq<Moment> {
+pub open spec fn moments(m: Module, e: Env, s: Schedule, t: Trace) -> Seq<Moment> {
     let by_time = |a: Moment, b: Moment| numbers(a.now, b.now);
     if s.every is Some {
         let of = |from: int|
@@ -75,9 +93,11 @@ pub open spec fn moments(e: Env, s: Schedule, t: Trace) -> Seq<Moment> {
             );
         sorted(t.times.map_values(of).flatten(), by_time)
     } else {
-        // "A `stream` rule runs at the arrival of each event, with t that
-        // instant."
-        let seen = t.events.filter(|v: Event| t.times.len() > 0 && v.arrived <= t.times.last());
+        // "A `stream` rule runs at the arrival of each event that a `source` or
+        // `alerts` node of its module names […], with t that instant."
+        let seen = t.events.filter(
+            |v: Event| t.times.len() > 0 && v.arrived <= t.times.last() && is_read(m, v.source),
+        );
         sorted(
             seen.map_values(
                 |v: Event| Moment { now: v.arrived, from: v.arrived, started_by: Some(v.id) },
@@ -100,7 +120,7 @@ pub open spec fn runs(m: Module, t: Trace, e: Env) -> Seq<Run> {
         },
         Some(rule) => {
             let s = rule.schedule;
-            let at = moments(e, s, t);
+            let at = moments(m, e, s, t);
             Seq::new(
                 at.len(),
                 |i: int|

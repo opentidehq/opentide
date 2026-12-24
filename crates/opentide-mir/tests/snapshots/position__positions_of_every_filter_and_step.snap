@@ -3,6 +3,7 @@ source: crates/opentide-mir/tests/position.rs
 expression: told
 ---
 alert-stream: main filter []
+alert-stream-sources: main filter []
 any-value-of-the-row: main filter []
 apply: main filter []
 apply: main filter [optional]
