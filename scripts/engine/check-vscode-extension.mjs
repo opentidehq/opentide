@@ -19,7 +19,8 @@
 // `npm run build` finds them by the digests pins.json now names: after this, the checkout builds,
 // and its tests run, on these assets with no download. release-pipeline.yml's `vscode-extension` job
 // runs it on every release build's assets, against the extension's main, then the extension's
-// browser tests (VS Code for the Web), which drive the engine the way an editor does (#4099).
+// tests under every host it has, which drive the engine and the WASI module the way an editor does
+// (#4099, #4885).
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
