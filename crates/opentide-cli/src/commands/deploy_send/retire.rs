@@ -213,7 +213,12 @@ impl Sender<'_, '_> {
             return request;
         }
         // HarfangLab: no tuning, so no record's tuning to read.
-        let bound = bound_on(self.workspace.root(), platform, &retirement.tenant, false);
+        let bound = bound_on(
+            self.workspace.root(),
+            platform,
+            &retirement.tenant,
+            (false, false),
+        );
         let elsewhere = bound
             .ids
             .into_iter()

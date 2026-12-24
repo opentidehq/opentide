@@ -308,7 +308,8 @@ fn replaces<'r>(record: &'r DeploymentRecord, platform: &str, tenant: &str) -> O
 /// `duplicates` (deployment-state 1.39): production took it back while a pull
 /// request's run, which knew only the shard before, wrote the record's
 /// binding, and the two were replayed together. That binding displaces
-/// nothing.
+/// nothing. One under `displaced` says no such thing: a fold whose shard did
+/// not save leaves the shard's own rule there, still to be displaced.
 fn taken_back(record: &DeploymentRecord, platform: &str, tenant: &str, former: &str) -> bool {
     platform == sysdig::PLATFORM
         && without_id(&record.duplicates, platform, tenant, former).is_some()
@@ -418,9 +419,9 @@ fn set_aside(
     let list = with_binding(&record.duplicates, platform, tenant, own.clone());
     record.set_duplicates(platform, tenant, list)?;
     list_replaced(record, shard, platform, tenant)?;
-    if taken_back(record, platform, tenant, former) {
-        release_bound(record, platform, tenant, former)?;
-    }
+    // The shard keeps it: a rule production took back, or one an unfinished
+    // save had displaced.
+    release_bound(record, platform, tenant, former)?;
     Ok(Outcome::Duplicate(own))
 }
 

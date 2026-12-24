@@ -1888,7 +1888,7 @@ mod tests {
     /// Tide objects, the configuration files and the platform blocks, errors and warnings, which
     /// other checks report. A prefix a query language's findings use is never here: it goes in
     /// [`ENGINE_REFERENCES`].
-    const NOT_LINTS: [&str; 24] = [
+    const NOT_LINTS: [&str; 26] = [
         // Tide objects.
         "schema_validation",
         "vocab_unknown",
@@ -1915,6 +1915,8 @@ mod tests {
         "bitdefender_",
         "google_secops_",
         "sentinel_",
+        "splunk_frequency",
+        "splunk_real_time_bounds",
         "microsoft_defender_",
         "defender_output_columns",
     ];
@@ -1967,7 +1969,7 @@ mod tests {
     #[test]
     fn every_code_lint_reports_outside_the_engines_is_configurable() {
         use opentide_schema::objects::platform::{
-            bitdefender, exabeam, google_secops, graylog, harfanglab, microsoft_defender,
+            bitdefender, exabeam, google_secops, graylog, harfanglab, microsoft_defender, splunk,
         };
         let reported: Vec<&str> = ELASTIC_ADVISORIES
             .into_iter()
@@ -1983,6 +1985,7 @@ mod tests {
             .chain(exabeam::ADVISORY_CODES)
             .chain(google_secops::advisories::ADVISORY_CODES)
             .chain(microsoft_defender::ADVISORY_CODES)
+            .chain(splunk::ADVISORY_CODES)
             .collect();
         for code in reported {
             assert!(

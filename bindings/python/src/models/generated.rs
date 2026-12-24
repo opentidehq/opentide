@@ -1705,7 +1705,7 @@ py_model! {
     schema_alias = ;
     rule = ;
     fields {
-        frequency: Option<String> = "`Nm`, `Nh`, or `Nd` (`5m`, `1h`, `1d`). Expected ranges are 1–59 minutes, 1–23 hours, 1–30\ndays. A whole number of 1 or more outside the range still converts, with no warning.",
+        frequency: Option<String> = "`Nm`, `Nh`, or `Nd` (`5m`, `1h`, `1d`), at most `60m`, `24h` or `30d`. A cron step starts\nagain with each hour, day or month, so `45m` or `7d` does not run evenly: use `cron`.",
         cron: Option<String> = "Cron expression. Wins over `frequency` when both are set.",
         custom_time: Option<String> = "Anchor for `frequency` when the tenant mode is `custom`. Format `HHhmm` (`09h15`). Required\nat deploy for that mode.",
     }
@@ -1729,7 +1729,7 @@ py_model! {
     schema_alias = ;
     rule = ;
     fields {
-        r#type: Option<String> = "`Real Time` deploys `dispatch.earliest_time` and `dispatch.latest_time` as `rt`. Any other\nnon-empty value, or a `schedule` with no `type`, deploys `is_scheduled = 1`.",
+        r#type: Option<String> = "`Real Time` deploys a real-time search, which Splunk starts by `schedule` (every minute\nwhen there is none) and keeps running over `timerange.lookback`. Any other non-empty value, or a `schedule` with no `type`, deploys `is_scheduled = 1`.",
         expires: Option<String> = "Splunk `alert.expires` (`2h`, `1d`).",
         schedule: Option<schema::objects::platform::splunk::SplunkSchedule> = "When the search runs.",
         timerange: Option<schema::objects::platform::splunk::SplunkTimerange> = "Window the search covers.",
