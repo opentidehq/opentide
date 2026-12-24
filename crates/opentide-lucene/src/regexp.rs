@@ -160,6 +160,50 @@ fn check_with(body: &str, stack: Stack, total: &mut u64) -> Verdict {
     complex.unwrap_or(Verdict::Ok)
 }
 
+/// Whether a regexp matches every text, on Elasticsearch 9. `None` where it is
+/// no regexp or too large to tell.
+#[must_use]
+pub fn matches_everything(body: &str) -> Option<bool> {
+    let chars: Vec<char> = body.chars().collect();
+    let parsed = Parser::new(&chars, Stack::Es9).parse().ok()?;
+    if parsed.depth() > MAX_DEPTH || parsed.first_automaton_name().is_some() {
+        return None;
+    }
+    let mut work = 0u64;
+    let built = parsed.build(Stack::Es9, &mut work).ok()?;
+    let one = determinize(built, DETERMINIZE_WORK_LIMIT, &mut work).ok()?;
+    if one.len() == 0 {
+        // `#`: it matches nothing.
+        return Some(false);
+    }
+    // A deterministic automaton takes every text when each state it can be in
+    // accepts and goes on with every character.
+    let mut seen = vec![false; one.len()];
+    let mut next = vec![0];
+    while let Some(state) = next.pop() {
+        if std::mem::replace(seen.get_mut(state)?, true) {
+            continue;
+        }
+        if !*one.accept.get(state)? {
+            return Some(false);
+        }
+        let mut steps = one.trans.get(state)?.clone();
+        steps.sort_unstable();
+        let mut from = MIN_CODE_POINT;
+        for (low, high, to) in steps {
+            if low > from {
+                return Some(false);
+            }
+            from = from.max(high.saturating_add(1));
+            next.push(to);
+        }
+        if from <= MAX_CODE_POINT {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
 /// One thing Elasticsearch would object to in a regexp body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {

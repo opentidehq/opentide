@@ -23,6 +23,7 @@ opentide-ecs.workspace = true
 opentide-esql.workspace = true
 opentide-exabeam.workspace = true
 opentide-falco.workspace = true
+opentide-lucene.workspace = true
 opentide-mir.workspace = true
 opentide-parse.workspace = true
 opentide-s1ql.workspace = true

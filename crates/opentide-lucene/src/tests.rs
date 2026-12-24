@@ -3384,3 +3384,15 @@ fn a_quoted_run_inside_a_regexp_hides_its_pcre_habits_and_shows_its_capitals() {
     // An escaped capital in a class is a class escape, not a letter.
     assert_eq!(cb("[a\\D]"), Vec::<String>::new());
 }
+
+#[test]
+fn a_regexp_that_matches_every_text_is_told_from_one_that_does_not() {
+    use crate::regexp::matches_everything;
+    for every in [".*", "(.*)", ".*(foo)?.*", ".{0,}", "(.*|a)", "@", ".*.*"] {
+        assert_eq!(matches_everything(every), Some(true), "{every}");
+    }
+    for some in ["", ".+", "a.*", ".*a", "(a|b)*", "[^a]*", "#"] {
+        assert_eq!(matches_everything(some), Some(false), "{some}");
+    }
+    assert_eq!(matches_everything("(a"), None);
+}

@@ -4,7 +4,7 @@
 //! Verus: out of scope (rule 3): tables of the vendor's words; the texts it takes
 //! are the narrow ones `opentide_mir` reads too
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use opentide_mir::{Kind as Is, Value as Known, as_text};
 
@@ -76,6 +76,7 @@ impl Ty {
     /// The type of a sum of two.
     pub const fn with(self, other: Self) -> Self {
         match (self, other) {
+            (Self::Null, of) | (of, Self::Null) => of,
             (Self::Time, _) | (_, Self::Time) => Self::Time,
             (Self::Span, Self::Span) => Self::Span,
             (Self::Double, _) | (_, Self::Double) => Self::Double,
@@ -168,6 +169,10 @@ pub fn number(raw: &str) -> Option<(Constant, Ty)> {
         };
         return Some((Constant::Int(n), ty));
     }
+    // An `unsigned_long`, which a module has no number for.
+    if raw.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
+        return None;
+    }
     let x: f64 = raw.parse().ok()?;
     x.is_finite().then_some((Constant::Real(x), Ty::Double))
 }
@@ -180,8 +185,21 @@ pub const DAY: i64 = 86_400_000_000_000;
 pub enum Length {
     /// So many nanoseconds.
     Fixed(i64),
+    /// So many days, which a calendar counts.
+    Days(i64),
     /// So many months.
     Months(i64),
+}
+
+impl Length {
+    /// Its nanoseconds, where it always has as many.
+    pub const fn fixed(self) -> Option<i64> {
+        match self {
+            Self::Fixed(of) => Some(of),
+            Self::Days(n) => n.checked_mul(DAY),
+            Self::Months(_) => None,
+        }
+    }
 }
 
 /// A number and a unit: `5 minutes`.
@@ -193,8 +211,8 @@ pub fn length(count: &str, unit: &str) -> Option<Length> {
         "second" | "seconds" | "sec" | "s" => fixed(1_000_000_000),
         "minute" | "minutes" | "min" | "m" => fixed(60_000_000_000),
         "hour" | "hours" | "h" => fixed(3_600_000_000_000),
-        "day" | "days" | "d" => fixed(DAY),
-        "week" | "weeks" | "w" => fixed(7 * DAY),
+        "day" | "days" | "d" => Some(Length::Days(n)),
+        "week" | "weeks" | "w" => n.checked_mul(7).map(Length::Days),
         "month" | "months" | "mo" => Some(Length::Months(n)),
         "quarter" | "quarters" | "q" => n.checked_mul(3).map(Length::Months),
         "year" | "years" | "yr" | "y" => n.checked_mul(12).map(Length::Months),
@@ -238,14 +256,14 @@ pub fn instant(text: &str) -> Option<i64> {
         return None;
     }
     let mut at = days(year, month, day).checked_mul(DAY)?;
-    let Some(time) = time else {
+    let Some(time) = time.filter(|time| !time.is_empty()) else {
         return Some(at);
     };
     let (clock, offset) = match time.find(['Z', '+', '-']) {
         Some(cut) => time.split_at(cut),
         None => (time, ""),
     };
-    let (clock, fraction) = clock.split_once('.').unwrap_or((clock, "0"));
+    let (clock, fraction) = clock.split_once(['.', ',']).unwrap_or((clock, "0"));
     let mut parts = clock.split(':');
     let hour = digits(parts.next()?, 2)?;
     let minute = parts.next().map_or(Some(0), |p| digits(p, 2))?;
@@ -261,11 +279,21 @@ pub fn instant(text: &str) -> Option<i64> {
     let away = match offset {
         "" | "Z" => 0,
         _ => {
-            let (hours, minutes) = match offset.split_at(1).1.split_once(':') {
-                Some((h, m)) => (digits(h, 2)?, digits(m, 2)?),
-                None => (digits(offset.split_at(1).1, 2)?, 0),
+            let away = offset.split_at(1).1;
+            let mut seconds = 0;
+            let (hours, minutes) = match away.split_once(':') {
+                Some((h, rest)) => {
+                    let (m, s) = rest.split_once(':').unwrap_or((rest, "0"));
+                    seconds = if s == "0" { 0 } else { digits(s, 2)? };
+                    (digits(h, 2)?, digits(m, 2)?)
+                }
+                None if away.len() == 4 => {
+                    let away = digits(away, 4)?;
+                    (away / 100, away % 100)
+                }
+                None => (digits(away, 2)?, 0),
             };
-            let away = (hours * 3600 + minutes * 60) * 1_000_000_000;
+            let away = (hours * 3600 + minutes * 60 + seconds) * 1_000_000_000;
             if offset.starts_with('-') { -away } else { away }
         }
     };
@@ -300,12 +328,23 @@ pub fn network(text: &str) -> bool {
     })
 }
 
-/// Whether a text could be a version: `10.0`, `1.2.3`.
+/// Whether a network of IPv6 has every address of IPv4, each as the one it maps
+/// to.
+pub fn has_every_ipv4(text: &str) -> bool {
+    let Some((at, bits)) = text.split_once('/') else {
+        return false;
+    };
+    let (Ok(at), Ok(bits)) = (at.parse::<Ipv6Addr>(), bits.parse::<u32>()) else {
+        return false;
+    };
+    let mapped = Ipv4Addr::UNSPECIFIED.to_ipv6_mapped().to_bits();
+    bits <= 96 && (at.to_bits() ^ mapped).checked_shr(128 - bits).unwrap_or(0) == 0
+}
+
+/// Whether a text could be a version: `10`, `1.2.3`.
 pub fn versioned(text: &str) -> bool {
-    text.contains('.')
-        && text
-            .split('.')
-            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    text.split('.')
+        .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// A Java date format as the MIR writes one, where every letter has one.
@@ -405,6 +444,50 @@ pub struct Grok {
     pub groups: Vec<Group>,
 }
 
+/// A pattern with its `\w`, `\d` and `\s` written out: `GROK`'s have only ASCII,
+/// though its `\b` knows every letter. `None` where it has another class by a
+/// letter.
+fn ascii(of: &str) -> Option<String> {
+    const SPACE: &str = r" \t\n\x0b\f\r";
+    let mut out = String::new();
+    let mut inside = 0_usize;
+    let mut rest = of.chars().peekable();
+    while let Some(c) = rest.next() {
+        match c {
+            '\\' => match (rest.next()?, inside > 0) {
+                ('w', false) => out.push_str("[0-9A-Za-z_]"),
+                ('w', true) => out.push_str("0-9A-Za-z_"),
+                ('W', false) => out.push_str("[^0-9A-Za-z_]"),
+                ('d', false) => out.push_str("[0-9]"),
+                ('d', true) => out.push_str("0-9"),
+                ('D', false) => out.push_str("[^0-9]"),
+                ('s', false) => out.push_str(&format!("[{SPACE}]")),
+                ('s', true) => out.push_str(SPACE),
+                ('S', false) => out.push_str(&format!("[^{SPACE}]")),
+                (edge @ ('b' | 'B'), false) => {
+                    out.push('\\');
+                    out.push(edge);
+                }
+                (escaped, _) if !escaped.is_ascii_alphabetic() || "tnrfx".contains(escaped) => {
+                    out.push('\\');
+                    out.push(escaped);
+                }
+                _ => return None,
+            },
+            '[' => {
+                inside += 1;
+                out.push(c);
+            }
+            ']' => {
+                inside = inside.saturating_sub(1);
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    Some(out)
+}
+
 /// A `GROK` pattern as one regular expression. `None` where it uses a pattern
 /// that [`library`] does not have, one name twice, or a group by its name.
 pub fn grok(of: &str) -> Option<Grok> {
@@ -433,7 +516,7 @@ pub fn grok(of: &str) -> Option<Grok> {
         if before.ends_with('\\') {
             return None;
         }
-        out.pattern.push_str(before);
+        out.pattern.push_str(&ascii(before)?);
         let mut name = |column: &str, to: Option<&'static str>| -> Option<String> {
             if out.groups.iter().any(|g| g.column == column) || column.is_empty() {
                 return None;
@@ -454,7 +537,7 @@ pub fn grok(of: &str) -> Option<Grok> {
         } else {
             let (inner, after) = found.strip_prefix("%{")?.split_once('}')?;
             let mut parts = inner.split(':');
-            let text = library(parts.next()?)?;
+            let text = ascii(library(parts.next()?)?)?;
             let column = parts.next();
             let to = match parts.next() {
                 None => None,
@@ -475,7 +558,7 @@ pub fn grok(of: &str) -> Option<Grok> {
             rest = after;
         }
     }
-    out.pattern.push_str(rest);
+    out.pattern.push_str(&ascii(rest)?);
     Some(out)
 }
 
@@ -493,6 +576,9 @@ mod tests {
             instant("2024-03-06T10:17:36.123+01:00"),
             Some(1_709_716_656_123_000_000)
         );
+        let hour = instant("2024-03-06T09:00:00.5Z");
+        assert_eq!(instant("2024-03-06T10:00:00,5+0100"), hour);
+        assert_eq!(instant("2024-03-06T"), instant("2024-03-06"));
         assert_eq!(instant("2024-02-29"), Some(1_709_164_800 * second));
         for no in [
             "2024-03-06 10:17:36",
@@ -501,7 +587,6 @@ mod tests {
             "2023-02-29",
             "2024-13",
             "2024-03-06T24:00",
-            "2024-03-06T10:00+0100",
             "1709720256",
             "",
         ] {
@@ -514,13 +599,28 @@ mod tests {
         let it = grok("%{WORD:user.name}: (?<n>[0-9]+) %{INT:x:int}%{SPACE}$").unwrap();
         assert_eq!(
             it.pattern,
-            r"(?<g1>\b\w+\b): (?<g2>[0-9]+) (?<g3>(?:[+-]?(?:[0-9]+)))(?:\s*)$"
+            r"(?<g1>\b[0-9A-Za-z_]+\b): (?<g2>[0-9]+) (?<g3>(?:[+-]?(?:[0-9]+)))(?:[ \t\n\x0b\f\r]*)$"
         );
         let names: Vec<_> = it.groups.iter().map(|g| g.column.as_str()).collect();
         assert_eq!(names, ["user.name", "n", "x"]);
         assert!(grok("%{IP:a}").is_none(), "its text needs others");
         assert!(grok("%{WORD:a} %{WORD:a}").is_none(), "a list of both");
         assert_eq!(grok("(?<=a)b(?<!c)").unwrap().pattern, "(?<=a)b(?<!c)");
+    }
+
+    #[test]
+    fn a_network_has_ipv4_where_it_has_the_addresses_it_maps_to() {
+        for (network, all) in [
+            ("::/0", true),
+            ("::/80", true),
+            ("::/81", false),
+            ("::/90", false),
+            ("::ffff:0:0/96", true),
+            ("fe80::/10", false),
+            ("10.0.0.0/8", false),
+        ] {
+            assert_eq!(has_every_ipv4(network), all, "{network}");
+        }
     }
 
     #[test]
@@ -537,6 +637,7 @@ mod tests {
     fn spans_have_every_spelling_of_their_units() {
         assert_eq!(length_of("5 minutes"), Some(Length::Fixed(300_000_000_000)));
         assert_eq!(length_of("5m"), length_of("5 min"));
+        assert_eq!(length_of("1 week"), Some(Length::Days(7)));
         assert_eq!(length("1", "QUARTER"), Some(Length::Months(3)));
         assert_eq!(length("1", "fortnight"), None);
     }

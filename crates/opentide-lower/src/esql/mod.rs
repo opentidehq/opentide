@@ -14,14 +14,18 @@ use opentide_core::ByteSpan;
 use opentide_esql::reading::{dissect_keys, grok_names, name, string_value};
 use opentide_esql::{SyntaxKind as K, SyntaxNode, source_indices, syntax_tree};
 
-use self::expr::{Column, Env, Lower, at, connectives, has, inside, read_by, stored};
+use self::expr::{
+    Column, Env, Lower, Rank, at, connectives, has, in_32_bits, inside, pure, read_by, stored,
+};
 use self::stats::{end, expressions};
 use self::value::{Ty, Val, grok};
-use crate::form::{Argument, Boxed, From, Keys, Limit, Order, Plan, Term, Why, under};
+use crate::form::{
+    Argument, Boxed, Constant, From, Keys, Limit, Op, Order, Plan, Predicate, Term, Why, under,
+};
 use crate::profile::{Lowers, Profile};
 use crate::session::{Lowered, Refused, Session};
 use crate::words::{
-    BoxRows, Case, Clash, Dialect, Dir, DropKeep, JoinKind, ListKey, Maps, MissingKey, Place,
+    BoxRows, Case, Clash, Dialect, Dir, DropKeep, JoinKind, ListKey, Maps, MissingKey, Place, Truth,
 };
 
 /// The columns that `IP_LOCATION`, without options, sets under its target.
@@ -137,6 +141,9 @@ pub fn lower(source: &str, context: Context) -> Result<Lowered, Refused> {
         named: 0,
         narrow: false,
         carried: Vec::new(),
+        choosing: false,
+        several: false,
+        under_not: false,
     };
     let mut pipe = Pipe::default();
     let commands = inside(&query);
@@ -269,19 +276,9 @@ impl Lower<'_> {
         match command.kind() {
             K::FROM_COMMAND | K::TS_COMMAND => self.from(command),
             K::ROW_COMMAND => {
-                let mut row: Vec<(String, Val)> = Vec::new();
-                for (name, value) in self.assigned(command).unwrap_or_default() {
-                    let value = self.value(&value);
-                    row.retain(|(n, _)| *n != name);
-                    row.push((name, value));
-                }
-                for (name, value) in &row {
-                    let column = Column::made(name, value.ty, value.one);
-                    self.env.columns.insert(name.clone(), column);
-                }
                 pipe.most = Some(1);
-                let names = row.iter().map(|(name, _)| stored(name)).collect();
-                Plan::values(names, vec![row.into_iter().map(|(_, v)| v.term).collect()])
+                let row = Plan::values(Vec::new(), vec![Vec::new()]);
+                self.eval(row, command)
             }
             _ => {
                 self.env.open = true;
@@ -295,6 +292,7 @@ impl Lower<'_> {
         let names = self.indices(command);
         let mut env = std::mem::take(&mut self.env);
         env.open = true;
+        env.clock = true;
         env.series = command.kind() == K::TS_COMMAND;
         let mut set = Vec::new();
         for metadata in inside(command) {
@@ -343,17 +341,18 @@ impl Lower<'_> {
         let mut names: Vec<String> = Vec::new();
         for (_, env) in &inputs {
             names.extend(env.columns.keys().cloned());
-            if env.open {
+            if env.clock {
                 names.push("@timestamp".to_owned());
             }
         }
         names.sort_unstable();
         names.dedup();
         let known = |env: &Env, name: &str| {
-            env.columns.contains_key(name) || (env.open && name == "@timestamp")
+            env.columns.contains_key(name) || (env.clock && name == "@timestamp")
         };
         let mut env = Env {
             open: inputs.iter().any(|(_, env)| env.open),
+            clock: false,
             ecs: inputs.iter().all(|(_, env)| env.ecs || !env.open),
             series: inputs.iter().any(|(_, env)| env.series),
             ..Env::default()
@@ -415,7 +414,12 @@ impl Lower<'_> {
     ) -> Plan {
         match command.kind() {
             K::WHERE_COMMAND => match command.children().next() {
-                Some(condition) => plan.filter(self.condition(&condition)),
+                Some(condition) => {
+                    self.choosing = true;
+                    let condition = self.condition(&condition);
+                    self.choosing = false;
+                    plan.filter(condition)
+                }
                 None => self.boxed_stage(command, vec![plan], None),
             },
             K::EVAL_COMMAND => self.eval(plan, command),
@@ -674,7 +678,7 @@ impl Lower<'_> {
             return self.boxed_stage(command, vec![plan], None);
         };
         let seen: Vec<String> = self.env.columns.keys().cloned().collect();
-        let clock = (self.env.open && !self.env.columns.contains_key("@timestamp"))
+        let clock = (self.env.clock && !self.env.columns.contains_key("@timestamp"))
             .then(|| "@timestamp".to_owned());
         for name in seen.into_iter().chain(clock) {
             if patterns.iter().any(|p| Self::fits(&name, p)) {
@@ -702,6 +706,7 @@ impl Lower<'_> {
         }
         let open = self.env.open && !patterns.is_empty();
         self.env.open = open;
+        self.env.clock = false;
         self.env.columns = columns
             .into_iter()
             .map(|(name, column)| {
@@ -748,6 +753,9 @@ impl Lower<'_> {
         let gone = |name: &str| {
             names.iter().any(|n| n == name) || patterns.iter().any(|p| Self::fits(name, p))
         };
+        if gone("@timestamp") {
+            self.env.clock = false;
+        }
         let mut drop: Vec<String> = names.iter().map(|n| stored(n)).collect();
         self.env.columns.retain(|name, column| {
             let gone = gone(name);
@@ -782,8 +790,9 @@ impl Lower<'_> {
                 .position(|(name, _)| name == old)
                 .map(|at| now.remove(at).1)
                 .unwrap_or_else(|| self.env.column(old));
-            if from.stored == stored(old) {
-                drop.push(from.stored.clone());
+            drop.push(stored(old));
+            if old == "@timestamp" {
+                self.env.clock = false;
             }
             self.env.columns.remove(old);
             now.retain(|(name, _)| name != new);
@@ -865,11 +874,27 @@ impl Lower<'_> {
             });
             self.named += 1;
             let name = format!("$sort.{}", self.named);
-            let term = if by.ty == Ty::Version {
-                let args = vec![Argument::Of(by.term)];
-                Term::boxed(Boxed::new("version order", Why::Unsupported, args))
-            } else {
-                end(by, matches!(dir, Dir::Desc))
+            let last = matches!(dir, Dir::Desc);
+            let boxed = Term::boxed(pure("order of the field's type", vec![by.term.again()]));
+            let term = match self.rank(&by) {
+                Rank::Other if by.ty == Ty::Ip && by.one => {
+                    // These come before every IPv4 address.
+                    let own = format!("$sort.{}.low", self.named);
+                    let low = Predicate::test(
+                        by.term.again(),
+                        Op::Cidr,
+                        vec![Term::text("::/80")],
+                        Truth::Unknown,
+                    );
+                    let number = |n| Term::constant(Constant::Int(n));
+                    let there = Predicate::present(by.term.again());
+                    let low = Term::choose(vec![(low, number(0)), (there, number(1))], None);
+                    set.push((own.clone(), low));
+                    self.carried.push(own.clone());
+                    pipe.order.push((own, dir, place));
+                    by.term
+                }
+                rank => rank.choose(end(by, last), boxed),
             };
             set.push((name.clone(), term));
             self.carried.push(name.clone());
@@ -940,17 +965,30 @@ impl Lower<'_> {
                 .with("case", Case::Exact)
                 .with("group", group.inner.as_str())
                 .with("lists", "each");
+            let as_number = |found: Term, each: Term| {
+                let each = Term::call("list_map", vec![found])
+                    .with("as", "v")
+                    .with("do", each);
+                if of.one {
+                    Term::call("get", vec![each, Term::constant(Constant::Int(0))])
+                } else {
+                    each
+                }
+            };
             let (term, ty) = match group.to {
                 None => (found, Ty::Text),
-                Some(to) => {
-                    let cast = Term::call("cast", vec![found])
-                        .with("to", to)
-                        .with("lists", "each");
-                    if to == "int" {
-                        (cast.with("fraction", "missing"), Ty::Int)
-                    } else {
-                        (cast, Ty::Double)
-                    }
+                Some("int") => {
+                    let number = Term::call("cast", vec![Term::element("v")])
+                        .with("to", "int")
+                        .with("fraction", "missing");
+                    let each = Term::choose(vec![(in_32_bits(&number), number)], None);
+                    (as_number(found, each), Ty::Int)
+                }
+                // Of 32 bits, which a module has no number for.
+                Some(_) => {
+                    let each =
+                        Term::boxed(pure("to a number of 32 bits", vec![Term::element("v")]));
+                    (as_number(found, each), Ty::Double)
                 }
             };
             let term = if of.one { term } else { stats_list(term, ty) };

@@ -19,7 +19,7 @@ source = "Elasticsearch 9.5.6: ==, IN, LIKE, RLIKE, STARTS_WITH, CONTAINS, BY an
 to = "missing"
 says = "Comparisons are unknown on a missing value, written plain or negated, and AND, OR and NOT are three-valued; WHERE keeps what is true. Functions give null for a null argument, except COALESCE, CASE, and some MV_ functions. Aggregates skip nulls. A null key is a group. A null key of LOOKUP JOIN matches nothing. Full-text tests (`:`, MATCH, KQL, QSTR) are two-valued."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/esql-syntax and Elasticsearch 9.5.6: `s != \"x\"` and `NOT s == \"x\"` drop a row with no s; `NOT x:\"a\"` keeps it"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/esql-syntax and Elasticsearch 9.5.6: `s != \"x\"` and `NOT s == \"x\"` drop a row with no s; `NOT x:\"a\"` keeps it; what the engine works out before it reads a row is not unknown: `n == 1 AND n == 2` is false where n is missing, and in WHERE `null AND x` is null whatever x is"
 
 [[answer]]
 to = "lists"
@@ -29,13 +29,13 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/esql-multiv
 
 [[answer]]
 to = "conversion"
-says = "Columns have the types of the index mapping. A text the query writes beside a date, an address or a version is converted; any other two types are an error. Numbers compare by value. A failed conversion function gives null. Whole numbers divide to a whole number, cut toward zero. `integer` has 32 bits, and a result past its type is null."
+says = "Columns have the types of the index mapping. A text the query writes beside a date, an address, a version or a boolean is converted; any other two types are an error. A date loses what is past its milliseconds. For a boolean every text but `true` is false: beside a field whose type is not known only the texts `true` and `false` are read so. Numbers compare by value. A failed conversion function gives null. Whole numbers divide to a whole number, cut toward zero. `integer` has 32 bits, and a result past its type is null."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/esql-implicit-casting and Elasticsearch 9.5.6: 7 / 2 is 3, 2147483647 + 1 is null"
 
 [[answer]]
 to = "order"
-says = "None without SORT. SORT puts nulls last ascending and first descending, sorts a list by its least value ascending and its greatest descending, and does not break ties. The order lasts through WHERE, EVAL, KEEP and MV_EXPAND to the next LIMIT, and no aggregation reads it."
+says = "None without SORT. SORT puts nulls last ascending and first descending, sorts a list by its least value ascending and its greatest descending, and does not break ties. An IPv4 address is ordered as the IPv6 one it maps to, and a version by its parts; where a field's type is not known, which order it has is open. The order lasts through WHERE, EVAL, KEEP and MV_EXPAND to the next LIMIT, and no aggregation reads it."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/sort and Elasticsearch 9.5.6"
 
@@ -53,7 +53,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 
 [[answer]]
 to = "empty input"
-says = "STATS without BY gives one row of no rows: COUNT and COUNT_DISTINCT are 0, PRESENT false, ABSENT true, all others null. With BY it gives none."
+says = "STATS without BY gives one row of no rows: COUNT and COUNT_DISTINCT are 0, PRESENT false, ABSENT true, all others null; MIN, MAX, AVG and MEDIAN of a constant are the constant, and SUM of one is 0. With BY it gives none."
 status = "measured"
 source = "Elasticsearch 9.5.6: FROM t | WHERE id > 100 | STATS COUNT(*), SUM(n), PRESENT(n)"
 
@@ -93,7 +93,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/fr
 [[row]]
 of = "command"
 names = ["row"]
-code = "`values` of one row."
+code = "`values` of one row without columns, and what EVAL does."
 status = "documented"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/row"
 
@@ -170,9 +170,9 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/fo
 [[row]]
 of = "command"
 names = ["grok"]
-code = "A `capture` for each name, where every pattern it uses is a plain one (DATA, GREEDYDATA, NOTSPACE, SPACE, WORD, INT, NUMBER, BASE10NUM, POSINT, NONNEGINT, USERNAME, USER) or a regular expression of its own. Else a box that answers row by row and sets the names."
+code = "A `capture` for each name, where every pattern it uses is a plain one (DATA, GREEDYDATA, NOTSPACE, SPACE, WORD, INT, NUMBER, BASE10NUM, POSINT, NONNEGINT, USERNAME, USER) or a regular expression of its own. `:int` has 32 bits, and `:float` is a box, because it has 32 too. Else a box that answers row by row and sets the names."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/grok and Elasticsearch 9.5.6: no match sets every name to null; the patterns' text is what GET _ingest/processor/grok answers"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/grok and Elasticsearch 9.5.6: no match sets every name to null; \\w, \\d and \\s have only ASCII and \\b knows every letter; the patterns' text is what GET _ingest/processor/grok answers"
 
 [[row]]
 of = "command"
@@ -270,7 +270,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/se
 [[row]]
 of = "operator"
 names = ["equals", "not_equals", "less_than", "less_than_or_equal", "greater_than", "greater_than_or_equal"]
-code = "A `test` with `elements: single` and an unknown `missing`. A text beside a date or an address is converted; where the field's type is not known and the text reads as either, the test asks for each type. The order of a `version` is a box."
+code = "A `test` with `elements: single` and an unknown `missing`. A text beside a date or an address is converted; where the field's type is not known and the text reads as either, the test asks for each type. The order of a `version` is a box. `==` with TO_LOWER(x) or TO_UPPER(x) is written as the engine does it: x is compared whatever the letter case of ASCII, and with a text in the other case `==` is false and `!=` asks whether x has a value."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/operators and Elasticsearch 9.5.6"
 
@@ -286,12 +286,12 @@ of = "operator"
 names = ["like", "not_like"]
 code = "A `glob` test on the whole value. A pattern of stars alone, or a list that has one, asks only whether there is a value, and is false without one."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/operators and Elasticsearch 9.5.6: s LIKE \"*\" is false for null and true for a list, `?*` is neither"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/operators and Elasticsearch 9.5.6: s LIKE \"*\" is false for null and true for a list, `?*` is neither; NOT TO_LOWER(s) LIKE \"FOO*\" is true for every row"
 
 [[row]]
 of = "operator"
 names = ["rlike", "not_rlike"]
-code = "A `regex` test in Lucene's dialect on the whole value. `.*` asks only whether there is a value."
+code = "A `regex` test in Lucene's dialect on the whole value. A pattern that matches every text, by its automaton, asks only whether there is a value; one whose automaton is too large is a box."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/operators and Elasticsearch 9.5.6: `#`, `&`, `~` and `<1-9>` have Lucene's meanings"
 

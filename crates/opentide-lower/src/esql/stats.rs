@@ -6,7 +6,9 @@
 use opentide_esql::reading::name;
 use opentide_esql::{SyntaxKind as K, SyntaxNode};
 
-use super::expr::{Aggs, Column, Env, Lower, at, inside, read_by, some_of_it, stored};
+use super::expr::{
+    Aggs, Column, Env, Lower, Rank, at, inside, plainly, read_by, some_of_it, stored,
+};
 use super::value::{Ty, Val};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term, Why,
@@ -28,6 +30,9 @@ struct Asked {
 
 /// What a `STATS` gives: its keys, its aggregates, and what is computed of both.
 struct Grouped {
+    /// The keys that are columns of the rows first, because an aggregate reads
+    /// one under the name of a key.
+    first: Vec<(String, Term)>,
     keys: Vec<(String, Val)>,
     aggs: Vec<Aggregate>,
     outputs: Vec<(String, Val)>,
@@ -84,9 +89,12 @@ impl Lower<'_> {
     /// Its keys, aggregates and outputs; `None` where a part does not read.
     fn grouped(&mut self, command: &SyntaxNode) -> Option<Grouped> {
         let mut keys: Vec<(String, Val)> = Vec::new();
+        let mut repeated = Vec::new();
         for field in fields(command, true) {
             let asked = self.asked(&field)?;
             let value = self.value(&asked.value);
+            let column = Column::made(&asked.name, value.ty, true);
+            repeated.push((plainly(&self.of(&asked.value)), column));
             keys.retain(|(name, _)| *name != asked.name);
             keys.push((asked.name, value));
         }
@@ -94,12 +102,18 @@ impl Lower<'_> {
         for (name, key) in &keys {
             let column = Column::made(name, key.ty, true);
             around.columns.insert(name.clone(), column);
+            if is_computed(name, key) {
+                // The aggregates read the key, and not a column it hides.
+                let column = Column::made(name, key.ty, key.one);
+                self.env.columns.insert(name.clone(), column);
+            }
         }
         let env = std::mem::replace(&mut self.env, around);
         self.aggs = Some(Box::new(Aggs {
             made: Vec::new(),
             env,
             only: None,
+            keys: repeated,
         }));
         let mut outputs: Vec<(String, Val)> = Vec::new();
         let mut whole = true;
@@ -122,7 +136,20 @@ impl Lower<'_> {
         }
         let aggs = self.aggs.take()?;
         self.env = aggs.env;
+        let mut read = Vec::new();
+        for agg in &aggs.made {
+            read_by(agg.draft(), &mut read);
+        }
+        let mut first: Vec<(String, Term)> = keys
+            .iter()
+            .filter(|(name, key)| is_computed(name, key))
+            .map(|(name, key)| (stored(name), key.term.again()))
+            .collect();
+        if first.iter().all(|(name, _)| !read.contains(name)) {
+            first.clear();
+        }
         whole.then_some(Grouped {
+            first,
             keys,
             aggs: aggs.made,
             outputs,
@@ -179,6 +206,12 @@ impl Lower<'_> {
         };
         let ty = of.ty;
         let term = of.term.again();
+        if of.literal() && ty != Ty::Null {
+            return self
+                .of_constant(function, &of, here)
+                .unwrap_or_else(|| self.collected(function, args));
+        }
+        let rank = self.rank(&of);
         match function {
             "count" => Val::one(self.made(Agg::Count(term), each), Ty::Long),
             "count_distinct" => {
@@ -195,13 +228,14 @@ impl Lower<'_> {
                 Val::one(self.made(Agg::Sum(term), each), ty)
             }
             "avg" => Val::one(self.made(Agg::Avg(term), each), Ty::Double),
-            "min" | "max" if ty != Ty::Version => {
+            "min" | "max" if !matches!(rank, Rank::Other) => {
                 let agg = if function == "min" {
                     Agg::Min(term)
                 } else {
                     Agg::Max(term)
                 };
-                Val::one(self.made(agg, each), ty)
+                let plain = self.made(agg, each);
+                Val::one(self.or_by_rank(plain, &rank, function, args), ty)
             }
             "values" => Val {
                 term: self.made(Agg::Set(term), |of| each(of).with("empty", "missing")),
@@ -220,7 +254,8 @@ impl Lower<'_> {
                     Some("desc") => Dir::Desc,
                     _ => return self.collected(function, args),
                 };
-                let (Some(count), None, false) = (count, args.get(3), ty == Ty::Version) else {
+                let (Some(count), None, false) = (count, args.get(3), matches!(rank, Rank::Other))
+                else {
                     return self.collected(function, args);
                 };
                 let by = Order(vec![(
@@ -234,8 +269,9 @@ impl Lower<'_> {
                         .with("order", by)
                         .with("empty", "missing")
                 };
+                let plain = self.made(Agg::List(term), how);
                 Val {
-                    term: self.made(Agg::List(term), how),
+                    term: self.or_by_rank(plain, &rank, function, args),
                     ty,
                     one: count == 1,
                 }
@@ -274,6 +310,10 @@ impl Lower<'_> {
                 };
                 let of = Predicate::test(count, op, zero, Truth::False);
                 Val::one(Term::bool(of), Ty::Bool)
+            }
+            // They leave out what the condition says, against the engine's pages.
+            "earliest" | "latest" if self.aggs.as_ref().is_some_and(|a| a.only.is_some()) => {
+                self.collected(function, args)
             }
             "first" | "last" | "earliest" | "latest" => {
                 let by = match (function, args.get(1)) {
@@ -319,6 +359,48 @@ impl Lower<'_> {
         }
     }
 
+    /// An aggregate by the values' own order, or, where the field may be an
+    /// address or a version, a box.
+    fn or_by_rank(
+        &mut self,
+        plain: Term,
+        rank: &Rank,
+        function: &str,
+        args: &[SyntaxNode],
+    ) -> Term {
+        if matches!(rank, Rank::Own) {
+            return plain;
+        }
+        let boxed = self.collected(function, args).term;
+        rank.choose(plain, boxed)
+    }
+
+    /// An aggregate of a constant, which the engine works out before it reads a
+    /// row: it is the same over no rows. `None` where it is no such.
+    fn of_constant(
+        &mut self,
+        function: &str,
+        of: &Val,
+        here: impl FnOnce(Aggregate) -> Aggregate,
+    ) -> Option<Val> {
+        if matches!(of.term.as_constant()?.0.kind, opentide_mir::Kind::List(_)) {
+            return None;
+        }
+        let real = || Term::call("cast", vec![of.term.again()]).with("to", "real");
+        Some(match function {
+            "count" => Val::one(self.made(Agg::Rows, here), Ty::Long),
+            "count_distinct" => Val::one(Term::constant(Constant::Int(1)), Ty::Long),
+            "sum" => {
+                let rows = self.made(Agg::Rows, here);
+                let ty = if of.ty == Ty::Int { Ty::Long } else { of.ty };
+                Val::one(Term::call("multiply", vec![rows, of.term.again()]), ty)
+            }
+            "min" | "max" => of.again(),
+            "avg" | "median" | "percentile" => Val::one(real(), Ty::Double),
+            _ => return None,
+        })
+    }
+
     /// An aggregate the MIR does not have: a box over the values of its
     /// arguments, collected.
     fn collected(&mut self, function: &str, args: &[SyntaxNode]) -> Val {
@@ -350,9 +432,17 @@ impl Lower<'_> {
         if self.env.series {
             return None;
         }
-        let of = self.grouped(command)?;
+        let mut of = self.grouped(command)?;
         let place = self.s.place(at(command));
         let via = self.s.via().to_vec();
+        let plan = if of.first.is_empty() {
+            plan
+        } else {
+            for (name, key) in &mut of.keys {
+                key.term = Term::field(&stored(name), None);
+            }
+            plan.map(std::mem::take(&mut of.first)).at(place, &via)
+        };
         let mut env = Env::default();
         for (name, value) in &of.keys {
             let column = Column::made(name, value.ty, true);
@@ -405,7 +495,7 @@ impl Lower<'_> {
         // A key that is an expression is a column of the rows too.
         let mut set = Vec::new();
         for (name, key) in &of.keys {
-            if key.column() != Some(stored(name).as_str()) {
+            if is_computed(name, key) {
                 set.push((stored(name), key.term.again()));
             }
         }
@@ -413,12 +503,6 @@ impl Lower<'_> {
         let plan = if set.is_empty() {
             plan
         } else {
-            // The aggregates read the rows as they were.
-            let mut read = Vec::new();
-            of.aggs.iter().for_each(|a| read_by(a.draft(), &mut read));
-            if set.iter().any(|(name, _)| read.contains(name)) {
-                return None;
-            }
             plan.map(set).at(place, &via)
         };
         for (name, key) in &of.keys {
@@ -534,6 +618,11 @@ impl Lower<'_> {
         let unknown = Predicate::all(vec![more("nulls"), Predicate::literal(Truth::Unknown)]);
         Predicate::all(vec![more("rows"), Predicate::some_of(vec![is, unknown])])
     }
+}
+
+/// Whether a key is anything but a column under its own name.
+fn is_computed(name: &str, key: &Val) -> bool {
+    key.column() != Some(stored(name).as_str())
 }
 
 /// The least of the values of a sort key, or the greatest.

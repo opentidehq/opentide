@@ -1,13 +1,14 @@
 ---
 source: crates/opentide-lower/tests/common/mod.rs
 ---
-63 queries: 23 with neither, 40 with a box, 0 with an open value
+63 queries: 23 with neither, 40 with a box, 1 with an open value
      2  box COMPLETION (closed)
      2  box PROMQL (unsupported)
      2  box _score (closed)
      2  box _version (closed)
      1  box "C:\Windows" (unsupported)
      1  box 1.5 day (unsupported)
+     1  box > (unsupported)
      1  box ?1 (unresolved)
      1  box ?host (unresolved)
      1  box CHANGE_POINT (unsupported)
@@ -42,3 +43,4 @@ source: crates/opentide-lower/tests/common/mod.rs
      1  box URI_PARTS (unsupported)
      1  box USER_AGENT (unsupported)
      1  box WEHRE (unsupported)
+     1  open esql:mapping

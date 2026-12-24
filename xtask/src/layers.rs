@@ -1237,6 +1237,7 @@ mod tests {
                 ("opentide-esql", None),
                 ("opentide-exabeam", None),
                 ("opentide-falco", None),
+                ("opentide-lucene", None),
                 ("opentide-mir", None),
                 ("opentide-parse", None),
                 ("opentide-s1ql", None),

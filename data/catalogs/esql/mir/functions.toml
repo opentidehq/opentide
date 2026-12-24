@@ -21,7 +21,7 @@ names = ["ceil"]
 gives = "same"
 term = '{"call": "ceil", "args": [{"arg": 0}]}'
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/ceil"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/ceil and Elasticsearch 9.5.6: a whole number is itself, and so is a list of them"
 
 [[row]]
 of = "function"
@@ -29,7 +29,7 @@ names = ["floor"]
 gives = "same"
 term = '{"call": "floor", "args": [{"arg": 0}]}'
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/floor"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/floor and Elasticsearch 9.5.6: a whole number is itself, and so is a list of them"
 
 [[row]]
 of = "function"
@@ -85,7 +85,7 @@ names = ["exp"]
 gives = "double"
 term = '{"call": "exp", "args": [{"arg": 0}]}'
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/exp"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/exp and Elasticsearch 9.5.6: infinite past 709.78, so a box there"
 
 [[row]]
 of = "function"
@@ -131,9 +131,9 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["round"]
 gives = "same"
-code = "`round`, `half: away`, with the digits where the query writes them; else a box."
+code = "`round` with `half` = `away`, after a multiplication by the power of ten where there are digits; a whole number is itself. A box for negative digits, or where the query does not write them."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/round and Elasticsearch 9.5.6: 2.5 is 3, -2.5 is -3"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/round and Elasticsearch 9.5.6: 2.5 is 3, -2.5 is -3; ROUND(2.675, 2) is 2.68"
 
 [[row]]
 of = "function"
@@ -171,7 +171,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["greatest", "least"]
 gives = "same"
-code = "Null when an argument is null; else the greatest or least of all values of all arguments."
+code = "Null when an argument is null; else the greatest or least of all values of all arguments. A box for addresses and versions, and open where a field's type is not known."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/conditional-functions-and-expressions/greatest and Elasticsearch 9.5.6: GREATEST(1, null) is null, GREATEST(m) of [b, a] is b"
 
@@ -325,15 +325,15 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["trim"]
 gives = "keyword"
-term = '{"call": "trim", "args": [{"arg": 0}]}'
+term = '{"call": "trim", "args": [{"arg": 0}], "chars": "\t\n\u000b\f\r\u001c\u001d\u001e\u001f \u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2008\u2009\u200a\u2028\u2029\u205f\u3000"}'
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/trim and Elasticsearch 9.5.6"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/trim and Elasticsearch 9.5.6: Java's white space, which has no U+00A0 and no U+0085"
 
 [[row]]
 of = "function"
 names = ["ltrim"]
 gives = "keyword"
-term = '{"call": "trim", "args": [{"arg": 0}], "side": "start"}'
+term = '{"call": "trim", "args": [{"arg": 0}], "chars": "\t\n\u000b\f\r\u001c\u001d\u001e\u001f \u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2008\u2009\u200a\u2028\u2029\u205f\u3000", "side": "start"}'
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/ltrim and Elasticsearch 9.5.6"
 
@@ -341,7 +341,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["rtrim"]
 gives = "keyword"
-term = '{"call": "trim", "args": [{"arg": 0}], "side": "end"}'
+term = '{"call": "trim", "args": [{"arg": 0}], "chars": "\t\n\u000b\f\r\u001c\u001d\u001e\u001f \u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2008\u2009\u200a\u2028\u2029\u205f\u3000", "side": "end"}'
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/rtrim and Elasticsearch 9.5.6"
 
@@ -489,7 +489,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["date_parse"]
 gives = "date"
-code = "`parse_time` where the query writes a format of the letters above; else a box."
+code = "`parse_time` where the query writes a format of the letters above that has the year; else a box."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/date-time-functions/date_parse and Elasticsearch 9.5.6: strict, null for any other text"
 
@@ -498,7 +498,7 @@ of = "function"
 names = ["date_trunc", "bucket", "tbucket"]
 code = "`bin` for a span of fixed length, with a Monday as the origin of one week; the first instant of the month or year for one of those; a box for more months, for a quarter, and for a BUCKET that is given a number of buckets."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/date-time-functions/date_trunc, https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/grouping-functions/bucket and Elasticsearch 9.5.6"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/date-time-functions/date_trunc, https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/grouping-functions/bucket and Elasticsearch 9.5.6: 168 hours count from 1970-01-01, 7 days from a Monday. Not followed: where the index holds dates of one span only, STATS BY it puts a missing date in that span"
 
 [[row]]
 of = "function"
@@ -531,7 +531,7 @@ names = ["cidr_match"]
 gives = "boolean"
 test = '{"test": {"arg": 0}, "op": "cidr", "values": [{"args": 1}], "elements": "single", "missing": "unknown"}'
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/ip-functions/cidr_match and Elasticsearch 9.5.6: true when one of the blocks holds the address"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/ip-functions/cidr_match and Elasticsearch 9.5.6: true when one of the blocks holds the address; ::/0 holds every IPv4 address, and a null block leaves it null"
 
 [[row]]
 of = "function"
@@ -658,7 +658,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["mv_sort"]
 gives = "same[]"
-code = "`list_sort`; a box for a descending order."
+code = "`list_sort`; a box for a descending order, for addresses and for versions, and open where a field's type is not known."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_sort and Elasticsearch 9.5.6"
 
@@ -866,9 +866,9 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 [[row]]
 of = "function"
 names = ["sum", "avg", "min", "max"]
-code = "As named, over every value."
+code = "As named, over every value. MIN and MAX of addresses and versions are a box, and open where a field's type is not known."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/sum and Elasticsearch 9.5.6: null of no value"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/sum and Elasticsearch 9.5.6: null of no value; of a constant it is worked out before a row is read, so MAX(5) of no row is 5 and SUM(5) is 0"
 
 [[row]]
 of = "function"
@@ -920,9 +920,9 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 [[row]]
 of = "function"
 names = ["earliest", "latest"]
-code = "FIRST and LAST by @timestamp."
+code = "FIRST and LAST by @timestamp. A box with a WHERE of its own."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/earliest and Elasticsearch 9.5.6"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/earliest and Elasticsearch 9.5.6: EARLIEST(x) WHERE c reads the rows where c is false too, against its page"
 
 [[row]]
 of = "function"
