@@ -49,7 +49,7 @@ use crate::retry::RetryPolicy;
 use crate::{Credential, HttpSettings};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "elastic";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Elastic.as_str();
 
 /// The Kibana API version every call names.
 pub const API_VERSION: &str = "2023-10-31";

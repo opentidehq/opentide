@@ -23,6 +23,7 @@
 //! patterns, and a rule's `fields` match a difference when one of them
 //! *covers* its path. Nothing here reads a tenant or executes a fix.
 
+use opentide_schema::platforms::PlatformId;
 use std::fmt;
 use std::io;
 use std::ops::Range;
@@ -60,9 +61,9 @@ pub const KINDS: [&str; 5] = [
 #[must_use]
 pub fn platform_of(kind: &str) -> Option<&'static str> {
     if sysdig::KINDS.contains(&kind) {
-        Some("sysdig")
+        Some(PlatformId::Sysdig.as_str())
     } else if splunk::KINDS.contains(&kind) {
-        Some("splunk")
+        Some(PlatformId::Splunk.as_str())
     } else {
         None
     }

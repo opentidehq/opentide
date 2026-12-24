@@ -587,7 +587,8 @@ fn document(stdout: &str) -> serde_json::Value {
 
 /// `--include-visibility` reads the workspace's `visibility.toml`: a declared
 /// source lists the rules that read it and leaves `undeclared`; a custom
-/// table, which the KQL engine reports as unknown, is a read too; and a file
+/// table, which the KQL engine reports as unknown, is a read too, under its whole
+/// name, whatever quote it holds; and a file
 /// its model refuses is the report's `problem`.
 #[test]
 fn the_explorer_reports_declared_visibility() {
@@ -599,7 +600,7 @@ fn the_explorer_reports_declared_visibility() {
     assert!(text.contains("      SecurityEvent\n"));
     std::fs::write(
         &rule,
-        text.replace("      SecurityEvent\n", "      MyCustom_CL\n"),
+        text.replace("      SecurityEvent\n", "      [\"O'Brien_CL\"]\n"),
     )
     .unwrap();
     let configuration = ws.join(".opentide/configurations/visibility.toml");
@@ -635,7 +636,7 @@ fn the_explorer_reports_declared_visibility() {
         reads.contains(&serde_json::json!({
             "rule": "00000000-0000-4000-8003-000000000001",
             "system": "sentinel",
-            "name": "MyCustom_CL",
+            "name": "O'Brien_CL",
             "field_path": "configurations.sentinel.query",
         })),
         "{report}"
@@ -650,7 +651,7 @@ fn the_explorer_reports_declared_visibility() {
     assert!(
         undeclared.contains(&serde_json::json!({
             "system": "sentinel",
-            "name": "MyCustom_CL",
+            "name": "O'Brien_CL",
             "rules": ["00000000-0000-4000-8003-000000000001"],
             "system_declares": true,
         })),

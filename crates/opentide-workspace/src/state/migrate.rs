@@ -17,6 +17,7 @@
 //! it did ([`run::Migration`]); the log and the report are the command
 //! line's.
 
+use opentide_schema::platforms::PlatformId;
 use std::path::Path;
 
 use opentide_core::json::Json;
@@ -46,7 +47,7 @@ fn is_legacy_key(key: &str) -> bool {
 pub fn migrated_platform(platform: &str) -> bool {
     // HarfangLab's rules were addressed by their uuid before 1.18: a legacy
     // key never held the id of a file of theirs, so it is dropped.
-    platform != "harfanglab"
+    platform != PlatformId::Harfanglab.as_str()
         && opentide_schema::platforms::get(platform).is_some_and(|row| row.external_id.is_stored())
 }
 

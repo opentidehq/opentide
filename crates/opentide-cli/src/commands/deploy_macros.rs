@@ -44,7 +44,7 @@ use crate::env::Env;
 use crate::json::Json;
 
 /// The platform macros deploy to.
-pub(crate) const PLATFORM: &str = "splunk";
+pub(crate) const PLATFORM: &str = opentide_schema::platforms::PlatformId::Splunk.as_str();
 
 /// The `kind` of a macro's row (splunk-macros-1.0, "Plan, dry run, and
 /// `--json`").

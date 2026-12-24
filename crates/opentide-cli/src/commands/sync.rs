@@ -34,7 +34,7 @@ use crate::render::text::Text;
 /// The command's path.
 pub const COMMAND: &str = "sync sysdig";
 /// The platform it reads.
-const PLATFORM: &str = "sysdig";
+const PLATFORM: &str = opentide_schema::platforms::PlatformId::Sysdig.as_str();
 /// `failure.code` of a `--check` that found a snapshot the tenant no longer
 /// matches.
 pub const DRIFT: &str = "sysdig_snapshot_drift";

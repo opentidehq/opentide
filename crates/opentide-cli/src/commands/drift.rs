@@ -31,7 +31,7 @@ use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::drift::Difference;
 use opentide_connectors::drift::policy::{Direction, Policy};
 use opentide_connectors::{Environment, Registry};
-use opentide_schema::platforms::PlatformKey;
+use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::state::shard::StateError;
 use opentide_workspace::{OsFs, Workspace};
@@ -816,9 +816,11 @@ pub fn compare(
     if !others.is_empty() {
         // The rules' reads began the run for the platform they read; a run
         // with none begins it here, before any tenant is read.
-        if !rules.iter().any(|rule| rule.platform == "sysdig")
+        if !rules
+            .iter()
+            .any(|rule| rule.platform == PlatformId::Sysdig.as_str())
             && let Some(auditor) = registry
-                .get("sysdig")
+                .get(PlatformId::Sysdig.as_str())
                 .and_then(|connector| connector.auditor())
         {
             auditor.begin_run();
@@ -1046,7 +1048,7 @@ fn unreadable_reference(
 }
 
 /// The platform whose body depends on the version the tenant runs.
-const GRAYLOG: &str = "graylog";
+const GRAYLOG: &str = opentide_schema::platforms::PlatformId::Graylog.as_str();
 
 /// The version each Graylog tenant runs, read once per run the way
 /// `opentide deploy` reads it before any write

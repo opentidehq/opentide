@@ -202,7 +202,7 @@ impl Sender<'_, '_> {
         request: DeployRequest,
     ) -> DeployRequest {
         let (uuid, tenant) = (retirement.uuid.as_str(), retirement.tenant.as_str());
-        let derived = super::derived::DERIVED.contains(&platform)
+        let derived = PlatformId::parse(platform).is_some_and(super::derived::derives)
             && request.body != super::super::deploy_retire::yara_delete_body();
         let others = if derived {
             Some(Vec::new())

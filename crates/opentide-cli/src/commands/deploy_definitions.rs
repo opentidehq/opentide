@@ -37,7 +37,7 @@ use opentide_workspace::{OsFs, Workspace};
 use crate::json::Json;
 
 /// The platform entries deploy to.
-pub(crate) const PLATFORM: &str = "sysdig";
+pub(crate) const PLATFORM: &str = opentide_schema::platforms::PlatformId::Sysdig.as_str();
 
 /// One entry's key on one tenant: what the run does with it.
 #[derive(Clone, Debug)]

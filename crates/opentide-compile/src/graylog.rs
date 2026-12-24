@@ -39,7 +39,7 @@ use vstd::std_specs::char::to_ascii_lowercase;
 use vstd::std_specs::cmp::{OrdSpecImpl, PartialOrdSpecImpl};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "graylog";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Graylog.as_str();
 
 /// The platform's display name, in a failure's message.
 pub const DISPLAY: &str = "Graylog";

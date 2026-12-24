@@ -1245,7 +1245,7 @@ impl Doctor<'_> {
                     .cloned()
                     .collect();
                 let names_credentials = tenant.setup_value("credentials").is_some();
-                let adc_missing = platform == "google_secops"
+                let adc_missing = platform == PlatformId::GoogleSecops.as_str()
                     && !names_credentials
                     && !opentide_connectors::google_secops::auth::has_local_default_credentials(
                         &opentide_connectors::Environment::from_pairs(self.cx.env.iter()),
@@ -1373,7 +1373,10 @@ impl Doctor<'_> {
         let registry = opentide_connectors::builtin_with(&environment);
         // The event sources the workspace's Sysdig rules join the tenants'
         // listed policies by: each tenant needs a policy of their types.
-        let sources = if platforms.iter().any(|row| row.platform == "sysdig") {
+        let sources = if platforms
+            .iter()
+            .any(|row| row.platform == PlatformId::Sysdig.as_str())
+        {
             self.sysdig_sources()
         } else {
             Vec::new()
