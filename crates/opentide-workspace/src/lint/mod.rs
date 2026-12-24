@@ -2782,6 +2782,21 @@ impl crate::Workspace {
         findings
     }
 
+    /// [`lint_file`] with this workspace's `lint.toml` and object folders,
+    /// each file read from the disk and not from this workspace's parse: what
+    /// [`Self::editor_lint`] is held to.
+    pub fn lint_file(&self, config: &LintConfig, file: &Path) -> Vec<LintFinding> {
+        editor_findings(
+            self.fs().as_ref(),
+            &Tree::of(self),
+            config,
+            Some(vec![file.to_path_buf()]),
+            false,
+            &Parses::new(),
+            None,
+        )
+    }
+
     /// Whether `file` is one `lint` reads: a file directly in one of the
     /// object folders `paths.toml` sets.
     pub fn is_lint_candidate(&self, file: &Path) -> bool {
