@@ -34,8 +34,8 @@ pub(super) struct RuleResult {
     /// Old copies the platform deleted beside the rule (a renamed Splunk
     /// rule's saved searches).
     pub(super) removed: Vec<String>,
-    /// A rule whose file is gone, retired by `--prune` (#1713).
-    pub(super) retired: bool,
+    /// Why `--prune` retired the rule, when it did.
+    pub(super) retired: Option<Retired>,
     /// The properties an update changed, where the platform says (Datadog's
     /// drift comparison, #3415).
     pub(super) changed: Vec<String>,
@@ -66,6 +66,26 @@ pub(super) struct RuleResult {
     /// verified it (RFC 0034).
     pub(super) verification: Option<super::verify::Verdict>,
     started: Instant,
+}
+
+/// Why `--prune` retired a rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Retired {
+    /// Its file is gone (#1713).
+    Gone,
+    /// Its file no longer selects the tenant (#4719).
+    Deselected,
+}
+
+impl Retired {
+    /// Why *retirement* retires its rule.
+    pub(super) fn of(retirement: &crate::commands::deploy_retire::Retirement) -> Self {
+        if retirement.deselected {
+            Self::Deselected
+        } else {
+            Self::Gone
+        }
+    }
 }
 
 /// The keys a Splunk search macro's row carries beside a rule's
@@ -100,7 +120,7 @@ impl RuleResult {
             error: None,
             reason: None,
             removed: Vec::new(),
-            retired: false,
+            retired: None,
             changed: Vec::new(),
             external_id: None,
             adopted: false,
@@ -165,8 +185,11 @@ impl RuleResult {
             ));
         }
         // Only a rule whose file is gone says so (#1713).
-        if self.retired {
+        if self.retired.is_some() {
             members.push(("retired", Json::Bool(true)));
+        }
+        if self.retired == Some(Retired::Deselected) {
+            members.push(("deselected", Json::Bool(true)));
         }
         // Only an update that names what it changed says so (#3415).
         if !self.changed.is_empty() {
@@ -904,6 +927,7 @@ mod settle_tests {
             action,
             fails: false,
             retired: false,
+            deselected: false,
         }
     }
 

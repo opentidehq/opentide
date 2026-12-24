@@ -1060,7 +1060,7 @@ pub fn completions(
                         with_sysdig(host, || crate::tide::falco_context(text, &inj.field_path));
                     // Blanks typed after the scalar's end, which YAML drops:
                     // they tell completion a new word starts.
-                    let mut query = inj.inner.clone();
+                    let mut query = inj.inner.to_string();
                     if inner >= inj.inner.len()
                         && let Some(end) = inj.host_end(inj.inner.len().saturating_sub(1))
                         && let Some(gap) = text.get(end..offset)
@@ -1080,7 +1080,7 @@ pub fn completions(
                 // What is typed after a decomposed line and not in the
                 // assembled text: blanks start a new word, a new line a new
                 // expression (#1685).
-                let mut query = inj.inner.clone();
+                let mut query = inj.inner.to_string();
                 query.insert_str(inner, &typed);
                 let at = inner + typed.len();
                 if let Some(items) = splunk_macro_completions(host, text, &inj, &query, at) {
@@ -1201,9 +1201,9 @@ mod tests {
                 language,
                 platform: platform.to_owned(),
                 field_path: vec![first.to_owned(), platform.to_owned(), "query".to_owned()],
-                inner: "x".to_owned(),
-                host_map: vec![0],
-                escapes: Vec::new(),
+                inner: "x".into(),
+                host_map: vec![0].into(),
+                escapes: Vec::new().into(),
                 host_span: opentide_core::ByteSpan::new(0, 1),
                 parts: Vec::new(),
                 style: crate::tide::ScalarStyle::Plain,

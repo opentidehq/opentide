@@ -1,13 +1,19 @@
 //! Graylog against a stand-in server: the deploy sequence
 //! (`GET /api/`, the query check, then create, update, unschedule or
 //! delete), the failure table, the live check and the message search. The
-//! cases are 0.28.0's `tests/test_platforms/test_graylog_{deployer,runner}.py`;
-//! the recorded cassette comes with the golden cases.
+//! cases are 0.28.0's `tests/test_platforms/test_graylog_{deployer,runner}.py`.
+//! The last three tests replay the recordings of `tests/cassettes/graylog/`,
+//! taken from the Python client and runner as `client.py` beside them calls
+//! them: the same calls must send the same requests and read the same answers.
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
-use std::path::{Path, PathBuf};
+mod cassette_support;
+
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use cassette_support::{repo, window as recorded_window};
+use opentide_cassette::Cassette;
 use opentide_compile::graylog::{self as compile, CompiledDefinition, Version};
 use opentide_compile::{Json, Owned, Rule};
 use opentide_connectors::connector::{
@@ -19,7 +25,8 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::graylog::{
-    Action, Graylog, IdChange, RuleDeploy, RuleOutcome, Warning, deploy_rule, http_defaults,
+    Action, Client, Graylog, IdChange, RuleDeploy, RuleOutcome, Verdict, Warning, deploy_rule,
+    http_defaults,
 };
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Tenant};
 use opentide_schema::vocab::Vocabularies;
@@ -32,10 +39,6 @@ const TOKEN: &str = "GRAYLOG_TOKEN";
 const SECRET: &str = "graylog-test-token-only";
 const DEFINITION_ID: &str = "65f1c0de2a3b4c5d6e7f8091";
 const STREAM_ID: &str = "65f0c0ffee0123456789abcd";
-
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
 
 fn fixture(name: &str) -> String {
     std::fs::read_to_string(repo().join("tests/fixtures/graylog").join(name)).unwrap()
@@ -4621,4 +4624,291 @@ fn a_retired_definition_is_not_adopted_later_in_the_run() {
         // One found gone has the server listed again (#4724).
         assert_eq!(listings_read(&requests), 1 + usize::from(read_is_gone));
     }
+}
+
+// ---------------------------------------------------------------------------
+// The recordings (`tests/cassettes/graylog/`, `client.py` beside them).
+// ---------------------------------------------------------------------------
+
+/// The query `client.py` records, the one its live check warns of and the one
+/// Graylog refuses.
+const RECORDED_QUERY: &str = r"EventID:1 AND image_lc:/.*\\powershell\.exe/";
+const RECORDED_WARNING_QUERY: &str = "EventID:1 AND unknown_field:x";
+const RECORDED_BROKEN_QUERY: &str = "EventID:1 AND (";
+/// The title `client.py` gives its definitions.
+const TITLE: &str = "Office application spawns obfuscated PowerShell";
+/// The two tenants of the scenarios. The second stands for Graylog 6.3, but its
+/// recording answers 7.2.2 (the recorder sent the stand-in its own address as
+/// `Host`), so no 6.3 body shape is in these cassettes.
+const RECORDED_TENANTS: [(&str, &str); 2] = [
+    ("graylog-prod", "graylog-tenant.invalid"),
+    ("graylog-old", "graylog-63.invalid"),
+];
+/// The ids the stand-in refuses, by the failure they stand for.
+const MISSING_ID: &str = "65f1c0de2a3b4c5d6e7f0000";
+const IMMUTABLE_ID: &str = "65f1c0de2a3b4c5d6e7ff0ff";
+const IN_USE_ID: &str = "65f1c0de2a3b4c5d6einuse";
+
+/// The recording of `scenario`, with the one header the connector adds to it:
+/// `Content-Type: application/json` on a request with no body. The Python
+/// client sent it with a body only, the connector on every request.
+/// graylog-1.0 names it for bodies, and a `GET` or `DELETE` has none for it to
+/// describe, so Graylog reads both alike. Everything else is as recorded.
+fn recording(scenario: &str) -> Cassette {
+    let cassette = cassette_support::cassette(scenario);
+    let mut interactions = cassette.interactions;
+    for request in interactions.iter_mut().map(|one| &mut one.request) {
+        if request.body.bytes().is_empty() {
+            request
+                .headers
+                .push(("content-type".to_owned(), "application/json".to_owned()));
+            request.headers.sort();
+        }
+    }
+    Cassette::new(&cassette.scenario, cassette.recorded_from, interactions)
+}
+
+fn replayed(scenario: &str) -> cassette_support::Replay {
+    cassette_support::replay_cassette(recording(scenario), &[(TOKEN, SECRET)])
+}
+
+/// The tenant `client.py` sets up as `name` on `host`.
+fn recorded_tenant(
+    replay: &cassette_support::Replay,
+    name: &str,
+    host: &str,
+) -> (Tenant, HttpClient) {
+    cassette_support::tenant(
+        replay,
+        "graylog",
+        name,
+        &format!(
+            r#"
+ssl = true
+url = "https://{host}/"
+token = "${TOKEN}"
+streams = ["sysmon"]
+
+[stream_ids]
+sysmon = "{STREAM_ID}"
+"#
+        ),
+        &http_defaults(),
+    )
+}
+
+/// The event definition `client.py`'s `definition()` sends, titled `title`, for
+/// a tenant of `version`.
+fn recorded_definition(title: &str, version: Version) -> CompiledDefinition {
+    let definition = serde_json::json!({
+        "_scope": "DEFAULT",
+        "title": title,
+        "description": "An Office application started PowerShell with an encoded command.",
+        "priority": 3,
+        "alert": true,
+        "tags": ["opentide", "managed-by-opentide"],
+        "tactics_techniques": ["T1059.001", "TA0002"],
+        "config": {
+            "type": "aggregation-v1",
+            "query": RECORDED_QUERY,
+            "query_parameters": [],
+            "filters": [],
+            "streams": [STREAM_ID],
+            "stream_categories": [],
+            "group_by": ["source"],
+            "series": [{"id": "count-", "type": "count"}],
+            "conditions": {"expression": {
+                "expr": ">=",
+                "left": {"expr": "number-ref", "ref": "count-"},
+                "right": {"expr": "number", "value": 3},
+            }},
+            "search_within_ms": 900_000,
+            "execute_every_ms": 300_000,
+            "use_cron_scheduling": false,
+        },
+        "field_spec": {},
+        "key_spec": [],
+        "notification_settings": {"grace_period_ms": 0, "backlog_size": 0},
+        "notifications": [{"notification_id": NOTIFICATION_ID}],
+    });
+    let Json::Object(definition) = cassette_support::json(&definition.to_string()) else {
+        panic!("a definition is an object")
+    };
+    CompiledDefinition {
+        uuid: "00000000-0000-4000-8003-000000000060".to_owned(),
+        title: title.to_owned(),
+        version,
+        definition,
+        warnings: Vec::new(),
+        unresolved: Vec::new(),
+    }
+}
+
+/// The verdict on `compiled` with its query replaced by `query`.
+async fn verdict_on(client: &Client<'_>, compiled: &CompiledDefinition, query: &str) -> Verdict {
+    let mut body = compile::validate_body(compiled);
+    *body.get_mut("query").unwrap() = Json::Str(query.to_owned());
+    client.validate_query(&body, None).await.unwrap().unwrap()
+}
+
+/// The client's calls, as `client.py deploy` makes them. The recording drives
+/// the client alone: the deployer's reads before a write (of the definition and
+/// its notifications) are not in it, and the tests above hold them.
+#[test]
+fn graylog_deploy_calls_send_the_recorded_requests() {
+    let replay = replayed("graylog/deploy");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let cancel = CancellationToken::new();
+    let tenants = RECORDED_TENANTS.map(|(name, host)| recorded_tenant(&replay, name, host));
+    let clients = tenants.each_ref().map(|(tenant, http)| {
+        Client::new(TenantContext {
+            tenant,
+            http,
+            cancel: &cancel,
+        })
+    });
+    runtime.block_on(async {
+        for client in &clients {
+            let version = client.version().await.unwrap().unwrap();
+            assert_eq!(version, Version(7, 2, 2));
+            let compiled = recorded_definition(TITLE, version);
+            let verdict = verdict_on(client, &compiled, RECORDED_QUERY).await;
+            assert_eq!(verdict, Verdict::default());
+            let created = client
+                .create(&compile::create_body(&compiled))
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert_eq!(created.id.as_deref(), Some(DEFINITION_ID));
+            let body = compile::update_body(&compiled, DEFINITION_ID);
+            for enabled in [true, false] {
+                let updated = client.update(DEFINITION_ID, &body, enabled).await.unwrap();
+                assert_eq!(updated, Ok(()));
+            }
+            assert_eq!(client.delete(DEFINITION_ID).await.unwrap(), Ok(()));
+        }
+
+        // The failure table, on the 7.2 tenant.
+        let client = &clients[0];
+        let titled = |title: &str| recorded_definition(title, Version(7, 2, 2));
+        // A page with 200: nothing says what was saved.
+        let unconfirmed = client
+            .create(&compile::create_body(&titled("Unconfirmed create")))
+            .await
+            .unwrap();
+        assert_eq!(unconfirmed, Ok(None));
+        let refused = client
+            .create(&compile::create_body(&titled("Refused create")))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            (refused.status, refused.code()),
+            (400, "graylog_definition_invalid")
+        );
+        assert_eq!(
+            refused.detail(),
+            "Validation failed | config.query: Query is not valid"
+        );
+        for (id, title, status, code) in [
+            (
+                MISSING_ID,
+                "Missing definition",
+                404,
+                "graylog_request_failed",
+            ),
+            (
+                IMMUTABLE_ID,
+                "Immutable definition",
+                400,
+                "graylog_definition_immutable",
+            ),
+        ] {
+            let body = compile::update_body(&titled(title), id);
+            let error = client.update(id, &body, true).await.unwrap().unwrap_err();
+            assert_eq!((error.status, error.code()), (status, code), "{title}");
+        }
+        let in_use = client.delete(IN_USE_ID).await.unwrap().unwrap_err();
+        assert_eq!(
+            (in_use.status, in_use.code()),
+            (409, "graylog_definition_in_use")
+        );
+        let broken = verdict_on(client, &titled(TITLE), RECORDED_BROKEN_QUERY).await;
+        assert_eq!(
+            broken.errors,
+            ["Cannot parse query: incomplete query, expected `)` (line 1, column 15)"]
+        );
+    });
+    assert_eq!(replay.proxy.verify(), Vec::new());
+}
+
+#[test]
+fn graylog_query_sends_the_recorded_requests() {
+    let replay = replayed("graylog/query");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let cancel = CancellationToken::new();
+    let connector = Graylog::new();
+    for (name, host) in RECORDED_TENANTS {
+        let (tenant, http) = recorded_tenant(&replay, name, host);
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        let mut request = QueryRequest::new(RECORDED_QUERY, "lucene", recorded_window());
+        request.limit = 1;
+        let outcome = runtime.block_on(connector.run(cx, &request)).unwrap();
+        assert_eq!(
+            outcome
+                .columns
+                .iter()
+                .map(|column| column.name.as_str())
+                .collect::<Vec<_>>(),
+            ["timestamp", "source", "message", "EventID"]
+        );
+        assert_eq!(
+            cassette_support::rows(&outcome.rows),
+            cassette_support::json(
+                r#"[{"timestamp": "2026-10-26T09:00:00.000Z", "source": "ws-01",
+                     "message": "powershell.exe -enc ZQBj", "EventID": "1"}]"#
+            )
+        );
+        assert!(outcome.truncated);
+        assert_eq!(outcome.language.as_deref(), Some("lucene"));
+    }
+    assert_eq!(replay.proxy.verify(), Vec::new());
+}
+
+#[test]
+fn graylog_validate_sends_the_recorded_requests() {
+    let replay = replayed("graylog/validate");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let cancel = CancellationToken::new();
+    let (tenant, http) = recorded_tenant(&replay, "graylog-prod", "graylog-tenant.invalid");
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let connector = Graylog::new();
+    let check = |query: &str| {
+        let mut request = QueryRequest::new(query, "lucene", recorded_window());
+        request.limit = 1;
+        runtime.block_on(connector.validate(cx, &request))
+    };
+    let accepted = check(RECORDED_QUERY).unwrap();
+    assert!(accepted.errors.is_empty() && accepted.warnings.is_empty());
+    assert_eq!(
+        check(RECORDED_WARNING_QUERY).unwrap().warnings,
+        ["graylog_unknown_field: Unknown field: Unknown field: unknown_field (line 1, column 0)"]
+    );
+    match check(RECORDED_BROKEN_QUERY) {
+        Err(ConnectorError::Refused { detail, .. }) => assert_eq!(
+            detail.as_deref(),
+            Some("Cannot parse query: incomplete query, expected `)` (line 1, column 15)")
+        ),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(replay.proxy.verify(), Vec::new());
 }

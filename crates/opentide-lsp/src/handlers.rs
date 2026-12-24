@@ -4,10 +4,11 @@
 //! columns) become byte offsets here, once, before any engine sees them
 //! (P1.5).
 
+use crate::reply::Reply;
 use crate::server::{host_info, path_to_uri_value};
 use crate::session::{Document, Root, ScopeKind, Session, SessionHost, path_key};
 use crate::uri::{path_to_uri, uri_to_path};
-use lsp_server::{ErrorCode, Request, Response};
+use lsp_server::{ErrorCode, Request};
 use lsp_types as lsp;
 use lsp_types::notification::Notification as _;
 use opentide_analysis::{
@@ -30,16 +31,40 @@ pub const DIAGNOSTICS_DOCS: &str = "https://opentide.org/docs/cli/diagnostics/";
 /// (P2.6), and is ignored when a client sends it.
 const TRIGGERS: &[&str] = &["|", " ", ":", ".", "(", ",", "`", "="];
 
-/// The `opentide/*` requests, and the test-only ones of debug builds.
-/// `textDocument/completion` with the result as a JSON value: the response
-/// may carry `itemDefaults`, which `lsp-types` has no field for.
+/// `textDocument/completion` with a result that may carry `itemDefaults`,
+/// which `lsp-types` has no field for.
 enum CompletionList {}
 impl lsp::request::Request for CompletionList {
     type Params = lsp::CompletionParams;
-    type Result = Option<Value>;
+    type Result = Option<CompletionReply>;
     const METHOD: &'static str = <lsp::request::Completion as lsp::request::Request>::METHOD;
 }
 
+/// `workspace/diagnostic`, its previous ids read as the text they are: a
+/// client names every file it holds a report of, every two seconds, and
+/// `lsp-types` parses each as a URI.
+enum WorkspacePull {}
+impl lsp::request::Request for WorkspacePull {
+    type Params = WorkspacePullParams;
+    type Result = lsp::WorkspaceDiagnosticReportResult;
+    const METHOD: &'static str =
+        <lsp::request::WorkspaceDiagnosticRequest as lsp::request::Request>::METHOD;
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkspacePullParams {
+    previous_result_ids: Vec<PreviousReport>,
+}
+
+/// The id of the report the client holds of a file.
+#[derive(Debug, Serialize, Deserialize)]
+struct PreviousReport {
+    uri: String,
+    value: String,
+}
+
+/// The `opentide/*` requests, and the test-only ones of debug builds.
 pub mod custom {
     use serde::{Deserialize, Serialize};
     use serde_json::Value;
@@ -266,154 +291,135 @@ pub mod custom {
     }
 }
 
+/// What a handler answers when it gives no result.
+enum Refusal {
+    /// Params that deserialize and mean nothing (an unknown `language`): the
+    /// refusal is the one of params that do not parse.
+    Invalid(String),
+    /// A message for the client to show.
+    Failed(String),
+    /// The server cannot answer yet: the client asks again.
+    Retrigger(String),
+}
+
 /// Routes one request to its handler, in the rust-analyzer pattern.
 struct Dispatcher<'a> {
     session: &'a mut Session,
-    request: Option<Request>,
-    response: Option<Response>,
+    request: &'a Request,
+    /// The answer, once a handler took the request.
+    reply: Option<Reply>,
 }
 
 impl Dispatcher<'_> {
     fn on<R: lsp_types::request::Request>(
-        mut self,
+        self,
         handler: impl FnOnce(&mut Session, R::Params) -> R::Result,
     ) -> Self {
-        let Some(request) = self.request.take() else {
-            return self;
-        };
-        if request.method != R::METHOD {
-            self.request = Some(request);
-            return self;
-        }
-        self.response = Some(match serde_json::from_value::<R::Params>(request.params) {
-            Ok(params) => Response::new_ok(request.id, handler(self.session, params)),
-            Err(err) => Response::new_err(
-                request.id,
-                ErrorCode::InvalidParams as i32,
-                format!("invalid params for {}: {err}", R::METHOD),
-            ),
-        });
-        self
+        self.on_refusable::<R>(|session, params| Ok(handler(session, params)))
     }
 
-    /// [`Dispatcher::on`] for a handler that can refuse: its message goes
-    /// back as `RequestFailed`, for the client to show.
-    fn on_fallible<R: lsp_types::request::Request>(
+    /// [`Dispatcher::on`] for a handler that can refuse.
+    fn on_refusable<R: lsp_types::request::Request>(
         mut self,
-        handler: impl FnOnce(&mut Session, R::Params) -> Result<R::Result, String>,
+        handler: impl FnOnce(&mut Session, R::Params) -> Result<R::Result, Refusal>,
     ) -> Self {
-        let Some(request) = self.request.take() else {
-            return self;
-        };
-        if request.method != R::METHOD {
-            self.request = Some(request);
+        let Request { id, method, params } = self.request;
+        if self.reply.is_some() || method != R::METHOD {
             return self;
         }
-        self.response = Some(match serde_json::from_value::<R::Params>(request.params) {
-            Ok(params) => match handler(self.session, params) {
-                Ok(result) => Response::new_ok(request.id, result),
-                Err(message) => {
-                    Response::new_err(request.id, ErrorCode::RequestFailed as i32, message)
-                }
-            },
-            Err(err) => Response::new_err(
-                request.id,
-                ErrorCode::InvalidParams as i32,
-                format!("invalid params for {}: {err}", R::METHOD),
-            ),
-        });
-        self
-    }
-
-    /// [`Dispatcher::on`] for a handler that cannot answer yet: its message
-    /// goes back as `ServerCancelled` with `retriggerRequest`, which a client
-    /// answers by asking again, where an empty answer is one it keeps.
-    fn on_retriggered<R: lsp_types::request::Request>(
-        mut self,
-        handler: impl FnOnce(&mut Session, R::Params) -> Result<R::Result, String>,
-    ) -> Self {
-        let Some(request) = self.request.take() else {
-            return self;
-        };
-        if request.method != R::METHOD {
-            self.request = Some(request);
-            return self;
-        }
-        self.response = Some(match serde_json::from_value::<R::Params>(request.params) {
-            Ok(params) => match handler(self.session, params) {
-                Ok(result) => Response::new_ok(request.id, result),
-                Err(message) => server_cancelled(request.id, message),
-            },
-            Err(err) => Response::new_err(
-                request.id,
-                ErrorCode::InvalidParams as i32,
-                format!("invalid params for {}: {err}", R::METHOD),
-            ),
-        });
-        self
-    }
-
-    /// [`Dispatcher::on`] for a handler that checks its params further than
-    /// they deserialize (an unknown `language`): its refusal is
-    /// `InvalidParams`, as params that do not parse are.
-    fn on_checked<R: lsp_types::request::Request>(
-        mut self,
-        handler: impl FnOnce(&mut Session, R::Params) -> Result<R::Result, String>,
-    ) -> Self {
-        let Some(request) = self.request.take() else {
-            return self;
-        };
-        if request.method != R::METHOD {
-            self.request = Some(request);
-            return self;
-        }
-        let refused = |id, problem: String| {
-            Response::new_err(
+        let id = id.clone();
+        let answered = R::Params::deserialize(params)
+            .map_err(|err| Refusal::Invalid(err.to_string()))
+            .and_then(|params| handler(self.session, params));
+        self.reply = Some(match answered {
+            Ok(result) => Reply::ok(id, &result),
+            Err(Refusal::Invalid(problem)) => Reply::err(
                 id,
-                ErrorCode::InvalidParams as i32,
+                ErrorCode::InvalidParams,
                 format!("invalid params for {}: {problem}", R::METHOD),
-            )
-        };
-        self.response = Some(match serde_json::from_value::<R::Params>(request.params) {
-            Ok(params) => match handler(self.session, params) {
-                Ok(result) => Response::new_ok(request.id, result),
-                Err(problem) => refused(request.id, problem),
-            },
-            Err(err) => refused(request.id, err.to_string()),
+            ),
+            Err(Refusal::Failed(message)) => Reply::err(id, ErrorCode::RequestFailed, message),
+            Err(Refusal::Retrigger(message)) => Reply::retrigger(id, message),
         });
         self
     }
 
-    #[expect(
-        clippy::expect_used,
-        reason = "`on` either answers the request or puts it back, so one of the two is set"
-    )]
-    fn finish(self) -> Response {
-        if let Some(response) = self.response {
-            return response;
-        }
-        let request = self.request.expect("a request");
-        Response::new_err(
-            request.id,
-            ErrorCode::MethodNotFound as i32,
-            format!("method not found: {}", request.method),
-        )
+    fn finish(self) -> Reply {
+        self.reply.unwrap_or_else(|| {
+            Reply::err(
+                self.request.id.clone(),
+                ErrorCode::MethodNotFound,
+                format!("method not found: {}", self.request.method),
+            )
+        })
     }
 }
 
+/// The name of the one member a workspace pull is answered from.
+const PREVIOUS_RESULT_IDS: &str = "previousResultIds";
+
 /// Answer one request.
-pub(crate) fn request(session: &mut Session, request: Request) -> Response {
+pub(crate) fn request(session: &mut Session, request: &Request) -> Reply {
+    if request.method != <WorkspacePull as lsp::request::Request>::METHOD {
+        return dispatch(session, request);
+    }
+    if let Some(reply) = repeated_pull(session, request) {
+        return reply;
+    }
+    let hits = session.workspace_report_hits.get();
+    let reply = dispatch(session, request);
+    // Kept once the report itself is: a pull after a change is answered with
+    // other ids, and is not repeated.
+    if session.workspace_report_hits.get() > hits
+        && let Ok(result) = &reply.result
+        && let Some(previous) = request.params.get(PREVIOUS_RESULT_IDS)
+    {
+        *session.answered_pull.borrow_mut() = Some(crate::session::AnsweredPull {
+            key: session.state_key(),
+            previous: previous.clone(),
+            result: result.clone(),
+        });
+    }
+    reply
+}
+
+/// The answer to a workspace pull that asks what the last one did, of a
+/// workspace that did not change.
+fn repeated_pull(session: &Session, request: &Request) -> Option<Reply> {
+    if !session.caps.watch_files || session.answered_pull.borrow().is_none() {
+        return None;
+    }
+    // What a pull reads first (`handle_workspace_diagnostics`): it may move
+    // the state key.
+    for root in 0..session.roots.len() {
+        let _ = session.host(Some(root));
+    }
+    let answered = session.answered_pull.borrow();
+    let answered = answered.as_ref().filter(|answered| {
+        answered.key == session.state_key()
+            && request.params.get(PREVIOUS_RESULT_IDS) == Some(&answered.previous)
+    })?;
+    session.repeated_pulls.set(session.repeated_pulls.get() + 1);
+    let hits = &session.workspace_report_hits;
+    hits.set(hits.get() + 1);
+    Some(Reply {
+        id: request.id.clone(),
+        result: Ok(answered.result.clone()),
+    })
+}
+
+/// [`request`], by the handler of its method.
+fn dispatch(session: &mut Session, request: &Request) -> Reply {
     // `allow`, not `expect`: clippy's glob-import lints never fulfil an expectation.
     #[allow(
         clippy::wildcard_imports,
         reason = "the dispatch table names most of lsp-types' requests"
     )]
     use lsp::request::*;
-    let raw = (request.method == Initialize::METHOD).then(|| request.params.clone());
     let dispatcher = Dispatcher {
         session,
-        request: Some(request),
-        response: None,
+        request,
+        reply: None,
     };
     #[cfg(all(debug_assertions, not(fuzzing)))]
     let dispatcher = dispatcher
@@ -438,7 +444,7 @@ pub(crate) fn request(session: &mut Session, request: Request) -> Response {
             }
         });
     dispatcher
-        .on::<Initialize>(|s, p| initialize(s, p, raw.as_ref().unwrap_or(&Value::Null)))
+        .on::<Initialize>(|s, p| initialize(s, p, &request.params))
         .on::<Shutdown>(|_, ()| ())
         .on::<HoverRequest>(handle_hover)
         .on::<CompletionList>(handle_completion)
@@ -449,20 +455,26 @@ pub(crate) fn request(session: &mut Session, request: Request) -> Response {
         .on::<DocumentSymbolRequest>(handle_document_symbol)
         .on::<WorkspaceSymbolRequest>(handle_workspace_symbol)
         .on::<SemanticTokensFullRequest>(handle_semantic_tokens)
-        .on_retriggered::<DocumentDiagnosticRequest>(handle_pull_diagnostics)
-        .on::<WorkspaceDiagnosticRequest>(handle_workspace_diagnostics)
+        .on_refusable::<DocumentDiagnosticRequest>(|s, p| {
+            handle_pull_diagnostics(s, p).map_err(Refusal::Retrigger)
+        })
+        .on::<WorkspacePull>(handle_workspace_diagnostics)
         .on::<CodeActionRequest>(handle_code_action)
         .on::<FoldingRangeRequest>(handle_folding)
         .on::<PrepareRenameRequest>(handle_prepare_rename)
-        .on_fallible::<Rename>(handle_rename)
+        .on_refusable::<Rename>(|s, p| handle_rename(s, p).map_err(Refusal::Failed))
         .on::<Formatting>(handle_formatting)
         .on::<DocumentHighlightRequest>(handle_document_highlight)
         .on::<SelectionRangeRequest>(handle_selection_range)
         .on::<InlayHintRequest>(handle_inlay)
         .on::<DocumentLinkRequest>(handle_document_link)
         .on::<CodeLensRequest>(handle_code_lens)
-        .on_checked::<custom::Analyze>(handle_custom_analyze)
-        .on_checked::<custom::Highlight>(|_, p| handle_custom_highlight(p))
+        .on_refusable::<custom::Analyze>(|s, p| {
+            handle_custom_analyze(s, p).map_err(Refusal::Invalid)
+        })
+        .on_refusable::<custom::Highlight>(|_, p| {
+            handle_custom_highlight(p).map_err(Refusal::Invalid)
+        })
         .on::<custom::Catalog>(handle_catalog)
         .on::<custom::CompiledKql>(|s, p| custom::Compiled {
             compiled: s
@@ -545,6 +557,7 @@ fn debug_stats(s: &Session) -> Value {
         "catalogInstalled": opentide_analysis::catalog_is_workspace(),
         "closedAnalyses": s.closed_analyses.get(),
         "workspaceReportHits": s.workspace_report_hits.get(),
+        "repeatedPulls": s.repeated_pulls.get(),
         "filesVisited": s.files_visited.get(),
         "pullYields": s.pull_yields.get(),
         "validateStops": s.validate_stops(),
@@ -1434,11 +1447,10 @@ fn lsp_diagnostic(
     }
 }
 
+/// Whether an editor strikes through what a finding covers.
 fn is_deprecation(code: &str) -> bool {
-    matches!(
-        code,
-        codes::DEPRECATED_FIELD | codes::KQL_DEPRECATED_FUNCTION | codes::KQL_DEPRECATED_OPERATOR
-    ) || code.contains("deprecated")
+    codes::marks_deprecated(code)
+        || code == opentide_schema::configuration::codes::HARFANGLAB_SOURCE_ID_DEPRECATED
 }
 
 /// The other files that carry a duplicated UUID, each at its UUID.
@@ -1448,10 +1460,9 @@ fn duplicates(
     path: &str,
     d: &opentide_core::Diagnostic,
 ) -> Vec<lsp::DiagnosticRelatedInformation> {
-    let Some(uuid) = opentide_core::ids::finder()
-        .find(&d.message)
-        .map(|m| m.as_str().to_string())
-    else {
+    // The UUID used twice is the finding's object: the file's own, or a
+    // signal's.
+    let Some(uuid) = d.object_uuid.as_deref() else {
         return Vec::new();
     };
     let host = session.host(root);
@@ -1461,16 +1472,16 @@ fn duplicates(
         .filter(|o| {
             // The UUID the object claims, or the identifier it is indexed under: either is
             // what a duplicate shares.
-            (opentide_core::ids::same_case(&o.uuid, &uuid)
+            (opentide_core::ids::same_case(&o.uuid, uuid)
                 || o.identifier
                     .as_deref()
-                    .is_some_and(|id| opentide_core::ids::same_case(id, &uuid)))
+                    .is_some_and(|id| opentide_core::ids::same_case(id, uuid)))
                 && crate::session::path_key(&o.path) != own
         })
         .filter_map(|o| {
             let range = host
                 .with_text(&o.path, |text| {
-                    opentide_analysis::tide::uuid_span(text, &uuid)
+                    opentide_analysis::tide::uuid_span(text, uuid)
                         .map(|span| span_range(text, span))
                 })
                 .flatten()?;
@@ -1520,20 +1531,6 @@ fn result_id(items: &[lsp::Diagnostic]) -> String {
         .unwrap_or_default()
         .hash(&mut hasher);
     format!("{:016x}", hasher.finish())
-}
-
-/// `ServerCancelled` (LSP 3.17) with `retriggerRequest`: the client asks the
-/// same question again, unlike an answer, which it keeps until the document
-/// changes.
-fn server_cancelled(id: lsp_server::RequestId, message: String) -> Response {
-    Response {
-        id,
-        response_result: Err(lsp_server::ResponseError {
-            code: ErrorCode::ServerCancelled as i32,
-            message,
-            data: Some(serde_json::json!({ "retriggerRequest": true })),
-        }),
-    }
 }
 
 /// A document's pulled diagnostics: an open document's, from its analysis; a
@@ -1636,12 +1633,12 @@ fn handle_pull_diagnostics(
 /// a `duplicate_id` or `invalid_ref` in a file nobody opened (P3.6).
 fn handle_workspace_diagnostics(
     session: &mut Session,
-    params: lsp::WorkspaceDiagnosticParams,
+    params: WorkspacePullParams,
 ) -> lsp::WorkspaceDiagnosticReportResult {
     let previous: HashMap<String, String> = params
         .previous_result_ids
         .into_iter()
-        .map(|p| (p.uri.as_str().to_string(), p.value))
+        .map(|p| (p.uri, p.value))
         .collect();
     // A pull that has done nothing yet gives way to a message already sent
     // (#2502), before it reads the disk or checks a file.
@@ -1881,7 +1878,7 @@ fn completion_kind(kind: &str) -> lsp::CompletionItemKind {
 
 /// What resolve needs to find an item's documentation again: the language,
 /// and for a Tide value the schema and field it is a value of (P0.9).
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct ItemData {
     language: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1941,7 +1938,10 @@ fn completion_edit_range(text: &str, word_start: usize, offset: usize) -> lsp::R
     span_range(text, ByteSpan::new(word_start, offset))
 }
 
-fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Option<Value> {
+fn handle_completion(
+    session: &mut Session,
+    params: lsp::CompletionParams,
+) -> Option<CompletionReply> {
     let (uri, doc, offset) = at(session, &params.text_document_position)?;
     let typed_space = params.context.as_ref().is_some_and(|c| {
         c.trigger_kind == lsp::CompletionTriggerKind::TRIGGER_CHARACTER
@@ -2019,7 +2019,7 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
                 .label_detail
                 .clone()
                 .filter(|_| !session.caps.completion_label_details);
-            lsp::CompletionItem {
+            let item = lsp::CompletionItem {
                 kind: Some(completion_kind(&c.kind)),
                 detail: named_detail.or_else(|| c.detail.clone().filter(|_| !detail_resolved)),
                 label_details: c
@@ -2050,13 +2050,17 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
                     },
                     new_text,
                 })),
-                data: serde_json::to_value(data).ok(),
                 label: c.label,
                 ..Default::default()
+            };
+            ListedItem {
+                item,
+                data: Some(data),
+                text_edit_text: None,
             }
         })
         .collect();
-    Some(completion_response(session, items))
+    Some(completion_reply(session, items))
 }
 
 /// The items completion offers at `offset`, before the editor's shaping:
@@ -2110,54 +2114,92 @@ fn insert_text(label: &str, name: Option<&str>) -> String {
     }
 }
 
+/// The items a completion offers, as the client takes them.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+enum CompletionReply {
+    Items(Vec<ListedItem>),
+    /// For a client that reads `itemDefaults`.
+    #[serde(rename_all = "camelCase")]
+    List {
+        is_incomplete: bool,
+        item_defaults: ItemDefaults,
+        items: Vec<ListedItem>,
+    },
+}
+
+/// What every item of a list says, said once.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ItemDefaults {
+    data: ItemData,
+    edit_range: lsp::Range,
+}
+
+/// An item, with the members `lsp-types` has no field for or holds as a tree
+/// of values.
+#[derive(Debug, Serialize, Deserialize)]
+struct ListedItem {
+    #[serde(flatten)]
+    item: lsp::CompletionItem,
+    /// What `completionItem/resolve` reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    data: Option<ItemData>,
+    /// The text the item inserts over the list's `editRange`, when that is
+    /// not its label.
+    #[serde(
+        default,
+        rename = "textEditText",
+        skip_serializing_if = "Option::is_none"
+    )]
+    text_edit_text: Option<String>,
+}
+
 /// The list as the client takes it: an array of items, or, for a client that
 /// reads `itemDefaults`, a list that says once what each item would say again
 /// when they all say the same (the `data` that `completionItem/resolve` reads,
 /// and the range every item replaces).
-fn completion_response(session: &Session, items: Vec<lsp::CompletionItem>) -> Value {
-    let range_of = |item: &lsp::CompletionItem| match &item.text_edit {
+fn completion_reply(session: &Session, mut items: Vec<ListedItem>) -> CompletionReply {
+    let range_of = |listed: &ListedItem| match &listed.item.text_edit {
         Some(lsp::CompletionTextEdit::Edit(edit)) => Some(edit.range),
         _ => None,
     };
-    let shared = items.first().and_then(|first| {
-        let range = range_of(first)?;
-        items
-            .iter()
-            .all(|item| range_of(item) == Some(range) && item.data == first.data)
-            .then(|| (range, first.data.clone()))
-    });
-    let Some((range, data)) = shared.filter(|_| session.caps.completion_item_defaults) else {
-        return serde_json::to_value(lsp::CompletionResponse::Array(items)).unwrap_or(Value::Null);
+    let shared = items
+        .first()
+        .filter(|_| session.caps.completion_item_defaults)
+        .and_then(|first| {
+            let range = range_of(first)?;
+            items
+                .iter()
+                .all(|item| range_of(item) == Some(range) && item.data == first.data)
+                .then(|| first.data.clone().map(|data| (range, data)))?
+        });
+    let Some((edit_range, data)) = shared else {
+        return CompletionReply::Items(items);
     };
-    let items: Vec<Value> = items
-        .into_iter()
-        .map(|item| {
-            let label = item.label.clone();
-            let new_text = match &item.text_edit {
-                Some(lsp::CompletionTextEdit::Edit(edit)) => Some(edit.new_text.clone()),
-                _ => None,
-            };
-            let mut value = serde_json::to_value(item).unwrap_or(Value::Null);
-            if let Some(object) = value.as_object_mut() {
-                for key in ["data", "textEdit", "insertText"] {
-                    object.remove(key);
-                }
-                if object.get("filterText").and_then(Value::as_str) == Some(label.as_str()) {
-                    object.remove("filterText");
-                }
-                // The text an item inserts is its label unless it says otherwise.
-                if let Some(text) = new_text.filter(|text| *text != label) {
-                    object.insert("textEditText".into(), Value::String(text));
-                }
-            }
-            value
-        })
-        .collect();
-    json!({
-        "isIncomplete": false,
-        "itemDefaults": { "data": data, "editRange": range },
-        "items": items,
-    })
+    for ListedItem {
+        item,
+        data,
+        text_edit_text,
+    } in &mut items
+    {
+        *data = None;
+        item.insert_text = None;
+        // The text an item inserts is its label unless it says otherwise.
+        *text_edit_text = match item.text_edit.take() {
+            Some(lsp::CompletionTextEdit::Edit(edit)) => Some(edit.new_text),
+            _ => None,
+        }
+        .filter(|text| *text != item.label);
+        if item.filter_text.as_ref() == Some(&item.label) {
+            item.filter_text = None;
+        }
+    }
+    CompletionReply::List {
+        is_incomplete: false,
+        item_defaults: ItemDefaults { data, edit_range },
+        items,
+    }
 }
 
 /// The client's item with documentation (and a detail) added: its edit and
@@ -2545,7 +2587,7 @@ fn handle_workspace_symbol(
     } else {
         (0..session.roots.len()).map(Some).collect()
     };
-    let mut seen = BTreeSet::new();
+    let mut seen = std::collections::HashSet::new();
     for root in roots {
         let host = session.host(root);
         let workspace = workspace_index(&host);
@@ -3809,23 +3851,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    /// A pull the server cannot answer is `ServerCancelled` (-32802) with
-    /// `data.retriggerRequest`: a client that reads either asks again, and
-    /// keeps nothing.
-    #[test]
-    fn a_cancelled_pull_names_the_code_and_asks_to_be_retriggered() {
-        let response = server_cancelled(lsp_server::RequestId::from(7), "not yet".to_string());
-        let Err(error) = response.response_result else {
-            panic!("a refusal answered: {response:?}");
-        };
-        assert_eq!(error.code, -32802);
-        assert_eq!(error.message, "not yet");
-        assert_eq!(
-            error.data,
-            Some(serde_json::json!({ "retriggerRequest": true }))
-        );
     }
 
     fn change(

@@ -152,13 +152,10 @@ pub fn reselected(
     let source = git::diff_source(env);
     let nested = format!("/{own}");
     let is_file = |path: &str| path == own || path.ends_with(&nested);
-    // Deleting the file lifts every entry it held.
-    let changed = git::changed_paths(workspace.root(), cwd, env, source)?
-        .iter()
-        .any(|path| is_file(path))
-        || git::deleted_paths(workspace.root(), cwd, env, source)?
-            .iter()
-            .any(|deleted| is_file(&deleted.path));
+    // Deleting the file lifts every entry it held, so a deleted file counts.
+    let changed = !git::changed_rules(workspace.root(), cwd, env, source, &is_file)?
+        .0
+        .is_empty();
     if !changed {
         return Ok(found);
     }

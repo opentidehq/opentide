@@ -508,6 +508,7 @@ pub fn constraint_codes() -> impl Iterator<Item = &'static str> {
         .chain(microsoft_defender::CONSTRAINT_CODES)
         .chain([exclusion::INVALID, opentide_core::codes::EXCLUSION_FIELD])
         .chain(sentinel::CONSTRAINT_CODES)
+        .chain(splunk::CONSTRAINT_CODES)
         .chain(sysdig::CONSTRAINT_CODES)
         .chain(harfanglab::CONSTRAINT_CODES)
         .chain(crate::objects::objective::CONSTRAINT_CODES)
@@ -526,7 +527,8 @@ pub fn constraint_codes() -> impl Iterator<Item = &'static str> {
 /// ([`graylog::advisories`], which read the workspace's Graylog tenants:
 /// `graylog_tenants`), Exabeam's ([`exabeam::advisories`]), then Google
 /// SecOps' ([`google_secops::advisories::advisories`]), then Datadog's
-/// ([`datadog::advisories`]), then HarfangLab's ([`harfanglab::advisories`]), as lint orders them.
+/// ([`datadog::advisories`]), then HarfangLab's ([`harfanglab::advisories`]), then
+/// Splunk's ([`splunk::advisories`]), as lint orders them.
 pub fn block_advisories(
     rule: Node<'_>,
     graylog_tenants: &[graylog::TenantView<'_>],
@@ -550,6 +552,7 @@ pub fn block_advisories(
     found.extend(google_secops::advisories::advisories(rule));
     found.extend(datadog::advisories(rule));
     found.extend(harfanglab::advisories(rule));
+    found.extend(splunk::advisories(rule));
     found
 }
 

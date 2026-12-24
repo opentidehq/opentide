@@ -970,6 +970,14 @@ fn query_findings(block: Node<'_>, method: Option<&str>) -> Vec<Finding> {
     findings
 }
 
+/// Whether `rule` has a Datadog block, enabled or not: what another rule's
+/// `rules` may name ([`RULE_REFERENCE`]).
+pub fn has_block(rule: Node<'_>) -> bool {
+    rule.get("configurations")
+        .and_then(|configurations| configurations.get("datadog"))
+        .is_some()
+}
+
 /// The rules a rule's Datadog block names: for each well-formed UUID under
 /// a `from: signals` query's `rules`, the query's index, the item's index
 /// and the UUID. `root` is the rule's document; the block's own findings

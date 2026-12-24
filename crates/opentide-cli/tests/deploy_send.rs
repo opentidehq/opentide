@@ -16272,6 +16272,65 @@ fn sysdig_a_merge_after_production_took_a_rename_back_replaces_it_once() {
     }
 }
 
+/// #4702: a merged rename displaced production's rule, 44, and the next push
+/// takes the rename back, before or after a staging cleanup: production takes
+/// 44 back rather than fail on its name, a tuning by the record's list, a rule
+/// also when it carries no marker. The merge's rule goes, and nothing stays
+/// for a cleanup.
+#[test]
+fn sysdig_production_takes_a_displaced_rule_back() {
+    for (tuning, marked) in [(false, true), (false, false), (true, false)] {
+        for cleanup in [false, true] {
+            let case = format!("{tuning} {marked} {cleanup}");
+            let run = SysdigRename::new("00000000-0000-4000-8099-000000000327", tuning);
+            run.pull_request(41, "New name");
+            run.production("Third name", Some(r#"{"github": {"41": "open"}}"#));
+            assert_eq!(run.left().0, "44", "{case}");
+            let merged = Some(r#"{"github": {"41": "merged"}}"#);
+            run.production("New name", merged);
+            assert_eq!(run.left().0, "43", "{case}");
+            let record: serde_json::Value =
+                serde_json::from_str(&record_of(run.ws.path(), run.uuid)).unwrap();
+            assert_eq!(record["displaced"]["sysdig"]["lab"][0]["id"], "44");
+            if !marked && !tuning {
+                let mut held = run.stand.0.lock().unwrap();
+                if let Json::Object(rules) = &mut held.0 {
+                    let rule = r#"{"id": 44, "version": 1, "name": "Third name", "tags": []}"#;
+                    rules.insert("44".to_owned(), Json::parse(rule).unwrap());
+                }
+            }
+            if cleanup {
+                // It reads the tip that deploys the name again, and leaves 44.
+                run.named("Third name", "PRODUCTION");
+                retire_staging(run.ws.path(), Vec::new());
+                assert!(run.stand.rules().contains(&"44".to_owned()), "{case}");
+            }
+            run.production("Third name", None);
+            let only = vec![("44".to_owned(), "Third name".to_owned())];
+            assert_eq!(run.left(), ("44".to_owned(), only), "{case}");
+            assert_eq!(record_of(run.ws.path(), run.uuid), "", "{case}");
+        }
+    }
+}
+
+/// #4702: while the default branch deploys a displaced rule's name disabled,
+/// the cleanup keeps a rule, which production disables, and deletes a tuning,
+/// which production only removes: kept, it would run on for good.
+#[test]
+fn sysdig_a_cleanup_deletes_the_displaced_tuning_a_disabled_block_names() {
+    for tuning in [false, true] {
+        let run = SysdigRename::new("00000000-0000-4000-8099-000000000328", tuning);
+        run.pull_request(41, "New name");
+        run.production("Third name", Some(r#"{"github": {"41": "open"}}"#));
+        run.production("New name", Some(r#"{"github": {"41": "merged"}}"#));
+        run.named("Third name", "DISABLED");
+        retire_staging(run.ws.path(), Vec::new());
+        let left = run.stand.rules();
+        assert!(left.contains(&"43".to_owned()), "{left:?}");
+        assert_eq!(left.contains(&"44".to_owned()), !tuning, "{left:?}");
+    }
+}
+
 /// A rename to a second name, a third and back to the second in one pull
 /// request: the last run takes 43 back, a tuning too, which it finds by the
 /// record's list and the name the tenant holds it under. Closed, the pull

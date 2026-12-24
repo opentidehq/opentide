@@ -8333,7 +8333,7 @@
           ]
         },
         "frequency": {
-          "description": "`Nm`, `Nh`, or `Nd` (`5m`, `1h`, `1d`). Expected ranges are 1–59 minutes, 1–23 hours, 1–30\ndays. A whole number of 1 or more outside the range still converts, with no warning.",
+          "description": "`Nm`, `Nh`, or `Nd` (`5m`, `1h`, `1d`), at most `60m`, `24h` or `30d`. A cron step starts\nagain with each hour, day or month, so `45m` or `7d` does not run evenly: use `cron`.",
           "type": [
             "string",
             "null"
@@ -8375,7 +8375,7 @@
           ]
         },
         "type": {
-          "description": "`Real Time` deploys `dispatch.earliest_time` and `dispatch.latest_time` as `rt`. Any other\nnon-empty value, or a `schedule` with no `type`, deploys `is_scheduled = 1`.",
+          "description": "`Real Time` deploys a real-time search, which Splunk starts by `schedule` (every minute\nwhen there is none) and keeps running over `timerange.lookback`. Any other non-empty value, or a `schedule` with no `type`, deploys `is_scheduled = 1`.",
           "type": [
             "string",
             "null"

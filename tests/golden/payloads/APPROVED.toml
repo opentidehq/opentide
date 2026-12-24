@@ -829,3 +829,25 @@ candidate = '''[{"method":"PUT","url":"https://hl.example.org/api/data/threat_in
 reason = "A HarfangLab create sends no `overwrite`, with which the tenant dropped every setting the body asks for (#4192); a YARA file asks for its block and quarantine flags, and a DISABLED one for `global_state: disabled` (#4195); `rule_confidence_override` and `rule_level_override` are sent only when the rule sets its confidence or alert severity (#4210). Since #4218 the Sigma document also carries the rule's public references and its `created` and `modified` dates (`date`, `modified`). Since #4297 an override the rule does not set is sent `null`, which clears one an earlier deploy set."
 issue = "https://github.com/opentidehq/opentide/issues/4192"
 changelog = "**A HarfangLab create stores the settings the rule asks for**"
+
+[[diff]]
+corpus = "payloads"
+uuid = "00000000-0000-4000-8005-000000000302"
+platform = "splunk"
+what = "tenant:es"
+recorded = '''[{"method":"POST","url":"saved/searches","body":{"name":"Splunk Real Time","search":"index=main error\n| eval MDR_UUID=\"00000000-0000-4000-8005-000000000302\", MDR_status=\"DISABLED\" \n|`soc_macro_auto_mdr_mapping(MDR_UUID)`"}},{"method":"POST","url":"saved/searches/Splunk Real Time","body":{"dispatch.earliest_time":"rt","dispatch.latest_time":"rt","disabled":"true","alert.managedBy":"","description":"Splunk Real Time for the compile corpus.","alert.track":"1","action.notable.param.rule_title":"Splunk Real Time","action.notable.param.rule_description":"Splunk Real Time for the compile corpus."}},{"method":"POST","url":"saved/searches/Splunk Real Time","body":{"actions":"notable","search":"index=main error\n| eval MDR_UUID=\"00000000-0000-4000-8005-000000000302\", MDR_status=\"DISABLED\" \n|`soc_macro_auto_mdr_mapping(MDR_UUID)`"}}]'''
+candidate = '''[{"method":"POST","url":"saved/searches","body":{"name":"Splunk Real Time","search":"index=main error"}},{"method":"POST","url":"saved/searches/Splunk Real Time","body":{"dispatch.earliest_time":"rt","dispatch.latest_time":"rt","disabled":"true","alert.managedBy":"","description":"Splunk Real Time for the compile corpus.\n\nopentide rule 00000000-0000-4000-8005-000000000302","alert.track":"1","action.notable.param.rule_title":"Splunk Real Time","action.notable.param.rule_description":"Splunk Real Time for the compile corpus.","cron_schedule":"* * * * *"}},{"method":"POST","url":"saved/searches/Splunk Real Time","body":{"actions":"notable","search":"index=main error","is_scheduled":1}}]'''
+reason = "A real-time search runs only when it is scheduled: Splunk started no job and raised no alert for the saved search opentide 0.23.0 sent (measured on Splunk Enterprise 10.9). It is now sent with `is_scheduled` and a cron, as Splunk Web saves one."
+issue = "https://github.com/opentidehq/opentide/issues/4701"
+changelog = "**Splunk `Real Time` rules run**"
+
+[[diff]]
+corpus = "payloads"
+uuid = "00000000-0000-4000-8005-000000000302"
+platform = "splunk"
+what = "tenant:core"
+recorded = '''[{"method":"POST","url":"saved/searches","body":{"name":"Splunk Real Time","search":"index=main error\n| eval MDR_UUID=\"00000000-0000-4000-8005-000000000302\", MDR_status=\"DISABLED\" \n|`soc_macro_auto_mdr_mapping(MDR_UUID)`"}},{"method":"POST","url":"saved/searches/Splunk Real Time","body":{"dispatch.earliest_time":"rt","dispatch.latest_time":"rt","disabled":"true","alert.managedBy":"","description":"Splunk Real Time for the compile corpus.","alert.track":"1","alert.expires":"7d"}},{"method":"POST","url":"saved/searches/Splunk Real Time","body":{"actions":"","search":"index=main error\n| eval MDR_UUID=\"00000000-0000-4000-8005-000000000302\", MDR_status=\"DISABLED\" \n|`soc_macro_auto_mdr_mapping(MDR_UUID)`"}}]'''
+candidate = '''[{"method":"POST","url":"saved/searches","body":{"name":"Splunk Real Time","search":"index=main error"}},{"method":"POST","url":"saved/searches/Splunk Real Time","body":{"dispatch.earliest_time":"rt","dispatch.latest_time":"rt","disabled":"true","alert.managedBy":"","description":"Splunk Real Time for the compile corpus.\n\nopentide rule 00000000-0000-4000-8005-000000000302","alert.track":"1","alert.expires":"7d","cron_schedule":"* * * * *"}},{"method":"POST","url":"saved/searches/Splunk Real Time","body":{"actions":"","search":"index=main error","is_scheduled":1}}]'''
+reason = "A real-time search runs only when it is scheduled: Splunk started no job and raised no alert for the saved search opentide 0.23.0 sent (measured on Splunk Enterprise 10.9). It is now sent with `is_scheduled` and a cron, as Splunk Web saves one."
+issue = "https://github.com/opentidehq/opentide/issues/4701"
+changelog = "**Splunk `Real Time` rules run**"

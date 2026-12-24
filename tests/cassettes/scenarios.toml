@@ -4,7 +4,8 @@
 # in #1142). Never write or edit a
 # cassette by hand; `cargo xtask cassettes check` fails on one whose digest
 # does not match, on one that still holds anything redaction removes, and on a
-# scenario without its cassette or a cassette without its scenario.
+# scenario without its cassette, a cassette without its scenario, or a
+# scenario no test reads.
 #
 # client: the command line; `{python}` was the oracle's interpreter and
 #   `{oracle}` its bin directory, so the client is the frozen Python

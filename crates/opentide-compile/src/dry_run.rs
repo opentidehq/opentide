@@ -1257,6 +1257,7 @@ fn planned_changes(
                 action,
                 fails: false,
                 retired: false,
+                deselected: false,
             });
         }
     }

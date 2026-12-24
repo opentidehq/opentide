@@ -333,7 +333,7 @@ fn every_testdata_query_is_extracted_as_yaml_loads_it() {
                     q.field_path.join("."),
                     q.language.as_str(),
                     q.platform,
-                    q.inner,
+                    q.inner.to_string(),
                 )
             })
             .collect();
