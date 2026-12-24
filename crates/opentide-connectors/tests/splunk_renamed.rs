@@ -44,6 +44,9 @@ struct State {
     acl: BTreeMap<String, (String, String)>,
     seen: Vec<String>,
     refuse: Vec<(Method, String)>,
+    /// A create is accepted with a body that does not read, and every read of
+    /// the saved search after it is refused (#4646).
+    blind_create: bool,
     /// The (method, name) it answers with a status of its own (`403`, ...).
     answers: Vec<(Method, String, u16)>,
     /// A route that is not found (a wrong app): every call answers `404
@@ -85,6 +88,26 @@ enum Context {
     Html,
     /// No answer at all: the connection fails.
     Unreachable,
+}
+
+impl Context {
+    /// The status and body of the answer.
+    fn answer(&self) -> (u16, Vec<u8>) {
+        let user = |user: &str| {
+            format!(
+                "{{\"entry\":[{{\"name\":\"current-context\",\"content\":\
+                 {{\"username\":\"{user}\",\"roles\":[\"admin\"]}}}}]}}"
+            )
+            .into_bytes()
+        };
+        match self {
+            Context::User(name) => (200, user(name)),
+            Context::EmptyUsername => (200, user("")),
+            Context::NoEntry => (200, b"{\"entry\":[]}".to_vec()),
+            Context::Html => (200, b"<html><title>Sign in</title></html>".to_vec()),
+            Context::Refused | Context::Unreachable => (500, b"{\"messages\":[]}".to_vec()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -205,20 +228,7 @@ impl FakeSplunk {
         if let Some(context) = context {
             state.seen.push("GET current-context".to_owned());
             assert_eq!(url.query(), Some("output_mode=json"));
-            let user = |user: &str| {
-                format!(
-                    "{{\"entry\":[{{\"name\":\"current-context\",\"content\":\
-                     {{\"username\":\"{user}\",\"roles\":[\"admin\"]}}}}]}}"
-                )
-                .into_bytes()
-            };
-            return match context {
-                Context::User(name) => (200, user(&name)),
-                Context::EmptyUsername => (200, user("")),
-                Context::NoEntry => (200, b"{\"entry\":[]}".to_vec()),
-                Context::Html => (200, b"<html><title>Sign in</title></html>".to_vec()),
-                Context::Refused | Context::Unreachable => (500, b"{\"messages\":[]}".to_vec()),
-            };
+            return context.answer();
         }
         state.seen.push(format!("{method} {name}"));
         if state
@@ -256,6 +266,10 @@ impl FakeSplunk {
                 let name = form.get("name").cloned().unwrap();
                 let description = form.get("description").cloned().unwrap_or_default();
                 state.saved.insert(name.clone(), description);
+                if state.blind_create {
+                    state.refuse.push((Method::GET, name));
+                    return (201, Vec::new());
+                }
                 (201, feed(&[state.entry(&name).unwrap()]))
             }
             (Method::POST, name) => {
@@ -628,6 +642,33 @@ fn a_refused_write_deletes_nothing() {
         "{:?}",
         fake.0.lock().unwrap().seen
     );
+}
+
+/// #4646: a create Splunk accepted is a write, even when neither its answer
+/// nor the read after it can be read: the failure names the saved search the
+/// tenant holds. A create it refused names none.
+#[test]
+fn a_create_accepted_with_an_unreadable_answer_is_named_by_the_failure() {
+    let request = || body(Operation::Create, A, "index=main");
+    for (blind, written) in [(true, Some("New name")), (false, None)] {
+        let fake = holding(&[]);
+        {
+            let mut state = fake.0.lock().unwrap();
+            state.blind_create = blind;
+            if !blind {
+                state.refuse.push((Method::POST, String::new()));
+            }
+        }
+        let sent = DeployRequest::new("New name", Operation::Create, request());
+        let done = send_outcomes(&fake, &[sent]);
+        let Err(failed) = &done[0] else {
+            panic!("{done:?}")
+        };
+        let partial = failed.partial.as_deref();
+        let named = partial.and_then(|partial| partial.remote_id.as_deref());
+        assert_eq!(named, written, "{failed:?}");
+        assert_eq!(names(&fake).len(), usize::from(blind));
+    }
 }
 
 /// A delete the tenant refuses fails the rule, naming the old saved search

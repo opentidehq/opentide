@@ -617,19 +617,24 @@ fn a_saved_search_written_in_part_is_recorded() {
         (true, serde_json::json!(NEW)),
         (false, serde_json::Value::Null),
     ] {
-        let ws = workspace("[\"PREVIEW\"]");
-        let stand = Stand::default();
-        {
-            let mut held = stand.0.lock().unwrap();
-            held.refuses_schedule = refuses_schedule;
-            held.refuses_create = !refuses_schedule;
+        for strategies in ["[\"PREVIEW\"]", "[\"PREVIEW\", \"RELEASE\"]"] {
+            let ws = workspace_as(strategies, OLD, "PRODUCTION");
+            tip(ws.path());
+            rule_file(ws.path(), "renamed.yaml", UUID, NEW, "STAGING");
+            let stand = Stand::default();
+            {
+                let mut held = stand.0.lock().unwrap();
+                held.refuses_schedule = refuses_schedule;
+                held.refuses_create = !refuses_schedule;
+            }
+            let (code, document, err) = deploy(&stand, ws.path(), &["PREVIEW"], &pr_41_on_main());
+            assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+            assert_eq!(row(&document), "failed", "{}", document.to_compact());
+            assert_eq!(stand.names().len(), usize::from(refuses_schedule), "{err}");
+            let held: serde_json::Value =
+                serde_json::from_str(&record(ws.path())).unwrap_or_default();
+            assert_eq!(held["platforms"]["splunk"]["lab"], bound, "{held}");
         }
-        let (code, document, err) = deploy(&stand, ws.path(), &["PREVIEW"], PR_41);
-        assert_eq!(code, 1, "{}\n{err}", document.to_compact());
-        assert_eq!(row(&document), "failed", "{}", document.to_compact());
-        assert_eq!(stand.names().len(), usize::from(refuses_schedule), "{err}");
-        let held: serde_json::Value = serde_json::from_str(&record(ws.path())).unwrap_or_default();
-        assert_eq!(held["platforms"]["splunk"]["lab"], bound, "{held}");
     }
 }
 

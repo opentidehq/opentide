@@ -62,17 +62,17 @@ pub enum Outcome {
     /// `displaced`: that former binding (a bare id, or a Sysdig object).
     Displaced(Value),
     /// Not allowed to replace the shard's binding without the forge, a Sysdig
-    /// rule production does not deploy under its name there, a derived
-    /// address production does not derive there, or a rule production does
-    /// not have for the tenant: the record's binding, now under `duplicates`.
+    /// rule production does not deploy under its name there, or a derived
+    /// address production does not derive there: the record's binding, now
+    /// under `duplicates`.
     Duplicate(Value),
     /// A derived address on a `RELEASE` tenant that production derives
     /// there too: removed, the copy is production's.
     Dropped,
     /// Stays in the record: no merged change holds it, its tenant is
-    /// `PREVIEW`-only, or it is a rule production does not have, or a Sysdig
-    /// one it does not deploy, that other changes still hold, or a Sysdig one
-    /// whose rule cannot be read.
+    /// `PREVIEW`-only, production does not have the rule for the tenant, or it
+    /// is a Sysdig rule production does not deploy that other changes still
+    /// hold, or one whose rule cannot be read.
     Kept,
     /// Every change that held it is closed: it stays, its changes unmerged,
     /// for `retire-staging` to delete.
@@ -400,14 +400,14 @@ fn displace(
     Ok(Outcome::Displaced(former))
 }
 
-/// Keeps the shard's binding, *former* (`None`: it has none), and lists the
-/// record's, *id*, under `duplicates`.
+/// Keeps the shard's binding, *former*, and lists the record's, *id*, under
+/// `duplicates`.
 fn set_aside(
     record: &mut DeploymentRecord,
     shard: &Shard,
     (platform, tenant): (&str, &str),
     id: &str,
-    former: Option<&str>,
+    former: &str,
 ) -> Result<Outcome, StateError> {
     let own = record
         .binding_json(platform, tenant, id)
@@ -418,9 +418,7 @@ fn set_aside(
     let list = with_binding(&record.duplicates, platform, tenant, own.clone());
     record.set_duplicates(platform, tenant, list)?;
     list_replaced(record, shard, platform, tenant)?;
-    if let Some(former) = former
-        && taken_back(record, platform, tenant, former)
-    {
+    if taken_back(record, platform, tenant, former) {
         release_bound(record, platform, tenant, former)?;
     }
     Ok(Outcome::Duplicate(own))
@@ -486,14 +484,13 @@ fn into_shard(
     let stored = stores_ids(platform) && !(platform == "harfanglab" && id == record.object_uuid);
     let outcome = if stored {
         match shard.get(platform, tenant).map(str::to_owned) {
-            // Its change took the rule back before it merged, and production
-            // never had it: in the shard, nothing would ever delete it
-            // (deployment-state 1.47).
+            // The change took the rule back before it merged, or merged after
+            // the commit this push deploys: in the shard, nothing would ever
+            // delete the first. The record keeps both (deployment-state 1.47):
+            // the push of the second moves it, and the staging cleanup, which
+            // reads the tip, prunes the first.
             None if production_deploys(platform, tenant, ProductionCopy::Rule) == Some(false) => {
-                if left_to_the_open(record, platform, tenant) {
-                    return Ok(Some(Outcome::Kept));
-                }
-                set_aside(record, shard, (platform, tenant), &id, None)?
+                return Ok(Some(Outcome::Kept));
             }
             None => {
                 write(record, shard, platform, tenant, &id)?;
@@ -525,7 +522,7 @@ fn into_shard(
                 } else if takes_over && !taken_back(record, platform, tenant, &former) {
                     displace(record, shard, (platform, tenant), &id, &former)?
                 } else {
-                    set_aside(record, shard, (platform, tenant), &id, Some(&former))?
+                    set_aside(record, shard, (platform, tenant), &id, &former)?
                 }
             }
         }
@@ -564,8 +561,10 @@ fn into_shard(
 /// takes the place of the shard's only when production deploys the rule under
 /// its name and kind; otherwise the shard keeps its own, and the record's
 /// stays with the changes that did not merge, or moves to `duplicates` when
-/// there is none. So does a binding the shard has no slot filled for, when
-/// production does not have the rule for the tenant. `None` is an answer that
+/// there is none. Where the shard binds nothing and production does not have
+/// the rule for the tenant, the binding stays with all its changes: the push
+/// that has the rule moves it, or the staging cleanup prunes it once the
+/// default branch's tip does not have it. `None` is an answer that
 /// cannot be read: an address, or a rule, then counts as production's, and a
 /// Sysdig binding stays with all its changes for a later push to decide
 /// (deployment-state 1.44), so that production's copy is never handed to the

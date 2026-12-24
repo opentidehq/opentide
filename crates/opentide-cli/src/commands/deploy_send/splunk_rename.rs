@@ -73,8 +73,10 @@ pub(super) fn decide(
     let Some(record) = record else {
         return Rename::Send(RenameCleanup::All);
     };
-    // An earlier name under `duplicates` is no change's: the delete of a
-    // rename that failed left it there (#4646).
+    // An earlier name under `duplicates` is the cleanup's to delete whatever
+    // change made it: a rename whose delete failed left it there (#4646), or
+    // a replay that kept another run's name. A change that still uses it
+    // creates it again on its next run.
     let names = || {
         let listed = read
             .and_then(|record| record.duplicates.get(PLATFORM)?.get(tenant.trim()))

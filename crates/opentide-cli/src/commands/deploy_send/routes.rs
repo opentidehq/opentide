@@ -112,7 +112,7 @@ pub(super) fn production_statuses(
 /// selects *tenant*, whatever its status: production deploys the rule there,
 /// deletes it, or will once its status says so. Of any other rule production
 /// knows nothing on that tenant (#4644).
-pub(super) fn selects(
+pub(crate) fn selects(
     compile: &opentide_compile::Context<'_>,
     rules: &[Rule],
     uuid: &str,

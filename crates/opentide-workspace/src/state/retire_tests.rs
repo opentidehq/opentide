@@ -62,7 +62,8 @@ struct Given {
     /// reaches this tenant, its own prune does not change.
     org: bool,
     tip_deploys: bool,
-    /// The tip no longer routes the rule to a `PREVIEW`-only tenant.
+    /// The tip no longer routes the rule to a `PREVIEW`-only tenant, or does
+    /// not have it for one that accepts `RELEASE`.
     tip_misses: bool,
     tip_derives: bool,
     owned_elsewhere: bool,
@@ -75,6 +76,7 @@ fn planned(record: &DeploymentRecord, shard: &Shard, given: &Given) -> Plan {
         release_in_org: &|_, _| Ok(given.release || given.org),
         tip_deploys: &|_, _, _| Ok(given.tip_deploys),
         tip_targets: &|_, _| Ok(!given.tip_misses),
+        tip_has: &|_, _| Ok(!given.tip_misses),
         tip_derives: &|_, _, _| Ok(given.tip_derives),
         owned_elsewhere: &|_, _, _| Ok(given.owned_elsewhere),
     };
@@ -375,6 +377,7 @@ fn a_sysdig_duplicate_production_takes_back_stays_listed_while_the_tip_has_its_n
                 release_in_org: &|_, _| Ok(release),
                 tip_deploys: &|_, _, copy| Ok(copy == tip),
                 tip_targets: &|_, _| Ok(true),
+                tip_has: &|_, _| Ok(true),
                 tip_derives: &|_, _, _| Ok(false),
                 owned_elsewhere: &|_, _, _| Ok(false),
             };
@@ -513,6 +516,7 @@ fn another_platforms_duplicate_of_a_listed_sysdig_id_is_retired() {
         release_in_org: &|_, _| Ok(true),
         tip_deploys: &|_, _, copy| Ok(copy == new),
         tip_targets: &|_, _| Ok(true),
+        tip_has: &|_, _| Ok(true),
         tip_derives: &|_, _, _| Ok(false),
         owned_elsewhere: &|_, _, _| Ok(false),
     };
@@ -815,6 +819,7 @@ fn a_sysdig_binding_beside_another_shard_rule_is_guarded_by_its_name() {
             release_in_org: &|_, _| Ok(true),
             tip_deploys: &tip(name, tuning),
             tip_targets: &|_, _| Ok(true),
+            tip_has: &|_, _| Ok(true),
             tip_derives: &|_, _, _| Ok(false),
             owned_elsewhere: &|_, _, _| Ok(false),
         };
@@ -900,6 +905,7 @@ fn a_closed_sysdig_binding_beside_production_is_deleted_only_on_a_tip_that_was_r
                 release_in_org: release_tenant,
                 tip_deploys,
                 tip_targets: &|_, _| Ok(true),
+                tip_has: &|_, _| Ok(true),
                 tip_derives: &|_, _, _| Ok(false),
                 owned_elsewhere: &|_, _, _| Ok(false),
             };
@@ -1145,6 +1151,7 @@ fn a_harfanglab_yara_file_is_guarded_only_by_a_yara_block() {
                 release_in_org: &|_, _| Ok(true),
                 tip_deploys: &|_, _, copy| Ok(copy == TipCopy::Any || tip_is_yara),
                 tip_targets: &|_, _| Ok(true),
+                tip_has: &|_, _| Ok(true),
                 tip_derives: &|_, _, _| Ok(!tip_is_yara),
                 owned_elsewhere: &|_, _, _| Ok(false),
             };
@@ -1167,6 +1174,7 @@ fn a_harfanglab_yara_file_is_guarded_only_by_a_yara_block() {
             Ok(true)
         },
         tip_targets: &|_, _| Ok(true),
+        tip_has: &|_, _| Ok(true),
         tip_derives: &|_, _, _| Ok(false),
         owned_elsewhere: &|_, _, _| Ok(false),
     };
@@ -1257,6 +1265,7 @@ fn another_rules_shard_is_refused() {
         release_in_org: &|_, _| Ok(false),
         tip_deploys: &|_, _, _| Ok(false),
         tip_targets: &|_, _| Ok(true),
+        tip_has: &|_, _| Ok(true),
         tip_derives: &|_, _, _| Ok(false),
         owned_elsewhere: &|_, _, _| Ok(false),
     };
@@ -1290,6 +1299,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
                 release_in_org: &|_, _| Ok(false),
                 tip_deploys: no_copy,
                 tip_targets: &|_, _| Ok(true),
+                tip_has: &|_, _| Ok(true),
                 tip_derives: none3,
                 owned_elsewhere: unread3,
             },
@@ -1303,6 +1313,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
                 release_in_org: &|_, _| Ok(true),
                 tip_deploys: unread_copy,
                 tip_targets: &|_, _| Ok(true),
+                tip_has: &|_, _| Ok(true),
                 tip_derives: none3,
                 owned_elsewhere: none3,
             },
@@ -1316,6 +1327,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
                 release_in_org: unread,
                 tip_deploys: no_copy,
                 tip_targets: &|_, _| Ok(true),
+                tip_has: &|_, _| Ok(true),
                 tip_derives: none3,
                 owned_elsewhere: none3,
             },
@@ -1329,6 +1341,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
                 release_in_org: &|_, _| Ok(true),
                 tip_deploys: no_copy,
                 tip_targets: &|_, _| Ok(true),
+                tip_has: &|_, _| Ok(true),
                 tip_derives: unread3,
                 owned_elsewhere: none3,
             },
@@ -1344,6 +1357,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
         release_in_org: &|_, _| Ok(false),
         tip_deploys: unread_copy,
         tip_targets: &|_, _| Ok(true),
+        tip_has: &|_, _| Ok(true),
         tip_derives: unread3,
         owned_elsewhere: none3,
     };
@@ -1358,8 +1372,10 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
 /// A `PREVIEW`-only tenant's own prune (step 5): a binding only merged
 /// changes hold, whose rule the tip no longer routes to that tenant, is
 /// retired with every change of its list; one the tip still routes there,
-/// one an open change also lists, and one on a tenant that accepts
-/// `RELEASE` (the fold's) are kept.
+/// and one an open change also lists, are kept. So is one on a tenant that
+/// accepts `RELEASE`, for the fold to move, unless the tip does not have the
+/// rule for it and no shard binds one there: its change took the rule back
+/// before it merged (#4644, deployment-state 1.47).
 #[test]
 fn a_preview_only_binding_the_tip_no_longer_routes_there_is_pruned() {
     let merged = Change {
@@ -1388,7 +1404,25 @@ fn a_preview_only_binding_the_tip_no_longer_routes_there_is_pruned() {
         release: true,
         ..gone
     };
-    assert!(planned(&record, &shard(), &release).retirements.is_empty());
+    let taken_back = planned(&record, &shard(), &release);
+    assert_eq!(
+        actions(&taken_back),
+        [(Held::Binding, "41", Action::Delete)]
+    );
+    let mut bound_there = shard();
+    bound_there
+        .set(S1, T, &ExternalId::Text("40".into()))
+        .expect("a valid id");
+    assert!(
+        planned(&record, &bound_there, &release)
+            .retirements
+            .is_empty()
+    );
+    let has = Given {
+        release: true,
+        ..Given::default()
+    };
+    assert!(planned(&record, &shard(), &has).retirements.is_empty());
     let open = bound(S1, "41", &[merged.clone(), change(9)]);
     let gone = Given {
         tip_misses: true,
@@ -1445,13 +1479,17 @@ fn the_prune_fails_the_record_when_its_facts_cannot_be_read() {
     let unread: &dyn Fn(&str, &str) -> Answer = &|_, _| Err("unreadable".to_owned());
     let no: &dyn Fn(&str, &str) -> Answer = &|_, _| Ok(false);
     let no_copy: &dyn Fn(&str, &str, TipCopy) -> Answer = &|_, _, _| Ok(false);
-    for (release_tenant, tip_targets) in [(unread, no), (no, unread)] {
+    let yes: &dyn Fn(&str, &str) -> Answer = &|_, _| Ok(true);
+    for (release_tenant, tip_targets, tip_has) in
+        [(unread, no, no), (no, unread, no), (yes, no, unread)]
+    {
         let facts = Facts {
             closed: &|_| false,
             release_tenant,
             release_in_org: no,
             tip_deploys: no_copy,
             tip_targets,
+            tip_has,
             tip_derives: &|_, _, _| Ok(false),
             owned_elsewhere: &|_, _, _| Ok(false),
         };
@@ -1766,6 +1804,7 @@ mod properties {
                     answer(deploys_copy(platform, tenant, copy))
                 },
                 tip_targets: &|_, _| Ok(true),
+                tip_has: &|_, _| Ok(true),
                 tip_derives: &|_, _, id| answer(answers.tip_derives[at(id)]),
                 owned_elsewhere: &|_, _, id| answer(answers.owned_elsewhere[at(id)]),
             };

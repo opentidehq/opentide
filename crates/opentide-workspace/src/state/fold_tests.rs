@@ -547,6 +547,34 @@ fn a_sysdig_replacement_moves_into_an_empty_shard_with_its_replaces() {
     assert_eq!(object["replaces_tuning"], json!(true));
 }
 
+/// #4644: a Sysdig binding the empty shard does not take stays whole in the
+/// record, its `replaces` and `replaces_tuning` with it.
+#[test]
+fn a_sysdig_binding_of_a_rule_production_does_not_have_is_kept_whole() {
+    let replaced = Replaced::new("42", "Old").with_tuning(true);
+    let binding = SysdigBinding::new("43", Recorded::new("New", [7]).replacing(Some(replaced)));
+    let mut record = record();
+    record
+        .bind_sysdig(T, &binding, change(1, 2))
+        .expect("binds");
+    let mut shard = shard();
+    let folded = fold(
+        &mut record,
+        &mut shard,
+        &|_| Merged::MergedIntoDefault,
+        &|_, _| true,
+        None,
+        &|_, _, copy| Some(copy != ProductionCopy::Rule),
+    )
+    .expect("folds");
+    assert_eq!(outcome(&folded), Outcome::Kept);
+    assert_eq!(shard.sysdig_binding(T), None);
+    assert_eq!(record.sysdig_binding(T), Some(binding));
+    assert!(record.duplicates.is_empty() && record.displaced.is_empty());
+    let changes = record.changes_of(sysdig::PLATFORM, T);
+    assert!(changes.iter().all(|change| change.merged), "{changes:?}");
+}
+
 /// deployment-state 1.43: the shard's binding was still replacing 42 when a
 /// merged one took its place with a `replaces` of its own. 42 is listed, in
 /// the record saved before the shard too, unless something else names it.
@@ -1424,9 +1452,10 @@ fn a_sysdig_binding_stays_whole_while_productions_rule_cannot_be_read() {
 }
 
 /// #4644 (deployment-state 1.47): a merged binding fills an empty shard slot
-/// only when production has the rule for the tenant. One its change took back
-/// before the merge goes to the cleanup, or stays with the open changes that
-/// hold it; an answer that cannot be read is production's.
+/// only when production has the rule for the tenant. Without it (its change
+/// took the rule back before the merge, or merged after the commit this push
+/// deploys) the binding stays with all its changes, and a later push that has
+/// the rule moves it; an answer that cannot be read is production's.
 #[test]
 fn a_merged_binding_of_a_rule_production_does_not_have_stays_out_of_the_shard() {
     let merged = (1, Merged::MergedIntoDefault);
@@ -1462,12 +1491,19 @@ fn a_merged_binding_of_a_rule_production_does_not_have_stays_out_of_the_shard() 
     let (mut record, mut empty) = (bound(S1, "41", &[change(1, 2)]), shard());
     assert_eq!(
         fold_with(&mut record, &mut empty, Some(false)),
-        Outcome::Duplicate(json!("41"))
+        Outcome::Kept
     );
     assert_eq!(empty.get(S1, T), None);
-    assert!(record.platforms.is_empty());
-    assert_eq!(record.duplicates[S1][T], [json!("41")]);
-    // Another open change deploys the rule still: the copy is its own.
+    assert_eq!(record.get(S1, T), Some("41"));
+    assert_eq!(states(&record), [(1, true)]);
+    assert!(record.duplicates.is_empty());
+    assert_eq!(
+        fold_with(&mut record, &mut empty, Some(true)),
+        Outcome::Moved
+    );
+    assert_eq!(empty.get(S1, T), Some("41"));
+    let mut empty = shard();
+    // Another open change deploys the rule still.
     let mut record = bound(S1, "41", &[change(1, 2), change(2, 3)]);
     assert_eq!(
         fold_with(&mut record, &mut empty, Some(false)),
@@ -1475,6 +1511,6 @@ fn a_merged_binding_of_a_rule_production_does_not_have_stays_out_of_the_shard() 
     );
     assert_eq!(empty.get(S1, T), None);
     assert_eq!(record.get(S1, T), Some("41"));
-    assert_eq!(states(&record), [(2, false)]);
+    assert_eq!(states(&record), [(1, true), (2, false)]);
     assert!(record.duplicates.is_empty());
 }

@@ -94,6 +94,7 @@ use raised::{
 use reading::{promote, promotion_warnings, scope, strategies};
 use render::At;
 pub(crate) use retire::{accepts_release, replaced_kept, unfinished_kept};
+pub(crate) use routes::selects;
 pub(crate) use routing::dry_run_deprecated_note;
 use routing::{deployment, plan_payload, retirements, select, targets, tenant_count, tenantless};
 use sending::{header, log_unrouted, send_all, sender};
@@ -537,9 +538,10 @@ pub(crate) fn fold_before_planning(
         }
         read.ok()
     };
-    // A rule its pull request took back before the merge has no file here: its
-    // copy is not production's to keep (#4644). One that may be in a file that
-    // does not read is taken for production's.
+    // A rule its pull request took back before the merge has no file here, nor
+    // has one merged after the commit this push deploys: the record keeps its
+    // copy (#4644). One that may be in a file that does not read is taken for
+    // production's.
     let has_rule = |uuid: &str, at: (&str, &str)| {
         let rules = rules.get_or_init(|| derived::workspace_rules(workspace));
         derived::unread_rule(workspace, rules, uuid)

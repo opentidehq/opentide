@@ -86,6 +86,12 @@ impl Answers {
         self.facts.answer(&format!("targets|{platform}|{tenant}"))
     }
 
+    /// Whether the rule is there for the tenant, whatever its status: in the
+    /// pushed workspace for the fold, at the tip for the retire.
+    fn has(&self, platform: &str, tenant: &str) -> Option<bool> {
+        self.facts.answer(&format!("has|{platform}|{tenant}"))
+    }
+
     fn derives(&self, platform: &str, tenant: &str, id: &str) -> Option<bool> {
         self.facts
             .answer(&format!("derives|{platform}|{tenant}|{id}"))
@@ -108,7 +114,7 @@ impl Answers {
                 ProductionCopy::SysdigRule { name, tuning } => {
                     self.deploys(platform, tenant, TipCopy::SysdigRule { name, tuning })
                 }
-                ProductionCopy::Rule => self.targets(platform, tenant),
+                ProductionCopy::Rule => self.has(platform, tenant),
             },
         )
     }
@@ -131,6 +137,7 @@ impl Answers {
                 release_in_org: &|p, t| answer(self.release(p, t)),
                 tip_deploys: &|p, t, copy| answer(self.deploys(p, t, copy)),
                 tip_targets: &|p, t| answer(self.targets(p, t)),
+                tip_has: &|p, t| answer(self.has(p, t)),
                 tip_derives: &|p, t, id| answer(self.derives(p, t, id)),
                 owned_elsewhere: &|p, t, id| answer(self.elsewhere(p, t, id)),
             },
@@ -337,13 +344,8 @@ fn fate(
         } else {
             "Duplicate"
         }
-    } else if shards.is_none() && answers.targets(platform, tenant) == Some(false) {
-        // Production never had the rule (deployment-state 1.47).
-        if left_to_open(before, (platform, tenant), marked, answers) {
-            "Kept"
-        } else {
-            "Duplicate"
-        }
+    } else if not_yet_productions(before, (platform, tenant), answers) {
+        "Kept"
     } else if shards.is_none() {
         "Moved"
     } else if shards == Some(id) {
@@ -366,10 +368,23 @@ fn fate(
     }
 }
 
-/// Whether a merged binding of another id than the shard's, or of a place the
-/// shard does not bind, stays with the changes that did not merge: production
-/// does not deploy it (deployment-state 1.42), or does not have the rule
-/// (1.47).
+/// Whether a merged binding stays in the record with all its changes: the
+/// shard binds nothing there, and production does not have the rule for the
+/// tenant (deployment-state 1.47).
+fn not_yet_productions(
+    before: (&DeploymentRecord, &Shard),
+    (platform, tenant): (&str, &str),
+    answers: &Answers,
+) -> bool {
+    let id = before.0.get(platform, tenant).unwrap_or_default();
+    !derived(platform, id)
+        && before.1.get(platform, tenant).is_none()
+        && answers.has(platform, tenant) == Some(false)
+}
+
+/// Whether a merged binding of another id than the shard's stays with the
+/// changes that did not merge: production does not deploy it
+/// (deployment-state 1.42).
 fn left_to_open(
     before: (&DeploymentRecord, &Shard),
     (platform, tenant): (&str, &str),
@@ -377,14 +392,31 @@ fn left_to_open(
     answers: &Answers,
 ) -> bool {
     let shards = before.1.get(platform, tenant);
-    let not_productions = if shards.is_none() {
-        answers.targets(platform, tenant)
-    } else {
-        productions(before.0, platform, tenant, answers)
-    } == Some(false);
-    not_productions
+    shards.is_some()
         && shards != before.0.get(platform, tenant)
+        && productions(before.0, platform, tenant, answers) == Some(false)
         && marked.list.iter().any(|change| !change.merged)
+}
+
+/// The changes a merged binding the shard did not take lists: those that did
+/// not merge, when it is theirs, else all of them, marked as before, since
+/// this fold decided nothing.
+fn unfold(
+    before: (&DeploymentRecord, &Shard),
+    (platform, tenant): (&str, &str),
+    marked: &mut Marked,
+    answers: &Answers,
+) {
+    if left_to_open(before, (platform, tenant), marked, answers) {
+        marked.list.retain(|change| !change.merged);
+        return;
+    }
+    let list = before.0.changes_of(platform, tenant);
+    for change in &mut marked.list {
+        let was =
+            |old: &Change| old.merged && (old.forge, old.number) == (change.forge, change.number);
+        change.merged &= list.iter().any(was);
+    }
 }
 
 /// Whether a merged binding is a rule production deploys: a Sysdig one only
@@ -461,18 +493,11 @@ fn by_the_rules(
             answers.facts.tip_version,
         );
         let expected = fate(before, (platform, tenant), &marked, answers);
-        if expected == "Kept" && marked.folds(release) {
-            if left_to_open(before, (platform, tenant), &marked, answers) {
-                marked.list.retain(|change| !change.merged);
-            } else {
-                // Undecided: no change is marked merged by this fold.
-                for change in &mut marked.list {
-                    let was = |old: &Change| {
-                        old.merged && (old.forge, old.number) == (change.forge, change.number)
-                    };
-                    change.merged &= list.iter().any(was);
-                }
-            }
+        if expected == "Kept"
+            && marked.folds(release)
+            && !not_yet_productions(before, (platform, tenant), answers)
+        {
+            unfold(before, (platform, tenant), &mut marked, answers);
         }
         ensure(named(&binding.outcome) == expected, || {
             wrong(&format!("not {expected}"))
@@ -1261,8 +1286,9 @@ fn unfinished(shard: &Shard, answers: &Answers, platform: &str, tenant: &str) ->
 }
 
 /// A plan retires what it should and nothing else: a binding once no open and
-/// no merged change holds it (or, on a `PREVIEW`-only tenant, only merged ones
-/// do and the tip no longer sends the rule there), every listed id, and the
+/// no merged change holds it (or only merged ones do, and the tip no longer
+/// sends the rule to a `PREVIEW`-only tenant, or does not have it for another
+/// one no shard binds it on), every listed id, and the
 /// rule each of them replaces. Every other binding keeps its other changes.
 #[expect(
     clippy::too_many_lines,
@@ -1286,8 +1312,12 @@ fn complete(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &
         for (tenant, list) in tenants {
             let id = record.get(platform, tenant).unwrap_or_default();
             let taken = taken(list, &closed, || {
-                answers.release(platform, tenant) == Some(false)
-                    && answers.targets(platform, tenant) == Some(false)
+                if answers.release(platform, tenant) == Some(false) {
+                    answers.targets(platform, tenant) == Some(false)
+                } else {
+                    shard.get(platform, tenant).is_none()
+                        && answers.has(platform, tenant) == Some(false)
+                }
             });
             merged.extend(
                 merged_closed(list, &closed)
@@ -2169,6 +2199,7 @@ mod tests {
                 release_in_org: &|_, _| Ok(true),
                 tip_deploys: &|_, _, copy| Ok(copy == TipCopy::Any),
                 tip_targets: &|_, _| Ok(true),
+                tip_has: &|_, _| Ok(true),
                 tip_derives: &|_, _, _| Ok(false),
                 owned_elsewhere: &|_, _, _| Ok(false),
             },

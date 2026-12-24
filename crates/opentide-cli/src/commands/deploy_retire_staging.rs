@@ -975,6 +975,15 @@ impl Retiring<'_> {
         let targets = |platform: &str, tenant: &str| {
             self.routes(uuid, (platform, tenant), StatusStrategy::Preview)
         };
+        let has = |platform: &str, tenant: &str| -> Answer {
+            let rules = self.rules.as_ref().map_err(Clone::clone)?;
+            Ok(super::deploy_send::selects(
+                &self.compile,
+                rules,
+                uuid,
+                (platform, tenant),
+            ))
+        };
         // A tenant's own prune asks about that tenant; the guard asks
         // about every tenant of its backend.
         let release_tenant =
@@ -1013,6 +1022,7 @@ impl Retiring<'_> {
         let facts = Facts {
             closed: &is_closed,
             tip_targets: &targets,
+            tip_has: &has,
             release_tenant: &release_tenant,
             release_in_org: &release_in_org,
             tip_deploys: &deploys,

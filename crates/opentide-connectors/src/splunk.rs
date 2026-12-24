@@ -1153,6 +1153,17 @@ impl Splunk {
         name: &str,
         search: &str,
     ) -> Result<SavedSearch, ConnectorError> {
+        self.create_noting(cx, (name, search), &mut false).await
+    }
+
+    /// [`Splunk::create_saved_search`], *wrote* set once Splunk accepted the
+    /// create, whatever its answer then says.
+    async fn create_noting(
+        &self,
+        cx: TenantContext<'_>,
+        (name, search): (&str, &str),
+        wrote: &mut bool,
+    ) -> Result<SavedSearch, ConnectorError> {
         let path = format!("{}saved/searches/", Self::namespace(cx)?);
         let body = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs([("name", name), ("search", search)])
@@ -1162,6 +1173,7 @@ impl Splunk {
         if reply.failed() {
             return Err(refused_call(cx, &reply));
         }
+        *wrote = true;
         match entries(&reply.answer.body)
             .first()
             .and_then(SavedSearch::from_entry)
@@ -1607,11 +1619,7 @@ impl Splunk {
         let saved = match self.saved_search(cx, name).await? {
             Some(saved) => saved,
             None if deletion => return Ok(None),
-            None => {
-                let created = self.create_saved_search(cx, name, &query).await?;
-                *wrote = true;
-                created
-            }
+            None => self.create_noting(cx, (name, &query), wrote).await?,
         };
         if deletion {
             self.delete_saved_search(cx, name).await?;

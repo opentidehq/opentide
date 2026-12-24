@@ -232,16 +232,14 @@ fn dry_run(ws: &Path, args: &[&str], env: &[(String, String)]) -> Dry {
     }
 }
 
-/// The ids [`GONE`]'s record lists for the staging cleanup on Sysdig's `one`.
-fn listed_for_the_cleanup(ws: &Path) -> Vec<String> {
+/// The id [`GONE`]'s record still binds on Sysdig's `one`, for the staging
+/// cleanup to prune.
+fn left_to_the_cleanup(ws: &Path) -> String {
     let path = ws.join(format!(".opentide/inflight/deployment/{GONE}.json"));
     let text = std::fs::read_to_string(path).unwrap();
     let record: serde_json::Value = serde_json::from_str(&text).unwrap();
-    let listed = record["duplicates"]["sysdig"]["one"].as_array().unwrap();
-    listed
-        .iter()
-        .map(|entry| entry["id"].as_str().or(entry.as_str()).unwrap().to_owned())
-        .collect()
+    let id = &record["platforms"]["sysdig"]["one"]["id"];
+    id.as_str().unwrap().to_owned()
 }
 
 /// Each `(uuid, action)` of the dry run's `changes`, and whether it is
@@ -404,7 +402,7 @@ fn copy(from: &Path) -> tempfile::TempDir {
 }
 
 /// A merged pull request's record holds the id of a rule whose file is gone:
-/// production never had the rule, so the fold hands its copy to the staging
+/// production never had the rule, so the fold leaves its copy to the staging
 /// cleanup (deployment-state 1.47, #4644) and an `--all --prune` push retires
 /// nothing. The dry run plans what the deploy sends, says what the fold would
 /// do, and writes nothing.
@@ -457,7 +455,7 @@ fn an_all_prune_dry_run_leaves_a_rule_production_never_had_to_the_cleanup() {
     );
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(sent_as_planned(&seen), plan);
-    assert_eq!(listed_for_the_cleanup(real.path()), [RECORDED]);
+    assert_eq!(left_to_the_cleanup(real.path()), RECORDED);
 }
 
 /// The same on a push that deletes the rule file (`Mode::Changes`), before
@@ -511,11 +509,11 @@ fn a_prune_dry_run_of_a_push_that_deletes_a_rule_only_a_record_binds_retires_not
         &push(real.path()),
     );
     assert_eq!(seen, []);
-    assert_eq!(listed_for_the_cleanup(real.path()), [RECORDED]);
+    assert_eq!(left_to_the_cleanup(real.path()), RECORDED);
 }
 
 /// Without `--prune` too the copy is the cleanup's: nothing is listed under
-/// `retirable`, and the log says where the fold would put the binding.
+/// `retirable`, and the fold leaves the binding in the record.
 #[test]
 fn an_all_dry_run_without_prune_lists_nothing_production_never_had_as_retirable() {
     let forge = tempfile::tempdir().unwrap();
@@ -537,13 +535,7 @@ fn an_all_dry_run_without_prune_lists_nothing_production_never_had_as_retirable(
         dry.stderr
     );
     assert_eq!(dry.document.get("retirable"), None, "{}", dry.stderr);
-    let moved: Vec<&str> = dry
-        .stderr
-        .lines()
-        .filter(|line| line.contains("inflight_would_duplicate"))
-        .collect();
-    assert_eq!(moved.len(), 1, "{}", dry.stderr);
-    assert!(moved[0].contains(GONE), "{}", dry.stderr);
+    assert!(!dry.stderr.contains("inflight_would"), "{}", dry.stderr);
     assert_eq!(
         planned(&dry),
         BTreeSet::from([(KEPT.to_owned(), "update".to_owned(), false)])
@@ -740,6 +732,11 @@ fn the_dry_runs_log_says_what_the_fold_would_do() {
     let forge = tempfile::tempdir().unwrap();
     let states = merged(forge.path());
     let ws = orphaned();
+    write(
+        ws.path(),
+        "objects/rules/gone.yaml",
+        &sysdig_rule(GONE, "PRODUCTION"),
+    );
     let mut env = push(ws.path());
     // The fold's events are at info: a debug run writes them.
     env.push(("OPENTIDE_DEBUG".to_owned(), "1".to_owned()));

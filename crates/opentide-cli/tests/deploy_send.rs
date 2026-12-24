@@ -18559,9 +18559,9 @@ fn a_rule_the_tip_has_still_to_promote_is_production_s() {
 
 /// #4644 (deployment-state 1.47): the pull request that deployed a rule took
 /// its file back, or left the tenant out, and merged for its other changes.
-/// The push writes no shard for its copy, which goes to the staging cleanup;
-/// one whose rule may be in a file that does not read goes to the shard, as
-/// production's.
+/// The push writes no shard for its copy, which the record keeps for the
+/// staging cleanup; one whose rule may be in a file that does not read goes to
+/// the shard, as production's.
 #[test]
 fn a_push_leaves_a_rule_the_default_branch_does_not_have_to_the_cleanup() {
     let uuid = "00000000-0000-4000-8099-000000004644";
@@ -18576,7 +18576,7 @@ fn a_push_leaves_a_rule_the_default_branch_does_not_have_to_the_cleanup() {
     let has = rule("Kept", uuid, "Kept.", &block(""));
     let elsewhere = rule("Kept", uuid, "Kept.", &block("    tenants: [west]\n"));
     for (case, text, to_shard) in [
-        ("the rule", has, true),
+        ("the rule", has.clone(), true),
         ("no rule", rule("Other", other, "Other.", &block("")), false),
         ("another tenant", elsewhere, false),
         ("an unread file", "name: [\n".to_owned(), true),
@@ -18615,10 +18615,19 @@ fn a_push_leaves_a_rule_the_default_branch_does_not_have_to_the_cleanup() {
         } else {
             let record: serde_json::Value = serde_json::from_str(&record).expect(&text);
             assert_eq!(
-                record["duplicates"]["graylog"]["lab"],
-                serde_json::json!([bound]),
+                record["platforms"]["graylog"]["lab"], bound,
                 "{case}: {text}"
             );
+            assert_eq!(
+                record["changes"]["graylog"]["lab"][0]["merged"], true,
+                "{case}: {text}"
+            );
+            // The next push has the rule: its change merged after the commit
+            // the first one deployed.
+            std::fs::write(ws.path().join("objects/rules/a.yaml"), &has).unwrap();
+            let (_, text) = deploy_with(ws.path(), &args, &push, &registry, 0);
+            assert!(shard_of(ws.path(), uuid).contains(bound), "{case}: {text}");
+            assert_eq!(record_of(ws.path(), uuid), "", "{case}: {text}");
         }
     }
 }

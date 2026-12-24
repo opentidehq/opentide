@@ -129,7 +129,7 @@ pub enum RenameCleanup {
     },
     /// Only *names*, on a `PREVIEW`-only tenant in a pull or merge request
     /// run: the name the inflight id record binds for this change alone, and
-    /// those under its `duplicates`, which no change holds any more. Every
+    /// those under its `duplicates`, which are the cleanup's to delete. Every
     /// other earlier name is left with `splunk_renamed_search_kept`.
     Only {
         /// The earlier names the run may delete.
