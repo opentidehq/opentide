@@ -2097,17 +2097,6 @@ fn create_body(body: &[u8]) -> Vec<u8> {
         .unwrap_or_else(|| body.to_vec())
 }
 
-/// The outcome for a recorded rule the tenant no longer holds, nothing
-/// written: an update has nothing to report; a disable forgets the rule's id
-/// (with nothing found, the seam fails it `external_id_missing`).
-fn gone(request: &DeployRequest, id: &str) -> DeployOutcome {
-    if request.operation == Operation::Disable {
-        DeployOutcome::with_id_change(IdChange::Forget, id, request.operation)
-    } else {
-        DeployOutcome::new(None, request.operation)
-    }
-}
-
 /// The warning for the rule *id* of *tenant*, updated but for the stop bound
 /// its block no longer sets.
 fn stop_kept(tenant: &str, id: &str) -> DeployWarning {
@@ -2166,7 +2155,7 @@ async fn apply(
                 // Nothing written: the seam looks the rule up. A request
                 // that names no rule UUID (the SDK's) is never looked up: its
                 // update is written as before, and the tenant answers it.
-                return Ok(Sent::Gone(gone(request, &id)));
+                return Ok(Sent::Gone(DeployOutcome::new(None, request.operation)));
             }
             let body = update_body(&request.body, &id);
             let recreated = held.as_ref().and_then(|held| recreation(&body, held));
