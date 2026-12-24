@@ -235,7 +235,7 @@ pull request runs its release check before it is queued.
 | Workflow | When (UTC) | What it does | What it files |
 |---|---|---|---|
 | [`nightly.yml`](workflows/nightly.yml) | 01:11 every night | What is too slow or too wide for a push: [its jobs](#the-nightlys-jobs) | "Nightly CI failure" |
-| [`mutants.yml`](workflows/mutants.yml) | 21:41 every night | Mutates the Rust code that changed since it was last tested | "Mutants CI failure"; survivors, label `mutants` |
+| [`mutants.yml`](workflows/mutants.yml) | 21:41 every night | Mutates the Rust code that changed since it was last tested | "Mutants CI failure"; survivors, and one issue on the files that wait over a week, label `mutants` |
 | [`engine-fuzz.yml`](workflows/engine-fuzz.yml) | 23:11 every night; Sundays 06:23, `weekly` mode | Fuzzes every target; on Sundays longer, with the bug history | "Fuzzing CI failure", on Sundays "Weekly fuzzing CI failure"; crashes, label `area:fuzzing` |
 | [`engine-fuzz-weekly.yml`](workflows/engine-fuzz-weekly.yml) | 04:23 on Sundays | Scores the fuzz replay by mutation; compares the week's corpus with the last release and the vendors' parsers | Labels `fuzz-mutants`, `fuzz-differential` |
 | [`rust-audit.yml`](workflows/rust-audit.yml) | 04:17 every day | `cargo audit` on every Rust lock file | One issue |

@@ -7,12 +7,13 @@ survivor nobody has reported yet. Nothing here runs on a pull request.
     plan    The base (the commit the last night tested, from its `mutants-state`
             artifact; without one, the last commit a day before the head), the
             diff base..head of the `.rs` files (a file an earlier night did not
-            finish, from that night's base, for up to CARRY_DAYS) without the lines
+            finish, from that night's base) without the lines
             that only moved, and its mutants (`cargo mutants --list`). The night
-            takes the whole files that fit its shards, tonight's first, and leaves
-            the others to the next. The shards are cut by each package's measured
-            cost per mutant (the last night's `costs`, else SEED_SECONDS): a package
-            that needs more than one shard's time gets shards of its own
+            takes the whole files that fit its shards, those that waited for days
+            first (in half of them), then tonight's, and leaves the others to the
+            next. The shards are cut by each package's measured cost per mutant (the
+            last night's `costs`, else SEED_SECONDS): a package that needs more than
+            one shard's time gets shards of its own
             (`--package P --shard k/n`), the others share shards. Writes the diff,
             `bases.json`, `planned.json`, `deferred.json`, `shards.json` and
             `costs.json` to --out and its outputs to GITHUB_OUTPUT. A state it
@@ -88,8 +89,11 @@ BASES_FILE = "bases.json"
 #: its base.
 PLANNED_FILE = "planned.json"
 DEFERRED_FILE = "deferred.json"
-#: How long an unfinished file is carried over before it is dropped.
-CARRY_DAYS = 7
+#: The days after which a carried file goes before the night's own, in half its shards: the
+#: largest never fit behind them.
+FIRST_DAYS = 4
+#: The days after which it is late: it takes the room the others leave, and one issue names it.
+LATE_DAYS = 7
 #: The label of every issue this files; its hidden keys are the ones already reported.
 LABEL = "mutants"
 
@@ -107,6 +111,8 @@ class Kind:
     shard_prefix: str
     #: The hidden marker of its issues: `<!-- NAME: key key -->`.
     marker: str
+    #: The title of its one issue on late files, by which the next night finds it.
+    late_title: str
 
     @property
     def pattern(self) -> re.Pattern[str]:
@@ -115,9 +121,11 @@ class Kind:
 
 
 #: The tests' night: the unproved code, killed by the package's tests.
-TESTS = Kind("tests", "mutants-state", "mutants-shard", "mutants-keys")
+TESTS = Kind("tests", "mutants-state", "mutants-shard", "mutants-keys",
+             "Mutation testing: files no night has finished")  # fmt: skip
 #: The spec-gap night: the proved code, killed by the proof or by the tests.
-SPEC = Kind("spec", "spec-gaps-state", "spec-shard", "spec-gap-keys")
+SPEC = Kind("spec", "spec-gaps-state", "spec-shard", "spec-gap-keys",
+            "Spec gaps: files no night has finished")  # fmt: skip
 KINDS = {kind.name: kind for kind in (TESTS, SPEC)}
 #: The time a shard's mutants are planned to take, in seconds: mutants.yml's
 #: 100-minute box (MUTANTS_MINUTES), less 15 minutes for the build and the
@@ -157,6 +165,8 @@ MAX_SHARDS = 16
 FALLBACK_HOURS = 24
 #: The most issues a night files; the other groups go into one more issue.
 MAX_ISSUES = 10
+#: The most late files the issue on them lists.
+LATE_ROWS = 200
 #: More new survivors than this in one night is a sign of a broken run (a test
 #: suite that stopped running, a build without tests): one issue says so.
 MAX_NEW = 300
@@ -683,16 +693,23 @@ def choose_base(
     return (before or None), f"{reason}: the last commit {hours} h before the head"
 
 
+def days_since(bases: Iterable[str], head: str, git: Run) -> dict[str, float]:
+    """How many days before the head each base was committed."""
+    stamps = {
+        commit: int(git("git", "show", "-s", "--format=%ct", commit).strip())
+        for commit in {head, *bases}
+    }
+    return {base: (stamps[head] - stamps[base]) / 86400 for base in bases}
+
+
 def carried_files(
-    pending: Mapping[str, str], last: str, head: str, git: Run, days: int = CARRY_DAYS
+    pending: Mapping[str, str], last: str, head: str, git: Run
 ) -> tuple[dict[str, str], list[str]]:
     """The carried files still due, the oldest base first, each with its base, and those dropped.
 
-    A file renamed since the `last` night is carried under its new name. One is dropped when
-    its base is no longer behind the head, is more than `days` older than the head, or the
-    file is gone.
+    A file renamed since the `last` night is carried under its new name. One is dropped when it
+    is gone or its base is no longer behind the head, never for its age.
     """
-    stamp = int(git("git", "show", "-s", "--format=%ct", head).strip())
     names = git("git", "diff", "-M", "--diff-filter=R", "--name-status", last, head, "--", "*.rs")
     renamed = dict(line.split("\t")[1:] for line in names.splitlines())
     due: list[tuple[int, str, str]] = []
@@ -706,10 +723,7 @@ def carried_files(
         except subprocess.CalledProcessError:
             dropped.append(file)
             continue
-        if stamp - when > days * 86400:
-            dropped.append(file)
-        else:
-            due.append((when, name, base))
+        due.append((when, name, base))
     return {name: base for _, name, base in sorted(due)}, dropped
 
 
@@ -798,7 +812,7 @@ def _doubts(git: Run) -> Callable[[str, str], list[tuple[int, int]]]:
 
     @cache
     def files(commit: str) -> set[str]:
-        return set(git("git", "ls-tree", "-r", "--name-only", commit).splitlines())
+        return set(git("git", "ls-tree", "-r", "--full-tree", "--name-only", commit).splitlines())
 
     @cache
     def read(commit: str, path: Path) -> tuple[str, list[tuple[int, int]]]:
@@ -822,7 +836,10 @@ def _crate(path: str) -> str | None:
 
 
 def without_moves(
-    parts: Sequence[tuple[str, str]], head: str, git: Run, excluded: Sequence[str] = ()
+    parts: Sequence[tuple[str, str]],
+    head: str,
+    doubts: Callable[[str, str], list[tuple[int, int]]],
+    excluded: Sequence[str] = (),
 ) -> str:
     """The diffs of `parts` (each with the commit it starts from) to `head` as one, the lines that
     only moved turned into context, which cargo-mutants does not mutate: splitting a file is not
@@ -831,14 +848,13 @@ def without_moves(
     A run of added lines is a move when the night removed the same run elsewhere in the `src/` of
     the same crate (its tests are the ones that judged it), whatever its indentation. Each removed
     line pays for one added line, so a copy is new. In doubt a line is new: one that comes from, or
-    goes to, a place where a night may not have tested it (`_OPENS`), and one of a file
+    goes to, a place where a night may not have tested it (`doubts`), and one of a file
     `.cargo/mutants.toml` excludes (`excluded`).
 
     Not git's `--color-moved`: it does not say where a run came from, and it cannot see one
     between a carried file and the rest, which are diffed from different commits.
     """
     sections = [(since, *read_hunks(text)) for since, diff in parts for text in cut(diff).values()]
-    doubts = _doubts(git)
     #: Each section's file at the head, its crate, and the texts each crate's files add.
     targets = [re.search(r"^\+\+\+ b/(.+)$", header, re.MULTILINE) for _, header, _ in sections]
     crates = [_crate(target[1]) if target else None for target in targets]
@@ -945,6 +961,7 @@ def night_diff(
         for since in dict.fromkeys([*carried.values(), base])
     }
     order = list(changes)
+    doubts = _doubts(git)
     night = ""
     for at, since in enumerate(order):
         # A file an older night left has lines no night tested: moved from there, they are new.
@@ -953,7 +970,7 @@ def night_diff(
             (start.get(file, since), changes[start.get(file, since)].get(file, ""))
             for file in changes[since]
         ]
-        sections = cut(without_moves(parts, head, git, excluded))
+        sections = cut(without_moves(parts, head, doubts, excluded))
         night += "".join(
             text for file, text in sections.items() if carried.get(file, base) == since
         )
@@ -1258,13 +1275,16 @@ def plan_shards(
 def whole_files(
     listed: Sequence[Mapping[str, Any]],
     changed: Iterable[str],
-    carried: Iterable[str],
+    waited: Mapping[str, float],
     costs: Mapping[str, Mapping[str, float]],
 ) -> list[str]:
     """The files the night takes: whole ones, as many as its shards finish, and always one.
 
-    The files that changed since the last night come first, the cheapest first, so that new
-    code is tested while its author remembers it; then the `carried` ones, in their order.
+    First those that `waited` more than FIRST_DAYS, the oldest and then the largest first, or a
+    large file would never be taken: in half the shards, or a busy week's would keep the night from
+    all new code. Then those that changed since the last night, the cheapest first, so that new
+    code is tested while its author remembers it; the other carried ones, the oldest first; and
+    last the late ones (LATE_DAYS): on busy weeks something has to give way.
     """
     counts: dict[str, Counter[str]] = {}
     for mutant in listed:
@@ -1274,13 +1294,28 @@ def whole_files(
         for file, packages in counts.items()
     }
     tonight = set(changed)
-    older = {file: n for n, file in enumerate(carried) if file not in tonight}
+
+    def turn(file: str) -> tuple[int, float, float, str]:
+        days = waited.get(file, 0.0)
+        if days > LATE_DAYS:
+            return 2, -days, seconds[file], file
+        if days > FIRST_DAYS:
+            return 1, -days, -seconds[file], file
+        if file in tonight or file not in waited:
+            return 0, 0.0, seconds[file], file
+        return 1, -days, seconds[file], file
+
+    order = sorted(counts, key=turn)
+    waiting = [file for file in order if FIRST_DAYS < waited.get(file, 0.0) <= LATE_DAYS]
     taken: list[str] = []
     total: Counter[str] = Counter()
-    for file in sorted(counts, key=lambda f: (older.get(f, -1), seconds[f], f)):
-        if not taken or len(pack(total + counts[file], costs, SHARD_SECONDS)) <= MAX_SHARDS:
-            taken.append(file)
-            total += counts[file]
+    for room, files in ((MAX_SHARDS // 2, waiting), (MAX_SHARDS, order)):
+        for file in files:
+            if file not in taken and (
+                not taken or len(pack(total + counts[file], costs, SHARD_SECONDS)) <= room
+            ):
+                taken.append(file)
+                total += counts[file]
     return taken
 
 
@@ -1389,7 +1424,9 @@ def plan(
                 if not mutant.get("package"):
                     raise ValueError(f"a mutant without a package: {mutant.get('name')!r}")
             changed = git("git", "diff", "--name-only", base, head, "--", "*.rs").splitlines()
-            taken = whole_files(listed, changed, carried, costs)
+            days = days_since(carried.values(), head, git)
+            waited = {file: days[since] for file, since in carried.items()}
+            taken = whole_files(listed, changed, waited, costs)
             planned = {f: [str(m["name"]) for m in listed if m["file"] == f] for f in taken}
             deferred = {
                 f: carried.get(f, base) for f in sorted({str(m["file"]) for m in listed} - {*taken})
@@ -1426,11 +1463,7 @@ def plan(
     left = f" {len(deferred)} file(s) that do not fit are left to the next." if deferred else ""
     carry = f" {len(carried)} file(s) carried from earlier nights." if carried else ""
     if dropped:
-        carry += (
-            f" Dropped, after {CARRY_DAYS} days or gone: "
-            + ", ".join(f"`{file}`" for file in dropped)
-            + "."
-        )
+        carry += f" Gone: {', '.join(f'`{file}`' for file in dropped)}."
     table = "".join(
         f"| {i} | {', '.join(f'`{p}`' for p in s.packages)} | "
         f"{f'{s.part + 1} of {s.parts}' if s.parts > 1 else 'all'} | {s.mutants} | "
@@ -1735,6 +1768,38 @@ def file_issue(
     ).strip()  # fmt: skip
 
 
+def keep_late_issue(
+    kind: Kind, late: Mapping[str, str], run_gh: Run, repo: str, run_url: str
+) -> str:
+    """The kind's one issue on the late files (each with its base): opened, edited in place, and
+    closed when no file is late. A line for the summary; empty when there is nothing to say."""
+    found = run_gh(
+        "api", "--paginate", f"repos/{repo}/issues?labels={LABEL}&state=open&per_page=100",
+        "--jq", f".[] | select(.title == {json.dumps(kind.late_title)}) | .number",
+    ).split()  # fmt: skip
+    if not late and not found:
+        return ""
+    rows = [f"| `{file}` | {base} |" for file, base in sorted(late.items())]
+    more = [f"\nAnd {len(rows) - LATE_ROWS} more."] if len(rows) > LATE_ROWS else []
+    body = "\n".join([
+        f"No night has finished testing what these files changed since the commit beside them, "
+        f"more than {LATE_DAYS} days ago ([last run]({run_url})). A night with room to spare takes "
+        "them, the oldest first. Each night edits this list, and closes the issue when it is "
+        "empty. To test one by hand (the `mutants` skill has the spec gaps' own command):", "",
+        _fenced("git diff -M <since> HEAD -- <file> > late.diff\n"
+                "cargo mutants --in-place --in-diff late.diff", "sh"), "",
+        "| File | Since |", "|---|---|", *rows[:LATE_ROWS], *more, "",
+    ])  # fmt: skip
+    if not found:
+        ensure_label(run_gh, repo)
+        url = file_issue(run_gh, repo, kind.late_title, body)
+        return f"\n[{len(late)} file(s) no night has finished]({url})."
+    change = {"body": body} if late else {"state": "closed", "state_reason": "completed"}
+    run_gh("api", "-X", "PATCH", f"repos/{repo}/issues/{found[0]}", "--input", "-",
+           stdin=json.dumps(change))  # fmt: skip
+    return f"\n{len(late)} file(s) no night has finished: #{found[0]}."
+
+
 def flaky_baselines(
     names: Sequence[str], run_gh: Run, repo: str, run_url: str, file_issues: bool, known: bool
 ) -> list[str]:
@@ -1922,6 +1987,10 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
         pending |= {file: bases.get(file, base) for file in cramped}
     # Last: a night whose issues GitHub refused leaves no state, and the next one tests it again.
     if len(missing) < len(shards) or not shards:
+        if args.file_issues:
+            days = days_since(pending.values(), head, git)
+            late = {file: since for file, since in pending.items() if days[since] > LATE_DAYS}
+            lines.append(keep_late_issue(kind, late, run_gh, repo, run_url))
         args.state_dir.mkdir(parents=True, exist_ok=True)
         costs = measured_costs(read_plan(args.plan, COSTS_FILE), shards)
         state = {"schema": STATE_SCHEMA, "sha": head, "base": base, "pending": pending,

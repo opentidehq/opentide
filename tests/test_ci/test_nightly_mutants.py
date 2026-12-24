@@ -96,7 +96,6 @@ def entry(file: str, line: int, description: str, *, package: str = "p", fn: str
 # --- Keys ----------------------------------------------------------------------
 
 
-def test_a_key_holds_across_line_moves_and_tells_twins_apart() -> None:
 def test_the_repositorys_gates_are_mutated_and_its_other_tools_named_one_by_one() -> None:
     """A gate too weak to fail passes: only a surviving mutant says so."""
     excluded = [glob for glob in nm.excluded_globs(nm.ROOT) if glob.startswith("xtask/")]
@@ -113,6 +112,7 @@ def test_the_repositorys_gates_are_mutated_and_its_other_tools_named_one_by_one(
         assert f"xtask/verus/src/{gate}.rs" in mutated, gate
 
 
+def test_a_key_holds_across_line_moves_and_tells_twins_apart() -> None:
     before = [nm.Mutant.from_json(entry("src/a.rs", 10, "replace == with != in f"))]
     after = [nm.Mutant.from_json(entry("src/a.rs", 42, "replace == with != in f"))]
     assert list(nm.keys(before).values()) == list(nm.keys(after).values())
@@ -633,6 +633,9 @@ class FakeGh:
         self.existing = list(issues)
         self.calls: list[tuple[str, ...]] = []
         self.issues: list[dict[str, Any]] = []
+        #: The open issues by title, and what each was changed to.
+        self.open: dict[str, int] = {}
+        self.edits: list[tuple[str, dict[str, Any]]] = []
         self.labels_missing = True
 
     def __call__(self, *argv: str, stdin: str | None = None) -> str:
@@ -641,6 +644,9 @@ class FakeGh:
             payload = json.loads(stdin or "{}")
             if argv[3].endswith("/labels"):
                 self.labels_missing = False
+                return ""
+            if argv[2] == "PATCH":
+                self.edits.append((argv[3], payload))
                 return ""
             self.issues.append(payload)
             return f"https://github.com/o/r/issues/{len(self.issues)}\n"
@@ -653,6 +659,9 @@ class FakeGh:
             if self.labels_missing:
                 raise subprocess.CalledProcessError(1, argv, stderr="gh: Not Found (HTTP 404)")
             return "mutants\n"
+        if argv[1] == "--paginate":
+            assert argv[2].endswith("/issues?labels=mutants&state=open&per_page=100")
+            return "".join(f"{n}\n" for title, n in self.open.items() if f'"{title}"' in argv[-1])
         if "/issues?labels=" in argv[1]:
             page = int(argv[1].rsplit("page=", 1)[1])
             held = self.existing if "state=open" in argv[1] else [*self.existing, *self.closed]
@@ -734,7 +743,8 @@ def test_the_plan_reads_the_last_state_and_lists_the_diffs_mutants(
 
 def test_the_night_takes_whole_files_that_fit_the_newest_code_first() -> None:
     """The files that changed tonight before the carried ones, the cheapest first; a file that
-    does not fit is left out whole, and a smaller one after it still gets in."""
+    does not fit is left out whole, and a smaller one after it still gets in. After four days a
+    carried file goes first, or a large one never would; after seven it gives way."""
     box = nm.SHARD_SECONDS
     costs = {name: {"seconds": box / 10, "mutants": 50.0} for name in ("p", "q")}
     sizes = {"old.rs": 10, "older.rs": 10, "big.rs": 10 * nm.MAX_SHARDS, "small.rs": 5,
@@ -744,14 +754,31 @@ def test_the_night_takes_whole_files_that_fit_the_newest_code_first() -> None:
         for file, count in sizes.items()
         for n in range(count)
     ]
-    carried = ["older.rs", "old.rs", "small.rs"]
-    taken = nm.whole_files(listed, ["big.rs", "mid.rs", "small.rs"], carried, costs)
+    tonight = ["big.rs", "mid.rs", "small.rs"]
+    waited = {"older.rs": 3.0, "old.rs": 2.0, "small.rs": 2.0}
+    taken = nm.whole_files(listed, tonight, waited, costs)
     assert taken == ["small.rs", "mid.rs", "older.rs", "old.rs"]
+    waited = {"older.rs": 8.0, "old.rs": 4.5, "small.rs": 2.0}
+    taken = nm.whole_files(listed, tonight, waited, costs)
+    assert taken == ["old.rs", "small.rs", "mid.rs", "older.rs"]
+    # The largest of those that waited is taken, though the night's own would fill the night.
+    assert nm.whole_files(listed, tonight, {"big.rs": 4.5}, costs)[0] == "big.rs"
+    # They have half the shards: the night's own code is tested too, then they take what is left.
+    half = 10 * nm.MAX_SHARDS // 2
+    sizes = {"w1.rs": half - 10, "w2.rs": 20, "new.rs": half - 10, "w3.rs": 10}
+    busy = [
+        {"file": file, "package": "q", "name": f"{file}:{n}"}
+        for file, count in sizes.items()
+        for n in range(count)
+    ]
+    waited = {"w1.rs": 6.0, "w2.rs": 5.0, "w3.rs": 4.5}
+    taken = nm.whole_files(busy, ["new.rs"], waited, costs)
+    assert taken == ["w1.rs", "w3.rs", "new.rs"]
     # Alone, a file over every shard's box is taken all the same: else no night would.
-    assert nm.whole_files([m for m in listed if m["file"] == "big.rs"] * 2, [], [], costs) == [
+    assert nm.whole_files([m for m in listed if m["file"] == "big.rs"] * 2, [], {}, costs) == [
         "big.rs"
     ]
-    assert nm.whole_files([], ["big.rs"], [], costs) == []
+    assert nm.whole_files([], ["big.rs"], {}, costs) == []
 
 
 def test_a_file_that_does_not_fit_is_left_to_the_next_night_whole(
@@ -843,7 +870,7 @@ def test_a_file_past_every_shards_time_is_named(
     )
 
 
-def test_a_carried_file_is_diffed_from_its_own_base_until_it_is_too_old(
+def test_a_carried_file_is_diffed_from_its_own_base_however_old(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The time box did not reach some of b.rs's mutants two nights ago: tonight's diff
@@ -867,12 +894,11 @@ def test_a_carried_file_is_diffed_from_its_own_base_until_it_is_too_old(
     assert "src/c.rs" not in diffs[0]
     bases = json.loads((tmp_path / "plan" / "bases.json").read_text(encoding="utf-8"))
     assert bases == {"src/b.rs": old}
-    assert "Dropped, after 7 days or gone: `src/gone.rs`" in summary.read_text(encoding="utf-8")
-    # Eight days on, b.rs is dropped too.
-    commit(repo, {"src/a.rs": "fn a() -> u8 { 3 }\n"}, "later", 1_790_000_000 + 8 * DAY)
+    assert "Gone: `src/gone.rs`." in summary.read_text(encoding="utf-8")
+    # Weeks on, it is still untested: it is late, not forgotten.
+    commit(repo, {"src/a.rs": "fn a() -> u8 { 3 }\n"}, "later", 1_790_000_000 + 30 * DAY)
     nm.plan(args, run_gh=gh, git=git_in(repo), cargo=cargo)
-    assert "+fn b() -> u8 { 1 }" not in diffs[1]
-    assert json.loads((tmp_path / "plan" / "bases.json").read_text(encoding="utf-8")) == {}
+    assert "+fn b() -> u8 { 1 }" in diffs[1]
 
 
 def test_a_night_without_rust_changes_plans_no_shard(
@@ -1177,12 +1203,12 @@ def test_a_shard_that_did_not_report_keeps_the_others_progress(night: dict[str, 
     tested = json.loads((args.shards / "mutants-shard-0/mutants.out/mutants.json").read_text())
     planned["src/done.rs"] = [mutant["name"] for mutant in tested]
     (args.plan / nm.PLANNED_FILE).write_text(json.dumps(planned), encoding="utf-8")
-    (args.plan / nm.DEFERRED_FILE).write_text(json.dumps({"src/x.rs": "d" * 40}), "utf-8")
+    (args.plan / nm.DEFERRED_FILE).write_text(json.dumps({"src/x.rs": args.head}), "utf-8")
     report(night)
     state = json.loads((args.state_dir / "state.json").read_text(encoding="utf-8"))
     base = night["base"]
     assert state["sha"] == night["head"]
-    assert state["pending"] == {"src/lib.rs": base, "src/win.rs": base, "src/x.rs": "d" * 40}
+    assert state["pending"] == {"src/lib.rs": base, "src/win.rs": base, "src/x.rs": args.head}
     summary = night["summary"].read_text(encoding="utf-8")
     assert "Shard(s) 1 did not report: their files are carried." in summary
     assert "1 file(s) finished; 2 unfinished and 1 that did not fit" in summary
@@ -1197,6 +1223,36 @@ def test_a_night_no_shard_reported_keeps_the_base(night: dict[str, Any]) -> None
     assert "Shard(s) 0, 1 did not report: the next night tests" in night["summary"].read_text(
         "utf-8"
     )
+
+
+def test_one_issue_names_the_files_no_night_had_room_for_until_there_is_none(
+    night: dict[str, Any],
+) -> None:
+    """A large file waited behind small ones for a week, and then only a job's summary said so."""
+    args, title = night["args"], nm.TESTS.late_title
+    later = commit(night["args"].root, {"README.md": "s"}, "later", 1_790_000_200 + 8 * DAY)
+    deferred = {"src/big.rs": args.base, "src/new.rs": later}
+    (args.plan / nm.DEFERRED_FILE).write_text(json.dumps(deferred), encoding="utf-8")
+    (args.plan / nm.PLANNED_FILE).write_text("{}", encoding="utf-8")
+    args.head = later
+    everything = [*night["known"], *(i["body"] for i in report(night).issues)]
+    gh = report(night, FakeGh(issues=everything))
+    [issue] = gh.issues
+    assert issue["title"] == title and issue["labels"] == ["mutants"]
+    assert f"| `src/big.rs` | {args.base} |" in issue["body"] and "new.rs" not in issue["body"]
+    # The next night edits it; one with no late file closes it, and opens none.
+    again = FakeGh(issues=everything)
+    again.open = {title: 41, nm.SPEC.late_title: 40}
+    report(night, again)
+    assert again.issues == [] and again.edits[0][0] == "repos/o/r/issues/41"
+    assert "src/big.rs" in again.edits[0][1]["body"]
+    (args.plan / nm.DEFERRED_FILE).write_text("{}", encoding="utf-8")
+    again.edits.clear()
+    report(night, again)
+    assert again.edits == [
+        ("repos/o/r/issues/41", {"state": "closed", "state_reason": "completed"})
+    ]
+    assert again.issues == []
 
 
 def test_a_shard_that_reached_nothing_carries_its_files(night: dict[str, Any]) -> None:

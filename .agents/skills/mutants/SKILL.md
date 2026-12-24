@@ -139,7 +139,8 @@ the full contract. In short:
 
 1. **Plan.** `git diff -M <base> <head> -- '*.rs'` without the lines that only moved (a split file is
    not new code), then `cargo mutants --list --in-diff`. The night takes whole files, as many as fit:
-   those that changed since the last night first, the cheapest first, then the carried ones. They are cut
+   those carried for over four days first (in half the shards), then those that changed since the last night, the cheapest
+   first, then the other carried ones. They are cut
    into shards by time: each package's seconds per mutant (measured by the last report, kept in
    `mutants-state`'s `costs`) times its mutants, at most 72 minutes a shard. A slow package gets
    shards of its own (`--package P --shard k/n`), fast ones share (at most 16 shards a kind).
@@ -156,9 +157,11 @@ the full contract. In short:
    plus one "N more changes" issue. A key that any issue already holds, open or closed, is never
    filed again. An issue holds the keys of the rows it lists (about 200 fit): the next night tests
    the files of the others again.
-4. **A file is carried until a night finishes it**, for 7 days: one that did not fit, one the box did
-   not finish, or one whose shard failed (a build error, or a runner that died). The base moves on,
-   unless no shard reported: then the next night tests the whole window again.
+4. **A file is carried until a night finishes it**: one that did not fit, one the box did
+   not finish, or one whose shard failed (a build error, or a runner that died). After 7 days one issue
+   names it ("Mutation testing: files no night has finished"), which the nights keep and close. The
+   base moves on, unless no shard reported or an issue was refused: then the next night tests the whole
+   window again.
 
 Only `development`'s nights file issues and move the base: a Run workflow of mutants.yml on another branch
 files nothing. A night with more than 300 new survivors files them as one issue.

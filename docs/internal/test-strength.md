@@ -384,10 +384,12 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   it was, and the next window covers both nights. A state that exists but cannot be read fails the
   plan rather than falling back. Without any state (the first night, or 90 days without a run),
   the base is the last commit a day before the head.
-- **Whole files, the newest code first.** A night has room for about 1,000 minutes of mutants, and a
-  busy day brings five times that. So the plan takes the files that fit, each whole: those that
-  changed since the last night first, the cheapest first, then the carried ones, the oldest first. A
-  file's mutants are then all tested at once, while its author remembers it. Before 2026-12-23 every
+- **Whole files, the newest code first, and none forgotten.** A night has room for about 1,000 minutes
+  of mutants, and a busy day brings five times that. So the plan takes the files that fit, each
+  whole: those that changed since the last night first, the cheapest first, then the carried ones, the
+  oldest first. After four days a carried file goes ahead of all of these, the largest first, in half
+  the shards: behind the night's small files it would never fit, and with every shard a busy week's
+  files would keep the nights from all new code. A file's mutants are then all tested at once, while its author remembers it. Before 2026-12-23 every
   file got a random part of its mutants, and most files came back night after night: 14% of
   December's new mutants were tested.
 - **Sharded by cost, time-boxed, in parallel.** A mutant's cost depends on its package: about
@@ -412,8 +414,10 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   (`deferred.json`) and each with a planned mutant no shard tested (`planned.json`: the box ended,
   or its shard was lost), with the base it was diffed from; the next night diffs that file from
   that base again, under its new name if it was renamed. One lost shard costs its own files only.
-  A file is dropped, and the plan's summary says so, after 7 days or when it is gone: after days
-  of big merges the nights do not keep up, and it is the large files that go untested.
+  A file is dropped only when it is gone. After 7 days it is late: it gives way to the others, takes
+  the room a quiet night leaves, and one issue names every late file ("Mutation testing: files no
+  night has finished"; the spec gaps have their own). The report edits that issue each night and
+  closes it when no file is late.
 - **Issues for new survivors only.** A survivor in code the Linux test build leaves out (under a
   `cfg` for another platform, `not(test)` or a feature off by default, or a module declared under
   one; code under `cfg(test)` is compiled by the unit tests, so it counts) is listed in the run's
@@ -425,7 +429,8 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   issue as equivalent keeps it closed. The new ones are grouped by the pull request that wrote
   their line (`git blame`, the squash merge's `(#N)`) into one issue per pull request, at most ten
   a night; more than 300 new survivors in a night become one issue, as a broken run is likelier
-  than that many gaps. One report runs at a time.
+  than that many gaps. An issue has room for about 200 rows and holds the keys of those alone: the
+  files of the others are carried, and the next night files them. One report runs at a time.
 - **A runner shutdown is a memory or disk loss, not the time box.** "The runner has received a
   shutdown signal" in a shard's log, with cargo-mutants' `ERROR interrupted`, is the runner's agent
   dying (out of memory, out of disk), and the upload step never runs, so that shard's outcomes are
@@ -499,7 +504,7 @@ same time boxes, shards and packing, and a base and issues of its own (`nightly_
 - **What a night costs.** A mutant's seconds are its crate's proof (`tests/bench/verus.toml`'s
   budget) plus the crate's tests (the seeds above), so a spec-gap shard holds fewer mutants than a
   tests' one; the plan measures them as the other night does (`spec-gaps-state` carries the costs
-  and the files the box did not reach, for seven days).
+  and the files the box did not reach).
 - **The issue.** One per pull request, labelled `mutants` like the others, titled
   **"Spec gap: N mutants of proved code in #N's code verify and pass the tests"**, with a hidden
   marker of its own (`spec-gap-keys`: a spec gap and a tests' survivor of the same line are two
