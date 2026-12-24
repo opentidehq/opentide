@@ -1,330 +1,312 @@
 //! The kinds of the SPL tree: token kinds first (every one below
-//! [`TokenSet::CAPACITY`]), then node kinds, as `opentide-parse` asks of a
-//! language. The node kinds are the tree-sitter grammar's node types; the
-//! token kinds are its terminals, with the keywords the parser reads out of
-//! words (`bump_as`) named here so the tree and the highlighter can tell
-//! them apart.
+//! [`TokenSet::CAPACITY`](opentide_parse::TokenSet::CAPACITY)), then node kinds, as
+//! `opentide-parse` asks of a language. The node kinds are the tree-sitter grammar's node types;
+//! the token kinds are its terminals, with the keywords the parser reads out of words (`bump_as`)
+//! named here so the tree and the highlighter can tell them apart.
 //!
 //! The lexer is `lexer.rs`, the grammar `parser.rs` and the analysis on its
 //! tree `check.rs`; their entry points are re-exported here, where the
 //! crate's tests have always found them. SPL's `KEYWORDS` table is
 //! `opentide-highlight`'s `keywords/spl.rs`.
 
-use opentide_parse::{TokenKind, TokenSet};
-
 pub use crate::check::analyze;
 pub use crate::lexer::lex;
 pub use crate::parser::{GRAMMAR, MAX_DEPTH, parse};
 
-/// Declares [`SyntaxKind`] and [`ALL`], the table that turns a raw kind
-/// back into a variant, from one list of names.
-macro_rules! kinds {
-    ($($(#[$doc:meta])* $name:ident,)*) => {
-        /// A token or a node of the SPL tree.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        #[repr(u16)]
-        #[expect(
-            non_camel_case_types,
-            reason = "the kinds are written as rust-analyzer's are"
-        )]
-        pub enum SyntaxKind {
-            $($(#[$doc])* $name,)*
-        }
+opentide_parse::kinds! {
+    /// A token or a node of the SPL tree.
+    #[expect(
+        non_camel_case_types,
+        reason = "the kinds are written as rust-analyzer's are"
+    )]
+    pub enum SyntaxKind {
+        // ---- Tokens ----
+        /// Spaces, tabs and line breaks (trivia).
+        WHITESPACE,
+        /// A comment between triple backticks (trivia).
+        COMMENT,
+        /// A character no token takes (an unclosed quote, a stray `!`).
+        ERROR_TOKEN,
+        /// End of input, what the parser sees past the last token.
+        EOF,
+        /// `|`
+        PIPE,
+        /// `[`
+        L_BRACKET,
+        /// `]`
+        R_BRACKET,
+        /// `(`
+        L_PAREN,
+        /// `)`
+        R_PAREN,
+        /// `,`
+        COMMA,
+        /// `=`
+        EQ,
+        /// `==`
+        EQ2,
+        /// `!=`
+        NE,
+        /// `<`
+        LT,
+        /// `>`
+        GT,
+        /// `<=`
+        LE,
+        /// `>=`
+        GE,
+        /// `<>`
+        LT_GT,
+        /// `=>`
+        EQ_GT,
+        /// `=<`
+        EQ_LT,
+        /// `!~`
+        BANG_TILDE,
+        /// `!`
+        BANG,
+        /// `+`
+        PLUS,
+        /// `-`
+        MINUS,
+        /// `*`
+        STAR,
+        /// `/`
+        SLASH,
+        /// `%`
+        PERCENT,
+        /// `.`
+        DOT,
+        /// A name: `[A-Za-z_][A-Za-z0-9_:]*(\.[A-Za-z0-9_:]+)*`.
+        IDENT,
+        /// `[0-9]+(\.[0-9]+)?`
+        NUMBER_TOKEN,
+        /// A field name that is not an `IDENT`: `a-b`, `{}.Id`, `@x`, `1h`.
+        FIELD_WORD,
+        /// The field tstats's `PREFIX(dst=)` makes, in `rename`: `dst=`.
+        PREFIX_FIELD,
+        /// A search wildcard: a run of word characters with a `*` in it.
+        GLOB_TOKEN,
+        /// Any other run of word characters: `-1h@h`, `10.0.0.0/8`.
+        SEARCH_WORD_TOKEN,
+        /// A search word spelled as a call with no arguments: `now()`.
+        CALL_WORD,
+        /// Eval's `{f}=v`: `a{f}b`.
+        DYNAMIC_NAME,
+        /// A `$token$` Splunk substitutes before the search runs.
+        TOKEN_NAME,
+        /// A `foreach` template: `<<FIELD>>`, `r<<MATCHSTR>>`.
+        TEMPLATE_NAME,
+        /// A string between `"` or `'`.
+        STRING_TOKEN,
+        /// A backtick macro, with its arguments.
+        MACRO_TOKEN,
+        /// The raw contents of `TERM(...)`, `CASE(...)` and `PREFIX(...)`.
+        TERM_TEXT_TOKEN,
+        /// `AND` (reserved in search)
+        AND_KW,
+        /// `OR` (reserved in search)
+        OR_KW,
+        /// `NOT` (reserved in search)
+        NOT_KW,
+        // Keywords the parser reads out of words, by position.
+        /// `and`, in an expression
+        AND_LOWER_KW,
+        /// `or`, in an expression
+        OR_LOWER_KW,
+        /// `not`, in an expression
+        NOT_LOWER_KW,
+        /// `IN`
+        IN_KW,
+        /// `LIKE`
+        LIKE_KW,
+        /// `like`
+        LIKE_LOWER_KW,
+        /// `true`, `false`, `TRUE`, `FALSE`
+        BOOL_KW,
+        /// `TERM`
+        TERM_KW,
+        /// `CASE`
+        CASE_KW,
+        /// `PREFIX`
+        PREFIX_KW,
+        /// `as`
+        AS_KW,
+        /// `by`
+        BY_KW,
+        /// `over`
+        OVER_KW,
+        /// `output`
+        OUTPUT_KW,
+        /// `outputnew`
+        OUTPUTNEW_KW,
+        /// `desc`
+        DESC_KW,
+        /// `d`
+        D_KW,
+        /// `in` (chart `where`)
+        IN_LOWER_KW,
+        /// `notin`
+        NOTIN_KW,
+        /// `from`
+        FROM_KW,
+        /// `where`
+        WHERE_KW,
+        /// `sortby`
+        SORTBY_KW,
+        /// `keepevents`
+        KEEPEVENTS_KW,
+        /// `keepempty`
+        KEEPEMPTY_KW,
+        /// `consecutive`
+        CONSECUTIVE_KW,
+        /// `delim`
+        DELIM_KW,
+        /// `field`
+        FIELD_KW,
+        /// `datamodel`
+        DATAMODEL_KW,
+        /// `summariesonly`
+        SUMMARIESONLY_KW,
+        /// `prestats`
+        PRESTATS_KW,
+        /// `allow_old_summaries`
+        ALLOW_OLD_SUMMARIES_KW,
+        /// `fillnull_value`
+        FILLNULL_VALUE_KW,
+        // The commands with a rule of their own.
+        /// `search`
+        SEARCH_KW,
+        /// `eval`
+        EVAL_KW,
+        /// `stats`, `eventstats`, `streamstats`, `sistats`
+        STATS_KW,
+        /// `chart`, `timechart`, `sichart`, `sitimechart`
+        CHART_KW,
+        /// `geostats`
+        GEOSTATS_KW,
+        /// `rex`
+        REX_KW,
+        /// `table`
+        TABLE_KW,
+        /// `rename`
+        RENAME_KW,
+        /// `fields`
+        FIELDS_KW,
+        /// `dedup`
+        DEDUP_KW,
+        /// `sort`
+        SORT_KW,
+        /// `head`
+        HEAD_KW,
+        /// `tail`
+        TAIL_KW,
+        /// `join`
+        JOIN_KW,
+        /// `lookup`
+        LOOKUP_KW,
+        /// `makemv`
+        MAKEMV_KW,
+        /// `mvexpand`
+        MVEXPAND_KW,
+        /// `tstats`, `mstats`
+        TSTATS_KW,
+        /// `fillnull`
+        FILLNULL_KW,
+        /// `foreach`
+        FOREACH_KW,
+        /// `spath`
+        SPATH_KW,
+        /// `tojson`
+        TOJSON_KW,
+        /// `inputlookup`
+        INPUTLOOKUP_KW,
+        /// `outputlookup`
+        OUTPUTLOOKUP_KW,
+        /// The name of a command the catalog knows and the grammar has no rule
+        /// for (`makeresults`, `bin`, `top`, ...).
+        CATALOG_COMMAND_WORD,
 
-        /// Every kind, in declaration order: `ALL[kind as usize] == kind`.
-        const ALL: &[SyntaxKind] = &[$(SyntaxKind::$name,)*];
-    };
-}
+        // ---- Nodes (the ones of `spl.ungram`) ----
+        SOURCE_FILE,
+        PIPELINE,
+        BARE_SEARCH,
+        SEARCH_COMMAND,
+        SEARCH_EXPRESSION,
+        SEARCH_BOOLEAN,
+        SEARCH_GROUP,
+        IN_CLAUSE,
+        VALUE_LIST,
+        TERM_CLAUSE,
+        CASE_CLAUSE,
+        PREFIX_CLAUSE,
+        TERM_TEXT,
+        FIELD_VALUE,
+        FIELD_REF,
+        FIELD_VALUE_RHS,
+        SUBSEARCH,
+        WHERE_COMMAND,
+        EVAL_COMMAND,
+        ASSIGNMENT,
+        STATS_COMMAND,
+        OVER_CLAUSE,
+        CHART_WHERE,
+        BY_CLAUSE,
+        AGGREGATE_ITEM,
+        FUNCTION_CALL,
+        REX_COMMAND,
+        TABLE_COMMAND,
+        RENAME_COMMAND,
+        RENAME_ITEM,
+        FIELDS_COMMAND,
+        DEDUP_COMMAND,
+        DEDUP_OPTION,
+        SORT_COMMAND,
+        SORT_ITEM,
+        HEAD_COMMAND,
+        TAIL_COMMAND,
+        JOIN_COMMAND,
+        LOOKUP_COMMAND,
+        LOOKUP_FIELD,
+        LOOKUP_ALIAS,
+        MAKEMV_COMMAND,
+        MVEXPAND_COMMAND,
+        TSTATS_COMMAND,
+        TSTATS_OPTION,
+        FILLNULL_COMMAND,
+        FOREACH_COMMAND,
+        SPATH_COMMAND,
+        TOJSON_COMMAND,
+        INPUTLOOKUP_COMMAND,
+        OUTPUTLOOKUP_COMMAND,
+        CATALOG_COMMAND,
+        CATALOG_COMMAND_NAME,
+        UNKNOWN_COMMAND,
+        ARGUMENT_LIST,
+        COMMAND_OPTION,
+        COMPARISON,
+        BIN_EXPR,
+        UNARY_EXPR,
+        PAREN_EXPR,
+        IDENTIFIER,
+        NUMBER,
+        STR,
+        BOOLEAN,
+        GLOB,
+        SEARCH_WORD,
+        MACRO_CALL,
+        /// Unexpected tokens, and what a guard of the toolkit cut off.
+        ERROR,
+    }
 
-kinds! {
-    // ---- Tokens ----
-    /// Spaces, tabs and line breaks (trivia).
-    WHITESPACE,
-    /// A comment between triple backticks (trivia).
-    COMMENT,
-    /// A character no token takes (an unclosed quote, a stray `!`).
-    ERROR_TOKEN,
-    /// End of input, what the parser sees past the last token.
-    EOF,
-    /// `|`
-    PIPE,
-    /// `[`
-    L_BRACKET,
-    /// `]`
-    R_BRACKET,
-    /// `(`
-    L_PAREN,
-    /// `)`
-    R_PAREN,
-    /// `,`
-    COMMA,
-    /// `=`
-    EQ,
-    /// `==`
-    EQ2,
-    /// `!=`
-    NE,
-    /// `<`
-    LT,
-    /// `>`
-    GT,
-    /// `<=`
-    LE,
-    /// `>=`
-    GE,
-    /// `<>`
-    LT_GT,
-    /// `=>`
-    EQ_GT,
-    /// `=<`
-    EQ_LT,
-    /// `!~`
-    BANG_TILDE,
-    /// `!`
-    BANG,
-    /// `+`
-    PLUS,
-    /// `-`
-    MINUS,
-    /// `*`
-    STAR,
-    /// `/`
-    SLASH,
-    /// `%`
-    PERCENT,
-    /// `.`
-    DOT,
-    /// A name: `[A-Za-z_][A-Za-z0-9_:]*(\.[A-Za-z0-9_:]+)*`.
-    IDENT,
-    /// `[0-9]+(\.[0-9]+)?`
-    NUMBER_TOKEN,
-    /// A field name that is not an `IDENT`: `a-b`, `{}.Id`, `@x`, `1h`.
-    FIELD_WORD,
-    /// The field tstats's `PREFIX(dst=)` makes, in `rename`: `dst=`.
-    PREFIX_FIELD,
-    /// A search wildcard: a run of word characters with a `*` in it.
-    GLOB_TOKEN,
-    /// Any other run of word characters: `-1h@h`, `10.0.0.0/8`.
-    SEARCH_WORD_TOKEN,
-    /// A search word spelled as a call with no arguments: `now()`.
-    CALL_WORD,
-    /// Eval's `{f}=v`: `a{f}b`.
-    DYNAMIC_NAME,
-    /// A `$token$` Splunk substitutes before the search runs.
-    TOKEN_NAME,
-    /// A `foreach` template: `<<FIELD>>`, `r<<MATCHSTR>>`.
-    TEMPLATE_NAME,
-    /// A string between `"` or `'`.
-    STRING_TOKEN,
-    /// A backtick macro, with its arguments.
-    MACRO_TOKEN,
-    /// The raw contents of `TERM(...)`, `CASE(...)` and `PREFIX(...)`.
-    TERM_TEXT_TOKEN,
-    /// `AND` (reserved in search)
-    AND_KW,
-    /// `OR` (reserved in search)
-    OR_KW,
-    /// `NOT` (reserved in search)
-    NOT_KW,
-    // Keywords the parser reads out of words, by position.
-    /// `and`, in an expression
-    AND_LOWER_KW,
-    /// `or`, in an expression
-    OR_LOWER_KW,
-    /// `not`, in an expression
-    NOT_LOWER_KW,
-    /// `IN`
-    IN_KW,
-    /// `LIKE`
-    LIKE_KW,
-    /// `like`
-    LIKE_LOWER_KW,
-    /// `true`, `false`, `TRUE`, `FALSE`
-    BOOL_KW,
-    /// `TERM`
-    TERM_KW,
-    /// `CASE`
-    CASE_KW,
-    /// `PREFIX`
-    PREFIX_KW,
-    /// `as`
-    AS_KW,
-    /// `by`
-    BY_KW,
-    /// `over`
-    OVER_KW,
-    /// `output`
-    OUTPUT_KW,
-    /// `outputnew`
-    OUTPUTNEW_KW,
-    /// `desc`
-    DESC_KW,
-    /// `d`
-    D_KW,
-    /// `in` (chart `where`)
-    IN_LOWER_KW,
-    /// `notin`
-    NOTIN_KW,
-    /// `from`
-    FROM_KW,
-    /// `where`
-    WHERE_KW,
-    /// `sortby`
-    SORTBY_KW,
-    /// `keepevents`
-    KEEPEVENTS_KW,
-    /// `keepempty`
-    KEEPEMPTY_KW,
-    /// `consecutive`
-    CONSECUTIVE_KW,
-    /// `delim`
-    DELIM_KW,
-    /// `field`
-    FIELD_KW,
-    /// `datamodel`
-    DATAMODEL_KW,
-    /// `summariesonly`
-    SUMMARIESONLY_KW,
-    /// `prestats`
-    PRESTATS_KW,
-    /// `allow_old_summaries`
-    ALLOW_OLD_SUMMARIES_KW,
-    /// `fillnull_value`
-    FILLNULL_VALUE_KW,
-    // The commands with a rule of their own.
-    /// `search`
-    SEARCH_KW,
-    /// `eval`
-    EVAL_KW,
-    /// `stats`, `eventstats`, `streamstats`, `sistats`
-    STATS_KW,
-    /// `chart`, `timechart`, `sichart`, `sitimechart`
-    CHART_KW,
-    /// `geostats`
-    GEOSTATS_KW,
-    /// `rex`
-    REX_KW,
-    /// `table`
-    TABLE_KW,
-    /// `rename`
-    RENAME_KW,
-    /// `fields`
-    FIELDS_KW,
-    /// `dedup`
-    DEDUP_KW,
-    /// `sort`
-    SORT_KW,
-    /// `head`
-    HEAD_KW,
-    /// `tail`
-    TAIL_KW,
-    /// `join`
-    JOIN_KW,
-    /// `lookup`
-    LOOKUP_KW,
-    /// `makemv`
-    MAKEMV_KW,
-    /// `mvexpand`
-    MVEXPAND_KW,
-    /// `tstats`, `mstats`
-    TSTATS_KW,
-    /// `fillnull`
-    FILLNULL_KW,
-    /// `foreach`
-    FOREACH_KW,
-    /// `spath`
-    SPATH_KW,
-    /// `tojson`
-    TOJSON_KW,
-    /// `inputlookup`
-    INPUTLOOKUP_KW,
-    /// `outputlookup`
-    OUTPUTLOOKUP_KW,
-    /// The name of a command the catalog knows and the grammar has no rule
-    /// for (`makeresults`, `bin`, `top`, ...).
-    CATALOG_COMMAND_WORD,
-
-    // ---- Nodes (the ones of `spl.ungram`) ----
-    SOURCE_FILE,
-    PIPELINE,
-    BARE_SEARCH,
-    SEARCH_COMMAND,
-    SEARCH_EXPRESSION,
-    SEARCH_BOOLEAN,
-    SEARCH_GROUP,
-    IN_CLAUSE,
-    VALUE_LIST,
-    TERM_CLAUSE,
-    CASE_CLAUSE,
-    PREFIX_CLAUSE,
-    TERM_TEXT,
-    FIELD_VALUE,
-    FIELD_REF,
-    FIELD_VALUE_RHS,
-    SUBSEARCH,
-    WHERE_COMMAND,
-    EVAL_COMMAND,
-    ASSIGNMENT,
-    STATS_COMMAND,
-    OVER_CLAUSE,
-    CHART_WHERE,
-    BY_CLAUSE,
-    AGGREGATE_ITEM,
-    FUNCTION_CALL,
-    REX_COMMAND,
-    TABLE_COMMAND,
-    RENAME_COMMAND,
-    RENAME_ITEM,
-    FIELDS_COMMAND,
-    DEDUP_COMMAND,
-    DEDUP_OPTION,
-    SORT_COMMAND,
-    SORT_ITEM,
-    HEAD_COMMAND,
-    TAIL_COMMAND,
-    JOIN_COMMAND,
-    LOOKUP_COMMAND,
-    LOOKUP_FIELD,
-    LOOKUP_ALIAS,
-    MAKEMV_COMMAND,
-    MVEXPAND_COMMAND,
-    TSTATS_COMMAND,
-    TSTATS_OPTION,
-    FILLNULL_COMMAND,
-    FOREACH_COMMAND,
-    SPATH_COMMAND,
-    TOJSON_COMMAND,
-    INPUTLOOKUP_COMMAND,
-    OUTPUTLOOKUP_COMMAND,
-    CATALOG_COMMAND,
-    CATALOG_COMMAND_NAME,
-    UNKNOWN_COMMAND,
-    ARGUMENT_LIST,
-    COMMAND_OPTION,
-    COMPARISON,
-    BIN_EXPR,
-    UNARY_EXPR,
-    PAREN_EXPR,
-    IDENTIFIER,
-    NUMBER,
-    STR,
-    BOOLEAN,
-    GLOB,
-    SEARCH_WORD,
-    MACRO_CALL,
-    /// Unexpected tokens, and what a guard of the toolkit cut off.
-    ERROR,
+    /// Every kind, in declaration order: `ALL[kind as usize] == kind`.
+    const ALL;
 }
 
 /// The first node kind: every kind before it is a token.
 pub const FIRST_NODE: SyntaxKind = SyntaxKind::SOURCE_FILE;
 
 impl SyntaxKind {
-    /// The raw rowan kind.
-    pub const fn raw(self) -> rowan::SyntaxKind {
-        rowan::SyntaxKind(self as u16)
-    }
-
     /// Whether this is a keyword the parser reads out of a word (`by`,
     /// `stats`, a catalog command name, ...).
     pub const fn is_keyword(self) -> bool {
@@ -336,40 +318,13 @@ impl SyntaxKind {
     pub const fn is_token(self) -> bool {
         (self as u16) < FIRST_NODE as u16
     }
-
-    /// A set of token kinds, for expected and recovery sets.
-    ///
-    /// Call it in a `const` (an item or a `const { }` block): a node kind
-    /// there fails the build instead of a run.
-    pub const fn set(kinds: &[SyntaxKind]) -> TokenSet {
-        let mut set = TokenSet::EMPTY;
-        let mut i = 0;
-        while i < kinds.len() {
-            assert!(kinds[i].is_token(), "a node kind in a token set");
-            let Some(kind) = TokenKind::new(kinds[i].raw()) else {
-                panic!("a node kind in a token set");
-            };
-            set = set.with(kind);
-            i += 1;
-        }
-        set
-    }
 }
 
-/// The rowan language of SPL.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Lang {}
+opentide_parse::kind_plumbing! {
+    pub impl SyntaxKind { all: ALL, first_node: SOURCE_FILE, error: ERROR }
 
-impl rowan::Language for Lang {
-    type Kind = SyntaxKind;
-    fn kind_from_raw(raw: rowan::SyntaxKind) -> SyntaxKind {
-        ALL.get(usize::from(raw.0))
-            .copied()
-            .unwrap_or(SyntaxKind::ERROR)
-    }
-    fn kind_to_raw(kind: SyntaxKind) -> rowan::SyntaxKind {
-        kind.raw()
-    }
+    /// The rowan language of SPL.
+    pub enum Lang {}
 }
 
 /// A node of the tree.
@@ -483,6 +438,7 @@ macro_rules! T {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opentide_parse::TokenSet;
 
     #[test]
     fn the_table_is_indexed_by_kind() {
