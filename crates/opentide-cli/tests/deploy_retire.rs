@@ -255,6 +255,8 @@ struct Recorder {
     id: &'static str,
     answers: Mutex<Vec<Result<(), DeployError>>>,
     seen: Mutex<Vec<Seen>>,
+    /// Whether each request deletes only what carries the rule's marker.
+    only_marked: Mutex<Vec<bool>>,
     /// Each done delete says the tenant had no such rule (`RULE_GONE`).
     gone: bool,
 }
@@ -270,6 +272,7 @@ impl Deployer for Recorder {
             operation: request.operation,
             body: String::from_utf8_lossy(&request.body).into_owned(),
         });
+        self.only_marked.lock().unwrap().push(request.only_marked);
         let mut answers = self.answers.lock().unwrap();
         let next = if answers.is_empty() {
             Ok(())
@@ -322,6 +325,7 @@ fn recording(
         id: platform,
         answers: Mutex::new(answers),
         seen: Mutex::new(Vec::new()),
+        only_marked: Mutex::new(Vec::new()),
         gone,
     }));
     let mut registry = Registry::new();
@@ -531,67 +535,104 @@ fn a_moved_rule_file_is_not_retired() {
     assert!(rows(&sent).iter().all(|row| !row.3), "{:?}", rows(&sent));
 }
 
+/// Deletes a rule whose *platform* block is *block*, `STATUS` in it replaced
+/// by *status*, in a workspace with a staging tenant `lab` and a `RELEASE`
+/// tenant `production`, `[promotion]` on or off, and prunes. The tenants of
+/// the run's rows, and whether each delete spares an unmarked saved search.
+fn pruned_across_tenants(
+    (platform, setup, block): (&'static str, &str, &str),
+    promotion: bool,
+    status: &str,
+) -> (Vec<String>, Vec<bool>) {
+    let block = block.replace("STATUS", status);
+    let ws = workspace(
+        platform,
+        setup,
+        &[("gone.yaml", rule("Gone rule", GONE, &block))],
+    );
+    let configurations = ws.path().join(".opentide/configurations");
+    let config = configurations.join(format!("platforms/{platform}.toml"));
+    let text = std::fs::read_to_string(&config).unwrap();
+    let staging = text.replace("[\"PREVIEW\", \"RELEASE\"]", "[\"PREVIEW\"]");
+    assert_ne!(staging, text);
+    let production = format!(
+        "\n[[tenants]]\nname = \"production\"\nstrategies = [\"RELEASE\"]\n[tenants.setup]\n{setup}"
+    );
+    std::fs::write(&config, staging + &production).unwrap();
+    std::fs::write(
+        configurations.join("deployment.toml"),
+        format!("[promotion]\nenabled = {promotion}\npromotion_target = \"PRODUCTION\"\n"),
+    )
+    .unwrap();
+    deleted_in_last_commit(ws.path(), "gone.yaml");
+    let (registry, recorder) = recorder(platform, Vec::new());
+    let (sent, _) = deploy(ws.path(), &release(platform, true), &registry);
+    let tenants = match get(&sent, "changes") {
+        Some(Json::Array(changes)) => changes
+            .iter()
+            .filter_map(|change| change.get("tenant")?.as_str().map(str::to_owned))
+            .collect(),
+        _ => Vec::new(),
+    };
+    (tenants, recorder.only_marked.lock().unwrap().clone())
+}
+
 /// #4709: the production job deploys a rule under the status `[promotion]`
-/// moves it to, and writes that status last, so a job that failed left the
-/// rule on the production tenant and the file at its staging status. Deleted
-/// then, the rule is retired on both tenants.
+/// moves it to, before the file says so, so a job that failed left the rule
+/// on the production tenant and the file at its earlier status, one that
+/// deploys nowhere (`DESIGN`) included. Deleted then, the rule is retired on
+/// production too, where a saved search is deleted only with its marker.
 #[test]
 fn a_deleted_rule_whose_promotion_was_never_written_is_retired_on_production_too() {
-    for (promotion, status, retired) in [
-        (true, "STAGING", &["lab", "production"][..]),
-        (false, "STAGING", &["lab"]),
-        (true, "PRODUCTION", &["production"]),
-        (true, "REMOVED", &[]),
-        (true, "DRAFT", &[]),
+    let elastic = ("elastic", ELASTIC_SETUP, "  elastic:\n    status: STATUS\n");
+    let query = "  splunk:\n    status: STATUS\n    query: index=main\n";
+    let splunk = ("splunk", SPLUNK_SETUP, query);
+    for platform in [elastic, splunk] {
+        for (promotion, status, retired) in [
+            (true, "STAGING", &[("lab", false), ("production", true)][..]),
+            (false, "STAGING", &[("lab", false)]),
+            (true, "PRODUCTION", &[("production", false)]),
+            (true, "DESIGN", &[("production", true)]),
+            (false, "DESIGN", &[]),
+            (true, "REMOVED", &[]),
+        ] {
+            let (tenants, only_marked) = pruned_across_tenants(platform, promotion, status);
+            let got: Vec<(&str, bool)> = (tenants.iter().map(String::as_str))
+                .zip(only_marked.iter().copied())
+                .collect();
+            // Only a Splunk delete goes by a name another search may have.
+            let retired: Vec<(&str, bool)> = (retired.iter())
+                .map(|(tenant, marked)| (*tenant, *marked && platform.0 == "splunk"))
+                .collect();
+            let case = format!("{} {promotion} {status}", platform.0);
+            assert_eq!(got, retired, "{case}");
+            assert_eq!(tenants.len(), only_marked.len(), "{case}");
+        }
+    }
+}
+
+/// A HarfangLab Sigma rule is retired where its promoted status deployed it,
+/// by its uuid; a YARA file's id is the tenant's, so state alone says so.
+#[test]
+fn a_deleted_yara_rule_is_not_looked_for_where_only_its_promoted_status_reaches() {
+    let setup = "url = \"hl.invalid\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\n\
+                 yara_source_id = \"y\"\nsigma_source_id = \"s\"\n";
+    for (kind, retired) in [
+        (
+            "sigma:\n      condition: selection\n",
+            &["lab", "production"][..],
+        ),
+        ("yara: 'rule gone { condition: true }'\n", &["lab"]),
     ] {
-        let case = format!("{promotion} {status}");
-        let ws = workspace(
-            "elastic",
-            ELASTIC_SETUP,
-            &[(
-                "gone.yaml",
-                rule(
-                    "Gone rule",
-                    GONE,
-                    &format!("  elastic:\n    status: {status}\n"),
-                ),
-            )],
-        );
-        let configurations = ws.path().join(".opentide/configurations");
-        let platform = configurations.join("platforms/elastic.toml");
-        let text = std::fs::read_to_string(&platform).unwrap();
-        let text = text.replace("[\"PREVIEW\", \"RELEASE\"]", "[\"PREVIEW\"]");
-        std::fs::write(
-            &platform,
-            format!(
-                "{text}\n[[tenants]]\nname = \"production\"\nstrategies = [\"RELEASE\"]\n\
-                 [tenants.setup]\n{ELASTIC_SETUP}"
-            ),
-        )
-        .unwrap();
-        std::fs::write(
-            configurations.join("deployment.toml"),
-            format!("[promotion]\nenabled = {promotion}\npromotion_target = \"PRODUCTION\"\n"),
-        )
-        .unwrap();
-        deleted_in_last_commit(ws.path(), "gone.yaml");
-        let (registry, recorder) = recorder("elastic", Vec::new());
-        let (sent, _) = deploy(ws.path(), &release("elastic", true), &registry);
-        assert_eq!(recorder.seen.lock().unwrap().len(), retired.len(), "{case}");
-        let tenants: Vec<String> = match get(&sent, "changes") {
-            Some(Json::Array(changes)) => changes
-                .iter()
-                .filter_map(|change| change.get("tenant")?.as_str().map(str::to_owned))
-                .collect(),
-            _ => Vec::new(),
-        };
-        assert_eq!(tenants, retired, "{case}");
+        let block = format!("  harfanglab:\n    status: STATUS\n    {kind}");
+        let (tenants, _) = pruned_across_tenants(("harfanglab", setup, &block), true, "STAGING");
+        assert_eq!(tenants, retired, "{kind}");
     }
 }
 
 #[test]
 fn a_rule_already_retired_or_never_deployed_is_left_alone() {
-    for status in ["REMOVED", "DRAFT"] {
+    for status in ["REMOVED", "DESIGN", "UNNAMED"] {
         let ws = workspace(
             "sentinel",
             SENTINEL_SETUP,
@@ -600,6 +641,9 @@ fn a_rule_already_retired_or_never_deployed_is_left_alone() {
                 rule("Gone rule", GONE, &sentinel_block(status)),
             )],
         );
+        // With promotion on, a merged `DESIGN` rule may be on production.
+        let deployment = ws.path().join(".opentide/configurations/deployment.toml");
+        std::fs::write(deployment, "[promotion]\nenabled = false\n").unwrap();
         deleted_in_last_commit(ws.path(), "gone.yaml");
         let (registry, recorder) = recorder("sentinel", Vec::new());
         let (sent, _) = deploy(ws.path(), &release("sentinel", true), &registry);

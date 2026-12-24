@@ -111,7 +111,7 @@ impl Sender<'_, '_> {
                     self.sysdig_retirement(platform, retirement, binding, &listing, request);
                 let request =
                     self.yara_retirement(platform, retirement, (body, state), &yara, request);
-                let request = self.splunk_retirement(platform, &batch, &retirement.uuid, request);
+                let request = self.splunk_retirement(platform, &batch, retirement, request);
                 let outcome = self.retire_rule(
                     platform,
                     tenant,
@@ -341,11 +341,13 @@ impl Sender<'_, '_> {
                         result.removed.push(warning.message.clone());
                     } else if [
                         opentide_connectors::splunk::RENAMED_KEPT,
+                        opentide_connectors::splunk::NOT_THE_RULES,
                         opentide_compile::state_plan::SHARD_KEPT,
                     ]
                     .contains(&code)
                     {
-                        // A copy the rename cleanup left (#4587), logged as
+                        // A copy the rename cleanup left (#4587), or one that
+                        // is not the rule's (#4709), logged as
                         // a status-driven delete's is.
                         self.warned |= warning.raised;
                         tracing::warn!(name = warning.message.as_str(), "{}", code);

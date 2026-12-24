@@ -144,6 +144,9 @@ pub struct Retirement {
     pub name: String,
     /// Its block's status as its file last had it; empty when unknown.
     pub status: String,
+    /// Whether only the status `[promotion]` moves the block to reaches the
+    /// tenant: the rule may never have been deployed there (#4709).
+    pub promoted: bool,
     /// What is sent.
     pub request: Request,
 }
@@ -725,6 +728,7 @@ fn retire_orphan(
             uuid: orphan.uuid.clone(),
             name: orphan.name.clone(),
             status: status.clone(),
+            promoted: false,
             request,
         };
         // HarfangLab keeps a YARA file's id alone: its recorded tenants go by
@@ -743,14 +747,27 @@ fn retire_orphan(
         let Some(block) = block else {
             continue;
         };
-        let strategies = deployed_as(search.owned, &status);
+        let (own, promoted) = deployed_as(search.owned, &status);
+        // A YARA file's id is the tenant's: state says where it went.
+        let promoted =
+            promoted.filter(|_| !harfanglab || plan::keeps_no_id(&platform, Some(block)));
         let tenants: Vec<plan::Tenant> = tables.iter().map(plan::Tenant::from_config).collect();
-        let reached: Vec<&str> = strategies
-            .iter()
-            .flat_map(|strategy| plan::rule_tenants(&tenants, block, *strategy, &DEPLOYABLE, false))
-            .map(|tenant| tenant.name.as_str())
-            .collect();
-        for tenant in (tenants.iter()).filter(|tenant| reached.contains(&tenant.name.as_str())) {
+        let reached = |strategy: Option<StatusStrategy>| -> Vec<&str> {
+            strategy
+                .into_iter()
+                .flat_map(|strategy| {
+                    plan::rule_tenants(&tenants, block, strategy, &DEPLOYABLE, false)
+                })
+                .map(|tenant| tenant.name.as_str())
+                .collect()
+        };
+        let (own, promoted) = (reached(own), reached(promoted));
+        for tenant in &tenants {
+            let name = tenant.name.as_str();
+            let only_promoted = !own.contains(&name);
+            if only_promoted && !promoted.contains(&name) {
+                continue;
+            }
             // Its recorded YARA file is retired by id above. A block that is `sigma` now
             // left a Sigma rule at its uuid as well, unless the record's binding of that
             // address retires it above, or holds it for another change, or does not read.
@@ -763,30 +780,35 @@ fn retire_orphan(
             }
             let table = tables.iter().find(|table| table.name == tenant.name);
             let request = stateless_request(&platform, orphan, block, table);
-            found.retirements.push(row(&tenant.name, request));
+            found.retirements.push(Retirement {
+                promoted: only_promoted,
+                ..row(&tenant.name, request)
+            });
         }
     }
 }
 
 /// The strategies a deleted block of *status* was deployed under: its own,
 /// and the one of the status `[promotion]` moves it to. The production job
-/// deploys the rule under that one and writes it to the file last, so one
-/// that failed left the rule on production and the file as it was (#4709).
-/// None for a block already retired (`DELETION`) or never deployed
-/// (`INERT`), or a status that maps to no strategy.
-fn deployed_as(owned: &opentide_compile::Owned, status: &str) -> Vec<StatusStrategy> {
-    let strategy = |status: &str| owned.statuses.strategy(status).ok();
-    let deployed = |strategy: &StatusStrategy| {
-        !matches!(strategy, StatusStrategy::Inert | StatusStrategy::Deletion)
-    };
-    let Some(own) = strategy(status).filter(deployed) else {
-        return Vec::new();
+/// deploys the rule under that one before the file on the default branch
+/// says so, so one that failed left the rule on production and the file as
+/// it was (#4709), at a status that deploys nowhere (`INERT`) too. None for
+/// a block already retired (`DELETION`), or a status that maps to no strategy.
+fn deployed_as(
+    owned: &opentide_compile::Owned,
+    status: &str,
+) -> (Option<StatusStrategy>, Option<StatusStrategy>) {
+    let deployed = |status: &str| {
+        let strategy = owned.statuses.strategy(status).ok()?;
+        let deploys = !matches!(strategy, StatusStrategy::Inert | StatusStrategy::Deletion);
+        deploys.then_some(strategy)
     };
     let promotion = Settings::new(&owned.config, &owned.statuses);
-    let promoted = promotion.promoted(status).and_then(strategy);
-    std::iter::once(own)
-        .chain(promoted.filter(deployed))
-        .collect()
+    // Never one of a `DELETION` status, nor of one the settings do not name.
+    let promoted = (owned.statuses.strategy(status).ok())
+        .and_then(|_| promotion.promoted(status))
+        .and_then(deployed);
+    (deployed(status), promoted)
 }
 
 /// What deployment state did with a tenant of a HarfangLab rule, which
