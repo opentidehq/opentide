@@ -622,6 +622,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`spl_unknown_datamodel`](#spl_unknown_datamodel) | The CIM data model or dataset is not one Splunk CIM defines. |
 | [`spl_unknown_datamodel_field`](#spl_unknown_datamodel_field) | The field is not in the CIM data model the search reads. |
 | [`spl_wildcard`](#spl_wildcard) | A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event. |
+| [`splunk_frequency`](#splunk_frequency) | A Splunk block's `scheduling.schedule.frequency` is not 1 to 60 minutes, 1 to 24 hours or 1 to 30 days, so Splunk refuses the rule. |
+| [`splunk_frequency_uneven`](#splunk_frequency_uneven) | A Splunk block's `scheduling.schedule.frequency` does not divide its hour or day, or is more than one day, so the rule's runs are not that far apart. |
 | [`splunk_macro_adopted`](#splunk_macro_adopted) | A pull-request run bound a Splunk search macro the tenant's inflight record lists. |
 | [`splunk_macro_args`](#splunk_macro_args) | An argument name of a `[[macros]]` entry is not valid, or is given twice. |
 | [`splunk_macro_arity`](#splunk_macro_arity) | A Splunk rule calls a macro with an argument count that no macro of that name has. |
@@ -649,6 +651,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`splunk_macro_unconfirmed`](#splunk_macro_unconfirmed) | A Splunk macro create got no answer, or a server error, and a read did not show it landed. |
 | [`splunk_macro_unknown`](#splunk_macro_unknown) | A Splunk rule calls a macro that no step of the resolution holds. |
 | [`splunk_macro_unverified`](#splunk_macro_unverified) | A Splunk search macro to retire is on a tenant with no committed snapshot. |
+| [`splunk_real_time_bounds`](#splunk_real_time_bounds) | A Splunk `Real Time` rule writes an `earliest` or `latest` time that is not a real-time one, so it never runs. |
 | [`splunk_snapshot_drift`](#splunk_snapshot_drift) | A Splunk tenant's snapshot in the workspace differs from the tenant. |
 | [`splunk_sync_failed`](#splunk_sync_failed) | A Splunk tenant's snapshot could not be read from the tenant, or written into the workspace. |
 | [`sysdig_create_unconfirmed`](#sysdig_create_unconfirmed) | A Sysdig rule create got no answer, or a server error, so whether the rule exists is unknown. |
@@ -11822,6 +11825,38 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
 
+## splunk_frequency
+
+A Splunk block's `scheduling.schedule.frequency` is not 1 to 60 minutes, 1 to 24 hours or 1 to 30 days, so Splunk refuses the rule.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## splunk_frequency_uneven
+
+A Splunk block's `scheduling.schedule.frequency` does not divide its hour or day, or is more than one day, so the rule's runs are not that far apart.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
 ## splunk_macro_adopted
 
 A pull-request run bound a Splunk search macro the tenant's inflight record lists.
@@ -12256,6 +12291,22 @@ splunk_macro_unverified: tenant prod has no committed snapshot, so deploy cannot
 ### How to fix
 
 Run `opentide sync splunk --tenant <tenant>`, commit the snapshot, and deploy again.
+
+## splunk_real_time_bounds
+
+A Splunk `Real Time` rule writes an `earliest` or `latest` time that is not a real-time one, so it never runs.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
 
 ## splunk_snapshot_drift
 

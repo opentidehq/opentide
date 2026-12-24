@@ -13,189 +13,189 @@
 # Recorded on: valgrind-3.22.0, glibc 2.39, x86_64
 
 [cql]
-analyze_corpus = 5451069
+analyze_corpus = 5451617
 analyze_corpus_allocations = 13141
-analyze_external = 30262241
+analyze_external = 30263834
 analyze_external_allocations = 54778
-parse_corpus = 2899123
+parse_corpus = 2899061
 parse_corpus_allocations = 4456
-parse_external = 15037857
+parse_external = 15037969
 parse_external_allocations = 9993
 
 [datadog]
-analyze_corpus = 820209
+analyze_corpus = 820158
 analyze_corpus_allocations = 2945
-analyze_external = 77346624
+analyze_external = 77340143
 analyze_external_allocations = 214250
-parse_corpus = 447377
+parse_corpus = 447510
 parse_corpus_allocations = 1341
-parse_external = 42906558
+parse_external = 42906345
 parse_external_allocations = 94831
 
 [datasets]
-complete-attack-technique = 32767536
-complete-attack-technique_allocations = 45941
-cql = 6712242
+complete-attack-technique = 32795825
+complete-attack-technique_allocations = 45975
+cql = 6712781
 cql_allocations = 10607
-datadog = 605900
-datadog-sources = 5129298
+datadog = 605674
+datadog-sources = 5129379
 datadog-sources_allocations = 8599
 datadog_allocations = 1353
-eql = 1857482
+eql = 1857453
 eql_allocations = 929
-esql = 4581688
+esql = 4581591
 esql_allocations = 9018
-exabeam = 12744715
+exabeam = 12745757
 exabeam_allocations = 12582
-falco = 13944129
+falco = 13944017
 falco_allocations = 19168
-hover-attack-technique = 26395246
-hover-attack-technique_allocations = 32108
-kql-defender = 20387772
+hover-attack-technique = 26419385
+hover-attack-technique_allocations = 32140
+kql-defender = 20387964
 kql-defender_allocations = 24942
-kql-sentinel = 31127958
+kql-sentinel = 31126408
 kql-sentinel_allocations = 57104
-lucene-carbon-black = 1859807
+lucene-carbon-black = 1859817
 lucene-carbon-black_allocations = 711
-spl = 6179750
+spl = 6179004
 spl_allocations = 8063
-tide-field-catalog = 255513301
-tide-field-catalog_allocations = 585295
+tide-field-catalog = 255511531
+tide-field-catalog_allocations = 585299
 tide-vocab-attack = 83555056
 tide-vocab-attack_allocations = 11621
-tide-yaml = 10607341
-tide-yaml_allocations = 23448
-vocab-actors = 32994575
+tide-yaml = 10605792
+tide-yaml_allocations = 23447
+vocab-actors = 32992995
 vocab-actors_allocations = 26274
-vocab-all = 84364050
+vocab-all = 84364402
 vocab-all_allocations = 72627
-vocab-attack = 20909028
+vocab-attack = 20909590
 vocab-attack_allocations = 20073
-yara = 4800129
+yara = 4800140
 yara_allocations = 6685
-yaral = 6711894
+yaral = 6712159
 yaral_allocations = 5726
 
 [eql]
-analyze_corpus = 1867014
+analyze_corpus = 1867029
 analyze_corpus_allocations = 6078
-analyze_external = 1634143
+analyze_external = 1634043
 analyze_external_allocations = 4520
-parse_corpus = 811178
+parse_corpus = 811168
 parse_corpus_allocations = 1751
-parse_external = 663033
+parse_external = 662984
 parse_external_allocations = 966
 
 [esql]
-analyze_corpus = 7659004
-analyze_corpus_allocations = 26623
-analyze_external = 1858934
+analyze_corpus = 7659512
+analyze_corpus_allocations = 26625
+analyze_external = 1857976
 analyze_external_allocations = 5073
-parse_corpus = 3007207
+parse_corpus = 3007194
 parse_corpus_allocations = 6239
-parse_external = 836553
+parse_external = 836566
 parse_external_allocations = 1064
 
 [exabeam]
-analyze_corpus = 1816267
+analyze_corpus = 1816437
 analyze_corpus_allocations = 5111
-analyze_external = 560521
+analyze_external = 560533
 analyze_external_allocations = 1324
-parse_corpus = 930996
+parse_corpus = 931018
 parse_corpus_allocations = 1865
-parse_external = 242507
+parse_external = 242513
 parse_external_allocations = 326
 
 [falco]
-analyze_corpus = 3253462
+analyze_corpus = 3253105
 analyze_corpus_allocations = 6536
-analyze_external = 47278174
+analyze_external = 47277946
 analyze_external_allocations = 64493
-parse_corpus = 631596
+parse_corpus = 631699
 parse_corpus_allocations = 1390
-parse_external = 7204976
+parse_external = 7205416
 parse_external_allocations = 12059
 
 [kql]
-analyze_corpus = 11977061
+analyze_corpus = 12008002
 analyze_corpus_allocations = 28059
-analyze_external = 35068977
+analyze_external = 35145411
 analyze_external_allocations = 71684
-parse_corpus = 2768816
+parse_corpus = 2769200
 parse_corpus_allocations = 5153
-parse_external = 9612320
+parse_external = 9615488
 parse_external_allocations = 4778
 
 [kuery]
-analyze_corpus = 778922
+analyze_corpus = 778715
 analyze_corpus_allocations = 2375
-analyze_external = 866908
+analyze_external = 866579
 analyze_external_allocations = 2846
-parse_corpus = 384651
+parse_corpus = 384615
 parse_corpus_allocations = 1058
-parse_external = 467146
+parse_external = 467125
 parse_external_allocations = 1367
 
 [lucene]
-analyze_corpus = 633505
+analyze_corpus = 633536
 analyze_corpus_allocations = 2451
-analyze_external = 6245297
+analyze_external = 6245656
 analyze_external_allocations = 25004
-parse_corpus = 278971
+parse_corpus = 278980
 parse_corpus_allocations = 779
-parse_external = 3211529
+parse_external = 3211687
 parse_external_allocations = 8701
 
 [modifiers]
-deploy-plan = 293937240
+deploy-plan = 293930108
 deploy-plan_allocations = 1667239
 
 [s1ql]
-analyze_corpus = 1421661
+analyze_corpus = 1424227
 analyze_corpus_allocations = 4957
-analyze_external = 681960
+analyze_external = 681991
 analyze_external_allocations = 2229
-parse_corpus = 632203
+parse_corpus = 634857
 parse_corpus_allocations = 1516
-parse_external = 288161
+parse_external = 289277
 parse_external_allocations = 601
 
 [sigma]
-analyze_corpus = 3085156
+analyze_corpus = 3085193
 analyze_corpus_allocations = 10022
-analyze_external = 39989132
+analyze_external = 39988982
 analyze_external_allocations = 79858
-parse_corpus = 1691204
+parse_corpus = 1691063
 parse_corpus_allocations = 3858
-parse_external = 17192855
+parse_external = 17193344
 parse_external_allocations = 12675
 
 [spl]
-analyze_corpus = 7079941
+analyze_corpus = 7118785
 analyze_corpus_allocations = 16655
-analyze_external = 6691096
+analyze_external = 6718104
 analyze_external_allocations = 8264
-parse_corpus = 3051654
+parse_corpus = 3074984
 parse_corpus_allocations = 5575
-parse_external = 2494979
+parse_external = 2515860
 parse_external_allocations = 1965
 
 [yara]
-analyze_corpus = 15741174
+analyze_corpus = 15756682
 analyze_corpus_allocations = 21195
-analyze_external = 356609483
+analyze_external = 356523024
 analyze_external_allocations = 313674
-parse_corpus = 5459980
+parse_corpus = 5459988
 parse_corpus_allocations = 3159
-parse_external = 123213093
+parse_external = 123212960
 parse_external_allocations = 77153
 
 [yaral]
-analyze_corpus = 7098198
+analyze_corpus = 7118939
 analyze_corpus_allocations = 21214
-analyze_external = 103173647
+analyze_external = 103484332
 analyze_external_allocations = 255143
-parse_corpus = 2651065
+parse_corpus = 2669453
 parse_corpus_allocations = 5121
-parse_external = 32761101
+parse_external = 32985286
 parse_external_allocations = 23859

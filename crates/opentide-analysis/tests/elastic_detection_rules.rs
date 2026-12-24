@@ -1,7 +1,8 @@
 //! Opt-in sweep over Elastic's public detection rules.
 //!
 //! Set `OPENTIDE_DETECTION_RULES` to an `elastic/detection-rules` checkout
-//! and run `cargo test -p opentide-analysis --test elastic_detection_rules`.
+//! and run `cargo test -p opentide-analysis --test elastic_detection_rules --
+//! --ignored`.
 //! The rules are Elastic License 2.0, so they are read from the checkout and
 //! never copied into this repository.
 //!
@@ -231,12 +232,11 @@ impl Sweep {
 }
 
 #[test]
+#[ignore = "needs an elastic/detection-rules checkout (OPENTIDE_DETECTION_RULES)"]
 fn every_public_elastic_rule_is_free_of_engine_errors() {
-    let Some(root) = std::env::var_os("OPENTIDE_DETECTION_RULES") else {
-        eprintln!("OPENTIDE_DETECTION_RULES is not set; skipping the detection-rules sweep");
-        return;
-    };
-    let root = PathBuf::from(root);
+    let root = std::env::var_os("OPENTIDE_DETECTION_RULES")
+        .map(PathBuf::from)
+        .expect("OPENTIDE_DETECTION_RULES names the checkout");
     let mut files = Vec::new();
     for dir in ["rules", "rules_building_block", "hunting"] {
         rule_files(&root.join(dir), &mut files);

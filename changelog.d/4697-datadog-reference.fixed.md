@@ -1,0 +1,1 @@
+- **The editor no longer keeps an outdated Datadog reference error** ([#4697](https://github.com/opentidehq/opentide/issues/4697)). `datadog_rule_reference` on a rule that counts another's signals now goes away as soon as the other rule gets its `datadog` block, and appears when it loses it.

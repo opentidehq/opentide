@@ -1562,10 +1562,11 @@ fn deleted(root: &Path, pairs: &[(&str, &str)]) -> Result<Vec<(String, String)>,
         .collect();
     let env = move |name: &str| map.get(name).cloned();
     let source = git::diff_source(&env);
-    git::deleted_paths(root, root, &env, source).map(|files| {
+    git::changed_rules(root, root, &env, source, &|_| true).map(|(files, _)| {
         files
             .into_iter()
-            .map(|file| (file.path, String::from_utf8(file.content).unwrap()))
+            .filter(|file| file.state == git::ChangeState::Deleted)
+            .filter_map(|file| Some((file.path, file.base?)))
             .collect()
     })
 }
