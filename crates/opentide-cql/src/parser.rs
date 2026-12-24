@@ -203,30 +203,34 @@ fn plain_word(p: &Parser<'_>, n: usize) -> bool {
 /// A field followed by `:=`: the scanner reads any word there as the field of an assignment,
 /// `and`, `or`, `not`, `like`, `match`, `true` and `false` included.
 fn assign_at(p: &Parser<'_>) -> bool {
-    assigned_word(p, 0)
-        || matches!(kind(p, 0), K::TAG_TOKEN | K::STRING_TOKEN) && kind(p, 1) == K::COLON_EQ
+    matches!(
+        kind(p, 0),
+        K::WORD | K::ASSIGN_FIELD_TOKEN | K::NUMBER_TOKEN | K::TAG_TOKEN | K::STRING_TOKEN
+    ) && kind(p, 1) == K::COLON_EQ
 }
 
-/// The word of an assignment's field: the scanner reads it as one past the blanks before `:=`,
-/// but not past a comment (`404 /* c */ := 1`), where it left a word or a number.
+/// Whether the word or number at the `n`th token is an assignment's field: the scanner reads one
+/// as `ASSIGN_FIELD_TOKEN` past the blanks before `:=`, but not past a comment
+/// (`404 /* c */ := 1`), where it left a word or a number.
 fn assigned_word(p: &Parser<'_>, n: usize) -> bool {
-    match kind(p, n) {
-        K::ASSIGN_FIELD_TOKEN => true,
-        K::WORD | K::NUMBER_TOKEN => kind(p, n + 1) == K::COLON_EQ,
-        _ => false,
-    }
+    kind(p, n + 1) == K::COLON_EQ
 }
 
 /// The field of an assignment that starts a step after a filter: a plain word or tag, as the
-/// scanner reads one (a quoted name, an indexed one and a `*` are more free text there).
+/// scanner reads one (a quoted name, an indexed one and a `*` are more free text there). The
+/// current token is a word, a number or a tag.
 fn assigned_after_filter(p: &Parser<'_>) -> bool {
-    (assigned_word(p, 0) || kind(p, 0) == K::TAG_TOKEN && kind(p, 1) == K::COLON_EQ)
-        && !p.nth_text(0).contains(['[', '*', '+', '-', ':', '/'])
+    assigned_word(p, 0) && !p.nth_text(0).contains(['[', '*', '+', '-', ':', '/'])
 }
 
 /// A field at the `n`th token: a word, a tag or a quoted string.
 fn field_at(p: &Parser<'_>, n: usize) -> bool {
-    plain_word(p, n) || assigned_word(p, n) || matches!(kind(p, n), K::TAG_TOKEN | K::STRING_TOKEN)
+    match kind(p, n) {
+        K::WORD => reserved(p, n).is_none(),
+        K::ASSIGN_FIELD_TOKEN | K::TAG_TOKEN | K::STRING_TOKEN => true,
+        K::NUMBER_TOKEN => assigned_word(p, n),
+        _ => false,
+    }
 }
 
 /// `!` or `not` at the current token.
@@ -242,7 +246,8 @@ fn boolean_at(p: &Parser<'_>, n: usize) -> bool {
 fn field(p: &mut Parser<'_>) -> bool {
     match kind(p, 0) {
         K::WORD if plain_word(p, 0) => wrap(p, K::FIELD_NAME, K::WORD),
-        _ if assigned_word(p, 0) => wrap(p, K::FIELD_NAME, K::WORD),
+        K::ASSIGN_FIELD_TOKEN => wrap(p, K::FIELD_NAME, K::WORD),
+        K::NUMBER_TOKEN if assigned_word(p, 0) => wrap(p, K::FIELD_NAME, K::WORD),
         K::TAG_TOKEN => wrap(p, K::TAG, K::TAG_TOKEN),
         K::STRING_TOKEN => wrap(p, K::STRING, K::STRING_TOKEN),
         _ => {
@@ -364,7 +369,9 @@ enum Next {
 #[inline(never)]
 fn classify(p: &Parser<'_>, prev: Option<Step>) -> Next {
     let after_filter = prev == Some(Step::Filter);
-    if assign_at(p) && (!after_filter || assigned_after_filter(p)) {
+    if assign_at(p)
+        && (!after_filter || kind(p, 0) != K::STRING_TOKEN && assigned_after_filter(p))
+    {
         return Next::Assignment;
     }
     match kind(p, 0) {
@@ -432,7 +439,8 @@ fn unexpected(p: &mut Parser<'_>) {
 /// may follow (not inside parentheses).
 fn continues_chain(p: &Parser<'_>, steps: bool) -> bool {
     match kind(p, 0) {
-        _ if assigned_after_filter(p) => false,
+        K::ASSIGN_FIELD_TOKEN => false,
+        K::WORD | K::NUMBER_TOKEN | K::TAG_TOKEN if assigned_after_filter(p) => false,
         K::WORD => {
             // `case` starts a step; inside parentheses there are no steps, it is a word.
             if reserved(p, 0).is_some_and(|k| k != K::NOT_KW) || (steps && word(p, 0, "case")) {
