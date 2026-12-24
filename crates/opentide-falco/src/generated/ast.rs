@@ -1246,9 +1246,13 @@ impl ComparisonOperator {
     pub fn symbol(&self) -> Option<SyntaxToken> {
         support::token_in(&self.syntax, &[T![=], T![other]])
     }
-    /// The token child.
+    /// The token child, after `symbol`.
     pub fn second(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![=])
+        support::token_between(
+            &self.syntax,
+            support::after(self.symbol())..support::END,
+            &[T![=]],
+        )
     }
 }
 

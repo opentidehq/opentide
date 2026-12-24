@@ -6,7 +6,9 @@
 
 mod common;
 
+use opentide_exabeam::ast;
 use opentide_exabeam::{debug_accessor_visits, debug_conformance, debug_parse};
+use opentide_parse::ast::AstNode;
 use opentide_parse::conformance::{Visits, assert_accessors};
 
 /// Every text whose tree has no error node: no syntax error, and not a query
@@ -61,4 +63,23 @@ fn every_accessor_agrees_with_the_grammar() {
         visits.merge(debug_accessor_visits(&text));
     }
     assert_accessors(&visits, opentide_exabeam::ast::RULES, UNREACHABLE);
+}
+
+/// A call's arguments are what is between its parentheses: they began with
+/// the function's name, a word as they may be (#4970).
+#[test]
+fn a_calls_arguments_do_not_include_its_name() {
+    let calls: Vec<Vec<String>> = opentide_exabeam::syntax_tree("user:f(\"a\", b) AND host:g()")
+        .into_iter()
+        .flat_map(|root| root.descendants())
+        .filter_map(ast::Call::cast)
+        .map(|call| {
+            call.word_token()
+                .into_iter()
+                .chain(call.arguments())
+                .map(|token| token.text().to_owned())
+                .collect()
+        })
+        .collect();
+    assert_eq!(calls, [vec!["f", "\"a\"", ",", "b"], vec!["g"]]);
 }

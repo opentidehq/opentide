@@ -176,6 +176,40 @@ fn tokens_in_is_every_token_of_the_kinds_directly_under_the_parent() {
     assert_eq!(texts(&[]), [] as [String; 0]);
 }
 
+/// The bounds of a field that shares its token kind with another: `START`
+/// and `END` are the node's, and a missing mark leaves nothing, but for
+/// `after_any`.
+#[test]
+fn tokens_between_reads_only_what_stands_in_its_bounds() {
+    let mut b = GreenNodeBuilder::new();
+    b.start_node(ROOT);
+    for (kind, text) in [(WORD, "a"), (SEMI, ";"), (WORD, "b"), (WORD, "c")] {
+        b.token(kind, text);
+    }
+    b.finish_node();
+    let root = Node::new_root(b.finish());
+    let semi = || support::token(&root, SEMI);
+    let none = || support::token(&root, WS);
+    let words = |bounds| -> String {
+        support::tokens_between(&root, bounds, &[WORD])
+            .iter()
+            .map(|token| token.text().to_owned())
+            .collect()
+    };
+    assert_eq!(words(support::START..support::END), "abc");
+    assert_eq!(words(support::after(semi())..support::END), "bc");
+    assert_eq!(words(support::after_any(semi())..support::END), "bc");
+    assert_eq!(words(support::START..support::before(semi())), "a");
+    assert_eq!(words(support::after(none())..support::END), "");
+    assert_eq!(words(support::after_any(none())..support::END), "abc");
+    assert_eq!(words(support::START..support::before(none())), "");
+    let first = support::token_between(&root, support::after(semi())..support::END, &[WORD]);
+    assert_eq!(
+        first.map(|token| token.text().to_owned()).as_deref(),
+        Some("b")
+    );
+}
+
 #[test]
 fn an_exhausted_iterator_stays_exhausted() {
     let root = tree();

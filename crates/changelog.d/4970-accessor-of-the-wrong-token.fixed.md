@@ -1,0 +1,2 @@
+#### `opentide-exabeam`, `opentide-falco`, `opentide-kql`, `opentide-s1ql`, `opentide-sigma`
+- **Tree accessors no longer return another child's token** ([#4970](https://github.com/opentidehq/opentide/issues/4970)). Where a node has two children of the same token kind, the second one's accessor returned the first. `Call::arguments` in Exabeam began with the function's name, and `Aggregation::group` in Sigma was the counted field.

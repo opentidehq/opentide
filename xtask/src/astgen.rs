@@ -196,6 +196,29 @@ enum Shape {
 struct Field {
     name: String,
     shape: Shape,
+    /// Where in the node a token field's tokens stand, when another field
+    /// reads tokens of the same kind.
+    bounds: Bounds,
+}
+
+/// The part of a node a token field reads: what is between two other fields,
+/// each named by its accessor.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Bounds {
+    from: Option<Start>,
+    /// The field before which every token of this one stands. Without it in
+    /// the tree, this field is absent too.
+    to: Option<String>,
+}
+
+/// The field after which a token field starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Start {
+    /// One that is there whenever the bounded field is.
+    Present(String),
+    /// One that is there whenever the tokens to pass over are: without it,
+    /// the field starts where the node does.
+    IfAny(String),
 }
 
 /// One place a node or token occurs in a rule.
@@ -207,6 +230,25 @@ struct Occurrence {
     /// Under a `?`, a `*` or an alternative: it may be absent, so a count of
     /// the children before it is no index.
     loose: bool,
+    /// The `?`, `*` and alternatives it is under, outermost first, each by
+    /// its number in the rule.
+    under: Vec<usize>,
+}
+
+impl Occurrence {
+    /// Whether this child is there whenever `other` is: it is under nothing
+    /// that `other` is not under.
+    fn is_there_with(&self, other: &Self) -> bool {
+        other.under.starts_with(&self.under)
+    }
+
+    /// Whether the two may be tokens of one kind.
+    fn shares_a_token(&self, other: &Self) -> bool {
+        match (&self.target, &other.target) {
+            (Target::Tokens(a), Target::Tokens(b)) => a.iter().any(|t| b.contains(t)),
+            _ => false,
+        }
+    }
 }
 
 enum Target {
@@ -219,6 +261,7 @@ fn occurrences(
     rule: &Rule,
     label: Option<&str>,
     (many, loose): (bool, bool),
+    (under, choices): (&[usize], &mut usize),
     out: &mut Vec<Occurrence>,
 ) -> Result<()> {
     let occur = |target| Occurrence {
@@ -226,7 +269,9 @@ fn occurrences(
         target,
         many,
         loose,
+        under: under.to_vec(),
     };
+    let whole = rule;
     match rule {
         Rule::Labeled { label, rule } => match unwrap_optional(rule) {
             // `label:('a' | 'b')`, and the same under `?` or `*`: one field
@@ -250,6 +295,11 @@ fn occurrences(
                     target: Target::Tokens(tokens),
                     many: many || repeated,
                     loose: loose || optional,
+                    under: if optional {
+                        one_more(under, choices)
+                    } else {
+                        under.to_vec()
+                    },
                 });
             }
             // A sequence or a choice with a node in it is refused under `?`
@@ -258,24 +308,55 @@ fn occurrences(
                 "label `{label}` names {}: label one node or token, or a choice of tokens",
                 render(grammar, rule, false)
             ),
-            _ => occurrences(grammar, rule, Some(label), (many, loose), out)?,
+            _ => occurrences(
+                grammar,
+                rule,
+                Some(label),
+                (many, loose),
+                (under, choices),
+                out,
+            )?,
         },
         Rule::Node(node) => out.push(occur(Target::Node(*node))),
         Rule::Token(token) => out.push(occur(Target::Tokens(vec![*token]))),
         Rule::Seq(rules) => {
             for rule in rules {
-                occurrences(grammar, rule, label, (many, loose), out)?;
+                occurrences(
+                    grammar,
+                    rule,
+                    label,
+                    (many, loose),
+                    (under, &mut *choices),
+                    out,
+                )?;
             }
         }
         Rule::Alt(rules) => {
             for rule in rules {
-                occurrences(grammar, rule, label, (many, true), out)?;
+                let under = one_more(under, choices);
+                occurrences(
+                    grammar,
+                    rule,
+                    label,
+                    (many, true),
+                    (&under, &mut *choices),
+                    out,
+                )?;
             }
         }
-        Rule::Opt(rule) => occurrences(grammar, rule, label, (many, true), out)?,
-        Rule::Rep(rule) => occurrences(grammar, rule, label, (true, true), out)?,
+        Rule::Opt(rule) | Rule::Rep(rule) => {
+            let many = many || matches!(whole, Rule::Rep(_));
+            let under = one_more(under, choices);
+            occurrences(grammar, rule, label, (many, true), (&under, choices), out)?;
+        }
     }
     Ok(())
+}
+
+/// The choices of `under`, and one that no other child is under.
+fn one_more(under: &[usize], choices: &mut usize) -> Vec<usize> {
+    *choices += 1;
+    [under, &[*choices]].concat()
 }
 
 /// The rule under any `?` and `*`, whether there was one, and whether one
@@ -298,6 +379,7 @@ fn fields(grammar: &Grammar, node: Node) -> Result<Vec<Field>> {
         &grammar[node].rule,
         None,
         (false, false),
+        (&[], &mut 0),
         &mut found,
     )?;
     let mut by_node: BTreeMap<Node, Vec<(usize, &Occurrence)>> = BTreeMap::new();
@@ -344,12 +426,14 @@ fn fields(grammar: &Grammar, node: Node) -> Result<Vec<Field>> {
                                 tokens: tokens.clone(),
                                 many: occ.many,
                             },
+                            bounds: Bounds::default(),
                         },
                     ));
                 }
             }
         }
     }
+    bound_tokens(&found, &mut fields)?;
     // Nodes whose castable sets overlap (an enum and a member, two enums
     // sharing one) are one type to `support::child`, which selects by
     // `can_cast`: they form one group, indexed together.
@@ -381,6 +465,115 @@ fn fields(grammar: &Grammar, node: Node) -> Result<Vec<Field>> {
     Ok(fields)
 }
 
+/// Sets the [`Bounds`] of the token fields that share a token kind with
+/// another one. Unbounded, `f(a)` read by `'word' '(' arguments:'word'* ')'`
+/// has the name `f` for its first argument (#4970), and `count() by host` has
+/// `host` for its optional field. Refused where no bound tells them apart.
+fn bound_tokens(found: &[Occurrence], fields: &mut [(usize, Field)]) -> Result<()> {
+    // Which field each occurrence belongs to: a token's by its name.
+    let owner: Vec<Option<usize>> = found
+        .iter()
+        .map(|occ| {
+            let Target::Tokens(tokens) = &occ.target else {
+                return None;
+            };
+            fields.iter().position(|(first, field)| {
+                let Shape::Tokens { tokens: known, .. } = &field.shape else {
+                    return false;
+                };
+                found[*first].label == occ.label && tokens.iter().all(|t| known.contains(t))
+            })
+        })
+        .collect();
+    let places: Vec<Vec<usize>> = (0..fields.len())
+        .map(|field| {
+            (0..found.len())
+                .filter(|at| owner[*at] == Some(field))
+                .collect()
+        })
+        .collect();
+    // A field that can mark a place: one token, at one place of the rule.
+    let marks = |field: usize| places[field].len() == 1 && !found[places[field][0]].many;
+    // Left to right, so that the fields before one have their bounds.
+    for field in 0..fields.len() {
+        let name = fields[field].1.name.clone();
+        let clashes: Vec<usize> = (0..found.len())
+            .filter(|at| !places[field].contains(at))
+            .filter(|at| {
+                places[field]
+                    .iter()
+                    .any(|own| found[*own].shares_a_token(&found[*at]))
+            })
+            .collect();
+        let (Some(&first), Some(&last)) = (places[field].first(), places[field].last()) else {
+            continue;
+        };
+        let unclear = || {
+            anyhow!(
+                "`{name}` and another child may be tokens of one kind, and the generator cannot \
+                 tell which is which: put one of them in a node of its own"
+            )
+        };
+        let one = (first == last).then(|| &found[first]);
+        let before: Vec<usize> = clashes.iter().copied().filter(|at| *at < last).collect();
+        if let Some(&nearest) = before.last() {
+            let own = one.ok_or_else(unclear)?;
+            // The nearest field that stands after all of those tokens (or is
+            // the last of them), and is there when this field is, or else
+            // whenever one of them is.
+            let candidates: Vec<usize> = (0..fields.len())
+                .filter(|other| marks(*other) && fields[*other].1.bounds.to.is_none())
+                .filter(|other| (nearest..first).contains(&places[*other][0]))
+                .collect();
+            let named = |other: &usize| fields[*other].1.name.clone();
+            let last_of = |holds: &dyn Fn(&Occurrence) -> bool| {
+                candidates
+                    .iter()
+                    .filter(|other| holds(&found[places[**other][0]]))
+                    .max_by_key(|other| places[**other][0])
+                    .map(named)
+            };
+            let from = last_of(&|mark| mark.is_there_with(own))
+                .map(Start::Present)
+                .or_else(|| {
+                    last_of(&|mark| before.iter().all(|at| mark.is_there_with(&found[*at])))
+                        .map(Start::IfAny)
+                })
+                .ok_or_else(unclear)?;
+            fields[field].1.bounds.from = Some(from);
+        }
+        // A later token is taken for this field's when this one may be
+        // absent beside it, or when every token is read.
+        let many = matches!(
+            &fields[field].1.shape,
+            Shape::Tokens { tokens, many: true } if tokens.len() > 1
+        );
+        let after = clashes
+            .iter()
+            .copied()
+            .filter(|at| *at > first)
+            .find(|at| many || !found[first].is_there_with(&found[*at]));
+        if let Some(next) = after {
+            let own = one.ok_or_else(unclear)?;
+            let to = (0..fields.len())
+                .filter(|other| marks(*other) && (first + 1..next).contains(&places[*other][0]))
+                .filter(|other| found[places[*other][0]].is_there_with(own))
+                // One that needs no bounds itself: nothing shares its kinds
+                // before it.
+                .find(|other| {
+                    let mark = places[*other][0];
+                    !found[..mark]
+                        .iter()
+                        .any(|occ| occ.shares_a_token(&found[mark]))
+                })
+                .map(|other| fields[other].1.name.clone())
+                .ok_or_else(unclear)?;
+            fields[field].1.bounds.to = Some(to);
+        }
+    }
+    Ok(())
+}
+
 /// The accessors of one group of overlapping node types (`fields`).
 fn group_fields(
     grammar: &Grammar,
@@ -404,6 +597,7 @@ fn group_fields(
             nth,
             many,
         },
+        bounds: Bounds::default(),
     };
     if let [(_, occ, n)] = occs.as_slice() {
         let ty = ty_of(*n);
@@ -512,7 +706,10 @@ fn emit_struct(grammar: &Grammar, node: Node, fields: &[Field]) -> Result<String
                 // A choice under `*` reads every token: the first alone
                 // would hide the other kinds (`a * b / c`). One repeated kind
                 // keeps its first-token accessor.
-                if *many && kinds.len() > 1 {
+                let many = *many && kinds.len() > 1;
+                if field.bounds != Bounds::default() {
+                    bounded(field, &kinds, many)
+                } else if many {
                     format!(
                         "/// The token children, in order.\n\
                          pub fn {fname}(&self) -> Vec<SyntaxToken> {{ support::tokens_in(&self.syntax, &[{}]) }}\n",
@@ -533,6 +730,40 @@ fn emit_struct(grammar: &Grammar, node: Node, fields: &[Field]) -> Result<String
         };
     }
     Ok(out + "}\n\n")
+}
+
+/// The accessor of a token field with [`Bounds`].
+fn bounded(field: &Field, kinds: &[String], many: bool) -> String {
+    let fname = &field.name;
+    let (from, after) = match &field.bounds.from {
+        None => ("support::START".to_owned(), String::new()),
+        Some(Start::Present(name)) => (
+            format!("support::after(self.{name}())"),
+            format!(", after `{name}`"),
+        ),
+        Some(Start::IfAny(name)) => (
+            format!("support::after_any(self.{name}())"),
+            format!(", after any `{name}`"),
+        ),
+    };
+    let (to, before) = match &field.bounds.to {
+        None => ("support::END".to_owned(), String::new()),
+        Some(name) => (
+            format!("support::before(self.{name}())"),
+            format!(", before `{name}`"),
+        ),
+    };
+    let (what, returns, function) = if many {
+        ("children, in order", "Vec<SyntaxToken>", "tokens_between")
+    } else {
+        ("child", "Option<SyntaxToken>", "token_between")
+    };
+    format!(
+        "/// The token {what}{after}{before}.\n\
+         pub fn {fname}(&self) -> {returns} {{ \
+         support::{function}(&self.syntax, {from}..{to}, &[{}]) }}\n",
+        kinds.join(", ")
+    )
 }
 
 /// The kinds a child of type `ty` may have, as the `&[u16]` the probe takes:
