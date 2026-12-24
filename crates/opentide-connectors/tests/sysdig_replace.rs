@@ -333,7 +333,10 @@ fn deploy(stand: &Stand, rule: &RuleDeploy) -> (RuleOutcome, Vec<String>) {
 }
 
 /// *run* against *stand*, served, and the requests sent.
-fn deploy_with<T>(stand: &Stand, run: impl FnOnce(TenantContext<'_>) -> T) -> (T, Vec<String>) {
+fn deploy_with<T>(
+    stand: &(impl wiremock::Respond + Clone + 'static),
+    run: impl FnOnce(TenantContext<'_>) -> T,
+) -> (T, Vec<String>) {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(
@@ -1453,6 +1456,250 @@ fn sysdig_a_pending_tuning_that_becomes_a_rule_joins_no_tuned_rule() {
     assert_eq!(outcome.binding, Some(Recorded::new(THIRD, vec![7])));
     assert_eq!(stand.names(7), json!([THIRD]), "{sent:?}");
     assert_eq!(stand.rules(), [10, 11, 44]);
+}
+
+/// The tuning 43 of [`NEW`], whose replacement of the rule 42 is pending, on
+/// a tenant where 42 still runs in policy 7: what a deploy that stopped before
+/// it retired 42 leaves (#4627).
+fn half_tuned() -> Stand {
+    let stand = Stand::new(&[OLD], &[]);
+    stand.hold(42, OLD, false).hold(43, NEW, true);
+    stand.hold(11, NEW, false);
+    stand.0.lock().unwrap().next_id = 44;
+    stand
+}
+
+/// *rule* bound to the tuning of [`half_tuned`].
+fn half_tuned_binding(mut rule: RuleDeploy) -> RuleDeploy {
+    rule.recorded = Some(
+        Recorded::new(NEW, Vec::new())
+            .with_tuning(true)
+            .replacing(Some(old())),
+    );
+    rule
+}
+
+/// #4627: a rule became a tuning, whose deploy stopped before it retired the
+/// rule, then a rule of its own again under a third name. The old rule runs
+/// until the new one has joined its policies: whatever step fails, one of the
+/// block's rules is in policy 7.
+#[test]
+fn sysdig_a_rule_turned_tuning_and_back_is_never_in_no_policy() {
+    // (what fails, the rules left, policy 7's names, the id bound after)
+    type Fails = Option<(&'static str, &'static str)>;
+    type Case = (Fails, &'static [i64], Value, &'static str, Option<Replaced>);
+    let cases: [Case; 5] = [
+        (None, &[11, 44], json!([NEWER]), "44", None),
+        // The tuning's delete: nothing changed.
+        (
+            Some(("DELETE", "/api/secure/rules/43")),
+            &[11, 42, 43],
+            json!([OLD]),
+            "43",
+            Some(old()),
+        ),
+        // The create, once the tuning is gone: the old rule is bound again.
+        (
+            Some(("POST", "/api/secure/rules")),
+            &[11, 42],
+            json!([OLD]),
+            "42",
+            None,
+        ),
+        // The join: the old rule still runs, and the replacement is pending.
+        (
+            Some(("PUT", "/api/v2/policies/7")),
+            &[11, 42, 44],
+            json!([OLD]),
+            "44",
+            Some(old()),
+        ),
+        (
+            Some(("DELETE", "/api/secure/rules/42")),
+            &[11, 42, 44],
+            json!([NEWER]),
+            "44",
+            Some(old()),
+        ),
+    ];
+    for (fails, rules, names, bound, replaces) in cases {
+        let stand = half_tuned();
+        if let Some((method, path)) = fails {
+            stand.fail(method, path, 500, r#"{"message":"boom"}"#, 1);
+        }
+        let rule = half_tuned_binding(update("43", NEWER, &["7"]));
+        let (outcome, sent) = deploy(&stand, &rule);
+        assert_eq!(outcome.failure.is_some(), fails.is_some(), "{sent:?}");
+        assert_eq!(stand.rules(), rules, "{fails:?}: {sent:?}");
+        assert_eq!(stand.names(7), names, "{fails:?}: {sent:?}");
+        assert_eq!(outcome.replaces, replaces, "{fails:?}");
+        let state = match &outcome.state {
+            IdChange::Record(id) => id.as_str(),
+            IdChange::Keep => "43",
+            IdChange::Forget => "",
+        };
+        assert_eq!(state, bound, "{fails:?}");
+
+        // The next deploy, from what was recorded, ends it.
+        let mut next = update(bound, NEWER, &["7"]);
+        next.recorded = outcome.binding.or(rule.recorded);
+        let (outcome, sent) = deploy(&stand, &next);
+        assert_eq!(outcome.failure, None, "{fails:?}: {sent:?}");
+        assert_eq!(outcome.replaces, None, "{fails:?}");
+        assert_eq!(stand.names(7), json!([NEWER]), "{fails:?}: {sent:?}");
+        assert_eq!(stand.rules().len(), 2, "{fails:?}: {sent:?}");
+    }
+}
+
+/// #4627: what the preflight of the block's rule refuses (its name taken, its
+/// policy missing) is refused before any write, the old rule still running.
+#[test]
+fn sysdig_a_rule_turned_tuning_and_back_is_preflighted_before_any_write() {
+    for (policy, taken, code) in [
+        ("7", true, sysdig::RULE_NAME_TAKEN),
+        ("404", false, sysdig::POLICY_MISSING),
+    ] {
+        let stand = half_tuned();
+        if taken {
+            stand.hold(50, NEWER, false);
+        }
+        let rule = half_tuned_binding(update("43", NEWER, &[policy]));
+        let before = stand.rules();
+        let (outcome, sent) = deploy(&stand, &rule);
+        assert_eq!(outcome.failure.unwrap().code, code);
+        assert_eq!(outcome.state, IdChange::Keep);
+        assert_eq!(outcome.replaces, Some(old()));
+        assert!(sent.iter().all(|line| line.starts_with("GET")), "{sent:?}");
+        assert_eq!(stand.rules(), before);
+        assert_eq!(stand.names(7), json!([OLD]));
+    }
+}
+
+/// #4627: back under its first name, the rule is the one that still runs: it
+/// is taken again, updated, and only the tuning is deleted.
+#[test]
+fn sysdig_a_rule_turned_tuning_and_back_under_its_name_is_taken_again() {
+    let stand = half_tuned();
+    let rule = half_tuned_binding(update("43", OLD, &["7"]));
+    let (outcome, sent) = deploy(&stand, &rule);
+    assert_eq!(outcome.failure, None, "{sent:?}");
+    assert_eq!(outcome.state, IdChange::Record("42".to_owned()));
+    assert_eq!(outcome.binding, Some(Recorded::new(OLD, vec![7])));
+    assert_eq!(outcome.ended, retired("43"));
+    assert_eq!(stand.rules(), [11, 42]);
+    assert_eq!(stand.names(7), json!([OLD]));
+    assert!(
+        !sent
+            .iter()
+            .any(|line| line.starts_with("POST") || line.starts_with("PUT /api/v2/policies")),
+        "{sent:?}"
+    );
+}
+
+/// #4627: when the old rule left its policies already, or is gone, there is
+/// none to keep: the pending replacement is finished as before.
+#[test]
+fn sysdig_a_rule_turned_tuning_and_back_finishes_what_the_old_rule_left() {
+    for gone in [false, true] {
+        let stand = Stand::new(&[], &[]);
+        stand.hold(43, NEW, true).hold(11, NEW, false);
+        if !gone {
+            stand.hold(42, OLD, false);
+        }
+        stand.0.lock().unwrap().next_id = 44;
+        let rule = half_tuned_binding(update("43", NEWER, &["7"]));
+        let (outcome, sent) = deploy(&stand, &rule);
+        assert_eq!(outcome.failure, None, "{sent:?}");
+        assert_eq!(outcome.state, IdChange::Record("44".to_owned()));
+        assert_eq!(stand.rules(), [11, 44], "{sent:?}");
+        assert_eq!(stand.names(7), json!([NEWER]));
+    }
+}
+
+/// #4627 the other way: a renamed rule whose join failed becomes a tuning
+/// whose name a hand-made one holds. The old rule, the only one in a policy,
+/// is not retired for a tuning that is not made.
+#[test]
+fn sysdig_a_half_renamed_rule_turned_tuning_keeps_the_rule_that_runs() {
+    for taken in [true, false] {
+        let stand = Stand::new(&[OLD], &[]);
+        stand.hold(42, OLD, false).hold(43, NEW, false);
+        stand.hold(12, NEWER, false);
+        if taken {
+            stand.hold(50, NEWER, true);
+        }
+        stand.0.lock().unwrap().next_id = 60;
+        let mut request = DeployRequest::new(
+            "43",
+            Operation::Update,
+            serde_json::to_vec(&body(NEWER, true)).unwrap(),
+        )
+        .with_recorded(Some(pending(&[])))
+        .marked("00000000-0000-4000-8099-000000000042", Vec::new());
+        request.policies = Some(Vec::new());
+        let platform = sysdig::Sysdig::default();
+        let deployer = platform.deployer().unwrap();
+        let (done, sent) = deploy_with(&stand, |cx| {
+            block_on(deployer.deploy(cx, &request)).unwrap()
+        });
+        if taken {
+            assert_eq!(done.unwrap_err().failure.code, sysdig::RULE_NAME_TAKEN);
+            assert_eq!(stand.names(7), json!([OLD]), "{sent:?}");
+            assert_eq!(stand.rules(), [12, 42, 43, 50]);
+        } else {
+            assert_eq!(done.unwrap().remote_id.as_deref(), Some("60"), "{sent:?}");
+            assert_eq!(stand.rules(), [12, 60], "{sent:?}");
+            assert_eq!(stand.names(7), json!([]));
+        }
+    }
+}
+
+/// A pending replacement whose new rule was deleted by hand, the block back
+/// under the old rule's name: the old rule is found by its marker, updated or
+/// disabled, and is not then retired as the one replaced.
+#[test]
+fn sysdig_the_old_rule_found_in_place_of_a_lost_new_one_is_kept() {
+    const UUID: &str = "00000000-0000-4000-8099-000000000042";
+    for (tuning, operation) in [
+        (false, Operation::Update),
+        (true, Operation::Update),
+        (false, Operation::Disable),
+        (true, Operation::Disable),
+    ] {
+        let held: &[i64] = if operation == Operation::Disable {
+            &[]
+        } else {
+            &[7]
+        };
+        let stand = Stand::new(&[OLD], &[]);
+        stand.hold(42, OLD, false);
+        stand.0.lock().unwrap().rules.get_mut(&42).unwrap()["tags"] =
+            json!([format!("opentide_uuid:{UUID}")]);
+        let request = DeployRequest::new(
+            "43",
+            operation,
+            serde_json::to_vec(&body(OLD, false)).unwrap(),
+        )
+        .with_policies(Some(vec!["7".to_owned()]))
+        .with_recorded(Some(
+            Recorded::new(NEW, Vec::new())
+                .with_tuning(tuning)
+                .replacing(Some(old())),
+        ))
+        .marked(UUID, Vec::new());
+        let platform = sysdig::Sysdig::default();
+        let deployer = platform.deployer().unwrap();
+        let (done, sent) = deploy_with(&stand, |cx| {
+            block_on(deployer.deploy(cx, &request)).unwrap()
+        });
+        let done = done.unwrap();
+        assert_eq!(stand.rules(), [42], "{sent:?}");
+        let names: &[&str] = if held.is_empty() { &[] } else { &[OLD] };
+        assert_eq!(stand.names(7), json!(names), "{sent:?}");
+        let bound = done.sysdig().unwrap();
+        assert_eq!(bound.id, "42");
+        assert_eq!(bound.recorded, Recorded::new(OLD, held));
+    }
 }
 
 /// #4626 with nothing failed before: a run that keeps the bound rule leaves
@@ -2752,4 +2999,384 @@ fn sysdig_a_kept_rename_to_a_marked_rule_leaves_the_earlier_rule_in_its_policies
     assert_eq!(done.unwrap().remote_id.as_deref(), Some("44"));
     assert_eq!(stand.names(7), json!([OLD, NEW]), "{sent:?}");
     assert_eq!(stand.names(9), json!([NEW, NEWER]), "{sent:?}");
+}
+
+/// Every history of one rule's production deploys on a stand-in tenant, each
+/// deploy whole or cut short at any of its writes: the block is one of two
+/// rules, one of two tunings, or one of them disabled, and each deploy starts from
+/// what the last one recorded (#4626, #4627).
+mod histories {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    const UUID: &str = "00000000-0000-4000-8099-000000000042";
+    /// The tuned rules, Sysdig's: in no policy, never touched.
+    const BASES: [(i64, &str); 2] = [(11, "Base one"), (12, "Base two")];
+
+    /// A block: its name, whether it is a tuning, whether it is disabled.
+    type Block = (&'static str, bool, bool);
+    const BLOCKS: [Block; 6] = [
+        (OLD, false, false),
+        (NEW, false, false),
+        ("Base one", true, false),
+        ("Base two", true, false),
+        (NEW, false, true),
+        ("Base one", true, true),
+    ];
+
+    /// How a write is cut short: refused, or done with its answer lost.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Cut {
+        Refused,
+        Answer,
+    }
+
+    /// A binding: the rule's id, name and policies, whether it is a tuning,
+    /// and the id, name and kind of the rule it replaces.
+    type Bound = (
+        String,
+        String,
+        Vec<i64>,
+        bool,
+        Option<(String, String, bool)>,
+    );
+
+    /// The tenant's rules and policy 7's names, and the binding.
+    #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    struct World {
+        rules: BTreeMap<i64, (String, bool)>,
+        names: Vec<String>,
+        binding: Option<Bound>,
+    }
+
+    impl World {
+        /// The rules that are the block's own, in place of [`BASES`].
+        fn own(&self) -> BTreeSet<i64> {
+            let bases = BASES.map(|(id, _)| id);
+            let own = self.rules.keys().filter(|id| !bases.contains(id));
+            own.copied().collect()
+        }
+
+        /// The same world with its own ids counted from 42, in their order, so
+        /// that the worlds are finitely many.
+        fn renumbered(mut self) -> Self {
+            let mut ids = self.own();
+            ids.extend(self.named());
+            let to = |id: i64| match ids.iter().position(|held| *held == id) {
+                Some(at) => 42 + i64::try_from(at).unwrap(),
+                None => id,
+            };
+            let text = |id: &mut String| *id = to(id.parse().unwrap()).to_string();
+            self.rules = (self.rules.into_iter())
+                .map(|(id, rule)| (to(id), rule))
+                .collect();
+            if let Some(binding) = &mut self.binding {
+                text(&mut binding.0);
+                if let Some(old) = &mut binding.4 {
+                    text(&mut old.0);
+                }
+            }
+            self
+        }
+
+        /// The same world once a person deletes the rule *id*, out of its
+        /// policy first unless it is a tuning.
+        fn without(&self, id: i64) -> Self {
+            let mut world = self.clone();
+            if let Some((name, false)) = world.rules.remove(&id) {
+                world.names.retain(|held| *held != name);
+            }
+            world
+        }
+
+        /// The ids the binding names: the rule's, and the one it replaces.
+        fn named(&self) -> BTreeSet<i64> {
+            (self.binding.iter())
+                .flat_map(|(id, .., old)| [Some(id), old.as_ref().map(|old| &old.0)])
+                .flatten()
+                .map(|id| id.parse().unwrap())
+                .collect()
+        }
+
+        /// Whether one of the block's own rules, not a tuning, is in policy 7.
+        fn rule_runs(&self) -> bool {
+            self.own().iter().any(|id| {
+                let (name, tuning) = &self.rules[id];
+                !tuning && self.names.contains(name)
+            })
+        }
+
+        /// Whether one of them runs, a tuning included.
+        fn runs(&self) -> bool {
+            self.rule_runs() || self.own().iter().any(|id| self.rules[id].1)
+        }
+    }
+
+    /// The tenant of *stand*, with no binding.
+    fn seen(stand: &Held) -> World {
+        let rule = |rule: &Value| {
+            let name = rule["name"].as_str().unwrap().to_owned();
+            (name, rule["details"]["append"] == true)
+        };
+        let mut names: Vec<String> =
+            serde_json::from_value(stand.policies[&7]["ruleNames"].clone()).unwrap();
+        names.sort();
+        World {
+            rules: stand
+                .rules
+                .iter()
+                .map(|(id, held)| (*id, rule(held)))
+                .collect(),
+            names,
+            binding: None,
+        }
+    }
+
+    /// The one tenant every world is put on: [`Stand`], cutting its *n*th
+    /// write short, and what the tenant held after each write.
+    #[derive(Clone, Default)]
+    struct Cutting {
+        stand: Stand,
+        at: Arc<Mutex<Option<(usize, Cut)>>>,
+        writes: Arc<Mutex<Vec<World>>>,
+    }
+
+    impl wiremock::Respond for Cutting {
+        fn respond(&self, request: &wiremock::Request) -> wiremock::ResponseTemplate {
+            if request.method.as_str() == "GET" {
+                return self.stand.respond(request);
+            }
+            let mut writes = self.writes.lock().unwrap();
+            let cut = (*self.at.lock().unwrap())
+                .filter(|(at, _)| *at == writes.len())
+                .map(|(_, cut)| cut);
+            // A create whose answer is lost is `sysdig_create_unconfirmed`, not
+            // this test's: a tuning's cannot be found again.
+            let cut = cut.map(|cut| match request.method.as_str() {
+                "POST" => Cut::Refused,
+                _ => cut,
+            });
+            let answer = match cut {
+                Some(Cut::Refused) => None,
+                _ => Some(self.stand.respond(request)),
+            };
+            writes.push(seen(&self.stand.0.lock().unwrap()));
+            match answer {
+                Some(answer) if cut.is_none() => answer,
+                _ => wiremock::ResponseTemplate::new(500).set_body_string(r#"{"message":"boom"}"#),
+            }
+        }
+    }
+
+    /// The request of *block* from *world*'s binding.
+    fn request(world: &World, (name, tuning, disabled): Block) -> DeployRequest {
+        let mut body = body(name, tuning);
+        if !tuning {
+            body["tags"] = json!([format!("opentide_uuid:{UUID}")]);
+        }
+        let body = serde_json::to_vec(&body).unwrap();
+        let request = match &world.binding {
+            Some((id, name, policies, tuning, replaces)) => {
+                let operation = if disabled {
+                    Operation::Disable
+                } else {
+                    Operation::Update
+                };
+                let replaces = replaces
+                    .as_ref()
+                    .map(|(id, name, tuning)| Replaced::new(id, name).with_tuning(*tuning));
+                DeployRequest::new(id, operation, body).with_recorded(Some(
+                    Recorded::new(name, policies.clone())
+                        .with_tuning(*tuning)
+                        .replacing(replaces),
+                ))
+            }
+            None => DeployRequest::new(UUID, Operation::Create, body).adopting(),
+        };
+        let bound = world.binding.iter().filter(|binding| binding.3);
+        request
+            .with_policies(Some(if tuning {
+                Vec::new()
+            } else {
+                vec!["7".to_owned()]
+            }))
+            .marked(UUID, Vec::new())
+            .with_tunings_bound(bound.map(|binding| binding.0.clone()).collect())
+    }
+
+    /// *world* after a deploy of *block* cut short *at* a write, what the
+    /// tenant held after each write, and its failure's code.
+    fn after(
+        tenant: &Cutting,
+        cx: TenantContext<'_>,
+        world: &World,
+        block: Block,
+        at: Option<(usize, Cut)>,
+    ) -> (World, Vec<World>, Option<String>) {
+        let names: Vec<&str> = world.names.iter().map(String::as_str).collect();
+        let stand = &tenant.stand;
+        *stand.0.lock().unwrap() = std::mem::take(&mut *Stand::new(&names, &[]).0.lock().unwrap());
+        *tenant.at.lock().unwrap() = at;
+        tenant.writes.lock().unwrap().clear();
+        for (id, (name, tuning)) in &world.rules {
+            stand.hold(*id, name, *tuning);
+            if !tuning {
+                stand.0.lock().unwrap().rules.get_mut(id).unwrap()["tags"] =
+                    json!([format!("opentide_uuid:{UUID}")]);
+            }
+        }
+        for (id, _) in BASES {
+            let mut held = stand.0.lock().unwrap();
+            let base = held.rules.get_mut(&id).unwrap();
+            base["tags"] = json!([]);
+            base["origin"] = json!("Sysdig");
+        }
+        // Never an id given before, as on Sysdig.
+        stand.0.lock().unwrap().next_id = 45;
+        let platform = sysdig::Sysdig::default();
+        let deployer = platform.deployer().unwrap();
+        let request = request(world, block);
+        let done = block_on(deployer.deploy(cx, &request)).unwrap();
+        let (outcome, code) = match done {
+            Ok(done) => (Some(done), None),
+            Err(error) => (
+                error.partial.map(|partial| *partial),
+                Some(error.failure.code.to_owned()),
+            ),
+        };
+        // A rule to disable that is gone: its id is forgotten.
+        let missing = code.as_deref() == Some("external_id_missing");
+        let mut left = seen(&stand.0.lock().unwrap());
+        left.binding.clone_from(&world.binding);
+        if let Some(outcome) = outcome {
+            if let Some(bound) = outcome.sysdig() {
+                let held = &bound.recorded;
+                left.binding = Some((
+                    bound.id.clone(),
+                    held.name.clone(),
+                    held.policies.clone(),
+                    held.tuning,
+                    (held.replaces.as_ref())
+                        .map(|old| (old.id.clone(), old.name.clone(), old.tuning)),
+                ));
+            } else if code.is_none() && outcome.remote_id.is_none() {
+                left.binding = None;
+            }
+        }
+        if missing {
+            left.binding = None;
+        }
+        let writes = tenant.writes.lock().unwrap().clone();
+        (left, writes, code.filter(|_| !missing))
+    }
+
+    /// Whatever the history: a rule that runs is retired only once another of
+    /// the block's runs, no rule is forgotten, the tuned rules join nothing,
+    /// and a whole deploy leaves the block's rule alone.
+    #[test]
+    fn sysdig_no_history_leaves_a_detection_in_no_policy() {
+        let bases = BASES.map(|(id, name)| (id, (name.to_owned(), false)));
+        let start = World {
+            rules: bases.into_iter().collect(),
+            names: Vec::new(),
+            binding: None,
+        };
+        let mut met = BTreeSet::from([start.clone()]);
+        let mut found = vec![(start, String::new())];
+        while !found.is_empty() {
+            // Each world's next ones, a few worlds at a time.
+            let next: Vec<(World, String)> = std::thread::scope(|scope| {
+                let share = found.len().div_ceil(4);
+                let walks: Vec<_> = found
+                    .chunks(share)
+                    .map(|worlds| scope.spawn(|| walk(worlds)))
+                    .collect();
+                walks
+                    .into_iter()
+                    .flat_map(|walk| walk.join().unwrap())
+                    .collect()
+            });
+            found = next
+                .into_iter()
+                .filter(|(world, _)| met.insert(world.clone()))
+                .collect();
+        }
+        assert!(met.len() > 100, "{} worlds", met.len());
+    }
+
+    /// The worlds one step after each of *worlds*, with the way there.
+    fn walk(worlds: &[(World, String)]) -> Vec<(World, String)> {
+        let tenant = Cutting::default();
+        let (next, _) = deploy_with(&tenant, |cx| {
+            let mut next = Vec::new();
+            for (world, path) in worlds {
+                for id in world.own() {
+                    let path = format!("{path}\n  {id} deleted by hand");
+                    next.push((world.without(id).renumbered(), path));
+                }
+                for block in BLOCKS {
+                    // Nothing to disable.
+                    if block.2 && world.binding.is_none() {
+                        continue;
+                    }
+                    let path = format!("{path}\n  {block:?}");
+                    next.extend(deploys(&tenant, cx, world, block, &path));
+                }
+            }
+            next
+        });
+        next
+    }
+
+    /// What *world* is after a deploy of *block*, whole and cut short at each
+    /// of its writes, each checked.
+    fn deploys(
+        tenant: &Cutting,
+        cx: TenantContext<'_>,
+        world: &World,
+        block: Block,
+        path: &str,
+    ) -> Vec<(World, String)> {
+        let (name, tuning, disabled) = block;
+        let whole = after(tenant, cx, world, block, None);
+        let (left, writes, code) = &whole;
+        assert_eq!(*code, None, "{path}\n{world:?}");
+        let own: Vec<_> = left.own().iter().map(|id| left.rules[id].clone()).collect();
+        // A rule to disable that is gone is not made again, and a tuning,
+        // which cannot be disabled, is removed.
+        let removed = disabled && tuning;
+        assert!(
+            own.is_empty() && disabled || own == [(name.to_owned(), tuning)] && !removed,
+            "{path}\n{left:?}"
+        );
+        let held: &[&str] = if tuning || disabled { &[] } else { &[name] };
+        assert_eq!(left.names, held, "{path}\n{left:?}");
+        let cuts: Vec<(usize, Cut)> = (0..writes.len())
+            .flat_map(|at| [(at, Cut::Refused), (at, Cut::Answer)])
+            .collect();
+        let mut next = Vec::new();
+        let cut = cuts.into_iter().map(|at| {
+            let (left, writes, _) = after(tenant, cx, world, block, Some(at));
+            (left, writes, format!("{path} {at:?}"))
+        });
+        let whole = (whole.0, whole.1, path.to_owned());
+        for (left, writes, path) in std::iter::once(whole).chain(cut) {
+            for held in writes.iter().chain([&left]) {
+                for (id, base) in BASES {
+                    assert!(held.rules.contains_key(&id), "{path}\n{held:?}");
+                    let joined = held.names.iter().any(|name| name == base);
+                    assert!(!joined, "{path}\n{held:?}");
+                }
+                let detects = held.runs() || !world.runs();
+                let in_policy = tuning || held.rule_runs() || !world.rule_runs();
+                assert!(
+                    disabled || detects && in_policy,
+                    "{path}\n{world:?}\n{held:?}"
+                );
+            }
+            assert!(left.own().is_subset(&left.named()), "{path}\n{left:?}");
+            next.push((left.renumbered(), path));
+        }
+        next
+    }
 }
