@@ -18,9 +18,9 @@ use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
-    BoxFuture, DeployEvent, DeployOutcome, DeployRequest, Deployer, LiveCheck, LiveValidator,
-    Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest, QueryRunner,
-    RULE_UNCHANGED, Row, TenantContext, kql_with_limit, probe_verdict,
+    BoxFuture, Completeness, DeployEvent, DeployOutcome, DeployRequest, Deployer, LiveCheck,
+    LiveValidator, Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest,
+    QueryRunner, RULE_UNCHANGED, Row, TenantContext, kql_with_limit, probe_verdict,
 };
 use crate::entra::{CredentialNames, FederationNames};
 use crate::error::ConnectorError;
@@ -418,20 +418,36 @@ impl Sentinel {
             return Err(query_failure(&answer, &tenant));
         }
         let Some((columns, rows, partial, warnings)) = result_of(&answer) else {
-            return Err(ConnectorError::refused(
+            return Err(crate::completeness::not_understood(
                 PLATFORM,
                 &tenant,
-                Some(answer.status),
-                format!("Log Analytics refused the query on {tenant}"),
+                format!("Log Analytics did not answer the search on {tenant} with its results"),
                 answer.not_json_detail(),
             ));
         };
+        // A partial answer holds its `error` and may hold no table.
+        crate::completeness::listing(&answer.body, "/tables", |table| {
+            table
+                .get("rows")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|rows| rows.iter().all(serde_json::Value::is_array))
+        })
+        .ok_or_else(|| crate::completeness::unanswered(PLATFORM, &tenant, "Log Analytics"))?;
+        let mut completeness = crate::completeness::error_beside_rows(
+            serde_json::from_slice::<Json>(&answer.body)
+                .ok()
+                .as_ref()
+                .and_then(|body| body.get("error")),
+        );
+        if partial && let Some(said) = warnings.first() {
+            completeness = Completeness::Partial(said.clone());
+        }
         let truncated = rows.len() > request.limit;
         Ok(QueryOutcome {
             columns,
             rows: rows.into_iter().take(request.limit).collect(),
             truncated,
-            partial,
+            completeness,
             warnings,
             vendor_query_id: None,
             sent: (sent != request.text.trim()).then_some(sent),
@@ -1086,6 +1102,7 @@ impl Deployer for Sentinel {
                 return Ok(DeployOutcome {
                     id_change: None,
                     sysdig: None,
+                    sysdig_beside: None,
                     events: if gone {
                         vec![
                             DeployEvent::new(crate::connector::RULE_GONE)
@@ -1122,6 +1139,7 @@ impl Deployer for Sentinel {
             Ok(DeployOutcome {
                 id_change: None,
                 sysdig: None,
+                sysdig_beside: None,
                 events: vec![
                     DeployEvent::new(event).with_field("rule_id", request.rule_id.clone()),
                 ],

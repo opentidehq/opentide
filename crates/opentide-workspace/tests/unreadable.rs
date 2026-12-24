@@ -151,12 +151,20 @@ fn a_state_folder_that_cannot_be_listed_is_refused() {
             denied: PathBuf::from(denied),
         }
     };
+    // Compared as paths: Windows writes the same one with backslashes.
+    let paths = |listed: Vec<String>| listed.into_iter().map(PathBuf::from).collect::<Vec<_>>();
     let error = Shard::load(&tree(states), ws, UUID).unwrap_err();
     assert!(error.to_string().contains("cannot be read"), "{error}");
-    assert_eq!(shard_bindings_whole(&tree(states), ws).1, [states]);
+    assert_eq!(
+        paths(shard_bindings_whole(&tree(states), ws).1),
+        [Path::new(states)]
+    );
     let error = DeploymentRecord::load(&tree(records), ws, UUID).unwrap_err();
     assert!(error.to_string().contains("cannot be read"), "{error}");
-    assert_eq!(inflight::record_bindings(&tree(records), ws).1, [records]);
+    assert_eq!(
+        paths(inflight::record_bindings(&tree(records), ws).1),
+        [Path::new(records)]
+    );
 
     // Folders that list, or that are not there, hold no ids.
     for fs in [

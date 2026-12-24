@@ -364,6 +364,13 @@ fn value_of(node: &SyntaxNode) -> Option<SyntaxNode> {
         .flatten()
 }
 
+/// The rows of `input` after an operator nothing is said of: columns may
+/// exist that the pass does not know.
+fn opened(mut input: Schema) -> Schema {
+    input.make_open();
+    input
+}
+
 /// What a call argument reads: its value for a named one, itself otherwise.
 fn argument_value(argument: &Slot<ast::Argument>) -> Option<SyntaxNode> {
     match argument {
@@ -551,10 +558,31 @@ impl<'a> Pass<'a> {
         let Some(source) = expr.tabular_source() else {
             return Schema::open();
         };
-        let mut schema = self.primary(&source, scope);
-        let start = schema.clone();
+        let source = self.primary(&source, scope);
+        self.stages(expr_span, expr.tabular_operators(), source, scope)
+    }
+
+    fn subquery(&mut self, node: &ast::Subquery, input: Schema, scope: &Scope) -> Schema {
+        self.deeper(PIPELINE, |pass| pass.subquery_at(node, input, scope))
+            .unwrap_or_else(Schema::open)
+    }
+
+    fn subquery_at(&mut self, node: &ast::Subquery, input: Schema, scope: &Scope) -> Schema {
+        self.stages(span(node.syntax()), node.tabular_operators(), input, scope)
+    }
+
+    /// Runs `operators` over the rows of `source`, and records the pipeline
+    /// they make at `at`.
+    fn stages(
+        &mut self,
+        at: ByteSpan,
+        operators: AstChildren<ast::TabularOperator>,
+        source: Schema,
+        scope: &Scope,
+    ) -> Schema {
+        let mut schema = source.clone();
         let mut stages = Vec::new();
-        for op in expr.tabular_operators() {
+        for op in operators {
             let input = schema;
             let output = self.operator(&op, input.clone(), scope);
             stages.push(Stage {
@@ -566,24 +594,86 @@ impl<'a> Pass<'a> {
             schema = output;
         }
         self.out.pipelines.push(Pipeline {
-            span: expr_span,
-            source: start,
+            span: at,
+            source,
             stages,
         });
         schema
     }
 
-    fn subquery(&mut self, node: &ast::Subquery, input: Schema, scope: &Scope) -> Schema {
-        self.deeper(PIPELINE, |pass| pass.subquery_at(node, input, scope))
-            .unwrap_or_else(Schema::open)
+    /// `fork`: each branch reads the operator's rows. It returns a table per
+    /// branch, so nothing is known of the columns after it.
+    fn fork(&mut self, fork: &ast::ForkOperator, input: Schema, scope: &Scope) -> Schema {
+        for branch in fork.fork_branches() {
+            if let Some(subquery) = branch.subquery() {
+                self.subquery(&subquery, input.clone(), scope);
+            }
+        }
+        opened(input)
     }
 
-    fn subquery_at(&mut self, node: &ast::Subquery, input: Schema, scope: &Scope) -> Schema {
-        let mut schema = input;
-        for op in node.tabular_operators() {
-            schema = self.operator(&op, schema, scope);
+    /// `facet`: the columns it groups by, then `with`'s operators over the
+    /// rows of each group. It returns a table per column and one per group.
+    fn facet(
+        &mut self,
+        facet: &ast::FacetOperator,
+        input: Schema,
+        scope: &Scope,
+        at: ByteSpan,
+    ) -> Schema {
+        // The accessor gives the first name only: the names are the node's
+        // own tokens.
+        let names = facet
+            .syntax()
+            .children_with_tokens()
+            .filter_map(rowan::NodeOrToken::into_token)
+            .filter(|token| token.kind() == K::IDENT);
+        for column in names {
+            self.key(&column, &input, scope, at);
         }
-        schema
+        if let Some(subquery) = facet.subquery() {
+            self.subquery(&subquery, input.clone(), scope);
+        }
+        if let Some(operator) = facet.operator() {
+            self.deeper(PIPELINE, |pass| {
+                pass.operator(&operator, input.clone(), scope);
+            });
+        }
+        opened(input)
+    }
+
+    /// `partition`: its key, then a subquery over the rows of each partition
+    /// (`(...)`), or a whole query of its own (`{ T | ... }`).
+    fn partition(
+        &mut self,
+        partition: &ast::PartitionOperator,
+        input: Schema,
+        scope: &Scope,
+        at: ByteSpan,
+    ) -> Schema {
+        if let Some(column) = partition.column() {
+            self.key(&column, &input, scope, at);
+        }
+        if let Some(subquery) = partition.subquery() {
+            self.subquery(&subquery, input.clone(), scope);
+        }
+        if let Some(query) = partition.tabular_expression() {
+            // The query reads its own table, and the key as a value:
+            // `partition by Account { SigninLogs | where Identity == Account }`.
+            let mut inner = Scope::inner(scope);
+            if let Some(column) = partition.column() {
+                inner.scalars.insert(Self::token_text(&column));
+            }
+            self.tabular(&query, &inner);
+        }
+        opened(input)
+    }
+
+    /// The column a `partition` or a `facet` groups by, which the grammar
+    /// keeps as a token.
+    fn key(&mut self, column: &SyntaxToken, input: &Schema, scope: &Scope, at: ByteSpan) {
+        let name = self.token(column);
+        self.reference_in(name, token_span(column), Ctx::One(input), scope, at, None);
     }
 
     /// The schema of a pipeline's source.
@@ -899,23 +989,33 @@ impl<'a> Pass<'a> {
             }
             O::MakeSeriesOperator(series) => self.make_series(series, input, scope, made_by),
             O::EvaluateOperator(evaluate) => Self::evaluate(evaluate, input),
+            O::ForkOperator(fork) => self.fork(fork, input, scope),
+            O::FacetOperator(facet) => self.facet(facet, input, scope, op_span),
+            O::PartitionOperator(partition) => self.partition(partition, input, scope, op_span),
             O::KeywordOperator(keyword) => {
                 let sample = keyword
                     .name()
                     .is_some_and(|k| k.text().eq_ignore_ascii_case("sample"));
-                if sample {
-                    input
-                } else {
-                    let mut out = input;
-                    out.make_open();
-                    out
-                }
+                if sample { input } else { opened(input) }
             }
-            _ => {
-                let mut out = input;
-                out.make_open();
-                out
-            }
+            // The pass says nothing of these. They are named one by one, so
+            // that an operator added to the grammar is a compile error here
+            // and not a query nothing checks (#4774).
+            O::ParseKvOperator(_)
+            | O::RangeOperator(_)
+            | O::TopNestedOperator(_)
+            | O::SampleDistinctOperator(_)
+            | O::ScanOperator(_)
+            | O::TopHittersOperator(_)
+            | O::ReduceOperator(_)
+            | O::SearchOperator(_)
+            | O::FindOperator(_)
+            | O::MakeGraphOperator(_)
+            | O::GraphMatchOperator(_)
+            | O::GraphShortestPathsOperator(_)
+            | O::GraphToTableOperator(_)
+            | O::GraphMarkComponentsOperator(_)
+            | O::UnknownOperator(_) => opened(input),
         }
     }
 
@@ -1130,9 +1230,9 @@ impl<'a> Pass<'a> {
             made_by,
         );
         if let Some(sub) = apply.subquery() {
-            let mut inner = out.clone();
-            inner.make_open();
-            let result = self.subquery(&sub, inner, scope);
+            // The rows of the input with the expanded items beside them: as
+            // well known as the input's.
+            let result = self.subquery(&sub, out.clone(), scope);
             for column in Arc::unwrap_or_clone(result.columns) {
                 if !out.has(&column.name) {
                     Arc::make_mut(&mut out.columns).push(column);

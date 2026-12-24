@@ -1418,7 +1418,10 @@ fn a_search_answered_503_is_sent_again() {
             .await;
         Mock::given(method("POST"))
             .and(path("/api/search/messages"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"schema": [], "datarows": []})),
+            )
             .with_priority(2)
             .mount(&server)
             .await;
@@ -1457,7 +1460,10 @@ fn before_7_2_a_search_asks_for_the_fields_the_query_names() {
             .await;
         Mock::given(method("POST"))
             .and(path("/api/search/messages"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"schema": [], "datarows": []})),
+            )
             .mount(&server)
             .await;
     });
@@ -1512,7 +1518,10 @@ fn an_unknown_stream_alias_refuses_the_query() {
             .mount(&server)
             .await;
         Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"schema": [], "datarows": []})),
+            )
             .mount(&server)
             .await;
     });
@@ -4624,6 +4633,46 @@ fn a_retired_definition_is_not_adopted_later_in_the_run() {
         // One found gone has the server listed again (#4724).
         assert_eq!(listings_read(&requests), 1 + usize::from(read_is_gone));
     }
+}
+
+/// A setting the block stopped sending is cleared: the update is a `PUT` of
+/// the compiled definition and its id, which replaces the definition, so
+/// nothing the tenant held beside it is sent back.
+#[test]
+fn an_update_replaces_the_definition_and_sends_back_nothing_it_held() {
+    let (runtime, server) = server();
+    runtime.block_on(async {
+        mount_validate(&server, ok_verdict()).await;
+        let held = serde_json::json!({
+            "id": DEFINITION_ID,
+            "_scope": "DEFAULT",
+            "console_only": "set in the console",
+        });
+        mount_read(&server, ResponseTemplate::new(200).set_body_json(held)).await;
+        Mock::given(method("PUT"))
+            .and(path(format!("/api/events/definitions/{DEFINITION_ID}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .mount(&server)
+            .await;
+    });
+    let rule = step(
+        Action::Update(DEFINITION_ID.to_owned()),
+        false,
+        Version(7, 2, 0),
+    );
+    let outcome = deploy(&runtime, &server, &rule).unwrap();
+    assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+    let requests = runtime.block_on(server.received_requests()).unwrap();
+    let put = requests
+        .iter()
+        .find(|request| request.method.as_str() == "PUT")
+        .unwrap();
+    let sent: serde_json::Value = serde_json::from_slice(&put.body).unwrap();
+    let mut wanted: serde_json::Value =
+        serde_json::from_str(&Json::Object(rule.compiled.definition.clone()).to_compact()).unwrap();
+    wanted["id"] = DEFINITION_ID.into();
+    assert_eq!(sent, wanted);
+    assert_eq!(sent.get("console_only"), None);
 }
 
 // ---------------------------------------------------------------------------

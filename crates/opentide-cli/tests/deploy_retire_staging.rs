@@ -413,6 +413,39 @@ fn a_copy_of_a_rule_the_tip_retires_is_deleted_on_a_release_tenant() {
     assert!(!record.exists());
 }
 
+/// #4773: a rule the tip disables is one production never creates. With no
+/// binding in the shard, production has no copy, so a closed change's copy is
+/// deleted. Bound to that id, the rule is production's, and is left.
+#[test]
+fn a_copy_of_a_rule_the_tip_disables_is_deleted_unless_the_shard_binds_it() {
+    for (bound, calls, outcome) in [
+        (
+            false,
+            &["getCustomRulesList", "deleteCustomRule"][..],
+            "deleted",
+        ),
+        (true, &[], "left"),
+    ] {
+        let gz = tenant(&[(COPY, UUID)], None);
+        let ws = workspace(
+            "[\"PREVIEW\", \"RELEASE\"]",
+            &gz.server.uri(),
+            &[(UUID, "DISABLED")],
+        );
+        if bound {
+            write_shard(ws.path(), UUID, COPY);
+        }
+        let record = write_record(ws.path(), UUID, COPY, false, "");
+        commit_tip(ws.path());
+        let report = retire(ws.path(), &closed_41(), &[]);
+        assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+        assert_eq!(gz.calls(), calls, "{bound}");
+        let retired = entries(&report, "staging_retired");
+        assert_eq!(field(&retired[0], "outcome"), outcome, "{bound}");
+        assert!(!record.exists(), "{bound}");
+    }
+}
+
 /// #4678: production's copy was deleted by hand, so a pull request's run
 /// created the rule again, under an id the shard does not bind. Production
 /// does not deploy that id: the copy goes with its change.

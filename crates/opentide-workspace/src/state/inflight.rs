@@ -44,14 +44,19 @@ use crate::fs::{FileSystem, WriteFs};
 pub const DEPLOYMENT_SCHEMA: &str = "inflight.deployment::1.0";
 
 /// The root keys the record's model reads; any other is kept as written.
-const ROOT_KEYS: [&str; 6] = [
+const ROOT_KEYS: [&str; 7] = [
     "changes",
     "displaced",
     "duplicates",
+    "joined",
     "object_uuid",
     "platforms",
     "schema",
 ];
+
+/// The section of the policies recorded beside the shard
+/// ([`DeploymentRecord::joined`]).
+const JOINED: &str = "joined";
 
 /// The keys of a change, `version` aside.
 const CHANGE_KEYS: [&str; 5] = ["merged", "number", "platform", "recorded_at", "url"];
@@ -416,6 +421,13 @@ pub struct DeploymentRecord {
     pub displaced: IndexMap<String, IndexMap<String, Vec<Value>>>,
     /// Bindings found in conflict, in the same form.
     pub duplicates: IndexMap<String, IndexMap<String, Vec<Value>>>,
+    /// The policies that a Sysdig rule was put in and that the binding which
+    /// now names the rule does not, by platform and tenant (#4780): a run
+    /// that could not write the shard put them in, or the entry that named
+    /// them went. Each entry is a binding of the rule's id and name, with
+    /// those policies alone. The next production run records them in the
+    /// shard, or takes the rule out.
+    pub joined: IndexMap<String, IndexMap<String, Vec<Value>>>,
     /// Root keys this version does not read, kept as written.
     pub extra: Map<String, Value>,
     /// Whether the file exists.
@@ -531,11 +543,22 @@ fn section<'a>(path: &Path, name: &str, value: &'a Value) -> Result<Vec<Platform
     Ok(out)
 }
 
-/// A platform that `displaced` or `duplicates` may name: any for
+/// A platform that `displaced`, `duplicates` or `joined` may name: any for
 /// `duplicates` (a platform that keeps no id lists the derived addresses a
-/// later run replaced), and for `displaced` only one that keeps a vendor id.
+/// later run replaced), for `displaced` only one that keeps a vendor id, and
+/// for `joined` only Sysdig, whose rules are in policies.
 fn check_keeps_ids(path: &Path, name: &str, platform: &str) -> Result<(), StateError> {
     kind_of(path, platform)?;
+    if name == JOINED {
+        return if platform == sysdig::PLATFORM {
+            Ok(())
+        } else {
+            Err(StateError::shape(
+                path,
+                &format!("{name}.{platform} names a platform whose rules join no policy"),
+            ))
+        };
+    }
     // A derived address a later run replaced goes to `duplicates`
     // (deployment-state 1.25); nothing is displaced on a platform that keeps
     // no id, since the fold only removes its bindings.
@@ -548,8 +571,8 @@ fn check_keeps_ids(path: &Path, name: &str, platform: &str) -> Result<(), StateE
     ))
 }
 
-/// One tenant's list of `displaced` or `duplicates`: non-empty, each a
-/// binding of *platform*, sorted by id with no repeats; the bindings as the
+/// One tenant's list of `displaced`, `duplicates` or `joined`: non-empty, each
+/// a binding of *platform*, sorted by id with no repeats; the bindings as the
 /// record keeps them.
 fn read_binding_list(
     path: &Path,
@@ -580,6 +603,17 @@ fn read_binding_list(
             return Err(StateError::shape(path, &format!("{at}[{index}] {problem}")));
         }
         last = Some(id);
+        if name == JOINED
+            && kept
+                .get("policies")
+                .and_then(Value::as_array)
+                .is_none_or(Vec::is_empty)
+        {
+            return Err(StateError::shape(
+                path,
+                &format!("{at}[{index}] names no policy"),
+            ));
+        }
         bindings.push(kept);
     }
     Ok(bindings)
@@ -612,7 +646,7 @@ fn check_derived_duplicates(
     Ok(())
 }
 
-/// `displaced` or `duplicates`: platform to tenant to a non-empty list of
+/// `displaced`, `duplicates` or `joined`: platform to tenant to a non-empty list of
 /// bindings of that platform, sorted by id; no empty object at any level.
 fn read_bindings_section(
     path: &Path,
@@ -703,6 +737,7 @@ impl DeploymentRecord {
                 changes: IndexMap::new(),
                 displaced: IndexMap::new(),
                 duplicates: IndexMap::new(),
+                joined: IndexMap::new(),
                 extra: Map::new(),
                 exists: false,
             });
@@ -755,7 +790,7 @@ impl DeploymentRecord {
             ));
         }
         // A platform outside the record's, in any section, comes first.
-        for name in ["platforms", "changes", "displaced", "duplicates"] {
+        for name in ["platforms", "changes", "displaced", "duplicates", JOINED] {
             if let Some(value) = payload.get(name) {
                 section(path, name, value)?;
             }
@@ -778,11 +813,20 @@ impl DeploymentRecord {
             Some(value) => read_bindings_section(path, "duplicates", value)?,
             None => IndexMap::new(),
         };
+        let joined = match payload.get(JOINED) {
+            Some(value) => read_bindings_section(path, JOINED, value)?,
+            None => IndexMap::new(),
+        };
         check_derived_duplicates(path, &platforms, &duplicates)?;
-        if platforms.is_empty() && displaced.is_empty() && duplicates.is_empty() {
+        if platforms.is_empty()
+            && displaced.is_empty()
+            && duplicates.is_empty()
+            && joined.is_empty()
+        {
             return Err(StateError::shape(
                 path,
-                "holds no binding, displaced or duplicate id: a record with none is deleted",
+                "holds no binding, displaced or duplicate id, or joined policy: a record with \
+                 none is deleted",
             ));
         }
         let extra = payload
@@ -798,13 +842,15 @@ impl DeploymentRecord {
             changes,
             displaced,
             duplicates,
+            joined,
             extra,
             exists: true,
         })
     }
 
     /// The file's text: sorted keys, a two-space indent, one trailing new
-    /// line; `displaced` and `duplicates` only when they hold something.
+    /// line; `displaced`, `duplicates` and `joined` only when they hold
+    /// something.
     ///
     /// # Errors
     ///
@@ -820,8 +866,8 @@ impl DeploymentRecord {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 format!(
-                    "deployment_state_shape: {} holds no binding, displaced or duplicate id: \
-                     a record with none is deleted",
+                    "deployment_state_shape: {} holds no binding, displaced or duplicate id, or \
+                     joined policy: a record with none is deleted",
                     self.path.display()
                 ),
             ));
@@ -850,6 +896,7 @@ impl DeploymentRecord {
         for (name, section) in [
             ("displaced", &self.displaced),
             ("duplicates", &self.duplicates),
+            (JOINED, &self.joined),
         ] {
             if section.is_empty() {
                 continue;
@@ -936,6 +983,7 @@ impl DeploymentRecord {
         for (name, held) in [
             ("displaced", &self.displaced),
             ("duplicates", &self.duplicates),
+            (JOINED, &self.joined),
         ] {
             for (platform, tenants) in held {
                 check_keeps_ids(path, name, platform)?;
@@ -1006,6 +1054,152 @@ impl DeploymentRecord {
             tenant,
             bindings,
         )
+    }
+
+    /// Sets the policies the Sysdig rules of *tenant* were put in beside the
+    /// shard ([`Self::joined`]), as [`Self::set_displaced`] does.
+    ///
+    /// # Errors
+    ///
+    /// *tenant* is empty, or *bindings* are out of shape
+    /// (`deployment_state_shape`); the record is left as it was.
+    pub fn set_joined(&mut self, tenant: &str, bindings: Vec<Value>) -> Result<(), StateError> {
+        Self::set_bindings(
+            &self.path,
+            &mut self.joined,
+            JOINED,
+            sysdig::PLATFORM,
+            tenant,
+            bindings,
+        )
+    }
+
+    /// Everything the record says of the Sysdig rules of *tenant*, each by id
+    /// with what is recorded of it: the binding, then `displaced`,
+    /// `duplicates` and `joined`.
+    #[must_use]
+    pub fn sysdig_known(&self, tenant: &str) -> Vec<(String, sysdig::Recorded)> {
+        let bound = self
+            .sysdig_binding(tenant)
+            .map(|binding| (binding.id, binding.recorded));
+        let listed = [&self.displaced, &self.duplicates, &self.joined]
+            .into_iter()
+            .filter_map(|section| section.get(sysdig::PLATFORM)?.get(tenant_key(tenant)))
+            .flatten()
+            .filter_map(|entry| sysdig::read(entry).ok());
+        bound.into_iter().chain(listed).collect()
+    }
+
+    /// Keeps under `joined` the policies *recorded* names for the Sysdig rule
+    /// *id* that no binding of *shard* for that rule does, when an entry of
+    /// *tenant* that named them goes while the rule stays on the tenant
+    /// (#4780): the next run that persists state counts them, and takes the
+    /// rule out of those it no longer wants. A tuning is in no policy.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::set_joined`].
+    pub fn keep_joined(
+        &mut self,
+        tenant: &str,
+        (id, recorded): (&str, &sysdig::Recorded),
+        shard: &Map<String, Value>,
+    ) -> Result<(), StateError> {
+        let named: Vec<i64> = shard
+            .values()
+            .filter_map(|bound| sysdig::read(bound).ok())
+            .filter(|(bound, _)| bound == id)
+            .flat_map(|(_, bound)| bound.policies)
+            .collect();
+        let mut entries: Vec<(String, sysdig::Recorded)> = self
+            .joined
+            .get(sysdig::PLATFORM)
+            .and_then(|tenants| tenants.get(tenant_key(tenant)))
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| sysdig::read(entry).ok())
+            .collect();
+        let at = entries.binary_search_by(|(held, _)| held.as_str().cmp(id));
+        let held = at.map_or(&[][..], |at| entries[at].1.policies.as_slice());
+        let beside: Vec<i64> = (recorded.policies.iter().copied())
+            .filter(|policy| !named.contains(policy) && !held.contains(policy))
+            .collect();
+        if recorded.tuning || beside.is_empty() {
+            return Ok(());
+        }
+        let policies = held.iter().copied().chain(beside).collect::<Vec<i64>>();
+        let entry = (
+            id.to_owned(),
+            sysdig::Recorded::new(recorded.name.clone(), policies),
+        );
+        match at {
+            Ok(at) => entries[at] = entry,
+            Err(at) => entries.insert(at, entry),
+        }
+        let entries = (entries.iter())
+            .map(|(id, recorded)| sysdig::object(id, recorded))
+            .collect();
+        self.set_joined(tenant, entries)
+    }
+
+    /// Whether the record binds or lists the Sysdig rule *id*, on any tenant,
+    /// or as the rule a binding still replaces.
+    #[must_use]
+    pub fn names_sysdig(&self, id: &str) -> bool {
+        let lists = [&self.displaced, &self.duplicates];
+        (self.sysdig.values()).any(|bound| sysdig::names(bound, id))
+            || lists
+                .into_iter()
+                .filter_map(|section| section.get(sysdig::PLATFORM))
+                .flat_map(IndexMap::values)
+                .flatten()
+                .any(|entry| sysdig::names(entry, id))
+    }
+
+    /// Settles what the record says on *tenant* of the policies of the Sysdig
+    /// rule *id*, once production deployed it whole and left it in *policies*
+    /// alone: its `joined` entry goes, and the binding and the lists name none
+    /// of the others any more. Whether that changed anything.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::set_joined`].
+    pub fn settle_sysdig(
+        &mut self,
+        tenant: &str,
+        id: &str,
+        policies: &[i64],
+    ) -> Result<bool, StateError> {
+        let tenant = tenant_key(tenant);
+        let mut changed = false;
+        let mut cut = |entry: &mut Value| {
+            if entry.get("id").and_then(Value::as_str) != Some(id) {
+                return;
+            }
+            if let Some(held) = entry.get_mut("policies").and_then(Value::as_array_mut) {
+                let before = held.len();
+                held.retain(|held| held.as_i64().is_some_and(|held| policies.contains(&held)));
+                changed |= held.len() != before;
+            }
+        };
+        self.sysdig.get_mut(tenant).into_iter().for_each(&mut cut);
+        for section in [&mut self.displaced, &mut self.duplicates] {
+            let list = (section.get_mut(sysdig::PLATFORM)).and_then(|held| held.get_mut(tenant));
+            list.into_iter().flatten().for_each(&mut cut);
+        }
+        let joined = (self.joined.get(sysdig::PLATFORM))
+            .and_then(|held| held.get(tenant))
+            .cloned()
+            .unwrap_or_default();
+        let left: Vec<Value> = (joined.iter())
+            .filter(|entry| entry.get("id").and_then(Value::as_str) != Some(id))
+            .cloned()
+            .collect();
+        if left.len() != joined.len() {
+            self.set_joined(tenant, left)?;
+            changed = true;
+        }
+        Ok(changed)
     }
 
     fn set_bindings(
@@ -1261,11 +1455,14 @@ impl DeploymentRecord {
         Some(id)
     }
 
-    /// Whether the record holds no binding, no displaced id and no
-    /// duplicate: such a record is deleted, not written.
+    /// Whether the record holds no binding, no displaced id, no duplicate and
+    /// no joined policy: such a record is deleted, not written.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.platforms.is_empty() && self.displaced.is_empty() && self.duplicates.is_empty()
+        self.platforms.is_empty()
+            && self.displaced.is_empty()
+            && self.duplicates.is_empty()
+            && self.joined.is_empty()
     }
 
     /// Writes the record durably through *fs*, or removes the file when it

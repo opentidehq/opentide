@@ -241,6 +241,12 @@ fn carbon_black_query_sends_the_documented_requests() {
         .iter()
         .map(|outcome| match outcome {
             Err(error @ ConnectorError::Refused { .. }) => error.text(),
+            // A 403 is the credential's role, not the query (#4777).
+            Err(ConnectorError::Authentication {
+                message,
+                status: Some(403),
+                ..
+            }) => message.clone(),
             other => panic!("{other:?}"),
         })
         .collect();
@@ -251,8 +257,7 @@ fn carbon_black_query_sends_the_documented_requests() {
              {\"query\":\"process_name:(cmd.exe\",\"sort\":null,\"time_range\":\
              {\"end\":\"2026-10-27T08:00:00.000Z\",\"start\":\"2026-10-26T08:00:00.000Z\"}}: \
              unbalanced parenthesis",
-            "Carbon Black Cloud refused the query on replayed: Carbon Black Cloud answered HTTP \
-             403 Forbidden to POST \
+            "Carbon Black Cloud answered HTTP 403 Forbidden to POST \
              https://cbc.invalid/api/investigate/v2/orgs/ORGKEY01/processes/search_jobs: \
              {\"error_code\": \"FORBIDDEN\", \"message\": \"Access denied to process search\"}",
         ]

@@ -1,1 +1,0 @@
-1. If a HarfangLab rule's decomposed YARA block sets `meta.os`, spell each system `Windows`, `MacOS` or `Linux`, and write several as a list (`os: [Windows, Linux]`) or joined with commas and no blanks (`os: 'Windows,Linux'`) ([#4372](https://github.com/opentidehq/opentide/issues/4372)).

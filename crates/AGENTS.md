@@ -76,8 +76,8 @@ enforces it, and a new crate fails until it is placed there.
 
 **Engine crates**
 
-- No `std::fs` in an engine crate's `src/`. `scripts/engine/check-io-free.sh` lists those crates; add
-  a new language crate to it. Tests may read the repository.
+- No `std::fs` in an engine crate's `src/`. `scripts/engine/check-io-free.sh` checks every crate but
+  the I/O crates it names. Tests may read the repository.
 - Every query parser is pure Rust on `opentide-parse`; YARA reads `yara-x-parser`. No C, no
   tree-sitter, no `cc` build, no `*-sys` crate. The one C dependency is `ring`, in the WASI command
   line.

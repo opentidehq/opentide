@@ -589,7 +589,7 @@ impl CrowdstrikeBacktest {
             };
             let cancelled = status.cancelled.as_ref().is_some_and(Json::is_true);
             let done = status.done.as_ref().is_some_and(Json::is_true);
-            let said = !status.messages.is_empty();
+            let said = !status.messages.is_empty() || !status.warnings.is_empty();
             // The job counted more events than it sent: the server capped it.
             let capped = status
                 .meta
@@ -611,7 +611,7 @@ impl CrowdstrikeBacktest {
                 return Ok((
                     Done {
                         events: seen,
-                        partial: said,
+                        partial: !crate::completeness::crowdstrike(false, said).is_complete(),
                         truncated: capped,
                     },
                     false,
@@ -837,6 +837,8 @@ struct Status {
     events: Vec<Json>,
     #[serde(default)]
     messages: Vec<Json>,
+    #[serde(default)]
+    warnings: Vec<Json>,
     #[serde(default, rename = "metaData")]
     meta: Option<Json>,
 }

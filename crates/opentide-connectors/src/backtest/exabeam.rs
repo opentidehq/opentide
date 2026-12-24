@@ -679,10 +679,9 @@ impl<'a> Page<'a> {
             .map(|row| row.as_object().ok_or_else(|| unreadable(tenant)))
             .collect::<Result<Vec<_>, _>>()?;
         let total = json.get("totalRows").and_then(Json::as_i64);
-        let partial = json
-            .get("errors")
-            .and_then(Json::as_array)
-            .is_some_and(|errors| !errors.is_empty());
+        let partial =
+            !crate::completeness::listed_errors(json.get("errors").and_then(Json::as_array))
+                .is_complete();
         Ok(Self {
             rows,
             total,

@@ -330,9 +330,11 @@ struct Status {
     done: Member,
     /// The events, the objects among them.
     #[serde(default, deserialize_with = "lenient")]
-    events: Vec<Lenient<Option<Object>>>,
+    events: Option<Vec<Lenient<Option<Object>>>>,
     #[serde(default, deserialize_with = "lenient")]
     messages: Vec<Json>,
+    #[serde(default, deserialize_with = "lenient")]
+    warnings: Vec<Json>,
 }
 
 /// Whether a polled search is cancelled, and whether it is done.
@@ -348,6 +350,7 @@ fn events_of(status: &Status) -> Vec<Row> {
     status
         .events
         .iter()
+        .flatten()
         .filter_map(|event| event.0.as_ref())
         .map(flatten)
         .collect()
@@ -356,8 +359,9 @@ fn events_of(status: &Status) -> Vec<Row> {
 /// The messages of a finished search, each as text (an object's `message`).
 fn messages_of(status: &Status) -> Vec<String> {
     status
-        .messages
+        .warnings
         .iter()
+        .chain(&status.messages)
         .map(|item| match item {
             Json::Object(object) => object
                 .get("message")
@@ -1462,13 +1466,32 @@ impl<'a> Session<'a> {
             }
         };
         let rows = events_of(&status);
-        let warnings = messages_of(&status);
+        // Events none of which is an object are not 0 rows.
+        if status
+            .events
+            .as_ref()
+            .is_none_or(|events| !events.is_empty() && rows.is_empty())
+        {
+            return Err(crate::completeness::unanswered(
+                PLATFORM,
+                tenant,
+                "Next-Gen SIEM",
+            ));
+        }
+        let mut warnings = messages_of(&status);
+        let completeness = crate::completeness::crowdstrike(
+            progress_of(&status).0
+                // An event that is no object is a row not shown.
+                || status.events.as_ref().is_some_and(|events| events.len() > rows.len()),
+            !status.messages.is_empty() || !status.warnings.is_empty(),
+        )
+        .warn(&mut warnings);
         let kept: Vec<Row> = rows.iter().take(request.limit).cloned().collect();
         Ok(QueryOutcome {
             columns: columns_of(&kept),
             truncated: rows.len() > request.limit,
             rows: kept,
-            partial: false,
+            completeness,
             warnings,
             vendor_query_id: Some(job_id),
             sent: (sent != request.text.trim()).then_some(sent),
@@ -1489,6 +1512,14 @@ impl<'a> Session<'a> {
                 .await?;
             let status: Status = self.object(&answer, "read the search")?;
             let (cancelled, done) = progress_of(&status);
+            // A poll always says whether the job is done.
+            if status.done.get().is_none() {
+                return Err(crate::completeness::unanswered(
+                    PLATFORM,
+                    tenant,
+                    "Next-Gen SIEM",
+                ));
+            }
             if cancelled {
                 return Err(refused(
                     self.cx,
@@ -1540,15 +1571,27 @@ impl<'a> Session<'a> {
         action: &str,
     ) -> Result<T, ConnectorError> {
         let tenant = &self.cx.tenant.label.tenant;
+        if crate::error::refuses_credential(answer.status) {
+            let needs = if answer.status == 403 {
+                "the API client needs the NGSIEM: Read and Write scopes".to_owned()
+            } else {
+                answer.text_head(500)
+            };
+            return Err(ConnectorError::authentication(
+                PLATFORM,
+                tenant,
+                Some(answer.status),
+                format!(
+                    "Next-Gen SIEM could not {action} on {tenant} (HTTP {}): {needs}",
+                    answer.status
+                ),
+            ));
+        }
         // A 3xx is a refusal too: a redirect the client could not follow.
         if !(200..300).contains(&answer.status) {
-            let detail = if answer.status == 403 {
-                Some("the API client needs the NGSIEM: Read and Write scopes".to_owned())
-            } else {
-                answer
-                    .not_json_detail()
-                    .or_else(|| Some(answer.text_head(500)).filter(|text| !text.is_empty()))
-            };
+            let detail = answer
+                .not_json_detail()
+                .or_else(|| Some(answer.text_head(500)).filter(|text| !text.is_empty()));
             return Err(refused(
                 self.cx,
                 Some(answer.status),
@@ -1794,18 +1837,23 @@ impl Deployer for Crowdstrike {
             };
             let tenant = cx.tenant.label.tenant.as_str();
             let forget = |id: &str| self.marked.forget(tenant, id);
-            let lookup = marker::is_uuid(&uuid).then(|| Lookup {
-                marked: &self.marked,
-                tenant,
-                uuid: &uuid,
-                bound: &request.bound_elsewhere,
-            });
+            // A recorded rule's marker that is not a UUID names no rule, but the
+            // listing still says whether the recorded id is gone.
+            let lookup =
+                (marker::is_uuid(&uuid) || !request.adopt && request.uuid.is_some()).then(|| {
+                    Lookup {
+                        marked: &self.marked,
+                        tenant,
+                        uuid: &uuid,
+                        bound: &request.bound_elsewhere,
+                    }
+                });
             let find = |gone: Option<String>| {
                 let (lookup, session) = (&lookup, &session);
                 async move {
                     match lookup {
                         Some(lookup) => lookup.listing(session, gone.as_deref()).await,
-                        None => unmarked(request, tenant),
+                        None => Err(unmarked(request, tenant)),
                     }
                 }
             };
@@ -2058,30 +2106,31 @@ impl Lookup<'_> {
     fn created(&self, id: &str) {
         let marked = Marked {
             id: id.to_owned(),
-            uuids: vec![self.uuid.to_owned()],
+            uuids: marker::is_uuid(self.uuid)
+                .then(|| self.uuid.to_owned())
+                .into_iter()
+                .collect(),
         };
         self.marked.record(self.tenant, id, marked);
     }
 }
 
-/// The listing of a request whose UUID names no marker: an adoption must be
-/// looked up, so it fails [`RULE_LOOKUP_FAILED`] and nothing is written; any
-/// other request has nothing to find.
-fn unmarked(request: &DeployRequest, tenant: &str) -> Result<Listing, DeployError> {
-    if request.adopt {
-        return Err(DeployError::rule(
-            DeployFailure::new(
-                RULE_LOOKUP_FAILED,
-                format!(
-                    "{:?} is not a UUID, so no marker can name it",
-                    request.rule_id
-                ),
-            )
-            .with_field("platform", PLATFORM)
-            .with_field("tenant", tenant),
-        ));
-    }
-    Ok(Listing::Complete(Vec::new()))
+/// Why a request whose UUID names no marker is not looked up: an adoption is
+/// decided by its marker alone, so it fails [`RULE_LOOKUP_FAILED`] and
+/// nothing is written. Never an empty listing, which would say the tenant was
+/// read (a recorded rule answered not found is looked for by its id instead).
+fn unmarked(request: &DeployRequest, tenant: &str) -> DeployError {
+    DeployError::rule(
+        DeployFailure::new(
+            RULE_LOOKUP_FAILED,
+            format!(
+                "{:?} is not a UUID, so no marker can name it",
+                request.rule_id
+            ),
+        )
+        .with_field("platform", PLATFORM)
+        .with_field("tenant", tenant),
+    )
 }
 
 /// *body* as the update of the rule *id*: a create's rule (an adoption sends
@@ -2161,6 +2210,7 @@ async fn apply(
                 return Ok(Sent::Gone(DeployOutcome {
                     id_change: None,
                     sysdig: None,
+                    sysdig_beside: None,
                     events,
                     remote_id: None,
                     operation: request.operation,
@@ -2221,6 +2271,7 @@ async fn apply(
     Ok(Sent::Done(DeployOutcome {
         id_change,
         sysdig: None,
+        sysdig_beside: None,
         events,
         remote_id,
         operation: request.operation,

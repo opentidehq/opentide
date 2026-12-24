@@ -74,7 +74,7 @@ pub enum Artefact {
     LayerTest,
     /// `PARSER_CRATES` in `scripts/ci/changes.py`.
     ParserCrates,
-    /// `scripts/engine/check-io-free.sh`.
+    /// Not among the I/O crates `scripts/engine/check-io-free.sh` excuses.
     IoFree,
     /// `src/<id>.ungram` ([`LAYOUT`]'s `ungram`).
     Ungram,
@@ -320,7 +320,9 @@ impl Artefact {
             Self::ParserCrates => {
                 "PARSER_CRATES (scripts/ci/changes.py): without it its pull requests skip the WASM job"
             }
-            Self::IoFree => "the I/O-free crates (scripts/engine/check-io-free.sh)",
+            Self::IoFree => {
+                "a crate without I/O: scripts/engine/check-io-free.sh must not excuse it"
+            }
             Self::Ungram => "its grammar, crates/opentide-<id>/src/<id>.ungram (the parser skill)",
             Self::GeneratedAst => {
                 "its typed AST, crates/opentide-<id>/src/generated/ast.rs (cargo xtask codegen)"
@@ -938,10 +940,12 @@ impl Files {
                 ")",
             )
             .contains(&format!("\"{krate}\"")),
-            Artefact::IoFree => self
-                .text("scripts/engine/check-io-free.sh")
-                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-                .any(|word| word == krate),
+            // The script measures every crate but the ones it names.
+            Artefact::IoFree => {
+                let script = self.text("scripts/engine/check-io-free.sh");
+                let excused = between(&script, "io_crates=\"", "\"");
+                !excused.is_empty() && !excused.split_whitespace().any(|name| name == krate)
+            }
             Artefact::AstUsed => {
                 let own = krate.replace('-', "_");
                 self.rust_files(

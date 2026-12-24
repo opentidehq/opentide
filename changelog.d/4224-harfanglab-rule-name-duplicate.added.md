@@ -1,3 +1,0 @@
-- **`opentide validate` warns when two HarfangLab rules of one kind share a name** ([#4224](https://github.com/opentidehq/opentide/issues/4224)). HarfangLab stores two Sigma rules, or two YARA files, of one name side by side, and nothing tells them apart on the tenant.
-  - The warning `harfanglab_rule_name_duplicate` is on the later rule's `name` and names the earlier rule's file. Names are compared as written; a Sigma rule and a YARA file of one name do not count.
-  - It is computed over the whole workspace, so `opentide validate --file` reports a rule whose namesake is outside the run.

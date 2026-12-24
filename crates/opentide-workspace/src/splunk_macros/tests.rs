@@ -262,12 +262,14 @@ fn a_file_that_is_there_and_cannot_be_read_is_an_issue_not_no_macros() {
     // A folder in the file's place.
     fs.create_dir(format!("/ws/{FILE}"));
     let found = read(&fs, Path::new("/ws"), &[]);
+    // With the platform's separators, as the error names it.
+    let path: std::path::PathBuf = Path::new("/ws").join(FILE).components().collect();
     assert!(found.entries.is_empty());
     assert_eq!(
         found.issues,
         [Issue {
             code: "splunk_macro_config",
-            message: format!("{FILE}: /ws/{FILE} is a directory"),
+            message: format!("{FILE}: {} is a directory", path.display()),
             span: 0..0,
         }]
     );

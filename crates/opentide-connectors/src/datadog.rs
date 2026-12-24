@@ -60,7 +60,7 @@ use vstd::prelude::*;
 use crate::Secret;
 use crate::answer::Answer;
 use crate::connector::{
-    BoxFuture, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
+    BoxFuture, Completeness, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
     DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryOutcome,
     QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext, columns_of, flatten,
 };
@@ -773,7 +773,7 @@ impl<'a> Session<'a> {
     /// whatever the method (#3410: a stale `version` is a `409`, never a
     /// `401`); every other answer is the caller's to judge.
     fn judged(&self, reply: Reply, action: &str) -> Result<Reply, Failure> {
-        if matches!(reply.answer.status, 401 | 403) {
+        if crate::error::refuses_credential(reply.answer.status) {
             return Err(self.refused(&reply, action).into());
         }
         Ok(reply)
@@ -914,6 +914,17 @@ impl<'a> Session<'a> {
             .await?;
         if reply.answer.status >= 300 {
             return Err(api_error(&action, &reply.answer).into());
+        }
+        // Datadog answers 204: another 2xx that says something is not its
+        // verdict.
+        // <https://docs.datadoghq.com/api/latest/security-monitoring/validate-a-detection-rule.md>
+        if reply.answer.status != 204 && !reply.answer.text().trim().is_empty() {
+            return Err(ApiError::new(
+                action,
+                reply.answer.status,
+                "the answer is not the validation's",
+            )
+            .into());
         }
         Ok(())
     }
@@ -1234,7 +1245,8 @@ pub const NEW_VALUE_DEFAULTS: [(&str, i64); 2] = [
 
 /// The compiled body with the defaults Datadog holds for what it leaves out
 /// written in (RFC §8.2, "absent equals default"): every query's
-/// `hasOptionalGroupByFields: false`, `groupSignalsBy: []`, an impossible
+/// `hasOptionalGroupByFields: false`, `groupSignalsBy: []`,
+/// `schedulingOptions: null`, `calculatedFields: []`, an impossible
 /// travel rule's `detectIpTransition: false`, an anomaly rule's
 /// [`ANOMALY_DEFAULTS`] and a new value rule's [`NEW_VALUE_DEFAULTS`], each
 /// with `instantaneousBaseline: false`. The comparison reads it, so a value
@@ -1279,14 +1291,15 @@ pub fn with_defaults(compiled: &Json) -> Json {
             }
         }
     }
-    // A `PUT` that leaves a schedule out keeps it: a rule without one clears
-    // it (RFC 0031, probed).
-    if !fields.contains_key("schedulingOptions") {
-        fields.insert("schedulingOptions".to_owned(), Json::Null);
-        fields
-            .entry("calculatedFields".to_owned())
-            .or_insert_with(|| Json::Array(Vec::new()));
-    }
+    // A `PUT` keeps what it leaves out (RFC 0031, probed on a schedule): a
+    // rule without a schedule, or without calculated fields, clears each,
+    // whether or not it has the other (#4778).
+    fields
+        .entry("schedulingOptions".to_owned())
+        .or_insert(Json::Null);
+    fields
+        .entry("calculatedFields".to_owned())
+        .or_insert_with(|| Json::Array(Vec::new()));
     fields
         .entry("groupSignalsBy".to_owned())
         .or_insert_with(|| Json::Array(Vec::new()));
@@ -1823,8 +1836,8 @@ fn recreated(rule_id: &str) -> Event {
 /// for the rule *rule_id*, lack it (#3849). Datadog's `404` body does not
 /// name the rule, so a route's is told apart only by the org's own listing
 /// (`GET /security_monitoring/rules`, every page, as drift confirms a
-/// `404`): the run's listing when it was begun after the `404`, else a new
-/// one ([`Listings::after`]). A listing that still holds the id, fails on a
+/// `404`): one begun after the `404`
+/// ([`Listings::gone`](crate::deploy::listing::Listings::gone)). A listing that still holds the id, fails on a
 /// page or holds more than [`LISTING_PAGES`] pages fails the rule
 /// (`datadog_request_failed`, with the `404` and what the listing showed)
 /// and returns `false`: its id is kept.
@@ -1840,15 +1853,11 @@ async fn listed_without(
     outcome: &mut RuleOutcome,
     listings: &Listings,
 ) -> Result<bool, Failure> {
-    let answered = listings.now();
     outcome.calls.push("GET rules");
     let key = listing_key(session);
-    let shown = match listings
-        .after(&key, answered, || session.list_rules())
-        .await
-    {
-        Ok(listed) if listed.iter().all(|listed| listed.id != rule_id) => return Ok(true),
-        Ok(_) => "the org's rule listing still holds the rule".to_owned(),
+    let shown = match listings.gone(&key, rule_id, || session.list_rules()).await {
+        Ok(true) => return Ok(true),
+        Ok(false) => "the org's rule listing still holds the rule".to_owned(),
         Err(Failure::Api(error)) => {
             format!("listing the org's rules to confirm it gone failed ({error})")
         }
@@ -2139,7 +2148,8 @@ async fn recover(
                 )
                 .with("detail", unconfirmed.message),
             );
-            created(outcome, rule_id.clone());
+            // The run made it: a later listing may lack it still.
+            posted(session, rule, outcome, listings, rule_id.clone());
         }
         many => {
             outcome.failure = Some(Event::new(
@@ -2313,7 +2323,7 @@ async fn search(
     session: &Session<'_>,
     body: &Json,
     timeout: Duration,
-) -> Result<Page, ConnectorError> {
+) -> Result<(Page, Completeness), ConnectorError> {
     let tenant = session.tenant().to_owned();
     let refused = |status: u16, message: String, detail: Option<String>| {
         ConnectorError::refused(PLATFORM, &tenant, Some(status), message, detail)
@@ -2324,13 +2334,23 @@ async fn search(
     };
     let action = format!("POST {LOGS_SEARCH_PATH}");
     match reply.answer.status {
-        200 => reply.answer.read::<Page>().ok_or_else(|| {
-            refused(
-                200,
-                format!("Datadog did not answer the search with JSON on {tenant}"),
-                None,
+        200 => {
+            let page = reply.answer.read::<Page>().ok_or_else(|| {
+                crate::completeness::not_understood(
+                    PLATFORM,
+                    &tenant,
+                    format!("Datadog did not answer the search with JSON on {tenant}"),
+                    None,
+                )
+            })?;
+            let said = crate::completeness::listing(
+                &reply.answer.body,
+                "/data",
+                serde_json::Value::is_object,
             )
-        }),
+            .ok_or_else(|| crate::completeness::unanswered(PLATFORM, &tenant, "Datadog"))?;
+            Ok((page, crate::completeness::datadog(&said)))
+        }
         400 => Err(refused(
             400,
             format!("Datadog refused the query on {tenant}"),
@@ -2368,6 +2388,8 @@ pub async fn run_query(
     let mut pager = crate::paging::Rows::new(wanted);
     let mut seen = crate::paging::Seen::new();
     let mut cursor: Option<String> = None;
+    // Partial when any page read says so.
+    let mut completeness = Completeness::Complete;
     loop {
         let body = search_body(
             &request.text,
@@ -2377,7 +2399,11 @@ pub async fn run_query(
             &request.index,
             cursor.as_deref(),
         );
-        let (page, next) = page_rows(&search(session, &body, request.timeout).await?);
+        let (read, said) = search(session, &body, request.timeout).await?;
+        if !said.is_complete() {
+            completeness = said;
+        }
+        let (page, next) = page_rows(&read);
         // An event is held once by its `id` (`paging::Seen`, proved: an id
         // is new once): one the cursor brings again is dropped.
         let mut brought = 0;
@@ -2401,12 +2427,17 @@ pub async fn run_query(
         }
     }
     let shown: Vec<Row> = rows.iter().take(limit).cloned().collect();
+    let mut warnings = Vec::new();
+    let completeness = completeness.warn(&mut warnings);
     Ok(QueryOutcome {
         columns: columns_of(&shown),
         truncated: rows.len() > shown.len(),
         rows: shown,
+        completeness,
+        warnings,
+        vendor_query_id: None,
+        sent: None,
         language: Some("datadog".to_owned()),
-        ..QueryOutcome::default()
     })
 }
 
@@ -2429,13 +2460,18 @@ pub async fn check_query(
         &request.index,
         None,
     );
-    let (rows, _) = page_rows(&search(session, &body, request.timeout).await?);
+    let (page, completeness) = search(session, &body, request.timeout).await?;
+    let (rows, _) = page_rows(&page);
     Ok(LiveCheck {
         result: Some(QueryOutcome {
             columns: columns_of(&rows),
             rows,
+            truncated: false,
+            completeness,
+            warnings: Vec::new(),
+            vendor_query_id: None,
+            sent: None,
             language: Some("datadog".to_owned()),
-            ..QueryOutcome::default()
         }),
         ..LiveCheck::default()
     })
@@ -2886,7 +2922,8 @@ impl Datadog {
     }
 
     /// After a `404` for rule *id*: `None` when the org's listing, taken
-    /// after it ([`Listings::after`]), lacks the id; else what the listing
+    /// after it ([`Listings::gone`](crate::deploy::listing::Listings::gone)),
+    /// lacks the id; else what the listing
     /// showed (it still holds the id, or it failed), and the rule is not
     /// known gone.
     ///
@@ -2894,15 +2931,11 @@ impl Datadog {
     ///
     /// A listing the tenant refused or that got no answer.
     async fn unlisted(&self, session: &Session<'_>, id: &str) -> Result<Option<String>, Failure> {
-        let answered = self.listings.now();
         let key = listing_key(session);
-        match self
-            .listings
-            .after(&key, answered, || session.list_rules())
-            .await
-        {
-            Ok(listed) if listed.iter().all(|listed| listed.id != id) => Ok(None),
-            Ok(_) => Ok(Some(
+        let gone = self.listings.gone(&key, id, || session.list_rules());
+        match gone.await {
+            Ok(true) => Ok(None),
+            Ok(false) => Ok(Some(
                 "the org's rule listing still holds the rule".to_owned(),
             )),
             Err(Failure::Api(error)) => Ok(Some(format!(

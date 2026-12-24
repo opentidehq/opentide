@@ -166,29 +166,32 @@ fn cmd_analyze(
             }
         }
     }
-    // The object checks are validate's, as the server reports them.
-    let mut diagnostics = match (language, root.as_deref().and_then(Path::parent)) {
-        // A file no workspace holds is checked on its own, as the server
-        // checks a document outside every root.
-        (LanguageId::TideYaml, _) if server::workspace_root(file).is_none() => {
-            server::validate_standalone(file, &text)
-        }
-        (LanguageId::TideYaml, Some(workspace)) => server::validate_file(workspace, file, &text),
-        _ => Vec::new(),
-    };
     let host = MemoryWorkspace { files };
+    let mut analysis = Vec::new();
     if blocks && language == LanguageId::TideYaml {
-        diagnostics.extend(opentide_analysis::analyze_blocks(&host, &text));
+        analysis.extend(opentide_analysis::analyze_blocks(&host, &text));
     }
     let response = opentide_analysis::analyze(
         &host,
         AnalyzeRequest {
             uri: file.display().to_string(),
             language,
-            text,
+            text: text.clone(),
         },
     );
-    diagnostics.extend(response.diagnostics);
+    analysis.extend(response.diagnostics);
+    // The object checks are validate's, as the server reports them.
+    let diagnostics = match (language, root.as_deref().and_then(Path::parent)) {
+        // A file no workspace holds is checked on its own, as the server
+        // checks a document outside every root.
+        (LanguageId::TideYaml, _) if server::workspace_root(file).is_none() => {
+            server::validate_standalone(file, &text, &analysis)
+        }
+        (LanguageId::TideYaml, Some(workspace)) => {
+            server::validate_file(workspace, file, &text, &analysis)
+        }
+        _ => analysis,
+    };
     println!("{}", serde_json::to_string_pretty(&diagnostics)?);
     Ok(())
 }

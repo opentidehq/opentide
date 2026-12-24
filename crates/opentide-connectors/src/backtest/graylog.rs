@@ -665,10 +665,9 @@ impl GraylogBacktest {
         }
         let body: Value =
             serde_json::from_slice(&answer.body).map_err(|_| unreadable(&tenant, what))?;
-        let partial = body
-            .get("errors")
-            .and_then(Value::as_array)
-            .is_some_and(|errors| !errors.is_empty());
+        let partial =
+            !crate::completeness::listed_errors(body.get("errors").and_then(Value::as_array))
+                .is_complete();
         Ok(Reply::Body { body, partial })
     }
 

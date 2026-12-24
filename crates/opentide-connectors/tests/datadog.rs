@@ -1877,7 +1877,7 @@ async fn a_search_reads_one_event_past_the_shared_limit_and_says_it_is_cut() {
             .and(path(SEARCH))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "data": events,
-                "meta": {"page": {"after": "next"}},
+                "meta": {"page": {"after": "next"}, "status": "done"},
             })))
             .expect(1)
             .mount(&stand.server)
@@ -2068,6 +2068,17 @@ async fn a_block_s_rule_is_validated_whole() {
     stand.validation(204, 1).await;
     let check = check_rule(&stand.session(), &golden()).await.unwrap();
     assert!(check.errors.is_empty());
+    // Datadog answers 204: a 200 with a body is not its verdict.
+    for body in ["{}", r#"{"message":"slow down"}"#] {
+        let stand = Stand::start().await;
+        Mock::given(method("POST"))
+            .and(path(VALIDATION))
+            .respond_with(ResponseTemplate::new(200).set_body_string(body))
+            .mount(&stand.server)
+            .await;
+        let check = check_rule(&stand.session(), &golden()).await.unwrap();
+        assert!(!check.errors.is_empty(), "{body}");
+    }
     let stand = Stand::start().await;
     Mock::given(method("POST"))
         .and(path(VALIDATION))
@@ -2513,6 +2524,77 @@ async fn the_1_2_forms_record_their_id_and_are_updated_in_place() {
         assert_eq!(outcome.changed, ["message"], "{name}");
         assert_eq!(outcome.calls, ["GET", "POST validation", "PUT"], "{name}");
         assert_eq!(outcome.state, IdChange::Keep, "{name}");
+    }
+}
+
+/// Deploys `body` over `held` on a stand whose `PUT` stores as Datadog does,
+/// keeping every property the request leaves out, and returns the outcome and
+/// the rule the tenant then holds.
+async fn put_over(
+    body: &Json,
+    held: &serde_json::Value,
+) -> (datadog::RuleOutcome, serde_json::Value) {
+    let stand = Stand::start().await;
+    stand.stored(held.clone()).await;
+    stand.validation(204, 1).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("{RULES}/{ID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(stored_form(body, 4)))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let deploy = RuleDeploy {
+        body: body.clone(),
+        ..update()
+    };
+    let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
+    let requests = stand.server.received_requests().await.unwrap();
+    let put = requests
+        .iter()
+        .find(|request| request.method.as_str() == "PUT")
+        .unwrap();
+    let sent: serde_json::Value = serde_json::from_slice(&put.body).unwrap();
+    let mut after = held.clone();
+    for (key, value) in sent.as_object().unwrap() {
+        after[key] = value.clone();
+    }
+    (outcome, after)
+}
+
+/// What a rule no longer has is removed from the tenant, so the next deploy
+/// finds the rule unchanged (#4778): calculated fields under a schedule that
+/// stays, and a schedule with them.
+#[tokio::test]
+async fn an_update_clears_what_the_rule_no_longer_has() {
+    let scheduled = fixture_body("rule-datadog-scheduled-1.2.create.api.json");
+    let without = |keys: &[&str]| {
+        let mut body = as_json(&scheduled);
+        for key in keys {
+            body.as_object_mut().unwrap().remove(*key).unwrap();
+        }
+        serde_json::from_value::<Json>(body).unwrap()
+    };
+    for (body, held, changed) in [
+        (
+            without(&["calculatedFields"]),
+            stored_form(&scheduled, 3),
+            vec!["calculatedFields"],
+        ),
+        (
+            without(&["calculatedFields", "schedulingOptions"]),
+            stored_form(&scheduled, 3),
+            vec!["schedulingOptions", "calculatedFields"],
+        ),
+    ] {
+        let (outcome, after) = put_over(&body, &held).await;
+        assert_eq!(outcome.failure, None, "{changed:?}");
+        assert_eq!(outcome.changed, changed);
+        let after: Json = serde_json::from_value(after).unwrap();
+        assert_eq!(
+            datadog::differences(&body, after.as_object().unwrap()),
+            Vec::<&str>::new(),
+            "the next deploy still finds a difference after {changed:?}"
+        );
     }
 }
 
@@ -4368,5 +4450,33 @@ async fn a_retired_rule_is_not_adopted_later_in_the_run() {
             "{read} {delete}"
         );
         assert_eq!(event_names(&after), ["datadog_rule_created"]);
+    }
+}
+
+/// A live check the key is refused for (401, or 403 without the permission)
+/// is the tenant's; a 400 is the query's (`the_live_check_of_a_search_reads_200_and_400`).
+#[tokio::test]
+async fn a_live_check_answered_401_or_403_is_the_keys_refusal() {
+    for status in [401_u16, 403] {
+        let stand = Stand::start().await;
+        Mock::given(method("POST"))
+            .and(path(SEARCH))
+            .respond_with(
+                ResponseTemplate::new(status)
+                    .set_body_json(serde_json::json!({"errors": ["Forbidden"]})),
+            )
+            .mount(&stand.server)
+            .await;
+        let request = QueryRequest::new("*:mimikatz", "datadog", window());
+        let error = Datadog::new()
+            .live_validator()
+            .unwrap()
+            .validate(stand.cx(), &request)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ConnectorError::Authentication { .. }),
+            "{status}: {error:?}"
+        );
     }
 }

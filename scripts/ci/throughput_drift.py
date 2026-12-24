@@ -25,7 +25,12 @@ Downloads the artifacts into DIR (default ``throughput-history``), prints a
 Markdown report (also appended to ``GITHUB_STEP_SUMMARY``), and exits 1 when a
 count drifted, so the nightly's report files the issue. A fall fails as a rise
 does: until its budget is recorded, a regression as large as the gain passes the
-gate. Fewer than RUNS counted pushes is no verdict: exit 0.
+gate.
+
+A run that could not compare says so and never that nothing drifted. Fewer than
+RUNS counted pushes (a history that just began again), or runs on different
+environments, are a warning: exit 0. A counts file that is missing, unreadable
+or without counts, or runs that share none, fail: exit 1.
 
 Environment: ``GITHUB_REPOSITORY``, ``BASE_BRANCH`` (default ``development``)
 and ``GH_TOKEN`` for the gh command line.
@@ -120,6 +125,17 @@ def past_budget(document: Mapping[str, Any], threshold: float) -> dict[tuple[str
     return changes
 
 
+def shared_counts(documents: Sequence[Mapping[str, Any]]) -> set[tuple[str, str]]:
+    """The counts every run has."""
+    runs = [set(past_budget(document, THRESHOLD_PERCENT)) for document in documents]
+    return set.intersection(*runs) if runs else set()
+
+
+def environments(documents: Sequence[Mapping[str, Any]]) -> list[str]:
+    """The distinct environments of the runs, newest first."""
+    return list(dict.fromkeys(str(d.get("environment")) for d in documents))
+
+
 def find_drift(
     documents: Sequence[Mapping[str, Any]], threshold: float = THRESHOLD_PERCENT
 ) -> list[Drift]:
@@ -129,15 +145,11 @@ def find_drift(
     (valgrind, glibc, architecture) than the newest cannot be compared with it:
     with one among them there is no verdict until the runs agree again.
     """
-    if not documents:
-        return []
-    if any(d.get("environment") != documents[0].get("environment") for d in documents):
+    if len(environments(documents)) != 1:
         return []
     runs = [past_budget(document, threshold) for document in documents]
     drifted: list[Drift] = []
-    for key in sorted(runs[0]):
-        if not all(key in run for run in runs):
-            continue
+    for key in sorted(shared_counts(documents)):
         changes = tuple(run[key] for run in runs)
         if min(changes) > 0 or max(changes) < 0:
             drifted.append(Drift(key[0], key[1], changes))
@@ -151,7 +163,8 @@ def report(
     if not drifted:
         return (
             f"No throughput count is off its budget (instructions by more than {threshold:g}%) "
-            f"in each of the last {len(documents)} counted pushes ({shas}).\n"
+            f"in each of the last {len(documents)} counted pushes ({shas}); "
+            f"{len(shared_counts(documents))} counts compared.\n"
         )
     lines = [
         f"{len(drifted)} throughput count(s) stayed off their budget (instructions by more than "
@@ -205,6 +218,22 @@ def fetch(run_gh: Gh, repo: str, branch: str, runs: int, destination: Path) -> l
     return paths
 
 
+def say(text: str) -> None:
+    """Print `text`, and add it to the step summary."""
+    print(text)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+
+
+def no_verdict(why: str, level: str = "warning") -> int:
+    """Say that nothing was compared: a warning (exit 0) or an error (exit 1)."""
+    say(f"Throughput drift could not be checked: {why}.")
+    print(f"::{level} title=Throughput drift not checked::{why}")
+    return 1 if level == "error" else 0
+
+
 def main(argv: Sequence[str] | None = None, run_gh: Gh = gh) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("directory", nargs="?", default="throughput-history", type=Path)
@@ -219,16 +248,20 @@ def main(argv: Sequence[str] | None = None, run_gh: Gh = gh) -> int:
         args.directory,
     )
     if len(paths) < args.runs:
-        print(f"{len(paths)} counted push(es) of {args.runs} needed: no verdict yet.")
-        return 0
-    documents = [load(path) for path in paths]
+        return no_verdict(f"{len(paths)} counted push(es) of {args.runs} needed, no verdict yet")
+    try:
+        documents = [load(path) for path in paths]
+        empty = [str(p) for p, d in zip(paths, documents, strict=True) if not shared_counts([d])]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        return no_verdict(f"unreadable counts ({type(error).__name__}: {error})", "error")
+    if empty:
+        return no_verdict(f"no count in {', '.join(empty)}", "error")
+    if len(found := environments(documents)) > 1:
+        return no_verdict(f"the runs' environments differ: {'; '.join(found)}")
+    if not shared_counts(documents):
+        return no_verdict("the runs share no count", "error")
     drifted = find_drift(documents, args.threshold)
-    text = report(drifted, documents, args.threshold)
-    print(text)
-    summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary:
-        with open(summary, "a", encoding="utf-8") as handle:
-            handle.write(text)
+    say(report(drifted, documents, args.threshold))
     if not drifted:
         return 0
     rising = sum(drift.rising for drift in drifted)

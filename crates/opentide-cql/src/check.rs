@@ -216,7 +216,7 @@ pub(crate) fn diagnostics_with(
             return;
         }
         if reads {
-            schema.see(node, above.negated, source, catalog);
+            schema.see(node, ancestors, above.negations, source, catalog);
         } else {
             schema.see_name(node, source, |n| broken.contains(n));
         }
@@ -299,8 +299,8 @@ struct Above {
     correlate: Option<usize>,
     /// An ancestor is a `correlate()` call or a call to an aggregate.
     correlate_or_aggregate: bool,
-    /// An ancestor is a `not` filter or a negated call (`!f()`).
-    negated: bool,
+    /// How many ancestors are a `not` filter or a negated call (`!f()`).
+    negations: usize,
 }
 
 /// Every node in pre-order with its ancestors (root first) and [`Above`] for
@@ -336,8 +336,11 @@ fn walk_with_above(
                     call: if call.is_some() { Some(i) } else { prev.call },
                     correlate: if correlate { Some(i) } else { prev.correlate },
                     correlate_or_aggregate: prev.correlate_or_aggregate || correlate || aggregate,
-                    negated: prev.negated
-                        || matches!(node.kind(), K::NOT_FILTER | K::NEGATED_FUNCTION_CALL),
+                    negations: prev.negations
+                        + usize::from(matches!(
+                            node.kind(),
+                            K::NOT_FILTER | K::NEGATED_FUNCTION_CALL
+                        )),
                 });
                 ancestors.push(node);
             }

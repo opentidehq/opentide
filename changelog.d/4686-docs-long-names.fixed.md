@@ -1,2 +1,0 @@
-- **`opentide generate docs` writes the page of an object with a very long name** ([#4686](https://github.com/opentidehq/opentide/issues/4686)). A name of about 250 characters or more, which `opentide validate` accepts, stopped the run with "File name too long". The page's file name is now cut to fit, and two names cut to the same one each keep a page.
-  - A file whose own name is nearly as long as the file system allows can be written by every command: the temporary file beside it no longer needs a longer name

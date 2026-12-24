@@ -1069,15 +1069,42 @@ async fn a_lost_rule_of_a_request_that_names_no_marker_is_written_as_before() {
 }
 
 #[tokio::test]
-async fn a_marker_that_is_not_a_uuid_is_not_looked_up_after_a_lost_rule() {
+async fn a_marker_that_is_not_a_uuid_finds_no_rule_after_a_lost_one() {
     let run = Run::new().await;
     run.hold(HELD, &described(UUID));
     let request = unmarked(STALE, Operation::Update).marked("not-a-uuid", Vec::new());
     let outcome = run.send(&run.platform(), &request).await.unwrap();
-    // Gone by the read; a marker that is no UUID looks nothing up (the
-    // listing is not read), so the seam creates the rule again.
-    assert_eq!(run.calls().await, ["READ stale-0003", "POST"]);
+    // Not found by the read, and the listing lacks it: the rule is gone. A
+    // marker that is no UUID is on no rule, so the seam creates it again.
+    assert_eq!(
+        run.calls().await,
+        ["READ stale-0003", "LIST", "READ held-0001", "POST"]
+    );
     assert_eq!(outcome.remote_id.as_deref(), Some(CREATED));
+}
+
+/// deployment-state, "A not-found answer is not proof that the rule is gone":
+/// the listing is read for the id whatever the marker, so no second rule is
+/// made beside one the tenant still lists, and no id is forgotten.
+#[tokio::test]
+async fn a_rule_whose_marker_is_not_a_uuid_is_gone_only_when_the_listing_lacks_it() {
+    for operation in [Operation::Update, Operation::Disable, Operation::Delete] {
+        let run = Run::new().await;
+        run.hold(STALE, "written by hand");
+        run.state.lock().unwrap().hide_first_read_of = Some(STALE.to_owned());
+        let request = unmarked(STALE, operation).marked("not-a-uuid", Vec::new());
+        let found = run.send(&run.platform(), &request).await;
+        let calls = run.calls().await;
+        assert!(
+            !calls.contains(&"POST".to_owned()),
+            "{operation:?}: {calls:?}"
+        );
+        if operation != Operation::Delete {
+            let error = found.unwrap_err();
+            assert_eq!(error.failure.code, crowdstrike::RULE_LOOKUP_FAILED);
+            assert!(error.partial.is_none(), "{operation:?}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -1349,4 +1376,22 @@ async fn a_listed_description_that_is_not_text_fails_the_lookup_and_creates_noth
         let failed = sent.unwrap_err();
         assert_eq!(failed.failure.code, crowdstrike::RULE_LOOKUP_FAILED);
     }
+}
+
+/// A marker that is no UUID names no rule: two rules that carry the same one
+/// are created each under its own id, never bound to one.
+#[tokio::test]
+async fn two_lost_rules_with_one_marker_that_is_not_a_uuid_are_each_created() {
+    let run = Run::new().await;
+    let platform = run.platform();
+    for stale in ["stale-a", "stale-b"] {
+        let request = unmarked(stale, Operation::Update).marked("not-a-uuid", Vec::new());
+        run.send(&platform, &request).await.unwrap();
+    }
+    let calls = run.calls().await;
+    assert_eq!(calls.iter().filter(|call| *call == "POST").count(), 2);
+    assert!(
+        !calls.iter().any(|call| call.starts_with("PATCH")),
+        "{calls:?}"
+    );
 }

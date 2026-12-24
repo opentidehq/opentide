@@ -21,10 +21,11 @@ use opentide_connectors::{ConnectorError, Environment};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Args, CheckReport, Context, Early, ExitCode, Live, Place, Reach, Refusals, Refused, RuleCheck,
-    Step, StepStatus, Streak, check_timeout, checked_result, configured_tenants, connect, failed,
-    log_unset, no_tenants, read_timeout_text, refuse, refused_result, seconds, stopped_result,
-    system_name, tenant_host, timeout_text, watched,
+    Args, CheckReport, Context, Early, ExitCode, Live, Place, QUERY_UNVERIFIED, Reach, Refusals,
+    Refused, RuleCheck, Step, StepStatus, Streak, check_timeout, checked_result,
+    configured_tenants, connect, failed, live_warnings, log_unset, no_tenants, read_timeout_text,
+    refuse, refused_result, seconds, stopped_result, system_name, tenant_host, timeout_text,
+    watched,
 };
 use crate::json::Json;
 use crate::render::diagnostic::{Diagnostic, Severity};
@@ -287,10 +288,34 @@ fn outcome(
         code,
     };
     match found {
-        Ok(_) => {
+        Ok(found) => {
             streak.answered();
-            tracing::info!(file = search.file.as_str(), tenant, "valid_query");
-            report.checks.push(check(Vec::new(), None));
+            let warnings = live_warnings(found.warnings, found.result.as_ref());
+            for warning in &warnings {
+                tracing::warn!(
+                    detail = format!("{} on {PLATFORM} tenant {tenant}", search.file).as_str(),
+                    warning = warning.as_str(),
+                    "query_validation_warning"
+                );
+            }
+            if warnings.is_empty() {
+                tracing::info!(file = search.file.as_str(), tenant, "valid_query");
+            }
+            let mut checked = check(Vec::new(), None);
+            checked.warnings = warnings;
+            report.checks.push(checked);
+        }
+        Err(answer @ ConnectorError::Inconclusive { .. }) => {
+            streak.answered();
+            let error = answer.text();
+            tracing::warn!(
+                detail = format!("{} on {PLATFORM} tenant {tenant}", search.file).as_str(),
+                reason = error.as_str(),
+                "query_unverified"
+            );
+            report
+                .checks
+                .push(check(vec![error], Some(QUERY_UNVERIFIED)));
         }
         Err(refused @ ConnectorError::Authentication { .. }) => {
             streak.answered();

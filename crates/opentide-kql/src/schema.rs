@@ -408,7 +408,6 @@ pub struct Schema {
     /// Columns `project-away`, `project-rename` or `project-keep` removed,
     /// with the operator: certainly not columns, whatever the source.
     removed: HashMap<String, &'static str>,
-    pub citation: Option<String>,
 }
 
 impl Schema {
@@ -421,7 +420,6 @@ impl Schema {
             custom_columns: false,
             reshaped_by: None,
             removed: HashMap::new(),
-            citation: None,
         }
     }
 
@@ -896,7 +894,6 @@ fn build_table_schema(catalog: &Catalog, name: &str) -> Option<Schema> {
         known,
         source: Source::Table(name.to_string()),
         custom_columns: true,
-        citation: table.citation.clone(),
         ..Schema::open()
     };
     // Every Log Analytics table has the standard columns.
@@ -938,7 +935,6 @@ fn build_asim_schema(catalog: &Catalog, name: &str) -> Option<Schema> {
             parser: parser.name.clone(),
             schema: parser.schema.clone(),
         },
-        citation: schema.citation.clone(),
         ..Schema::open()
     })
 }
