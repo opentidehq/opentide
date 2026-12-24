@@ -2,6 +2,8 @@
 //! folder but in a subfolder (a linked one included) or named `x.YAML`, or in
 //! another family's folder. Their rules are not deployed, and not deleted
 //! either.
+//!
+//! Verus: out of scope (rule 4): walks the rules folder and parses the files in it.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
