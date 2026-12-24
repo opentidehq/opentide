@@ -11,6 +11,10 @@
 
 use crate::json::{Json, Object, document_text};
 use crate::redact::Redactor;
+use crate::render::outcome::label_style;
+use crate::render::text::{Colour, Text};
+use crate::render::{code, glyphs};
+use anstyle::{AnsiColor, Style};
 use std::fmt::Write as _;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
@@ -31,6 +35,8 @@ pub struct Config {
     pub quiet: bool,
     /// `OPENTIDE_LOG_JSON=1`.
     pub json_lines: bool,
+    /// The styles stderr gets.
+    pub colour: Colour,
 }
 
 impl Config {
@@ -262,12 +268,69 @@ impl<S: Subscriber> Layer<S> for LogLayer {
             .into_iter()
             .map(|(key, value)| (key, value.redacted(&self.redactor)))
             .collect();
-        let line = self.redactor.redact(&self.line(level, &fields));
+        let mut line = self.redactor.redact(&self.line(level, &fields));
+        if !self.config.json_lines {
+            // Redacted first: a style written inside a secret would hide it
+            // from the redactor.
+            line = terminal_text(&line, self.config.colour);
+        }
         if let Ok(mut sink) = self.sink.lock() {
             let _ = sink.write_all(line.as_bytes());
             let _ = sink.flush();
         }
     }
+}
+
+/// A text line as the terminal gets it: its label, keys and time styled and the
+/// code it quotes highlighted at `colour`. What a tenant or a file wrote can
+/// neither send the terminal an escape sequence nor start a line of its own.
+fn terminal_text(line: &str, colour: Colour) -> String {
+    let dim = Style::new().dimmed();
+    let mut out = String::new();
+    for (index, row) in line.trim_end_matches('\n').split('\n').enumerate() {
+        let mut text = Text::default();
+        let mut rest = row;
+        if index > 0 {
+            text.push_str("  ");
+        } else if let Some((head, message)) = row.split_once(": ") {
+            // `error`, or `12:00:00 error` under `--debug`.
+            let (time, label) = head.rsplit_once(' ').unwrap_or(("", head));
+            if !time.is_empty() {
+                text.append(&format!("{time} "), &dim);
+            }
+            let style = match label {
+                "info" => AnsiColor::Blue.on_default(),
+                "debug" => AnsiColor::Magenta.on_default().dimmed(),
+                label => label_style(label),
+            };
+            text.append(&format!("{label}:"), &style);
+            text.push_str(" ");
+            rest = message;
+        }
+        let separator = format!(" {} ", glyphs::SEPARATOR);
+        for (at, part) in rest.split(&separator).enumerate() {
+            let mut value = part;
+            if at > 0 || index > 0 {
+                if at > 0 {
+                    text.append(&separator, &dim);
+                }
+                if let Some((key, after)) = part.split_once(": ")
+                    && at > 0
+                    && key
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+                {
+                    text.append(&format!("{key}: "), &dim);
+                    value = after;
+                }
+            }
+            code::append_message(&mut text, value, &Style::new(), None);
+        }
+        text.expand_tabs();
+        out.push_str(&text.render(colour, false));
+        out.push('\n');
+    }
+    out
 }
 
 /// A subscriber with this run's layer.
@@ -307,6 +370,7 @@ mod tests {
             debug,
             quiet,
             json_lines,
+            colour: Colour::None,
         }
     }
 
@@ -329,6 +393,50 @@ mod tests {
         let debug = capture(config(true, true, false), emit);
         assert!(debug.starts_with("12:00:00 debug: Engine loaded\n12:00:00 info: Note\n"));
         assert_eq!(debug.lines().count(), 4);
+    }
+
+    #[test]
+    fn a_terminal_line_is_styled_after_it_is_redacted() {
+        let emit = || {
+            tracing::warn!(
+                system = "sentinel",
+                problem = "`where token == hunter22` is not `enabled: true`",
+                "query_validation_warning"
+            );
+        };
+        let mut coloured = config(true, false, false);
+        coloured.colour = Colour::Full;
+        let text = capture(coloured, emit);
+        assert!(!text.contains("hunter22"), "{text:?}");
+        let (yellow, dim) = (AnsiColor::Yellow.on_default().bold(), Style::new().dimmed());
+        assert!(
+            text.starts_with(&format!(
+                "{dim}12:00:00 {dim:#}{yellow}warning:{yellow:#} Query validation warning\
+                 {dim} · system: {dim:#}sentinel{dim} · problem: `{dim:#}"
+            )),
+            "{text:?}"
+        );
+        let key = AnsiColor::Cyan.on_default();
+        assert!(text.contains(&format!("{key}enabled{key:#}: ")), "{text:?}");
+        // Without colour the line is the same words.
+        assert_eq!(
+            capture(config(true, false, false), emit),
+            anstream::adapter::strip_str(&text).to_string()
+        );
+    }
+
+    #[test]
+    fn a_logged_value_cannot_drive_the_terminal_or_forge_a_line() {
+        for colour in [Colour::None, Colour::Mono, Colour::Full] {
+            let mut config = config(false, false, false);
+            config.colour = colour;
+            let text = capture(config, || {
+                tracing::error!(answer = "\u{1b}[2Jx\u{7}\nerror: forged", "refused");
+            });
+            let plain = anstream::adapter::strip_str(&text).to_string();
+            assert_eq!(plain, "error: Refused · answer: ␛[2Jx\n  error: forged\n");
+            assert!(!text.contains("\u{1b}[2J"), "{text:?}");
+        }
     }
 
     #[test]

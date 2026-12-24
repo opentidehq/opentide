@@ -17,6 +17,7 @@ use opentide_analysis::{
     completions, configuration_completions, configuration_hover, declare_dataset, hover,
     signature_help, workspace_index,
 };
+use opentide_core::datasets::UndeclaredDataset;
 use opentide_core::{
     ByteSpan, CompletionKind, LanguageId, LineIndex, Position, Range, span_to_range,
 };
@@ -995,9 +996,11 @@ fn did_close(session: &mut Session, params: lsp::DidCloseTextDocumentParams) {
     if closed.language == LanguageId::TideYaml {
         // The file on disk is the object again, as last saved.
         let path = uri_to_path(uri);
-        if let Some(root) = session.object_root(&path) {
+        let own = session.object_root(&path);
+        if let Some(root) = own {
             session.roots[root].refresh_object(&path);
         }
+        moved_objects_changed(session, &path, own);
         session.invalidate_index(closed.root);
         // Another document may reference the one closed.
         session.mark_open();
@@ -1103,6 +1106,12 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
         let uri = change.uri.as_str();
         let path = uri_to_path(uri);
         let normalized = path.replace('\\', "/");
+        let own = session
+            .object_root(&path)
+            .or_else(|| session.folder_root(&path));
+        // Whatever else the path is, and to every root that reads it: the
+        // `objects/` of one root can be a folder another one names.
+        everything |= moved_objects_changed(session, &path, own);
         if let Some(root) = session.object_root(&path) {
             if session.docs.contains_key(uri) {
                 // The open document's text is the buffer, but the disk
@@ -1159,8 +1168,7 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
             }
         } else if let Some(scoped) = session.scoped_roots(&path) {
             // A folder `paths.toml` moved the objects to, or one layered in
-            // from outside the root: the workspace reads it, the object index
-            // does not.
+            // from outside the root.
             let mut notified = Vec::new();
             for (root, kind) in scoped {
                 session.roots[root]
@@ -1264,6 +1272,25 @@ fn is_sysdig_snapshot(path: &str) -> bool {
     path.ends_with("/.opentide/catalogs")
         || path.ends_with("/.opentide/catalogs/sysdig")
         || path.contains("/.opentide/catalogs/sysdig/")
+}
+
+/// The roots other than `skip` that read the object file or folder at `path`
+/// in a folder their `paths.toml` names read it again. Whether there were any.
+fn moved_objects_changed(session: &Session, path: &str, skip: Option<usize>) -> bool {
+    let mut any = false;
+    for (index, root) in session.roots.iter().enumerate() {
+        if Some(index) != skip
+            && let Some(name) = root.moved_name(path)
+        {
+            root.checks.borrow_mut().changed([PathBuf::from(path)]);
+            root.refresh_moved(&name);
+            any = true;
+        }
+    }
+    if any {
+        session.touch_object();
+    }
+    any
 }
 
 /// The roots other than `skip` that layer the folder holding the file at
@@ -1432,8 +1459,19 @@ fn lsp_diagnostic(
         message: d.message.clone(),
         related_information,
         tags,
-        data: Some(json!({ "field_path": d.field_path, "suggestion": d.suggestion })),
+        data: Some(finding_data(d)),
     }
+}
+
+/// What the server reads back from a finding a client returns
+/// ([`Finding::from_client`]). `undeclared` is there only for a dataset the
+/// workspace does not declare.
+fn finding_data(d: &opentide_core::Diagnostic) -> Value {
+    let mut data = json!({ "field_path": d.field_path, "suggestion": d.suggestion });
+    if let Some(undeclared) = &d.undeclared {
+        data["undeclared"] = json!(undeclared);
+    }
+    data
 }
 
 /// Whether an editor strikes through what a finding covers.
@@ -1872,11 +1910,17 @@ fn workspace_report(
     session: &Session,
     ready: &mut dyn FnMut(&[crate::session::ReportEntry]),
 ) -> Vec<crate::session::ReportEntry> {
-    let open: BTreeSet<String> = session
-        .docs
-        .keys()
-        .map(|uri| crate::session::path_key(&uri_to_path(uri)))
-        .collect();
+    let mut open = BTreeSet::new();
+    for uri in session.docs.keys() {
+        let path = uri_to_path(uri);
+        // A folder `paths.toml` names may hold the file by another name.
+        let names = session
+            .roots
+            .iter()
+            .filter_map(|root| root.moved_name(&path));
+        open.extend(names.map(|name| crate::session::path_key(&name)));
+        open.insert(crate::session::path_key(&path));
+    }
     let mut entries = Vec::new();
     for root in 0..session.roots.len() {
         if session.has_yielded() {
@@ -2811,13 +2855,13 @@ fn handle_code_lens(
 struct Finding {
     diagnostic: lsp::Diagnostic,
     code: String,
-    field_path: Option<Vec<String>>,
     suggestion: Option<String>,
+    undeclared: Option<UndeclaredDataset>,
 }
 
 impl Finding {
-    /// A diagnostic the client sends back: its `data` carries the field path
-    /// and suggestion the server put there.
+    /// A diagnostic the client sends back: its `data` carries the suggestion
+    /// and the undeclared dataset the server put there ([`finding_data`]).
     fn from_client(d: lsp::Diagnostic) -> Option<Self> {
         let lsp::NumberOrString::String(code) = d.code.clone()? else {
             return None;
@@ -2825,8 +2869,8 @@ impl Finding {
         let data = d.data.clone().unwrap_or(Value::Null);
         Some(Self {
             code,
-            field_path: data
-                .get("field_path")
+            undeclared: data
+                .get("undeclared")
                 .and_then(|v| serde_json::from_value(v.clone()).ok()),
             suggestion: data
                 .get("suggestion")
@@ -2835,6 +2879,25 @@ impl Finding {
             diagnostic: d,
         })
     }
+}
+
+/// `d` with the `data` the server put on it, read again from the document's
+/// findings for a client that does not send it back (one without
+/// `publishDiagnostics.dataSupport`).
+fn with_data(session: &Session, uri: &str, mut d: lsp::Diagnostic) -> lsp::Diagnostic {
+    if d.data.is_none()
+        && let Some(lsp::NumberOrString::String(code)) = &d.code
+        && let Some(analysis) = session.analysis(uri)
+    {
+        d.data = analysis
+            .diagnostics
+            .iter()
+            .find(|own| {
+                own.code == *code && lsp_range(own.range) == d.range && own.message == d.message
+            })
+            .map(finding_data);
+    }
+    d
 }
 
 fn fix_all_kind() -> lsp::CodeActionKind {
@@ -2880,8 +2943,8 @@ fn handle_code_action(
             .map(|d| Finding {
                 diagnostic: lsp_diagnostic(session, root, &path, d),
                 code: d.code.clone(),
-                field_path: d.field_path.clone(),
                 suggestion: d.suggestion.clone(),
+                undeclared: d.undeclared.clone(),
             })
             .collect()
     } else {
@@ -2891,6 +2954,7 @@ fn handle_code_action(
             .iter()
             .filter(|d| d.source.as_deref().is_none_or(|s| s == "opentide"))
             .cloned()
+            .map(|d| with_data(session, uri.as_str(), d))
             .filter_map(Finding::from_client)
             .collect()
     };
@@ -3111,13 +3175,13 @@ fn declare_actions(
     let mut seen = BTreeSet::new();
     let mut actions = Vec::new();
     for finding in findings {
-        let Some((platform, name)) = undeclared_dataset(finding) else {
+        let Some(UndeclaredDataset { platform, name }) = &finding.undeclared else {
             continue;
         };
-        if !seen.insert((platform, name.clone())) {
+        if !seen.insert((platform, name)) {
             continue;
         }
-        let edit = match declare_dataset(existing.as_deref(), platform, &name) {
+        let edit = match declare_dataset(existing.as_deref(), platform.as_str(), name) {
             DatasetDeclaration::Edit(edit) => edit,
             // Declared already (the diagnostic is stale): nothing to add.
             DatasetDeclaration::AlreadyDeclared => continue,
@@ -3292,41 +3356,6 @@ fn fix_all(session: &Session, uri: &lsp::Uri) -> Option<lsp::CodeActionOrCommand
         }),
         ..Default::default()
     }))
-}
-
-/// The dataset a "declare it in visibility.toml" diagnostic names: its
-/// platform and name (quoted in the message: `'X'` for KQL, `` `X` `` for
-/// SPL and Elastic).
-fn undeclared_dataset(finding: &Finding) -> Option<(&'static str, String)> {
-    let message = &finding.diagnostic.message;
-    let name = message.split('\'').nth(1).unwrap_or_default().to_string();
-    let in_defender = finding
-        .field_path
-        .as_ref()
-        .is_some_and(|p| p.iter().any(|s| s == "microsoft_defender"));
-    let kql = if in_defender {
-        "microsoft_defender"
-    } else {
-        "sentinel"
-    };
-    match finding.code.as_str() {
-        codes::KQL_TABLE_NOT_DECLARED => Some((kql, name)),
-        // A near miss of a known table may still be a real one the workspace
-        // holds: declaring it is the way out.
-        codes::KQL_TABLE_MISSPELT => Some((kql, name)),
-        // An unknown table whose message names the declaration: Sentinel's
-        // warning (#111), and Defender's error once it declares tables (#147).
-        codes::KQL_UNKNOWN_TABLE if message.contains("visibility.toml") => Some((kql, name)),
-        // `sourcetype `syslog` is not declared ...`
-        codes::SPL_DATASET_NOT_DECLARED => Some(("splunk", backticked(message)?)),
-        // `index pattern `logs-*` is not declared ...`
-        codes::ELASTIC_DATASET_NOT_DECLARED => Some(("elastic", backticked(message)?)),
-        _ => None,
-    }
-}
-
-fn backticked(message: &str) -> Option<String> {
-    Some(message.split('`').nth(1)?.to_string())
 }
 
 // ---------------------------------------------------------------------------

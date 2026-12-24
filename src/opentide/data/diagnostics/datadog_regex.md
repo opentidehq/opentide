@@ -8,7 +8,7 @@ Lucene's `foo~2` (fuzzy) and `foo^2` (boost) are not Datadog syntax, and `/…/`
 
 ## Example
 
-```text
+```datadog
 @msg:foo~2
 ```
 

@@ -92,7 +92,7 @@ fn a_hunt_is_a_search() {
     let queries = analyze_queries(source, &[]);
     assert_eq!(queries.len(), 1);
     assert_eq!(queries[0].query.language, LanguageId::Yaral);
-    assert_eq!(queries[0].query.platform, "google_secops");
+    assert_eq!(queries[0].query.platform.as_str(), "google_secops");
     // `limit` is a search section, which a rule could not use.
     assert!(
         queries[0]

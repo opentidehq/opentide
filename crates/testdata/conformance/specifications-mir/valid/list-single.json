@@ -1,0 +1,25 @@
+{
+  "about": "ES|QL: a comparison with a list of several values gives null",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {"test": {"field": "ip"}, "op": "eq", "values": [{"const": "1"}], "elements": "single", "missing": "unknown"}
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"ip": ["1", "2"]}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"ip": "1"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"ip": ["2", "3"]}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["b"]}]}]
+}

@@ -226,7 +226,7 @@ opentide info                      # summary of objects and their links
 opentide --json info --technique T1059 coverage   # coverage for one ATT&CK technique
 ```
 
-```text
+```python
 # MCP equivalent
 get_chaining(uuid="00000000-0000-4000-8002-000000000001")
 ```

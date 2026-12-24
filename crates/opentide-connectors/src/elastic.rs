@@ -25,6 +25,7 @@ use crate::segment::seg;
 use opentide_compile::deploy::texts;
 use opentide_compile::duration::DurationError;
 use opentide_compile::json::{Json, Object};
+use opentide_workspace::state::delete::{self, Clearance, DeletePermit, Identity, Reason};
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
@@ -40,7 +41,7 @@ use crate::connector::{
 };
 use crate::connector::{
     DeployError, DeployEvent, DeployFailure, DeployOutcome as ConnectorOutcome, DeployRequest,
-    DeployWarning, Deployer, Operation,
+    DeployWarning, Deployer, Operation, kept_undeleted,
 };
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient, object_or_none, read_json};
@@ -48,7 +49,7 @@ use crate::retry::RetryPolicy;
 use crate::{Credential, HttpSettings};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "elastic";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Elastic.as_str();
 
 /// The Kibana API version every call names.
 pub const API_VERSION: &str = "2023-10-31";
@@ -132,6 +133,7 @@ pub fn update_body(remote: &Json, compiled: &Json, block: &Json) -> Json {
     let mut body = compiled.as_object().cloned().unwrap_or_default();
     let actions = block.get("actions").and_then(Json::as_object).is_some();
     let exceptions = block.get("exceptions").and_then(Json::as_object).is_some();
+    let mut held = Vec::new();
     for key in PRESERVED_FIELDS {
         if body.contains_key(key) {
             continue;
@@ -145,9 +147,10 @@ pub fn update_body(remote: &Json, compiled: &Json, block: &Json) -> Json {
             _ => false,
         };
         if !managed {
-            body.insert(key.into(), value.clone());
+            held.push((key.to_owned(), value.clone()));
         }
     }
+    crate::deploy::body::complete(&mut body, held);
     Json::Object(body)
 }
 
@@ -501,6 +504,9 @@ pub enum Deployed {
     /// A delete found the rule gone already: Kibana's own "rule not found"
     /// (`RULE_GONE`).
     Gone,
+    /// Nothing was sent: it had to be deleted, to go or to change its type,
+    /// and must stay (#4756).
+    Kept(delete::Refusal),
     /// It failed; the rest of the batch goes on.
     Failed {
         /// The log event (`create_elastic_rule_failed`).
@@ -743,16 +749,16 @@ impl Client {
             .await
     }
 
-    /// `delete_rule`: `DELETE` the rule by its `rule_id`.
+    /// `delete_rule`: `DELETE` the rule *permit* is for, by its `rule_id`.
     async fn delete_rule(
         &self,
         cx: TenantContext<'_>,
-        rule_id: &str,
+        permit: DeletePermit,
     ) -> Result<Answer, ConnectorError> {
         self.call(
             cx,
             crate::transport::Method::DELETE,
-            &self.rule_query(rule_id),
+            &self.rule_query(&permit.spend()),
             None,
             true,
         )
@@ -1671,11 +1677,29 @@ impl Elastic {
     /// 503 or 504 in front of Kibana on the lookup or a delete
     /// ([`ConnectorError::Gateway`]): the other rules would only wait on the
     /// same failure. Any other refusal fails the rule ([`Deployed::Failed`]).
+    ///
+    /// The caller answers for the rule deleted, asked for or to change its
+    /// type ([`Clearance::by_caller`]); [`Deployer::deploy`] decides it on
+    /// the request's clearance.
     pub async fn deploy_rule(
         &self,
         cx: TenantContext<'_>,
         rule: &ElasticRule,
         setup_index: &[String],
+    ) -> Result<DeployOutcome, ElasticError> {
+        self.deploy_cleared(cx, rule, setup_index, &Clearance::by_caller())
+            .await
+    }
+
+    /// [`deploy_rule`](Self::deploy_rule), its deletes decided on
+    /// *clearance*: without a permit nothing is sent ([`Deployed::Kept`]).
+    /// The rule's `rule_id` is its uuid, the address opentide derives.
+    async fn deploy_cleared(
+        &self,
+        cx: TenantContext<'_>,
+        rule: &ElasticRule,
+        setup_index: &[String],
+        clearance: &Clearance,
     ) -> Result<DeployOutcome, ElasticError> {
         let client = client(cx)?;
         let rule_id = rule.rule_id.as_str();
@@ -1688,7 +1712,16 @@ impl Elastic {
             warnings: Vec::new(),
         };
         if rule.strategy == Strategy::Deletion {
-            let answer = match client.delete_rule(cx, rule_id).await {
+            let permit = match clearance.permit(rule_id, Identity::Proven) {
+                Ok(permit) => permit,
+                Err(why) => {
+                    return Ok(DeployOutcome {
+                        deployed: Deployed::Kept(why),
+                        warnings: Vec::new(),
+                    });
+                }
+            };
+            let answer = match client.delete_rule(cx, permit).await {
                 Ok(answer) => answer,
                 Err(error @ (ConnectorError::Cancelled | ConnectorError::Unreachable { .. })) => {
                     return Err(error.into());
@@ -1738,16 +1771,17 @@ impl Elastic {
             }
             Err(other) => return Err(other),
         };
-        self.write_rule(cx, &client, rule, warnings).await
+        self.write_rule(cx, &client, (rule, clearance), warnings)
+            .await
     }
 
     /// Creates, replaces or recreates `rule` after its checks raised
-    /// `warnings`.
+    /// `warnings`; one it may not delete (*clearance*) is not recreated.
     async fn write_rule(
         &self,
         cx: TenantContext<'_>,
         client: &Client,
-        rule: &ElasticRule,
+        (rule, clearance): (&ElasticRule, &Clearance),
         warnings: Vec<String>,
     ) -> Result<DeployOutcome, ElasticError> {
         let tenant = cx.tenant.label.tenant.clone();
@@ -1807,12 +1841,8 @@ impl Elastic {
                 status: Some(get.status),
             })
         })?;
-        if is_prebuilt_rule(&remote) {
-            return Ok(with(Deployed::Failed {
-                event: "refusing_to_modify_prebuilt_rule".into(),
-                status: None,
-                error: "refusing to modify prebuilt rule".into(),
-            }));
+        if let Some(refused) = refused_origin(&remote) {
+            return Ok(with(refused));
         }
         // The tenant holds the rule as a replace would write it: nothing to
         // send (#1711). `opentide drift` asks the same function.
@@ -1822,7 +1852,13 @@ impl Elastic {
         // What a replace sends: the compiled body completed from the tenant.
         let compiled = update_body(&remote, &compiled, &rule.block);
         if remote.get("type") != compiled.get("type") {
-            let deleted = client.delete_rule(cx, rule_id).await?;
+            // Made again for every change that uses it, disabled or not.
+            let replacing = clearance.clone().on_account_of(Reason::Replaced);
+            let permit = match replacing.permit(rule_id, Identity::Proven) {
+                Ok(permit) => permit,
+                Err(why) => return Ok(with(Deployed::Kept(why))),
+            };
+            let deleted = client.delete_rule(cx, permit).await?;
             if deleted.status != 404
                 && let Some(failed) =
                     write_failed(&deleted, "recreate_elastic_rule_delete_failed", &tenant)?
@@ -2211,16 +2247,9 @@ impl Deployer for Elastic {
                 block: block.clone().unwrap_or(Json::Null),
                 payload,
             };
-            let deployed = match &block {
-                Some(_) => self.deploy_rule(cx, &rule, cx.tenant.list("index")).await,
-                None if rule.strategy == Strategy::Deletion => {
-                    self.deploy_rule(cx, &rule, &[]).await
-                }
-                None => match client(cx) {
-                    Ok(client) => self.write_rule(cx, &client, &rule, Vec::new()).await,
-                    Err(error) => Err(error.into()),
-                },
-            };
+            let deployed = self
+                .sent(cx, &rule, block.is_some(), &request.cleared())
+                .await;
             let outcome = deployed.map_err(|error| elastic_tenant_failure(error, tenant))?;
             let mut warnings: Vec<DeployWarning> = Vec::new();
             if block.is_none() && rule.strategy != Strategy::Deletion {
@@ -2246,6 +2275,10 @@ impl Deployer for Elastic {
                 Deployed::Recreated => "elastic_rule_recreated",
                 Deployed::Deleted => "elastic_rule_deleted",
                 Deployed::Gone => crate::connector::RULE_GONE,
+                Deployed::Kept(why) => {
+                    warnings.push(kept_rule(request, tenant, *why));
+                    crate::connector::RULE_KEPT
+                }
                 Deployed::Failed {
                     event,
                     status,
@@ -2271,12 +2304,11 @@ impl Deployer for Elastic {
                     return Err(DeployError::rule(failure).with_partial(partial));
                 }
             };
-            let mut done = ConnectorOutcome::new(
-                (request.operation != Operation::Delete && outcome.deployed != Deployed::Deleted)
-                    .then(|| request.rule_id.clone()),
-                request.operation,
-            )
-            .with_warnings(warnings);
+            let written = request.operation != Operation::Delete
+                && !matches!(outcome.deployed, Deployed::Deleted | Deployed::Kept(_));
+            let mut done =
+                ConnectorOutcome::new(written.then(|| request.rule_id.clone()), request.operation)
+                    .with_warnings(warnings);
             done.events =
                 vec![DeployEvent::new(event).with_field("rule_id", request.rule_id.as_str())];
             Ok(done)
@@ -2310,7 +2342,55 @@ impl Deployer for Elastic {
 /// The marker tag deploy writes first in every rule's `tags`, exactly.
 const RETIRE_MARKER_TAG: &str = "opentide";
 
+/// The warning of the rule of *request* that stays on *tenant* as it is, for
+/// *why* ([`Deployed::Kept`]): a type change held for production's run says so
+/// (platform-elastic 1.11).
+fn kept_rule(request: &DeployRequest, tenant: &str, why: delete::Refusal) -> DeployWarning {
+    let id = request.rule_id.as_str();
+    if request.operation == Operation::Delete {
+        return kept_undeleted(&format!("nothing was sent: rule {id}"), tenant, why);
+    }
+    if why == delete::Refusal::Production {
+        return DeployWarning::new(
+            opentide_compile::state_plan::SHARD_KEPT,
+            format!(
+                "the type change of rule {id} on tenant {:?} is held until the merge: Kibana \
+                 changes a rule's type only by deleting the rule and creating it again, the rule \
+                 is production's, or may be, and this run cannot persist state, so nothing was \
+                 sent. The production run (--strategy RELEASE on the default branch) makes the \
+                 change after the merge.",
+                tenant.trim()
+            ),
+        );
+    }
+    let what = format!(
+        "nothing was sent: Kibana changes a rule's type only by deleting the rule and creating it \
+         again, and rule {id}"
+    );
+    kept_undeleted(&what, tenant, why)
+}
+
 impl Elastic {
+    /// What sending *rule* came to: with its Elasticsearch checks when its
+    /// body has the *block* they read.
+    async fn sent(
+        &self,
+        cx: TenantContext<'_>,
+        rule: &ElasticRule,
+        block: bool,
+        clearance: &Clearance,
+    ) -> Result<DeployOutcome, ElasticError> {
+        if block {
+            let index = cx.tenant.list("index");
+            return self.deploy_cleared(cx, rule, index, clearance).await;
+        }
+        if rule.strategy == Strategy::Deletion {
+            return self.deploy_cleared(cx, rule, &[], clearance).await;
+        }
+        self.write_rule(cx, &client(cx)?, (rule, clearance), Vec::new())
+            .await
+    }
+
     /// [`Deployer::retire_staged`].
     async fn retire(
         &self,
@@ -2376,13 +2456,22 @@ impl Elastic {
                  proven opentide's"
             )));
         }
-        if is_prebuilt_rule(&remote) {
-            return Ok(Retired::Left(format!(
-                "Elastic rule {id} is an Elastic prebuilt rule: not proven opentide's"
-            )));
+        match origin_of(&remote) {
+            Origin::Own => {}
+            Origin::Prebuilt => {
+                return Ok(Retired::Left(format!(
+                    "Elastic rule {id} is an Elastic prebuilt rule: not proven opentide's"
+                )));
+            }
+            Origin::Unreadable(member) => return Err(failed(200, unreadable_origin(member))),
         }
+        // The rule's own uuid, its marker tag read, and no prebuilt rule.
+        let permit = match request.permit(&format!("Elastic rule {id}"), tenant) {
+            Ok(permit) => permit,
+            Err(left) => return Ok(left),
+        };
         let deleted = client
-            .delete_rule(cx, id)
+            .delete_rule(cx, permit)
             .await
             .map_err(DeployError::from)?;
         match deleted.status {
@@ -2481,7 +2570,7 @@ pub fn unchanged(remote: &Json, payload: &Json, disabled: bool, block: &Json) ->
 /// ([`update_body`]).
 pub fn replaced(payload: &Json, disabled: bool) -> Json {
     let mut compiled = payload.as_object().cloned().unwrap_or_default();
-    compiled.insert("enabled".into(), Json::Bool(!disabled));
+    crate::deploy::body::set(&mut compiled, "enabled", Json::Bool(!disabled));
     Json::Object(compiled)
 }
 
@@ -2716,30 +2805,62 @@ fn gateway(cx: TenantContext<'_>, answer: &Answer, status: u16, step: &str) -> E
     })
 }
 
-/// What marks a rule as one of Elastic's own.
-#[derive(Default, Deserialize)]
-struct Provenance {
-    #[serde(default, deserialize_with = "lenient")]
-    immutable: bool,
-    #[serde(default, deserialize_with = "object_or_none")]
-    rule_source: Option<RuleSource>,
+/// Why a rule whose origin does not read is left as it is.
+fn unreadable_origin(member: &str) -> String {
+    format!(
+        "Kibana answered the rule with a {member} that can't be read, so it may be an Elastic \
+         prebuilt rule: nothing was changed"
+    )
 }
 
-/// A rule's `rule_source`.
-#[derive(Default, Deserialize)]
-struct RuleSource {
-    #[serde(default, rename = "type", deserialize_with = "lenient")]
-    kind: Option<String>,
+/// Whose rule a rule of the tenant is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Origin {
+    /// Written by the tenant's users, opentide included.
+    Own,
+    /// One of Elastic's prebuilt rules, customised or not.
+    Prebuilt,
+    /// Kibana's answer says it in a form that does not read, in the member
+    /// named: the rule may be a prebuilt one, so nothing may change it.
+    Unreadable(&'static str),
 }
 
-/// Whether *remote* is an Elastic prebuilt rule: `immutable`, or a
-/// `rule_source.type` of `external`.
-fn is_prebuilt_rule(remote: &Json) -> bool {
-    let provenance: Provenance = read_json(remote);
-    provenance.immutable
-        || provenance
-            .rule_source
-            .is_some_and(|source| source.kind.as_deref() == Some("external"))
+/// Whose rule *remote* is: a prebuilt one when `immutable` is `true` or
+/// `rule_source.type` is `external`, whatever the other member holds. A member
+/// that is absent or `null` says nothing (`rule_source` is not in every
+/// version); one of another type is unreadable, never "not prebuilt" (#4803).
+fn origin_of(remote: &Json) -> Origin {
+    let given = |key| remote.get(key).filter(|value: &&Json| !value.is_null());
+    let immutable = given("immutable");
+    let source = given("rule_source");
+    let kind = source.and_then(|source| source.get("type"));
+    if immutable == Some(&Json::Bool(true)) || kind.and_then(Json::as_str) == Some("external") {
+        Origin::Prebuilt
+    } else if immutable.is_some_and(|value| value.as_bool().is_none()) {
+        Origin::Unreadable("immutable")
+    } else if source.is_some() && kind.and_then(Json::as_str).is_none() {
+        Origin::Unreadable("rule_source")
+    } else {
+        Origin::Own
+    }
+}
+
+/// Why a deploy leaves the tenant's rule *remote* as it is: Elastic made it, or
+/// may have. `None` when it is the tenant's own.
+fn refused_origin(remote: &Json) -> Option<Deployed> {
+    let (event, error) = match origin_of(remote) {
+        Origin::Own => return None,
+        Origin::Prebuilt => (
+            "refusing_to_modify_prebuilt_rule",
+            "refusing to modify prebuilt rule".to_owned(),
+        ),
+        Origin::Unreadable(member) => ("get_elastic_rule_failed", unreadable_origin(member)),
+    };
+    Some(Deployed::Failed {
+        event: event.into(),
+        status: None,
+        error,
+    })
 }
 
 /// What Kibana answers to a data view lookup.
@@ -5035,17 +5156,6 @@ mod tests {
         /// A log entry's warnings and errors.
         pub(in super::super) type Logged = (Vec<String>, Vec<String>);
 
-        pub(super) fn is_prebuilt_rule(remote: &Json) -> bool {
-            if matches!(remote.get("immutable"), Some(Json::Bool(true))) {
-                return true;
-            }
-            remote
-                .get("rule_source")
-                .and_then(|source| source.get("type"))
-                .and_then(Json::as_str)
-                == Some("external")
-        }
-
         pub(super) fn data_view_title(body: &Json) -> Option<String> {
             let view = body
                 .get("data_view")
@@ -5130,6 +5240,39 @@ mod tests {
         r#"{"title":null}"#,
     ];
 
+    /// Only `true` and `external` make a rule prebuilt, whatever the other
+    /// member holds. A member of another type is never "not prebuilt" (#4803).
+    #[test]
+    fn a_rule_whose_origin_does_not_read_is_not_the_tenants_own() {
+        for (text, origin) in [
+            ("{}", Origin::Own),
+            (r#"{"immutable":null,"rule_source":null}"#, Origin::Own),
+            (
+                r#"{"immutable":false,"rule_source":{"type":"internal"}}"#,
+                Origin::Own,
+            ),
+            (r#"{"immutable":true}"#, Origin::Prebuilt),
+            (r#"{"immutable":true,"rule_source":7}"#, Origin::Prebuilt),
+            (
+                r#"{"immutable":"no","rule_source":{"type":"external"}}"#,
+                Origin::Prebuilt,
+            ),
+            (r#"{"immutable":"true"}"#, Origin::Unreadable("immutable")),
+            (r#"{"immutable":1}"#, Origin::Unreadable("immutable")),
+            (
+                r#"{"immutable":false,"rule_source":"external"}"#,
+                Origin::Unreadable("rule_source"),
+            ),
+            (r#"{"rule_source":{}}"#, Origin::Unreadable("rule_source")),
+            (
+                r#"{"rule_source":{"type":["external"]}}"#,
+                Origin::Unreadable("rule_source"),
+            ),
+        ] {
+            assert_eq!(origin_of(&Json::parse(text).unwrap()), origin, "{text}");
+        }
+    }
+
     /// A seeded stream of odd answers: members at the keys the reads use,
     /// each a well-formed value or one of the odd ones.
     fn answers() -> impl Iterator<Item = String> {
@@ -5178,11 +5321,6 @@ mod tests {
         let mut checked = 0;
         for text in answers() {
             let json = Json::parse(&text).unwrap();
-            assert_eq!(
-                is_prebuilt_rule(&json),
-                before::is_prebuilt_rule(&json),
-                "{text}"
-            );
             let view: DataViewAnswer = read_json(&json);
             assert_eq!(view.title(), before::data_view_title(&json), "{text}");
             // The same value as one field's capabilities.

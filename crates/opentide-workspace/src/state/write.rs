@@ -433,15 +433,24 @@ pub fn inflight_sysdig(
                 list.insert(at, super::sysdig::object(&left.id, &left.recorded));
             }
         }
-        // An entry of a rule the shard binds, on whatever tenant, may go, with
-        // what it knew of the rule's policies and the shard does not.
-        if let Some(shard) = &shard {
-            for (id, recorded) in record.sysdig_known(tenant) {
-                let bound = (shard.sysdig.values()).any(|bound| super::sysdig::names(bound, &id));
-                if bound && id != binding.id && !ended.holds(&id) {
-                    record.keep_joined(tenant, (&id, &recorded), &shard.sysdig)?;
-                }
+        // An entry of a rule the shard binds, on whatever tenant, or the
+        // binding still replaces, may go, with what it knew of the rule's
+        // policies and the shard does not.
+        let bindings =
+            (shard.as_ref()).map_or_else(serde_json::Map::new, |shard| shard.sysdig.clone());
+        for (id, recorded) in record.sysdig_known(tenant) {
+            let stays = names(&binding, &id)
+                || (bindings.values()).any(|bound| super::sysdig::names(bound, &id));
+            if stays && id != binding.id && !ended.holds(&id) {
+                record.keep_joined(tenant, (&id, &recorded), &bindings)?;
             }
+        }
+        // While no shard binds the rule, the binding says every policy the run
+        // knows it to be in.
+        if !(bindings.values()).any(|bound| super::sysdig::names(bound, &binding.id)) {
+            let mut joined = sysdig_joined(record, tenant).to_vec();
+            joined.retain(|entry| id_of(entry) != binding.id);
+            record.set_joined(tenant, joined)?;
         }
         record.set_duplicates(super::sysdig::PLATFORM, tenant, list)?;
         take_displaced(record, tenant, &binding)?;
@@ -723,8 +732,9 @@ fn sysdig_joined<'r>(record: &'r DeploymentRecord, tenant: &str) -> &'r [Value] 
 }
 
 /// Records under the record's `joined` the policies that *binding*, as a run
-/// that cannot write the shard left the rule the shard binds, names and the
-/// shard does not (#4780): the rule is in them, and a later run that no longer
+/// that cannot write the shard left the rule the shard binds (or, while no
+/// shard does, one the record's binding names), names and the shard
+/// does not (#4780): the rule is in them, and a later run that no longer
 /// wants them takes it out. None are left there that the run took it out of.
 ///
 /// # Errors
@@ -744,13 +754,17 @@ pub fn inflight_joined(
         .filter_map(|bound| super::sysdig::read(bound).ok())
         .filter(|(id, _)| *id == binding.id)
         .collect();
-    if bound.is_empty() {
-        return Ok(());
-    }
     let mut beside = binding.recorded.clone().replacing(None);
     let named = |policy: &i64| (bound.iter()).any(|(_, bound)| bound.policies.contains(policy));
     beside.policies.retain(|policy| !named(policy));
     inflight_write(fs, workspace, object_uuid, |record| {
+        // Production's job may have stopped before it wrote the shard: the
+        // rule is then the record binding's own, or the one it still replaces.
+        let replaced =
+            || (record.sysdig_binding(tenant)).is_some_and(|own| names(&own, &binding.id));
+        if bound.is_empty() && !replaced() {
+            return Ok(None);
+        }
         let held = sysdig_joined(record, tenant);
         let mut entries: Vec<Value> = (held.iter())
             .filter(|entry| id_of(entry) != binding.id)
@@ -2633,6 +2647,44 @@ mod inflight_tests {
         assert!(settle(&["lab"], "51"));
         assert!(settle(&["other"], "50"));
         assert!(!settle(&["other", "lab"], "50"));
+    }
+
+    /// #4855: a run that takes production's rule 42 back while no shard binds
+    /// it leaves one binding, with every policy it is in: the rule it had made
+    /// is gone, and `joined` says nothing beside. Where a shard names 42, on
+    /// whatever tenant, `joined` stays for production to settle.
+    #[test]
+    fn a_rule_bound_with_no_shard_leaves_nothing_joined_beside() {
+        for shard in [None, Some("lab"), Some("other")] {
+            let dir = tempfile::tempdir().unwrap();
+            let ws = dir.path();
+            let of = |id: &str, name: &str, policies: Vec<i64>| {
+                SysdigBinding::new(id, Recorded::new(name, policies))
+            };
+            if let Some(tenant) = shard {
+                super::record_sysdig(&OsFs, ws, UUID, tenant, &of("42", "Old", vec![7])).unwrap();
+            }
+            let bind = |binding: &SysdigBinding, ended: &OffTenant| {
+                super::inflight_sysdig(&OsFs, ws, UUID, "lab", binding, ended, &change(41))
+                    .unwrap();
+                DeploymentRecord::load(&OsFs, ws, UUID).unwrap()
+            };
+            let mut own = of("43", "New", vec![7]);
+            own.recorded = own.recorded.replacing(Some(Replaced::new("42", "Old")));
+            bind(&own, &OffTenant::default());
+            super::inflight_joined(&OsFs, ws, UUID, "lab", &of("42", "Old", vec![7, 8])).unwrap();
+            let ended = OffTenant {
+                retired: vec!["43".to_owned()],
+                ..OffTenant::default()
+            };
+            let record = bind(&of("42", "Old", vec![7, 8]), &ended);
+            assert_eq!(
+                record.sysdig_binding("lab"),
+                Some(of("42", "Old", vec![7, 8]))
+            );
+            assert!(record.duplicates.is_empty(), "{shard:?}");
+            assert_eq!(record.joined.is_empty(), shard.is_none(), "{shard:?}");
+        }
     }
 
     /// #4780: where two tenants of the workspace are one backend, the shard

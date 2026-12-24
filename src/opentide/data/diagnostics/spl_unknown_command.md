@@ -8,7 +8,7 @@ opentide has no setting that declares a search head's app commands yet: neither 
 
 ## Example
 
-```text
+```spl
 index=main sourcetype=misp | mispsearch value=evil.example | table value
 ```
 

@@ -1,0 +1,34 @@
+{
+  "about": "a plan box that keeps a part of its rows",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "box",
+          "box": "enrich",
+          "why": "closed",
+          "inputs": [{"node": "source", "name": "events"}],
+          "args": [{"const": "LogonType"}, {"field": "t"}],
+          "rows": "some",
+          "sets": ["name"]
+        },
+        "set": [],
+        "keep": ["t", "name"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"t": 3}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"t": 2}}
+    ]
+  },
+  "environment": {"boxes": {"enrich": {"cases": [{"args": ["LogonType", 3], "gives": {}}], "else": null}}},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"t": 3}}]}]
+}

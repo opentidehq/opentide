@@ -1,0 +1,13 @@
+{
+  "about": "Elastic: a star in a name is any text, and a leading minus leaves sources out",
+  "module": {"mir": "1.0", "language": "test", "profile": "test/1", "plans": {"main": {"node": "source", "name": ["logs-dns-*", "-*-test"]}}, "alert": null},
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "logs-dns-prod", "time": "2026-01-01T11:00:00Z", "fields": {}},
+      {"id": "b", "source": "logs-dns-test", "time": "2026-01-01T11:00:00Z", "fields": {}},
+      {"id": "c", "source": "logs-web", "time": "2026-01-01T11:00:00Z", "fields": {}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"]}]}]
+}

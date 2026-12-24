@@ -28,11 +28,19 @@ use opentide_connectors::datadog::{
 use opentide_connectors::pace::Clock;
 use opentide_connectors::transport::Method;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Platform, Tenant};
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{body_json, body_partial_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use shared::Recorded;
+
+/// The permit to delete the rule *id*, on this caller's word.
+fn permit(id: &str) -> DeletePermit {
+    Clearance::by_caller()
+        .permit(id, Identity::Recorded)
+        .unwrap()
+}
 
 const RULES: &str = "/api/v2/security_monitoring/rules";
 const VALIDATION: &str = "/api/v2/security_monitoring/rules/validation";
@@ -361,6 +369,107 @@ async fn a_changed_rule_is_validated_and_put_with_the_version_read() {
     assert_eq!(outcome.state, IdChange::Keep);
 }
 
+/// The rule as a third-party rule on the tenant: what it was before the block
+/// chose another method.
+fn stored_third_party(version: i64) -> serde_json::Value {
+    let mut rule = stored(version);
+    rule["options"]["detectionMethod"] = "third_party".into();
+    rule["thirdPartyCases"] =
+        serde_json::json!([{"name": "", "status": "high", "query": "@severity:high"}]);
+    rule
+}
+
+/// #4835: nobody knows whether Datadog drops the third-party cases of a rule
+/// that leaves `third_party`, so its answer decides what the user is told.
+#[tokio::test]
+async fn a_rule_that_leaves_third_party_warns_unless_datadog_dropped_its_cases() {
+    let mut kept = stored(8);
+    kept["thirdPartyCases"] = stored_third_party(7)["thirdPartyCases"].clone();
+    let mut emptied = stored(8);
+    emptied["thirdPartyCases"] = serde_json::json!([]);
+    let refused = serde_json::json!({"errors": ["Cannot define both thirdPartyCases and cases"]});
+    const KEPT: &str = "datadog_third_party_cases_kept";
+    for (status, answer, warned, failed, says) in [
+        (200, kept, true, None, "was updated, and still holds"),
+        (200, emptied, false, None, ""),
+        (200, stored(8), false, None, ""),
+        (
+            400,
+            refused.clone(),
+            true,
+            Some("datadog_rule_invalid"),
+            "refused the update",
+        ),
+        (
+            409,
+            refused,
+            false,
+            Some("datadog_concurrent_modification"),
+            "",
+        ),
+    ] {
+        let stand = Stand::start().await;
+        stand.stored(stored_third_party(7)).await;
+        stand.validation(204, 1).await;
+        Mock::given(method("PUT"))
+            .and(path(format!("{RULES}/{ID}")))
+            .respond_with(ResponseTemplate::new(status).set_body_json(answer))
+            .expect(1)
+            .mount(&stand.server)
+            .await;
+        let outcome = deploy_rule(&stand.session(), &update()).await.unwrap();
+        assert_eq!(failure_code(&outcome), failed, "{status}");
+        let expected: &[&str] = if warned { &[KEPT] } else { &[] };
+        assert_eq!(warnings(&outcome), expected, "{status}");
+        if warned {
+            assert!(outcome.warnings[0].message.contains(says), "{status}");
+        }
+        assert_eq!(outcome.state, IdChange::Keep);
+        // Never sent beside `cases`: Datadog refuses both together.
+        let sent = stand.requests("PUT", &format!("{RULES}/{ID}")).await;
+        let body: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+        assert_eq!(body.get("thirdPartyCases"), None);
+    }
+}
+
+/// Neither a rule that never was `third_party`, one that still is, nor one
+/// that is only disabled is told about third-party cases.
+#[tokio::test]
+async fn a_rule_that_does_not_leave_third_party_earns_no_warning() {
+    let mut third_party = golden();
+    if let Json::Object(fields) = &mut third_party {
+        fields.insert(
+            "thirdPartyCases".into(),
+            serde_json::from_value(stored_third_party(7)["thirdPartyCases"].clone()).unwrap(),
+        );
+    }
+    let mut renamed = stored(7);
+    renamed["name"] = "another name".into();
+    for (held, body, disable) in [
+        (renamed, golden(), false),
+        (stored_third_party(7), third_party, false),
+        (stored_third_party(7), golden(), true),
+    ] {
+        let stand = Stand::start().await;
+        stand.stored(held).await;
+        stand.validation(204, u64::from(!disable)).await;
+        Mock::given(method("PUT"))
+            .and(path(format!("{RULES}/{ID}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(stored_third_party(8)))
+            .expect(1)
+            .mount(&stand.server)
+            .await;
+        let rule = RuleDeploy {
+            body,
+            disable,
+            ..update()
+        };
+        let outcome = deploy_rule(&stand.session(), &rule).await.unwrap();
+        assert_eq!(outcome.failure, None);
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+    }
+}
+
 #[tokio::test]
 async fn a_disable_puts_is_enabled_false_and_keeps_the_binding() {
     let stand = Stand::start().await;
@@ -655,7 +764,7 @@ async fn an_invalid_body_fails_with_datadog_s_errors_before_any_write() {
 
 #[tokio::test]
 async fn a_default_rule_is_never_changed_nor_deleted() {
-    for action in [Action::Update(ID.to_owned()), Action::Delete(ID.to_owned())] {
+    for action in [Action::Update(ID.to_owned()), Action::Delete(permit(ID))] {
         let stand = Stand::start().await;
         let mut default = stored(1);
         default["isDefault"] = true.into();
@@ -792,7 +901,7 @@ async fn read_404(stand: &Stand) {
 async fn disabling_or_deleting_a_rule_gone_forgets_it() {
     for (action, disable) in [
         (Action::Update(ID.to_owned()), true),
-        (Action::Delete(ID.to_owned()), false),
+        (Action::Delete(permit(ID)), false),
     ] {
         let stand = Stand::start().await;
         read_404(&stand).await;
@@ -825,7 +934,7 @@ async fn disabling_or_deleting_a_rule_gone_forgets_it() {
 async fn disabling_or_deleting_a_marked_rule_gone_reports_it_gone() {
     for (action, disable) in [
         (Action::Update(ID.to_owned()), true),
-        (Action::Delete(ID.to_owned()), false),
+        (Action::Delete(permit(ID)), false),
     ] {
         let stand = Stand::start().await;
         read_404(&stand).await;
@@ -860,7 +969,7 @@ async fn a_read_refused_other_than_404_fails_the_rule_and_keeps_the_id() {
     for (action, disable) in [
         (Action::Update(ID.to_owned()), false),
         (Action::Update(ID.to_owned()), true),
-        (Action::Delete(ID.to_owned()), false),
+        (Action::Delete(permit(ID)), false),
     ] {
         let stand = Stand::start().await;
         Mock::given(method("GET"))
@@ -903,7 +1012,7 @@ async fn a_deletion_of_a_rule_read_deleted_is_gone_without_a_listing() {
         .stored(serde_json::json!({"id": ID, "isDeleted": true, "version": 3}))
         .await;
     stand.no_writes().await;
-    let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(permit(ID))))
         .await
         .unwrap();
     assert_eq!(
@@ -975,7 +1084,7 @@ async fn a_404_the_listing_does_not_confirm_fails_and_keeps_the_id() {
                     ..update()
                 }
             } else {
-                rule(Action::Delete(ID.to_owned()))
+                rule(Action::Delete(permit(ID)))
             };
             let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
             let failure = outcome.failure.as_ref().unwrap();
@@ -1013,7 +1122,7 @@ async fn a_deletion_answered_404_deleted_nothing() {
             rules.push(listed(ID, &[]));
         }
         stand.page(0, rules).await;
-        let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
+        let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(permit(ID))))
             .await
             .unwrap();
         assert_eq!(outcome.calls, ["GET", "DELETE", "GET rules"]);
@@ -1086,7 +1195,7 @@ async fn a_404_to_a_delete_resent_after_a_gateway_answer_is_a_delete() {
             rules.push(listed(ID, &[]));
         }
         stand.page(0, rules).await;
-        let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
+        let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(permit(ID))))
             .await
             .unwrap();
         assert_eq!(
@@ -1126,7 +1235,7 @@ async fn a_404_to_a_delete_resent_after_a_gateway_answer_is_a_delete() {
         .mount(&stand.server)
         .await;
     stand.page(0, other_rule()).await;
-    let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(permit(ID))))
         .await
         .unwrap();
     assert_eq!(
@@ -1183,7 +1292,7 @@ async fn a_deletion_reads_the_rule_then_deletes_it() {
         .expect(1)
         .mount(&stand.server)
         .await;
-    let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(permit(ID))))
         .await
         .unwrap();
     assert_eq!(outcome.done, Some(("datadog_rule_deleted", ID.to_owned())));

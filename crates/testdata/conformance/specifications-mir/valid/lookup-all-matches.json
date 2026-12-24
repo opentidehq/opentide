@@ -1,0 +1,54 @@
+{
+  "about": "SPL: lookup keeps the row, and gives every match as a list",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "apply",
+        "input": {"node": "source", "name": "events"},
+        "params": [["sid", {"field": "sid"}]],
+        "kind": "left",
+        "plan": {
+          "node": "group",
+          "input": {
+            "node": "filter",
+            "input": {"node": "reference", "name": "groups", "columns": ["sid", "name"]},
+            "where": {"test": {"field": "sid"}, "op": "eq", "values": [{"param": "sid"}], "missing": false}
+          },
+          "keys": [],
+          "on_empty": "row",
+          "aggs": [
+            {
+              "name": "group",
+              "agg": "list",
+              "of": {"field": "name"},
+              "order": [{"by": {"element": "value"}, "dir": "asc", "missing": "last"}],
+              "empty": "missing"
+            }
+          ]
+        }
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"sid": "1"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"sid": ["1", "2"]}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"sid": "9"}}
+    ]
+  },
+  "environment": {"references": {"groups": [{"sid": "1", "name": "staff"}, {"sid": "1", "name": "admins"}, {"sid": "2", "name": "guests"}]}},
+  "expect": [
+    {
+      "rows": [
+        {"events": ["a"], "columns": {"sid": "1", "group": ["admins", "staff"]}},
+        {"events": ["b"], "columns": {"sid": ["1", "2"], "group": ["admins", "guests", "staff"]}},
+        {"events": ["c"], "columns": {"sid": "9"}}
+      ]
+    }
+  ]
+}

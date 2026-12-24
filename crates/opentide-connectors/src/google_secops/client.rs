@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use opentide_compile::Json;
 use opentide_compile::google_secops::{self as compile, Request, RunState};
 use opentide_compile::marker::{Marked, is_uuid};
+use opentide_workspace::state::delete::DeletePermit;
 use serde::Deserialize;
 
 use crate::answer::Answer;
@@ -794,14 +795,15 @@ impl<'a> Client<'a> {
         .await
     }
 
-    /// `DELETE rules/<id>`, never with `force`.
+    /// `DELETE rules/<id>` of the rule *permit* is for, never with `force`.
     ///
     /// # Errors
     ///
     /// As [`Client::request`].
-    pub async fn delete(&self, rule_id: &str) -> Result<Json, Failure> {
+    pub async fn delete(&self, permit: DeletePermit) -> Result<Json, Failure> {
+        let rule_id = permit.spend();
         self.request(
-            &compile::delete_request(self.instance, rule_id)
+            &compile::delete_request(self.instance, &rule_id)
                 .map_err(|error| self.unsendable(error))?,
             true,
         )

@@ -323,7 +323,7 @@ impl Connection {
     /// default a search for one row over the minute before now. Resolves for
     /// a query the tenant accepts; rejects with `tenant_refused` for one it
     /// refuses, and with `operation_unsupported` on a platform that cannot
-    /// check a query live (CrowdStrike, HarfangLab, Sysdig).
+    /// check a query live (CrowdStrike, Bitdefender, Sysdig).
     #[napi(catch_unwind, ts_return_type = "Promise<LiveCheck>")]
     pub fn validate_query<'env>(
         &self,
@@ -1771,7 +1771,7 @@ configurations:
     #[test]
     fn a_platform_that_cannot_check_live_says_so() {
         let lab = TenantConfig::new(
-            "harfanglab".into(),
+            "sysdig".into(),
             "lab".into(),
             setup(&[("url", "http://127.0.0.1:9"), ("api_token", "t")]),
         );

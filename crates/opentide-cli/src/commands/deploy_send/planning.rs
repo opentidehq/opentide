@@ -2,6 +2,7 @@
 //! changes planned, the blocks a status kept out counted, and the files a
 //! status promotion rewrote put back unless a tenant received their rule.
 
+use super::verdict::RowStatus;
 use std::path::Path;
 
 use indexmap::IndexMap;
@@ -370,7 +371,7 @@ impl Unpromote {
 
 /// A result a tenant received: `deployed`, on a tenant.
 pub(super) fn reached(result: &RuleResult) -> bool {
-    result.status == "deployed" && result.tenant.is_some()
+    result.status == RowStatus::Deployed && result.tenant.is_some()
 }
 
 impl Settled {

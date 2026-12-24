@@ -50,7 +50,7 @@ impl Sent {
 }
 
 /// The platform whose rules send search macros.
-const SPLUNK: &str = "splunk";
+const SPLUNK: &str = opentide_schema::platforms::PlatformId::Splunk.as_str();
 
 /// A Splunk search macro as [`Sent`] names it: `<app>/<name>/<arity>`.
 fn macro_name(identity: &Identity) -> String {

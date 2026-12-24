@@ -6,10 +6,10 @@ args: opentide validate query --file long.lucene --platform elastic
 exit: 1
 
 ━━━ stdout
-␛[1m␛[31merror[lucene_parse_error]␛[0m␛[1m: Lucene syntax error: missing `)`␛[0m
+␛[1m␛[31merror[lucene_parse_error]␛[0m␛[1m: Lucene syntax error: missing ␛[0m␛[1m␛[2m`␛[0m␛[1m␛[36m)␛[0m␛[1m␛[2m`␛[0m
   ␛[34m╭─▶␛[0m ␛]8;;file://<WS>/long.lucene␛\long.lucene:1:808␛]8;;␛\
 ␛[34m  │␛[0m
-␛[34m1 │␛[0m …rocess.name:proc15.exe OR process.name:proc16.exe OR process.name:proc17.exe OR process.name:proc18.exe OR process.name:proc19.exe OR process.name:proc20.exe OR process.name:proc21.exe OR process.name:proc22.exe OR process.name:proc23.exe OR process.name:proc24.exe OR process.name:proc25.exe OR process.name:proc26.exe OR process.name:proc27.exe OR process.name:proc28.exe OR process.name:proc29.exe
+␛[34m1 │␛[0m …rocess.name␛[35m:␛[0m␛[32mproc15.exe␛[0m ␛[1m␛[35mOR␛[0m process.name␛[35m:␛[0m␛[32mproc16.exe␛[0m ␛[1m␛[35mOR␛[0m process.name␛[35m:␛[0m␛[32mproc17.exe␛[0m ␛[1m␛[35mOR␛[0m process.name␛[35m:␛[0m␛[32mproc18.exe␛[0m ␛[1m␛[35mOR␛[0m process.name␛[35m:␛[0m␛[32mproc19.exe␛[0m ␛[1m␛[35mOR␛[0m process.name␛[35m:␛[0m␛[32mproc20.exe␛[0m ␛[1m␛[35mOR␛[0m process.name␛[35m:␛[0m␛[32mproc21.exe␛[0m ␛[1m␛[35mOR␛[0m process.name␛[35m:␛[0m␛[32mproc22.exe␛[0m ␛[1m␛[35mOR␛[0m process.name␛[35m:␛[0m␛[32mproc23.exe␛[0m ␛[1m␛[35mOR␛[0m process.name␛[35m:␛[0m␛[32mproc24.exe␛[0m ␛[1m␛[35mOR␛[0m process.name␛[35m:␛[0m␛[32mproc25.exe␛[0m ␛[1m␛[35mOR␛[0m process.name␛[35m:␛[0m␛[32mproc26.exe␛[0m ␛[1m␛[35mOR␛[0m process.name␛[35m:␛[0m␛[32mproc27.exe␛[0m ␛[1m␛[35mOR␛[0m process.name␛[35m:␛[0m␛[32mproc28.exe␛[0m ␛[1m␛[35mOR␛[0m process.name␛[35m:␛[0m␛[32mproc29.exe␛[0m
 ␛[34m  │␛[0m                                                                                                                                                                                                                                                                                                                                                                                                                  ␛[1m␛[31m━␛[0m
 ␛[34m  │␛[0m
   ␛[34m╰─␛[0m ␛[1m␛[36mhelp:␛[0m the Lucene query string reference: https://www.elastic.co/docs/reference/query-languages/

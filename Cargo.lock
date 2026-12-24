@@ -3732,6 +3732,7 @@ dependencies = [
  "regex",
  "schemars",
  "serde",
+ "serde-saphyr",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -3739,6 +3740,7 @@ dependencies = [
  "toml_edit",
  "tracing",
  "unicode-properties",
+ "uuid",
  "vstd",
 ]
 
@@ -4128,6 +4130,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "opentide-mir"
+version = "1.5.0"
+dependencies = [
+ "insta",
+ "opentide-real",
+ "opentide-semantics",
+ "opentide-spec",
+ "proptest",
+ "serde_json",
+ "vstd",
+]
+
+[[package]]
 name = "opentide-native"
 version = "1.5.0"
 dependencies = [
@@ -4178,6 +4193,14 @@ dependencies = [
  "logos",
  "opentide-spec",
  "rowan",
+ "vstd",
+]
+
+[[package]]
+name = "opentide-real"
+version = "1.5.0"
+dependencies = [
+ "opentide-semantics",
  "vstd",
 ]
 

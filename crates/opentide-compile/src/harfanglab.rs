@@ -7,6 +7,8 @@
 //! read too; a block deploy cannot write as its author meant is refused here,
 //! before it is built.
 
+pub mod live_check;
+
 use opentide_schema::objects::platform::harfanglab::document::{self, groups};
 use opentide_schema::objects::platform::harfanglab::{
     self, HarfangLabConfig, HarfangLabSigma, HarfangLabYara, HarfangLabYaraScore, group_issues,
@@ -24,7 +26,7 @@ use crate::typed;
 use opentide_schema::configuration::models::{SigmaSourceId, YaraSourceId};
 
 /// The platform's key under `configurations`.
-pub const PLATFORM: &str = "harfanglab";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Harfanglab.as_str();
 
 /// The platform's display name, in messages.
 pub const DISPLAY: &str = "HarfangLab";
@@ -644,6 +646,31 @@ pub fn deploy_body(compiled: &Compiled) -> Json {
 
 #[cfg(test)]
 mod tests {
+    /// The schema's `harfanglab_unknown_setting` names what deploy sends for
+    /// a word it doesn't know, and knows exactly the words deploy maps
+    /// (#4824).
+    #[test]
+    fn the_settings_of_the_advisory_are_the_words_deploy_maps() {
+        use opentide_schema::objects::platform::harfanglab::{SETTINGS, document::confidence};
+        let [action, maturity, level] = SETTINGS;
+        assert_eq!(
+            [action.key, maturity.key, level.key],
+            ["action", "maturity", "confidence"]
+        );
+        assert_eq!(
+            action.values.map(global_state),
+            ["alert", "block", "quarantine"]
+        );
+        assert_eq!(
+            maturity.values.map(hl_status),
+            ["stable", "testing", "experimental"]
+        );
+        assert_eq!(level.values.map(confidence), ["weak", "moderate", "strong"]);
+        assert_eq!(global_state(action.fallback), global_state("another word"));
+        assert_eq!(hl_status(maturity.fallback), hl_status("another word"));
+        assert_eq!(confidence(level.fallback), confidence("another word"));
+    }
+
     /// The schema's `harfanglab_block_not_stable` advisory reads `action` and `maturity` with
     /// its own predicates (the schema crate cannot see this one); they agree with what deploy
     /// sends, on every word of the vocabularies and on words outside them (#4215).

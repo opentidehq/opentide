@@ -30,49 +30,49 @@ use crate::node::Mark;
 
 // The kinds a record holds, in its low four bits.
 #[verus_verify]
-pub(crate) const NULL: u32 = 0;
+pub const NULL: u32 = 0;
 #[verus_verify]
-pub(crate) const BOOL: u32 = 1;
+pub const BOOL: u32 = 1;
 #[verus_verify]
-pub(crate) const INT: u32 = 2;
+pub const INT: u32 = 2;
 #[verus_verify]
-pub(crate) const FLOAT: u32 = 3;
+pub const FLOAT: u32 = 3;
 #[verus_verify]
-pub(crate) const STR: u32 = 4;
+pub const STR: u32 = 4;
 #[verus_verify]
-pub(crate) const DATETIME: u32 = 5;
+pub const DATETIME: u32 = 5;
 #[verus_verify]
-pub(crate) const SEQ: u32 = 6;
+pub const SEQ: u32 = 6;
 #[verus_verify]
-pub(crate) const MAP: u32 = 7;
+pub const MAP: u32 = 7;
 #[verus_verify]
-pub(crate) const KIND_MASK: u32 = 0b1111;
+pub const KIND_MASK: u32 = 0b1111;
 /// Set on a node an alias refers to, so a copy keeps it shared.
 #[verus_verify]
-pub(crate) const SHARED: u32 = 0b1_0000;
+pub const SHARED: u32 = 0b1_0000;
 #[verus_verify]
-pub(crate) const WRITTEN_SHIFT: u32 = 5;
+pub const WRITTEN_SHIFT: u32 = 5;
 /// The longest written text a record holds: 27 bits.
 #[verus_verify]
-pub(crate) const MAX_WRITTEN: u32 = 0x07FF_FFFF;
+pub const MAX_WRITTEN: u32 = 0x07FF_FFFF;
 /// No written text.
 #[verus_verify]
-pub(crate) const NO_WRITTEN: u32 = u32::MAX;
+pub const NO_WRITTEN: u32 = u32::MAX;
 
 /// One node: what it holds and where it is. 40 bytes, where an `Arc<Node>` took 88 and an
 /// allocation of its own.
 #[verus_verify]
 #[derive(Clone, Copy)]
-pub(crate) struct Rec {
+pub struct Rec {
     /// The `i64`, the `f64`'s bits, a boolean, a string's `(offset, len)` in the text, or a
     /// collection's `(first, len)` in the children (a mapping's `len` counts entries).
-    pub(crate) payload: u64,
-    pub(crate) start: Mark,
-    pub(crate) end: Mark,
+    pub payload: u64,
+    pub start: Mark,
+    pub end: Mark,
     /// The kind, the shared flag and the written text's length.
-    pub(crate) meta: u32,
+    pub meta: u32,
     /// Where the written text starts in the text buffer, or [`NO_WRITTEN`].
-    pub(crate) written: u32,
+    pub written: u32,
 }
 
 /// The two `u32`s of a payload, as indexes.
@@ -152,7 +152,7 @@ impl Nodes {
     }
 
     /// The same nodes, in buffers of their own.
-    #[verus_spec(r => ensures r.recs() == self.recs())]
+    #[verus_spec(r => ensures r.recs() == self.recs(), r.buf() == self.buf())]
     pub(crate) fn duplicate(&self) -> Self {
         proof! {
             use_type_invariant(self);
@@ -269,10 +269,10 @@ impl Nodes {
     not(verus_keep_ghost),
     expect(dead_code, reason = "only the proofs build one")
 )]
-pub(crate) struct Buf {
-    pub(crate) recs: Seq<Rec>,
-    pub(crate) kids: Seq<NodeId>,
-    pub(crate) bytes: Seq<u8>,
+pub struct Buf {
+    pub recs: Seq<Rec>,
+    pub kids: Seq<NodeId>,
+    pub bytes: Seq<u8>,
 }
 
 /// A scalar's value as its record holds it, when it is not text.
@@ -446,6 +446,7 @@ impl Writer {
             final(self).grew_from(old(self)),
             r is Ok ==> r->Ok_0 == old(self).count() && final(self).count() == old(self).count() + 1,
             r is Err ==> final(self).recs() == old(self).recs(),
+            written is None && old(self).count() < u32::MAX ==> r is Ok,
             r is Ok ==> {
                 let rec = final(self).recs()[r->Ok_0 as int];
                 &&& rec.payload == payload
@@ -535,6 +536,7 @@ impl Writer {
                     == range.1
             },
             r is Ok ==> r->Ok_0 == old(self).count() && final(self).count() == old(self).count() + 1,
+            written is None && old(self).count() < u32::MAX ==> r is Ok,
             r is Err ==> final(self).count() == old(self).count(),
             forall|range: (u32, u32)| #[trigger] old(self).text_at(range) ==> final(self).text_at(range),
     )]
@@ -651,6 +653,18 @@ impl Writer {
         self.stack.push(id);
     }
 
+    /// Whether `id` is a sequence or a mapping.
+    #[verus_spec(r =>
+        requires
+            (id as int) < self.count(),
+        ensures
+            r == is_collection(kind_of(self.recs()[id as int].meta)),
+    )]
+    pub(crate) fn holds_children(&self, id: NodeId) -> bool {
+        let kind = self.recs[id as usize].meta & KIND_MASK;
+        kind == SEQ || kind == MAP
+    }
+
     /// Drops the last child pushed: a mapping's key without a value.
     #[verus_spec(
         requires
@@ -659,6 +673,7 @@ impl Writer {
             final(self).wf(),
             final(self).grew_from(old(self)),
             final(self).count() == old(self).count(),
+            old(self).stack().len() > 0 ==> final(self).stack() == old(self).stack().drop_last(),
     )]
     pub(crate) fn pop_child(&mut self) {
         self.stack.pop();
@@ -783,7 +798,7 @@ impl Writer {
     }
 
     /// The records of the tree written, its buffers cut to what they hold.
-    #[verus_spec(r => requires self.wf(), ensures r.recs() == self.recs())]
+    #[verus_spec(r => requires self.wf(), ensures r.recs() == self.recs(), r.buf() == self.buf())]
     pub(crate) fn into_nodes(self) -> Nodes {
         let mut recs = self.recs;
         let mut kids = self.kids;
@@ -977,6 +992,8 @@ impl Writer {
                 walk(src.recs(), src.kids(), old(memo)@, Set::empty(), root).1,
             ),
             memo_same(final(memo)@, src.buf(), final(self).buf()),
+            memo_below(final(memo)@, final(self).count()),
+            final(memo)@.len() == 0 || final(memo)@.len() == src.recs().len(),
     )]
     pub(crate) fn copy(
         &mut self,
@@ -1295,35 +1312,35 @@ impl Writer {
 verus! {
 
 /// A node's index in its tree's records.
-pub(crate) type NodeId = u32;
+pub type NodeId = u32;
 
 /// A record's kind.
-pub(crate) open spec fn kind_of(meta: u32) -> u32 {
+pub open spec fn kind_of(meta: u32) -> u32 {
     meta & 0b1111u32
 }
 
 /// The length of a record's written text.
-pub(crate) open spec fn written_len(meta: u32) -> u32 {
+pub open spec fn written_len(meta: u32) -> u32 {
     meta >> 5u32
 }
 
 /// A payload's two `u32`s: a collection's first child and length, a string's offset and length.
-pub(crate) open spec fn pair_spec(payload: u64) -> (nat, nat) {
+pub open spec fn pair_spec(payload: u64) -> (nat, nat) {
     (((payload >> 32u64) as u32) as nat, (payload as u32) as nat)
 }
 
 /// A sequence or a mapping.
-pub(crate) open spec fn is_collection(kind: u32) -> bool {
+pub open spec fn is_collection(kind: u32) -> bool {
     kind == SEQ || kind == MAP
 }
 
 /// A string or a date-time: a range of the text buffer.
-pub(crate) open spec fn is_text(kind: u32) -> bool {
+pub open spec fn is_text(kind: u32) -> bool {
     kind == STR || kind == DATETIME
 }
 
 /// How many ids a collection's children slice holds: a mapping's key and value alternate.
-pub(crate) open spec fn child_count(rec: Rec) -> nat {
+pub open spec fn child_count(rec: Rec) -> nat {
     if kind_of(rec.meta) == MAP {
         2 * pair_spec(rec.payload).1
     } else {
@@ -1332,7 +1349,7 @@ pub(crate) open spec fn child_count(rec: Rec) -> nat {
 }
 
 /// `len` bytes of `bytes` from `off`, starting and ending on a char boundary: a `&str` of it.
-pub(crate) open spec fn text_range(bytes: Seq<u8>, off: int, len: int) -> bool {
+pub open spec fn text_range(bytes: Seq<u8>, off: int, len: int) -> bool {
     &&& 0 <= off && 0 <= len && off + len <= bytes.len()
     &&& is_char_boundary(bytes, off)
     &&& is_char_boundary(bytes, off + len)
@@ -1340,7 +1357,7 @@ pub(crate) open spec fn text_range(bytes: Seq<u8>, off: int, len: int) -> bool {
 
 /// Record `id` is in bounds: a known kind; a collection with no written text; a boolean's payload 0 or 1, a null's 0; a collection's children in the children buffer, each
 /// lower than `id`; a string's range and the written text's on char boundaries of the text.
-pub(crate) open spec fn rec_wf(recs: Seq<Rec>, kids: Seq<NodeId>, bytes: Seq<u8>, id: int) -> bool {
+pub open spec fn rec_wf(recs: Seq<Rec>, kids: Seq<NodeId>, bytes: Seq<u8>, id: int) -> bool {
     let rec = recs[id];
     &&& kind_of(rec.meta) <= MAP
     &&& is_collection(kind_of(rec.meta)) ==> {
@@ -1366,7 +1383,7 @@ pub(crate) open spec fn rec_wf(recs: Seq<Rec>, kids: Seq<NodeId>, bytes: Seq<u8>
 
 /// A tree's buffers in bounds (`Tree::wf` of #2605): every id, child index and text offset fits
 /// a `u32`, and every record is [`rec_wf`].
-pub(crate) open spec fn nodes_wf(recs: Seq<Rec>, kids: Seq<NodeId>, bytes: Seq<u8>) -> bool {
+pub open spec fn nodes_wf(recs: Seq<Rec>, kids: Seq<NodeId>, bytes: Seq<u8>) -> bool {
     &&& recs.len() <= u32::MAX
     &&& kids.len() < u32::MAX
     &&& bytes.len() < u32::MAX
@@ -1498,14 +1515,22 @@ impl Nodes {
     }
 
     /// The three buffers.
-    pub(crate) closed spec fn buf(&self) -> Buf {
-        Buf { recs: self.recs@, kids: self.kids@, bytes: encode_utf8(self.text@) }
+    pub(crate) open spec fn buf(&self) -> Buf {
+        Buf { recs: self.recs(), kids: self.kids(), bytes: self.bytes() }
+    }
+
+    /// The buffers of any nodes are in bounds.
+    pub(crate) proof fn lemma_wf(tracked &self)
+        ensures
+            self.buf().wf(),
+    {
+        use_type_invariant(self);
     }
 }
 
 /// Two records are the same but for the shared bit: the payload, the marks, the written text's
 /// place, and the kind and written length in `meta`.
-pub(crate) open spec fn same_core(a: Rec, b: Rec) -> bool {
+pub open spec fn same_core(a: Rec, b: Rec) -> bool {
     &&& a.payload == b.payload
     &&& a.start == b.start
     &&& a.end == b.end
@@ -1517,7 +1542,7 @@ pub(crate) open spec fn same_core(a: Rec, b: Rec) -> bool {
 /// The buffers `b` are the buffers `a` with more written after: every record is the same but
 /// for its shared bit, and the children and the text are `a`'s followed by more. What a node
 /// reads, in `a`, it reads the same in `b`.
-pub(crate) open spec fn grows(
+pub open spec fn grows(
     ar: Seq<Rec>,
     ak: Seq<NodeId>,
     ab: Seq<u8>,
@@ -1571,7 +1596,7 @@ pub(crate) proof fn lemma_grows_trans(
 }
 
 /// The text of a string or date-time with this payload.
-pub(crate) open spec fn text_of(bytes: Seq<u8>, payload: u64) -> Seq<u8> {
+pub open spec fn text_of(bytes: Seq<u8>, payload: u64) -> Seq<u8> {
     bytes.subrange(
         pair_spec(payload).0 as int,
         (pair_spec(payload).0 + pair_spec(payload).1) as int,
@@ -1579,7 +1604,7 @@ pub(crate) open spec fn text_of(bytes: Seq<u8>, payload: u64) -> Seq<u8> {
 }
 
 /// The written text of a record that has some.
-pub(crate) open spec fn written_text(bytes: Seq<u8>, rec: Rec) -> Seq<u8> {
+pub open spec fn written_text(bytes: Seq<u8>, rec: Rec) -> Seq<u8> {
     bytes.subrange(rec.written as int, (rec.written + written_len(rec.meta)) as int)
 }
 
@@ -1598,7 +1623,7 @@ impl Buf {
 /// `n` as it reads in `a` (`id`) and in `b` (`c`): the same kind and marks, the same text if it
 /// has some, the same payload bits if it is a scalar without text, and the same written text.
 /// The shared bit and where a text lies in its buffer are not compared.
-pub(crate) open spec fn same_node(s: Buf, id: NodeId, w: Buf, c: NodeId) -> bool {
+pub open spec fn same_node(s: Buf, id: NodeId, w: Buf, c: NodeId) -> bool {
     let a = s.recs[id as int];
     let b = w.recs[c as int];
     &&& kind_of(a.meta) == kind_of(b.meta)
@@ -1615,7 +1640,7 @@ pub(crate) open spec fn same_node(s: Buf, id: NodeId, w: Buf, c: NodeId) -> bool
 
 /// The subtree of `s` at `id` and the one of `w` at `c` have the same records, in the same shape:
 /// each node `same_node`, each collection with as many children, pairwise the same.
-pub(crate) open spec fn same_tree(s: Buf, id: NodeId, w: Buf, c: NodeId) -> bool
+pub open spec fn same_tree(s: Buf, id: NodeId, w: Buf, c: NodeId) -> bool
     decreases id,
 {
     &&& (id as int) < s.recs.len()
@@ -1632,6 +1657,31 @@ pub(crate) open spec fn same_tree(s: Buf, id: NodeId, w: Buf, c: NodeId) -> bool
                 (x < s.kids.len() && 0 <= y < w.kids.len() && #[trigger] s.kids[x] < id)
                     ==> same_tree(s, s.kids[x], w, w.kids[y])
             }
+    }
+}
+
+/// A node's subtree is the same as itself.
+pub(crate) proof fn lemma_same_tree_refl(s: Buf, id: NodeId)
+    requires
+        (id as int) < s.recs.len(),
+        s.wf(),
+    ensures
+        same_tree(s, id, s, id),
+    decreases id,
+{
+    assert(rec_wf(s.recs, s.kids, s.bytes, id as int));
+    let a = s.recs[id as int];
+    if is_collection(kind_of(a.meta)) {
+        assert forall|x: int|
+            pair_spec(a.payload).0 <= x < pair_spec(a.payload).0 + child_count(a) && x
+                < s.kids.len() && #[trigger] s.kids[x] < id implies same_tree(
+            s,
+            s.kids[x],
+            s,
+            s.kids[x],
+        ) by {
+            lemma_same_tree_refl(s, s.kids[x]);
+        }
     }
 }
 
@@ -1713,6 +1763,18 @@ impl Writer {
             0 <= i < self.stack@.len() ==> #[trigger] self.stack@[i] < self.recs@.len()
     }
 
+    /// A well-formed writer's buffers are in bounds.
+    pub(crate) broadcast proof fn lemma_wf(&self)
+        requires
+            #[trigger] self.wf(),
+        ensures
+            self.buf().wf(),
+            self.count() == self.buf().recs.len(),
+            forall|i: int|
+                0 <= i < self.stack().len() ==> #[trigger] self.stack()[i] < self.count(),
+    {
+    }
+
     /// The nodes written so far.
     pub(crate) closed spec fn count(&self) -> nat {
         self.recs@.len()
@@ -1734,20 +1796,13 @@ impl Writer {
     }
 
     /// The three buffers.
-    pub(crate) closed spec fn buf(&self) -> Buf {
-        Buf { recs: self.recs@, kids: self.kids@, bytes: encode_utf8(self.text@) }
+    pub(crate) open spec fn buf(&self) -> Buf {
+        Buf { recs: self.recs(), kids: self.kids(), bytes: self.bytes() }
     }
 
     /// What this writer wrote, `before` had written already, unchanged but for shared bits.
-    pub(crate) closed spec fn grew_from(&self, before: &Writer) -> bool {
-        grows(
-            before.recs@,
-            before.kids@,
-            encode_utf8(before.text@),
-            self.recs@,
-            self.kids@,
-            encode_utf8(self.text@),
-        )
+    pub(crate) open spec fn grew_from(&self, before: &Writer) -> bool {
+        before.buf().grows_to(self.buf())
     }
 
     /// The children of the collections open, on the scratch stack.
@@ -1762,13 +1817,13 @@ impl Writer {
 }
 
 /// `memo` holds a copy of the node `i`.
-pub(crate) open spec fn holds(memo: Seq<Option<NodeId>>, i: int) -> bool {
+pub open spec fn holds(memo: Seq<Option<NodeId>>, i: int) -> bool {
     0 <= i < memo.len() && memo[i] is Some
 }
 
 /// The walk finds the copy of `id`: `id` is shared, and `entry`, the memo the copy began with, or
 /// an earlier step of the walk (`seen`, the shared nodes it has copied) holds its copy.
-pub(crate) open spec fn found(
+pub open spec fn found(
     recs: Seq<Rec>,
     entry: Seq<Option<NodeId>>,
     seen: Set<int>,
@@ -1780,7 +1835,7 @@ pub(crate) open spec fn found(
 }
 
 /// `seen` once the walk has copied `id`: a shared node is then in the memo, any other is not.
-pub(crate) open spec fn seen_after(recs: Seq<Rec>, seen: Set<int>, id: NodeId) -> Set<int> {
+pub open spec fn seen_after(recs: Seq<Rec>, seen: Set<int>, id: NodeId) -> Set<int> {
     if (id as int) < recs.len() && recs[id as int].meta & SHARED != 0 {
         seen.insert(id as int)
     } else {
@@ -1792,7 +1847,7 @@ pub(crate) open spec fn seen_after(recs: Seq<Rec>, seen: Set<int>, id: NodeId) -
 /// shared nodes it has copied by then. A node found costs nothing, so a shared node costs its
 /// subtree once, and no more however many places read it; any other node is copied each time it
 /// is read. A collection is copied after its children, and a shared node enters `seen` then.
-pub(crate) open spec fn walk(
+pub open spec fn walk(
     recs: Seq<Rec>,
     kids: Seq<NodeId>,
     entry: Seq<Option<NodeId>>,
@@ -1820,7 +1875,7 @@ pub(crate) open spec fn walk(
 }
 
 /// The walk of copying the children `from..to` of the collection `bound`, one after another.
-pub(crate) open spec fn kids_walk(
+pub open spec fn kids_walk(
     recs: Seq<Rec>,
     kids: Seq<NodeId>,
     entry: Seq<Option<NodeId>>,
@@ -1908,7 +1963,7 @@ spec fn rest_walk(
 }
 
 /// `memo` holds a copy of exactly the nodes `entry` held and the walk has copied.
-pub(crate) open spec fn memo_rel(
+pub open spec fn memo_rel(
     recs: Seq<Rec>,
     memo: Seq<Option<NodeId>>,
     entry: Seq<Option<NodeId>>,
@@ -2041,7 +2096,7 @@ proof fn lemma_walk_open(
 }
 
 /// Every copy `memo` holds is a node below `n`.
-pub(crate) open spec fn memo_below(memo: Seq<Option<NodeId>>, n: nat) -> bool {
+pub open spec fn memo_below(memo: Seq<Option<NodeId>>, n: nat) -> bool {
     forall|i: int|
         0 <= i < memo.len() ==> (#[trigger] memo[i]) is Some ==> (memo[i]->Some_0 as int) < n
 }
@@ -2050,7 +2105,7 @@ pub(crate) open spec fn memo_below(memo: Seq<Option<NodeId>>, n: nat) -> bool {
 /// shared node counted at each place it is read) for a collection. Total: a child that is not
 /// lower than `bound`, or not in the buffers, counts 0, which a well-formed tree never has
 /// (`nodes_wf`), and which makes the recursion end on the id alone.
-pub(crate) open spec fn tree_size(recs: Seq<Rec>, kids: Seq<NodeId>, id: NodeId) -> nat
+pub open spec fn tree_size(recs: Seq<Rec>, kids: Seq<NodeId>, id: NodeId) -> nat
     decreases 2 * (id as int) + 1, 0int,
 {
     if (id as int) < recs.len() && is_collection(kind_of(recs[id as int].meta)) {
@@ -2067,7 +2122,7 @@ pub(crate) open spec fn tree_size(recs: Seq<Rec>, kids: Seq<NodeId>, id: NodeId)
 }
 
 /// The unfolded sizes of the children `from..to` of the collection `bound`.
-pub(crate) open spec fn kids_size(
+pub open spec fn kids_size(
     recs: Seq<Rec>,
     kids: Seq<NodeId>,
     bound: NodeId,
@@ -2169,7 +2224,7 @@ proof fn lemma_frame_done(recs: Seq<Rec>, kids: Seq<NodeId>, f: Open)
 }
 
 /// Every copy `memo` holds is a copy of its source node: the same subtree.
-pub(crate) open spec fn memo_same(memo: Seq<Option<NodeId>>, s: Buf, w: Buf) -> bool {
+pub open spec fn memo_same(memo: Seq<Option<NodeId>>, s: Buf, w: Buf) -> bool {
     forall|i: int|
         0 <= i < memo.len() ==> (#[trigger] memo[i]) is Some ==> same_tree(
             s,
@@ -2181,7 +2236,7 @@ pub(crate) open spec fn memo_same(memo: Seq<Option<NodeId>>, s: Buf, w: Buf) -> 
 
 /// `memo_same` still holds after the buffers grow.
 #[verifier::allow(assert_forall_implication)]
-proof fn lemma_memo_grows(memo: Seq<Option<NodeId>>, s: Buf, wa: Buf, wb: Buf)
+pub(crate) proof fn lemma_memo_grows(memo: Seq<Option<NodeId>>, s: Buf, wa: Buf, wb: Buf)
     requires
         wa.wf(),
         wa.grows_to(wb),

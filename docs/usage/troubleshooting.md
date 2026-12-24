@@ -97,7 +97,7 @@ Use `--path` / `-C` for the repository root. Catalogue discovery reads the live 
 
 ### `setup skills` warns that the remote catalogue is unavailable
 
-`opentide setup skills` fetches `manifest.json` from GitHub. Three authoring skills are copied from the package, and `detection-engineering` installs from the catalogue (from the package only when its files cannot be downloaded (the catalogue itself must load) and nothing is installed yet, keeping an installed copy otherwise; the result warns in both cases). Other skills are the full tree under `skills/<slug>/`. `AGENTS.md` is rendered from the package template. If you see `Could not fetch skills catalogue from opentidehq/skills@main`, check network access and that [opentidehq/skills](https://github.com/opentidehq/skills) is publicly reachable, then retry:
+`opentide setup skills` fetches `manifest.json` from GitHub. Three authoring skills are copied from the package, and `detection-engineering` installs from the catalogue (from the package only when its files cannot be downloaded (the catalogue itself must load) and nothing is installed yet, keeping an installed copy otherwise; the result warns in both cases). Other skills are the full tree under `skills/<slug>/`. `AGENTS.md` is rendered from the package template. A lost connection, a rate limit or a gateway error is retried three times, within 15 seconds. If you see `Could not fetch skills catalogue from opentidehq/skills@main`, the message says why (`no connection to raw.githubusercontent.com`, `raw.githubusercontent.com answered HTTP 429`); check network access and that [opentidehq/skills](https://github.com/opentidehq/skills) is publicly reachable, then retry:
 
 ```bash
 opentide setup skills discover --refresh
@@ -475,7 +475,7 @@ opentide validate
 
 ### `supported: false` for a platform
 
-CrowdStrike, HarfangLab, Sysdig and Bitdefender have no tenant check, so `--live` reports `supported: false` for them rather than faking a pass; drop `--live` to check their CQL, YARA and Falco offline. This is expected behaviour, not an error. See [Platforms](./concepts/platforms.md#query-validation-policy).
+CrowdStrike, Sysdig and Bitdefender have no tenant check, so `--live` reports `supported: false` for them rather than faking a pass, as it does for a HarfangLab run of YARA rules alone; drop `--live` to check their CQL, YARA and Falco offline. This is expected behaviour, not an error. See [Platforms](./concepts/platforms.md#query-validation-policy).
 
 ### MCP `validate_query` refuses
 

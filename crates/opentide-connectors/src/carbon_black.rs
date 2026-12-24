@@ -14,6 +14,7 @@ use crate::segment::seg;
 use std::time::{Duration, Instant};
 
 use opentide_compile::json::Json;
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity, Refusal};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -21,7 +22,8 @@ use crate::answer::Answer;
 use crate::connector::{
     AuditError, AuditRequest, BoxFuture, DeployEvent, DeployOutcome, DeployRequest, DeployWarning,
     Deployer, Expect, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryOutcome,
-    QueryRequest, QueryRunner, RULE_UNCHANGED, Row, TenantContext, columns_of, flatten, utc_z,
+    QueryRequest, QueryRunner, RULE_UNCHANGED, Row, TenantContext, columns_of, flatten,
+    kept_undeleted, refused_delete, utc_z,
 };
 use crate::error::ConnectorError;
 use crate::paging;
@@ -32,7 +34,7 @@ use crate::{HttpSettings, Secret};
 mod retire;
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "carbon_black_cloud";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::CarbonBlackCloud.as_str();
 
 /// How long between two polls of a running search (`time.sleep(.5)`).
 pub const POLL_DELAY: Duration = Duration::from_millis(500);
@@ -316,6 +318,18 @@ impl CarbonBlack {
         Ok((uri, answer))
     }
 
+    /// Deletes the report *permit* is for, under the org's *reports* path: the
+    /// URI and the answer.
+    async fn delete_report(
+        cx: TenantContext<'_>,
+        org: &Org,
+        reports: &str,
+        permit: DeletePermit,
+    ) -> Result<(String, Answer), ConnectorError> {
+        let path = format!("{reports}/{}", seg(&cx.tenant.label, &permit.spend())?);
+        Self::send(cx, org, crate::transport::Method::DELETE, &path, NO_BODY).await
+    }
+
     /// A `GET`, `POST` or `PUT`: the answer's JSON (sorted keys; `None` for a
     /// 204), or the [`SdkError`] for an error status.
     async fn json(
@@ -422,7 +436,7 @@ impl CarbonBlack {
         cx: TenantContext<'_>,
         plan: &ReportDeploy,
     ) -> Result<Deployed, ConnectorError> {
-        Self::write_report(cx, plan, false)
+        Self::write_report(cx, plan, false, &Clearance::by_caller())
             .await
             .map(|(done, ..)| done)
     }
@@ -434,18 +448,22 @@ impl CarbonBlack {
     /// (deployment 1.20, "In a run that cannot persist state"). Nothing at
     /// all is written for a delete, or when the rule has no report under its
     /// title and another holds its IOC (a rename): a second report could not
-    /// be told from production's once the change closes. Last, the ids of the
-    /// [`Lookup::namesakes`] it left as they are.
+    /// be told from production's once the change closes. The same goes when a
+    /// report the deploy would delete, or take the rule's IOC out of, has no
+    /// permit (*clearance*). Last, the ids of the [`Lookup::namesakes`] it left
+    /// as they are.
     async fn write_report(
         cx: TenantContext<'_>,
         plan: &ReportDeploy,
         keep: bool,
+        clearance: &Clearance,
     ) -> Result<(Deployed, Option<Kept>, Vec<String>), ConnectorError> {
         let org = Org::of(cx)?;
         let run = ReportRun {
             cx,
             org: &org,
             plan,
+            clearance,
             watchlists_path: format!(
                 "/threathunter/watchlistmgr/v3/orgs/{}/watchlists",
                 seg(&cx.tenant.label, &org.key)?
@@ -463,12 +481,19 @@ impl CarbonBlack {
             namesakes,
         } = run.lookup().await?;
         let mut kept = None;
+        // Asked of every report that would go, before the first write.
+        let mut gone = elsewhere
+            .iter()
+            .chain(own.iter().filter(|_| !plan.deployment));
+        let refused = gone.find_map(|report| run.permit(&id_of(report)).err());
+        let keep = keep || refused.is_some();
         if keep {
             let nothing = !plan.deployment || (own.is_none() && !elsewhere.is_empty());
             if nothing || !elsewhere.is_empty() {
                 kept = Some(Kept {
                     titles: elsewhere.iter().map(title_of).collect(),
                     nothing,
+                    refused,
                 });
             }
             if nothing {
@@ -1012,6 +1037,7 @@ struct ReportRun<'a> {
     cx: TenantContext<'a>,
     org: &'a Org,
     plan: &'a ReportDeploy,
+    clearance: &'a Clearance,
     watchlists_path: String,
     reports_path: String,
 }
@@ -1023,6 +1049,14 @@ struct Kept {
     titles: Vec<String>,
     /// Whether nothing at all was written.
     nothing: bool,
+    /// Why a report had no permit, when one had none.
+    refused: Option<Refusal>,
+}
+
+/// *report*'s id, empty when it has none.
+fn id_of(report: &Map<String, Value>) -> String {
+    let id = report.get("id").and_then(Value::as_str);
+    id.unwrap_or_default().to_owned()
 }
 
 /// *report*'s title, empty when it has none.
@@ -1203,11 +1237,7 @@ impl ReportRun<'_> {
     async fn take_out(&self, mut report: Map<String, Value>) -> Result<Elsewhere, Left> {
         let (cx, plan) = (self.cx, self.plan);
         let title = title_of(&report);
-        let id = report
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
+        let id = id_of(&report);
         let left = |error: &ConnectorError| Left {
             title: title.clone(),
             id: id.clone(),
@@ -1225,15 +1255,8 @@ impl ReportRun<'_> {
             .unwrap_or_default();
         iocs.retain(|ioc| !is_ioc_of(ioc, &plan.uuid));
         if iocs.is_empty() {
-            return match CarbonBlack::call(
-                cx,
-                self.org,
-                crate::transport::Method::DELETE,
-                &path,
-                NO_BODY,
-            )
-            .await
-            {
+            let permit = self.permit(&id).map_err(|why| left(&self.kept(&id, why)))?;
+            return match self.delete(permit).await {
                 Ok(Ok(_)) => Ok(Elsewhere {
                     title,
                     deleted: true,
@@ -1249,6 +1272,34 @@ impl ReportRun<'_> {
         Ok(Elsewhere {
             title,
             deleted: false,
+        })
+    }
+
+    /// The permit to delete the rule's report *id*: one that holds the rule's
+    /// IOC, whose id is the rule's address.
+    fn permit(&self, id: &str) -> Result<DeletePermit, Refusal> {
+        let address = self.plan.uuid.as_str();
+        self.clearance
+            .permit_addressed(address, id, Identity::Proven)
+    }
+
+    /// The refusal of the delete of the report *id*, for *why*.
+    fn kept(&self, id: &str, why: Refusal) -> ConnectorError {
+        let tenant = &self.cx.tenant.label.tenant;
+        let message = refused_delete(&format!("report {id:?}"), tenant, why);
+        ConnectorError::refused(PLATFORM, tenant, None, message, None)
+    }
+
+    /// Deletes the report *permit* is for.
+    async fn delete(
+        &self,
+        permit: DeletePermit,
+    ) -> Result<Result<Answer, SdkError>, ConnectorError> {
+        let sent = CarbonBlack::delete_report(self.cx, self.org, &self.reports_path, permit);
+        let (uri, answer) = sent.await?;
+        Ok(match sdk_error("DELETE", &uri, &answer) {
+            Some(error) => Err(error),
+            None => Ok(answer),
         })
     }
 
@@ -1347,28 +1398,15 @@ impl ReportRun<'_> {
     /// The report *id* was created but the watchlist did not take it
     /// (*error*): the report is deleted again, so that the tenant is left as
     /// the deploy found it and the next deploy creates it once. The error
-    /// returned names the report; when the delete fails too, it names the
-    /// report's id, which nothing else holds: Carbon Black Cloud's deployment
+    /// returned names the report; when the delete fails too (the watchlist may
+    /// list it all the same, when its answer was lost), it names the report's id, which nothing else holds: Carbon Black Cloud's deployment
     /// state keeps no id.
     async fn unwatched(&self, id: &str, error: ConnectorError) -> ConnectorError {
         let (cx, plan) = (self.cx, self.plan);
-        let deleted = match seg(&cx.tenant.label, id) {
-            Ok(segment) => {
-                match CarbonBlack::call(
-                    cx,
-                    self.org,
-                    crate::transport::Method::DELETE,
-                    &format!("{}/{segment}", self.reports_path),
-                    NO_BODY,
-                )
-                .await
-                {
-                    Ok(Ok(_)) => Ok(()),
-                    Ok(Err(refused)) => Err(refused.text().to_owned()),
-                    Err(failed) => Err(failed.text()),
-                }
-            }
-            Err(refused) => Err(refused.text()),
+        let deleted = match self.delete(DeletePermit::of_created(id)).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(refused)) => Err(refused.text().to_owned()),
+            Err(failed) => Err(failed.text()),
         };
         let note = match deleted {
             Ok(()) => format!(
@@ -1377,8 +1415,9 @@ impl ReportRun<'_> {
                 plan.name, plan.watchlist
             ),
             Err(why) => format!(
-                "Carbon Black created the report {:?} (id {id}) but could not add it to the \
-                 watchlist {}, nor delete it ({why}): delete the report {id} in the console \
+                "Carbon Black created the report {:?} (id {id}) but did not confirm that the \
+                 watchlist {} lists it, and it could not be deleted ({why}). If the watchlist \
+                 lists report {id}, the next deploy uses it; if not, delete it in the console \
                  before retriggering deployment",
                 plan.name, plan.watchlist
             ),
@@ -1394,29 +1433,21 @@ impl ReportRun<'_> {
         ioc: Value,
     ) -> Result<ReportChange, ConnectorError> {
         let (cx, plan) = (self.cx, self.plan);
-        let report_id = existing
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
+        let report_id = id_of(&existing);
         let report_path = format!(
             "{}/{}",
             self.reports_path,
             seg(&cx.tenant.label, &report_id)?
         );
         match next_report(&existing, plan, &ioc) {
-            Next::Delete => match CarbonBlack::call(
-                cx,
-                self.org,
-                crate::transport::Method::DELETE,
-                &report_path,
-                NO_BODY,
-            )
-            .await?
-            {
-                Ok(_) => Ok(ReportChange::Deleted),
-                Err(error) => Err(CarbonBlack::refused(cx, &error)),
-            },
+            Next::Delete => {
+                let permit = self.permit(&report_id);
+                let permit = permit.map_err(|why| self.kept(&report_id, why))?;
+                match self.delete(permit).await? {
+                    Ok(_) => Ok(ReportChange::Deleted),
+                    Err(error) => Err(CarbonBlack::refused(cx, &error)),
+                }
+            }
             Next::Unchanged => Ok(ReportChange::Unchanged),
             Next::Replace(body, change) => {
                 self.put(&report_path, &body).await?;
@@ -1657,7 +1688,7 @@ impl Deployer for CarbonBlack {
     /// A closed change's staging copy (platform-carbon-black-cloud 1.9,
     /// retiring a closed pull request): every watchlist of the org is
     /// listed, each distinct report id a watchlist without a `classifier`
-    /// lists is read once, and the one report whose `iocs_v2` holds the
+    /// lists is read once, and each report whose `iocs_v2` holds the
     /// binding's IOC id (the rule's uuid) alone is deleted. None, every
     /// listed report read, is gone; one holding other IOCs too is left;
     /// a report's own not-found (a JSON `404` naming its id) holds nothing.
@@ -1665,9 +1696,8 @@ impl Deployer for CarbonBlack {
     /// # Errors
     ///
     /// A listing or report that does not read as its shape, a failed read,
-    /// every listed report answering `404`, two or more reports holding the
-    /// IOC, or a `DELETE` Carbon Black Cloud refuses (the rule's failure:
-    /// the caller keeps the binding); a refused token or a connection that
+    /// every listed report answering `404`, or a `DELETE` Carbon Black Cloud
+    /// refuses, once every report was asked for (the rule's failure: the caller keeps the binding); a refused token or a connection that
     /// fails (the tenant's).
     fn retire_staged<'a>(
         &'a self,
@@ -1729,7 +1759,8 @@ impl Deployer for CarbonBlack {
                 },
                 kept,
                 namesakes,
-            ) = Self::write_report(cx, &plan, request.keep_bound.is_some()).await?;
+            ) = Self::write_report(cx, &plan, request.keep_bound.is_some(), &request.cleared())
+                .await?;
             let own = (change == ReportChange::Deleted).then(|| {
                 DeployWarning::new("report_deleted_with_rule", plan.name.clone()).unraised()
             });
@@ -1748,7 +1779,15 @@ impl Deployer for CarbonBlack {
             // that took the IOC out of another report, or failed to, wrote.
             let quiet = elsewhere.is_empty() && left.is_empty();
             let nothing = kept.as_ref().is_some_and(|kept| kept.nothing);
-            let kept = kept.zip(request.keep_bound.as_ref()).map(|(kept, why)| {
+            let kept = kept.and_then(|kept| {
+                let why = request.keep_bound.clone().or_else(|| {
+                    let what = format!("a Carbon Black Cloud report of rule {}", plan.uuid);
+                    let tenant = &cx.tenant.label.tenant;
+                    Some(kept_undeleted(&what, tenant, kept.refused?))
+                })?;
+                Some((kept, why))
+            });
+            let kept = kept.map(|(kept, why)| {
                 let mut message = why.message.clone();
                 if !kept.titles.is_empty() {
                     message.push_str(&format!(" Left as they are: {:?}.", kept.titles));

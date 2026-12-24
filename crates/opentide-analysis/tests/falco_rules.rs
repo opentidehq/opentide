@@ -139,7 +139,7 @@ fn every_converted_rule_is_clean() {
             "{path}: the condition is not checked"
         );
         for q in &falco {
-            assert_eq!(q.platform, "sysdig");
+            assert_eq!(q.platform.as_str(), "sysdig");
             assert!(
                 q.diagnostics.is_empty(),
                 "{path} {}: {:?}",

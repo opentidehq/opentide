@@ -54,6 +54,7 @@
 //! longer derives (a rule set `INERT`, a file deleted without `--prune`) is
 //! not protected by the guard, as on any tenant that accepts both strategies.
 
+use opentide_schema::platforms::PlatformId;
 use serde_json::Value;
 
 use super::inflight::{Change, DeploymentRecord};
@@ -324,7 +325,7 @@ pub(super) fn shard_holds(shard: &Shard, (platform, tenant, id): (&str, &str, &s
 /// binding is derived only when it is the rule's UUID, a Sigma rule's
 /// address; an id HarfangLab gives takes the state-backed guard.
 fn derived(record: &DeploymentRecord, platform: &str, id: &str) -> bool {
-    if platform == "harfanglab" {
+    if platform == PlatformId::Harfanglab.as_str() {
         return id == record.object_uuid;
     }
     !stores_ids(platform)
@@ -462,12 +463,14 @@ fn guarded(
         return (facts.tip_derives)(platform, tenant, id);
     }
     // A HarfangLab id that is not derived is a YARA file's.
-    let copy = if platform == "harfanglab" {
+    let copy = if platform == PlatformId::Harfanglab.as_str() {
         TipCopy::YaraFile
     } else {
         TipCopy::Any
     };
-    if held == Held::Duplicate && platform == "harfanglab" && shard.get(platform, tenant).is_none()
+    if held == Held::Duplicate
+        && platform == PlatformId::Harfanglab.as_str()
+        && shard.get(platform, tenant).is_none()
     {
         return (facts.tip_deploys)(platform, tenant, copy);
     }

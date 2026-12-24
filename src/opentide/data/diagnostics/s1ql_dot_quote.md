@@ -8,7 +8,7 @@ The form is not reported in the other stages, where no refusal of it is known.
 
 ## Example
 
-```text
+```s1ql
 event.type = 'Login'
 | columns unmapped."user id"
 ```

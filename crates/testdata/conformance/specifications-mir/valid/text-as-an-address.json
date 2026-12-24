@@ -1,0 +1,329 @@
+{
+  "about": "which texts are addresses, and the canonical form of each",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "source",
+          "name": "events"
+        },
+        "set": [
+          [
+            "y",
+            {
+              "call": "coalesce",
+              "args": [
+                {
+                  "call": "cast",
+                  "args": [
+                    {
+                      "call": "cast",
+                      "args": [
+                        {
+                          "field": "x"
+                        }
+                      ],
+                      "to": "ip"
+                    }
+                  ],
+                  "to": "string"
+                },
+                {
+                  "const": "none"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "e00",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": "10.0.0.1"
+        }
+      },
+      {
+        "id": "e01",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": "10.0.0.01"
+        }
+      },
+      {
+        "id": "e02",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": "10.0.1"
+        }
+      },
+      {
+        "id": "e03",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": "10.0.0.256"
+        }
+      },
+      {
+        "id": "e04",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": "0:0::1"
+        }
+      },
+      {
+        "id": "e05",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": "2001:DB8:0:0:1:0:0:1"
+        }
+      },
+      {
+        "id": "e06",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": "1:2:3:4:5:6:7::"
+        }
+      },
+      {
+        "id": "e07",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": "1:2:3:4:5:6:7::8"
+        }
+      },
+      {
+        "id": "e08",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": "1::2::3"
+        }
+      },
+      {
+        "id": "e09",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": "::ffff:10.0.0.1"
+        }
+      },
+      {
+        "id": "e10",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": "1:2:3:4:5:6:10.0.0.1"
+        }
+      },
+      {
+        "id": "e11",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": "10.0.0.1::"
+        }
+      },
+      {
+        "id": "e12",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": "fe80::1%eth0"
+        }
+      },
+      {
+        "id": "e13",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": "00001::"
+        }
+      },
+      {
+        "id": "e14",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": "10.0.0.0/8"
+        }
+      },
+      {
+        "id": "e15",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": ":"
+        }
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "e00"
+          ],
+          "columns": {
+            "x": "10.0.0.1",
+            "y": "10.0.0.1"
+          }
+        },
+        {
+          "events": [
+            "e01"
+          ],
+          "columns": {
+            "x": "10.0.0.01",
+            "y": "none"
+          }
+        },
+        {
+          "events": [
+            "e02"
+          ],
+          "columns": {
+            "x": "10.0.1",
+            "y": "none"
+          }
+        },
+        {
+          "events": [
+            "e03"
+          ],
+          "columns": {
+            "x": "10.0.0.256",
+            "y": "none"
+          }
+        },
+        {
+          "events": [
+            "e04"
+          ],
+          "columns": {
+            "x": "0:0::1",
+            "y": "::1"
+          }
+        },
+        {
+          "events": [
+            "e05"
+          ],
+          "columns": {
+            "x": "2001:DB8:0:0:1:0:0:1",
+            "y": "2001:db8::1:0:0:1"
+          }
+        },
+        {
+          "events": [
+            "e06"
+          ],
+          "columns": {
+            "x": "1:2:3:4:5:6:7::",
+            "y": "1:2:3:4:5:6:7:0"
+          }
+        },
+        {
+          "events": [
+            "e07"
+          ],
+          "columns": {
+            "x": "1:2:3:4:5:6:7::8",
+            "y": "none"
+          }
+        },
+        {
+          "events": [
+            "e08"
+          ],
+          "columns": {
+            "x": "1::2::3",
+            "y": "none"
+          }
+        },
+        {
+          "events": [
+            "e09"
+          ],
+          "columns": {
+            "x": "::ffff:10.0.0.1",
+            "y": "::ffff:a00:1"
+          }
+        },
+        {
+          "events": [
+            "e10"
+          ],
+          "columns": {
+            "x": "1:2:3:4:5:6:10.0.0.1",
+            "y": "1:2:3:4:5:6:a00:1"
+          }
+        },
+        {
+          "events": [
+            "e11"
+          ],
+          "columns": {
+            "x": "10.0.0.1::",
+            "y": "none"
+          }
+        },
+        {
+          "events": [
+            "e12"
+          ],
+          "columns": {
+            "x": "fe80::1%eth0",
+            "y": "none"
+          }
+        },
+        {
+          "events": [
+            "e13"
+          ],
+          "columns": {
+            "x": "00001::",
+            "y": "none"
+          }
+        },
+        {
+          "events": [
+            "e14"
+          ],
+          "columns": {
+            "x": "10.0.0.0/8",
+            "y": "none"
+          }
+        },
+        {
+          "events": [
+            "e15"
+          ],
+          "columns": {
+            "x": ":",
+            "y": "none"
+          }
+        }
+      ]
+    }
+  ]
+}

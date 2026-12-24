@@ -1,0 +1,25 @@
+{
+  "about": "ES|QL: user != \"x\" drops a row without a user",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {"test": {"field": "user"}, "op": "eq", "values": [{"const": "x"}], "negated": true, "missing": "unknown"}
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"user": "x"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {"user": "y"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:02:00Z", "fields": {}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["b"]}]}]
+}

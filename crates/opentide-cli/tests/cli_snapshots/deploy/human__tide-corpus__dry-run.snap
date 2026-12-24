@@ -41,7 +41,7 @@ exit: 0
 ␛[1mPlan:␛[0m 2 to create, 0 to update, 7 to create or update, 0 to disable, 0 to delete, 1 to create or
       adopt
   ␛[1m␛[34mnote:␛[0m splunk: once a rule's saved search is written or deleted, any other saved search in the
-        tenant's app whose description ends with the line `opentide rule <uuid>` for the rule (one
+        tenant's app whose description ends with the line ␛[2m`␛[0m␛[1mopentide rule <uuid>␛[0m␛[2m`␛[0m for the rule (one
         an earlier name of the rule left) is deleted
   ␛[1m␛[36mhelp:␛[0m add (or uncomment) a [[tenants]] entry in .opentide/configurations/platforms/sentinel.toml;
         add (or uncomment) a [[tenants]] entry in

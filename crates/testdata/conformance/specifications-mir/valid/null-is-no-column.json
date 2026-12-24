@@ -1,0 +1,19 @@
+{
+  "about": "a null field is a column the row does not have, so a dotted name reads into the map beside it",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "map", "input": {"node": "source", "name": "events"}, "set": [["v", {"field": "a.b"}]], "keep": []}},
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"a.b": null, "a": {"b": 1}}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"a": {"b": 1}}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"a.b": 2, "a": {"b": 1}}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"], "columns": {"v": 1}}, {"events": ["b"], "columns": {"v": 1}}, {"events": ["c"], "columns": {"v": 2}}]}]
+}

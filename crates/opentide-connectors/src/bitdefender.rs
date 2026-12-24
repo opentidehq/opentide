@@ -47,6 +47,7 @@ use opentide_compile::marker::{self, Marked};
 use crate::deploy::adopt::{self, Sent, Target, looks_up_gone};
 use crate::deploy::listing::{ListedRule, Listings, Moment};
 use opentide_schema::objects::platform::bitdefender::Kind as RuleKind;
+use opentide_workspace::state::delete::DeletePermit;
 use serde::Deserialize;
 
 use crate::connector::{
@@ -63,7 +64,7 @@ use crate::reply::{Member, object_or_none};
 use crate::retry::{Attempt, RetryPolicy};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "bitdefender";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Bitdefender.as_str();
 
 /// The Incidents API's JSON-RPC endpoint, under the tenant's `url`.
 pub const API_PATH: &str = "/v1.0/jsonrpc/incidents";
@@ -417,6 +418,11 @@ impl<'a> Client<'a> {
         Ok((status, retry_after, bytes, credentials))
     }
 
+    /// Deletes the rule *permit* is for.
+    async fn delete(&self, permit: DeletePermit) -> Result<Json, CallError> {
+        self.call(DELETE, &delete_params(&permit.spend())).await
+    }
+
     /// Sends one JSON-RPC request and returns its `result` (`call`).
     pub async fn call(&self, method: &str, params: &Json) -> Result<Json, CallError> {
         let mut body = Object::new();
@@ -603,7 +609,7 @@ pub enum Action {
     /// The recorded id: update the rule (or disable it).
     Update(String),
     /// The recorded id, under a DELETION status: delete the rule.
-    Delete(String),
+    Delete(DeletePermit),
 }
 
 /// One rule to deploy to one tenant.
@@ -942,8 +948,8 @@ async fn run(
     lookup: Option<&Lookup<'_>>,
 ) -> Result<(), CallError> {
     let rule_id = match &rule.action {
-        Action::Delete(rule_id) => {
-            match client.call(DELETE, &delete_params(rule_id)).await {
+        Action::Delete(permit) => {
+            match client.delete(permit.clone()).await {
                 Ok(_) => {}
                 // GravityZone's "the rule does not exist": nothing to delete.
                 Err(CallError::Api(error)) if error.code == Some(NOT_FOUND) => outcome.gone = true,
@@ -1538,7 +1544,11 @@ impl Bitdefender {
                     )));
                 }
             }
-            let retired = match client.call(DELETE, &delete_params(id)).await {
+            let permit = match request.permit(&format!("GravityZone rule {id}"), tenant) {
+                Ok(permit) => permit,
+                Err(left) => return Ok(left),
+            };
+            let retired = match client.delete(permit).await {
                 Ok(_) => Retired::Deleted,
                 Err(CallError::Api(error)) if error.code == Some(NOT_FOUND) => Retired::Gone,
                 Err(CallError::Api(error)) => {
@@ -1656,10 +1666,7 @@ impl Bitdefender {
             // rule created again: `bitdefender_rule_recreated`.
             let lost = AtomicBool::new(false);
             let apply = |target: Target| {
-                let addressed = match &target {
-                    Target::Existing(id) => Some(id.clone()),
-                    Target::Create => None,
-                };
+                let addressed = target.id().map(str::to_owned);
                 let sent = self.apply(
                     &client,
                     request,
@@ -1682,7 +1689,7 @@ impl Bitdefender {
                     after_lost(sent, addressed.is_none(), lost)
                 }
             };
-            crate::deploy::adopt::deploy(&CODES, request, find, apply).await
+            crate::deploy::adopt::deploy(&CODES, (tenant, request), find, apply).await
         })
     }
 
@@ -1702,15 +1709,12 @@ impl Bitdefender {
         lookup: Option<&Lookup<'_>>,
         located: impl Fn(DeployFailure) -> DeployFailure,
     ) -> Result<Sent, DeployError> {
-        let addressed = match &target {
-            Target::Existing(id) => id.clone(),
-            Target::Create => request.rule_id.clone(),
-        };
+        let addressed = target.id().unwrap_or(&request.rule_id).to_owned();
         let rule = RuleDeploy {
-            action: match (target, request.operation) {
-                (Target::Create, _) => Action::Create,
-                (Target::Existing(id), Operation::Delete) => Action::Delete(id),
-                (Target::Existing(id), _) => Action::Update(id),
+            action: match target {
+                Target::Create => Action::Create,
+                Target::Delete(permit) => Action::Delete(permit),
+                Target::Existing(id) => Action::Update(id),
             },
             compiled,
             disable: request.operation == Operation::Disable,

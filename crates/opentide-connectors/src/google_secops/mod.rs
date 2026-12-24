@@ -41,6 +41,7 @@ use crate::connector::{
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::{Environment, TenantLabel};
+use opentide_workspace::state::delete::DeletePermit;
 
 use self::auth::{Authorizer, Clock};
 use self::client::{Client, Failure};
@@ -48,7 +49,7 @@ use crate::deploy::adopt::{Sent, Target, looks_up_gone};
 use crate::deploy::listing::{Listings, Shown, shown};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "google_secops";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::GoogleSecops.as_str();
 
 /// The live check's error code (`google_secops_compile_error`).
 pub const COMPILE_ERROR: &str = "google_secops_compile_error";
@@ -605,10 +606,7 @@ impl Deployer for GoogleSecops {
             };
             let lost = AtomicBool::new(false);
             let apply = |target: Target| {
-                let addressed = match &target {
-                    Target::Existing(id) => Some(id.clone()),
-                    Target::Create => None,
-                };
+                let addressed = target.id().map(str::to_owned);
                 let sent = Self::apply_after(
                     cx,
                     &authorizer,
@@ -620,7 +618,7 @@ impl Deployer for GoogleSecops {
                 );
                 noted(sent, request, addressed, kept, lookup.as_ref())
             };
-            crate::deploy::adopt::deploy(&CODES, request, find, apply).await
+            crate::deploy::adopt::deploy(&CODES, (tenant, request), find, apply).await
         })
     }
 
@@ -729,7 +727,11 @@ impl GoogleSecops {
                 )));
             }
         }
-        let retired = delete_staged(&client, id, tenant, request.marker_required()).await?;
+        let permit = match request.permit(&format!("Google SecOps rule {id}"), tenant) {
+            Ok(permit) => permit,
+            Err(left) => return Ok(left),
+        };
+        let retired = delete_staged(&client, permit, tenant, request.marker_required()).await?;
         self.marked.forget(tenant, id);
         Ok(retired)
     }
@@ -748,10 +750,11 @@ impl GoogleSecops {
 /// not confirm; the tenant's for refused credentials or no answer.
 async fn delete_staged(
     client: &Client<'_>,
-    id: &str,
+    permit: DeletePermit,
     tenant: &str,
     checked: bool,
 ) -> Result<Retired, DeployError> {
+    let id = &permit.id().to_owned();
     let failed = |message: String| {
         DeployError::rule(
             DeployFailure::new(crate::tenant_codes::GOOGLE_SECOPS.request_failed, message)
@@ -759,7 +762,7 @@ async fn delete_staged(
                 .with_field("tenant", tenant),
         )
     };
-    Ok(match client.delete(id).await {
+    Ok(match client.delete(permit).await {
         Ok(_) => Retired::Deleted,
         Err(Failure::Tenant(error)) => return Err(tenant_failure(error)),
         Err(Failure::Api(error)) if deploy::rule_not_found(&error) => {
@@ -866,11 +869,12 @@ impl GoogleSecops {
                 request.rule_id.clone()
             }
             Target::Existing(id) => {
-                rule.action = if request.operation == Operation::Delete {
-                    deploy::Action::Delete(id.clone())
-                } else {
-                    deploy::Action::Update(id.clone())
-                };
+                rule.action = deploy::Action::Update(id.clone());
+                id
+            }
+            Target::Delete(permit) => {
+                let id = permit.id().to_owned();
+                rule.action = deploy::Action::Delete(permit);
                 id
             }
         };

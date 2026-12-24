@@ -6,11 +6,12 @@
 //!
 //! `--live` is the command line's (`App::validate_query_live`): its usage
 //! errors ([`live_usage`]), then a platform whose tenants cannot check a
-//! query (CrowdStrike, HarfangLab, Sysdig) answers `supported: false`
+//! query (CrowdStrike, Bitdefender, Sysdig) answers `supported: false`
 //! ([`unsupported`], UC-4.2c, #832), and the others check on their tenants
 //! ([`super::validate_live`], UC-4.6, #979). A platform plugin's live check
 //! is [`plugin_live`]'s (UC-4.5, #835).
 
+use opentide_schema::platforms::PlatformId;
 use std::path::{Path, PathBuf};
 
 use opentide_analysis::{LanguageId, QueryPosition, Severity as EngineSeverity};
@@ -483,7 +484,7 @@ pub fn live_usage(args: &Args, env: &Env) -> Option<Report> {
         }
     }
     if args.files.iter().any(|target| is_query_file(target)) && !live_searches(args) {
-        let message = if args.platform.as_deref() == Some("datadog") {
+        let message = if args.platform.as_deref() == Some(PlatformId::Datadog.as_str()) {
             "a query file is checked offline: --live sends the queries of rules to tenants, and \
              a Datadog tenant's Logs Search checks .datadog files on their own (no rule file, \
              --uuid or --changed with them)"
@@ -500,7 +501,7 @@ pub fn live_usage(args: &Args, env: &Env) -> Option<Report> {
 /// `--platform datadog` and `--file` naming only `.datadog` files, with no
 /// `--uuid` or `--changed`.
 pub fn live_searches(args: &Args) -> bool {
-    args.platform.as_deref() == Some("datadog")
+    args.platform.as_deref() == Some(PlatformId::Datadog.as_str())
         && !args.files.is_empty()
         && args.uuids.is_empty()
         && !args.changed

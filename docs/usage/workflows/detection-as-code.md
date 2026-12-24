@@ -99,7 +99,7 @@ See [`deploy`](../../cli/deploy.md) and [Configuration → promotion](../configu
 
 ## Platform queries
 
-Each rule carries per-platform query blocks under `configurations`. Six platforms support **query syntax validation**; two are deploy-only:
+Each rule carries per-platform query blocks under `configurations`. These platforms are checked on the tenant with `--live`, or not:
 
 | Platform | Query language | Query validate |
 |----------|----------------|:--------------:|
@@ -109,10 +109,10 @@ Each rule carries per-platform query blocks under `configurations`. Six platform
 | Splunk | SPL | yes |
 | SentinelOne | S1QL | yes |
 | Carbon Black Cloud | Lucene | yes |
-| CrowdStrike | — | no (deploy only) |
-| HarfangLab | — | no (deploy only) |
+| CrowdStrike | CQL | no (offline only) |
+| HarfangLab | Sigma, YARA | Sigma rules only |
 
-Always run `opentide validate query --platform <name> --live` for supporting platforms before deploy. A bare command refuses. opentide reports `supported: false` for CrowdStrike/HarfangLab rather than faking a pass — see [Platforms](../concepts/platforms.md).
+Always run `opentide validate query --platform <name> --live` for supporting platforms before deploy. A bare command refuses. opentide reports `supported: false` for CrowdStrike rather than faking a pass — see [Platforms](../concepts/platforms.md).
 
 ## Review checklist
 

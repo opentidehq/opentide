@@ -133,6 +133,11 @@ verified = [
   # What a detection query means (specs/mir.md, RFC 0045 section 9): every
   # definition ends, for every module, trace and environment (#4515).
   "opentide-semantics",
+  # The detection MIR (#4515), in full: `read`: the JSON value a text writes is
+  # the one `opentide_semantics::grammar` defines, or a place where it is wrong.
+  "opentide-mir",
+  # What those proofs take as given of doubles: its functions are trusted.
+  "opentide-real",
   # `yara`, `text`: the escapers and templates that write what goes to
   # tenants (#2606); `node`, `node::locate`: YAML lines, spans and marks as
   # byte offsets (#2612); the crate root: byte offsets to LSP positions and
@@ -140,9 +145,12 @@ verified = [
   # is the reference glob match (#2635); `tree::arena`, `ids`, `json`,
   # `node::core_schema`, `node::accounts`: the YAML node arena, id reading,
   # JSON number classes, and the loader's plain scalars and accounting;
+  # `tree::handle`, `tree::draft`: a handle reads its own tree, and a graft
+  # copies its subtree (#4807);
   # `duration`: the Elastic and ISO 8601 duration arithmetic (#2607);
   # `falco`: the list expansion (#2608); `suggest`: the bag distance below
   # the edit distance, and the total tie order (#2609);
+  # `platform`: the platforms' identifiers are unique and round-trip (#2613);
   # `mask`: known secrets and whole-word identifiers masked out of text (every
   # covered byte, overlaps included; no secret left; whole words only);
   # `text_bound`: a text is within the 4 GiB bound exactly when its length is
@@ -194,7 +202,7 @@ verified = [
   "opentide-falco",
   # `tide::parts`: an assembled query's parts are disjoint and cover its text.
   "opentide-analysis",
-  # `platforms`: the registry's identifiers are unique and round-trip;
+  # `platforms`: the registry's rows are `PlatformId`'s variants, in order;
   # the platforms' windows and durations: total and saturating;
   # the alias-bomb budgets: a conversion and a block walk stop within BUDGET;
   # versions order by number and read back, and migration moves forward and ends;
@@ -230,7 +238,9 @@ verified = [
   "opentide-lsp",
   # `render::fit`: the job-summary cut is at most the limit, whole lines, every
   # `<details>` closed; `commands::result`/`envelope`: exit codes read back,
-  # a non-zero exit carries `error` and `failure`, the envelope's key order.
+  # a non-zero exit carries `error` and `failure`, the envelope's key order;
+  # `commands::deploy_send::verdict`: a completed deploy has no failed row;
+  # `commands::deploy_send::phases`: nothing is taken away after a failed phase.
   "opentide-cli",
 ]
 
@@ -671,7 +681,6 @@ baseline = [
   "crates/opentide-core/src/json/de.rs",
   "crates/opentide-core/src/markdown.rs",
   "crates/opentide-core/src/sysdig.rs",
-  "crates/opentide-core/src/tree.rs",
   "crates/opentide-cql/src/assist.rs",
   "crates/opentide-cql/src/catalog.rs",
   "crates/opentide-cql/src/catalog_model.rs",

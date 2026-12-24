@@ -44,6 +44,7 @@ use opentide_compile::json::Object;
 use regex::Regex;
 use tokio::sync::Mutex;
 
+use opentide_workspace::state::delete::DeletePermit;
 use serde::Deserialize;
 
 use crate::answer::Answer;
@@ -62,7 +63,7 @@ use crate::retry::{Attempt, RetryPolicy};
 use crate::{Secret, TenantLabel};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "exabeam";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Exabeam.as_str();
 /// The token endpoint, on the tenant's API host.
 pub const TOKEN_PATH: &str = "/auth/v1/token";
 
@@ -832,8 +833,9 @@ impl<'a> Session<'a> {
 
     /// `DELETE /correlation-rules/v2/rules/{id}`; a `404` is an [`ApiError`]
     /// whose [`ApiError::not_found`] holds.
-    pub async fn delete_rule(&self, rule_id: &str) -> Result<(), Failure> {
-        let path = format!("{RULES_PATH}/{}", seg(&self.cx.tenant.label, rule_id)?);
+    pub async fn delete_rule(&self, permit: DeletePermit) -> Result<(), Failure> {
+        let rule_id = permit.spend();
+        let path = format!("{RULES_PATH}/{}", seg(&self.cx.tenant.label, &rule_id)?);
         let reply = self
             .request(&crate::transport::Method::DELETE, &path, &[], None, None)
             .await?;
@@ -868,7 +870,7 @@ pub enum Action {
     /// The recorded id: update the rule (or disable it).
     Update(String),
     /// The recorded id, under a DELETION status: delete the rule.
-    Delete(String),
+    Delete(DeletePermit),
 }
 
 /// One rule to deploy to one tenant.
@@ -1475,12 +1477,13 @@ async fn run(
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     let rule_id = match &rule.action {
-        Action::Delete(rule_id) => {
+        Action::Delete(permit) => {
+            let rule_id = &permit.id().to_owned();
             // A `404` that the tenant's rule list confirms: Exabeam has no
             // such rule, so nothing was deleted; the sender skips it
             // ([`RULE_GONE`](crate::connector::RULE_GONE), #3849).
             let mut done = "exabeam_rule_deleted";
-            match session.delete_rule(rule_id).await {
+            match session.delete_rule(permit.clone()).await {
                 Ok(()) => {}
                 Err(Failure::Api(error)) if error.not_found() => {
                     if let Some(failure) = unconfirmed_gone(session, rule_id, &error).await? {
@@ -2426,17 +2429,17 @@ impl Deployer for Exabeam {
                 let (session, was_gone, tenant_failed, located) =
                     (&session, &was_gone, &tenant_failed, &located);
                 async move {
-                    let (action, rule_id) = match target {
-                        Target::Create => (Action::Create, request.rule_id.clone()),
-                        Target::Existing(id) if request.operation == Operation::Delete => {
-                            (Action::Delete(id.clone()), id)
-                        }
-                        Target::Existing(id) => (Action::Update(id.clone()), id),
+                    let rule_id = target.id().unwrap_or(&request.rule_id).to_owned();
+                    let action = match target {
+                        Target::Create => Action::Create,
+                        Target::Delete(permit) => Action::Delete(permit),
+                        Target::Existing(id) => Action::Update(id),
                     };
                     let creating = matches!(action, Action::Create);
-                    let target = match &action {
-                        Action::Create => String::new(),
-                        Action::Update(id) | Action::Delete(id) => id.clone(),
+                    let target = if creating {
+                        String::new()
+                    } else {
+                        rule_id.clone()
                     };
                     let rule = RuleDeploy {
                         action,
@@ -2474,7 +2477,8 @@ impl Deployer for Exabeam {
                     })
                 }
             };
-            let result = crate::deploy::adopt::deploy(&ADOPTION, request, find, apply).await;
+            let result =
+                crate::deploy::adopt::deploy(&ADOPTION, (tenant, request), find, apply).await;
             if let Some(token) = session.current_token().await {
                 self.tokens
                     .lock()
@@ -2625,7 +2629,11 @@ impl Exabeam {
                     request.uuid()
                 )));
             }
-            match session.delete_rule(id).await {
+            let permit = match request.permit(&format!("Exabeam rule {id}"), session.tenant()) {
+                Ok(permit) => permit,
+                Err(left) => return Ok(left),
+            };
+            match session.delete_rule(permit).await {
                 Ok(()) => Retired::Deleted,
                 Err(Failure::Api(error)) if error.not_found() => {
                     confirm_gone(session, id, &error).await?

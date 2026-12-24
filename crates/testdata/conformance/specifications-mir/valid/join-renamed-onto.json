@@ -1,0 +1,42 @@
+{
+  "about": "a right column renamed to a name the right row has already takes its place, before and after it in the alphabet alike, unless it is missing",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "join",
+          "kind": "inner",
+          "left": {"node": "source", "name": "l"},
+          "right": {"node": "source", "name": "r"},
+          "on": [[{"field": "u"}, {"field": "u"}]],
+          "missing_key": "drop",
+          "names": {"a": "b", "d": "c"}
+        },
+        "set": [],
+        "drop": ["$time", "$arrived", "$id", "$source"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "l", "time": "2026-01-01T11:00:00Z", "fields": {"u": "x"}},
+      {"id": "b", "source": "l", "time": "2026-01-01T11:00:00Z", "fields": {"u": "y"}},
+      {"id": "p", "source": "r", "time": "2026-01-01T11:00:00Z", "fields": {"u": "x", "a": 1, "b": 2, "c": 3, "d": 4}},
+      {"id": "q", "source": "r", "time": "2026-01-01T11:00:00Z", "fields": {"u": "y", "a": null, "b": 2, "c": 3}}
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {"events": ["a", "p"], "columns": {"u": "x", "b": 1, "c": 4}},
+        {"events": ["b", "q"], "columns": {"u": "y", "b": 2, "c": 3}}
+      ]
+    }
+  ]
+}

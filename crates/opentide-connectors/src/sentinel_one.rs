@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use opentide_compile::json::{Json, Object};
 use opentide_compile::marker::{self, Marked};
+use opentide_workspace::state::delete::DeletePermit;
 use serde::Deserialize;
 
 use crate::answer::Answer;
@@ -33,7 +34,7 @@ use crate::retry::RetryPolicy;
 use crate::{HttpSettings, Secret};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "sentinel_one";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::SentinelOne.as_str();
 
 /// The event of a rule found by its opentide marker and adopted (#4228): a
 /// rule with no recorded id, or a recorded rule the console lost. Its
@@ -390,14 +391,29 @@ impl SentinelOne {
             .await
     }
 
-    /// Deletes rule *rule_id* (`delete_detection_rule`).
+    /// The `DELETE` of the rule *permit* is for.
+    async fn send_delete(
+        cx: TenantContext<'_>,
+        setup: &Setup,
+        permit: DeletePermit,
+    ) -> Result<Answer, SentinelOneError> {
+        let rule_id = rule_id(&permit.spend())?;
+        Self::send_filter(cx, setup, crate::transport::Method::DELETE, rule_id).await
+    }
+
+    /// Deletes the rule *permit* is for (`delete_detection_rule`): one
+    /// `DELETE`, its answer not confirmed
+    /// ([`delete_unless_gone`](Self::delete_unless_gone) reads the rule back).
     pub async fn delete_rule(
         &self,
         cx: TenantContext<'_>,
-        rule_id: i64,
+        permit: DeletePermit,
     ) -> Result<(), SentinelOneError> {
-        self.by_filter(cx, crate::transport::Method::DELETE, rule_id)
-            .await
+        let answer = Self::send_delete(cx, &setup(cx)?, permit).await?;
+        if answer.status == 200 {
+            return Ok(());
+        }
+        Err(http_error(&answer))
     }
 
     async fn by_filter(
@@ -430,7 +446,7 @@ impl SentinelOne {
         Ok(Self::call(cx, setup, method, &url, Some(bytes)).await?)
     }
 
-    /// Deletes rule *rule_id* as a deploy does (#3849); `Ok(true)` when the
+    /// Deletes the rule *permit* is for (#3849); `Ok(true)` when the
     /// console held it no longer, so nothing was deleted. The delete is a
     /// filter: SentinelOne answers `200` with `data.affected`, the count of
     /// the rules it matched, and a filter that names an id it does not hold
@@ -460,10 +476,10 @@ impl SentinelOne {
     pub async fn delete_unless_gone(
         &self,
         cx: TenantContext<'_>,
-        rule_id: i64,
+        permit: DeletePermit,
     ) -> Result<bool, SentinelOneError> {
+        let id = rule_id(permit.id())?.to_string();
         let setup = setup(cx)?;
-        let id = rule_id.to_string();
         let query = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("ids", &id)
             .finish();
@@ -471,8 +487,7 @@ impl SentinelOne {
         let mut deleted = false;
         let mut pass = 1;
         loop {
-            let answer =
-                Self::send_filter(cx, &setup, crate::transport::Method::DELETE, rule_id).await?;
+            let answer = Self::send_delete(cx, &setup, permit.clone()).await?;
             let refusal = match answer.status {
                 200 if affected(&answer) != Some(0) => {
                     deleted = true;
@@ -1936,10 +1951,7 @@ impl Deployer for SentinelOne {
                 }
             };
             let apply = |target: Target| async {
-                let addressed = match &target {
-                    Target::Existing(id) => Some(id.clone()),
-                    Target::Create => None,
-                };
+                let addressed = target.id().map(str::to_owned);
                 let sent = self.apply(cx, request, target).await;
                 match (&addressed, &sent) {
                     // The rule this run created is found by its marker for
@@ -1964,7 +1976,7 @@ impl Deployer for SentinelOne {
                 }
                 sent
             };
-            adopt::deploy(&CODES, request, find, apply).await
+            adopt::deploy(&CODES, (tenant, request), find, apply).await
         })
     }
 
@@ -2017,11 +2029,11 @@ impl SentinelOne {
             .parse::<i64>()
             .ok()
             .filter(|id| *id > 0 && id.to_string() == text);
-        let Some(id) = id else {
+        if id.is_none() {
             return Ok(Retired::Left(format!(
                 "{text:?} is not a SentinelOne rule id (a whole number, as recorded)"
             )));
-        };
+        }
         if request.marker_required() {
             let Some(rule) = read_staged(cx, text).await? else {
                 self.marked.doubt(tenant, text);
@@ -2048,8 +2060,12 @@ impl SentinelOne {
                 )));
             }
         }
+        let permit = match request.permit(&format!("SentinelOne rule {text}"), tenant) {
+            Ok(permit) => permit,
+            Err(left) => return Ok(left),
+        };
         let gone = self
-            .delete_unless_gone(cx, id)
+            .delete_unless_gone(cx, permit)
             .await
             .map_err(|error| retire_error(error, tenant))?;
         if gone {
@@ -2165,16 +2181,16 @@ impl SentinelOne {
             })
         };
         let mut events = Vec::new();
-        let remote_id = match (target, request.operation) {
-            (Target::Create, _) => Some(
+        let remote_id = match target {
+            Target::Create => Some(
                 self.create_update_rule(cx, &body()?, None)
                     .await
                     .map_err(answer)?
                     .to_string(),
             ),
-            (Target::Existing(rule), Operation::Delete) => {
-                let id = rule_id(&rule).map_err(answer)?;
-                if self.delete_unless_gone(cx, id).await.map_err(answer)? {
+            Target::Delete(permit) => {
+                let rule = permit.id().to_owned();
+                if self.delete_unless_gone(cx, permit).await.map_err(answer)? {
                     events.push(
                         DeployEvent::new(crate::connector::RULE_GONE).with_field("rule_id", rule),
                     );
@@ -2192,7 +2208,7 @@ impl SentinelOne {
                 None
             }
             // A disabled rule is the rule with `status` "Disabled".
-            (Target::Existing(rule), _) => {
+            Target::Existing(rule) => {
                 let id = rule_id(&rule).map_err(answer)?;
                 match self.create_update_rule(cx, &body()?, Some(id)).await {
                     Ok(done) => Some(done.to_string()),

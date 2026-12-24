@@ -45,6 +45,7 @@ pub mod compiler;
 pub mod config;
 pub mod crowdstrike;
 pub mod datadog;
+pub mod delete_facts;
 pub mod deploy;
 pub mod derived;
 pub mod dry_run;

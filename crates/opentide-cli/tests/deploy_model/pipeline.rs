@@ -551,7 +551,10 @@ fn deploy(
     Said {
         succeeded: sent.result.exit == ExitCode::Success,
         rows: rows(&document["results"]),
-        text: format!("{}\n{written}", document["message"]),
+        text: format!(
+            "{}\n{written}\n{}",
+            document["message"], document["warnings"]
+        ),
     }
 }
 

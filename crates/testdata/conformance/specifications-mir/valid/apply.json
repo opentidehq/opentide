@@ -1,0 +1,56 @@
+{
+  "about": "an inner plan that runs once per row, for at most two rows",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "apply",
+          "input": {
+            "node": "keep",
+            "input": {
+              "node": "filter",
+              "input": {"node": "source", "name": "events"},
+              "where": {"test": {"field": "k"}, "op": "eq", "values": [{"const": "q"}], "missing": false}
+            },
+            "n": 2,
+            "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}]
+          },
+          "params": [["who", {"field": "u"}]],
+          "plan": {
+            "node": "group",
+            "input": {
+              "node": "filter",
+              "input": {"node": "source", "name": "events"},
+              "where": {
+                "all": [
+                  {"test": {"field": "k"}, "op": "eq", "values": [{"const": "e"}], "missing": false},
+                  {"test": {"field": "u"}, "op": "eq", "values": [{"param": "who"}], "missing": false}
+                ]
+              }
+            },
+            "keys": [],
+            "on_empty": "row",
+            "aggs": [{"name": "n", "agg": "count"}]
+          },
+          "kind": "inner"
+        },
+        "set": [],
+        "keep": ["u", "n"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": 1, "k": "q"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {"u": 2, "k": "q"}},
+      {"id": "e", "source": "events", "time": "2026-01-01T11:02:00Z", "fields": {"u": 1, "k": "e"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a", "e"], "columns": {"n": 1, "u": 1}}, {"events": ["b"], "columns": {"n": 0, "u": 2}}]}]
+}

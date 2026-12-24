@@ -26,11 +26,19 @@ use opentide_connectors::exabeam::{
 };
 use opentide_connectors::pace::Pacer;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Platform, Tenant};
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{body_partial_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use shared::Recorded;
+
+/// The permit to delete the rule *id*, on this caller's word.
+fn permit(id: &str) -> DeletePermit {
+    Clearance::by_caller()
+        .permit(id, Identity::Recorded)
+        .unwrap()
+}
 
 /// The ids `exabeam::rules_marked` finds for a rule with no recorded id.
 async fn rules_marked(
@@ -299,7 +307,7 @@ async fn deletion_deletes_and_forgets_the_rule() {
             ResponseTemplate::new(204),
         )
         .await;
-    let deploy = rule(Action::Delete(FIRST_ID.to_owned()), Json::Null);
+    let deploy = rule(Action::Delete(permit(FIRST_ID)), Json::Null);
     let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
     assert_eq!(outcome.state, IdChange::Forget);
     assert!(outcome.failure.is_none());
@@ -315,10 +323,7 @@ async fn deletion_deletes_and_forgets_the_rule() {
 /// `DELETE` and a DISABLEMENT's `PUT`.
 fn gone_writes() -> [(&'static str, RuleDeploy); 2] {
     [
-        (
-            "DELETE",
-            rule(Action::Delete(FIRST_ID.to_owned()), Json::Null),
-        ),
+        ("DELETE", rule(Action::Delete(permit(FIRST_ID)), Json::Null)),
         (
             "PUT",
             rule(
@@ -476,7 +481,7 @@ async fn a_failed_delete_keeps_the_binding() {
             ResponseTemplate::new(500).set_body_json(serde_json::json!({"message": "boom"})),
         )
         .await;
-    let deploy = rule(Action::Delete(FIRST_ID.to_owned()), Json::Null);
+    let deploy = rule(Action::Delete(permit(FIRST_ID)), Json::Null);
     let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
     assert_eq!(outcome.state, IdChange::Keep);
     assert_eq!(failure_code(&outcome), Some("exabeam_request_failed"));
@@ -1461,7 +1466,11 @@ async fn a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
         .respond_with(ResponseTemplate::new(204))
         .mount(&stand.server)
         .await;
-    stand.session().delete_rule("a/b?c#d").await.unwrap();
+    stand
+        .session()
+        .delete_rule(permit("a/b?c#d"))
+        .await
+        .unwrap();
     let received = stand.server.received_requests().await.unwrap();
     let deleted: Vec<&Request> = received
         .iter()
@@ -1483,7 +1492,10 @@ async fn an_empty_rule_id_is_refused_and_not_sent() {
         .mount(&stand.server)
         .await;
     for id in ["", ".", ".."] {
-        assert!(stand.session().delete_rule(id).await.is_err(), "{id:?}");
+        assert!(
+            stand.session().delete_rule(permit(id)).await.is_err(),
+            "{id:?}"
+        );
     }
     let received = stand.server.received_requests().await.unwrap();
     assert!(

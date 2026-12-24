@@ -1,0 +1,30 @@
+{
+  "about": "KQL's materialize: every reader of the plan sees the row the engine picked, so nothing is left",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "join",
+        "kind": "anti",
+        "left": {"node": "ref", "plan": "one"},
+        "right": {"node": "ref", "plan": "one"},
+        "on": [[{"field": "$id"}, {"field": "$id"}]],
+        "missing_key": "drop"
+      },
+      "one": {"node": "keep", "input": {"node": "source", "name": "events"}, "n": 1, "order": []}
+    },
+    "once": ["one"],
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"user": "x"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {"user": "y"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:02:00Z", "fields": {}}
+    ]
+  },
+  "expect": [{"rows": []}]
+}

@@ -45,7 +45,7 @@ use opentide_schema::objects::platform::google_secops::yaral::section_header_lin
 use crate::tide::yaml::YamlNode;
 
 /// The block's key.
-pub(crate) const PLATFORM: &str = "google_secops";
+pub(crate) const PLATFORM: &str = opentide_schema::platforms::PlatformId::GoogleSecops.as_str();
 
 /// The section keys whose text is YARA-L, in the order deploy writes them.
 pub(crate) const TEXT_SECTIONS: [&str; 5] = ["setup", "events", "outcome", "condition", "export"];

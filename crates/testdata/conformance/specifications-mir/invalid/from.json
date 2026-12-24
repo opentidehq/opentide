@@ -1,0 +1,11 @@
+{
+  "about": "a limit from nobody",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "keep", "input": {"node": "source", "name": "events"}, "n": {"value": 5, "from": "vendor"}, "order": []}},
+    "alert": null
+  },
+  "says": "is not valid under any of"
+}

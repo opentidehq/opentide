@@ -1,0 +1,13 @@
+{
+  "about": "a test that does not say what a missing value does",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {"node": "filter", "input": {"node": "source", "name": "events"}, "where": {"test": {"field": "a"}, "op": "eq", "values": [{"const": 1}]}}
+    },
+    "alert": null
+  },
+  "says": "'missing' is a required property"
+}
