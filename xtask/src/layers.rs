@@ -1239,6 +1239,7 @@ mod tests {
                 ("opentide-parse", None),
                 ("opentide-s1ql", None),
                 ("opentide-semantics", None),
+                ("opentide-spl", None),
                 ("opentide-yaral", None),
                 ("vstd", None),
             ],

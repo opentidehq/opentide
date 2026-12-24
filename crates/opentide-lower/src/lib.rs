@@ -12,4 +12,5 @@ pub mod form;
 pub mod profile;
 pub mod seal;
 pub mod session;
+pub mod spl;
 pub mod words;

@@ -52,6 +52,7 @@ pub struct Case {
     pub with: Value,
     /// The rows of the profile that it is a case of: `function::lower`.
     covers: Vec<String>,
+    #[expect(dead_code, reason = "read for its form: a case has to say it")]
     says: Says,
     /// The page, the measurement, or why it is so by hand.
     source: String,
