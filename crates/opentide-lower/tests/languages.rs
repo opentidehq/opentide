@@ -55,3 +55,90 @@ mod runner {
         }
     }
 }
+
+mod exabeam {
+    #![expect(clippy::unwrap_used, reason = "a test helper: a panic fails the test")]
+
+    use std::path::PathBuf;
+
+    use opentide_exabeam::Profile as Runs;
+    use opentide_lower::exabeam::{lower, profile};
+
+    use crate::common::{cases as run, census as held, corpus as read, root};
+
+    /// What `with` says a case's query is: a search, or a correlation rule's.
+    fn runs(with: Option<&str>) -> Runs {
+        match with {
+            Some("rule") => Runs::Rule,
+            _ => Runs::Search,
+        }
+    }
+
+    #[test]
+    fn census() {
+        let catalogue = opentide_exabeam::completions("", 0)
+            .into_iter()
+            .filter_map(|item| match item.kind.as_str() {
+                "function" => Some(("function", item.label)),
+                "keyword" => Some(("keyword", item.label)),
+                _ => None,
+            });
+        held(profile().unwrap(), catalogue, &[]);
+    }
+
+    #[test]
+    fn cases() {
+        run(profile().unwrap(), |case| {
+            lower(&case.query, runs(case.with.as_str()))
+        });
+    }
+
+    /// `(name, query)` of the parser's fixtures, whose first line is a tag,
+    /// and of the conformance queries that are not broken.
+    fn queries() -> Vec<(String, String)> {
+        let root = root().join("crates/testdata");
+        let mut files: Vec<PathBuf> = Vec::new();
+        for folder in [
+            "corpus/exabeam",
+            "conformance/exabeam/valid",
+            "conformance/external/exabeam",
+        ] {
+            for entry in std::fs::read_dir(root.join(folder)).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                let wanted = if folder.starts_with("corpus") {
+                    name.ends_with("__valid.exabeam")
+                } else {
+                    name.ends_with(".exabeam") && !name.contains(".broken.")
+                };
+                if wanted {
+                    files.push(path);
+                }
+            }
+        }
+        files.sort();
+        files
+            .into_iter()
+            .map(|path| {
+                let text = std::fs::read_to_string(&path).unwrap();
+                let text = match text.split_once('\n') {
+                    Some((tag, query)) if tag.starts_with("# prod:") => query.to_owned(),
+                    _ => text,
+                };
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                (name, text.trim_end().to_owned())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn corpus() {
+        let queries = queries();
+        read(profile().unwrap(), &queries, |query| {
+            let rule = queries
+                .iter()
+                .any(|(name, q)| q == query && name.contains(".rule."));
+            lower(query, if rule { Runs::Rule } else { Runs::Search })
+        });
+    }
+}
