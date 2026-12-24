@@ -26,7 +26,8 @@ pub struct Entry<'a> {
     pub replaces: Option<&'a str>,
 }
 
-/// Every id the shard and one record know of a rule on one tenant.
+/// Every id the shard and one record know of a rule on one tenant. The
+/// record's `joined`, notes on the policies of rules named here, is left out.
 #[verus_verify]
 #[derive(Clone, Debug)]
 pub struct Slot<'a> {
@@ -510,6 +511,9 @@ pub enum Cleaning {
             && retired.sysdig && !(retired.held is Duplicate && retired.harfanglab
             && slot@.shard is None) && retired.named && slot@.shard is Some && slot@.shard
             != Some(id@),
+        // A HarfangLab id that is not derived is a YARA file's.
+        r == Some(Question::TipYara) <==> guarded(slot@, id@, retired) && !retired.derived
+            && retired.harfanglab && r != Some(Question::TipNamed),
         r != Some(Question::Owned) && r != Some(Question::Release),
 )]
 fn tip_question(slot: &Slot<'_>, id: &str, retired: Retired) -> Option<Question> {
@@ -1479,9 +1483,46 @@ pub open spec fn may_take(s: GSlot, merge: Merge, deploys: Option<Said>) -> bool
     &&& s.shard is None || (merge.confirmed && !took_back(s, merge))
 }
 
+/// What becomes of the record's binding, case by case.
+pub open spec fn fate_of(s: GSlot, merge: Merge, deploys: Option<Said>) -> Fate {
+    if s.bound is None {
+        Fate::Kept
+    } else if !merge.stored {
+        if deploys == Some(Said::No) {
+            Fate::Duplicate
+        } else {
+            Fate::Dropped
+        }
+    } else if s.shard is None {
+        if deploys == Some(Said::Yes) {
+            Fate::Moved
+        } else {
+            Fate::Kept
+        }
+    } else if s.shard == s.bound {
+        Fate::Confirmed
+    } else if merge.sysdig && deploys == Some(Said::Unread) {
+        Fate::Undecided
+    } else if !productions(s, merge, deploys) && merge.open {
+        Fate::LeftToTheOpen
+    } else if !may_take(s, merge, deploys) {
+        Fate::Duplicate
+    } else if s.bound_replaces == s.shard {
+        Fate::Moved
+    } else {
+        Fate::Displaced
+    }
+}
+
 /// The contract of the fold on one slot.
 pub open spec fn fold_is(s: GSlot, merge: Merge, deploys: Option<Said>, step: FoldStep) -> bool {
     let after = after_fold(s, step);
+    // Exactly what becomes of the binding, and only once what it depends on was
+    // asked.
+    &&& step.fate == fate_of(s, merge, deploys)
+    &&& s.bound is Some && (!merge.stored || s.shard is None || (merge.sysdig && s.shard
+        != s.bound))
+        ==> deploys is Some
     // The shard takes the merged binding exactly when it may, and moves to
     // nothing else.
     &&& takes(step.fate) == may_take(s, merge, deploys)
@@ -1502,7 +1543,7 @@ pub open spec fn fold_is(s: GSlot, merge: Merge, deploys: Option<Said>, step: Fo
     &&& merge.stored && deploys == Some(Said::Unread) && s.shard != s.bound && (merge.sysdig
         || s.shard is None) ==> after
         == s
-    // A binding leaves the record unless its change is still to be decided.
+    // Only a binding can leave the record.
     &&& unbinds(step.fate)
         ==> s.bound is Some
     // The change that did not merge keeps its copy.
@@ -1763,7 +1804,7 @@ proof fn lemma_whole(replaces: Seq<Vec<usize>>, state: Seq<Visit>, order: Seq<us
 }
 
 // ---- Any history: the theorem. ----
-/// Why an id is no longer known: the only four reasons.
+/// Why an id is no longer kept: the only four reasons.
 #[expect(dead_code, reason = "a ghost type of the proof: a normal build erases its uses")]
 pub ghost enum Why {
     /// This run deleted the rule, or found it gone.
@@ -1776,7 +1817,8 @@ pub ghost enum Why {
     NotOurs,
 }
 
-/// A slot, and every id that was known once and is not, with its reason.
+/// A slot, and every id a run ended or left, with its reason. A binding or an
+/// entry that replaced the rule may name it for one step more.
 #[expect(dead_code, reason = "a ghost type of the proof: a normal build erases its uses")]
 pub ghost struct World {
     pub s: GSlot,
@@ -1815,6 +1857,9 @@ pub ghost enum Step {
         action: Action,
         outcome: Option<Outcome>,
         replaced_kept: bool,
+        /// The rules another rule's shard or record holds, which
+        /// `retire::plan` leaves out.
+        elsewhere: ISet<Seq<char>>,
     },
     /// A pull request's Sysdig run writes the record (`inflight_sysdig`,
     /// `leave_older`, `inflight_released`): it binds `bound`, with `pending`
@@ -1843,6 +1888,7 @@ pub open spec fn after_retire(
     action: Action,
     outcome: Option<Outcome>,
     replaced_kept: bool,
+    elsewhere: ISet<Seq<char>>,
 ) -> GSlot {
     let unbound = if retired.held is Binding {
         GSlot { bound: None, bound_replaces: None, ..s }
@@ -1850,7 +1896,15 @@ pub open spec fn after_retire(
         s
     };
     if handed(s.shard, id, retired.held, retired.sysdig, action) {
-        GSlot { duplicates: with_entry(s.duplicates, bare(id)), ..unbound }
+        GSlot {
+            duplicates: with_entry(s.duplicates, bare(id)) + pending(
+                s,
+                id,
+                retired.held,
+                elsewhere,
+            ),
+            ..unbound
+        }
     } else if forgets(action, outcome, replaced_kept) {
         GSlot {
             displaced: without(s.displaced, id),
@@ -1867,6 +1921,53 @@ pub open spec fn replaced_by(s: GSlot, id: Seq<char>, held: Held, r: Seq<char>) 
     ||| held is Binding && s.bound_replaces == Some(r)
     ||| s.displaced.contains(GEntry { id, replaces: Some(r) })
     ||| s.duplicates.contains(GEntry { id, replaces: Some(r) })
+}
+
+/// The rules a binding handed over was still replacing, which the same plan
+/// retires: `list_guarded` lists each beside it, for its retire may fail.
+pub open spec fn pending(s: GSlot, id: Seq<char>, held: Held, elsewhere: ISet<Seq<char>>) -> ISet<
+    GEntry,
+> {
+    ISet::new(
+        |e: GEntry|
+            {
+                &&& e.replaces is None
+                &&& e.id != id
+                &&& replaced_by(s, id, held, e.id)
+                &&& !shard_names(s, e.id)
+                &&& s.bound != Some(e.id)
+                &&& !lists_g(s.displaced, e.id)
+                &&& !lists_g(s.duplicates, e.id)
+                &&& !elsewhere.contains(e.id)
+            },
+    )
+}
+
+/// The ids one retirement ends: its own, unless it is handed over, once it
+/// was deleted or left for good, whatever still names it; and those it
+/// replaced that another rule holds.
+pub open spec fn retires(
+    s: GSlot,
+    after: GSlot,
+    id: Seq<char>,
+    retired: Retired,
+    action: Action,
+    outcome: Option<Outcome>,
+    elsewhere: ISet<Seq<char>>,
+) -> ISet<(Seq<char>, Why)> {
+    ISet::new(
+        |gone: (Seq<char>, Why)|
+            {
+                ||| gone == (id, why(action, outcome)) && forgets(action, outcome, false)
+                    && !handed(s.shard, id, retired.held, retired.sysdig, action)
+                ||| gone.1 is Elsewhere && elsewhere.contains(gone.0) && replaced_by(
+                    s,
+                    id,
+                    retired.held,
+                    gone.0,
+                ) && !known(after, gone.0)
+            },
+    )
 }
 
 pub open spec fn why(action: Action, outcome: Option<Outcome>) -> Why {
@@ -2097,15 +2198,11 @@ pub open spec fn next(w: World, step: Step) -> World {
             ),
             ..w
         },
-        Step::Retire { id, retired, action, outcome, replaced_kept, .. } => {
-            let after = after_retire(w.s, id, retired, action, outcome, replaced_kept);
+        Step::Retire { id, retired, action, outcome, replaced_kept, elsewhere, .. } => {
+            let after = after_retire(w.s, id, retired, action, outcome, replaced_kept, elsewhere);
             World {
                 s: after,
-                gone: if known(after, id) {
-                    w.gone
-                } else {
-                    w.gone.insert((id, why(action, outcome)))
-                },
+                gone: w.gone.union(retires(w.s, after, id, retired, action, outcome, elsewhere)),
             }
         },
         Step::Records { bound, replaces, pending, ended } => {
@@ -2139,19 +2236,22 @@ pub open spec fn can(w: World, step: Step) -> bool {
             &&& named_slot(w.s, w.s.shard, w.s.bound->0)
             &&& named_is(w.s, merged_now, fate)
         },
-        Step::Retire { id, retired, answers, action, outcome, replaced_kept } => {
-            let after = after_retire(w.s, id, retired, action, outcome, replaced_kept);
+        Step::Retire { id, retired, answers, action, outcome, replaced_kept, elsewhere } => {
+            let after = after_retire(w.s, id, retired, action, outcome, replaced_kept, elsewhere);
             &&& cleans(w.s, id, retired, answers, action)
             &&& retired.held is Binding ==> w.s.bound == Some(
                 id,
             )
             // ASSUMED of `retire::plan` (held by its tests): it retires the
-            // rule the entry replaces too, or leaves it out because something
-            // else holds it. That it comes before the entry, and that the
-            // entry waits for it, are `replaced_first` and `lemma_settled`.
-            &&& forall|r: Seq<char>| #[trigger]
+            // rule a forgotten entry replaces first, or leaves it out because
+            // another rule holds it. A rule that replaces none comes before
+            // the entry by `replaced_first`, and the entry waits for it by
+            // `lemma_settled`. One handed over needs no such thing.
+            &&& !handed(w.s.shard, id, retired.held, retired.sysdig, action) ==> forall|
+                r: Seq<char>,
+            | #[trigger]
                 replaced_by(w.s, id, retired.held, r) ==> known(after, r) || is_gone(w.gone, r) || r
-                    == id
+                    == id || elsewhere.contains(r)
         },
         Step::Records { bound, replaces, .. } => bound is None ==> replaces is None,
         Step::Binds { id, replaces, ended } => {
@@ -2245,6 +2345,45 @@ proof fn lemma_ended(w: World, ended: ISet<(Seq<char>, Why)>, after: World)
     }
 }
 
+/// A binding or a replaced rule handed to the cleanup's list takes no name out
+/// of the record, but of a rule another one holds.
+proof fn lemma_handed(
+    s: GSlot,
+    id: Seq<char>,
+    held: Held,
+    elsewhere: ISet<Seq<char>>,
+    after: GSlot,
+    r: Seq<char>,
+)
+    requires
+        known(s, r),
+        after.shard == s.shard,
+        after.shard_replaces == s.shard_replaces,
+        after.displaced == s.displaced,
+        after.duplicates == with_entry(s.duplicates, bare(id)) + pending(s, id, held, elsewhere),
+        held is Binding ==> s.bound == Some(id),
+        !(held is Binding) ==> after.bound == s.bound && after.bound_replaces == s.bound_replaces,
+    ensures
+        known(after, r) || (elsewhere.contains(r) && replaced_by(s, id, held, r)),
+{
+    let listed = with_entry(s.duplicates, bare(id));
+    if section_names(s.duplicates, r) || r == id {
+        lemma_with(s.duplicates, bare(id), r);
+        let e = choose|e: GEntry| #[trigger]
+            listed.contains(e) && (e.id == r || e.replaces == Some(r));
+        assert(after.duplicates.contains(e));
+    } else if !known(after, r) {
+        assert(held is Binding && s.bound_replaces == Some(r));
+        if lists_g(s.displaced, r) {
+            assert(section_names(s.displaced, r));
+        } else if lists_g(s.duplicates, r) {
+            assert(section_names(s.duplicates, r));
+        } else if !elsewhere.contains(r) {
+            assert(after.duplicates.contains(bare(r)));
+        }
+    }
+}
+
 proof fn step_is_safe(w: World, step: Step)
     requires
         wf(w.s),
@@ -2262,10 +2401,15 @@ proof fn step_is_safe(w: World, step: Step)
             }
         },
         Step::Named { .. } => {},
-        Step::Retire { id, retired, action, outcome, .. } => {
+        Step::Retire { id, retired, action, outcome, elsewhere, .. } => {
             assert forall|r: Seq<char>| #[trigger] known(w.s, r) implies known(after.s, r)
                 || is_gone(after.gone, r) by {
-                if r == id {
+                if handed(w.s.shard, id, retired.held, retired.sysdig, action) {
+                    lemma_handed(w.s, id, retired.held, elsewhere, after.s, r);
+                    if !known(after.s, r) {
+                        assert(after.gone.contains((r, Why::Elsewhere)));
+                    }
+                } else if r == id {
                     if !known(after.s, id) {
                         assert(after.gone.contains((id, why(action, outcome))));
                     }
@@ -2284,8 +2428,12 @@ proof fn step_is_safe(w: World, step: Step)
                             assert(e == GEntry { id: e.id, replaces: e.replaces });
                         }
                     }
-                    let y = choose|y: Why| #[trigger] w.gone.contains((r, y));
-                    assert(after.gone.contains((r, y)));
+                    if elsewhere.contains(r) {
+                        assert(after.gone.contains((r, Why::Elsewhere)));
+                    } else {
+                        let y = choose|y: Why| #[trigger] w.gone.contains((r, y));
+                        assert(after.gone.contains((r, y)));
+                    }
                 }
             }
         },
@@ -2309,9 +2457,80 @@ proof fn step_is_safe(w: World, step: Step)
     }
 }
 
+/// The cleanup's retirement of a Sysdig rule no shard binds, on a tenant that
+/// takes no `RELEASE`, whose delete worked.
+pub open spec fn deleted(id: Seq<char>, held: Held) -> Step {
+    Step::Retire {
+        id,
+        retired: Retired {
+            held,
+            sysdig: true,
+            harfanglab: false,
+            derived: false,
+            same_rule: false,
+            named: true,
+        },
+        answers: Answers { owned: Some(false), release: Some(false), tip: None },
+        action: Action::Delete,
+        outcome: Some(Outcome::Deleted),
+        replaced_kept: false,
+        elsewhere: ISet::empty(),
+    }
+}
+
+/// `any_history` speaks of the plainest cleanup there is: a closed change that
+/// renamed a rule has both copies deleted, the replaced one first, and the
+/// record then names neither.
+pub proof fn a_closed_rename_can_be_cleaned_up(new: Seq<char>, old: Seq<char>)
+    requires
+        new != old,
+    ensures
+        ({
+            let w = World {
+                s: GSlot {
+                    shard: None,
+                    shard_replaces: None,
+                    bound: Some(new),
+                    bound_replaces: Some(old),
+                    displaced: ISet::empty(),
+                    duplicates: ISet::empty(),
+                },
+                gone: ISet::empty(),
+            };
+            let steps = seq![deleted(old, Held::Replaced), deleted(new, Held::Binding)];
+            let end = run(w, steps);
+            &&& wf(w.s)
+            &&& all_can(w, steps)
+            &&& !known(end.s, new) && !known(end.s, old)
+            &&& end.gone.contains((new, Why::Deleted)) && end.gone.contains((old, Why::Deleted))
+        }),
+{
+    let w = World {
+        s: GSlot {
+            shard: None,
+            shard_replaces: None,
+            bound: Some(new),
+            bound_replaces: Some(old),
+            displaced: ISet::empty(),
+            duplicates: ISet::empty(),
+        },
+        gone: ISet::empty(),
+    };
+    let (first, second) = (deleted(old, Held::Replaced), deleted(new, Held::Binding));
+    let steps = seq![first, second];
+    assert(steps.drop_last() =~= seq![first]);
+    assert(seq![first].drop_last() =~= Seq::<Step>::empty());
+    reveal_with_fuel(run, 3);
+    reveal_with_fuel(all_can, 3);
+    let mid = next(w, first);
+    assert(mid.gone.contains((old, Why::Deleted)));
+    assert(can(w, first));
+    assert(can(mid, second));
+}
+
 /// However many runs, merges and closes, of however many changes, in whatever
 /// order: every id known after any of them is known at the end, or gone for
-/// one of the four reasons; and no step but a production run's deletes
+/// one of the four reasons, given by the step that ended it; and no step but a production run's deletes
 /// production's rule or moves the shard, but for the fold, to the rule the
 /// merged record binds and production deploys.
 pub proof fn any_history(w: World, steps: Seq<Step>, at: int)
