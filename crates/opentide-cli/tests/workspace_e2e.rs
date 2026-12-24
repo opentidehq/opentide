@@ -11,6 +11,8 @@
     reason = "a test: a folder, a git command or a run that fails is a failure"
 )]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
 #[path = "common/tutorial.rs"]

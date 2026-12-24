@@ -6,11 +6,13 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/isolate.rs"]
+mod isolate;
 #[path = "common/output_schema.rs"]
 mod output_schema;
+use isolate::git;
 
 use std::path::Path;
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -92,21 +94,6 @@ impl TransportFactory for Stand {
 
 /// One installed stand-in at a time: the transport is the process's.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-
-fn git(dir: &Path, args: &[&str]) {
-    let status = Command::new("git")
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?}");
-}
 
 const SYSDIG_MACRO: &str =
     "\n[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\ncondition = \"proc.name = x\"\n";

@@ -6,11 +6,13 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/isolate.rs"]
+mod isolate;
 #[path = "common/output_schema.rs"]
 mod output_schema;
+use isolate::git;
 
 use std::path::Path;
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use opentide_cli::commands::Report;
@@ -26,21 +28,6 @@ use opentide_connectors::{Platform, Registry};
 const UUID: &str = "00000000-0000-4000-8099-000000000201";
 const OTHER: &str = "00000000-0000-4000-8099-000000000202";
 const COPY: &str = "aaaaaaaaaaaaaaaaaaaaaaaa";
-
-fn git(dir: &Path, args: &[&str]) {
-    let status = Command::new("git")
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?}");
-}
 
 /// A rule of one Bitdefender block at *status*.
 fn rule(uuid: &str, status: &str) -> String {

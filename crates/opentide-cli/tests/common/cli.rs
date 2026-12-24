@@ -3,9 +3,8 @@
 //! (`isolate`), stdout and stderr captured. A test file that includes it
 //! includes `common/isolate.rs` as `mod isolate` too.
 //!
-//! `common/snapshot.rs` and `common/tutorial.rs` have runners of their own,
-//! which do more; a test of a signal, a terminal or the installed binary
-//! starts a process instead.
+//! `common/snapshot.rs` has a runner of its own, which does more; a test of
+//! a signal, a terminal or the installed binary starts a process instead.
 
 #![allow(dead_code, reason = "each test binary uses part of the helpers")]
 #![allow(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]

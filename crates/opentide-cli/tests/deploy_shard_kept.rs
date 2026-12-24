@@ -10,8 +10,12 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
+use cli::{Buffer, Cli};
+use isolate::git;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -170,20 +174,6 @@ fn workspace(strategies: &str, rules: &[(&str, String)]) -> tempfile::TempDir {
     dir
 }
 
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 struct Outcome {
     ws: tempfile::TempDir,
     sent: Sent,
@@ -338,7 +328,7 @@ fn deploy_failing(
             },
         )
     });
-    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let log = captured.text();
     let seen = seen.lock().unwrap().clone();
     Outcome {
         ws,
@@ -917,29 +907,6 @@ fn a_failed_sigma_retirement_keeps_the_record_binding() {
     assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
 }
 
-/// Runs git in *ws*, with no user configuration; its output.
-fn git(ws: &Path, args: &[&str]) -> String {
-    let output = isolate::command(&mut std::process::Command::new("git"))
-        .args([
-            "-c",
-            "init.defaultBranch=main",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .current_dir(ws)
-        .envs([
-            ("GIT_AUTHOR_NAME", "t"),
-            ("GIT_AUTHOR_EMAIL", "t@opentide.invalid"),
-            ("GIT_COMMITTER_NAME", "t"),
-            ("GIT_COMMITTER_EMAIL", "t@opentide.invalid"),
-        ])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    String::from_utf8(output.stdout).unwrap()
-}
-
 /// *ws* as pull request 41's checkout: `main` holds what *ws* holds, and the
 /// branch `feature` adds *file* (holding *text*) in one commit and deletes
 /// it in the next, so the request's diff shows no rule file; `origin/main`
@@ -1185,31 +1152,12 @@ fn a_record_that_is_a_symbolic_link_is_not_retired() {
 /// `deploy --json` and *args* in *ws* through the command line, with *place*'s
 /// CI: the exit code and the document.
 fn dry_run(ws: &Path, args: &[&str], place: &[(&str, &str)]) -> (i32, Json, String) {
-    let mut words: Vec<String> = vec!["--json".to_owned(), "deploy".to_owned()];
-    words.extend(args.iter().map(|arg| (*arg).to_owned()));
-    let env = Env::from_pairs(
-        isolate::env().into_iter().chain(
-            place
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned())),
-        ),
-    );
-    let stderr = Buffer::default();
-    let host = opentide_cli::Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: Arc::new(Mutex::new(stderr.clone())),
-        cwd: Some(ws.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let mut out = Vec::new();
-    let mut err = stderr.clone();
-    let exit = opentide_cli::run(&words, &env, &host, &mut out, &mut err);
-    let stdout = String::from_utf8(out).unwrap();
+    let ran = Cli::at(ws)
+        .envs(place)
+        .run(&[&["--json", "deploy"], args].concat());
+    let stdout = ran.stdout;
     let document = Json::parse(&stdout).unwrap_or_else(|error| panic!("{error:?}: {stdout}"));
-    (exit, document, stdout)
+    (ran.code, document, stdout)
 }
 
 /// The dry run's plan row of the rule `UUID`.
