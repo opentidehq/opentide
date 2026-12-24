@@ -3004,7 +3004,7 @@ mod tests {
         );
     }
 
-    /// `decimal_u64` reads what `str::parse::<u64>` reads.
+    /// `decimal_of` writes what `u64::to_string` writes.
     #[test]
     fn decimal_of_is_to_string() {
         for n in [0, 1, 9, 10, 100, 1_000_007, u64::MAX] {
@@ -3012,6 +3012,7 @@ mod tests {
         }
     }
 
+    /// `decimal_u64` reads what `str::parse::<u64>` reads.
     #[test]
     fn decimal_u64_is_str_parse() {
         for text in [
