@@ -410,7 +410,7 @@ fn check_languages() -> Result<bool> {
 }
 
 /// The repository to check, found at run time and never compiled in
-/// (xtask/AGENTS.md, "Invariants"): the parent of `CARGO_MANIFEST_DIR`, which
+/// (xtask/AGENTS.md, "Rules"): the parent of `CARGO_MANIFEST_DIR`, which
 /// `cargo run` sets to xtask's directory, else the working directory.
 fn repository_root() -> Result<PathBuf> {
     match std::env::var_os("CARGO_MANIFEST_DIR") {

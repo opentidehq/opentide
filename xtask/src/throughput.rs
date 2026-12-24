@@ -18,11 +18,10 @@
 //! one pass differed from the next by 1.5% and from CI's by 3%; without them,
 //! by under 0.1%. Each pass is still counted [`RUNS`] times: the check holds
 //! the lowest to its budget within [`DRIFT_TOLERANCE`], and a record writes the
-//! highest. A count that falls further fails the check as well, and asks for the
-//! budgets to be recorded again (`--record`) in the same pull request, so that
-//! the gain is kept. The budgets file names the
-//! environment it was recorded in (valgrind, glibc, the architecture), and a
-//! check elsewhere warns.
+//! highest. A count that falls further is a notice: record the budgets again
+//! (`--record`) in the same pull request, so that the gain is kept. The budgets
+//! file names the environment it was recorded in (valgrind, glibc, the
+//! architecture), and a check elsewhere warns.
 //!
 //! A check leaves every run of every pass in [`COUNTS_FILE`], and on GitHub
 //! Actions prints the same document in its log ([`LOG_MARKER`]), so that
@@ -115,8 +114,9 @@ const SETS: [&str; 2] = ["corpus", "external"];
 #[derive(Debug, clap::Args)]
 pub struct ThroughputArgs {
     /// Hold the counts to the budgets: exit 1 when an instruction count is
-    /// more than 1% over or under its budget (3% where the budgets were not
-    /// recorded), or an allocator-call count is more than its slack off.
+    /// more than 1% over its budget (3% where the budgets were not recorded),
+    /// or an allocator-call count more than its slack over. One under is a
+    /// notice.
     #[arg(long, conflicts_with = "record")]
     pub check: bool,
     /// Write the counts as the new budgets.
