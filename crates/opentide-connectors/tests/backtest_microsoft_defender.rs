@@ -8,7 +8,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
-use std::path::Path;
+#[path = "support/stand.rs"]
+mod shared;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -26,7 +28,7 @@ use opentide_connectors::backtest::{
     Backtester, Bin, Bins, BinsRequest, Invocation, NativeRequest, Rows, RowsRequest, SourceEvents,
     SourceRequest,
 };
-use opentide_connectors::connector::{BoxFuture, TenantContext, TimeWindow};
+use opentide_connectors::connector::{BoxFuture, TenantContext};
 use opentide_connectors::credentials::Mode;
 use opentide_connectors::pace::{Clock as PaceClock, Pacer};
 use opentide_connectors::retry::RetryPolicy;
@@ -39,6 +41,8 @@ use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
+use shared::{at, window as span};
+
 const TENANT_ID: &str = "contoso-tenant-id";
 const SECRET: &str = "s3cr3t-client-value";
 const HUNT_PATH: &str = "/beta/security/runHuntingQuery";
@@ -48,24 +52,7 @@ const NOW: &str = "2026-12-14T00:00:00Z";
 
 /// A fixture's `answer`, as the stand-in serves it, and its header read.
 fn fixture(name: &str) -> serde_json::Value {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/backtest/microsoft_defender")
-        .join(format!("{name}.json"));
-    let whole: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
-    assert_eq!(whole["synthetic"], true, "{name} must say it is synthetic");
-    whole["answer"].clone()
-}
-
-fn at(text: &str) -> Timestamp {
-    text.parse().unwrap()
-}
-
-fn span(from: &str, to: &str) -> TimeWindow {
-    TimeWindow {
-        start: at(from),
-        end: at(to),
-    }
+    shared::answer("microsoft_defender", name)
 }
 
 /// A clock a test moves: a sleep is recorded and takes no time, so a wait is

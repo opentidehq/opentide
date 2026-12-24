@@ -9,8 +9,11 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "support/stand.rs"]
+mod shared;
+
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use opentide_compile::Json;
@@ -28,6 +31,8 @@ use opentide_connectors::{ConnectorError, Environment, HttpClient, Platform, Ten
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{body_json, body_partial_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+use shared::Recorded;
 
 const RULES: &str = "/api/v2/security_monitoring/rules";
 const VALIDATION: &str = "/api/v2/security_monitoring/rules/validation";
@@ -69,29 +74,6 @@ fn stored(version: i64) -> serde_json::Value {
         query["metrics"] = serde_json::json!([]);
     }
     rule
-}
-
-/// A clock that sleeps by moving its time, and records each sleep.
-#[derive(Default)]
-struct Recorded {
-    now: Mutex<Duration>,
-    slept: Mutex<Vec<Duration>>,
-}
-
-impl Clock for Recorded {
-    fn now(&self) -> Duration {
-        *self.now.lock().unwrap()
-    }
-
-    fn sleep<'a>(
-        &'a self,
-        duration: Duration,
-        _cancel: &'a CancellationToken,
-    ) -> opentide_connectors::connector::BoxFuture<'a, Result<(), ConnectorError>> {
-        *self.now.lock().unwrap() += duration;
-        self.slept.lock().unwrap().push(duration);
-        Box::pin(async { Ok(()) })
-    }
 }
 
 /// A stand-in tenant and what a call needs.

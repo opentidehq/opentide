@@ -10,7 +10,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
-use std::path::Path;
+#[path = "support/stand.rs"]
+mod shared;
+
 use std::time::{Duration, Instant};
 
 use opentide_analysis::backtest::SourceFilter;
@@ -37,6 +39,8 @@ use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
+use shared::{at, window};
+
 const MESSAGES: &str = "/api/search/messages";
 const AGGREGATE: &str = "/api/search/aggregate";
 const SEARCH: &str = "/api/views/search/sync";
@@ -47,16 +51,7 @@ const VENDOR_WORDS: &str = "vendor-words-must-not-reach-a-result";
 const TOKEN: &str = "graylog-token-value";
 
 fn fixture(name: &str) -> ResponseTemplate {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/backtest/graylog")
-        .join(format!("{name}.json"));
-    let value: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
-    assert!(
-        value["synthetic"]
-            .as_str()
-            .is_some_and(|why| !why.is_empty()),
-        "{name} is not marked synthetic"
-    );
+    let value = shared::synthetic("graylog", name);
     let mut template =
         ResponseTemplate::new(u16::try_from(value["status"].as_u64().unwrap()).unwrap())
             .set_body_json(value["body"].clone());
@@ -66,17 +61,6 @@ fn fixture(name: &str) -> ResponseTemplate {
         }
     }
     template
-}
-
-fn at(text: &str) -> jiff::Timestamp {
-    text.parse().unwrap()
-}
-
-fn window(start: &str, end: &str) -> TimeWindow {
-    TimeWindow {
-        start: at(start),
-        end: at(end),
-    }
 }
 
 fn span() -> TimeWindow {

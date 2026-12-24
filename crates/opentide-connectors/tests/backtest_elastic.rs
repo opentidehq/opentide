@@ -9,6 +9,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "support/stand.rs"]
+mod shared;
+
 use std::path::Path;
 use std::time::Duration;
 
@@ -33,42 +36,20 @@ use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use shared::{at, window};
+
 const PREVIEW: &str = "/api/detection_engine/rules/preview";
 const ALERTS: &str = "/.preview.alerts-security.alerts-default/_search";
 /// Text only the tenant's answers carry: it must never reach a result.
 const VENDOR_WORDS: &str = "vendor-words-must-not-reach-a-result";
 
 fn fixture(name: &str) -> (u16, Value) {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/backtest/elastic")
-        .join(format!("{name}.json"));
-    let value: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
-    assert!(
-        value["synthetic"]
-            .as_str()
-            .is_some_and(|why| !why.is_empty()),
-        "{name} is not marked synthetic"
-    );
-    (
-        u16::try_from(value["status"].as_u64().unwrap()).unwrap(),
-        value["body"].clone(),
-    )
+    shared::reply("elastic", name)
 }
 
 fn answer(name: &str) -> ResponseTemplate {
     let (status, body) = fixture(name);
     ResponseTemplate::new(status).set_body_json(body)
-}
-
-fn at(text: &str) -> jiff::Timestamp {
-    text.parse().unwrap()
-}
-
-fn window(start: &str, end: &str) -> TimeWindow {
-    TimeWindow {
-        start: at(start),
-        end: at(end),
-    }
 }
 
 fn compiled(value: Value) -> Json {
@@ -163,13 +144,7 @@ impl Stand {
 
     /// Every request the tenant took, `METHOD path`.
     async fn received(&self) -> Vec<String> {
-        self.server
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .map(|request| format!("{} {}", request.method, request.url.path()))
-            .collect()
+        shared::received(&self.server).await
     }
 
     async fn body_of(&self, at: &str) -> Value {
