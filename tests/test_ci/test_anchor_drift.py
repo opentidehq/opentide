@@ -9,6 +9,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+import yaml
 
 _SPEC = importlib.util.spec_from_file_location(
     "anchor_drift", Path(__file__).resolve().parents[2] / "scripts" / "ci" / "anchor_drift.py"
@@ -87,6 +88,13 @@ def test_a_profile_that_differs_is_another_library() -> None:
     slow["profile"] = {"name": "test", "opt_level": "0"}
     push, shard = (anchor_drift.compiles({"units": [each]}) for each in (unit("log"), slow))
     assert push.keys() != shard.keys()
+
+
+def test_the_plans_use_the_profile_the_rust_tests_build_with() -> None:
+    ci = yaml.safe_load((anchor_drift.ROOT / ".github/workflows/ci.yml").read_text("utf-8"))
+    env = ci["jobs"]["rust-tests"]["env"]
+    profile = {name: value for name, value in env.items() if name.startswith("CARGO_PROFILE_")}
+    assert profile == anchor_drift.PROFILE
 
 
 def test_the_crates_each_host_builds_its_own_way_are_no_drift() -> None:
