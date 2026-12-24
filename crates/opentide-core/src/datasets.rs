@@ -22,6 +22,8 @@
 //! [`DeclaredDatasets::declared_fields`] and
 //! [`DeclaredDatasets::declares_field`].
 
+use crate::platform::PlatformId;
+use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
@@ -89,6 +91,16 @@ impl DatasetKind {
 /// name is checked, so they have no [`DatasetKind`]
 /// ([`DeclaredDatasets::declared_fields`]).
 pub const FIELDS_ONLY_SYSTEMS: &[&str] = &["graylog"];
+
+/// A dataset a query reads and the workspace does not declare: what a
+/// `[[logsources]]` entry of `visibility.toml` would name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UndeclaredDataset {
+    /// The entry's `system`.
+    pub platform: PlatformId,
+    /// The entry's `name`, as the query reads it.
+    pub name: String,
+}
 
 /// What the workspace says about one name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

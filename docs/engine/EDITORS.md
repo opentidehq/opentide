@@ -110,7 +110,7 @@ capabilities ([.agents/skills/lsp-host](../../.agents/skills/lsp-host/SKILL.md#d
 
 Diagnostics carry `range`, `severity` (error 1, warning 2, information 3,
 hint 4), `code`, `message`, `source: "opentide"` and
-`data: { field_path, suggestion }`, pushed or pulled. A client that reads them also gets
+`data: { field_path, suggestion, undeclared? }` (`undeclared: { platform, name }`, the dataset the `[[logsources]]` quick fix declares), pushed or pulled. A client that reads them also gets
 `codeDescription.href` (`https://opentide.org/docs/cli/diagnostics/#<code>`),
 the `Deprecated` tag on deprecation codes, the other file of a `duplicate_id`
 in `relatedInformation`, and the document `version` on a published set.

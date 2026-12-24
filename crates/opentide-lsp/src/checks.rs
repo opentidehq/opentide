@@ -1561,6 +1561,8 @@ fn engine_diagnostic(text: &str, finding: &Diagnostic) -> EngineDiagnostic {
         suggestion,
         object_uuid: (!finding.object_uuid.is_empty()).then(|| finding.object_uuid.clone()),
         object_type: (!finding.object_type.is_empty()).then(|| finding.object_type.clone()),
+        // Only the engines' own findings name one: `validate`'s objects read no dataset.
+        undeclared: None,
     }
 }
 
