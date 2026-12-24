@@ -36,6 +36,11 @@ fi
 proved="$(python3 scripts/ci/nightly_mutants.py exclude-args)"
 mapfile -t proved <<< "${proved}"
 
+# As in the nightly: with warnings denied, a mutant that leaves a variable unused would not build
+# and would count as unviable, a survivor nobody sees.
+RUSTFLAGS="${RUSTFLAGS:-}"
+export RUSTFLAGS="${RUSTFLAGS//-Dwarnings/}"
+
 run=(--in-place --cap-lints false --timeout-multiplier 3 --build-timeout 600)
 for arg in "$@"; do
   if [ "${arg}" = --list ]; then run=(); fi
