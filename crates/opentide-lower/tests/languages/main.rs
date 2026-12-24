@@ -4,10 +4,41 @@
     reason = "test helpers outside #[test] functions: a panic fails the test"
 )]
 
+#[path = "../common/mod.rs"]
 mod common;
+
+mod cql;
+mod datadog;
+mod exabeam;
+mod falco;
+mod powerquery;
+mod s1ql;
+mod yaral;
+
+/// The files of a directory of `crates/testdata` with their texts, those whose
+/// name ends as asked.
+fn queries(directory: &str, wanted: impl Fn(&str) -> bool) -> Vec<(String, String)> {
+    let path = common::root().join("crates/testdata").join(directory);
+    let mut names: Vec<String> = std::fs::read_dir(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| wanted(name))
+        .collect();
+    names.sort();
+    names
+        .into_iter()
+        .map(|name| {
+            let text =
+                std::fs::read_to_string(path.join(&name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            (name, text)
+        })
+        .collect()
+}
 
 /// The runner itself: a case that is wrong is found, so that one that passes
 /// says something.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic fails the test")]
 mod runner {
     use std::sync::LazyLock;
 

@@ -49,7 +49,7 @@ specification is silent.
 
 ## How a language is tested
 
-`tests/languages.rs` has a module for each, and `tests/common/` what all are held to:
+`tests/languages/` has a file for each, and `tests/common/` what all are held to:
 
 - `census`: the profile answers the ten questions, and every entry of the catalogue has a row or is
   excused with a reason; every row is a well-formed part of a module.

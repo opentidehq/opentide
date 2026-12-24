@@ -87,7 +87,12 @@ fn read_cases(language: &str) -> Vec<Case> {
     let mut names = BTreeSet::new();
     for case in &cases {
         assert!(names.insert(&case.name), "two cases are `{}`", case.name);
-        assert!(!case.source.is_empty(), "{}: no source", case.name);
+        let page = case.source.contains("https://");
+        assert!(
+            !case.source.is_empty() && (page || !matches!(case.says, Says::Documented)),
+            "{}: what is documented has its page, and every case a source",
+            case.name
+        );
         let ends = [case.ids.is_some(), case.rows.is_some(), case.stops];
         assert!(
             ends.iter().filter(|end| **end).count() == 1,

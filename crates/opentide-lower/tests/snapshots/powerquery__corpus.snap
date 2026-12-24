@@ -1,0 +1,23 @@
+---
+source: crates/opentide-lower/tests/common/mod.rs
+---
+33 queries: 11 with neither, 10 with a box, 13 with an open value
+     4  open powerquery:case-mapping
+     3  open powerquery:fold
+     3  open powerquery:length-unit
+     3  open powerquery:number-against-text
+     2  box datasource (closed)
+     2  box lookup (unsupported)
+     2  open powerquery:null-order
+     2  open powerquery:parse-case
+     2  open powerquery:placeholder
+     2  open powerquery:same-command-name
+     1  box array_map (unsupported)
+     1  box command (closed)
+     1  box compare (unsupported)
+     1  box join (closed)
+     1  box reduce (unsupported)
+     1  box savelookup (closed)
+     1  box top (unsupported)
+     1  box transpose (unsupported)
+     1  open powerquery:null-as-end

@@ -1,0 +1,7050 @@
+[
+ {
+  "name": "equals is exact and case-sensitive",
+  "query": "x=abc",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "abcdef"
+    }
+   },
+   {
+    "fields": {
+     "x": ""
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "not equals keeps events without the field",
+  "query": "x!=abc",
+  "covers": [
+   "operator::!="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "abcdef"
+    }
+   },
+   {
+    "fields": {
+     "x": ""
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c",
+   "d",
+   "e"
+  ]
+ },
+ {
+  "name": "not before a filter keeps events without the field",
+  "query": "not x=abc",
+  "covers": [
+   "operator::not"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "abcdef"
+    }
+   },
+   {
+    "fields": {
+     "x": ""
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c",
+   "d",
+   "e"
+  ]
+ },
+ {
+  "name": "a star alone asks that the field is there",
+  "query": "x=*",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "abcdef"
+    }
+   },
+   {
+    "fields": {
+     "x": ""
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "d",
+   "e"
+  ]
+ },
+ {
+  "name": "not a star is the events without the field",
+  "query": "x!=*",
+  "covers": [
+   "operator::!="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "abcdef"
+    }
+   },
+   {
+    "fields": {
+     "x": ""
+    }
+   }
+  ],
+  "ids": [
+   "c"
+  ]
+ },
+ {
+  "name": "a trailing star is a prefix",
+  "query": "x=abc*",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "abcdef"
+    }
+   },
+   {
+    "fields": {
+     "x": ""
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "d"
+  ]
+ },
+ {
+  "name": "a leading star is a suffix",
+  "query": "x=*def",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "abcdef"
+    }
+   },
+   {
+    "fields": {
+     "x": ""
+    }
+   }
+  ],
+  "ids": [
+   "d"
+  ]
+ },
+ {
+  "name": "stars on both sides ask for a part",
+  "query": "x=*cd*",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "abcdef"
+    }
+   },
+   {
+    "fields": {
+     "x": ""
+    }
+   }
+  ],
+  "ids": [
+   "d"
+  ]
+ },
+ {
+  "name": "a star inside is a glob of the whole value",
+  "query": "x=\"a*f\"",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "abcdef"
+    }
+   },
+   {
+    "fields": {
+     "x": ""
+    }
+   }
+  ],
+  "ids": [
+   "d"
+  ]
+ },
+ {
+  "name": "a negated prefix keeps events without the field",
+  "query": "x!=abc*",
+  "covers": [
+   "operator::!="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "abcdef"
+    }
+   },
+   {
+    "fields": {
+     "x": ""
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c",
+   "e"
+  ]
+ },
+ {
+  "name": "like is a part of the value",
+  "query": "x like bcd",
+  "covers": [
+   "operator::like"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-operators.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "abcdef"
+    }
+   },
+   {
+    "fields": {
+     "x": ""
+    }
+   }
+  ],
+  "ids": [
+   "d"
+  ]
+ },
+ {
+  "name": "less than compares numbers, not text",
+  "query": "n<10",
+  "covers": [
+   "operator::<"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9"
+    }
+   },
+   {
+    "fields": {
+     "n": 10
+    }
+   },
+   {
+    "fields": {
+     "n": "abc"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "n": "100"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "at most",
+  "query": "n<=10",
+  "covers": [
+   "operator::<="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9"
+    }
+   },
+   {
+    "fields": {
+     "n": 10
+    }
+   },
+   {
+    "fields": {
+     "n": "abc"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "n": "100"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "greater than",
+  "query": "n>10",
+  "covers": [
+   "operator::>"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9"
+    }
+   },
+   {
+    "fields": {
+     "n": 10
+    }
+   },
+   {
+    "fields": {
+     "n": "abc"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "n": "100"
+    }
+   }
+  ],
+  "ids": [
+   "e"
+  ]
+ },
+ {
+  "name": "at least",
+  "query": "n>=10",
+  "covers": [
+   "operator::>="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9"
+    }
+   },
+   {
+    "fields": {
+     "n": 10
+    }
+   },
+   {
+    "fields": {
+     "n": "abc"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "n": "100"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "e"
+  ]
+ },
+ {
+  "name": "not less than keeps what is not a number",
+  "query": "not n<10",
+  "covers": [
+   "operator::not",
+   "operator::<"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9"
+    }
+   },
+   {
+    "fields": {
+     "n": 10
+    }
+   },
+   {
+    "fields": {
+     "n": "abc"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "n": "100"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c",
+   "d",
+   "e"
+  ]
+ },
+ {
+  "name": "a regex is found anywhere and is case-sensitive",
+  "query": "x=/user=/",
+  "covers": [
+   "operator::regex"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-regex-flags.html",
+  "events": [
+   {
+    "fields": {
+     "x": "user=Bob id=7"
+    }
+   },
+   {
+    "fields": {
+     "x": "USER=bob"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "nothing"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a regex with i ignores case",
+  "query": "x=/user=bob/i",
+  "covers": [
+   "operator::regex"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-regex-flags.html",
+  "events": [
+   {
+    "fields": {
+     "x": "user=Bob id=7"
+    }
+   },
+   {
+    "fields": {
+     "x": "USER=bob"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "nothing"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a negated regex keeps events without the field",
+  "query": "x!=/user=/",
+  "covers": [
+   "operator::regex",
+   "operator::!="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "user=Bob id=7"
+    }
+   },
+   {
+    "fields": {
+     "x": "USER=bob"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "nothing"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "a named group of a filter adds a column",
+  "query": "x=/id=(?<uid>\\d+)/ | uid=7",
+  "covers": [
+   "operator::regex"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "user=Bob id=7"
+    }
+   },
+   {
+    "fields": {
+     "x": "USER=bob"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "nothing"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "free text looks in any field and keeps case",
+  "query": "\"evil\"",
+  "covers": [
+   "operator::free_text"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "m": "evil.exe ran"
+    }
+   },
+   {
+    "fields": {
+     "other": "EVIL.EXE"
+    }
+   },
+   {
+    "fields": {
+     "a": "x",
+     "b": "run evil"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "a free regex looks in any field",
+  "query": "/evil/i",
+  "covers": [
+   "operator::free_regex"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "m": "evil.exe ran"
+    }
+   },
+   {
+    "fields": {
+     "other": "EVIL.EXE"
+    }
+   },
+   {
+    "fields": {
+     "a": "x",
+     "b": "run evil"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "or binds closer than and",
+  "query": "a=1 or b=1 c=1",
+  "covers": [
+   "operator::or",
+   "operator::and"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-operators.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1"
+    }
+   },
+   {
+    "fields": {
+     "b": "1"
+    }
+   },
+   {
+    "fields": {
+     "a": "1",
+     "c": "1"
+    }
+   },
+   {
+    "fields": {
+     "b": "1",
+     "c": "1"
+    }
+   },
+   {
+    "fields": {
+     "c": "1"
+    }
+   }
+  ],
+  "ids": [
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "parentheses",
+  "query": "a=1 or (b=1 c=1)",
+  "covers": [
+   "operator::or",
+   "operator::and"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1"
+    }
+   },
+   {
+    "fields": {
+     "b": "1"
+    }
+   },
+   {
+    "fields": {
+     "a": "1",
+     "c": "1"
+    }
+   },
+   {
+    "fields": {
+     "b": "1",
+     "c": "1"
+    }
+   },
+   {
+    "fields": {
+     "c": "1"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "a parameter without a value is a star",
+  "query": "x=?p",
+  "covers": [
+   "statement::parameter"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "abcdef"
+    }
+   },
+   {
+    "fields": {
+     "x": ""
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "d",
+   "e"
+  ]
+ },
+ {
+  "name": "a saved search's parameter defaults to a star",
+  "query": "x=?{p=*}",
+  "covers": [
+   "statement::parameter"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "abcdef"
+    }
+   },
+   {
+    "fields": {
+     "x": ""
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "d",
+   "e"
+  ]
+ },
+ {
+  "name": "a sum of two fields",
+  "query": "y := a + b | y=9",
+  "covers": [
+   "operator:::=",
+   "operator::+"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [
+   {
+    "fields": {
+     "a": "7",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "1",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "7"
+    }
+   },
+   {
+    "fields": {
+     "a": "x",
+     "b": "2"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a difference and a product",
+  "query": "y := a - b | z := a * b | y=5 z=14",
+  "covers": [
+   "operator::-",
+   "operator::*"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [
+   {
+    "fields": {
+     "a": "7",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "1",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "7"
+    }
+   },
+   {
+    "fields": {
+     "a": "x",
+     "b": "2"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a quotient is not cut to a whole number",
+  "query": "y := a / b | y>3 | y<4",
+  "covers": [
+   "operator::/"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [
+   {
+    "fields": {
+     "a": "7",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "1",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "7"
+    }
+   },
+   {
+    "fields": {
+     "a": "x",
+     "b": "2"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a remainder of positive numbers",
+  "query": "y := a % b | y=1",
+  "covers": [
+   "operator::%"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [
+   {
+    "fields": {
+     "a": "7",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "1",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "7"
+    }
+   },
+   {
+    "fields": {
+     "a": "x",
+     "b": "2"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "an assignment without a value leaves the column",
+  "query": "y := 5 | y := a + b | y=5",
+  "covers": [
+   "operator:::=",
+   "operator::+"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-operators.html",
+  "events": [
+   {
+    "fields": {
+     "a": "7",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "1",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "7"
+    }
+   },
+   {
+    "fields": {
+     "a": "x",
+     "b": "2"
+    }
+   }
+  ],
+  "ids": [
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "two fields compared in test",
+  "query": "test(a == b)",
+  "covers": [
+   "operator::=="
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-test.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1",
+     "b": "1"
+    }
+   },
+   {
+    "fields": {
+     "a": "1",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "1"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "an unequal test drops events without a field",
+  "query": "test(a != b)",
+  "covers": [
+   "operator::=="
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-test.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1",
+     "b": "1"
+    }
+   },
+   {
+    "fields": {
+     "a": "1",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "1"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a minus before a field",
+  "query": "y := - a | y=-7",
+  "covers": [
+   "operator::-"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [
+   {
+    "fields": {
+     "a": "7",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "1",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "7"
+    }
+   },
+   {
+    "fields": {
+     "a": "x",
+     "b": "2"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "a bang negates a test",
+  "query": "test(!(a > 5))",
+  "covers": [
+   "operator::!"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [
+   {
+    "fields": {
+     "a": "7",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "1",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "7"
+    }
+   },
+   {
+    "fields": {
+     "a": "x",
+     "b": "2"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "d"
+  ]
+ },
+ {
+  "name": "a filter is true",
+  "query": "true",
+  "covers": [
+   "operator::true"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "abcdef"
+    }
+   },
+   {
+    "fields": {
+     "x": ""
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c",
+   "d",
+   "e"
+  ]
+ },
+ {
+  "name": "lower",
+  "query": "y := lower(x) | y=abc",
+  "covers": [
+   "function::lower"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-lower.html",
+  "events": [
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "Abcd"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "upper into its default column",
+  "query": "upper(x) | _upper=ABC",
+  "covers": [
+   "function::upper"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-upper.html",
+  "events": [
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "Abcd"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "length into its default column",
+  "query": "length(x) | _length>3",
+  "covers": [
+   "function::length"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-length.html",
+  "events": [
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "Abcd"
+    }
+   }
+  ],
+  "ids": [
+   "d"
+  ]
+ },
+ {
+  "name": "in is exact",
+  "query": "in(x, values=[abc, zzz])",
+  "covers": [
+   "function::in"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-in.html",
+  "events": [
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "Abcd"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "not in keeps events without the field",
+  "query": "!in(x, values=[abc])",
+  "covers": [
+   "function::in"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-in.html",
+  "events": [
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "Abcd"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "in ignoring case with a star",
+  "query": "in(x, values=[\"ab*\"], ignoreCase=true)",
+  "covers": [
+   "function::in"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-in.html",
+  "events": [
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "Abcd"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "d"
+  ]
+ },
+ {
+  "name": "wildcard matches the whole value",
+  "query": "wildcard(field=x, pattern=\"Ab*\")",
+  "covers": [
+   "function::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-wildcard.html",
+  "events": [
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "Abcd"
+    }
+   }
+  ],
+  "ids": [
+   "d"
+  ]
+ },
+ {
+  "name": "wildcard ignoring case",
+  "query": "wildcard(field=x, pattern=\"abc*\", ignoreCase=true)",
+  "covers": [
+   "function::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-wildcard.html",
+  "events": [
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": "Abcd"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "d"
+  ]
+ },
+ {
+  "name": "cidr",
+  "query": "cidr(ip, subnet=\"10.0.0.0/8\")",
+  "covers": [
+   "function::cidr"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-cidr.html",
+  "events": [
+   {
+    "fields": {
+     "ip": "10.1.2.3"
+    }
+   },
+   {
+    "fields": {
+     "ip": "192.168.0.1"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "ip": "host"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "not cidr keeps events without the field",
+  "query": "!cidr(ip, subnet=\"10.0.0.0/8\")",
+  "covers": [
+   "function::cidr"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-cidr.html",
+  "events": [
+   {
+    "fields": {
+     "ip": "10.1.2.3"
+    }
+   },
+   {
+    "fields": {
+     "ip": "192.168.0.1"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "ip": "host"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "text contains",
+  "query": "text:contains(string=s, substring=\"cmd\")",
+  "covers": [
+   "function::text:contains"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-text-contains.html",
+  "events": [
+   {
+    "fields": {
+     "s": "cmd.exe /c"
+    }
+   },
+   {
+    "fields": {
+     "s": "CMD.EXE"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "text starts with",
+  "query": "text:startsWith(string=s, substring=\"cmd\")",
+  "covers": [
+   "function::text:startsWith"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-text-startswith.html",
+  "events": [
+   {
+    "fields": {
+     "s": "cmd.exe /c"
+    }
+   },
+   {
+    "fields": {
+     "s": "CMD.EXE"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "text ends with",
+  "query": "text:endsWith(string=s, substring=\"EXE\")",
+  "covers": [
+   "function::text:endsWith"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-text-endswith.html",
+  "events": [
+   {
+    "fields": {
+     "s": "cmd.exe /c"
+    }
+   },
+   {
+    "fields": {
+     "s": "CMD.EXE"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "regex filters and adds a column",
+  "query": "regex(\"user=(?<u>\\w+)\", field=m) | u=bob",
+  "covers": [
+   "function::regex"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-regex.html",
+  "events": [
+   {
+    "fields": {
+     "m": "user=bob"
+    }
+   },
+   {
+    "fields": {
+     "m": "user=amy"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "m": "none"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "regex that is not strict keeps every event",
+  "query": "regex(\"user=(?<u>\\w+)\", field=m, strict=false) | u!=bob",
+  "covers": [
+   "function::regex"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-regex.html",
+  "events": [
+   {
+    "fields": {
+     "m": "user=bob"
+    }
+   },
+   {
+    "fields": {
+     "m": "user=amy"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "m": "none"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "replace all matches into another field",
+  "query": "replace(\"o+\", with=\"0\", field=m, as=z) | z=\"n0ne\"",
+  "covers": [
+   "function::replace"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-replace.html",
+  "events": [
+   {
+    "fields": {
+     "m": "noone"
+    }
+   },
+   {
+    "fields": {
+     "m": "nOne"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "replace in place",
+  "query": "replace(\"o+\", with=\"0\", field=m) | m=\"n0ne\"",
+  "covers": [
+   "function::replace"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-replace.html",
+  "events": [
+   {
+    "fields": {
+     "m": "noone"
+    }
+   },
+   {
+    "fields": {
+     "m": "nOne"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "if chooses by a test",
+  "query": "y := if(a > 5, then=\"big\", else=\"small\") | y=small",
+  "covers": [
+   "function::if"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-if.html",
+  "events": [
+   {
+    "fields": {
+     "a": "7",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "1",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "7"
+    }
+   },
+   {
+    "fields": {
+     "a": "x",
+     "b": "2"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "d"
+  ]
+ },
+ {
+  "name": "coalesce takes the first value that is not empty",
+  "query": "y := coalesce([a, b]) | y=2",
+  "covers": [
+   "function::coalesce"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-coalesce.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "concat",
+  "query": "concat([a, b], as=y) | y=12",
+  "covers": [
+   "function::concat"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-concat.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "format",
+  "query": "format(\"%s-%s\", field=[a, b], as=y) | y=\"1-2\"",
+  "covers": [
+   "function::format"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-format.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "round",
+  "query": "round(a) | a=8",
+  "covers": [
+   "function::round"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-round.html",
+  "events": [
+   {
+    "fields": {
+     "a": "7.6"
+    }
+   },
+   {
+    "fields": {
+     "a": "7.4"
+    }
+   },
+   {
+    "fields": {
+     "a": "-1.5"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "round down",
+  "query": "round(a, how=floor, as=y) | y=7",
+  "covers": [
+   "function::round"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-round.html",
+  "events": [
+   {
+    "fields": {
+     "a": "7.6"
+    }
+   },
+   {
+    "fields": {
+     "a": "7.4"
+    }
+   },
+   {
+    "fields": {
+     "a": "-1.5"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "math mod",
+  "query": "math:mod(a, divisor=b, as=y) | y=1",
+  "covers": [
+   "function::math:mod"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-math-mod.html",
+  "events": [
+   {
+    "fields": {
+     "a": "7",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "8",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "3"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "math pow",
+  "query": "math:pow(a, exponent=2, as=y) | y=64",
+  "covers": [
+   "function::math:pow"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-math-pow.html",
+  "events": [
+   {
+    "fields": {
+     "a": "7",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "8",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "3"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "math arctan2 takes x then y",
+  "query": "math:arctan2(x=a, y=b, as=z) | z > 1",
+  "covers": [
+   "function::math:arctan2"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-math-arctan2.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1",
+     "b": "10"
+    }
+   },
+   {
+    "fields": {
+     "a": "10",
+     "b": "1"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "square root",
+  "query": "math:sqrt(a) | _sqrt=3",
+  "covers": [
+   "function::math:sqrt"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-math-sqrt.html",
+  "events": [
+   {
+    "fields": {
+     "a": "9"
+    }
+   },
+   {
+    "fields": {
+     "a": "4"
+    }
+   },
+   {
+    "fields": {
+     "a": "x"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "absolute value",
+  "query": "math:abs(a) | _abs=9",
+  "covers": [
+   "function::math:abs"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-math-abs.html",
+  "events": [
+   {
+    "fields": {
+     "a": "-9"
+    }
+   },
+   {
+    "fields": {
+     "a": "4"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "ceil and floor",
+  "query": "math:ceil(a, as=c) | math:floor(a, as=f) | c=8 f=7",
+  "covers": [
+   "function::math:ceil",
+   "function::math:floor"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-math-ceil.html",
+  "events": [
+   {
+    "fields": {
+     "a": "7.6"
+    }
+   },
+   {
+    "fields": {
+     "a": "7.4"
+    }
+   },
+   {
+    "fields": {
+     "a": "-1.5"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "exp and log",
+  "query": "math:exp(a) | math:log(_exp, as=y) | math:log10(b, as=z) | math:log2(c, as=w) | y=0 z=2 w=3",
+  "covers": [
+   "function::math:exp",
+   "function::math:log",
+   "function::math:log10",
+   "function::math:log2"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-math-log.html",
+  "events": [
+   {
+    "fields": {
+     "a": "0",
+     "b": "100",
+     "c": "8"
+    }
+   },
+   {
+    "fields": {
+     "a": "1",
+     "b": "10",
+     "c": "4"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "trigonometry of zero",
+  "query": "math:sin(a, as=s) | math:cos(a, as=c) | math:tan(a, as=t) | math:arcsin(a, as=x) | math:arccos(b, as=y) | math:arctan(a, as=z) | s=0 c=1 t=0 x=0 y=0 z=0",
+  "covers": [
+   "function::math:sin",
+   "function::math:cos",
+   "function::math:tan",
+   "function::math:arcsin",
+   "function::math:arccos",
+   "function::math:arctan"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-math-sin.html",
+  "events": [
+   {
+    "fields": {
+     "a": "0",
+     "b": "1"
+    }
+   },
+   {
+    "fields": {
+     "a": "1",
+     "b": "0"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "hashes",
+  "query": "crypto:md5([a], as=m) | crypto:sha1([a], as=s) | crypto:sha256([a], as=t) | m=\"900150983cd24fb0d6963f7d28e17f72\" s=\"a9993e364706816aba3e25717850c26c9cd0d89d\" t=\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"",
+  "covers": [
+   "function::crypto:md5",
+   "function::crypto:sha1",
+   "function::crypto:sha256"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-crypto-md5.html",
+  "events": [
+   {
+    "fields": {
+     "a": "abc"
+    }
+   },
+   {
+    "fields": {
+     "a": "abd"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "url decode",
+  "query": "urlDecode(a, as=y) | y=\"a b/c\"",
+  "covers": [
+   "function::urlDecode"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-urldecode.html",
+  "events": [
+   {
+    "fields": {
+     "a": "a+b%2Fc"
+    }
+   },
+   {
+    "fields": {
+     "a": "a"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "base64 decode",
+  "query": "base64Decode(a, as=y) | y=\"hello\"",
+  "covers": [
+   "function::base64Decode"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-base64decode.html",
+  "events": [
+   {
+    "fields": {
+     "a": "aGVsbG8="
+    }
+   },
+   {
+    "fields": {
+     "a": "eA=="
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "hex string",
+  "query": "parseHexString(a, as=y) | y=\"hi\"",
+  "covers": [
+   "function::parseHexString"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsehexstring.html",
+  "events": [
+   {
+    "fields": {
+     "a": "6869"
+    }
+   },
+   {
+    "fields": {
+     "a": "78"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "parse a decimal integer",
+  "query": "parseInt(a, as=y, radix=10) | y>=10",
+  "covers": [
+   "function::parseInt"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parseint.html",
+  "events": [
+   {
+    "fields": {
+     "a": "12"
+    }
+   },
+   {
+    "fields": {
+     "a": "1.5e3"
+    }
+   },
+   {
+    "fields": {
+     "a": "ab"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a substring ends before end",
+  "query": "text:substring(a, begin=1, end=3, as=y) | y=\"bc\"",
+  "covers": [
+   "function::text:substring"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-text-substring.html",
+  "events": [
+   {
+    "fields": {
+     "a": "abcd"
+    }
+   },
+   {
+    "fields": {
+     "a": "a"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "trim",
+  "query": "text:trim(a, as=y) | y=\"x\"",
+  "covers": [
+   "function::text:trim"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-text-trim.html",
+  "events": [
+   {
+    "fields": {
+     "a": "  x "
+    }
+   },
+   {
+    "fields": {
+     "a": " y"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "length of a text",
+  "query": "text:length(a) | _length=2",
+  "covers": [
+   "function::text:length"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-text-length.html",
+  "events": [
+   {
+    "fields": {
+     "a": "ab"
+    }
+   },
+   {
+    "fields": {
+     "a": "abc"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a duration in milliseconds",
+  "query": "y := duration(\"1m\") | y=60000",
+  "covers": [
+   "function::duration"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-duration.html",
+  "events": [
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "the run's time is milliseconds, and without a rule there is no start or end",
+  "query": "now() | start() | end() | _now=1767312000000 _start!=* _end!=*",
+  "covers": [
+   "function::now",
+   "function::start",
+   "function::end"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-now.html",
+  "events": [
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "an event's time is read as milliseconds",
+  "query": "test(@timestamp < 1767225601000)",
+  "covers": [
+   "operator::<"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-test.html",
+  "events": [
+   {
+    "fields": {}
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "format a time",
+  "query": "formatTime(\"%Y-%m-%d %H:%M\", as=y) | y=\"2026-01-01 00:00\"",
+  "covers": [
+   "function::formatTime"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-formattime.html",
+  "events": [
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "parts of a time",
+  "query": "y := time:year(timezone=\"UTC\") | time:month(timezone=\"UTC\") | time:dayOfMonth(timezone=\"UTC\") | time:hour(timezone=\"UTC\") | time:minute(timezone=\"UTC\") | time:second(timezone=\"UTC\") | time:dayOfWeek(timezone=\"UTC\") | time:dayOfYear(timezone=\"UTC\") | y=2026 _month=1 _dayOfMonth=1 _hour=0 _minute=0 _second=1 _dayOfWeek=4 _dayOfYear=1",
+  "covers": [
+   "function::time:year",
+   "function::time:month",
+   "function::time:dayOfMonth",
+   "function::time:hour",
+   "function::time:minute",
+   "function::time:second",
+   "function::time:dayOfWeek",
+   "function::time:dayOfYear"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-time-dayofweek.html",
+  "events": [
+   {
+    "fields": {}
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "parse a time in seconds",
+  "query": "parseTimestamp(\"seconds\", field=a, as=y) | y=5000",
+  "covers": [
+   "function::parseTimestamp"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsetimestamp.html",
+  "events": [
+   {
+    "fields": {
+     "a": "5"
+    }
+   },
+   {
+    "fields": {
+     "a": "6"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a part of a split string",
+  "query": "splitString(a, by=\"/\", index=-1, as=y) | y=c",
+  "covers": [
+   "function::splitString"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-splitstring.html",
+  "events": [
+   {
+    "fields": {
+     "a": "a/b/c"
+    }
+   },
+   {
+    "fields": {
+     "a": "c/d"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a split string split into events",
+  "query": "parts := splitString(field=a, by=\",\") | split(parts) | parts=y",
+  "covers": [
+   "function::splitString",
+   "function::split"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [
+   {
+    "fields": {
+     "a": "x,y"
+    }
+   },
+   {
+    "fields": {
+     "a": "z"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "getField",
+  "query": "y := getField(\"a\") | y=1",
+  "covers": [
+   "function::getField"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-getfield.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1"
+    }
+   },
+   {
+    "fields": {
+     "b": "1"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "eval",
+  "query": "eval(y = a + 1) | y=8",
+  "covers": [
+   "function::eval"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-eval.html",
+  "events": [
+   {
+    "fields": {
+     "a": "7",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "1",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "7"
+    }
+   },
+   {
+    "fields": {
+     "a": "x",
+     "b": "2"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "rename",
+  "query": "rename(x, as=y) | y=abc",
+  "covers": [
+   "function::rename"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-rename.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "y": "abc"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a renamed field is gone",
+  "query": "rename(x, as=y) | x=*",
+  "covers": [
+   "function::rename"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-rename.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": []
+ },
+ {
+  "name": "drop",
+  "query": "drop([x]) | x!=*",
+  "covers": [
+   "function::drop"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-drop.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "select keeps only its fields",
+  "query": "select([x]) | y=*",
+  "covers": [
+   "function::select"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-select.html",
+  "events": [
+   {
+    "fields": {
+     "x": "1",
+     "y": "2"
+    }
+   },
+   {
+    "fields": {
+     "y": "2"
+    }
+   }
+  ],
+  "ids": []
+ },
+ {
+  "name": "default fills a missing field",
+  "query": "default(value=\"-\", field=[x]) | x=\"-\"",
+  "covers": [
+   "function::default"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-default.html",
+  "events": [
+   {
+    "fields": {
+     "x": "1"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": ""
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "default fills an empty field when asked",
+  "query": "default(value=\"-\", field=[x], replaceEmpty=true) | x=\"-\"",
+  "covers": [
+   "function::default"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-default.html",
+  "events": [
+   {
+    "fields": {
+     "x": "1"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": ""
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "head takes the oldest",
+  "query": "head(2)",
+  "covers": [
+   "function::head"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-head.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "tail takes the newest",
+  "query": "tail(2)",
+  "covers": [
+   "function::tail"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-tail.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "sort orders numbers, greatest first",
+  "query": "sort(n, limit=2)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sort.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9"
+    }
+   },
+   {
+    "fields": {
+     "n": "10"
+    }
+   },
+   {
+    "fields": {
+     "n": "100"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "sort by text, least first",
+  "query": "sort(n, type=string, order=asc, limit=2)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sort.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9"
+    }
+   },
+   {
+    "fields": {
+     "n": "10"
+    }
+   },
+   {
+    "fields": {
+     "n": "100"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "table keeps its fields, newest first",
+  "query": "table([n], limit=2)",
+  "covers": [
+   "function::table"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-table.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "n": "2"
+   },
+   {}
+  ]
+ },
+ {
+  "name": "dropEvent drops every event",
+  "query": "dropEvent()",
+  "covers": [
+   "function::dropEvent"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-dropevent.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": []
+ },
+ {
+  "name": "createEvents makes the events",
+  "query": "createEvents([\"a=1\", \"b=2\"]) | /b=/",
+  "covers": [
+   "function::createEvents"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-createevents.html",
+  "events": [
+   {
+    "fields": {
+     "z": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "@rawstring": "b=2"
+   }
+  ]
+ },
+ {
+  "name": "count of events",
+  "query": "count()",
+  "covers": [
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-count.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1",
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "3",
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "n": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "5",
+     "h": "y"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 5
+   }
+  ]
+ },
+ {
+  "name": "count of a field skips events without it",
+  "query": "count(h)",
+  "covers": [
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-count.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1",
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "3",
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "n": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "5",
+     "h": "y"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 3
+   }
+  ]
+ },
+ {
+  "name": "count of different values",
+  "query": "count(h, distinct=true)",
+  "covers": [
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-count.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1",
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "3",
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "n": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "5",
+     "h": "y"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "sum, avg, min and max read numbers only",
+  "query": "[sum(n), avg(n), min(n), max(n)]",
+  "covers": [
+   "function::sum",
+   "function::avg",
+   "function::min",
+   "function::max",
+   "statement::stats_shorthand"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sum.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1",
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "3",
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "n": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "5",
+     "h": "y"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_avg": 3.0,
+    "_max": 5.0,
+    "_min": 1.0,
+    "_sum": 9.0
+   }
+  ]
+ },
+ {
+  "name": "range",
+  "query": "range(n)",
+  "covers": [
+   "function::range"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-range.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1",
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "3",
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "n": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "5",
+     "h": "y"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_range": 4.0
+   }
+  ]
+ },
+ {
+  "name": "stats of a list",
+  "query": "stats([count(as=c), max(n)])",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1",
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "3",
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "n": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "5",
+     "h": "y"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_max": 5.0,
+    "c": 5
+   }
+  ]
+ },
+ {
+  "name": "the deviation of equal values is zero",
+  "query": "stdDev(n)",
+  "covers": [
+   "function::stdDev"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stddev.html",
+  "events": [
+   {
+    "fields": {
+     "n": "4"
+    }
+   },
+   {
+    "fields": {
+     "n": "4"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_stddev": 0.0
+   }
+  ]
+ },
+ {
+  "name": "the median of three",
+  "query": "percentile(n, percentiles=[50])",
+  "covers": [
+   "function::percentile"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-percentile.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "_50": 2.0
+   }
+  ]
+ },
+ {
+  "name": "groupBy counts by default and leaves out events without the key",
+  "query": "groupBy(u)",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1",
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "3",
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "n": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "5",
+     "h": "y"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 3
+   },
+   {
+    "u": "b",
+    "_count": 1
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:group_missing_key": 0
+   }
+  }
+ },
+ {
+  "name": "groupBy with a function for the matching events",
+  "query": "groupBy(u, function=[count(as=all), {n>1 | count(as=big)}])",
+  "covers": [
+   "function::groupBy",
+   "operator::|"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "all": 2,
+    "big": 1
+   }
+  ]
+ },
+ {
+  "name": "a stage after the aggregate of a subquery",
+  "query": "groupBy(u, function={s := sum(n) | t := s * 2})",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "s": 4.0,
+    "t": 8.0,
+    "u": "a"
+   }
+  ]
+ },
+ {
+  "name": "groupBy of an aggregate with a filter after it",
+  "query": "groupBy(u, function=count(as=c)) | c>1",
+  "covers": [
+   "function::groupBy",
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1",
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "3",
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "n": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "5",
+     "h": "y"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "c": 3
+   }
+  ]
+ },
+ {
+  "name": "collect joins the different values",
+  "query": "collect([h])",
+  "covers": [
+   "function::collect"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-collect.html",
+  "events": [
+   {
+    "fields": {
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "h": "x"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "h": "x"
+   }
+  ]
+ },
+ {
+  "name": "selectLast takes the last value there is",
+  "query": "selectLast([h, n])",
+  "covers": [
+   "function::selectLast"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectlast.html",
+  "events": [
+   {
+    "fields": {
+     "h": "x",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "x",
+    "n": "2"
+   }
+  ]
+ },
+ {
+  "name": "selectFromMax takes the fields of one event",
+  "query": "selectFromMax(n, include=[u, h])",
+  "covers": [
+   "function::selectFromMax"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectfrommax.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "u": "a",
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "n": "5",
+     "u": "b"
+    }
+   },
+   {
+    "fields": {
+     "u": "c",
+     "h": "z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "b"
+   }
+  ]
+ },
+ {
+  "name": "selectFromMin",
+  "query": "selectFromMin(n, include=[u])",
+  "covers": [
+   "function::selectFromMin"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectfrommin.html",
+  "events": [
+   {
+    "fields": {
+     "n": "7",
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "5",
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "b"
+   }
+  ]
+ },
+ {
+  "name": "top counts the commonest values",
+  "query": "top(u, limit=1)",
+  "covers": [
+   "function::top"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-top.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1",
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "3",
+     "h": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "n": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "5",
+     "h": "y"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 3
+   }
+  ]
+ },
+ {
+  "name": "bucket counts by span of time",
+  "query": "bucket(1h)",
+  "covers": [
+   "function::bucket"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-bucket.html",
+  "events": [
+   {
+    "fields": {}
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "_bucket": 1767225600000,
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "a search with no aggregate gives the newest 200",
+  "query": "n=*",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-tail.html",
+  "events": [
+   {
+    "fields": {
+     "n": "0"
+    }
+   },
+   {
+    "fields": {
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "n": "4"
+    }
+   },
+   {
+    "fields": {
+     "n": "5"
+    }
+   },
+   {
+    "fields": {
+     "n": "6"
+    }
+   },
+   {
+    "fields": {
+     "n": "7"
+    }
+   },
+   {
+    "fields": {
+     "n": "8"
+    }
+   },
+   {
+    "fields": {
+     "n": "9"
+    }
+   },
+   {
+    "fields": {
+     "n": "10"
+    }
+   },
+   {
+    "fields": {
+     "n": "11"
+    }
+   },
+   {
+    "fields": {
+     "n": "12"
+    }
+   },
+   {
+    "fields": {
+     "n": "13"
+    }
+   },
+   {
+    "fields": {
+     "n": "14"
+    }
+   },
+   {
+    "fields": {
+     "n": "15"
+    }
+   },
+   {
+    "fields": {
+     "n": "16"
+    }
+   },
+   {
+    "fields": {
+     "n": "17"
+    }
+   },
+   {
+    "fields": {
+     "n": "18"
+    }
+   },
+   {
+    "fields": {
+     "n": "19"
+    }
+   },
+   {
+    "fields": {
+     "n": "20"
+    }
+   },
+   {
+    "fields": {
+     "n": "21"
+    }
+   },
+   {
+    "fields": {
+     "n": "22"
+    }
+   },
+   {
+    "fields": {
+     "n": "23"
+    }
+   },
+   {
+    "fields": {
+     "n": "24"
+    }
+   },
+   {
+    "fields": {
+     "n": "25"
+    }
+   },
+   {
+    "fields": {
+     "n": "26"
+    }
+   },
+   {
+    "fields": {
+     "n": "27"
+    }
+   },
+   {
+    "fields": {
+     "n": "28"
+    }
+   },
+   {
+    "fields": {
+     "n": "29"
+    }
+   },
+   {
+    "fields": {
+     "n": "30"
+    }
+   },
+   {
+    "fields": {
+     "n": "31"
+    }
+   },
+   {
+    "fields": {
+     "n": "32"
+    }
+   },
+   {
+    "fields": {
+     "n": "33"
+    }
+   },
+   {
+    "fields": {
+     "n": "34"
+    }
+   },
+   {
+    "fields": {
+     "n": "35"
+    }
+   },
+   {
+    "fields": {
+     "n": "36"
+    }
+   },
+   {
+    "fields": {
+     "n": "37"
+    }
+   },
+   {
+    "fields": {
+     "n": "38"
+    }
+   },
+   {
+    "fields": {
+     "n": "39"
+    }
+   },
+   {
+    "fields": {
+     "n": "40"
+    }
+   },
+   {
+    "fields": {
+     "n": "41"
+    }
+   },
+   {
+    "fields": {
+     "n": "42"
+    }
+   },
+   {
+    "fields": {
+     "n": "43"
+    }
+   },
+   {
+    "fields": {
+     "n": "44"
+    }
+   },
+   {
+    "fields": {
+     "n": "45"
+    }
+   },
+   {
+    "fields": {
+     "n": "46"
+    }
+   },
+   {
+    "fields": {
+     "n": "47"
+    }
+   },
+   {
+    "fields": {
+     "n": "48"
+    }
+   },
+   {
+    "fields": {
+     "n": "49"
+    }
+   },
+   {
+    "fields": {
+     "n": "50"
+    }
+   },
+   {
+    "fields": {
+     "n": "51"
+    }
+   },
+   {
+    "fields": {
+     "n": "52"
+    }
+   },
+   {
+    "fields": {
+     "n": "53"
+    }
+   },
+   {
+    "fields": {
+     "n": "54"
+    }
+   },
+   {
+    "fields": {
+     "n": "55"
+    }
+   },
+   {
+    "fields": {
+     "n": "56"
+    }
+   },
+   {
+    "fields": {
+     "n": "57"
+    }
+   },
+   {
+    "fields": {
+     "n": "58"
+    }
+   },
+   {
+    "fields": {
+     "n": "59"
+    }
+   },
+   {
+    "fields": {
+     "n": "60"
+    }
+   },
+   {
+    "fields": {
+     "n": "61"
+    }
+   },
+   {
+    "fields": {
+     "n": "62"
+    }
+   },
+   {
+    "fields": {
+     "n": "63"
+    }
+   },
+   {
+    "fields": {
+     "n": "64"
+    }
+   },
+   {
+    "fields": {
+     "n": "65"
+    }
+   },
+   {
+    "fields": {
+     "n": "66"
+    }
+   },
+   {
+    "fields": {
+     "n": "67"
+    }
+   },
+   {
+    "fields": {
+     "n": "68"
+    }
+   },
+   {
+    "fields": {
+     "n": "69"
+    }
+   },
+   {
+    "fields": {
+     "n": "70"
+    }
+   },
+   {
+    "fields": {
+     "n": "71"
+    }
+   },
+   {
+    "fields": {
+     "n": "72"
+    }
+   },
+   {
+    "fields": {
+     "n": "73"
+    }
+   },
+   {
+    "fields": {
+     "n": "74"
+    }
+   },
+   {
+    "fields": {
+     "n": "75"
+    }
+   },
+   {
+    "fields": {
+     "n": "76"
+    }
+   },
+   {
+    "fields": {
+     "n": "77"
+    }
+   },
+   {
+    "fields": {
+     "n": "78"
+    }
+   },
+   {
+    "fields": {
+     "n": "79"
+    }
+   },
+   {
+    "fields": {
+     "n": "80"
+    }
+   },
+   {
+    "fields": {
+     "n": "81"
+    }
+   },
+   {
+    "fields": {
+     "n": "82"
+    }
+   },
+   {
+    "fields": {
+     "n": "83"
+    }
+   },
+   {
+    "fields": {
+     "n": "84"
+    }
+   },
+   {
+    "fields": {
+     "n": "85"
+    }
+   },
+   {
+    "fields": {
+     "n": "86"
+    }
+   },
+   {
+    "fields": {
+     "n": "87"
+    }
+   },
+   {
+    "fields": {
+     "n": "88"
+    }
+   },
+   {
+    "fields": {
+     "n": "89"
+    }
+   },
+   {
+    "fields": {
+     "n": "90"
+    }
+   },
+   {
+    "fields": {
+     "n": "91"
+    }
+   },
+   {
+    "fields": {
+     "n": "92"
+    }
+   },
+   {
+    "fields": {
+     "n": "93"
+    }
+   },
+   {
+    "fields": {
+     "n": "94"
+    }
+   },
+   {
+    "fields": {
+     "n": "95"
+    }
+   },
+   {
+    "fields": {
+     "n": "96"
+    }
+   },
+   {
+    "fields": {
+     "n": "97"
+    }
+   },
+   {
+    "fields": {
+     "n": "98"
+    }
+   },
+   {
+    "fields": {
+     "n": "99"
+    }
+   },
+   {
+    "fields": {
+     "n": "100"
+    }
+   },
+   {
+    "fields": {
+     "n": "101"
+    }
+   },
+   {
+    "fields": {
+     "n": "102"
+    }
+   },
+   {
+    "fields": {
+     "n": "103"
+    }
+   },
+   {
+    "fields": {
+     "n": "104"
+    }
+   },
+   {
+    "fields": {
+     "n": "105"
+    }
+   },
+   {
+    "fields": {
+     "n": "106"
+    }
+   },
+   {
+    "fields": {
+     "n": "107"
+    }
+   },
+   {
+    "fields": {
+     "n": "108"
+    }
+   },
+   {
+    "fields": {
+     "n": "109"
+    }
+   },
+   {
+    "fields": {
+     "n": "110"
+    }
+   },
+   {
+    "fields": {
+     "n": "111"
+    }
+   },
+   {
+    "fields": {
+     "n": "112"
+    }
+   },
+   {
+    "fields": {
+     "n": "113"
+    }
+   },
+   {
+    "fields": {
+     "n": "114"
+    }
+   },
+   {
+    "fields": {
+     "n": "115"
+    }
+   },
+   {
+    "fields": {
+     "n": "116"
+    }
+   },
+   {
+    "fields": {
+     "n": "117"
+    }
+   },
+   {
+    "fields": {
+     "n": "118"
+    }
+   },
+   {
+    "fields": {
+     "n": "119"
+    }
+   },
+   {
+    "fields": {
+     "n": "120"
+    }
+   },
+   {
+    "fields": {
+     "n": "121"
+    }
+   },
+   {
+    "fields": {
+     "n": "122"
+    }
+   },
+   {
+    "fields": {
+     "n": "123"
+    }
+   },
+   {
+    "fields": {
+     "n": "124"
+    }
+   },
+   {
+    "fields": {
+     "n": "125"
+    }
+   },
+   {
+    "fields": {
+     "n": "126"
+    }
+   },
+   {
+    "fields": {
+     "n": "127"
+    }
+   },
+   {
+    "fields": {
+     "n": "128"
+    }
+   },
+   {
+    "fields": {
+     "n": "129"
+    }
+   },
+   {
+    "fields": {
+     "n": "130"
+    }
+   },
+   {
+    "fields": {
+     "n": "131"
+    }
+   },
+   {
+    "fields": {
+     "n": "132"
+    }
+   },
+   {
+    "fields": {
+     "n": "133"
+    }
+   },
+   {
+    "fields": {
+     "n": "134"
+    }
+   },
+   {
+    "fields": {
+     "n": "135"
+    }
+   },
+   {
+    "fields": {
+     "n": "136"
+    }
+   },
+   {
+    "fields": {
+     "n": "137"
+    }
+   },
+   {
+    "fields": {
+     "n": "138"
+    }
+   },
+   {
+    "fields": {
+     "n": "139"
+    }
+   },
+   {
+    "fields": {
+     "n": "140"
+    }
+   },
+   {
+    "fields": {
+     "n": "141"
+    }
+   },
+   {
+    "fields": {
+     "n": "142"
+    }
+   },
+   {
+    "fields": {
+     "n": "143"
+    }
+   },
+   {
+    "fields": {
+     "n": "144"
+    }
+   },
+   {
+    "fields": {
+     "n": "145"
+    }
+   },
+   {
+    "fields": {
+     "n": "146"
+    }
+   },
+   {
+    "fields": {
+     "n": "147"
+    }
+   },
+   {
+    "fields": {
+     "n": "148"
+    }
+   },
+   {
+    "fields": {
+     "n": "149"
+    }
+   },
+   {
+    "fields": {
+     "n": "150"
+    }
+   },
+   {
+    "fields": {
+     "n": "151"
+    }
+   },
+   {
+    "fields": {
+     "n": "152"
+    }
+   },
+   {
+    "fields": {
+     "n": "153"
+    }
+   },
+   {
+    "fields": {
+     "n": "154"
+    }
+   },
+   {
+    "fields": {
+     "n": "155"
+    }
+   },
+   {
+    "fields": {
+     "n": "156"
+    }
+   },
+   {
+    "fields": {
+     "n": "157"
+    }
+   },
+   {
+    "fields": {
+     "n": "158"
+    }
+   },
+   {
+    "fields": {
+     "n": "159"
+    }
+   },
+   {
+    "fields": {
+     "n": "160"
+    }
+   },
+   {
+    "fields": {
+     "n": "161"
+    }
+   },
+   {
+    "fields": {
+     "n": "162"
+    }
+   },
+   {
+    "fields": {
+     "n": "163"
+    }
+   },
+   {
+    "fields": {
+     "n": "164"
+    }
+   },
+   {
+    "fields": {
+     "n": "165"
+    }
+   },
+   {
+    "fields": {
+     "n": "166"
+    }
+   },
+   {
+    "fields": {
+     "n": "167"
+    }
+   },
+   {
+    "fields": {
+     "n": "168"
+    }
+   },
+   {
+    "fields": {
+     "n": "169"
+    }
+   },
+   {
+    "fields": {
+     "n": "170"
+    }
+   },
+   {
+    "fields": {
+     "n": "171"
+    }
+   },
+   {
+    "fields": {
+     "n": "172"
+    }
+   },
+   {
+    "fields": {
+     "n": "173"
+    }
+   },
+   {
+    "fields": {
+     "n": "174"
+    }
+   },
+   {
+    "fields": {
+     "n": "175"
+    }
+   },
+   {
+    "fields": {
+     "n": "176"
+    }
+   },
+   {
+    "fields": {
+     "n": "177"
+    }
+   },
+   {
+    "fields": {
+     "n": "178"
+    }
+   },
+   {
+    "fields": {
+     "n": "179"
+    }
+   },
+   {
+    "fields": {
+     "n": "180"
+    }
+   },
+   {
+    "fields": {
+     "n": "181"
+    }
+   },
+   {
+    "fields": {
+     "n": "182"
+    }
+   },
+   {
+    "fields": {
+     "n": "183"
+    }
+   },
+   {
+    "fields": {
+     "n": "184"
+    }
+   },
+   {
+    "fields": {
+     "n": "185"
+    }
+   },
+   {
+    "fields": {
+     "n": "186"
+    }
+   },
+   {
+    "fields": {
+     "n": "187"
+    }
+   },
+   {
+    "fields": {
+     "n": "188"
+    }
+   },
+   {
+    "fields": {
+     "n": "189"
+    }
+   },
+   {
+    "fields": {
+     "n": "190"
+    }
+   },
+   {
+    "fields": {
+     "n": "191"
+    }
+   },
+   {
+    "fields": {
+     "n": "192"
+    }
+   },
+   {
+    "fields": {
+     "n": "193"
+    }
+   },
+   {
+    "fields": {
+     "n": "194"
+    }
+   },
+   {
+    "fields": {
+     "n": "195"
+    }
+   },
+   {
+    "fields": {
+     "n": "196"
+    }
+   },
+   {
+    "fields": {
+     "n": "197"
+    }
+   },
+   {
+    "fields": {
+     "n": "198"
+    }
+   },
+   {
+    "fields": {
+     "n": "199"
+    }
+   },
+   {
+    "fields": {
+     "n": "200"
+    }
+   },
+   {
+    "fields": {
+     "n": "201"
+    }
+   }
+  ],
+  "ids": [
+   "c",
+   "d",
+   "e",
+   "f",
+   "g",
+   "h",
+   "i",
+   "j",
+   "k",
+   "l",
+   "m",
+   "n",
+   "o",
+   "p",
+   "q",
+   "r",
+   "s",
+   "t",
+   "u",
+   "v",
+   "w",
+   "x",
+   "y",
+   "z",
+   "{",
+   "|",
+   "}",
+   "~",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   " ",
+   "¡",
+   "¢",
+   "£",
+   "¤",
+   "¥",
+   "¦",
+   "§",
+   "¨",
+   "©",
+   "ª",
+   "«",
+   "¬",
+   "­",
+   "®",
+   "¯",
+   "°",
+   "±",
+   "²",
+   "³",
+   "´",
+   "µ",
+   "¶",
+   "·",
+   "¸",
+   "¹",
+   "º",
+   "»",
+   "¼",
+   "½",
+   "¾",
+   "¿",
+   "À",
+   "Á",
+   "Â",
+   "Ã",
+   "Ä",
+   "Å",
+   "Æ",
+   "Ç",
+   "È",
+   "É",
+   "Ê",
+   "Ë",
+   "Ì",
+   "Í",
+   "Î",
+   "Ï",
+   "Ð",
+   "Ñ",
+   "Ò",
+   "Ó",
+   "Ô",
+   "Õ",
+   "Ö",
+   "×",
+   "Ø",
+   "Ù",
+   "Ú",
+   "Û",
+   "Ü",
+   "Ý",
+   "Þ",
+   "ß",
+   "à",
+   "á",
+   "â",
+   "ã",
+   "ä",
+   "å",
+   "æ",
+   "ç",
+   "è",
+   "é",
+   "ê",
+   "ë",
+   "ì",
+   "í",
+   "î",
+   "ï",
+   "ð",
+   "ñ",
+   "ò",
+   "ó",
+   "ô",
+   "õ",
+   "ö",
+   "÷",
+   "ø",
+   "ù",
+   "ú",
+   "û",
+   "ü",
+   "ý",
+   "þ",
+   "ÿ",
+   "Ā",
+   "ā",
+   "Ă",
+   "ă",
+   "Ą",
+   "ą",
+   "Ć",
+   "ć",
+   "Ĉ",
+   "ĉ",
+   "Ċ",
+   "ċ",
+   "Č",
+   "č",
+   "Ď",
+   "ď",
+   "Đ",
+   "đ",
+   "Ē",
+   "ē",
+   "Ĕ",
+   "ĕ",
+   "Ė",
+   "ė",
+   "Ę",
+   "ę",
+   "Ě",
+   "ě",
+   "Ĝ",
+   "ĝ",
+   "Ğ",
+   "ğ",
+   "Ġ",
+   "ġ",
+   "Ģ",
+   "ģ",
+   "Ĥ",
+   "ĥ",
+   "Ħ",
+   "ħ",
+   "Ĩ",
+   "ĩ",
+   "Ī"
+  ]
+ },
+ {
+  "name": "an aggregate reads every event",
+  "query": "n=* | count()",
+  "covers": [
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-count.html",
+  "events": [
+   {
+    "fields": {
+     "n": "0"
+    }
+   },
+   {
+    "fields": {
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "n": "4"
+    }
+   },
+   {
+    "fields": {
+     "n": "5"
+    }
+   },
+   {
+    "fields": {
+     "n": "6"
+    }
+   },
+   {
+    "fields": {
+     "n": "7"
+    }
+   },
+   {
+    "fields": {
+     "n": "8"
+    }
+   },
+   {
+    "fields": {
+     "n": "9"
+    }
+   },
+   {
+    "fields": {
+     "n": "10"
+    }
+   },
+   {
+    "fields": {
+     "n": "11"
+    }
+   },
+   {
+    "fields": {
+     "n": "12"
+    }
+   },
+   {
+    "fields": {
+     "n": "13"
+    }
+   },
+   {
+    "fields": {
+     "n": "14"
+    }
+   },
+   {
+    "fields": {
+     "n": "15"
+    }
+   },
+   {
+    "fields": {
+     "n": "16"
+    }
+   },
+   {
+    "fields": {
+     "n": "17"
+    }
+   },
+   {
+    "fields": {
+     "n": "18"
+    }
+   },
+   {
+    "fields": {
+     "n": "19"
+    }
+   },
+   {
+    "fields": {
+     "n": "20"
+    }
+   },
+   {
+    "fields": {
+     "n": "21"
+    }
+   },
+   {
+    "fields": {
+     "n": "22"
+    }
+   },
+   {
+    "fields": {
+     "n": "23"
+    }
+   },
+   {
+    "fields": {
+     "n": "24"
+    }
+   },
+   {
+    "fields": {
+     "n": "25"
+    }
+   },
+   {
+    "fields": {
+     "n": "26"
+    }
+   },
+   {
+    "fields": {
+     "n": "27"
+    }
+   },
+   {
+    "fields": {
+     "n": "28"
+    }
+   },
+   {
+    "fields": {
+     "n": "29"
+    }
+   },
+   {
+    "fields": {
+     "n": "30"
+    }
+   },
+   {
+    "fields": {
+     "n": "31"
+    }
+   },
+   {
+    "fields": {
+     "n": "32"
+    }
+   },
+   {
+    "fields": {
+     "n": "33"
+    }
+   },
+   {
+    "fields": {
+     "n": "34"
+    }
+   },
+   {
+    "fields": {
+     "n": "35"
+    }
+   },
+   {
+    "fields": {
+     "n": "36"
+    }
+   },
+   {
+    "fields": {
+     "n": "37"
+    }
+   },
+   {
+    "fields": {
+     "n": "38"
+    }
+   },
+   {
+    "fields": {
+     "n": "39"
+    }
+   },
+   {
+    "fields": {
+     "n": "40"
+    }
+   },
+   {
+    "fields": {
+     "n": "41"
+    }
+   },
+   {
+    "fields": {
+     "n": "42"
+    }
+   },
+   {
+    "fields": {
+     "n": "43"
+    }
+   },
+   {
+    "fields": {
+     "n": "44"
+    }
+   },
+   {
+    "fields": {
+     "n": "45"
+    }
+   },
+   {
+    "fields": {
+     "n": "46"
+    }
+   },
+   {
+    "fields": {
+     "n": "47"
+    }
+   },
+   {
+    "fields": {
+     "n": "48"
+    }
+   },
+   {
+    "fields": {
+     "n": "49"
+    }
+   },
+   {
+    "fields": {
+     "n": "50"
+    }
+   },
+   {
+    "fields": {
+     "n": "51"
+    }
+   },
+   {
+    "fields": {
+     "n": "52"
+    }
+   },
+   {
+    "fields": {
+     "n": "53"
+    }
+   },
+   {
+    "fields": {
+     "n": "54"
+    }
+   },
+   {
+    "fields": {
+     "n": "55"
+    }
+   },
+   {
+    "fields": {
+     "n": "56"
+    }
+   },
+   {
+    "fields": {
+     "n": "57"
+    }
+   },
+   {
+    "fields": {
+     "n": "58"
+    }
+   },
+   {
+    "fields": {
+     "n": "59"
+    }
+   },
+   {
+    "fields": {
+     "n": "60"
+    }
+   },
+   {
+    "fields": {
+     "n": "61"
+    }
+   },
+   {
+    "fields": {
+     "n": "62"
+    }
+   },
+   {
+    "fields": {
+     "n": "63"
+    }
+   },
+   {
+    "fields": {
+     "n": "64"
+    }
+   },
+   {
+    "fields": {
+     "n": "65"
+    }
+   },
+   {
+    "fields": {
+     "n": "66"
+    }
+   },
+   {
+    "fields": {
+     "n": "67"
+    }
+   },
+   {
+    "fields": {
+     "n": "68"
+    }
+   },
+   {
+    "fields": {
+     "n": "69"
+    }
+   },
+   {
+    "fields": {
+     "n": "70"
+    }
+   },
+   {
+    "fields": {
+     "n": "71"
+    }
+   },
+   {
+    "fields": {
+     "n": "72"
+    }
+   },
+   {
+    "fields": {
+     "n": "73"
+    }
+   },
+   {
+    "fields": {
+     "n": "74"
+    }
+   },
+   {
+    "fields": {
+     "n": "75"
+    }
+   },
+   {
+    "fields": {
+     "n": "76"
+    }
+   },
+   {
+    "fields": {
+     "n": "77"
+    }
+   },
+   {
+    "fields": {
+     "n": "78"
+    }
+   },
+   {
+    "fields": {
+     "n": "79"
+    }
+   },
+   {
+    "fields": {
+     "n": "80"
+    }
+   },
+   {
+    "fields": {
+     "n": "81"
+    }
+   },
+   {
+    "fields": {
+     "n": "82"
+    }
+   },
+   {
+    "fields": {
+     "n": "83"
+    }
+   },
+   {
+    "fields": {
+     "n": "84"
+    }
+   },
+   {
+    "fields": {
+     "n": "85"
+    }
+   },
+   {
+    "fields": {
+     "n": "86"
+    }
+   },
+   {
+    "fields": {
+     "n": "87"
+    }
+   },
+   {
+    "fields": {
+     "n": "88"
+    }
+   },
+   {
+    "fields": {
+     "n": "89"
+    }
+   },
+   {
+    "fields": {
+     "n": "90"
+    }
+   },
+   {
+    "fields": {
+     "n": "91"
+    }
+   },
+   {
+    "fields": {
+     "n": "92"
+    }
+   },
+   {
+    "fields": {
+     "n": "93"
+    }
+   },
+   {
+    "fields": {
+     "n": "94"
+    }
+   },
+   {
+    "fields": {
+     "n": "95"
+    }
+   },
+   {
+    "fields": {
+     "n": "96"
+    }
+   },
+   {
+    "fields": {
+     "n": "97"
+    }
+   },
+   {
+    "fields": {
+     "n": "98"
+    }
+   },
+   {
+    "fields": {
+     "n": "99"
+    }
+   },
+   {
+    "fields": {
+     "n": "100"
+    }
+   },
+   {
+    "fields": {
+     "n": "101"
+    }
+   },
+   {
+    "fields": {
+     "n": "102"
+    }
+   },
+   {
+    "fields": {
+     "n": "103"
+    }
+   },
+   {
+    "fields": {
+     "n": "104"
+    }
+   },
+   {
+    "fields": {
+     "n": "105"
+    }
+   },
+   {
+    "fields": {
+     "n": "106"
+    }
+   },
+   {
+    "fields": {
+     "n": "107"
+    }
+   },
+   {
+    "fields": {
+     "n": "108"
+    }
+   },
+   {
+    "fields": {
+     "n": "109"
+    }
+   },
+   {
+    "fields": {
+     "n": "110"
+    }
+   },
+   {
+    "fields": {
+     "n": "111"
+    }
+   },
+   {
+    "fields": {
+     "n": "112"
+    }
+   },
+   {
+    "fields": {
+     "n": "113"
+    }
+   },
+   {
+    "fields": {
+     "n": "114"
+    }
+   },
+   {
+    "fields": {
+     "n": "115"
+    }
+   },
+   {
+    "fields": {
+     "n": "116"
+    }
+   },
+   {
+    "fields": {
+     "n": "117"
+    }
+   },
+   {
+    "fields": {
+     "n": "118"
+    }
+   },
+   {
+    "fields": {
+     "n": "119"
+    }
+   },
+   {
+    "fields": {
+     "n": "120"
+    }
+   },
+   {
+    "fields": {
+     "n": "121"
+    }
+   },
+   {
+    "fields": {
+     "n": "122"
+    }
+   },
+   {
+    "fields": {
+     "n": "123"
+    }
+   },
+   {
+    "fields": {
+     "n": "124"
+    }
+   },
+   {
+    "fields": {
+     "n": "125"
+    }
+   },
+   {
+    "fields": {
+     "n": "126"
+    }
+   },
+   {
+    "fields": {
+     "n": "127"
+    }
+   },
+   {
+    "fields": {
+     "n": "128"
+    }
+   },
+   {
+    "fields": {
+     "n": "129"
+    }
+   },
+   {
+    "fields": {
+     "n": "130"
+    }
+   },
+   {
+    "fields": {
+     "n": "131"
+    }
+   },
+   {
+    "fields": {
+     "n": "132"
+    }
+   },
+   {
+    "fields": {
+     "n": "133"
+    }
+   },
+   {
+    "fields": {
+     "n": "134"
+    }
+   },
+   {
+    "fields": {
+     "n": "135"
+    }
+   },
+   {
+    "fields": {
+     "n": "136"
+    }
+   },
+   {
+    "fields": {
+     "n": "137"
+    }
+   },
+   {
+    "fields": {
+     "n": "138"
+    }
+   },
+   {
+    "fields": {
+     "n": "139"
+    }
+   },
+   {
+    "fields": {
+     "n": "140"
+    }
+   },
+   {
+    "fields": {
+     "n": "141"
+    }
+   },
+   {
+    "fields": {
+     "n": "142"
+    }
+   },
+   {
+    "fields": {
+     "n": "143"
+    }
+   },
+   {
+    "fields": {
+     "n": "144"
+    }
+   },
+   {
+    "fields": {
+     "n": "145"
+    }
+   },
+   {
+    "fields": {
+     "n": "146"
+    }
+   },
+   {
+    "fields": {
+     "n": "147"
+    }
+   },
+   {
+    "fields": {
+     "n": "148"
+    }
+   },
+   {
+    "fields": {
+     "n": "149"
+    }
+   },
+   {
+    "fields": {
+     "n": "150"
+    }
+   },
+   {
+    "fields": {
+     "n": "151"
+    }
+   },
+   {
+    "fields": {
+     "n": "152"
+    }
+   },
+   {
+    "fields": {
+     "n": "153"
+    }
+   },
+   {
+    "fields": {
+     "n": "154"
+    }
+   },
+   {
+    "fields": {
+     "n": "155"
+    }
+   },
+   {
+    "fields": {
+     "n": "156"
+    }
+   },
+   {
+    "fields": {
+     "n": "157"
+    }
+   },
+   {
+    "fields": {
+     "n": "158"
+    }
+   },
+   {
+    "fields": {
+     "n": "159"
+    }
+   },
+   {
+    "fields": {
+     "n": "160"
+    }
+   },
+   {
+    "fields": {
+     "n": "161"
+    }
+   },
+   {
+    "fields": {
+     "n": "162"
+    }
+   },
+   {
+    "fields": {
+     "n": "163"
+    }
+   },
+   {
+    "fields": {
+     "n": "164"
+    }
+   },
+   {
+    "fields": {
+     "n": "165"
+    }
+   },
+   {
+    "fields": {
+     "n": "166"
+    }
+   },
+   {
+    "fields": {
+     "n": "167"
+    }
+   },
+   {
+    "fields": {
+     "n": "168"
+    }
+   },
+   {
+    "fields": {
+     "n": "169"
+    }
+   },
+   {
+    "fields": {
+     "n": "170"
+    }
+   },
+   {
+    "fields": {
+     "n": "171"
+    }
+   },
+   {
+    "fields": {
+     "n": "172"
+    }
+   },
+   {
+    "fields": {
+     "n": "173"
+    }
+   },
+   {
+    "fields": {
+     "n": "174"
+    }
+   },
+   {
+    "fields": {
+     "n": "175"
+    }
+   },
+   {
+    "fields": {
+     "n": "176"
+    }
+   },
+   {
+    "fields": {
+     "n": "177"
+    }
+   },
+   {
+    "fields": {
+     "n": "178"
+    }
+   },
+   {
+    "fields": {
+     "n": "179"
+    }
+   },
+   {
+    "fields": {
+     "n": "180"
+    }
+   },
+   {
+    "fields": {
+     "n": "181"
+    }
+   },
+   {
+    "fields": {
+     "n": "182"
+    }
+   },
+   {
+    "fields": {
+     "n": "183"
+    }
+   },
+   {
+    "fields": {
+     "n": "184"
+    }
+   },
+   {
+    "fields": {
+     "n": "185"
+    }
+   },
+   {
+    "fields": {
+     "n": "186"
+    }
+   },
+   {
+    "fields": {
+     "n": "187"
+    }
+   },
+   {
+    "fields": {
+     "n": "188"
+    }
+   },
+   {
+    "fields": {
+     "n": "189"
+    }
+   },
+   {
+    "fields": {
+     "n": "190"
+    }
+   },
+   {
+    "fields": {
+     "n": "191"
+    }
+   },
+   {
+    "fields": {
+     "n": "192"
+    }
+   },
+   {
+    "fields": {
+     "n": "193"
+    }
+   },
+   {
+    "fields": {
+     "n": "194"
+    }
+   },
+   {
+    "fields": {
+     "n": "195"
+    }
+   },
+   {
+    "fields": {
+     "n": "196"
+    }
+   },
+   {
+    "fields": {
+     "n": "197"
+    }
+   },
+   {
+    "fields": {
+     "n": "198"
+    }
+   },
+   {
+    "fields": {
+     "n": "199"
+    }
+   },
+   {
+    "fields": {
+     "n": "200"
+    }
+   },
+   {
+    "fields": {
+     "n": "201"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 202
+   }
+  ]
+ },
+ {
+  "name": "an event takes the first branch it meets",
+  "query": "case { x=a1 | y:=1 ; x=a* | y:=2 ; * | y:=3 } | y=3",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a1"
+    }
+   },
+   {
+    "fields": {
+     "x": "b2"
+    }
+   },
+   {
+    "fields": {
+     "x": "a2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b",
+   "d"
+  ]
+ },
+ {
+  "name": "the second branch of a case",
+  "query": "case { x=a1 | y:=1 ; x=a* | y:=2 ; * | y:=3 } | y=2",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a1"
+    }
+   },
+   {
+    "fields": {
+     "x": "b2"
+    }
+   },
+   {
+    "fields": {
+     "x": "a2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "c"
+  ]
+ },
+ {
+  "name": "an event no branch takes is dropped",
+  "query": "case { x=a* | y:=1 ; x=b* | y:=2 }",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a1"
+    }
+   },
+   {
+    "fields": {
+     "x": "b2"
+    }
+   },
+   {
+    "fields": {
+     "x": "a2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "a case of filters alone",
+  "query": "case { x=a* ; x=b* }",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a1"
+    }
+   },
+   {
+    "fields": {
+     "x": "b2"
+    }
+   },
+   {
+    "fields": {
+     "x": "a2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "match takes the first guard the field meets",
+  "query": "x match { \"a*\" => y:=1 ; /2$/ => y:=2 ; * => y:=3 } | y=2",
+  "covers": [
+   "statement::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a1"
+    }
+   },
+   {
+    "fields": {
+     "x": "b2"
+    }
+   },
+   {
+    "fields": {
+     "x": "a2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "the last guard of a match takes events without the field",
+  "query": "x match { \"a*\" => y:=1 ; /2$/ => y:=2 ; * => y:=3 } | y=3",
+  "covers": [
+   "statement::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a1"
+    }
+   },
+   {
+    "fields": {
+     "x": "b2"
+    }
+   },
+   {
+    "fields": {
+     "x": "a2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "d"
+  ]
+ },
+ {
+  "name": "two stars ask that the field is there",
+  "query": "x match { ** => * }",
+  "covers": [
+   "statement::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a1"
+    }
+   },
+   {
+    "fields": {
+     "x": "b2"
+    }
+   },
+   {
+    "fields": {
+     "x": "a2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "join keeps events whose key the subquery has",
+  "query": "t=main | join(query={t=side}, field=u)",
+  "covers": [
+   "function::join"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-join.html",
+  "events": [
+   {
+    "fields": {
+     "t": "main",
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {
+     "t": "main",
+     "u": "amy"
+    }
+   },
+   {
+    "fields": {
+     "t": "main"
+    }
+   },
+   {
+    "fields": {
+     "t": "side",
+     "u": "bob",
+     "dept": "it"
+    }
+   },
+   {
+    "fields": {
+     "t": "side",
+     "u": "bob",
+     "dept": "hr"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "t": "main",
+    "u": "bob"
+   }
+  ]
+ },
+ {
+  "name": "join adds a field of the subquery, empty where it lacks it",
+  "query": "t=main | join(query={t=side | groupBy(u)}, field=u, include=[dept]) | dept=\"\"",
+  "covers": [
+   "function::join"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-join.html",
+  "events": [
+   {
+    "fields": {
+     "t": "main",
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {
+     "t": "main",
+     "u": "amy"
+    }
+   },
+   {
+    "fields": {
+     "t": "main"
+    }
+   },
+   {
+    "fields": {
+     "t": "side",
+     "u": "bob",
+     "dept": "it"
+    }
+   },
+   {
+    "fields": {
+     "t": "side",
+     "u": "bob",
+     "dept": "hr"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:group_missing_key": 0
+   }
+  },
+  "rows": [
+   {
+    "t": "main",
+    "u": "bob",
+    "dept": ""
+   }
+  ]
+ },
+ {
+  "name": "a negated join keeps the events that match nothing",
+  "query": "t=main | !join(query={t=side}, field=u)",
+  "covers": [
+   "function::join"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-join.html",
+  "events": [
+   {
+    "fields": {
+     "t": "main",
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {
+     "t": "main",
+     "u": "amy"
+    }
+   },
+   {
+    "fields": {
+     "t": "main"
+    }
+   },
+   {
+    "fields": {
+     "t": "side",
+     "u": "bob",
+     "dept": "it"
+    }
+   },
+   {
+    "fields": {
+     "t": "side",
+     "u": "bob",
+     "dept": "hr"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "cql:join_missing_key": 0
+   }
+  }
+ },
+ {
+  "name": "selfJoinFilter keeps every event of a key that meets each clause",
+  "query": "selfJoinFilter(field=id, where=[{from=peter}, {to=paul}])",
+  "covers": [
+   "function::selfJoinFilter"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoinfilter.html",
+  "events": [
+   {
+    "fields": {
+     "id": "1",
+     "from": "peter"
+    }
+   },
+   {
+    "fields": {
+     "id": "1",
+     "to": "paul"
+    }
+   },
+   {
+    "fields": {
+     "id": "2",
+     "from": "peter"
+    }
+   },
+   {
+    "fields": {
+     "id": "1"
+    }
+   },
+   {
+    "fields": {
+     "from": "peter"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "d"
+  ]
+ },
+ {
+  "name": "selfJoinFilter with prefilter keeps the matching events only",
+  "query": "selfJoinFilter(field=id, where=[{from=peter}, {to=paul}], prefilter=true)",
+  "covers": [
+   "function::selfJoinFilter"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoinfilter.html",
+  "events": [
+   {
+    "fields": {
+     "id": "1",
+     "from": "peter"
+    }
+   },
+   {
+    "fields": {
+     "id": "1",
+     "to": "paul"
+    }
+   },
+   {
+    "fields": {
+     "id": "2",
+     "from": "peter"
+    }
+   },
+   {
+    "fields": {
+     "id": "1"
+    }
+   },
+   {
+    "fields": {
+     "from": "peter"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "match keeps the events the table has",
+  "query": "match(\"hosts.csv\", field=ip, include=host) | host=dns",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "ip": "1.1.1.1"
+    }
+   },
+   {
+    "fields": {
+     "ip": "2.2.2.2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "references": {
+    "hosts.csv": [
+     {
+      "ip": "1.1.1.1",
+      "host": "dns"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "match that is not strict keeps every event",
+  "query": "match(\"hosts.csv\", field=ip, include=host, strict=false)",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "ip": "1.1.1.1"
+    }
+   },
+   {
+    "fields": {
+     "ip": "2.2.2.2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ],
+  "environment": {
+   "references": {
+    "hosts.csv": [
+     {
+      "ip": "1.1.1.1",
+      "host": "dns"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "a negated match keeps the events the table lacks",
+  "query": "!match(\"hosts.csv\", field=ip)",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "ip": "1.1.1.1"
+    }
+   },
+   {
+    "fields": {
+     "ip": "2.2.2.2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ],
+  "environment": {
+   "references": {
+    "hosts.csv": [
+     {
+      "ip": "1.1.1.1",
+      "host": "dns"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "a defined table is read by match",
+  "query": "defineTable(query={t=def}, name=\"roles\", include=[u, role]) | t=use | match(\"roles\", field=u, include=role)",
+  "covers": [
+   "function::defineTable",
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-definetable.html",
+  "events": [
+   {
+    "fields": {
+     "t": "def",
+     "u": "bob",
+     "role": "admin"
+    }
+   },
+   {
+    "fields": {
+     "t": "use",
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {
+     "t": "use",
+     "u": "amy"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "t": "use",
+    "u": "bob",
+    "role": "admin"
+   }
+  ]
+ },
+ {
+  "name": "aggregate of a time column",
+  "query": "groupBy(u, function=selectLast([n]))",
+  "covers": [
+   "function::selectLast",
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectlast.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "n": "2"
+   }
+  ]
+ },
+ {
+  "name": "a capture of a filter that is one of two",
+  "query": "x=/a(?<g>\\d)/ or x=/b(?<g>\\d)/ | g=2",
+  "covers": [
+   "operator::regex",
+   "operator::or"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a1"
+    }
+   },
+   {
+    "fields": {
+     "x": "b2"
+    }
+   },
+   {
+    "fields": {
+     "x": "a2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "a filter on a field made by a function",
+  "query": "y := lower(x) | y=a*",
+  "covers": [
+   "function::lower"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-lower.html",
+  "events": [
+   {
+    "fields": {
+     "x": "AB"
+    }
+   },
+   {
+    "fields": {
+     "x": "BA"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a string function of a field through the shorthand",
+  "query": "x =~ in(values=[a1])",
+  "covers": [
+   "operator::=~"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a1"
+    }
+   },
+   {
+    "fields": {
+     "x": "b2"
+    }
+   },
+   {
+    "fields": {
+     "x": "a2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a negated function of a field through the shorthand",
+  "query": "x =~ !in(values=[a1])",
+  "covers": [
+   "operator::=~"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a1"
+    }
+   },
+   {
+    "fields": {
+     "x": "b2"
+    }
+   },
+   {
+    "fields": {
+     "x": "a2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b",
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "test keeps the events its expression is true for",
+  "query": "test(a > b)",
+  "covers": [
+   "function::test",
+   "operator::>"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-test.html",
+  "events": [
+   {
+    "fields": {
+     "a": "3",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "2",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "10",
+     "b": "9"
+    }
+   },
+   {
+    "fields": {
+     "a": "3"
+    }
+   },
+   {
+    "fields": {
+     "b": "2"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "a negated test keeps what test() does not",
+  "query": "!test(a > b)",
+  "covers": [
+   "function::test",
+   "operator::not"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-test.html",
+  "events": [
+   {
+    "fields": {
+     "a": "3",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "2",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "3"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "two nots are the filter itself",
+  "query": "not not a=1",
+  "covers": [
+   "operator::not"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1"
+    }
+   },
+   {
+    "fields": {
+     "a": "2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "three nots keep the rest, also an event without the field",
+  "query": "not not not a=1",
+  "covers": [
+   "operator::not"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1"
+    }
+   },
+   {
+    "fields": {
+     "a": "2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ }
+]
