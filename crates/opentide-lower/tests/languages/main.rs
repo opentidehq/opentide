@@ -7,6 +7,7 @@ mod cql;
 mod datadog;
 mod exabeam;
 mod falco;
+mod kql;
 mod powerquery;
 mod s1ql;
 mod spl;

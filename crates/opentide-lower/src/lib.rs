@@ -13,6 +13,7 @@ pub mod datadog;
 pub mod exabeam;
 pub mod falco;
 pub mod form;
+pub mod kql;
 pub mod profile;
 pub mod s1ql;
 pub mod seal;

@@ -21,6 +21,7 @@ opentide-datadog.workspace = true
 opentide-dataset.workspace = true
 opentide-exabeam.workspace = true
 opentide-falco.workspace = true
+opentide-kql.workspace = true
 opentide-mir.workspace = true
 opentide-parse.workspace = true
 opentide-s1ql.workspace = true
