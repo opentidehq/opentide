@@ -771,7 +771,10 @@ fn the_guard_does_not_reach_a_rule_only_a_displaced_entry_of_the_binding_names()
         tip_deploys: true,
         ..Given::default()
     };
-    for (own, moved) in [(Some("42"), vec!["30", "42", "99"]), (None, vec!["30", "99"])] {
+    for (own, moved) in [
+        (Some("42"), vec!["30", "42", "99"]),
+        (None, vec!["30", "99"]),
+    ] {
         let mut from = shard();
         from.set_sysdig(T, &sysdig_binding("99", Some("30")))
             .expect("sets");
