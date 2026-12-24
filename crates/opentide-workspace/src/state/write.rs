@@ -962,7 +962,8 @@ pub fn inflight_unbound(
 /// A pull or merge request run that took the shard's rule back from the rule
 /// of its own the inflight id record binds (sysdig-1.1 1.28) takes *change*
 /// off that binding's list, and the binding with it once no change is left
-/// ([`DeploymentRecord::release`]); the id it held, `None` when the record
+/// ([`DeploymentRecord::release`]), or only merged ones, whose rule the run
+/// retired with its own; the id it held, `None` when the record
 /// lists no such change there. The run retired that rule, unless the shard's
 /// binding still replaces one: then it left it on the tenant (sysdig-1.1
 /// 1.31), and the record lists it for the staging cleanup.
@@ -987,6 +988,13 @@ pub fn inflight_released(
     inflight_write(fs, workspace, object_uuid, |record| {
         let own = record.sysdig_binding(tenant);
         let released = record.release(platform, tenant, change);
+        // The run left its rule only for a replacement the shard's binding has
+        // pending, or for another open change: merged ones hold none, and the
+        // binding would name a rule the run deleted (#4942).
+        let merged = record.changes_of(platform, tenant).iter();
+        if released.is_some() && unfinished.is_none() && merged.clone().all(|held| held.merged) {
+            record.unbind(platform, tenant);
+        }
         if let (Some(own), Some(_)) = (own, &unfinished)
             && record.get(platform, tenant).is_none()
         {
@@ -2029,6 +2037,52 @@ mod inflight_tests {
             Some("43")
         );
         assert!(!path.exists());
+    }
+
+    /// #4942: merged changes hold no released binding, whose rule the run
+    /// retired. It stays for an open one, and while the shard's binding still
+    /// replaces a rule, since the run then left its own on the tenant.
+    #[test]
+    fn a_released_sysdig_binding_goes_with_its_merged_changes() {
+        use super::super::sysdig::Replaced;
+        use super::{inflight_released, inflight_sysdig};
+        for (open, pending, kept) in [
+            (None, None, &[][..]),
+            (Some(52), None, &[41, 52]),
+            (None, Some("41"), &[41]),
+        ] {
+            let case = format!("{open:?} {pending:?}");
+            let dir = tempfile::tempdir().unwrap();
+            let ws = dir.path();
+            let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
+            let mut production = sysdig("42", vec![101]);
+            production.recorded.replaces = pending.map(|id| Replaced::new(id, "Older"));
+            shard.set_sysdig("lab", &production).unwrap();
+            shard.save(&OsFs).unwrap();
+            let mut bound = sysdig("43", vec![102]);
+            bound.recorded.replaces = Some(Replaced::new("42", "Old"));
+            let mut merged = change(41);
+            merged.merged = true;
+            let changes = [Some(merged), open.map(change), Some(change(60))];
+            for change in changes.into_iter().flatten() {
+                let ended = OffTenant::default();
+                inflight_sysdig(&OsFs, ws, UUID, "lab", &bound, &ended, &change).unwrap();
+            }
+            let released = inflight_released(&OsFs, ws, UUID, "sysdig", "lab", &change(60));
+            assert_eq!(released.unwrap().as_deref(), Some("43"), "{case}");
+            let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+            let held = record.changes_of("sysdig", "lab").iter();
+            assert_eq!(held.map(|it| it.number).collect::<Vec<_>>(), kept, "{case}");
+            assert_eq!(
+                record.sysdig_binding("lab").is_some(),
+                !kept.is_empty(),
+                "{case}"
+            );
+            assert!(
+                super::sysdig_duplicates(&record, "lab").is_empty(),
+                "{case}"
+            );
+        }
     }
 
     /// sysdig-1.1 1.31 (#4603): while the shard's binding still replaces a

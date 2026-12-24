@@ -571,7 +571,8 @@ impl World {
     }
 
     /// Whether the copy pull requests deploy of *letter* on *tenant* is the one
-    /// production's shard binds, or replaces it when they merge.
+    /// production's shard binds, or replaces it when they merge; or stands beside
+    /// production's, which no shard binds.
     fn beside_production(&self, tenant: Tenant, letter: Letter) -> bool {
         let state = self.state_of(tenant, letter);
         let ids = |of: &'static str| {
@@ -582,10 +583,14 @@ impl World {
         };
         let production: BTreeSet<String> = ids("shard").map(|(id, _)| id).collect();
         let mut previews = ids("record");
-        !production.is_empty()
-            && previews.all(|(id, replaces)| {
-                production.contains(&id) || replaces.is_some_and(|id| production.contains(&id))
-            })
+        // Production's state is lost, or not written yet: its rule stands, and
+        // no pull request's rename may take another's copy away (#4943).
+        if production.is_empty() {
+            return tenant.takes_releases() && self.main.contains_key(&letter);
+        }
+        previews.all(|(id, replaces)| {
+            production.contains(&id) || replaces.is_some_and(|id| production.contains(&id))
+        })
     }
 
     /// Whether *ran*, the staging job of the pull request *number*, left
@@ -612,7 +617,9 @@ impl World {
             (*host, *rule) == (tenant.host, letter) && users.any(|user| *user != number)
         });
         let state = self.state_of(tenant, letter);
-        let production = state.iter().any(|(kind, ..)| *kind == "shard");
+        // Production's state may be lost, or not written yet (#4943).
+        let bound = state.iter().any(|(kind, ..)| *kind == "shard");
+        let production = bound || self.main.contains_key(&letter);
         skipped && shared && production && self.pipeline.platform.keeps_names
     }
 

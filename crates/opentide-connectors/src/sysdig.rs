@@ -2682,6 +2682,10 @@ async fn replace(
         outcome.warnings.push(record_shared(client, rule, &old.id));
         return Ok(());
     }
+    if lists_shared(client, rule, &old.id, copy.is_some()) {
+        outcome.warnings.push(left_shared(client, rule, &old));
+        return Ok(());
+    }
     // Asked before the first write: a rule that cannot be retired is not
     // replaced, rather than left beside its replacement.
     if client.kept.is_none() {
@@ -3050,6 +3054,20 @@ fn shared_replacement<'r>(
             && kept.id != old.id
             && (old.name != rule.name || old.tuning != rule.tuning)
     })
+}
+
+/// Whether the rule *found* by its marker would take the place of *old*, which
+/// another open change uses too, while no shard binds the rule
+/// ([`Client::unwritten`]). Either may be production's, so [`leave_pending`]
+/// claims neither and lists *old* for the cleanup, which would delete it when
+/// this change closes (#4943). A rule created keeps *old* as its `replaces`,
+/// and so does a tuning.
+fn lists_shared(client: &Client<'_>, rule: &RuleDeploy, old: &str, found: bool) -> bool {
+    found
+        && !rule.tuning
+        && client.unwritten()
+        && !client.shared_with.is_empty()
+        && client.record_bound.as_deref() == Some(old)
 }
 
 /// Whether a new rule for *old*, the one the shard binds (renamed, or gone
