@@ -77,8 +77,9 @@ pub(super) fn sysdig_named(
 /// *status* in a run of *runs*: its own, and in a `RELEASE` run the one
 /// `[promotion]` moves it to, since the push that merged the rule deploys it
 /// under that one, and a push that failed left the file as it was (#4643).
-/// On a platform that keeps no id nothing but the rule's address says whose
-/// a copy is, so one whose promotion is still to come is production's.
+/// Such a push may have created the rule and not written its shard, so while
+/// no shard binds the rule, as on a platform that keeps no id, one whose
+/// promotion is still to come is production's.
 /// A status that deletes the rule is none of them (#4645).
 ///
 /// # Errors
@@ -106,6 +107,49 @@ pub(super) fn production_statuses(
         }
     }
     Ok(deployed)
+}
+
+/// Whether *rules*, a tip's, route the rule *uuid* to *tenant* of *platform*
+/// in a run of *runs* (`[RELEASE]`: production deploys it there;
+/// `[PREVIEW]`: it still targets a `PREVIEW`-only tenant), under a status
+/// production deploys it by ([`production_statuses`]) and as a rule that *is*
+/// the one asked for, read under that status.
+///
+/// # Errors
+///
+/// A status maps to no strategy, or *is* cannot tell: the caller cannot
+/// either, and fails closed.
+pub(crate) fn routed(
+    compile: &opentide_compile::Context<'_>,
+    rules: &[Rule],
+    uuid: &str,
+    (platform, tenant): (&str, &str),
+    runs: &[StatusStrategy],
+    is: &dyn Fn(&Rule) -> Answer,
+) -> Answer {
+    let key = PlatformKey::new(platform);
+    let tenants: Vec<_> = opentide_compile::plan::tenants(compile.config, &key)
+        .iter()
+        .map(opentide_compile::plan::Tenant::from_config)
+        .collect();
+    for rule in rules.iter().filter(|rule| rule.uuid == uuid) {
+        let Some(block) = rule.block(platform) else {
+            continue;
+        };
+        let status = opentide_compile::deploy::status(block).unwrap_or_default();
+        for (status, strategy) in production_statuses(compile, platform, &status, runs)? {
+            // As the generated pipelines' runs route it: they never pass
+            // `--wide`, which would take a rule of any status.
+            let reached =
+                opentide_compile::plan::rule_tenants(&tenants, block, strategy, runs, false);
+            if is(&modifiers::with_status(rule, &key, &status))?
+                && reached.iter().any(|reached| reached.name == tenant)
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Whether one of *rules* is the rule *uuid* with a *platform* block that
