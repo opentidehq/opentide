@@ -386,7 +386,7 @@ pub fn analyze_queries(host: &dyn WorkspaceHost, text: &str) -> Vec<QueryReport>
         .map(|query| QueryReport {
             placeholder: crate::tide::is_placeholder_query(text, &query.query),
             language: query.query.language,
-            platform: query.query.platform,
+            platform: query.query.platform.as_str().to_owned(),
             field_path: query.query.field_path,
             range: lines.range(query.query.host_span),
             diagnostics: query.diagnostics,
@@ -975,7 +975,7 @@ pub fn hover(
 /// against the workspace's macros (splunk-macros-1.0).
 fn splunk_rule_query(inj: &crate::tide::InjectedQuery) -> bool {
     inj.language == LanguageId::Spl
-        && inj.platform == "splunk"
+        && inj.platform == PlatformId::Splunk
         && inj.field_path.first().map(String::as_str) == Some("configurations")
 }
 
@@ -1240,7 +1240,7 @@ mod tests {
         let is = |language, platform: &str, first: &str| {
             splunk_rule_query(&crate::tide::InjectedQuery {
                 language,
-                platform: platform.to_owned(),
+                platform: PlatformId::parse(platform).unwrap(),
                 field_path: vec![first.to_owned(), platform.to_owned(), "query".to_owned()],
                 inner: "x".into(),
                 host_map: vec![0].into(),
@@ -1734,7 +1734,7 @@ detection_model: 00000000-0000-4000-8002-000000000001
         let (inj, _) = crate::tide::injection_at_offset(rule, at).unwrap();
         assert!(splunk_rule_query(&inj));
         let mut other = inj.clone();
-        other.platform = "sentinel".to_owned();
+        other.platform = PlatformId::Sentinel;
         assert!(!splunk_rule_query(&other));
         let mut other = inj.clone();
         other.language = LanguageId::Kql;

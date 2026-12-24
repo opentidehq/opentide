@@ -30,6 +30,7 @@
     missing_docs,
     reason = "imported from language-server with public items undocumented: crates/AGENTS.md, Lints"
 )]
+use opentide_core::platform::PlatformId;
 use opentide_core::{Severity, codes};
 use std::collections::BTreeMap;
 
@@ -575,7 +576,9 @@ impl opentide_highlight::QueryEngine for Engine {
 /// so it is checked as the block checks it; anything else is a raw `.falco`
 /// file.
 fn setting_context(setting: &opentide_highlight::Setting<'_>) -> Context {
-    if setting.platform == "sysdig" && setting.profile == opentide_highlight::Profile::Rule {
+    if PlatformId::parse(setting.platform) == Some(PlatformId::Sysdig)
+        && setting.profile == opentide_highlight::Profile::Rule
+    {
         Context {
             sysdig: true,
             append: Some(false),

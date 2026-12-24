@@ -146,7 +146,9 @@ pub fn declared_fields<S: AsRef<str>>(indices: &[S]) -> BTreeMap<String, Option<
         .map(|n| n.rsplit_once(':').map_or(n, |(_, n)| n))
         .collect();
     let mut out = BTreeMap::new();
-    let mut sources: Vec<_> = datasets.sources_with_columns("elastic").collect();
+    let mut sources: Vec<_> = datasets
+        .sources_with_columns(PlatformId::Elastic.as_str())
+        .collect();
     sources.sort_by_key(|s| s.name.contains('*'));
     for source in sources {
         if !read
@@ -453,7 +455,7 @@ pub fn index_not_declared(name: &str, range: Range) -> Option<Diagnostic> {
         return None;
     }
     let bare = name.split_once("::").map_or(name, |(n, _)| n);
-    let status = datasets::current().status("elastic", bare);
+    let status = datasets::current().status(PlatformId::Elastic.as_str(), bare);
     (status == datasets::Declaration::Undeclared).then(|| {
         Diagnostic::warning(
             codes::ELASTIC_DATASET_NOT_DECLARED,

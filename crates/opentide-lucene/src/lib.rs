@@ -79,6 +79,7 @@ pub fn debug_roundtrip(source: &str) -> (String, Vec<opentide_parse::ErrorKind>)
 #[doc(hidden)]
 pub const DEBUG_MAX_DEPTH: u32 = parser::MAX_DEPTH;
 
+use opentide_core::platform::PlatformId;
 use opentide_core::text::cut;
 
 use tree::Tree;
@@ -111,10 +112,24 @@ impl Dialect {
     /// `carbon_black_cloud` and `graylog` have their own, every other
     /// platform (and none) is Elastic's.
     pub fn for_platform(platform: &str) -> Self {
-        match platform {
-            "carbon_black_cloud" => Dialect::CarbonBlack,
-            "graylog" => Dialect::Graylog,
-            _ => Dialect::Elastic,
+        match PlatformId::parse(platform) {
+            Some(PlatformId::CarbonBlackCloud) => Dialect::CarbonBlack,
+            Some(PlatformId::Graylog) => Dialect::Graylog,
+            Some(
+                PlatformId::Sentinel
+                | PlatformId::MicrosoftDefender
+                | PlatformId::Splunk
+                | PlatformId::SentinelOne
+                | PlatformId::Crowdstrike
+                | PlatformId::Harfanglab
+                | PlatformId::Elastic
+                | PlatformId::Sysdig
+                | PlatformId::Bitdefender
+                | PlatformId::Exabeam
+                | PlatformId::GoogleSecops
+                | PlatformId::Datadog,
+            )
+            | None => Dialect::Elastic,
         }
     }
 }
