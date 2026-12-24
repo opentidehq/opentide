@@ -284,8 +284,9 @@ pub fn draw(platform: &str, layout: Layout, seed: u64, steps: usize) -> Vec<Op> 
     let place = layouts.take_while(|other| **other != layout).count() as u64;
     // Every history starts with a rule to work on.
     let mut history = vec![Op::Push(1, Letter('a'), Change::New)];
-    let number = 2 * (Layout::ALL.len() as u64 * seed + place);
-    for number in number..number + 2 {
+    // Half the kinds apart: each layout plays every kind in nine histories.
+    let number = seed + place;
+    for number in [number, number + 9] {
         history.extend(dealt(dice, number, tenants));
     }
     while history.len() < steps {

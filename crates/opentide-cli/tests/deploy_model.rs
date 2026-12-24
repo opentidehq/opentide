@@ -181,10 +181,25 @@ fn broken_counting(
     Some(Broken { law, how, story })
 }
 
-/// The bug of [`KNOWN`] that *broken* shows, after *history* on *platform*.
-fn known(platform: &Platform, history: &[Op], broken: &Broken) -> Option<&'static Known> {
+/// The bug of [`KNOWN`] that *broken* shows, after *history* on *platform*:
+/// without any one kind of step the bug takes, the history does not show it.
+fn known(
+    platform: &'static Platform,
+    layout: Layout,
+    history: &[Op],
+    found: &Broken,
+) -> Option<&'static Known> {
     let mut known = KNOWN.iter();
-    known.find(|known| known.explains(platform, history, &broken.how))
+    known.find(|known| {
+        let needed = ops::history(known.history).into_iter().map(Op::kind);
+        let mut needed = needed.filter(|kind| !matches!(*kind, "new" | "close"));
+        known.explains(platform, history, &found.how)
+            && needed.all(|kind| {
+                let others = history.iter().copied().filter(|op| op.kind() != kind);
+                let without = broken(platform, layout, &others.collect::<Vec<_>>());
+                without.is_none_or(|it| !known.says.iter().all(|part| it.how.contains(part)))
+            })
+    })
 }
 
 /// The shortest history found by dropping steps one at a time while it
@@ -201,7 +216,7 @@ fn shrink(
         let mut shorter = history.clone();
         shorter.remove(at);
         let same = broken(platform, layout, &shorter).filter(|broken| {
-            broken.law == found.law && known(platform, &shorter, broken).is_none()
+            broken.law == found.law && known(platform, layout, &shorter, broken).is_none()
         });
         if let Some(broken) = same {
             (history, found) = (shorter, broken);
@@ -232,7 +247,7 @@ fn random_histories_keep_the_laws(platform: &'static Platform) {
             let Some(broken) = broken_counting(platform, layout, &history, &mut applied) else {
                 continue;
             };
-            if let Some(known) = known(platform, &history, &broken) {
+            if let Some(known) = known(platform, layout, &history, &broken) {
                 println!("{layout:?}, seed {seed}: known. {}", known.bug);
                 continue;
             }

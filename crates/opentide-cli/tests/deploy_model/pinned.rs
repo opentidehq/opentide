@@ -22,7 +22,7 @@ pub struct Known {
 
 /// The bugs the model knows. When one is fixed its history keeps the laws,
 /// `known_failures_still_fail` fails, and the entry moves to [`FIXED`].
-pub const KNOWN: [Known; 4] = [
+pub const KNOWN: [Known; 6] = [
     Known {
         bug: "A deploy replaces a saved search a person made under the rule's name, and says it \
           updated it (#4653): Splunk is written by name, whoever's the search is \
@@ -36,25 +36,6 @@ pub const KNOWN: [Known; 4] = [
         says: &[
             "the rule a person made changed",
             "\"description\":\"Finds a process.",
-        ],
-    },
-    Known {
-        bug: "A closed pull request's rule runs on for good (#4678). A person deleted \
-              production's copy, the pull request's run made the rule again under a new id, and \
-              the cleanup leaves it as the default branch's (`guarded` in \
-              crates/opentide-workspace/src/state/retire.rs), though the shard still binds the \
-              old id: no state names the copy.",
-        platforms: &[&SENTINEL_ONE, &GRAYLOG],
-        layout: Layout::Shared,
-        history: "push 1: new a
-                  merge 1
-                  a person deletes a on tenant 0
-                  push 2: edit a
-                  close 2",
-        says: &[
-            "no deployment state names this copy",
-            "left (left)",
-            "deployed by the default branch",
         ],
     },
     Known {
@@ -93,6 +74,41 @@ pub const KNOWN: [Known; 4] = [
             "expected: nothing",
         ],
     },
+    Known {
+        bug: "Retiring a rule deletes the saved search a person made under its name (#4653, as \
+              above).",
+        platforms: &[&SPLUNK],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  a person creates a on tenant 1
+                  push 1: retire a
+                  merge 1",
+        says: &["the rule a person made changed", "now:  gone"],
+    },
+    Known {
+        bug: "A rule stays on production when its first deploy there failed half way and its file \
+              is deleted later (#4709): the file still says `DEVELOPMENT`, so `--prune` deletes \
+              staging's copy only (docs/cli/deploy.md: \"retired on the tenants it reached\").",
+        platforms: &[&SPLUNK],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  next job: request 3 refused
+                  merge 1
+                  push 1: delete file a
+                  merge 1",
+        says: &["production: no deployment state names this copy"],
+    },
+    Known {
+        bug: "The same on Elastic (#4709), when the first deploy got no answer.",
+        platforms: &[&ELASTIC],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  next job: request 1 unanswered
+                  merge 1
+                  push 1: delete file a
+                  merge 1",
+        says: &["production: no deployment state names this copy"],
+    },
 ];
 
 impl Known {
@@ -123,7 +139,7 @@ pub struct Fixed {
 }
 
 /// Fixed bugs, each with the history it came down to. The random histories
-/// found the first four themselves. The other five were put back by hand,
+/// found the first five themselves. The other five were put back by hand,
 /// alone, to see that a pull request's histories find them. To put one of
 /// those back again, in their order:
 ///
@@ -133,7 +149,7 @@ pub struct Fixed {
 /// - revert #4631;
 /// - answer SentinelOne's lookup by marker with an empty listing (`find` in
 ///   its `Deployer::deploy`).
-pub const FIXED: [Fixed; 9] = [
+pub const FIXED: [Fixed; 10] = [
     Fixed {
         bug: "The daily cleanup deleted a merged rule whose production job had failed (#4643).",
         platforms: &[&ELASTIC, &SPLUNK],
@@ -171,6 +187,17 @@ pub const FIXED: [Fixed; 9] = [
         history: "push 1: new a
                   next job: request 5 refused
                   push 1: rename 2 a",
+    },
+    Fixed {
+        bug: "A closed pull request's rule ran on for good, named by no state, when a person had \
+              deleted production's copy and the pull request's run made it again (#4678).",
+        platforms: &[&SENTINEL_ONE, &GRAYLOG],
+        layout: Layout::Shared,
+        history: "push 1: new a
+                  merge 1
+                  a person deletes a on tenant 0
+                  push 2: edit a
+                  close 2",
     },
     Fixed {
         bug: "Every deploy of a new rule failed: the lookup by marker read a member of the \

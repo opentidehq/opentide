@@ -249,7 +249,9 @@ impl World {
     /// Runs *job*, and notes what it settled and what it left open.
     fn run(&mut self, job: Job) -> Ran {
         let ran = self.pipeline.run(job);
-        let settled = ran.succeeded && ran.met.is_none();
+        // A job that says it succeeded is taken at its word, though a tenant
+        // refused a request: no person runs it again.
+        let settled = ran.succeeded && matches!(ran.met, None | Some(Trouble::Refused));
         match &ran.job {
             Job::Production { letters, .. } => {
                 for letter in letters {
@@ -323,10 +325,9 @@ impl World {
             return;
         };
         let address = self.pipeline.platform.address;
-        // An address production deploys is not listed.
-        let listed = !(matches!(address, Address::Derived(_))
-            && tenant.takes_releases()
-            && self.main.contains_key(&letter));
+        // A copy production deploys is not listed: it is at the address the
+        // file derives, or the shard binds its id.
+        let listed = !(tenant.takes_releases() && self.main.contains_key(&letter));
         let staged = self.staged.entry((tenant.host, letter)).or_default();
         let moves = match (address, &staged.rule) {
             (Address::Recorded, _) => Some(false),
