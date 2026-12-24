@@ -1,0 +1,1 @@
+- **Calculated fields removed from a scheduled Datadog rule are removed on the tenant** ([#4778](https://github.com/opentidehq/opentide/issues/4778)). `opentide deploy` left them out of the update when the rule kept its `schedule`, and Datadog keeps what an update leaves out: the old fields stayed, and every deploy rewrote the rule.

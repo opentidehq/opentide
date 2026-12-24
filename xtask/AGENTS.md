@@ -62,7 +62,7 @@ The last column says who runs a command: `rust-tests`, `lint`, … are jobs of `
 |---|---|---|
 | `corpus generate` | Writes the heavy workspace for a seed ([`tests/corpora/README.md`](../tests/corpora/README.md)) | benchmarks |
 | `corpus faults --check` | Runs each fault kind through the command line: exactly its expected codes | nightly |
-| `corpus coverage --check` | Fails when `COVERAGE.md`, the codes the fault catalogue covers, is stale | nightly |
+| `corpus coverage --check` | Fails when `COVERAGE.md`, the codes the fault catalogue covers, is stale | `rust-tests`, quick, nightly |
 | `corpus clean` | Runs `validate` and `lint` on a workspace that must have no finding | by hand |
 | `lsp parity --corpus faults` | The language server publishes what `validate` finds, for each fault kind | nightly, full |
 | `conformance` | The Rust, Python and Node SDKs write identical documents ([`README`](../tests/conformance/README.md)) | nightly |
