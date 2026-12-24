@@ -5,8 +5,10 @@
 //! Graylog compares a string field with case and has no flag, so a string is
 //! an anchored regular expression with both cases of each letter. Carbon Black
 //! Cloud does not document which fields are tokenised, so a string could match
-//! a part of a value, nor whether a watchlist reads an escaped network: only
-//! numbers and booleans are written.
+//! a part of a value: of the other values only numbers and booleans are
+//! written. A network is written in the one form Carbon Black documents, on
+//! the netconn address fields (`netconn_ipv4:192.168.0.0/24`,
+//! `netconn_ipv6:"2001:db8::/127"`).
 //!
 //! Verus: out of scope (rule 5): writes each value as Graylog's and Carbon Black's undocumented search syntax is read today, held by the spec's goldens
 
@@ -20,6 +22,22 @@ use super::{Refusal, Term};
 /// The longest regular expression OpenSearch runs by default
 /// (`index.max_regex_length`).
 const LONGEST_REGEX: usize = 1000;
+
+/// The Carbon Black Cloud fields that take an IPv4 network.
+const CB_IPV4_FIELDS: [&str; 4] = [
+    "netconn_ipv4",
+    "netconn_local_ipv4",
+    "netconn_remote_ipv4",
+    "netconn_proxy_ipv4",
+];
+
+/// The Carbon Black Cloud fields that take an IPv6 network.
+const CB_IPV6_FIELDS: [&str; 4] = [
+    "netconn_ipv6",
+    "netconn_local_ipv6",
+    "netconn_remote_ipv6",
+    "netconn_proxy_ipv6",
+];
 
 pub(super) fn assemble(base: &str, terms: &[Term<'_>]) -> String {
     super::expression(base, "AND NOT (", terms)
@@ -105,11 +123,7 @@ fn carbon_black(condition: &Condition) -> Result<String, Refusal> {
         )
     };
     let parts = match &condition.operator {
-        Operator::Cidr(_) => {
-            return Err(Refusal::operator(
-                "`cidr`: whether a watchlist reads an escaped network is not verified".to_owned(),
-            ));
-        }
+        Operator::Cidr(ranges) => networks(field, ranges)?,
         Operator::Is(values) => values
             .iter()
             .map(|value| match value {
@@ -124,9 +138,38 @@ fn carbon_black(condition: &Condition) -> Result<String, Refusal> {
     Ok(super::any_of(&parts, " OR "))
 }
 
+/// Each of `ranges` as Carbon Black writes a network on `field`.
+fn networks(field: &str, ranges: &[String]) -> Result<Vec<String>, Refusal> {
+    let v6 = CB_IPV6_FIELDS.contains(&field);
+    if !v6 && !CB_IPV4_FIELDS.contains(&field) {
+        return Err(Refusal::operator(format!(
+            "`cidr` on `{field}`: a network is searched only on the netconn address fields \
+             ({}, {})",
+            CB_IPV4_FIELDS.join(", "),
+            CB_IPV6_FIELDS.join(", ")
+        )));
+    }
+    ranges
+        .iter()
+        .map(|range| match (v6, range.contains(':')) {
+            (false, false) => Ok(format!("{field}:{range}")),
+            (true, true) => Ok(format!("{field}:\"{range}\"")),
+            (false, true) => Err(Refusal::operator(format!(
+                "an IPv6 range on `{field}`, which holds IPv4 addresses"
+            ))),
+            (true, false) => Err(Refusal::operator(format!(
+                "an IPv4 range on `{field}`, which holds IPv6 addresses"
+            ))),
+        })
+        .collect()
+}
+
 /// Why `raw` is no filter.
-pub(super) fn raw_fault(raw: &str) -> Option<(&'static str, String)> {
-    super::expression_fault(raw, "Lucene", opentide_lucene::parses)
+pub(super) fn raw_fault(platform: PlatformId, raw: &str) -> Option<(&'static str, String)> {
+    let dialect = Dialect::for_platform(platform.as_str());
+    super::expression_fault(raw, "Lucene", |raw| {
+        opentide_lucene::parses_dialect(raw, dialect)
+    })
 }
 
 /// The errors the language check finds in `query`, by code and message.

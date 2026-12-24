@@ -655,7 +655,7 @@ impl Language {
                 filters::filter_fault(raw).map(|fault| (codes::EXCLUSION_NOT_A_FILTER, fault))
             }
             Self::Spl => spl::raw_fault(raw),
-            Self::Lucene(_) => lucene::raw_fault(raw),
+            Self::Lucene(platform) => lucene::raw_fault(platform, raw),
             Self::Datadog => datadog::raw_fault(raw),
             Self::Yaral => yaral::raw_fault(raw),
             Self::Esql => esql::raw_fault(raw),

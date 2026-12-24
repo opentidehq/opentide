@@ -168,7 +168,7 @@ fn graylog_goldens() {
 
 #[test]
 fn carbon_black_cloud_goldens() {
-    let found = mismatches(CARBON_BLACK, PlatformId::CarbonBlackCloud, 15);
+    let found = mismatches(CARBON_BLACK, PlatformId::CarbonBlackCloud, 17);
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 

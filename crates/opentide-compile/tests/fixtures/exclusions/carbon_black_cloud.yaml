@@ -51,7 +51,7 @@ cases:
     match:
     - field: netconn_ipv4
       cidr: 10.20.0.0/24
-  refused: exclusion_operator_unsupported
+  compiled: (process_cmdline:powershell* AND netconn_count:[1 TO *]) AND NOT ((netconn_ipv4:10.20.0.0/24))
 - name: cidr-list
   exclusions:
   - name: scanner-ranges
@@ -60,13 +60,27 @@ cases:
       cidr:
       - 10.20.0.0/24
       - 192.0.2.16/28
-  refused: exclusion_operator_unsupported
+  compiled: (process_cmdline:powershell* AND netconn_count:[1 TO *]) AND NOT (((netconn_ipv4:10.20.0.0/24 OR netconn_ipv4:192.0.2.16/28)))
 - name: cidr-ipv6
   exclusions:
   - name: scanner-v6
     match:
     - field: netconn_ipv4
       cidr: 2001:db8::/32
+  refused: exclusion_operator_unsupported
+- name: cidr-ipv6-field
+  exclusions:
+  - name: scanner-v6
+    match:
+    - field: netconn_remote_ipv6
+      cidr: 2001:db8::/32
+  compiled: (process_cmdline:powershell* AND netconn_count:[1 TO *]) AND NOT ((netconn_remote_ipv6:"2001:db8::/32"))
+- name: cidr-not-an-address-field
+  exclusions:
+  - name: lab-devices
+    match:
+    - field: device_internal_ip
+      cidr: 10.20.0.0/24
   refused: exclusion_operator_unsupported
 - name: three-conditions
   exclusions:
