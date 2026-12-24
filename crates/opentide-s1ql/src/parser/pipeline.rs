@@ -32,41 +32,41 @@ pub(crate) const EXPECTED_COUNT: &str = "expected the number of rows";
 pub(crate) const SUBQUERY_FIELD: &str =
     "a subquery stands after one field name: `field in (filter | group 1 by field)`";
 
-/// The words that end an expression in a stage, as a set.
+/// The words that end an expression in a stage: which of them, by the stage.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Words(u8);
+pub(super) enum Words {
+    /// No word ends one.
+    #[default]
+    Nothing,
+    /// The `by` of `group` and `top`.
+    By,
+    /// The direction after a key of `sort`.
+    Direction,
+    /// The `where` of an aggregate.
+    Where,
+    /// What can follow the value of `transpose`.
+    Transpose,
+}
 
 impl Words {
-    pub(super) const NONE: Self = Self(0);
-    const BY: Self = Self(1);
-    const FROM: Self = Self(1 << 1);
-    const ON: Self = Self(1 << 2);
-    const WHERE: Self = Self(1 << 3);
-    const WITH_TOTALS: Self = Self(1 << 4);
-    const LIMIT: Self = Self(1 << 5);
-    const DIRECTION: Self = Self(1 << 6);
-    /// What can follow the value of `transpose`.
-    const TRANSPOSE: Self = Self(Self::ON.0 | Self::WITH_TOTALS.0 | Self::LIMIT.0);
-
-    /// The words of the set, each with its bit.
-    const SPELLED: [(&str, Self); 8] = [
-        ("by", Self::BY),
-        ("from", Self::FROM),
-        ("on", Self::ON),
-        ("where", Self::WHERE),
-        ("with_totals", Self::WITH_TOTALS),
-        ("limit", Self::LIMIT),
-        ("asc", Self::DIRECTION),
-        ("desc", Self::DIRECTION),
-    ];
+    /// The words of the set, as written in the stage.
+    const fn spelled(self) -> &'static [&'static str] {
+        match self {
+            Self::Nothing => &[],
+            Self::By => &["by"],
+            Self::Direction => &["asc", "desc"],
+            Self::Where => &["where"],
+            Self::Transpose => &["on", "with_totals", "limit"],
+        }
+    }
 
     /// Whether the word the parser is at is one of the set.
     pub(super) fn holds(self, p: &Parser<'_>) -> bool {
-        self != Self::NONE
-            && kind(p, 0) == K::IDENT
-            && Self::SPELLED.iter().any(|(word, bit)| {
-                self.0 & bit.0 != 0 && p.current_text().eq_ignore_ascii_case(word)
-            })
+        kind(p, 0) == K::IDENT
+            && self
+                .spelled()
+                .iter()
+                .any(|word| p.current_text().eq_ignore_ascii_case(word))
     }
 }
 
@@ -154,7 +154,8 @@ fn head(p: &mut Parser<'_>) -> K {
         return K::UNKNOWN_STAGE;
     }
     let kinds = (0..2).take_while(|&i| join_kind(p, i)).count();
-    if kinds > 0 && kind(p, kinds) == K::IDENT && is(p.nth_text(kinds), "join") {
+    // They are the kinds of a `join` only: before anything else the first is the command.
+    if is(p.nth_text(kinds), "join") {
         for _ in 0..kinds {
             p.bump_as(K::JOIN_KIND.raw());
         }
@@ -271,7 +272,7 @@ impl Body {
                 Next::By => {
                     if at_word(p, "by") {
                         self.clause = Some(clause(p, K::BY_KW));
-                        stack.ctx.stops = Words::NONE;
+                        stack.ctx.stops = Words::Nothing;
                         (Next::Assignment, None)
                     } else {
                         (Next::Done, None)
@@ -285,7 +286,7 @@ impl Body {
                     (Next::Sorted, value(p, stack.ctx, EXPECTED_VALUE))
                 }
                 Next::Sorted => {
-                    if Words::DIRECTION.holds(p) {
+                    if Words::Direction.holds(p) {
                         p.bump_as(K::DIRECTION.raw());
                     }
                     self.close_item(p, K::SORT_KEY);
@@ -361,7 +362,7 @@ impl Body {
             }
             K::COMPARE_STAGE => (Next::Assignment, None),
             K::GROUP_STAGE => {
-                ctx.stops = Words::BY;
+                ctx.stops = Words::By;
                 if at_word(p, "by") && kind(p, 1) != K::EQ {
                     (Next::By, None)
                 } else {
@@ -369,14 +370,14 @@ impl Body {
                 }
             }
             K::TOP_STAGE => {
-                ctx.stops = Words::BY;
+                ctx.stops = Words::By;
                 if !p.eat(K::NUMBER.raw()) {
                     fail(p, *ctx, EXPECTED_COUNT);
                 }
                 (Next::Assignment, None)
             }
             K::SORT_STAGE => {
-                ctx.stops = Words::DIRECTION;
+                ctx.stops = Words::Direction;
                 (Next::SortKey, None)
             }
             K::PARSE_STAGE => self.parse(p, *ctx),
@@ -389,7 +390,7 @@ impl Body {
                 }
             }
             K::TRANSPOSE_STAGE => {
-                ctx.stops = Words::TRANSPOSE;
+                ctx.stops = Words::Transpose;
                 (Next::On, value(p, *ctx, EXPECTED_VALUE))
             }
             K::JOIN_STAGE => (Next::On, None),
@@ -739,7 +740,7 @@ enum Shape {
 fn shape(p: &Parser<'_>, stack: &mut Stack) -> Shape {
     if kind(p, 0) == K::L_PAREN {
         // In a group the words of the stage are names again.
-        stack.ctx.stops = Words::NONE;
+        stack.ctx.stops = Words::Nothing;
         return Shape::Group;
     }
     let computes = stack.ctx.computes;
@@ -844,9 +845,9 @@ fn lambda(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
 /// What ends the expression in a call's arguments: an aggregate's `where`.
 pub(super) fn argument_stops(ctx: Ctx) -> Words {
     if ctx.computes {
-        Words::WHERE
+        Words::Where
     } else {
-        Words::NONE
+        Words::Nothing
     }
 }
 

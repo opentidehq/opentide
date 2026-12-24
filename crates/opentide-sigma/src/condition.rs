@@ -492,6 +492,10 @@ mod tests {
         assert_eq!(found(&["sel"], "1 of *"), []);
         // A pattern that starts with `_` takes them.
         assert_eq!(found(&["_s"], "1 of _s*"), []);
+        // A pattern whose `*` is not last follows the same rule.
+        assert_eq!(found(&["_sel"], "1 of *el"), [none("*el")]);
+        assert_eq!(found(&["sel"], "1 of *el"), []);
+        assert_eq!(found(&["_sel"], "1 of _*l"), []);
     }
 
     #[test]

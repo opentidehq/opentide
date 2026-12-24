@@ -254,6 +254,25 @@ fn the_workspace_reads_the_tenants_their_apps_the_entries_and_snapshots() {
     );
 }
 
+/// Only a missing file defines nothing: one that is there and cannot be read
+/// is an issue, or a deploy would take every macro the tenants hold as gone.
+#[test]
+fn a_file_that_is_there_and_cannot_be_read_is_an_issue_not_no_macros() {
+    let fs = MemoryFs::new();
+    // A folder in the file's place.
+    fs.create_dir(format!("/ws/{FILE}"));
+    let found = read(&fs, Path::new("/ws"), &[]);
+    assert!(found.entries.is_empty());
+    assert_eq!(
+        found.issues,
+        [Issue {
+            code: "splunk_macro_config",
+            message: format!("{FILE}: /ws/{FILE} is a directory"),
+            span: 0..0,
+        }]
+    );
+}
+
 #[test]
 fn names_are_letters_digits_underscores_and_dashes() {
     for (name, ok) in [
