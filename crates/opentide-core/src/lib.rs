@@ -1816,8 +1816,36 @@ impl CharLines {
     }
 
     /// The first byte of 0-based line `line`, or 0 past the last line.
+    ///
+    /// Proved: for the text the table was built from, the byte of the char
+    /// index at position (`line`, 0) (`line_starts_at`) when the text has that
+    /// line, else 0.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            forall|t: Seq<char>| #[trigger]
+                self.wf(t) ==> if line <= opentide_spec::pos_after(t, t.len() as int).0 {
+                    line_starts_at(t, line as nat, r as nat)
+                } else {
+                    r == 0
+                },
+    )]
     pub fn line_start_byte(&self, line: usize) -> usize {
+        proof! {
+            assert forall|t: Seq<char>| #[trigger] self.wf(t) implies if line
+                <= opentide_spec::pos_after(t, t.len() as int).0 {
+                line < self.starts@.len() && line_starts_at(t, line as nat, self.starts@[line as int] as nat)
+            } else {
+                line >= self.starts@.len()
+            } by {
+                let ls = self.line_chars@;
+                lemma_lines_pos(t, ls, t.len() as int, ls.len() - 1);
+                if line < ls.len() {
+                    lemma_lines_start(t, ls, line as int);
+                    assert(self.starts@[line as int] == opentide_spec::utf8_len(t.take(ls[line as int])));
+                }
+            }
+        }
         if line < self.starts.len() {
             self.starts[line]
         } else {
@@ -3359,6 +3387,17 @@ proof fn lemma_lines_start(t: Seq<char>, ls: Seq<int>, l: int)
     } else {
         assert(t.take(0) =~= Seq::<char>::empty());
     }
+}
+
+/// Line `line` of `t` starts at byte `byte`: the bytes before the char index
+/// at position (`line`, 0), not between a `\r` and its `\n` (which reads as
+/// where the `\r` starts).
+pub open spec fn line_starts_at(t: Seq<char>, line: nat, byte: nat) -> bool {
+    exists|k: int|
+        0 <= k <= t.len() && !opentide_spec::in_crlf(t, k) && #[trigger] opentide_spec::pos_after(
+            t,
+            k,
+        ) == (line, 0nat) && byte == opentide_spec::utf8_len(t.take(k))
 }
 
 /// Along a line, its start stays where it is.
@@ -5408,6 +5447,15 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A line starts after the break before it (`\n`, `\r\n` or a lone `\r`),
+    /// in bytes; past the last line the answer is 0.
+    #[test]
+    fn a_line_starts_at_the_byte_after_the_break_before_it() {
+        let lines = CharLines::new("a\r\né\rb\n");
+        let starts: Vec<usize> = (0..6).map(|line| lines.line_start_byte(line)).collect();
+        assert_eq!(starts, [0, 3, 6, 8, 0, 0]);
     }
 
     /// An empty or reversed range marks one character; an end at column 1

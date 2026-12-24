@@ -579,7 +579,9 @@ mod tests {
         )
         .unwrap();
         let odd = std::ffi::OsStr::from_bytes(b"00000000-0000-4000-8099-00000000050\xff.json");
-        std::fs::write(records.join(odd), "{}").unwrap();
+        // macOS (APFS) refuses to create such a name; anywhere else it is there.
+        let created = std::fs::write(records.join(odd), "{}");
+        assert!(created.is_ok() || cfg!(target_os = "macos"), "{created:?}");
         assert_eq!(record_uuids(&OsFs, dir.path()), [UUID]);
     }
 }

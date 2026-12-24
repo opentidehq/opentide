@@ -472,12 +472,15 @@ fn detection(sigma: &HarfangLabSigma) -> Result<Object, CompileError> {
         if detection.contains_key(&entry.name) {
             continue;
         }
-        // The classes of this name, in order of first appearance.
-        let of_name: Vec<usize> = (class..classes.first.len())
-            .filter(|c| entries[classes.first[*c]].name == entry.name)
-            .collect();
-        let value = if entry.grouped || of_name.len() > 1 {
-            Json::Array(of_name.into_iter().map(map).collect())
+        // A name's entries all have a group or none ([`refuse_selection_names`]), so a name
+        // without one is one class, and a grouped name is a list, of one map or more.
+        let value = if entry.grouped {
+            Json::Array(
+                (class..classes.first.len())
+                    .filter(|c| entries[classes.first[*c]].name == entry.name)
+                    .map(map)
+                    .collect(),
+            )
         } else {
             map(class)
         };

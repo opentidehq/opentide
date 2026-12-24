@@ -2748,6 +2748,25 @@ fn a_pull_request_run_binds_the_entry_its_record_names_and_lists_its_change() {
     assert_eq!(holders(&falco_record(ws.path()).unwrap()), [41, 42]);
 }
 
+/// An entry whose recorded id the tenant no longer holds is created again:
+/// the run logs `sysdig_falco_recreated`, and never that it adopted
+/// the entry.
+#[test]
+fn a_pull_request_run_whose_recorded_entry_is_gone_creates_it_and_adopts_nothing() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    inflight(ws.path());
+    let (code, document, err) = pull_request_run(ws.path(), 42, &[]);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(writes(&rt, &server), ["POST /api/secure/falco/macros"]);
+    assert!(err.contains("sysdig_falco_recreated"), "{err}");
+    assert!(!err.contains("sysdig_falco_entry_adopted"), "{err}");
+    let record = falco_record(ws.path()).unwrap();
+    assert_eq!(record["entries"][0]["id"], "7000", "{record}");
+    assert_eq!(holders(&record), [41, 42]);
+}
+
 /// The record binds a tenant that only pull requests reach, too: there it is
 /// the tenant's state.
 #[test]
@@ -3536,6 +3555,36 @@ fn production_takes_a_tuning_the_staging_record_lists_as_a_duplicate() {
         "{posts:?}"
     );
     assert_eq!(rule_id_in(ws.path(), &rule_files().0, "eu3"), "7001");
+}
+
+/// A tuning carries no marker, so only a file that names it as a tuning gives
+/// it to another tenant of the backend (deployment-state 1.46, "Tenants of one
+/// backend"). A staging record that binds the id and name as a custom rule's
+/// does not: the production run does not take the tuning over.
+#[test]
+fn production_takes_no_tuning_the_staging_record_binds_as_a_custom_rule() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = staged_tuning(&server.uri());
+    let (shard, id_record) = rule_files();
+    let mut record = json_file(ws.path(), &id_record);
+    // Without `tuning` the record binds a custom rule.
+    let binding = record["platforms"]["sysdig"]["stage"].as_object_mut();
+    assert_eq!(binding.unwrap().remove("tuning"), Some(json!(true)));
+    std::fs::write(ws.path().join(&id_record), record.to_string()).unwrap();
+    let staged = writes(&rt, &server).len();
+    let (code, document, err) = ci_run(ws.path(), None, &argv_of(&["RELEASE"], &[]));
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    let said = document.to_compact();
+    assert!(said.contains("sysdig_rule_name_taken"), "{said}\n{err}");
+    let written = writes(&rt, &server).split_off(staged);
+    assert!(
+        !written
+            .iter()
+            .any(|line| line.contains("/api/secure/rules")),
+        "{written:?}"
+    );
+    assert!(!ws.path().join(shard).exists(), "{said}");
 }
 
 /// A rule the default branch turns off takes nothing from an open pull

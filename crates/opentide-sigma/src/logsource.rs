@@ -188,10 +188,7 @@ pub(crate) fn fields(
                         closed: true,
                     }
                 }
-                _ => Logsource {
-                    event_log,
-                    ..Logsource::open()
-                },
+                _ => Logsource::open(),
             }
         }
     }

@@ -578,18 +578,13 @@ impl Catalog {
                 // with no field of its own and no family that lists its members stays open: a
                 // prefix alone does not close it.
                 let own = by_category.remove(&(category.product.as_str(), category.name.as_str()));
-                let listed = category
-                    .field_sets
-                    .iter()
-                    .any(|set| set_fields.iter().any(|member| &member.set == set));
-                let fields = (own.is_some() || listed).then(|| {
-                    with_families(
-                        own.unwrap_or_default(),
-                        &category.field_sets,
-                        &field_sets,
-                        &set_fields,
-                    )
-                });
+                let fields = Some(with_families(
+                    own.unwrap_or_default(),
+                    &category.field_sets,
+                    &field_sets,
+                    &set_fields,
+                ))
+                .filter(|fields| !fields.is_empty());
                 let summary = if category.documented {
                     category.summary.clone()
                 } else {

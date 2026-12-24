@@ -1404,3 +1404,122 @@ fn no_other_query_is_sent_to_validate_query() {
         assert_eq!(sent, Vec::new(), "{block}");
     }
 }
+
+/// The uuid of the rule whose staging copy is retired.
+const STAGED: &str = "11111111-1111-4111-8111-111111111111";
+
+/// Kibana's own answer for a rule it does not hold.
+fn kibana_rule_not_found() -> (u16, String) {
+    let message = format!("rule_id: \"{STAGED}\" not found");
+    let body = serde_json::json!({"message": message, "status_code": 404});
+    (404, body.to_string())
+}
+
+/// [`STAGED`] as Kibana holds it, with `tags` and `immutable`.
+fn staged_rule(tags: &[&str], immutable: bool) -> (u16, String) {
+    let body = serde_json::json!({"rule_id": STAGED, "tags": tags, "immutable": immutable});
+    (200, body.to_string())
+}
+
+/// The staging copy `rule_id` of [`STAGED`] retired against a Kibana that
+/// answers the read with `read` and the delete with `delete`: the outcome,
+/// and the requests it was sent.
+fn retire(
+    rule_id: &str,
+    read: &(u16, String),
+    delete: &(u16, String),
+) -> (
+    Result<opentide_connectors::connector::Retired, opentide_connectors::connector::DeployError>,
+    Vec<String>,
+) {
+    use wiremock::matchers::method;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(wiremock::MockServer::start());
+    for (verb, (status, body)) in [("GET", read), ("DELETE", delete)] {
+        runtime.block_on(
+            wiremock::Mock::given(method(verb))
+                .respond_with(wiremock::ResponseTemplate::new(*status).set_body_string(body))
+                .mount(&server),
+        );
+    }
+    let (tenant, http) = stand_tenant(&server.uri());
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let cx = opentide_connectors::connector::TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let request = opentide_connectors::connector::StagedDelete::new(rule_id, STAGED);
+    let outcome = runtime.block_on(Elastic.retire_staged(cx, &request));
+    let sent = runtime
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .map(|r| format!("{} {}?{}", r.method, r.url.path(), r.url.query().unwrap()))
+        .collect();
+    (outcome, sent)
+}
+
+/// A closed change's staging copy (elastic 1.9) is deleted only when Kibana
+/// shows it to be opentide's: the rule's uuid as its `rule_id`, the whole tag
+/// `opentide`, and not prebuilt. Kibana's own rule-not-found, to the read or
+/// to the delete, is gone; a copy that fails a check is left, with no delete.
+#[test]
+fn a_staging_copy_is_deleted_only_when_it_is_proven_opentides() {
+    use opentide_connectors::connector::Retired;
+    let read = format!("GET /api/detection_engine/rules?rule_id={STAGED}");
+    let delete = format!("DELETE /api/detection_engine/rules?rule_id={STAGED}");
+    let read_only = [read.clone()];
+    let both = [read.clone(), delete.clone()];
+    let held = staged_rule(&["Windows", "opentide"], false);
+    let deleted = (200, "{}".to_owned());
+
+    let (outcome, sent) = retire(STAGED, &held, &deleted);
+    assert_eq!(outcome.unwrap(), Retired::Deleted);
+    assert_eq!(sent, both);
+
+    // Deleted by someone else between the read and the delete.
+    let (outcome, sent) = retire(STAGED, &held, &kibana_rule_not_found());
+    assert_eq!(outcome.unwrap(), Retired::Gone);
+    assert_eq!(sent, both);
+
+    let (outcome, sent) = retire(STAGED, &kibana_rule_not_found(), &deleted);
+    assert_eq!(outcome.unwrap(), Retired::Gone);
+    assert_eq!(sent, read_only);
+
+    for (copy, why) in [
+        (staged_rule(&["Windows"], false), "marker tag"),
+        (staged_rule(&[], false), "marker tag"),
+        (
+            staged_rule(&["OpenTide", "opentide-x"], false),
+            "marker tag",
+        ),
+        (staged_rule(&["opentide"], true), "prebuilt"),
+    ] {
+        let (outcome, sent) = retire(STAGED, &copy, &deleted);
+        let Retired::Left(reason) = outcome.unwrap() else {
+            panic!("{copy:?} is not proven opentide's");
+        };
+        assert!(reason.contains(why), "{reason}");
+        assert_eq!(sent, read_only, "{copy:?}");
+    }
+
+    // Another rule_id than the rule's uuid: nothing is even read.
+    let (outcome, sent) = retire("another-rule", &held, &deleted);
+    assert!(matches!(outcome.unwrap(), Retired::Left(_)));
+    assert!(sent.is_empty(), "{sent:?}");
+
+    // A route's 404 says nothing of the rule: the copy is kept for the next
+    // run, whether it answers the read or the delete.
+    let route = (404, r#"{"statusCode":404,"error":"Not Found"}"#.to_owned());
+    for (read_answer, delete_answer, expected) in [
+        (&route, &deleted, &read_only[..]),
+        (&held, &route, &both[..]),
+    ] {
+        let (outcome, sent) = retire(STAGED, read_answer, delete_answer);
+        let error = outcome.unwrap_err();
+        assert_eq!(error.scope, DeployScope::Rule);
+        assert_eq!(error.failure.code, "tenant_refused");
+        assert_eq!(sent, expected);
+    }
+}

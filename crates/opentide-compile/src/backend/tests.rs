@@ -382,6 +382,26 @@ fn each_platform_tells_its_backends_apart_by_its_key() {
             two(("site", "\"datadoghq.eu\""), ("api_key", "\"k\"")),
             Some(false),
         ),
+        // Two unset variables may hold two values, and one variable read as a
+        // site and as an address names two APIs.
+        (
+            "datadog",
+            two(("site", "\"$UNSET\""), ("api_key", "\"k\"")),
+            two(("site", "\"$OTHER\""), ("api_key", "\"k\"")),
+            Some(false),
+        ),
+        (
+            "datadog",
+            two(("site", "\"$UNSET\""), ("api_key", "\"k\"")),
+            two(("api_url", "\"$UNSET\""), ("api_key", "\"k\"")),
+            Some(false),
+        ),
+        (
+            "exabeam",
+            two(("api_url", "\"$UNSET\""), ("client_id", "\"c\"")),
+            two(("api_url", "\"$UNSET\""), ("client_id", "\"c\"")),
+            Some(true),
+        ),
     ];
     let mut covered = std::collections::BTreeSet::new();
     for (platform, a, b, expected) in &rows {
