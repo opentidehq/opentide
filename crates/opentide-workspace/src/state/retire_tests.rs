@@ -759,6 +759,37 @@ fn a_displaced_sysdig_entry_mid_rename_retires_its_replaced_rule_first() {
     );
 }
 
+/// A `displaced` entry of the binding's own id, which opentide never writes:
+/// the binding, and the rule it says it replaces, keep the guard and are
+/// listed; the rule only the entry names is deleted, as any `displaced`
+/// entry's is, since the shard had moved on from it, and is listed until that
+/// delete succeeds (#4859).
+#[test]
+fn the_guard_does_not_reach_a_rule_only_a_displaced_entry_of_the_binding_names() {
+    let given = Given {
+        release: true,
+        tip_deploys: true,
+        ..Given::default()
+    };
+    for (own, moved) in [(Some("42"), vec!["30", "42", "99"]), (None, vec!["30", "99"])] {
+        let mut from = shard();
+        from.set_sysdig(T, &sysdig_binding("99", Some("30")))
+            .expect("sets");
+        let mut record = record();
+        record
+            .set_displaced(sysdig::PLATFORM, T, vec![from.sysdig[T].clone()])
+            .expect("displaced");
+        record
+            .bind_sysdig(T, &sysdig_binding("99", own), change(7))
+            .expect("binds");
+        let plan = planned(&record, &shard(), &given);
+        assert_eq!(actions(&plan), [(Held::Replaced, "30", Action::Delete)]);
+        assert_eq!(plan.record.get(sysdig::PLATFORM, T), None);
+        let listed = &plan.record.duplicates[sysdig::PLATFORM][T];
+        assert_eq!(listed.iter().map(id_of).collect::<Vec<_>>(), moved);
+    }
+}
+
 /// The record lists 10 twice, and only its duplicate says that 10 replaces
 /// 20: 10 is retired once, after 20, and kept while 20 is, or nothing would
 /// name 20 any more (#4753).
@@ -1939,6 +1970,12 @@ mod properties {
         out
     }
 
+    /// The rule the record's Sysdig binding on *tenant* itself says it
+    /// replaces, whatever its lists say of the same id.
+    fn binding_replaces<'r>(record: &'r DeploymentRecord, tenant: &str) -> Option<&'r str> {
+        record.sysdig.get(tenant)?.get("replaces")?.as_str()
+    }
+
     /// Whether *list* holds *id*.
     fn lists(list: Option<&Vec<Value>>, id: &str) -> bool {
         list.is_some_and(|list| list.iter().any(|item| id_of(item) == id))
@@ -2100,17 +2137,17 @@ mod properties {
                             && planned.retirements.iter().any(|other| {
                                 other.held == Held::Binding
                                     && (other.platform.as_str(), other.tenant.as_str()) == (platform, tenant)
-                                    && expected_replaces(&record, other).iter().any(|old| old == id)
-                            }))
+                            })
+                            && binding_replaces(&record, tenant) == Some(id))
                     {
                         // A binding, or the rule a retired binding replaces
                         // (planned first, so guarded even when a listed
                         // entry names it too): a listed entry's alone is its
-                        // own ownership proof.
+                        // own ownership proof, also when it lists the
+                        // binding's own id (#4859).
                         let replaces_shard = retirement.held == Held::Binding
                             && platform == sysdig::PLATFORM
-                            && record.sysdig.get(tenant).and_then(|b| b.get("replaces")).and_then(Value::as_str)
-                                == shard.get(platform, tenant)
+                            && binding_replaces(&record, tenant) == shard.get(platform, tenant)
                             && shard.get(platform, tenant).is_some();
                         prop_assert!(
                             replaces_shard
