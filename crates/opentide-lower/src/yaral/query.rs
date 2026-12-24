@@ -13,6 +13,7 @@ use opentide_yaral::ast::{self, Expr};
 use opentide_yaral::{SyntaxKind as K, SyntaxNode};
 
 use super::clauses::written_of;
+use super::compare::Compare;
 use super::expr::{accessors, chain, unparen};
 use super::fields::{self, Raw, Source};
 use super::kinds::Typed;
@@ -135,15 +136,6 @@ pub(super) struct Pair {
     pub(super) terms: (Term, Term),
 }
 
-/// What the condition asks of an event variable.
-#[derive(Debug, Default, Clone, Copy)]
-pub(super) struct Asked {
-    /// Some part holds only of an event that exists.
-    pub(super) bounded: bool,
-    /// Some part holds also where there is none.
-    pub(super) unbounded: bool,
-}
-
 /// The variable an expression is about, and how.
 pub(super) fn counted(expr: &Expr) -> Option<(String, bool)> {
     let expr = unparen(expr.clone());
@@ -168,52 +160,44 @@ pub(super) fn counted(expr: &Expr) -> Option<(String, bool)> {
     }
 }
 
-/// Whether `condition` `expr` also holds where its variable has no event:
-/// `!$e`, `not $e`, `#e = 0`, `#e < n`, `#e <= n`, `#e >= 0`.
+/// Whether a condition also holds where its variable has no event, as `#e = 0`,
+/// `#e < 2` and `#e >= 0` do, and `$e` and `#e > 1` do not.
 pub(super) fn part_of(expr: &Expr) -> Option<(String, bool)> {
     let expr = unparen(expr.clone());
     match &expr {
         Expr::Variable(_) | Expr::CountRef(_) => Some((counted(&expr)?.0, false)),
-        Expr::NotExpr(not) => Some((counted(&not.operand()?)?.0, true)),
-        Expr::UnaryExpr(u) => Some((counted(&u.operand()?)?.0, true)),
-        Expr::Comparison(c) => {
-            let (left, right) = (c.left()?, c.right()?);
-            let op = c.op()?.text().to_owned();
-            let number = |e: &Expr| match unparen(e.clone()) {
-                Expr::Literal(l) => l.integer_token()?.text().parse::<i64>().ok(),
-                _ => None,
-            };
-            let (name, n, op) = match (
-                counted(&left),
-                number(&right),
-                counted(&right),
-                number(&left),
-            ) {
-                (Some((name, true)), Some(n), _, _) => (name, n, op),
-                (_, _, Some((name, true)), Some(n)) => {
-                    let swapped = match op.as_str() {
-                        "<" => ">",
-                        "<=" => ">=",
-                        ">" => "<",
-                        ">=" => "<=",
-                        other => other,
-                    };
-                    (name, n, swapped.to_owned())
-                }
-                _ => return None,
-            };
-            let holds_of_none = match op.as_str() {
-                "=" => n == 0,
-                "!=" => n != 0,
-                "<" => n > 0,
-                "<=" => n >= 0,
-                ">" => false,
-                _ => n <= 0,
-            };
-            Some((name, holds_of_none))
-        }
+        Expr::Comparison(c) => compared_to_none(c, &|e| {
+            counted(e).filter(|(_, count)| *count).map(|(n, _)| n)
+        }),
         _ => None,
     }
+}
+
+/// The number that `named` finds the name of, in a comparison with a literal,
+/// and whether the comparison holds of 0.
+pub(super) fn compared_to_none(
+    c: &ast::Comparison,
+    named: &dyn Fn(&Expr) -> Option<String>,
+) -> Option<(String, bool)> {
+    let (left, right) = (c.left()?, c.right()?);
+    let op = Compare::read(c.op()?.text())?;
+    let number = |e: &Expr| match unparen(e.clone()) {
+        Expr::Literal(l) => l.integer_token()?.text().parse::<i64>().ok(),
+        _ => None,
+    };
+    let (name, op, n) = match (named(&left), number(&right)) {
+        (Some(name), Some(n)) => (name, op, n),
+        _ => (named(&right)?, op.swapped(), number(&left)?),
+    };
+    let holds = match op {
+        Compare::Eq => n == 0,
+        Compare::Ne => n != 0,
+        Compare::Lt => 0 < n,
+        Compare::Le => 0 <= n,
+        Compare::Gt => 0 > n,
+        Compare::Ge => 0 >= n,
+    };
+    Some((name, holds))
 }
 
 /// The event variables, tables and bare fields a node reads, in order.
@@ -419,13 +403,13 @@ pub(super) fn assemble(l: &mut Lowering<'_, '_>, parts: &Parts) -> (Plan, Stage)
     }
     l.keys = match_names.iter().map(|(n, _)| n.clone()).collect();
     let events = l.events(parts);
+    l.find_optional(parts);
     let mut rest = Rest::default();
     l.group_keys(parts, &match_names, &mut rest);
-    let outcomes = l.outcome(parts, !rest.keys.is_empty());
-    let condition = l.condition(
-        parts,
-        !rest.keys.is_empty() || !outcomes.aggregates.is_empty(),
-    );
+    let grouped = !rest.keys.is_empty() || l.aggregates(parts);
+    l.rows = !grouped;
+    let outcomes = l.outcome(parts, !rest.keys.is_empty(), grouped);
+    let condition = l.condition(parts, grouped);
     let window = rest
         .window
         .as_ref()
@@ -437,7 +421,7 @@ pub(super) fn assemble(l: &mut Lowering<'_, '_>, parts: &Parts) -> (Plan, Stage)
                 .any(|(_, m)| m.match_window().is_some())
                 .then_some(None)
         });
-    let mut columns = std::mem::take(&mut l.defined);
+    let mut columns = l.defined.clone();
     for (name, expr) in &match_names {
         let typed = match expr {
             Some(expr) => l.typed(expr),
@@ -445,7 +429,7 @@ pub(super) fn assemble(l: &mut Lowering<'_, '_>, parts: &Parts) -> (Plan, Stage)
         };
         columns.insert(name.clone(), typed);
     }
-    let plan = l.materialize(parts, events, rest, outcomes, condition);
+    let plan = l.materialize(parts, events, rest, outcomes, condition, grouped);
     (plan, Stage { columns, window })
 }
 
@@ -494,10 +478,6 @@ pub(super) struct Outcomes {
 pub(super) struct Conditions {
     /// The filters above the group or above the joins.
     pub(super) filters: Vec<(Predicate, ByteSpan)>,
-    /// The variables that may have no event.
-    pub(super) absent: BTreeSet<usize>,
-    /// The condition lets an event be missing in one branch only.
-    pub(super) either: bool,
 }
 
 impl Lowering<'_, '_> {

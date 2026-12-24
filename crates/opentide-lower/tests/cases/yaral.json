@@ -5275,5 +5275,676 @@
     "window_end": "2026-01-03T00:00:00Z"
    }
   ]
+ },
+ {
+  "name": "either of two events is enough",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $user = $a.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $user = $b.principal.user.userid\n  match:\n    $user by 1h\n  condition:\n    $a or $b\n}",
+  "covers": [
+   "operator::event exists"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-or",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.user.userid": "z"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "w"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "w"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "user": "x",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   },
+   {
+    "user": "y",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   },
+   {
+    "user": "w",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "either of two events, and a count of one",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $user = $a.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $user = $b.principal.user.userid\n  match:\n    $user by 1h\n  condition:\n    $a or #b > 1\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-or",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.user.userid": "z"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "w"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "w"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "u"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "u"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "user": "x",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   },
+   {
+    "user": "w",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   },
+   {
+    "user": "u",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "a rule needs one event and one of two things",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $user = $a.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $user = $b.principal.user.userid\n  match:\n    $user by 1h\n  outcome:\n    $n = count_distinct($b.target.file.full_path)\n  condition:\n    $a and ANY OF [$b, $n > 3]\n}",
+  "covers": [
+   "operator::any of [..]"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "y",
+     "target.file.full_path": "/p"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "user": "y",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z",
+    "n": 1
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1
+   }
+  }
+ },
+ {
+  "name": "two of three events",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $user = $a.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $user = $b.principal.user.userid\n    $c.metadata.event_type = \"C\"\n    $user = $c.principal.user.userid\n  match:\n    $user by 1h\n  condition:\n    2 of [$a, $b, $c]\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.user.userid": "z"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "z"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "z"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.user.userid": "v"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "v"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "user": "x",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   },
+   {
+    "user": "z",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   },
+   {
+    "user": "v",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "all of the events",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $user = $a.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $user = $b.principal.user.userid\n  match:\n    $user by 1h\n  condition:\n    ALL OF [$a, $b]\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.user.userid": "z"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "w"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "w"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "user": "w",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "a bounded placeholder needs its event and an unbounded one does not",
+  "query": "rule r {\n  events:\n    $u1.metadata.event_type = \"A\"\n    $u2.metadata.event_type = \"B\"\n    $h = $u1.principal.hostname\n    $port = $u1.target.port\n    $ip = $u1.target.ip\n    $ip = $u2.target.ip\n  match:\n    $h by 1h\n  condition:\n    #port > 1 and #ip = 0\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x",
+     "target.port": 1,
+     "target.ip": [
+      "1.1.1.1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x",
+     "target.port": 2,
+     "target.ip": [
+      "1.1.1.1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y",
+     "target.port": 1,
+     "target.ip": [
+      "2.2.2.2"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y",
+     "target.port": 2,
+     "target.ip": [
+      "2.2.2.2"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "z",
+     "target.port": 1,
+     "target.ip": [
+      "1.1.1.1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "target.ip": [
+      "2.2.2.2"
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "x",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_shared": 0
+   }
+  }
+ },
+ {
+  "name": "no row of a data table has both values",
+  "query": "rule r {\n  events:\n    $e.principal.user.userid = $user\n    $e.principal.hostname = $host\n    $user = %exclusion_table.user\n    $host = %exclusion_table.host\n  match:\n    $user, $host by 1h\n  condition:\n    $e and #exclusion_table = 0\n}",
+  "covers": [
+   "operator::event absent"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables",
+  "events": [
+   {
+    "fields": {
+     "principal.user.userid": "u1",
+     "principal.hostname": "h1"
+    }
+   },
+   {
+    "fields": {
+     "principal.user.userid": "u1",
+     "principal.hostname": "h2"
+    }
+   },
+   {
+    "fields": {
+     "principal.user.userid": "u2",
+     "principal.hostname": "h2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "user": "u1",
+    "host": "h2",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "exclusion_table": [
+     {
+      "user": "u1",
+      "host": "h1"
+     },
+     {
+      "user": "u2",
+      "host": "h2"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "the rows of a data table that match are counted",
+  "query": "rule r {\n  events:\n    $e.principal.hostname = $host\n    $host = %exclusion_table.host\n  match:\n    $host by 1h\n  outcome:\n    $match_count = count(%exclusion_table.host)\n  condition:\n    $e and #exclusion_table >= 0 and $match_count = 0\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h1"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "host": "h3",
+    "match_count": 0,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "exclusion_table": [
+     {
+      "host": "h1"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "a zero match value is dropped where the first event is absent",
+  "query": "rule r {\n  events:\n    $b.metadata.event_type = \"B\"\n    $h = $b.principal.hostname\n    $a.metadata.event_type = \"A\"\n    $h = $a.principal.hostname\n  match:\n    $h by 1h\n  condition:\n    $a and !$b\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "x",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "a rule without a match tests its outcome",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n  outcome:\n    $risk = if($e.target.port = 22, 10, 1)\n  condition:\n    $e and $risk > 5\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "target.port": 22
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "target.port": 23
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a rule without a match counts the values of an event",
+  "query": "rule r {\n  events:\n    $ip = $e.principal.ip\n  condition:\n    #ip > 1\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1.1.1.1",
+      "2.2.2.2"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "1.1.1.1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "2.2.2.2"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a field of an absent event is its zero value",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $user = $a.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $user = $b.principal.user.userid\n  match:\n    $user by 1h\n  outcome:\n    $host = max($b.target.port)\n  condition:\n    $a and !$b\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.user.userid": "z"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "w"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "w"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "user": "x",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z",
+    "host": 0
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 0
+   }
+  }
+ },
+ {
+  "name": "not of an event is its absence",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $user = $a.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $user = $b.principal.user.userid\n  match:\n    $user by 1h\n  condition:\n    $a and not $b\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.user.userid": "z"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "w"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "w"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "user": "x",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "the rows of a search sorted by an outcome",
+  "query": "network.sent_bytes > 0\noutcome:\n  $b = network.sent_bytes\norder:\n  $b desc\nlimit:\n  1",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral",
+  "events": [
+   {
+    "fields": {
+     "network.sent_bytes": 3
+    }
+   },
+   {
+    "fields": {
+     "network.sent_bytes": 9
+    }
+   },
+   {
+    "fields": {
+     "network.sent_bytes": 5
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
  }
 ]

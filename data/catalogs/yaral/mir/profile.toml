@@ -54,9 +54,9 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic; h
 
 [[answer]]
 to = "empty input"
-says = "A rule with a `match` section gives a row only for a group of events. A rule without one gives a row for each event that meets the condition. An event variable that the condition says may be absent is bounded by another that must be there."
+says = "A rule with a `match` section gives a row only for a group of events. A rule without one gives a row for each event that meets the condition. An event variable that the condition says may be absent is bounded by another that must be there, or by the other side of an `or`. A tumbling window is also evaluated where it has no event, for a match value the engine knows from other windows: a condition that may hold there is above a box that adds those rows. Without a condition such rows are not in the module."
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax; https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-or; https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic"
 
 [[answer]]
 to = "words"
@@ -87,6 +87,14 @@ reason = "The catalogue of UDM fields does not have this field, so its zero valu
 [[open]]
 name = "empty_list"
 reason = "No page says what `any` and `all` give on a repeated field with no element."
+
+[[open]]
+name = "absent_values"
+reason = "One page says that a field of an event that is not there is its zero value, and another that a count of the values of such a row is 0."
+
+[[open]]
+name = "absent_shared"
+reason = "No page says whether `#x` counts a value that only some of the events that share the variable have."
 
 [[open]]
 name = "empty_search"
@@ -234,7 +242,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
 [[row]]
 of = "operator"
 names = ["event absent"]
-code = "A left join, then a count of zero events."
+code = "A left join, then a count of zero events. Where `or` lets each event be absent, a full join on what they share."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
 
@@ -248,9 +256,9 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
 [[row]]
 of = "operator"
 names = ["any of [..]"]
-box = { why = "unsupported" }
-status = "open"
-source = "The parser reads it; no page read for this profile says what it means."
+code = "At least that many of the parts hold: `or` for `any`, `and` for `all`."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of"
 
 # Windows of `match`.
 

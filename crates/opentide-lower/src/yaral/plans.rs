@@ -4,15 +4,14 @@
 //! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
 //! of it is what `crate::seal` lets through
 
-use std::collections::BTreeSet;
-
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
 use opentide_yaral::ast::{self, Expr};
 
 use super::clauses::written_of;
+use super::exists::ROW;
 use super::expr::unparen;
-use super::fields::{self, Raw, Source};
+use super::fields::{self, Source};
 use super::funcs::duration;
 use super::query::{Conditions, Events, Outcomes, Parts, Rest, Window, WindowKind};
 use super::shape::{INPUTS, TALL, filtered, height, mapped, too_tall};
@@ -66,12 +65,14 @@ impl Lowering<'_, '_> {
             let Some(found) = self.placeholders.get(&name) else {
                 continue;
             };
-            let (false, Some(zero), Some(input)) = (
-                found.made,
-                found.zero.clone(),
-                found.inputs.first().copied(),
-            ) else {
+            let (false, Some(zero)) = (found.made, found.zero.clone()) else {
                 continue;
+            };
+            // What is joined with one that has a value has that value too.
+            let there = |i: &&usize| !self.optional.contains(i);
+            let on: Vec<usize> = match found.inputs.iter().find(there) {
+                Some(first) => vec![*first],
+                None => found.inputs.clone(),
             };
             let column = Term::field(&format!("$ph.{name}"), None).at(place, &[]);
             let test = match (&zero, zero.term(self.profile)) {
@@ -86,21 +87,19 @@ impl Lowering<'_, '_> {
                 _ => continue,
             };
             let test = test.from(From::Engine).at(place, &[]);
-            if let Some(filters) = events.filters.get_mut(input) {
-                filters.push(test);
+            for input in on {
+                if let Some(filters) = events.filters.get_mut(input) {
+                    filters.push(test.again());
+                }
             }
         }
     }
 
     /// The order in which the inputs are joined: what is connected, then the
     /// rest, with those that may be absent last.
-    pub(super) fn join_order(
-        &self,
-        events: &Events,
-        absent: &BTreeSet<usize>,
-        window: Option<&Window>,
-    ) -> Vec<usize> {
+    pub(super) fn join_order(&self, events: &Events, window: Option<&Window>) -> Vec<usize> {
         let count = self.inputs.len();
+        let absent = &self.optional;
         let mut order: Vec<usize> = Vec::new();
         let pivot = match window.map(|w| &w.kind) {
             Some(WindowKind::After(p) | WindowKind::Before(p)) => Some(*p),
@@ -367,6 +366,7 @@ impl Lowering<'_, '_> {
             names.push("$ws".to_owned());
             names.push("$we".to_owned());
         }
+        let marked = self.has_no_id(input);
         names.sort();
         names.dedup();
         let mut set: Vec<(String, Term)> = names
@@ -374,6 +374,10 @@ impl Lowering<'_, '_> {
             .filter(|n| !n.starts_with("$ph."))
             .map(|n| (format!("{var}.{n}"), Term::field(n, None).at(at, &[])))
             .collect();
+        if marked && self.optional.contains(&input) {
+            let there = Term::constant(Constant::Bool(true)).at(at, &[]);
+            set.push((format!("{var}.{ROW}"), there));
+        }
         for (name, _, _) in events.bound.get(input).into_iter().flatten() {
             set.push((name.clone(), Term::field(name, None).at(at, &[])));
         }
@@ -384,7 +388,6 @@ impl Lowering<'_, '_> {
     pub(super) fn joined(
         &mut self,
         events: &Events,
-        condition: &Conditions,
         window: Option<&Window>,
         order: &[usize],
     ) -> Plan {
@@ -458,8 +461,10 @@ impl Lowering<'_, '_> {
                 wheres.push(self.sliding(window, pivot, input, input));
             }
             wheres.append(&mut self.intervals(input, &taken));
-            let absent = condition.absent.contains(&input);
-            let kind = if absent {
+            let absent = self.optional.contains(&input);
+            let kind = if self.all_optional() {
+                JoinKind::Full
+            } else if absent {
                 JoinKind::Left
             } else {
                 JoinKind::Inner
@@ -481,12 +486,21 @@ impl Lowering<'_, '_> {
                 joined = joined.with("where", crate::form::Value::json(meets));
             }
             joined = joined.at(at, &[]);
-            if absent {
+            if self.all_optional() {
+                joined = self.either_window(joined, taken[0], input, window, at);
+            } else if absent {
                 // What a variable without events reads is its zero.
                 joined = self.zeros_above(joined, input, at);
             }
             taken.push(input);
             result = Some(joined);
+        }
+        if self.all_optional() {
+            result = result.map(|joined| {
+                order
+                    .iter()
+                    .fold(joined, |plan, input| self.zeros_above(plan, *input, at))
+            });
         }
         result.unwrap_or_else(|| Plan::source(&["events".to_owned()]).at(at, &[]))
     }
@@ -556,43 +570,85 @@ impl Lowering<'_, '_> {
         }
     }
 
-    /// The columns of an absent event read their zeros.
-    pub(super) fn zeros_above(&mut self, plan: Plan, input: usize, at: ByteSpan) -> Plan {
+    /// The window of a joined row of which either side may have no event.
+    fn either_window(
+        &self,
+        plan: Plan,
+        first: usize,
+        input: usize,
+        window: Option<&Window>,
+        at: ByteSpan,
+    ) -> Plan {
+        let names: &[&str] = match window.map(|w| &w.kind) {
+            Some(WindowKind::Tumbling) => &["$ws"],
+            Some(WindowKind::Hop) => &["$ws", "$we"],
+            _ => &[],
+        };
+        let set: Vec<(String, Term)> = names
+            .iter()
+            .map(|name| {
+                let sides = [first, input]
+                    .map(|i| self.named(i, name, Ctx::Above).at(at, &[]))
+                    .into();
+                let var = self.inputs.get(first).map_or("", |i| i.var.as_str());
+                (
+                    format!("{var}.{name}"),
+                    Term::call("coalesce", sides).at(at, &[]),
+                )
+            })
+            .collect();
+        if set.is_empty() {
+            return plan;
+        }
+        plan.map(set).at(at, &[])
+    }
+
+    /// The columns of an absent event read their zeros. A row of a data table
+    /// that is not there has none: the page counts no value of it.
+    pub(super) fn zeros_above(&self, plan: Plan, input: usize, at: ByteSpan) -> Plan {
         let Some(one) = self.inputs.get(input) else {
             return plan;
         };
-        let var = if one.var.is_empty() {
-            "events"
-        } else {
-            &one.var
-        };
-        let columns = one.columns();
-        let mut set = Vec::new();
-        for name in columns {
-            if name.starts_with("$ph.") {
+        let mut set: Vec<(String, Term)> = Vec::new();
+        for (name, zero) in &one.zeros {
+            let column = format!("{}.{name}", one.var);
+            if set.iter().any(|(made, _)| *made == column) {
                 continue;
             }
-            let written = name.trim_start_matches("$element.");
-            let raw: Vec<Raw> = written
-                .split('.')
-                .map(|n| Raw::Name(n.to_owned()))
-                .collect();
-            let path = fields::walk(fields::Root::Event, &raw);
-            let Some(zero) = path.zero.term(self.profile) else {
-                continue;
-            };
-            let column = format!("{var}.{name}");
-            let value = Term::call(
-                "coalesce",
-                vec![Term::field(&column, None).at(at, &[]), zero.at(at, &[])],
-            )
-            .at(at, &[]);
-            set.push((column, value));
+            let value = vec![
+                Term::field(&column, None).at(at, &[]),
+                zero.again().at(at, &[]),
+            ];
+            set.push((column, Term::call("coalesce", value).at(at, &[])));
         }
         if set.is_empty() {
             return plan;
         }
         plan.map(set).at(at, &[])
+    }
+
+    /// Whether events of which each may be missing are joined by what they
+    /// share alone, so that a row of either side has its keys and its window.
+    fn joins_either(&self, events: &Events, window: Option<&Window>) -> bool {
+        let every = 0..self.inputs.len();
+        let shared = |name: &String| {
+            self.placeholders
+                .get(name)
+                .is_some_and(|p| every.clone().all(|i| p.inputs.contains(&i)))
+        };
+        events.pairs.is_empty()
+            && events.wheres.is_empty()
+            && !self.keys.is_empty()
+            && self.keys.iter().all(shared)
+            && self
+                .placeholders
+                .iter()
+                .all(|(name, p)| p.inputs.len() == 1 || shared(name))
+            && every.clone().all(|i| self.has_time(i))
+            && !matches!(
+                window.map(|w| &w.kind),
+                Some(WindowKind::After(_) | WindowKind::Before(_))
+            )
     }
 
     /// Puts the whole query together.
@@ -603,9 +659,17 @@ impl Lowering<'_, '_> {
         rest: Rest,
         outcomes: Outcomes,
         condition: Conditions,
+        grouped: bool,
     ) -> Plan {
         let at = self.session.place(parts.at);
-        if condition.either {
+        let window = rest.window.clone();
+        let pivot = match window.as_ref().map(|w| &w.kind) {
+            Some(WindowKind::After(p) | WindowKind::Before(p)) => Some(*p),
+            _ => None,
+        };
+        if pivot.is_some_and(|p| self.optional.contains(&p))
+            || (self.all_optional() && !self.joins_either(&events, window.as_ref()))
+        {
             let of = Boxed::new(
                 "yaral.condition",
                 Why::Unsupported,
@@ -617,14 +681,12 @@ impl Lowering<'_, '_> {
             return too_tall(at);
         }
         self.zero_filters(parts, &mut events);
-        let window = rest.window.clone();
         let mut plan = if self.inputs.len() == 1 {
             self.input_plan(0, &events, window.as_ref())
         } else {
-            let order = self.join_order(&events, &condition.absent, window.as_ref());
-            self.joined(&events, &condition, window.as_ref(), &order)
+            let order = self.join_order(&events, window.as_ref());
+            self.joined(&events, window.as_ref(), &order)
         };
-        let grouped = !rest.keys.is_empty() || !outcomes.aggregates.is_empty();
         let (counted, mut counts): (Vec<String>, Vec<Aggregate>) = std::mem::take(&mut self.counts)
             .into_iter()
             .map(|(name, one)| (format!("$count.{name}"), one))
@@ -647,7 +709,7 @@ impl Lowering<'_, '_> {
                     );
                     plan = plan.group(Keys::None, aggs, on_empty).at(group_at, &[]);
                 } else {
-                    for input in 0..self.inputs.len() {
+                    for input in (0..self.inputs.len()).filter(|i| !self.has_no_id(*i)) {
                         let id = self.named(input, "$id", Ctx::Above).at(group_at, &[]);
                         keys.push((format!("$id.{input}"), id));
                     }
@@ -660,6 +722,14 @@ impl Lowering<'_, '_> {
                     .group(Keys::by(keys, MissingKey::Same), aggs, OnEmpty::None)
                     .at(group_at, &[]);
             }
+        }
+        if window
+            .as_ref()
+            .is_some_and(|w| w.kind == WindowKind::Tumbling)
+            && self.may_hold_of_none(parts)
+        {
+            // The page has a row with a count of 0 for a block without events.
+            plan = Plan::boxed(self.empty_windows(), vec![plan], BoxRows::Any).at(group_at, &[]);
         }
         let after = if grouped {
             outcomes.after
@@ -691,6 +761,7 @@ impl Lowering<'_, '_> {
             && (self.inputs.len() > 1 || self.inputs.iter().any(fields::Input::unnests))
         {
             let ids = (0..self.inputs.len())
+                .filter(|i| !self.has_no_id(*i))
                 .map(|i| self.named(i, "$id", Ctx::Above).at(at, &[]))
                 .collect();
             plan = plan
@@ -711,8 +782,15 @@ impl Lowering<'_, '_> {
     /// The start and end of the window, as keys.
     pub(super) fn window_keys(&mut self, window: &Window, keys: &mut Vec<(String, Term)>) {
         let at = self.session.place(window.at);
-        let first = (0..self.inputs.len())
-            .find(|i| self.has_time(*i))
+        // One that is there in every row, or the one the joins gave a window.
+        let timed: Vec<usize> = (0..self.inputs.len())
+            .filter(|i| self.has_time(*i))
+            .collect();
+        let first = timed
+            .iter()
+            .find(|i| !self.optional.contains(i))
+            .or(timed.first())
+            .copied()
             .unwrap_or(0);
         let width = Term::constant(Constant::Duration(duration(window.seconds))).at(at, &[]);
         match window.kind {

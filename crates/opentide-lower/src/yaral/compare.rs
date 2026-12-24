@@ -40,7 +40,7 @@ impl Compare {
     }
 
     /// The same comparison with its sides the other way round.
-    const fn swapped(self) -> Self {
+    pub(super) const fn swapped(self) -> Self {
         match self {
             Self::Lt => Self::Gt,
             Self::Le => Self::Ge,

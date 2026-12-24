@@ -4,12 +4,15 @@
 //! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
 //! of it is what `crate::seal` lets through
 
+use std::collections::BTreeSet;
+
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
 use opentide_yaral::SyntaxKind as K;
 use opentide_yaral::ast::{self, Expr};
 
 use super::expr::{regex_literal, unparen};
+use super::fields::Source;
 use super::kinds::put_case;
 use super::{Ctx, Lowering, NEST, decode, span};
 use crate::form::{
@@ -154,9 +157,9 @@ impl Lowering<'_, '_> {
         }
         let column = format!("$count.{name}");
         if !self.counts.iter().any(|(n, _)| n == name) {
-            let of = if let Some(input) = self.input_named(name) {
-                self.named(input, "$id", Ctx::Above)
-                    .at(place, self.session.via())
+            let input = self.input_counted(name);
+            let of = if let Some(input) = input {
+                self.there(input).at(place, self.session.via())
             } else if let Some(found) = self.placeholders.get(name) {
                 let input = found.inputs.first().copied().unwrap_or(0);
                 let value = format!("$ph.{name}");
@@ -165,7 +168,25 @@ impl Lowering<'_, '_> {
             } else {
                 Term::constant(Constant::Missing).at(place, self.session.via())
             };
-            let made = Aggregate::new(&column, Agg::Distinct(of)).at(place, self.session.via());
+            // A row that is there has a marker and no id: such rows are only
+            // ever counted as none or some.
+            let of = if input.is_some_and(|i| self.has_no_id(i)) {
+                Agg::Count(of)
+            } else {
+                Agg::Distinct(of)
+            };
+            let mut made = Aggregate::new(&column, of).at(place, self.session.via());
+            let sharing = match (input, self.placeholders.get(name)) {
+                (None, Some(found)) => found.inputs.iter().copied().collect(),
+                _ => BTreeSet::new(),
+            };
+            if let Some(there) = self.all_there(&sharing, place) {
+                made = made.only(Predicate::open(
+                    &self.profile.unknown("absent_shared"),
+                    there,
+                    Predicate::literal(Truth::True).at(place, &[]),
+                ));
+            }
             self.counts.push((name.to_owned(), made));
         }
         Term::field(&column, None).at(place, self.session.via())
@@ -663,6 +684,22 @@ impl Lowering<'_, '_> {
         let ignores = skips.is_some();
         if let Some(where_) = skips {
             aggregate = aggregate.only(where_);
+        } else if name != "sum"
+            && let Some((_, of)) = args.first()
+            && let reads = self.reads_of(of)
+            && let Some(there) = self.all_there(&reads, place)
+        {
+            let of = &self.inputs;
+            let table = |i: &usize| matches!(of.get(*i).map(|x| &x.source), Some(Source::Table(_)));
+            aggregate = aggregate.only(if reads.iter().any(table) {
+                there
+            } else {
+                Predicate::open(
+                    &self.profile.unknown("absent_values"),
+                    Predicate::literal(Truth::True).at(place, &[]),
+                    there,
+                )
+            });
         }
         if let Some(all) = &mut self.aggregating {
             all.push(aggregate);
@@ -692,6 +729,20 @@ impl Lowering<'_, '_> {
                 .at(place, self.session.via());
         }
         made
+    }
+
+    /// That a joined row has an event of each of these inputs that may have none,
+    /// or nothing where all of them always have one.
+    fn all_there(&self, inputs: &BTreeSet<usize>, place: ByteSpan) -> Option<Predicate> {
+        let mut there: Vec<Predicate> = inputs
+            .intersection(&self.optional)
+            .map(|i| Predicate::present(self.there(*i).at(place, &[])).at(place, &[]))
+            .collect();
+        match there.len() {
+            0 => None,
+            1 => there.pop(),
+            _ => Some(Predicate::all(there).at(place, &[])),
+        }
     }
 
     /// The greatest value, beside the least one.

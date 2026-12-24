@@ -10,6 +10,7 @@ use opentide_yaral::ast::{self, Expr};
 use opentide_yaral::{SyntaxKind as K, SyntaxNode};
 
 use super::compare::one_of_reference;
+use super::exists::denied;
 use super::fields::{self, Raw, Source, Zero};
 use super::shape::{HIGH, height};
 use super::{Ctx, Lowering, NEST, decode, span};
@@ -85,8 +86,8 @@ impl Lowering<'_, '_> {
                     self.tell(part, depth + 1);
                 }
             }
-            Expr::NotExpr(not) => {
-                if let Some(of) = not.operand() {
+            Expr::NotExpr(_) | Expr::UnaryExpr(_) if denied(&expr).is_some() => {
+                if let Some(of) = denied(&expr) {
                     let of = unparen(of);
                     self.session
                         .connective(at, Connective::Not, &[span(of.syntax())]);
@@ -122,6 +123,11 @@ impl Lowering<'_, '_> {
         if depth >= NEST {
             return self.boxed_truth(&expr, ctx);
         }
+        if !matches!(ctx, Ctx::Below(_) | Ctx::Where { .. })
+            && let Some(made) = self.existence(&expr, ctx)
+        {
+            return made;
+        }
         let made = match &expr {
             Expr::AndExpr(_) => {
                 let parts = chain(&expr, Connective::All);
@@ -139,7 +145,8 @@ impl Lowering<'_, '_> {
                     .collect();
                 Predicate::some_of(parts)
             }
-            Expr::NotExpr(not) => match not.operand() {
+            Expr::NotExpr(_) | Expr::UnaryExpr(_) if denied(&expr).is_some() => match denied(&expr)
+            {
                 Some(of) => {
                     // Every value has a zero, so `not` is two-valued.
                     let of = self.truth(&of, ctx, depth + 1);
@@ -158,7 +165,7 @@ impl Lowering<'_, '_> {
             Expr::Literal(literal) if literal.false_token().is_some() => {
                 Predicate::literal(Truth::False)
             }
-            Expr::OfExpr(_) => return self.boxed_truth(&expr, ctx),
+            Expr::OfExpr(of) => self.of_truth(&expr, of, ctx, depth),
             _ => {
                 let value = self.value(&expr, ctx, depth + 1);
                 Predicate::truth(value)
@@ -409,11 +416,21 @@ impl Lowering<'_, '_> {
                 _ => None,
             };
             if let Some((name, seconds)) = special {
-                let column = self.named(input, name, ctx).at(place, self.session.via());
-                return if seconds {
-                    epoch_seconds(column).at(place, self.session.via())
-                } else {
-                    column
+                let mut column = self.named(input, name, ctx).at(place, self.session.via());
+                if seconds {
+                    column = epoch_seconds(column).at(place, self.session.via());
+                }
+                // A field of an event that is not there reads as its zero.
+                let zero = match (seconds, name) {
+                    _ if !self.optional.contains(&input) || !matches!(ctx, Ctx::Above) => None,
+                    (true, _) => Some(Term::constant(Constant::Int(0))),
+                    (false, "$id") => Some(Term::text("")),
+                    _ => None,
+                };
+                return match zero {
+                    Some(zero) => Term::call("coalesce", vec![column, zero.at(place, &[])])
+                        .at(place, self.session.via()),
+                    None => column,
                 };
             }
         }
@@ -467,7 +484,9 @@ impl Lowering<'_, '_> {
             .variable_token()
             .map(|t| t.text().trim_start_matches('$').to_owned())
             .unwrap_or_default();
-        if self.outcomes.contains(&name) && matches!(ctx, Ctx::Grouped) {
+        if self.outcomes.contains(&name)
+            && (matches!(ctx, Ctx::Grouped) || (self.rows && self.defined.contains_key(&name)))
+        {
             return Term::field(&name, None).at(place, self.session.via());
         }
         if let Some(found) = self.placeholders.get(&name) {

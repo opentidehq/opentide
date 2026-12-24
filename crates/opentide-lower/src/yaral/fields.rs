@@ -295,6 +295,8 @@ pub(super) struct Input {
     names: BTreeSet<String>,
     /// The paths the reference has to carry.
     pub table: BTreeSet<String>,
+    /// The columns with a zero value, and that value.
+    pub zeros: Vec<(String, Term)>,
 }
 
 /// The repeated levels of a path read under `any` or `all`.
@@ -314,6 +316,7 @@ impl Input {
             depths: vec![(Vec::new(), Vec::new())],
             names: BTreeSet::new(),
             table: BTreeSet::new(),
+            zeros: Vec::new(),
         }
     }
 
@@ -398,7 +401,10 @@ impl Input {
             path.zero.term(profile)
         };
         let value = match zero {
-            Some(zero) => call("coalesce", vec![value, zero]).at(at, &[]),
+            Some(zero) => {
+                self.zeros.push((name.clone(), zero.again()));
+                call("coalesce", vec![value, zero]).at(at, &[])
+            }
             None => value,
         };
         self.set(depth, &name, value);
@@ -427,6 +433,7 @@ impl Input {
             let list = if n == 0 {
                 let shown = written(part);
                 let value = call("coalesce", vec![value_of(None, part, at), empty_list()]);
+                self.zeros.push((shown.clone(), empty_list()));
                 self.set(0, &shown, value.at(at, &[]));
                 Term::field(&shown, None)
             } else {

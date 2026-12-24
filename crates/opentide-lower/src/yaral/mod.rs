@@ -11,6 +11,7 @@
 
 mod clauses;
 mod compare;
+mod exists;
 mod expr;
 mod fields;
 mod funcs;
@@ -94,6 +95,11 @@ pub(super) struct Lowering<'a, 'q> {
     /// The outcome names, and the types of those lowered so far.
     outcomes: BTreeSet<String>,
     defined: BTreeMap<String, Typed>,
+    /// The inputs a detection may have no event of.
+    optional: BTreeSet<usize>,
+    /// Whether the result has a row for each event, with its outcomes, and no
+    /// groups.
+    rows: bool,
     /// The names `match` groups by.
     keys: BTreeSet<String>,
     /// The aggregates of the outcome being lowered, when it has any.
@@ -122,6 +128,8 @@ impl<'a, 'q> Lowering<'a, 'q> {
             outcomes: BTreeSet::new(),
             defined: BTreeMap::new(),
             stages,
+            optional: BTreeSet::new(),
+            rows: false,
             keys: BTreeSet::new(),
             aggregating: None,
             made: 0,
