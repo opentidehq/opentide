@@ -427,19 +427,7 @@ proof fn lemma_fed_filter(m: Module, e: Env, run: Run, p: Plan)
     ensures
         gives_nothing(m, e, run, p),
 {
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
+    reveal(table);
     reveal(gives_nothing);
     broadcast use nothing_filtered;
 
@@ -461,19 +449,7 @@ proof fn lemma_fed_map(m: Module, e: Env, run: Run, p: Plan)
     ensures
         gives_nothing(m, e, run, p),
 {
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
+    reveal(table);
     reveal(gives_nothing);
     broadcast use nothing_mapped;
 
@@ -495,19 +471,7 @@ proof fn lemma_fed_expand(m: Module, e: Env, run: Run, p: Plan)
     ensures
         gives_nothing(m, e, run, p),
 {
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
+    reveal(table);
     reveal(gives_nothing);
     broadcast use nothing_flat;
 
@@ -529,19 +493,7 @@ proof fn lemma_fed_hop(m: Module, e: Env, run: Run, p: Plan)
     ensures
         gives_nothing(m, e, run, p),
 {
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
+    reveal(table);
     reveal(gives_nothing);
     broadcast use nothing_hops;
 
@@ -563,19 +515,7 @@ proof fn lemma_fed_group(m: Module, e: Env, run: Run, p: Plan)
     ensures
         gives_nothing(m, e, run, p),
 {
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
+    reveal(table);
     reveal(gives_nothing);
     broadcast use nothing_grouped;
 
@@ -597,19 +537,7 @@ proof fn lemma_fed_window(m: Module, e: Env, run: Run, p: Plan)
     ensures
         gives_nothing(m, e, run, p),
 {
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
+    reveal(table);
     reveal(gives_nothing);
     broadcast use nothing_windowed;
 
@@ -631,19 +559,7 @@ proof fn lemma_fed_session(m: Module, e: Env, run: Run, p: Plan)
     ensures
         gives_nothing(m, e, run, p),
 {
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
+    reveal(table);
     reveal(gives_nothing);
     broadcast use nothing_in_sessions;
 
@@ -665,19 +581,7 @@ proof fn lemma_fed_scan(m: Module, e: Env, run: Run, p: Plan)
     ensures
         gives_nothing(m, e, run, p),
 {
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
+    reveal(table);
     reveal(gives_nothing);
     broadcast use nothing_scanned;
 
@@ -699,19 +603,7 @@ proof fn lemma_fed_keep(m: Module, e: Env, run: Run, p: Plan)
     ensures
         gives_nothing(m, e, run, p),
 {
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
+    reveal(table);
     reveal(gives_nothing);
     broadcast use nothing_kept;
 
@@ -733,19 +625,7 @@ proof fn lemma_fed_path(m: Module, e: Env, run: Run, p: Plan)
     ensures
         gives_nothing(m, e, run, p),
 {
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
+    reveal(table);
     reveal(gives_nothing);
     broadcast use nothing_linked;
 
@@ -767,19 +647,7 @@ proof fn lemma_fed_write(m: Module, e: Env, run: Run, p: Plan)
     ensures
         gives_nothing(m, e, run, p),
 {
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
+    reveal(table);
     reveal(gives_nothing);
 
     let input = fed_by(p)->0;
@@ -824,38 +692,8 @@ proof fn lemma_filter_at(w: World, p: Plan, at: Scope)
     ensures
         none(table(w, p, at)),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::apply);
-    hide(nodes::path);
-    hide(crate::sequence::sequence);
+    reveal(pred);
+    reveal(table);
     broadcast use nothing_passed;
 
 }
@@ -870,8 +708,6 @@ proof fn lemma_filter(m: Module, e: Env, run: Run, p: Plan)
     ensures
         gives_nothing(m, e, run, p),
 {
-    hide(table);
-    hide(pred);
     reveal(gives_nothing);
     assert forall|left: nat, at: Scope|
         none(#[trigger] table(World { module: m, env: e, run, left }, p, at)) by {
@@ -889,38 +725,8 @@ proof fn lemma_tables(w: World, of: Seq<Plan>, at: Scope)
     ensures
         tables(w, of, at) matches Ok(found) ==> found.len() == 1 && found[0].len() == 0,
 {
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::apply);
-    hide(nodes::path);
-    hide(crate::sequence::sequence);
+    reveal(tables);
+    reveal(table);
     broadcast use each_is_there;
 
 }
@@ -941,6 +747,7 @@ proof fn lemma_answered(
     ensures
         none(answered(w, call, found, rows, sets, at)),
 {
+    reveal(answered);
 }
 
 /// A `union` of one, at one place.
@@ -954,38 +761,7 @@ proof fn lemma_union_at(w: World, p: Plan, at: Scope)
     ensures
         none(table(w, p, at)),
 {
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::apply);
-    hide(nodes::path);
-    hide(crate::sequence::sequence);
-    hide(crate::meaning::answered);
+    reveal(table);
     broadcast use nothing_in_union;
 
     lemma_tables(w, p->Union_inputs, at);
@@ -1002,40 +778,9 @@ proof fn lemma_box_at(w: World, p: Plan, at: Scope)
     ensures
         none(table(w, p, at)),
 {
-    hide(crate::meaning::reply);
-    hide(crate::meaning::said_of_all);
-    hide(crate::meaning::said_of_one);
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::apply);
-    hide(nodes::path);
-    hide(crate::sequence::sequence);
+    reveal(tables);
+    reveal(answered);
+    reveal(table);
     if let Plan::Opaque { call, inputs, rows, sets } = p {
         lemma_tables(w, inputs, at);
         if let Ok(found) = tables(w, inputs, at) {
@@ -1062,7 +807,6 @@ proof fn lemma_one_input(m: Module, e: Env, run: Run, p: Plan)
     ensures
         gives_nothing(m, e, run, p),
 {
-    hide(table);
     reveal(gives_nothing);
     assert forall|left: nat, at: Scope|
         none(#[trigger] table(World { module: m, env: e, run, left }, p, at)) by {
@@ -1093,19 +837,7 @@ proof fn lemma_join(m: Module, e: Env, run: Run, p: Plan, first: bool)
     ensures
         gives_nothing(m, e, run, p),
 {
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
+    reveal(table);
     reveal(gives_nothing);
     broadcast use nothing_joined;
 
@@ -1130,22 +862,7 @@ proof fn lemma_apply_at(w: World, p: Plan, at: Scope)
     ensures
         none(table(w, p, at)),
 {
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::nodes::apply);
-    hide(crate::meaning::step);
-    hide(crate::meaning::answered);
+    reveal(table);
     broadcast use nothing_to_apply;
 
 }
@@ -1159,22 +876,7 @@ proof fn lemma_applied_at(w: World, p: Plan, at: Scope)
     ensures
         none(table(w, p, at)),
 {
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::nodes::apply);
-    hide(crate::meaning::step);
-    hide(crate::meaning::answered);
+    reveal(table);
     broadcast use nothing_applied;
 
 }
@@ -1187,7 +889,6 @@ proof fn lemma_apply(m: Module, e: Env, run: Run, p: Plan)
     ensures
         gives_nothing(m, e, run, p),
 {
-    hide(table);
     reveal(gives_nothing);
     if let Plan::Apply { input, plan, .. } = p {
         assert forall|left_over: nat, at: Scope|
@@ -1215,37 +916,9 @@ proof fn lemma_steps(w: World, of: Seq<Step>, at: Scope, k: int)
         steps(w, of, at) matches Ok(found) ==> found.len() == of.len() && found[k].forbid
             == of[k].forbid && found[k].table.len() == 0,
 {
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::apply);
-    hide(nodes::path);
-    hide(crate::sequence::sequence);
+    reveal(steps);
+    reveal(step);
+    reveal(table);
     broadcast use each_is_there;
 
     assert(step(w, of[k], at.part(k as nat)) matches Ok(s) ==> s.forbid == of[k].forbid
@@ -1285,35 +958,11 @@ proof fn lemma_sequence_at(w: World, p: Plan, at: Scope, k: int)
     ensures
         none(table(w, p, at)),
 {
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::apply);
-    hide(nodes::path);
-    hide(crate::sequence::sequence);
+    reveal(reads);
+    reveal(ordering);
+    reveal(steps);
+    reveal(table);
+    reveal(missing_key);
     if let Plan::Sequence { steps: of, order, until, missing, .. } = p {
         lemma_steps(w, of, at.part(0), k);
         let ends = match until {
@@ -1333,7 +982,7 @@ proof fn lemma_sequence_at(w: World, p: Plan, at: Scope, k: int)
                 missing_key(w, missing),
             );
             lemma_sequence_of(w.env, p, found, ordering(w, order), until, missing_key(w, missing));
-            nothing_in_sequence(w.env, s, w.run, at.part(9), k);
+            nothing_in_sequence(w.env, s, w.run.times(), at.part(9), k);
         }
     }
 }
@@ -1346,7 +995,6 @@ proof fn lemma_sequence(m: Module, e: Env, run: Run, p: Plan, k: int)
     ensures
         gives_nothing(m, e, run, p),
 {
-    hide(table);
     reveal(gives_nothing);
     let of = p->Sequence_steps;
     assert forall|left: nat, at: Scope|
@@ -1368,38 +1016,7 @@ proof fn lemma_ref_at(w: World, plan: Text, at: Scope)
     ensures
         none(table(w, Plan::Ref { plan }, at)),
 {
-    hide(crate::meaning::pred);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::apply);
-    hide(nodes::path);
-    hide(crate::sequence::sequence);
+    reveal(table);
     is_there(Scope::empty(Site { run: at.site.run, way: seq![Crumb::Plan(plan)] }));
     is_there(Scope { site: at.site.at(Crumb::Plan(plan)), ..at });
 }
@@ -1412,7 +1029,6 @@ proof fn lemma_ref(m: Module, e: Env, run: Run, plan: Text)
     ensures
         gives_nothing(m, e, run, Plan::Ref { plan }),
 {
-    hide(table);
     reveal(gives_nothing);
     assert forall|left: nat, at: Scope|
         none(#[trigger] table(World { module: m, env: e, run, left }, Plan::Ref { plan }, at)) by {

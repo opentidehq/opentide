@@ -269,6 +269,7 @@ pub proof fn sequence_backed(e: Env, s: SequenceOf, run: Run, at: Scope, ids: IS
     hide(entries);
     hide(rows_of);
     hide(one_per_key);
+    reveal(sequence);
     broadcast use crate::spent::each_is_there;
 
     let f = |i: int| entries(s, s.steps[i].table, s.steps[i].by, at.part(0).part(i as nat));

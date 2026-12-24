@@ -111,6 +111,7 @@ pub broadcast proof fn filter_backed(table: Table, says: Says, at: Scope, ids: I
         #![trigger filter(table, says, at), from_those(ids)]
         backed_if(filter(table, says, at), ids),
 {
+    reveal(filter);
     broadcast use all_there;
 
     let rows = all_rows(table);
@@ -148,6 +149,7 @@ pub broadcast proof fn map_backed(
         #![trigger nodes::map(table, sets, keep, drop, at), from_those(ids)]
         backed_if(nodes::map(table, sets, keep, drop, at), ids),
 {
+    reveal(nodes::map);
     reveal(all);
     reveal(within);
     broadcast use each_row_backed;
@@ -204,6 +206,7 @@ pub broadcast proof fn hop_backed(
         #![trigger hop(table, time, size, step, origin, partial, run, names, at), from_those(ids)]
         backed_if(hop(table, time, size, step, origin, partial, run, names, at), ids),
 {
+    reveal(hop);
     reveal(all);
     reveal(within);
     broadcast use each_row_backed;
@@ -217,6 +220,7 @@ pub proof fn union_backed(tables: Seq<Table>, tag: Option<Text>, ids: ISet<Text>
     ensures
         backed(union(tables, tag), ids),
 {
+    reveal(union);
     let each = Seq::new(
         tables.len(),
         |i: int|
@@ -257,6 +261,7 @@ pub broadcast proof fn fill_backed(
         #![trigger fill(table, names, axis, from, to, step, sets, on_empty, at), from_those(ids)]
         backed_if(fill(table, names, axis, from, to, step, sets, on_empty, at), ids),
 {
+    reveal(fill);
     reveal(within);
     broadcast use {each_row_backed, all_both, all_single, all_none};
 
@@ -284,6 +289,7 @@ pub broadcast proof fn group_backed(
 {
     hide(aggregates);
     hide(grouped_by);
+    reveal(group);
     let n = table.len();
     lemma_grouped(by, table, at.part(0), n);
     if let Ok(found) = grouped_by(by, table, at.part(0), n) {
@@ -398,6 +404,7 @@ pub broadcast proof fn window_backed(
     hide(grouped_by);
     hide(ordered);
     hide(nodes::parts);
+    reveal(window);
     let n = table.len();
     lemma_grouped(by, table, at.part(0), n);
     if let Ok(found) = grouped_by(by, table, at.part(0), n) {
@@ -553,6 +560,7 @@ pub broadcast proof fn session_backed(
 {
     hide(grouped_by);
     hide(all_sessions);
+    reveal(session);
     let n = table.len();
     lemma_grouped(by, table, at.part(0), n);
     if let Ok(found) = grouped_by(by, table, at.part(0), n) {
@@ -623,6 +631,7 @@ pub broadcast proof fn scan_backed(
     hide(grouped_by);
     hide(ordered);
     hide(scanned);
+    reveal(scan);
     let n = table.len();
     lemma_grouped(by, table, at.part(0), n);
     if let (Ok(found), Ok(first)) = (
@@ -671,6 +680,7 @@ pub broadcast proof fn keep_backed(
 {
     hide(grouped_by);
     hide(ordered);
+    reveal(keep);
     let n = table.len();
     lemma_grouped(per, table, at.part(0), n);
     if let Ok(found) = grouped_by(per, table, at.part(0), n) {
@@ -746,6 +756,7 @@ pub broadcast proof fn join_backed(
         backed_if(join(kind, left, right, left_by, right_by, condition, names, clash, at), ids),
 {
     hide(side_keys);
+    reveal(join);
     broadcast use {crate::spent::each_is_there, all_there, all_kept, all_both};
 
     if let (Ok(left_keys), Ok(right_keys)) = (
@@ -903,6 +914,7 @@ pub broadcast proof fn path_backed(
 {
     hide(holds_on);
     hide(chains);
+    reveal(path);
     broadcast use crate::spent::each_is_there;
 
     let n = table.len();
@@ -1012,6 +1024,7 @@ pub broadcast proof fn apply_backed(
     ensures
         #[trigger] all_of(apply(e, table, params, inner, left, max, past, at), from_those(ids)),
 {
+    reveal(apply);
     let n = table.len();
     let over_it = max matches Some(most) && most < n;
     let rows = if over_it {

@@ -101,6 +101,7 @@ pub open spec fn unbacked(rows: Seq<Record>) -> Table {
 }
 
 /// "The rows whose predicate is true."
+#[verifier::opaque_outside_module]
 pub open spec fn filter(table: Table, says: Says, at: Scope) -> Fate<Table> {
     match passing(says, table, all_rows(table), at) {
         Ok(rows) => Ok(those(table, rows)),
@@ -121,6 +122,7 @@ pub open spec fn staying(row: Record, keep: Option<Seq<Text>>, drop: Seq<Text>) 
 }
 
 /// "Each row with the new columns. […] set columns always stay."
+#[verifier::opaque_outside_module]
 pub open spec fn map(
     table: Table,
     sets: Sets,
@@ -233,6 +235,7 @@ pub open spec fn expanded(
 
 /// "One row per window `[start, start + size)`, start on the grid `origin +
 /// k·step`, that holds the row's time."
+#[verifier::opaque_outside_module]
 pub open spec fn hop(
     table: Table,
     time: Reads,
@@ -295,6 +298,7 @@ pub open spec fn hop(
 
 /// "Every row of every input; the tag column holds the input's number, from
 /// 0."
+#[verifier::opaque_outside_module]
 pub open spec fn union(tables: Seq<Table>, tag: Option<Text>) -> Table {
     Seq::new(
         tables.len(),
@@ -324,6 +328,7 @@ pub open spec fn aggregates(
 }
 
 /// "One row per combination of keys: the keys and the aggregates."
+#[verifier::opaque_outside_module]
 pub open spec fn group(
     e: Env,
     table: Table,
@@ -587,6 +592,7 @@ pub open spec fn windowed(
 
 /// "Every input row, with aggregates over its frame." A row that stands alone
 /// has its aggregates `missing`.
+#[verifier::opaque_outside_module]
 pub open spec fn window(
     e: Env,
     table: Table,
@@ -815,6 +821,7 @@ pub open spec fn all_sessions(
 
 /// "Every input row with the number of its session, and in `first` the `time`
 /// of the session's first row."
+#[verifier::opaque_outside_module]
 pub open spec fn session(
     e: Env,
     table: Table,
@@ -924,6 +931,7 @@ pub open spec fn scanned(
 
 /// "For each partition, rows in `order` update a state that starts at
 /// `state`."
+#[verifier::opaque_outside_module]
 pub open spec fn scan(
     e: Env,
     table: Table,
@@ -984,6 +992,7 @@ pub open spec fn points(from: Value, to: Value, step: Value) -> Seq<Value> {
 /// "The input, and one row for every point […] that a combination of `keys` in
 /// the input has no row for, holding `set`. […] No event stands behind an added
 /// row."
+#[verifier::opaque_outside_module]
 pub open spec fn fill(
     table: Table,
     names: Seq<Text>,
@@ -1042,6 +1051,7 @@ pub open spec fn fill(
 /// "The first n rows of each `per` group in `order`. […] Past n, the rest are
 /// cut; the run gives no rows; or the platform turns the rule off." A row that
 /// stands alone is let through uncounted.
+#[verifier::opaque_outside_module]
 pub open spec fn keep(
     e: Env,
     table: Table,
@@ -1147,6 +1157,7 @@ pub open spec fn side_keys(by: KeyedBy, table: Table, at: Scope) -> Fate<Seq<Seq
 
 /// "Pairs of rows equal on every `on` pair for which `where` is true", "and
 /// the unmatched rows of their side".
+#[verifier::opaque_outside_module]
 pub open spec fn join(
     kind: crate::words::JoinKind,
     left: Table,
@@ -1240,6 +1251,7 @@ pub open spec fn join(
 /// "For each input row, the inner plan's rows with that row's parameters,
 /// joined to the row; a column on both sides is the inner plan's. `max` limits
 /// how many input rows run."
+#[verifier::opaque_outside_module]
 pub open spec fn apply(
     e: Env,
     table: Table,
@@ -1364,6 +1376,7 @@ pub open spec fn longer(
 }
 
 /// "One row per chain of min to max link rows."
+#[verifier::opaque_outside_module]
 pub open spec fn path(
     table: Table,
     from: Reads,

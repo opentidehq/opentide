@@ -354,6 +354,7 @@ pub open spec fn own(name: Text) -> bool {
 
 /// "The longest existing column that is a prefix of it, then key by key, and
 /// into each map of a list, which gives the list of what they have there."
+#[verifier::opaque_outside_module]
 pub open spec fn column(v: Value, name: Text) -> Value
     decreases v, 2nat, 0nat,
 {

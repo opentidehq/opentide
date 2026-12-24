@@ -265,7 +265,6 @@ proof fn lemma_input(
         ),
     decreases left, input, 1nat,
 {
-    hide(table);
     hide(may_stand_behind);
     lemma_child(m, run, place, 0);
     lemma_all(m, e, run, left, down(place, 0), input, at);
@@ -284,7 +283,6 @@ proof fn lemma_all(m: Module, e: Env, run: Run, left: nat, place: At, p: Plan, a
         ),
     decreases left, p, 0nat,
 {
-    hide(table);
     hide(may_stand_behind);
     hide(provenance);
     let w = World { module: m, env: e, run, left };
@@ -448,7 +446,6 @@ pub proof fn provenance_is_right(
     ensures
         may_stand_behind(m, place, run).contains(id),
 {
-    hide(table);
     hide(may_stand_behind);
     lemma_all(m, e, run, left, place, p, scope);
     let rows = table(World { module: m, env: e, run, left }, p, scope)->Ok_0;

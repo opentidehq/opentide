@@ -152,6 +152,7 @@ pub proof fn nothing_in_sequence(e: Env, s: SequenceOf, run: Run, at: Scope, k: 
     hide(output);
     hide(once_each);
     hide(once_by_key);
+    reveal(sequence);
     broadcast use each_is_there;
 
     let f = |i: int| entries(s, s.steps[i].table, s.steps[i].by, at.part(0).part(i as nat));

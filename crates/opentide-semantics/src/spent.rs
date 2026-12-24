@@ -93,6 +93,7 @@ pub broadcast proof fn nothing_passed(table: Table, says: Says, at: Scope)
     ensures
         none(#[trigger] filter(table, says, at)),
 {
+    reveal(filter);
     broadcast use nothing_for_each;
 
     assert forall|at: Scope| #[trigger] says(at) != Ok::<_, Stop>(Truth::True) by {
@@ -107,6 +108,7 @@ pub broadcast proof fn nothing_filtered(table: Table, says: Says, at: Scope)
     ensures
         none(#[trigger] filter(table, says, at)),
 {
+    reveal(filter);
 }
 
 /// Without rows, none.
@@ -122,6 +124,7 @@ pub broadcast proof fn nothing_mapped(
     ensures
         none(#[trigger] nodes::map(table, sets, keep, drop, at)),
 {
+    reveal(nodes::map);
 }
 
 /// Without rows, none.
@@ -141,6 +144,7 @@ pub broadcast proof fn nothing_hops(
     ensures
         none(#[trigger] hop(table, time, size, step, origin, partial, run, names, at)),
 {
+    reveal(hop);
 }
 
 /// The union of one table without rows.
@@ -150,6 +154,7 @@ pub broadcast proof fn nothing_in_union(tables: Seq<Table>, tag: Option<Text>)
     ensures
         (#[trigger] union(tables, tag)).len() == 0,
 {
+    reveal(union);
     broadcast use nothing_flat;
 
 }
@@ -172,6 +177,7 @@ pub broadcast proof fn nothing_grouped(
     ensures
         none(#[trigger] group(e, table, names, by, aggs, max_groups, past, on_empty, at)),
 {
+    reveal(group);
 }
 
 /// Without rows, none.
@@ -191,6 +197,7 @@ pub broadcast proof fn nothing_windowed(
     ensures
         none(#[trigger] window(e, table, by, order, frame, before, after, aggs, at)),
 {
+    reveal(window);
 }
 
 /// Without rows, none.
@@ -209,6 +216,7 @@ pub broadcast proof fn nothing_in_sessions(
     ensures
         none(#[trigger] session(e, table, by, order, s, name, first, at)),
 {
+    reveal(session);
 }
 
 /// Without rows, none.
@@ -227,6 +235,7 @@ pub broadcast proof fn nothing_scanned(
     ensures
         none(#[trigger] scan(e, table, by, order, state, steps, emit, at)),
 {
+    reveal(scan);
 }
 
 /// Without rows, none.
@@ -245,6 +254,7 @@ pub broadcast proof fn nothing_kept(
     ensures
         none(#[trigger] keep(e, table, n, per, order, ties, past, at)),
 {
+    reveal(keep);
 }
 
 /// Without rows, none.
@@ -265,6 +275,7 @@ pub broadcast proof fn nothing_linked(
     ensures
         none(#[trigger] path(table, from, to, min, max, time, start, end, names, at)),
 {
+    reveal(path);
     broadcast use {nothing_left, nothing_flat};
 
 }
@@ -288,6 +299,7 @@ pub broadcast proof fn nothing_joined(
     ensures
         none(#[trigger] join(kind, left, right, left_by, right_by, condition, names, clash, at)),
 {
+    reveal(join);
     broadcast use {each_is_there, nothing_flat, nothing_left};
 
 }
@@ -308,6 +320,7 @@ pub broadcast proof fn nothing_to_apply(
     ensures
         none(#[trigger] apply(e, table, params, inner, left, max, past, at)),
 {
+    reveal(apply);
 }
 
 /// True: a name for a scope that a plan is evaluated in.
@@ -338,6 +351,7 @@ pub broadcast proof fn nothing_applied(
     ensures
         none(#[trigger] apply(e, table, params, inner, false, max, past, at)),
 {
+    reveal(apply);
     broadcast use nothing_for_each;
 
     assert forall|at: Scope| none(#[trigger] inner(at)) by {

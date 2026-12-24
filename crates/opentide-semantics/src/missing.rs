@@ -389,6 +389,7 @@ proof fn lemma_test(e: Env, own: Map<Text, Text>, p: Test, tested: Value, values
     ensures
         when_missing(p, test(e, own, p, tested, values)),
 {
+    reveal(test);
     let how = taken(e, p.elements);
     let t = test(e, own, p, tested, values);
     let against = compared_with(values, how);
@@ -425,6 +426,7 @@ broadcast proof fn lemma_over(v: Fate<Value>, name: Text, p: crate::keys::Says, 
                 ) == Ok::<Truth, Stop>(said[i])
         },
 {
+    reveal(over_elements);
     if let Ok(v) = v {
         let f = |i: int| p(at.part(1).element(i as nat, name, listed(v)[i]));
         lemma_every(listed(v).len(), f);
@@ -469,13 +471,11 @@ proof fn lemma_all_of(w: World, of: Seq<Predicate>, at: Scope)
         pred(w, Predicate::All(of), at) matches Ok(t) ==> exists|said: Seq<Truth>| #[trigger]
             those(w, of, at, said) && t == all(said),
 {
-    hide(term);
-    hide(terms);
-    hide(test);
-    hide(over_elements);
     hide(each);
     hide(all);
     hide(any);
+    reveal(pred);
+    reveal(preds);
     broadcast use lemma_every;
 
     if pred(w, Predicate::All(of), at) is Ok {
@@ -491,13 +491,11 @@ proof fn lemma_any_of(w: World, of: Seq<Predicate>, at: Scope)
         pred(w, Predicate::Any(of), at) matches Ok(t) ==> exists|said: Seq<Truth>| #[trigger]
             those(w, of, at, said) && t == any(said),
 {
-    hide(term);
-    hide(terms);
-    hide(test);
-    hide(over_elements);
     hide(each);
     hide(all);
     hide(any);
+    reveal(pred);
+    reveal(preds);
     broadcast use lemma_every;
 
     if pred(w, Predicate::Any(of), at) is Ok {
@@ -519,16 +517,13 @@ proof fn lemma_some_of(w: World, x: Term, name: Text, p: Box<Predicate>, at: Sco
                 these(w, *p, at, name, listed(term(w, x, at.part(0))->Ok_0), said) && t == any(said)
         },
 {
-    hide(terms);
-    hide(preds);
-    hide(test);
     hide(each);
     hide(all);
     hide(any);
     hide(listed);
-    hide(over_elements);
-    hide(crate::function::call);
-    hide(crate::meaning::table);
+    reveal(pred);
+    reveal(term);
+    reveal(over_elements);
     broadcast use lemma_over;
 
     if let Ok(t) = pred(w, Predicate::Some(x, name, p), at) {
@@ -558,16 +553,13 @@ proof fn lemma_every_of(w: World, x: Term, name: Text, p: Box<Predicate>, at: Sc
                 these(w, *p, at, name, listed(term(w, x, at.part(0))->Ok_0), said) && t == all(said)
         },
 {
-    hide(terms);
-    hide(preds);
-    hide(test);
     hide(each);
     hide(all);
     hide(any);
     hide(listed);
-    hide(over_elements);
-    hide(crate::function::call);
-    hide(crate::meaning::table);
+    reveal(pred);
+    reveal(term);
+    reveal(over_elements);
     broadcast use lemma_over;
 
     if let Ok(t) = pred(w, Predicate::Every(x, name, p), at) {
@@ -593,10 +585,11 @@ proof fn lemma_test_of(w: World, p: Test, at: Scope)
             &&& t == test(w.env, w.module.tokenizers, p, v, values)
         },
 {
-    hide(preds);
-    hide(over_elements);
-    hide(test);
     hide(each);
+    reveal(term);
+    reveal(terms);
+    reveal(pred);
+    reveal(test);
 }
 
 /// Each of several gives what it may.
@@ -613,9 +606,9 @@ proof fn lemma_may_each(w: World, of: Seq<Predicate>, hit: Option<Way>, at: Scop
         forall|i: int| 0 <= i < of.len() ==> may(#[trigger] of[i], beneath(hit, i as nat), said[i]),
     decreases of, 0nat,
 {
-    hide(pred);
     hide(misses);
     hide(may);
+    reveal(pred);
     assert forall|i: int| 0 <= i < of.len() implies may(
         #[trigger] of[i],
         beneath(hit, i as nat),
@@ -648,9 +641,9 @@ proof fn lemma_may_elements(
         one_of(said, |t: Truth| may(p, hit, t), hit is Some, |t: Truth| may(p, None, t)),
     decreases p, 1nat,
 {
-    hide(pred);
     hide(misses);
     hide(may);
+    reveal(pred);
     assert forall|i: int| 0 <= i < said.len() implies may(p, None, #[trigger] said[i]) by {
         lemma_may(w, p, None, at.part(1).element(i as nat, name, of[i]));
     }
@@ -677,15 +670,11 @@ pub proof fn lemma_may(w: World, p: Predicate, hit: Option<Way>, at: Scope)
         pred(w, p, at) matches Ok(t) ==> may(p, hit, t),
     decreases p, 0nat,
 {
-    hide(term);
-    hide(terms);
-    hide(preds);
-    hide(test);
     hide(when_missing);
-    hide(over_elements);
     hide(all);
     hide(any);
     hide(listed);
+    reveal(pred);
     if let Ok(t) = pred(w, p, at) {
         match p {
             Predicate::All(of) => {
@@ -773,7 +762,6 @@ proof fn lemma_tested(w: World, p: Test, hit: Way, at: Scope)
         hit.len() == 0,
         term(w, p.test, at.part(0)) matches Ok(v) && one(v) is Missing,
 {
-    hide(term);
 }
 
 /// A constant is its value.
@@ -781,8 +769,7 @@ proof fn lemma_constant(w: World, v: Value, at: Scope)
     ensures
         term(w, Term::Const(v), at) == Ok::<Value, Stop>(v),
 {
-    hide(pred);
-    hide(terms);
+    reveal(term);
 }
 
 /// The values of some terms, one by one.
@@ -794,9 +781,9 @@ proof fn lemma_terms(w: World, of: Seq<Term>, at: Scope)
                 all[i],
             ),
 {
-    hide(pred);
-    hide(preds);
     hide(each);
+    reveal(terms);
+    reveal(term);
     broadcast use lemma_every;
 
 }
@@ -806,9 +793,6 @@ proof fn lemma_constants(w: World, of: Seq<Term>, at: Scope)
     ensures
         terms(w, of, at) matches Ok(values) ==> could_be(of, values),
 {
-    hide(term);
-    hide(terms);
-    hide(pred);
     lemma_terms(w, of, at);
     if let Ok(values) = terms(w, of, at) {
         assert forall|i: int| 0 <= i < of.len() implies ((#[trigger] of[i]) matches Term::Const(v)
@@ -837,9 +821,6 @@ pub proof fn missing_in_place_is_right(w: World, p: Predicate, hit: Way, at: Sco
             pred(w, own, there) matches Ok(t) ==> t is True
         },
 {
-    hide(term);
-    hide(terms);
-    hide(pred);
     hide(may);
     let (own, rest) = conjunct(p, hit);
     if let Predicate::All(of) = p {
@@ -866,7 +847,6 @@ proof fn lemma_way_on(w: World, of: Seq<Predicate>, hit: Way, at: Scope)
         hit[0] < of.len(),
         misses(w, of[hit[0] as int], hit.skip(1), at.part(hit[0])),
 {
-    hide(term);
 }
 
 } // verus!

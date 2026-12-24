@@ -706,6 +706,7 @@ pub open spec fn rows_of(x: Search, found: Seq<Found>, n: nat) -> Table {
 }
 
 /// "One row per occurrence."
+#[verifier::opaque_outside_module]
 pub open spec fn sequence(e: Env, s: SequenceOf, run: Run, at: Scope) -> Fate<Table> {
     let tables = each(
         s.steps.len(),

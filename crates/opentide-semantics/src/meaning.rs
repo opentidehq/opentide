@@ -59,6 +59,7 @@ pub open spec fn visible(row: Record) -> Record {
 }
 
 /// What a box answers, failing only as its signature says.
+#[verifier::opaque_outside_module]
 pub open spec fn reply(e: Env, ask: Ask) -> Reply {
     match ((e.boxes)(ask), ask.call.on_failure) {
         (Reply::Fails(_), Some(how)) => Reply::Fails(how),
@@ -67,6 +68,7 @@ pub open spec fn reply(e: Env, ask: Ask) -> Reply {
 }
 
 /// The value of a term.
+#[verifier::opaque_outside_module]
 pub open spec fn term(w: World, x: Term, at: Scope) -> Fate<Value>
     decreases w.left, x,
 {
@@ -209,6 +211,7 @@ pub open spec fn term(w: World, x: Term, at: Scope) -> Fate<Value>
 }
 
 /// The value of the first case, from the one at `i`, whose predicate is true.
+#[verifier::opaque_outside_module]
 pub open spec fn first_case(w: World, cases: Seq<(Predicate, Term)>, at: Scope, i: nat) -> Fate<
     Option<Value>,
 >
@@ -229,6 +232,7 @@ pub open spec fn first_case(w: World, cases: Seq<(Predicate, Term)>, at: Scope, 
 }
 
 /// The values of a box's arguments.
+#[verifier::opaque_outside_module]
 pub open spec fn arguments(w: World, args: Seq<Argument>, at: Scope) -> Fate<Seq<Value>>
     decreases w.left, args,
 {
@@ -247,6 +251,7 @@ pub open spec fn arguments(w: World, args: Seq<Argument>, at: Scope) -> Fate<Seq
 }
 
 /// The value of a predicate.
+#[verifier::opaque_outside_module]
 pub open spec fn pred(w: World, p: Predicate, at: Scope) -> Fate<Truth>
     decreases w.left, p,
 {
@@ -338,6 +343,7 @@ pub open spec fn pred(w: World, p: Predicate, at: Scope) -> Fate<Truth>
 
 /// What a predicate says of each element of a list; `None` when there is no
 /// list: "`missing` is unknown".
+#[verifier::opaque_outside_module]
 pub open spec fn over_elements(v: Fate<Value>, name: Text, p: Says, at: Scope) -> Fate<
     Option<Seq<Truth>>,
 > {
@@ -355,6 +361,7 @@ pub open spec fn over_elements(v: Fate<Value>, name: Text, p: Says, at: Scope) -
 }
 
 /// The values of some predicates.
+#[verifier::opaque_outside_module]
 pub open spec fn preds(w: World, of: Seq<Predicate>, at: Scope) -> Fate<Seq<Truth>>
     decreases w.left, of,
 {
@@ -370,6 +377,7 @@ pub open spec fn preds(w: World, of: Seq<Predicate>, at: Scope) -> Fate<Seq<Trut
 }
 
 /// The values of some terms.
+#[verifier::opaque_outside_module]
 pub open spec fn terms(w: World, of: Seq<Term>, at: Scope) -> Fate<Seq<Value>>
     decreases w.left, of,
 {
@@ -385,6 +393,7 @@ pub open spec fn terms(w: World, of: Seq<Term>, at: Scope) -> Fate<Seq<Value>>
 }
 
 /// Terms by what they read.
+#[verifier::opaque_outside_module]
 pub open spec fn reads(w: World, of: Seq<Term>) -> Seq<Reads>
     decreases w.left, of,
 {
@@ -401,6 +410,7 @@ pub open spec fn reads(w: World, of: Seq<Term>) -> Seq<Reads>
 }
 
 /// Columns and their terms, by what these read.
+#[verifier::opaque_outside_module]
 pub open spec fn sets(w: World, of: Seq<(Text, Term)>) -> Sets
     decreases w.left, of,
 {
@@ -420,6 +430,7 @@ pub open spec fn sets(w: World, of: Seq<(Text, Term)>) -> Sets
 }
 
 /// A predicate that may be left out, by what it reads.
+#[verifier::opaque_outside_module]
 pub open spec fn says(w: World, p: Option<Predicate>) -> Option<Says>
     decreases w.left, p,
 {
@@ -430,6 +441,7 @@ pub open spec fn says(w: World, p: Option<Predicate>) -> Option<Says>
 }
 
 /// An order's parts, by what they read.
+#[verifier::opaque_outside_module]
 pub open spec fn by(w: World, order: Seq<OrderKey>) -> Seq<By>
     decreases w.left, order,
 {
@@ -450,6 +462,7 @@ pub open spec fn by(w: World, order: Seq<OrderKey>) -> Seq<By>
 }
 
 /// The order written, or the candidate picked.
+#[verifier::opaque_outside_module]
 pub open spec fn ordering(w: World, order: Choice<Seq<OrderKey>>) -> Seq<By>
     decreases w.left, order,
 {
@@ -476,6 +489,7 @@ pub open spec fn ordering(w: World, order: Choice<Seq<OrderKey>>) -> Seq<By>
 }
 
 /// `missing_key`, which is written wherever there is a key.
+#[verifier::opaque_outside_module]
 pub open spec fn missing_key(w: World, c: Option<Choice<MissingKey>>) -> MissingKey {
     match c {
         Some(c) => taken(w.env, c),
@@ -484,6 +498,7 @@ pub open spec fn missing_key(w: World, c: Option<Choice<MissingKey>>) -> Missing
 }
 
 /// Keys, by what they read.
+#[verifier::opaque_outside_module]
 pub open spec fn keyed(w: World, k: Keyed) -> KeyedBy
     decreases w.left, k,
 {
@@ -495,6 +510,7 @@ pub open spec fn keyed(w: World, k: Keyed) -> KeyedBy
 }
 
 /// Aggregates, by what they read.
+#[verifier::opaque_outside_module]
 pub open spec fn aggs(w: World, of: Seq<Aggregate>) -> Seq<AggregateOf>
     decreases w.left, of,
 {
@@ -510,6 +526,7 @@ pub open spec fn aggs(w: World, of: Seq<Aggregate>) -> Seq<AggregateOf>
 }
 
 /// An aggregate, by what it reads.
+#[verifier::opaque_outside_module]
 pub open spec fn agg(w: World, a: Aggregate) -> AggregateOf
     decreases w.left, a,
 {
@@ -528,6 +545,7 @@ pub open spec fn agg(w: World, a: Aggregate) -> AggregateOf
 }
 
 /// A frame, by what it reads.
+#[verifier::opaque_outside_module]
 pub open spec fn frame(w: World, f: Frame) -> nodes::FrameOf
     decreases w.left, f,
 {
@@ -545,6 +563,7 @@ pub open spec fn frame(w: World, f: Frame) -> nodes::FrameOf
 }
 
 /// The table of a source: "a window other than `run` replaces the rule's".
+#[verifier::opaque_outside_module]
 pub open spec fn reached(
     w: World,
     names: Seq<Text>,
@@ -588,6 +607,7 @@ pub open spec fn reached(
 }
 
 /// The tables of some plans.
+#[verifier::opaque_outside_module]
 pub open spec fn tables(w: World, of: Seq<Plan>, at: Scope) -> Fate<Seq<Table>>
     decreases w.left, of,
 {
@@ -603,6 +623,7 @@ pub open spec fn tables(w: World, of: Seq<Plan>, at: Scope) -> Fate<Seq<Table>>
 }
 
 /// The steps of a sequence, by what they read.
+#[verifier::opaque_outside_module]
 pub open spec fn steps(w: World, of: Seq<Step>, at: Scope) -> Fate<Seq<StepOf>>
     decreases w.left, of,
 {
@@ -618,6 +639,7 @@ pub open spec fn steps(w: World, of: Seq<Step>, at: Scope) -> Fate<Seq<StepOf>>
 }
 
 /// A step, by what it reads.
+#[verifier::opaque_outside_module]
 pub open spec fn step(w: World, s: Step, at: Scope) -> Fate<StepOf>
     decreases w.left, s,
 {
@@ -698,6 +720,7 @@ pub open spec fn sequence_of(
 }
 
 /// The steps of a scan, by what they read.
+#[verifier::opaque_outside_module]
 pub open spec fn moves(w: World, of: Seq<(Predicate, Seq<(Text, Term)>)>) -> Seq<(Says, Sets)>
     decreases w.left, of,
 {
@@ -713,6 +736,7 @@ pub open spec fn moves(w: World, of: Seq<(Predicate, Seq<(Text, Term)>)>) -> Seq
 }
 
 /// The rows of `values`.
+#[verifier::opaque_outside_module]
 pub open spec fn written(w: World, columns: Seq<Text>, rows: Seq<Seq<Term>>, at: Scope) -> Fate<
     Table,
 >
@@ -753,6 +777,7 @@ pub open spec fn added(v: Value, names: Option<Seq<Text>>) -> Record {
 }
 
 /// The rows a box gives from all of its inputs together.
+#[verifier::opaque_outside_module]
 pub open spec fn said_of_all(says: Reply, inputs: Seq<Table>) -> Fate<Table> {
     match says {
         Reply::Gives(v) => Ok(
@@ -766,6 +791,7 @@ pub open spec fn said_of_all(says: Reply, inputs: Seq<Table>) -> Fate<Table> {
 }
 
 /// What a box makes of one row; `may_drop` where it "may drop" one.
+#[verifier::opaque_outside_module]
 pub open spec fn said_of_one(
     says: Reply,
     may_drop: bool,
@@ -785,6 +811,7 @@ pub open spec fn said_of_one(
 /// row keeps its columns and its events and gains `sets`, and `some` may leave
 /// rows out", by an answer that is `missing`. "A box's row [has] any of its
 /// inputs'" events behind it.
+#[verifier::opaque_outside_module]
 pub open spec fn answered(
     w: World,
     call: Opaque,
@@ -830,6 +857,7 @@ pub open spec fn present_rows(v: Value) -> Seq<Value> {
 }
 
 /// "A plan node's table is computed from its inputs' tables."
+#[verifier::opaque_outside_module]
 pub open spec fn table(w: World, p: Plan, at: Scope) -> Fate<Table>
     decreases w.left, p,
 {
@@ -913,7 +941,7 @@ pub open spec fn table(w: World, p: Plan, at: Scope) -> Fate<Table>
                     taken(e, step),
                     origin,
                     taken(e, partial),
-                    w.run,
+                    w.run.times(),
                     (start, end),
                     own.part(1),
                 ),
@@ -1102,7 +1130,7 @@ pub open spec fn table(w: World, p: Plan, at: Scope) -> Fate<Table>
             (Ok(found), Ok(until)) => sequence(
                 e,
                 sequence_of(e, p, found, ordering(w, order), until, missing_key(w, missing)),
-                w.run,
+                w.run.times(),
                 own,
             ),
         },

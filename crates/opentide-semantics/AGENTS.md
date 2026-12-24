@@ -25,6 +25,8 @@ with it.
 | `spent`, `unfilled`, `strict` | the theorem that an empty position is strict: `position_is_strict` (M7) |
 | `each`, `backed`, `filled`, `brought`, `provenance` | the sources whose events may stand behind a plan's rows, `provenance`, and the theorem that no others do, `provenance_is_right` (M5) |
 | `missing` | what happens to a filter's row when a tested value is missing, `missing_in_place`, and the theorem that it does, `missing_in_place_is_right` (M8) |
+| `demand`, `lineage` | which columns a part asks of a row, `asks`; what a plan asks of its inputs, `need`, and so of its sources, `agree` (M6, in progress) |
+| `equation`, `reading`, `near`, `depends`, `smaller` | the proof that a plan gives the same in two runs whose sources agree: one equation for each node, its terms, and the induction |
 | `grammar`, `json`, `form`, `canonical` | the JSON a text writes, the module it is, its canonical form |
 
 ## Invariants
@@ -32,6 +34,11 @@ with it.
 - Specifications and lemmas only: no `exec` function, `assume`, `admit` or `external_body`.
 - `specs/mir.md` decides. Each definition quotes the sentences it writes down; where the text is
   wrong or silent, change the text first, with a fixture, and then the definition.
+- What a term, a predicate and a plan give (`meaning`), the nodes and `sequence`, `test`, `call` and
+  `column` are `#[verifier::opaque_outside_module]`: a proof elsewhere names with `reveal(..)` each
+  one it opens. Don't leave them open and `hide(..)` them instead: each `hide` of a proof makes it
+  dearer, and the lists of 30 this crate had cost a proof 10 to 30 s. A proof about a plan node
+  starts from its equation in `equation`, not from `table`.
 - A function whose definition nobody has written yet (a regular expression dialect, a time zone, a
   hash, a double's arithmetic) is `uninterp`, and its doc comment says what it stands for.
 

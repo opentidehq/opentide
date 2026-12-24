@@ -710,6 +710,7 @@ pub open spec fn reads_lists(f: Function) -> bool {
 /// `\"lists\": \"each\"` one flat list of its values for each element, unless
 /// the table says otherwise." `inner` is what the function's own term or
 /// predicate gives for the element with this number.
+#[verifier::opaque_outside_module]
 pub open spec fn call(
     e: Env,
     f: Function,

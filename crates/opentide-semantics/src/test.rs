@@ -230,6 +230,7 @@ pub open spec fn compared_with(values: Seq<Value>, how: Elements) -> Seq<Value> 
 
 /// A test's value. "Undecided comparisons combine as unknown under `match` and
 /// `elements`, so one that cannot change the result does not matter."
+#[verifier::opaque_outside_module]
 pub open spec fn test(
     e: Env,
     own: Map<Text, Text>,

@@ -33,39 +33,7 @@ pub proof fn lemma_filter(w: World, p: Plan, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, p, at), ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(table);
     broadcast use filter_backed;
 
 }
@@ -79,39 +47,7 @@ pub proof fn lemma_map(w: World, p: Plan, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, p, at), ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(table);
     broadcast use map_backed;
 
 }
@@ -125,39 +61,7 @@ pub proof fn lemma_hop(w: World, p: Plan, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, p, at), ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(table);
     broadcast use {hop_backed, all_none};
 
 }
@@ -171,39 +75,7 @@ pub proof fn lemma_group(w: World, p: Plan, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, p, at), ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(table);
     broadcast use group_backed;
 
 }
@@ -217,39 +89,7 @@ pub proof fn lemma_window(w: World, p: Plan, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, p, at), ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(table);
     broadcast use window_backed;
 
 }
@@ -263,39 +103,7 @@ pub proof fn lemma_session(w: World, p: Plan, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, p, at), ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(table);
     broadcast use session_backed;
 
 }
@@ -309,39 +117,7 @@ pub proof fn lemma_scan(w: World, p: Plan, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, p, at), ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(table);
     broadcast use scan_backed;
 
 }
@@ -355,39 +131,7 @@ pub proof fn lemma_fill(w: World, p: Plan, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, p, at), ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(table);
     broadcast use fill_backed;
 
 }
@@ -401,39 +145,7 @@ pub proof fn lemma_keep(w: World, p: Plan, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, p, at), ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(table);
     broadcast use keep_backed;
 
 }
@@ -447,39 +159,7 @@ pub proof fn lemma_write(w: World, p: Plan, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, p, at), ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(table);
 }
 
 /// `path`.
@@ -491,39 +171,7 @@ pub proof fn lemma_path(w: World, p: Plan, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, p, at), ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(table);
     broadcast use path_backed;
 
 }
@@ -540,39 +188,7 @@ pub proof fn lemma_join(w: World, p: Plan, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, p, at), ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(table);
     broadcast use join_backed;
 
 }
@@ -587,39 +203,7 @@ pub proof fn lemma_apply(w: World, p: Plan, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, p, at), ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(table);
     broadcast use apply_backed;
 
 }
@@ -633,39 +217,7 @@ pub proof fn lemma_expand(w: World, p: Plan, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, p, at), ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(table);
     if let Plan::Expand { input, columns, index, missing, empty, maps } = p {
         if let Ok(rows) = table(w, *input, at.part(0)) {
             let (missing, empty, maps) = (
@@ -700,38 +252,8 @@ pub proof fn lemma_inputs(w: World, of: Seq<Plan>, at: Scope, ids: ISet<Text>)
         tables(w, of, at) matches Ok(found) ==> found.len() == of.len() && forall|i: int|
             0 <= i < found.len() ==> backed(#[trigger] found[i], ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(tables);
+    reveal(table);
     broadcast use each_is_there;
 
     if let Ok(found) = tables(w, of, at) {
@@ -754,38 +276,8 @@ pub proof fn lemma_union(w: World, p: Plan, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, p, at), ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(tables);
+    reveal(table);
     if let Plan::Union { inputs, tag } = p {
         lemma_inputs(w, inputs, at, ids);
         if let Ok(found) = tables(w, inputs, at) {
@@ -808,37 +300,9 @@ proof fn lemma_steps(w: World, of: Seq<Step>, at: Scope, ids: ISet<Text>)
         steps(w, of, at) matches Ok(found) ==> found.len() == of.len() && forall|k: int|
             0 <= k < found.len() && !(#[trigger] found[k]).forbid ==> backed(found[k].table, ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(steps);
+    reveal(step);
+    reveal(table);
     broadcast use each_is_there;
 
     if let Ok(found) = steps(w, of, at) {
@@ -865,35 +329,11 @@ pub proof fn lemma_sequence(w: World, p: Plan, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, p, at), ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(reads);
+    reveal(ordering);
+    reveal(steps);
+    reveal(table);
+    reveal(missing_key);
     if let Plan::Sequence { steps: of, order, until, missing, .. } = p {
         lemma_steps(w, of, at.part(0), ids);
         let ends = match until {
@@ -910,7 +350,7 @@ pub proof fn lemma_sequence(w: World, p: Plan, at: Scope, ids: ISet<Text>)
             assert(s.steps == found) by {
                 reveal(sequence_of);
             }
-            sequence_backed(w.env, s, w.run, at.part(9), ids);
+            sequence_backed(w.env, s, w.run.times(), at.part(9), ids);
         }
     }
 }
@@ -931,9 +371,7 @@ proof fn lemma_answered(
     ensures
         backed_if(answered(w, call, found, rows, sets, at), ids),
 {
-    hide(reply);
-    hide(said_of_all);
-    hide(said_of_one);
+    reveal(answered);
     broadcast use each_row_backed;
 
     assert forall|says: Reply| backed_if(#[trigger] said_of_all(says, found), ids) by {
@@ -968,40 +406,8 @@ pub proof fn lemma_box(w: World, p: Plan, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, p, at), ids),
 {
-    hide(reply);
-    hide(said_of_all);
-    hide(said_of_one);
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(tables);
+    reveal(table);
     if let Plan::Opaque { call, inputs, rows, sets } = p {
         lemma_inputs(w, inputs, at, ids);
         if let Ok(found) = tables(w, inputs, at) {
@@ -1020,39 +426,7 @@ pub proof fn lemma_ref(w: World, plan: Text, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, Plan::Ref { plan }, at), ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(table);
     all_none(from_those(ids));
     is_there(Scope::empty(Site { run: at.site.run, way: seq![Crumb::Plan(plan)] }));
     is_there(Scope { site: at.site.at(Crumb::Plan(plan)), ..at });
@@ -1080,6 +454,7 @@ proof fn lemma_written(
         backed_if(written(w, columns, rows, at), ids),
 {
     hide(nodes::unbacked);
+    reveal(written);
     broadcast use {each_row_backed, all_none};
 
     assert forall|rows: Seq<Record>| backed(#[trigger] nodes::unbacked(rows), ids) by {
@@ -1096,38 +471,8 @@ pub proof fn lemma_unbacked(w: World, p: Plan, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, p, at), ids),
 {
-    hide(crate::meaning::term);
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::reached);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
+    reveal(written);
+    reveal(table);
     match p {
         Plan::Values { columns, rows } => {
             lemma_written(w, columns, rows, at.part(9), ids);
@@ -1231,6 +576,7 @@ proof fn lemma_reached(
         backed_if(reached(w, names, clock, reach, at), ids),
 {
     hide(nodes::source);
+    reveal(reached);
     assert forall|clock: Clock, from: Value, to: Value, edges: Edges|
         backed(#[trigger] nodes::source(w.run.events, names, clock, from, to, edges), ids) by {
         lemma_events(w.run, names, clock, from, to, edges, ids);
@@ -1246,38 +592,7 @@ pub proof fn lemma_source(w: World, p: Plan, at: Scope, ids: ISet<Text>)
     ensures
         backed_if(table(w, p, at), ids),
 {
-    hide(crate::meaning::terms);
-    hide(crate::meaning::sets);
-    hide(crate::meaning::says);
-    hide(crate::meaning::reads);
-    hide(crate::meaning::keyed);
-    hide(crate::meaning::ordering);
-    hide(crate::meaning::aggs);
-    hide(crate::meaning::frame);
-    hide(crate::meaning::moves);
-    hide(crate::meaning::written);
-    hide(crate::meaning::steps);
-    hide(crate::meaning::step);
-    hide(crate::meaning::tables);
-    hide(crate::meaning::answered);
-    hide(crate::meaning::arguments);
-    hide(crate::meaning::missing_key);
-    hide(crate::meaning::pred);
-    hide(nodes::filter);
-    hide(nodes::map);
-    hide(nodes::hop);
-    hide(nodes::union);
-    hide(nodes::group);
-    hide(nodes::window);
-    hide(nodes::session);
-    hide(nodes::scan);
-    hide(nodes::fill);
-    hide(nodes::keep);
-    hide(nodes::join);
-    hide(nodes::path);
-    hide(nodes::apply);
-    hide(crate::sequence::sequence);
-    hide(nodes::source);
+    reveal(table);
     match p {
         Plan::Source { names, clock, window } => {
             lemma_reached(w, names, clock, window, at.part(9), ids);

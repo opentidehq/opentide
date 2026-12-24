@@ -149,6 +149,14 @@ pub ghost struct Run {
     pub started_by: Option<Text>,
 }
 
+impl Run {
+    /// Its times alone: what a node that has an input may know of the run, whose
+    /// events only a source reads.
+    pub open spec fn times(self) -> Run {
+        Run { events: Seq::empty(), ..self }
+    }
+}
+
 /// Why a part has no value.
 pub ghost enum Stop {
     /// `drop`: the row it was evaluated for goes.
