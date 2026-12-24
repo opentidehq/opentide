@@ -1,0 +1,2 @@
+#### `opentide-kql`
+- **KQL: `kql_where_not_first` no longer suggests a change that alters the result.** It told authors to move a filter ahead of `summarize arg_max(TimeGenerated, *) by Id`, which asks for the last matching row instead of whether the last row matches. A filter after a `summarize`, or after a `join` of the default kind, is now reported only when it reads the keys alone. One after a right or full `join`, `evaluate`, `partition` or `as` is not reported ([#4891](https://github.com/opentidehq/opentide/issues/4891)).

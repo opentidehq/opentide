@@ -368,6 +368,7 @@ fn pipelines(nodes: &[SyntaxNode], clean: bool) -> Vec<perf::Pipeline> {
                 kind: legacy_kind(kind),
                 span: at,
                 ordered: ordered.get(next).is_some_and(|call| call.start < at.end),
+                passes: perf::Passes::of(&op),
             });
         }
         out.push(perf::Pipeline {

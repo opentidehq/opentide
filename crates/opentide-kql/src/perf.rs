@@ -5,9 +5,12 @@
 //! Join cardinality and `hint.shufflekey` are intentionally absent: the engine
 //! cannot know which side is larger.
 
+use crate::ast;
 use crate::schema::{self, Analysis, Known};
+use crate::syntax::SyntaxNode;
 use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
+use opentide_parse::ast::AstNode;
 
 const CITE: &str = "https://learn.microsoft.com/en-us/kusto/query/best-practices";
 
@@ -40,12 +43,149 @@ pub(crate) struct Pipeline {
 }
 
 /// An operator of a [`Pipeline`].
-#[derive(Clone, Copy)]
 pub(crate) struct Op {
     pub(crate) kind: &'static str,
     pub(crate) span: ByteSpan,
     /// It calls a function of the rows' order ([`reads_row_order`]).
     pub(crate) ordered: bool,
+    /// The filters after it that may move ahead of it.
+    pub(crate) passes: Passes,
+}
+
+/// The filters after an operator that keep the same rows when they move ahead
+/// of it, as long as they read no column it makes ([`reads_made_column`]).
+pub(crate) enum Passes {
+    /// Every one: the operator works on each row alone, or only orders them.
+    Any,
+    /// One that reads these columns alone. The operator makes a row of a
+    /// group, or picks one, and each of these is one value for the whole
+    /// group: `summarize arg_max(TimeGenerated, *) by Id | where Status ==
+    /// 'open'` asks whether the last row is open, and with the filter first,
+    /// for the last open row (#4891).
+    Keys(Vec<String>),
+    /// None: the operator picks rows by their place or their number (`top 1
+    /// by TimeGenerated | where EventID == 4625`: the last event is a
+    /// failure), or nothing here says what it does with the rows.
+    Nothing,
+}
+
+impl Passes {
+    /// What `op` lets pass.
+    pub(crate) fn of(op: &ast::TabularOperator) -> Self {
+        use ast::TabularOperator as O;
+        match op {
+            O::WhereOperator(_)
+            | O::FilterOperator(_)
+            | O::ProjectOperator(_)
+            | O::ProjectAwayOperator(_)
+            | O::ProjectRenameOperator(_)
+            | O::ProjectKeepOperator(_)
+            | O::ProjectReorderOperator(_)
+            | O::ExtendOperator(_)
+            | O::ParseOperator(_)
+            | O::ParseWhereOperator(_)
+            | O::ParseKvOperator(_)
+            | O::MvExpandOperator(_)
+            // Its subquery runs once for each row, over what the row holds.
+            | O::MvApplyOperator(_)
+            | O::SortOperator(_)
+            | O::SerializeOperator(_)
+            | O::DistinctOperator(_)
+            | O::UnionOperator(_)
+            // `kind` is `leftouter` or `inner`.
+            | O::LookupOperator(_)
+            | O::SearchOperator(_) => Self::Any,
+            O::SummarizeOperator(summarize) => Self::Keys(plain_keys(
+                summarize.by_token().as_ref(),
+                summarize.column_items(),
+            )),
+            O::MakeSeriesOperator(series) => {
+                Self::Keys(plain_keys(series.by_token().as_ref(), series.column_items()))
+            }
+            O::JoinOperator(join) => Self::of_join(join),
+            _ => Self::Nothing,
+        }
+    }
+
+    /// A `join` passes a filter on its left rows where the kind neither picks
+    /// among them nor gives a row that has none.
+    fn of_join(join: &ast::JoinOperator) -> Self {
+        let kind = join
+            .operator_options()
+            .find(|option| {
+                option
+                    .name()
+                    .is_some_and(|name| name.text().eq_ignore_ascii_case("kind"))
+            })
+            .and_then(|option| option.value())
+            .map(|value| {
+                value
+                    .syntax()
+                    .text()
+                    .to_string()
+                    .trim()
+                    .to_ascii_lowercase()
+            });
+        match kind.as_deref() {
+            Some("inner" | "leftouter" | "leftsemi" | "leftanti" | "leftantisemi" | "anti") => {
+                Self::Any
+            }
+            // One left row for each value of the keys.
+            None | Some("innerunique") => Self::Keys(
+                join.exprs()
+                    .filter_map(|on| left_key(on.syntax()))
+                    .collect(),
+            ),
+            Some(_) => Self::Nothing,
+        }
+    }
+
+    /// Whether the filter at `filter` may move ahead of the operator.
+    fn lets(&self, filter: ByteSpan, columns: &Columns<'_>) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Keys(keys) => {
+                !keys.is_empty() && columns.reads(filter).all(|read| keys.contains(&read.name))
+            }
+            Self::Nothing => false,
+        }
+    }
+}
+
+/// The columns the items after `by` name and nothing more: `by Account,
+/// bin(TimeGenerated, 1h), Host = Computer` has the one, `Account`.
+fn plain_keys(
+    by: Option<&crate::syntax::SyntaxToken>,
+    items: impl Iterator<Item = ast::ColumnItem>,
+) -> Vec<String> {
+    let Some(by) = by.map(|token| token.text_range().end()) else {
+        return Vec::new();
+    };
+    items
+        .filter(|item| item.syntax().text_range().start() >= by)
+        .filter_map(|item| column_name(item.syntax()))
+        .collect()
+}
+
+/// The left column a `join`'s condition matches by its value: `Account`, or
+/// `$left.Account == $right.Name` in either order. `None` for another
+/// condition.
+fn left_key(on: &SyntaxNode) -> Option<String> {
+    column_name(on).or_else(|| {
+        let text = on.text().to_string();
+        let (one, other) = text.split_once("==")?;
+        [one, other]
+            .into_iter()
+            .find_map(|side| side.trim().strip_prefix("$left."))
+            .filter(|name| name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+            .map(str::to_owned)
+    })
+}
+
+/// The column an expression is, when it is a bare name.
+fn column_name(node: &SyntaxNode) -> Option<String> {
+    let name = crate::syntax_util::simple_ident(node)?.text().to_string();
+    Some(schema::unquote_name(name.trim()).to_owned())
 }
 
 /// The function reads the rows before or after its own, so a filter that calls
@@ -173,25 +313,6 @@ fn is_filter(kind: &str) -> bool {
     matches!(kind, "where_operator" | "filter_operator")
 }
 
-/// The operator picks rows by their place or their number: a filter after it
-/// asks something of the rows picked (`top 1 by TimeGenerated | where EventID
-/// == 4625`: the last event is a failure), and before it picks other rows.
-fn picks_rows(kind: &str) -> bool {
-    matches!(
-        kind,
-        "take_operator"
-            | "limit_operator"
-            | "top_operator"
-            | "top_nested_operator"
-            | "top_hitters_operator"
-            | "sample_distinct_operator"
-            // `scan` steps through the rows, each by the ones before it.
-            | "scan_operator"
-            // `sample`, and other operators the pass reads by name only.
-            | "keyword_operator"
-    )
-}
-
 fn is_narrowing_project(kind: &str) -> bool {
     matches!(
         kind,
@@ -219,15 +340,15 @@ fn warn_pipeline(
     let expr = pipeline.span;
     if pipeline.place.of_source()
         && source_is_table(expr, columns)
-        && let Some(first) = ops.first()
-        && !is_filter(first.kind)
-        && let Some(late) = ops
+        && let Some(at) = ops.iter().position(|op| is_filter(op.kind))
+        && let (before @ [_, ..], late) = (&ops[..at], &ops[at])
+        // Past an operator that reads the rows' order (`extend n =
+        // row_number()`), a filter would change what it gives.
+        && !late.ordered
+        && before
             .iter()
-            // Past an operator that reads the rows' order (`extend n =
-            // row_number()`), a filter would change what it gives.
-            .take_while(|op| !picks_rows(op.kind) && !op.ordered)
-            .find(|op| is_filter(op.kind))
-            .filter(|late| !reads_made_column(late.span, expr, columns))
+            .all(|op| !op.ordered && op.passes.lets(late.span, columns))
+        && !reads_made_column(late.span, expr, columns)
     {
         let keyword = if late.kind == "filter_operator" {
             "filter"
@@ -753,6 +874,65 @@ mod tests {
             "SecurityEvent | filter EventID == 4688 | take 1",
             codes::KQL_WHERE_NOT_FIRST
         ));
+    }
+
+    /// #4891: a filter after an operator that makes or picks a row of each
+    /// group asks something of that row. Only one on the group's own keys
+    /// keeps the same rows when it comes first.
+    #[test]
+    fn a_filter_is_told_to_move_only_where_the_result_stays() {
+        let late = |ops: &str| has(&format!("SigninLogs | {ops}"), codes::KQL_WHERE_NOT_FIRST);
+        assert!(!has(
+            "KELA_BrandControl_Incidents_CL\n\
+             | summarize arg_max(TimeGenerated, *) by incidentId\n\
+             | where status =~ 'in_review'",
+            codes::KQL_WHERE_NOT_FIRST
+        ));
+        for ops in [
+            // A row of each group, or of all.
+            "summarize arg_max(TimeGenerated, *) by UserPrincipalName | where ResultType == 0",
+            "summarize arg_min(TimeGenerated, *) by UserPrincipalName | where ResultType == 0",
+            "summarize arg_max(TimeGenerated, ResultType) by UserPrincipalName | where ResultType == 0",
+            "summarize take_any(*) by UserPrincipalName | where ResultType == 0",
+            "summarize arg_max(TimeGenerated, *) | where ResultType == 0",
+            // One column of the filter is no key.
+            "summarize arg_max(TimeGenerated, *) by AppId | where AppId == 'x' and ResultType == 0",
+            // The key is a part of the column.
+            "summarize count() by bin(TimeGenerated, 1h) | where TimeGenerated > ago(1h)",
+            // Not only the operator just before the filter.
+            "summarize arg_max(TimeGenerated, *) by AppId | extend A = 1 | where ResultType == 0",
+            // The default `join` keeps one left row for each key.
+            "join (AuditLogs) on CorrelationId | where ResultType == 0",
+            "join kind=innerunique (AuditLogs) on CorrelationId | where ResultType == 0",
+            // Rows with no left side.
+            "join kind=rightouter (AuditLogs) on CorrelationId | where ResultType == 0",
+            "join kind=fullouter (AuditLogs) on CorrelationId | where CorrelationId == 'x'",
+            // A plugin and a subquery do as they like with the rows.
+            "evaluate bag_unpack(DeviceDetail) | where ResultType == 0",
+            "partition by AppId (top 1 by TimeGenerated) | where ResultType == 0",
+            // What `T` names would change.
+            "as T | where ResultType == 0 | join kind=inner (T) on AppId",
+            "top-nested 2 of AppId by count() | where AppId == 'x'",
+        ] {
+            assert!(!late(ops), "{ops}");
+        }
+        for ops in [
+            "summarize arg_max(TimeGenerated, *) by AppId | where AppId == 'x'",
+            "summarize count() by AppId, ['ResultType'] | where ResultType == 0 and AppId == 'x'",
+            "make-series count() on TimeGenerated step 1h by AppId | where AppId == 'x'",
+            "distinct AppId, ResultType | where ResultType == 0",
+            "join (AuditLogs) on CorrelationId | where CorrelationId == 'x'",
+            "join (AuditLogs) on $left.AppId == $right.Identity | where AppId == 'x'",
+            "join (AuditLogs) on $right.Identity == $left.AppId | where AppId == 'x'",
+            "join kind=Inner (AuditLogs) on CorrelationId | where ResultType == 0",
+            "join kind=leftanti (AuditLogs) on CorrelationId | where ResultType == 0",
+            "lookup (AuditLogs) on CorrelationId | where ResultType == 0",
+            "sort by TimeGenerated | where ResultType == 0",
+            "mv-expand LocationDetails | where ResultType == 0",
+            "extend A = 1 | summarize count() by AppId | where AppId == 'x'",
+        ] {
+            assert!(late(ops), "{ops}");
+        }
     }
 
     #[test]
