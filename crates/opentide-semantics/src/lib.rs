@@ -83,6 +83,7 @@ pub mod still;
 pub mod strict;
 pub mod test;
 pub mod text;
+pub mod traced;
 pub mod truth;
 pub mod unfilled;
 pub mod value;
