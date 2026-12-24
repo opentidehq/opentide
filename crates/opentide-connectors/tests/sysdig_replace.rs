@@ -3003,7 +3003,7 @@ fn sysdig_a_kept_rename_to_a_marked_rule_leaves_the_earlier_rule_in_its_policies
 
 /// Every history of one rule's production deploys on a stand-in tenant, each
 /// deploy whole or cut short at any of its writes: the block is one of two
-/// rules, one of two tunings or a disabled rule, and each deploy starts from
+/// rules, one of two tunings, or one of them disabled, and each deploy starts from
 /// what the last one recorded (#4626, #4627).
 mod histories {
     use super::*;
@@ -3015,12 +3015,13 @@ mod histories {
 
     /// A block: its name, whether it is a tuning, whether it is disabled.
     type Block = (&'static str, bool, bool);
-    const BLOCKS: [Block; 5] = [
+    const BLOCKS: [Block; 6] = [
         (OLD, false, false),
         (NEW, false, false),
         ("Base one", true, false),
         ("Base two", true, false),
         (NEW, false, true),
+        ("Base one", true, true),
     ];
 
     /// How a write is cut short: refused, or done with its answer lost.
@@ -3341,9 +3342,11 @@ mod histories {
         let (left, writes, code) = &whole;
         assert_eq!(*code, None, "{path}\n{world:?}");
         let own: Vec<_> = left.own().iter().map(|id| left.rules[id].clone()).collect();
-        // A rule to disable that is gone is not made again.
+        // A rule to disable that is gone is not made again, and a tuning,
+        // which cannot be disabled, is removed.
+        let removed = disabled && tuning;
         assert!(
-            own == [(name.to_owned(), tuning)] || disabled && own.is_empty(),
+            own.is_empty() && disabled || own == [(name.to_owned(), tuning)] && !removed,
             "{path}\n{left:?}"
         );
         let held: &[&str] = if tuning || disabled { &[] } else { &[name] };

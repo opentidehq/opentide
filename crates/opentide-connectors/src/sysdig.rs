@@ -1808,12 +1808,16 @@ async fn run(
         if rule.disable {
             // Row 3b: a rule the tenant still lists is not known to be gone
             // (#4507); else a copy that carries the marker is disabled in its
-            // place, before the old rule is retired.
+            // place, before the old rule is retired. A tuning cannot be
+            // disabled, so none is taken: the one replaced is retired, and the
+            // record goes on listing its own.
             if *stance == Stance::Probe {
                 refuse_still_listed(client, rule, rule_id).await?;
             }
             outcome.ended.gone.push(rule_id.clone());
-            if let Some(copy) = marked_copy(client, rule, rule_id, outcome).await? {
+            if !rule.tuning
+                && let Some(copy) = marked_copy(client, rule, rule_id, outcome).await?
+            {
                 update_copy(client, rule, &copy).await?;
                 outcome.replaces.take_if(|old| old.id == copy);
                 outcome.state = IdChange::Record(copy);

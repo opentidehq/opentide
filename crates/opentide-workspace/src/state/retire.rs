@@ -29,7 +29,7 @@
 //! - It never deletes the id the rule's shard binds on that platform and
 //!   tenant, nor the rule a shard's Sysdig binding `replaces`. A Sysdig
 //!   binding that replaces the shard's rule is deleted, since its id is the
-//!   record's new rule; its `replaces` keys are taken out of the binding the
+//!   record's new rule (unless the tip deploys its name, [`guarded`]); its `replaces` keys are taken out of the binding the
 //!   plan hands on, so a delete never reaches the shard's rule through them.
 //! - A `displaced` or `duplicates` entry that names the id the record still
 //!   binds on the same platform and tenant is left (and forgotten): the
@@ -406,11 +406,11 @@ fn to_take_back(
 /// record binding or the rule a Sysdig binding replaces ([`Held::Replaced`]
 /// for a binding), when the tip deploys the rule there (an empty shard does
 /// not prove the rule a staging copy: production's write-back may be lost
-/// or racing, and its copy carries the same marker), but for a Sysdig
-/// binding that replaces the shard's own rule, since production deploys the
-/// shard's id. For any other Sysdig rule beside the one the shard binds, the
-/// tip must have that rule's name and kind, and the record goes on listing it
-/// ([`list_guarded`]). A `displaced` or `duplicates` entry, and the rule it
+/// or racing, and its copy carries the same marker). For a Sysdig rule beside
+/// the one the shard binds, the tip must have that rule's name and kind, and
+/// the record goes on listing it ([`list_guarded`]); one that replaces the
+/// shard's own rule under the same name and kind is not guarded, since
+/// production deploys the shard's id. A `displaced` or `duplicates` entry, and the rule it
 /// replaces, is not guarded: the entry is the ownership proof, and
 /// production deploys the shard's id, not this one (deployment-state 1.28).
 ///
@@ -450,15 +450,17 @@ fn guarded(
     if held != Held::Binding && held != Held::Replaced {
         return Ok(false);
     }
-    if held == Held::Binding && platform == sysdig::PLATFORM {
-        let replaces = record
-            .sysdig
-            .get(tenant)
-            .and_then(|object| object.get("replaces"))
-            .and_then(Value::as_str);
-        if replaces.is_some() && replaces == shard.get(platform, tenant) {
-            return Ok(false);
-        }
+    // The shard's rule created again under its own name and kind: the tip's
+    // name says nothing of the copy, and production deploys the shard's id.
+    if held == Held::Binding
+        && platform == sysdig::PLATFORM
+        && let Some(recorded) = record.sysdig_binding(tenant).map(|bound| bound.recorded)
+        && let Some(old) = &recorded.replaces
+        && shard.get(platform, tenant) == Some(old.id.as_str())
+        && old.name == recorded.name
+        && old.tuning == recorded.tuning
+    {
+        return Ok(false);
     }
     // Production deploys the rule the shard binds, so this one is its own only
     // when the tip has its name: a run that has just adopted it and not

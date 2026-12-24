@@ -18574,6 +18574,36 @@ fn sysdig_production_takes_the_copy_an_open_change_made_of_its_rename() {
     }
 }
 
+/// Production takes an open pull request's copy, and the pull request closes
+/// before the shard that binds it is on the default branch (its write-back is
+/// late, or failed). The cleanup reads the shard that still binds 42, which is
+/// gone, and leaves the copy: it is the one that runs (deployment-state 1.49).
+#[test]
+fn sysdig_the_cleanup_leaves_a_copy_production_took_before_the_shard_says_so() {
+    for tuning in [false, true] {
+        let run = SysdigRename::new("00000000-0000-4000-8099-000000000352", tuning);
+        let files = ["states", "inflight"]
+            .map(|kind| format!(".opentide/{kind}/deployment/{}.json", run.uuid))
+            .map(|file| run.ws.path().join(file));
+        run.pull_request(41, "New name");
+        let before = files.clone().map(|file| std::fs::read(file).unwrap());
+        run.production("New name", Some(r#"{"github": {"41": "open"}}"#));
+        assert_eq!(run.stand.rules(), ["43"], "{tuning}");
+        for (file, text) in files.iter().zip(before) {
+            std::fs::write(file, text).unwrap();
+        }
+        retire_staging(run.ws.path(), vec![41]);
+        assert_eq!(run.stand.rules(), ["43"], "{tuning}");
+        // The next push takes it again, and the cleanup after it has nothing
+        // left to delete.
+        run.production("New name", None);
+        retire_staging(run.ws.path(), vec![]);
+        let only = vec![("43".to_owned(), "New name".to_owned())];
+        assert_eq!(run.left(), ("43".to_owned(), only), "{tuning}");
+        assert_eq!(record_of(run.ws.path(), run.uuid), "", "{tuning}");
+    }
+}
+
 /// #4643 (deployment-state 1.47): a merged rule whose production job failed is
 /// at the tip under its staging status still. Its address is production's
 /// all the same, so another pull request on the rule does not record it as a
