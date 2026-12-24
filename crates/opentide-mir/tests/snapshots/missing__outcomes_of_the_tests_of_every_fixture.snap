@@ -103,7 +103,6 @@ window-lag main[1]: goes
 window-reset main[0, 2]: of no filter
 word-all main[1]: goes
 word-custom-tokenizer main[1]: goes
-word-open-any main[1]: goes
 word-pattern main[1]: goes
 word-prefix main[1]: goes
 word-whole main[1]: goes

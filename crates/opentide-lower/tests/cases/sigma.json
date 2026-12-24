@@ -4572,9 +4572,6 @@
    }
   ],
   "environment": {
-   "open": {
-    "sigma:time_frame": 0
-   },
    "boxes": {
     "rule::p": {
      "else": false

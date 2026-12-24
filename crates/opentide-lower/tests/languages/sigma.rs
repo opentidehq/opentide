@@ -1,4 +1,8 @@
 //! Sigma: its modifiers, the attributes of its three kinds of document, and its correlations.
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers outside #[test] functions: a panic fails the test"
+)]
 
 use opentide_lower::session::{Lowered, Refused};
 use opentide_lower::sigma::{Context, lower, profile};
