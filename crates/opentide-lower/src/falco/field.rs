@@ -104,14 +104,7 @@ impl Work<'_> {
 
     /// A field of the event.
     pub(super) fn field(&self, name: &str, arg: Option<&str>) -> Result<Operand, Cannot> {
-        // `evt.arg[flags]` and `evt.arg.flags` read one argument.
         let written = match arg {
-            Some(a)
-                if matches!(name, "evt.arg" | "evt.rawarg")
-                    && !a.starts_with(|c: char| c.is_ascii_digit()) =>
-            {
-                format!("{name}.{a}")
-            }
             Some(a) => format!("{name}[{a}]"),
             None => name.to_owned(),
         };

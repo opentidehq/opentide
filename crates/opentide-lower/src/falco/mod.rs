@@ -46,6 +46,9 @@ pub struct Definitions {
     pub lists: BTreeMap<String, Vec<String>>,
     /// The rule's exceptions.
     pub exceptions: Vec<Exception>,
+    /// The condition a fragment is appended to: a text that starts with `and`
+    /// or `or`.
+    pub appends_to: Option<String>,
     /// Whether a name that is not above may be one of Falco's default rules'
     /// macros or lists, which Falco loads before a user's rules.
     pub default_rules: bool,
@@ -58,6 +61,7 @@ impl Default for Definitions {
             macros: BTreeMap::new(),
             lists: BTreeMap::new(),
             exceptions: Vec::new(),
+            appends_to: None,
             default_rules: true,
         }
     }
@@ -101,8 +105,25 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
     };
     let text = Text { text: query, shift };
     let all = ByteSpan::new(0, query.len());
-    work.outline(&ast, text);
-    let condition = work.predicate(&ast, text, 0);
+    let condition = if shift > 0 && !work.stands_alone(query) {
+        // Falco joins the texts, so an `or` of the first would take in what the
+        // fragment joins with `and`.
+        let why = if definitions.appends_to.is_some() {
+            Why::Unsupported
+        } else {
+            Why::Unresolved
+        };
+        work.boxed(
+            opentide_falco::TUNED_RULE,
+            why,
+            vec![Argument::Row],
+            None,
+            all,
+        )
+    } else {
+        work.outline(&ast, text);
+        work.predicate(&ast, text, 0)
+    };
     let source = std::slice::from_ref(&definitions.source);
     let mut plan = Plan::source(source)
         .at(all, &[])
@@ -267,9 +288,30 @@ impl<'q> Work<'q> {
         Predicate::truth(term).at(place, self.session.via())
     }
 
+    /// Whether the condition a fragment is appended to can be read as one
+    /// part of it: `or` binds last, so an appended `or` always can, and an
+    /// appended `and` only where the condition has no `or` of its own.
+    fn stands_alone(&self, fragment: &str) -> bool {
+        if fragment.trim_start().starts_with("or") {
+            return true;
+        }
+        self.definitions
+            .appends_to
+            .as_deref()
+            .is_some_and(|condition| {
+                matches!(
+                    opentide_falco::condition(condition),
+                    Ok((ref ast, 0)) if !matches!(ast, Expr::Or(..))
+                )
+            })
+    }
+
     /// The condition of a macro, and where it is from.
     fn macro_of(&self, name: &str) -> Option<(&'q str, &'q str)> {
         let definitions: &'q Definitions = self.definitions;
+        if name == opentide_falco::TUNED_RULE {
+            return definitions.appends_to.as_deref().map(|c| (c, "rule"));
+        }
         if let Some(condition) = definitions.macros.get(name) {
             return Some((condition, "rule"));
         }

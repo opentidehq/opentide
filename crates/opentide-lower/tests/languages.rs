@@ -93,6 +93,7 @@ mod falco {
         if let Some(source) = with.get("source") {
             of.source = text(source);
         }
+        of.appends_to = with.get("appends_to").map(text);
         if let Some(default_rules) = with.get("default_rules") {
             of.default_rules = default_rules.as_bool().expect("true or false");
         }
