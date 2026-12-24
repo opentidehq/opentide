@@ -10,8 +10,10 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+#[path = "support/stand.rs"]
+mod shared;
+
+use std::sync::Arc;
 use std::time::Duration;
 
 use opentide_analysis::backtest::SourceFilter;
@@ -23,10 +25,9 @@ use opentide_connectors::backtest::exec;
 use opentide_connectors::backtest::{
     Backtester, Bin, Bins, BinsRequest, Invocation, NativeRequest, Rows, RowsRequest, SourceRequest,
 };
-use opentide_connectors::connector::{BoxFuture, TenantContext, TimeWindow};
+use opentide_connectors::connector::{TenantContext, TimeWindow};
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::error::ConnectorError;
-use opentide_connectors::pace::Clock as WaitClock;
 use opentide_connectors::{
     Environment, HttpClient, Platform, Tenant, backtest_connection, datadog,
 };
@@ -36,6 +37,8 @@ use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use shared::{Recorded, at, window as span};
+
 const AGGREGATE: &str = "/api/v2/logs/analytics/aggregate";
 const INDEXES: &str = "/api/v1/logs/config/indexes";
 /// Text only the tenant's answers carry: it must never reach a result.
@@ -43,59 +46,12 @@ const VENDOR_WORDS: &str = "vendor-words-must-not-reach-a-result";
 const QUERY: &str = "source:okta @evt.name:\"user.login\" status:error";
 
 fn fixture(name: &str) -> (u16, Value) {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/backtest/datadog")
-        .join(format!("{name}.json"));
-    let value: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
-    assert!(
-        value["synthetic"]
-            .as_str()
-            .is_some_and(|why| !why.is_empty()),
-        "{name} is not marked synthetic"
-    );
-    (
-        u16::try_from(value["status"].as_u64().unwrap()).unwrap(),
-        value["body"].clone(),
-    )
+    shared::reply("datadog", name)
 }
 
 fn answer(name: &str) -> ResponseTemplate {
     let (status, body) = fixture(name);
     ResponseTemplate::new(status).set_body_json(body)
-}
-
-fn at(text: &str) -> jiff::Timestamp {
-    text.parse().unwrap()
-}
-
-fn span(start: &str, end: &str) -> TimeWindow {
-    TimeWindow {
-        start: at(start),
-        end: at(end),
-    }
-}
-
-/// A clock that sleeps by moving its time, and records each sleep.
-#[derive(Default)]
-struct Recorded {
-    now: Mutex<Duration>,
-    slept: Mutex<Vec<Duration>>,
-}
-
-impl WaitClock for Recorded {
-    fn now(&self) -> Duration {
-        *self.now.lock().unwrap()
-    }
-
-    fn sleep<'a>(
-        &'a self,
-        duration: Duration,
-        _cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<(), ConnectorError>> {
-        *self.now.lock().unwrap() += duration;
-        self.slept.lock().unwrap().push(duration);
-        Box::pin(async { Ok(()) })
-    }
 }
 
 struct Stand {
@@ -221,13 +177,7 @@ impl Stand {
 
     /// Every request the tenant took, `METHOD path`.
     async fn received(&self) -> Vec<String> {
-        self.server
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .map(|request| format!("{} {}", request.method, request.url.path()))
-            .collect()
+        shared::received(&self.server).await
     }
 
     /// The bodies of the aggregates the tenant took, in order.

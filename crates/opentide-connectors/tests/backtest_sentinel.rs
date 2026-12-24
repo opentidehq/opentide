@@ -7,7 +7,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
-use std::path::Path;
+#[path = "support/stand.rs"]
+mod shared;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,7 +24,7 @@ use opentide_connectors::backtest::sentinel::{
 use opentide_connectors::backtest::{
     Backtester, Bin, BinsRequest, Invocation, NativeRequest, RowsRequest, SourceRequest,
 };
-use opentide_connectors::connector::{TenantContext, TimeWindow};
+use opentide_connectors::connector::TenantContext;
 use opentide_connectors::credentials::Mode;
 use opentide_connectors::retry::RetryPolicy;
 use opentide_connectors::token::TokenCache;
@@ -34,6 +36,8 @@ use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
+use shared::{at, window as span};
+
 const TENANT_ID: &str = "contoso-tenant-id";
 const WORKSPACE: &str = "11111111-2222-4333-8444-555555555555";
 const SECRET: &str = "s3cr3t-client-value";
@@ -41,24 +45,7 @@ const QUERY_PATH: &str = "/workspaces/11111111-2222-4333-8444-555555555555/query
 
 /// A fixture's `answer`, as the stand-in serves it, and its header read.
 fn fixture(name: &str) -> serde_json::Value {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/backtest/sentinel")
-        .join(format!("{name}.json"));
-    let whole: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
-    assert_eq!(whole["synthetic"], true, "{name} must say it is synthetic");
-    whole["answer"].clone()
-}
-
-fn at(text: &str) -> Timestamp {
-    text.parse().unwrap()
-}
-
-fn span(from: &str, to: &str) -> TimeWindow {
-    TimeWindow {
-        start: at(from),
-        end: at(to),
-    }
+    shared::answer("sentinel", name)
 }
 
 /// A stand-in tenant: the identity platform and the workspace in one server.

@@ -7,8 +7,11 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "support/stand.rs"]
+mod shared;
+
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use opentide_compile::Json;
@@ -21,11 +24,13 @@ use opentide_connectors::deploy::adopt::Listing;
 use opentide_connectors::exabeam::{
     self, Action, Exabeam, IdChange, Listings, RuleDeploy, RuleOutcome, Session, deploy_rule,
 };
-use opentide_connectors::pace::{Clock, Pacer};
+use opentide_connectors::pace::Pacer;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Platform, Tenant};
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{body_partial_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+use shared::Recorded;
 
 /// The ids `exabeam::rules_marked` finds for a rule with no recorded id.
 async fn rules_marked(
@@ -64,29 +69,6 @@ fn golden(name: &str) -> Json {
 
 fn as_json(value: &Json) -> serde_json::Value {
     serde_json::to_value(value).unwrap()
-}
-
-/// A clock that sleeps by moving its time, and records each sleep.
-#[derive(Default)]
-struct Recorded {
-    now: Mutex<Duration>,
-    slept: Mutex<Vec<Duration>>,
-}
-
-impl Clock for Recorded {
-    fn now(&self) -> Duration {
-        *self.now.lock().unwrap()
-    }
-
-    fn sleep<'a>(
-        &'a self,
-        duration: Duration,
-        _cancel: &'a CancellationToken,
-    ) -> opentide_connectors::connector::BoxFuture<'a, Result<(), ConnectorError>> {
-        *self.now.lock().unwrap() += duration;
-        self.slept.lock().unwrap().push(duration);
-        Box::pin(async { Ok(()) })
-    }
 }
 
 /// A stand-in tenant and what a call needs.
