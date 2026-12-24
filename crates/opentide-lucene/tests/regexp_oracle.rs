@@ -9,8 +9,12 @@
 //! use `\t`, `\n`, and `\\` escapes so a line holds any string.
 //! `OPENTIDE_LUCENE_REGEXP_STACK=8` compares with Lucene 9.12 (Elasticsearch
 //! 8.19) instead of Lucene 10 (Elasticsearch 9.x). The test
-//! prints a confusion matrix and fails on any disagreement. Without the
-//! variable it does nothing.
+//! prints a confusion matrix and fails on any disagreement. No job has such a
+//! file, so the test is ignored:
+//!
+//! ```text
+//! OPENTIDE_LUCENE_REGEXP_VERDICTS=/path/to/verdicts cargo test -p opentide-lucene --test regexp_oracle -- --ignored --nocapture
+//! ```
 
 use opentide_lucene::regexp::{Stack, Verdict, check};
 use std::collections::BTreeMap;
@@ -35,10 +39,10 @@ fn unescape(s: &str) -> String {
 }
 
 #[test]
+#[ignore = "reads Lucene's verdicts at $OPENTIDE_LUCENE_REGEXP_VERDICTS; run by hand"]
 fn regexp_verdicts_match_lucene() {
-    let Ok(path) = std::env::var("OPENTIDE_LUCENE_REGEXP_VERDICTS") else {
-        return;
-    };
+    let path = std::env::var("OPENTIDE_LUCENE_REGEXP_VERDICTS")
+        .expect("OPENTIDE_LUCENE_REGEXP_VERDICTS is set");
     let stack = match std::env::var("OPENTIDE_LUCENE_REGEXP_STACK").as_deref() {
         Ok("8") => Stack::Es8,
         _ => Stack::Es9,
@@ -67,6 +71,7 @@ fn regexp_verdicts_match_lucene() {
         *matrix.entry((expected, got)).or_default() += 1;
     }
     println!("(lucene, engine) -> count: {matrix:?}");
+    assert!(!matrix.is_empty(), "no verdict in the file");
     for m in &mismatches {
         println!("{m}");
     }

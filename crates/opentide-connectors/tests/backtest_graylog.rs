@@ -2574,12 +2574,11 @@ async fn an_empty_stream_is_left_out_and_a_failing_one_leaves_the_retention_unkn
         .respond_with(ResponseTemplate::new(504))
         .mount(&stand.server)
         .await;
-    assert!(
-        backtester(Caps::default())
-            .retention(stand.cx(), &both)
-            .await
-            .is_err()
-    );
+    let cut = backtester(Caps::default())
+        .retention(stand.cx(), &both)
+        .await
+        .unwrap_err();
+    assert_eq!(cut.status(), Some(504), "{cut:?}");
 }
 
 // ---- Graylog 6.3: groupings without a `timeunit` (#4020) ----

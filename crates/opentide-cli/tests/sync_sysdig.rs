@@ -52,6 +52,23 @@ async fn get(server: &MockServer, route: &str, body: serde_json::Value) {
         .await;
 }
 
+/// The id of each policy of the snapshot of `eu3`, and whether it is enabled.
+fn policies_enabled(ws: &Path) -> Vec<(i64, bool)> {
+    let policies: serde_json::Value =
+        serde_json::from_str(&read(ws, "eu3", "policies.json")).unwrap();
+    policies
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|policy| {
+            (
+                policy["id"].as_i64().unwrap(),
+                policy["enabled"].as_bool().unwrap(),
+            )
+        })
+        .collect()
+}
+
 /// A synthetic tenant; `enabled` is the custom policy's state, so a test
 /// can change the tenant between runs.
 async fn tenant(server: &MockServer, enabled: bool) {
@@ -267,7 +284,7 @@ fn check_fails_on_drift_writes_nothing_and_passes_once_synced() {
     assert_eq!(read(ws.path(), "eu3", "policies.json"), kept);
     let (code, _, _) = cli(ws.path(), &["sync", "sysdig"]);
     assert_eq!(code, 0);
-    assert!(read(ws.path(), "eu3", "policies.json").contains("\"enabled\": false"));
+    assert_eq!(policies_enabled(ws.path()), [(10, true), (20, false)]);
 }
 
 #[test]
@@ -584,7 +601,7 @@ fn a_sync_clears_what_an_unfinished_one_left() {
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(names, ["eu3"]);
-    assert!(read(ws.path(), "eu3", "policies.json").contains("\"enabled\": false"));
+    assert_eq!(policies_enabled(ws.path()), [(10, true), (20, false)]);
 }
 
 /// A write stopped between its two renames leaves the snapshot only in

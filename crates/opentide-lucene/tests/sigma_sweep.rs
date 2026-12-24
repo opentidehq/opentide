@@ -5,16 +5,20 @@
 //! verdicts, one line per query: `OK    <query>`, or `INVALID ...`/`ERROR ...`
 //! followed by the query and `  :: <message>`. The sweep prints the confusion
 //! matrix of engine errors against those verdicts and a tally of advisory
-//! codes. It fails when an engine error lands on a query Lucene accepts.
+//! codes. It fails when an engine error lands on a query Lucene accepts. No job
+//! has the conversions, so the test is ignored:
+//!
+//! ```text
+//! OPENTIDE_SIGMA_LUCENE=/path/to/queries cargo test -p opentide-lucene --test sigma_sweep -- --ignored --nocapture
+//! ```
 
 use opentide_core::Severity;
 use std::collections::{BTreeMap, HashMap};
 
 #[test]
+#[ignore = "reads SigmaHQ's Lucene conversions at $OPENTIDE_SIGMA_LUCENE; run by hand"]
 fn sigma_lucene_sweep() {
-    let Ok(dir) = std::env::var("OPENTIDE_SIGMA_LUCENE") else {
-        return;
-    };
+    let dir = std::env::var("OPENTIDE_SIGMA_LUCENE").expect("OPENTIDE_SIGMA_LUCENE is set");
     let mut verdicts: HashMap<String, bool> = HashMap::new();
     if let Ok(path) = std::env::var("OPENTIDE_SIGMA_LUCENE_VERDICTS") {
         for line in std::fs::read_to_string(path).expect("verdicts").lines() {
@@ -33,6 +37,7 @@ fn sigma_lucene_sweep() {
         .map(|e| e.unwrap().path())
         .collect();
     entries.sort();
+    assert!(!entries.is_empty(), "no query in {dir}");
     let mut matrix: BTreeMap<String, usize> = BTreeMap::new();
     let mut advisories: BTreeMap<String, usize> = BTreeMap::new();
     let mut false_errors = Vec::new();
