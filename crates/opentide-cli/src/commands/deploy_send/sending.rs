@@ -1,6 +1,7 @@
 //! The send phase of a run: the plan's header, the sender, and each
 //! platform's checklist step as its rules are sent.
 
+use super::phases::{Phase, Work, next_phase};
 use super::verdict::RowStatus;
 use std::time::Instant;
 
@@ -194,13 +195,6 @@ fn has_macros_here(system: &str, any: bool) -> bool {
     system == crate::commands::deploy_macros::PLATFORM && any
 }
 
-/// Whether a step goes on to the Splunk macros that left `splunk.toml`: its
-/// sends so far were `deployed`, it has macros (*macros_here*) and the run
-/// was not *interrupted*.
-fn finishes_macros(deployed: &Result<(), Raised>, macros_here: bool, interrupted: bool) -> bool {
-    deployed.is_ok() && macros_here && !interrupted
-}
-
 /// One platform's checklist step: its rules sent, then the rules whose file
 /// is gone retired. The step, whether the platform's sends ran to their
 /// end, and the stop of a platform that stops the run (an interrupt).
@@ -230,31 +224,23 @@ fn platform_step(
     let definitions_here = has_definitions_here(system, !sender.definitions.is_empty());
     // And a Splunk tenant its search macros (#3554).
     let macros_here = has_macros_here(system, !sender.macros.is_empty());
-    let deployed_here = if uuids.is_empty() && !definitions_here && !macros_here {
-        Ok(())
-    } else {
-        sender.platform(system, uuids, log)
+    let work = Work {
+        send: !uuids.is_empty() || definitions_here || macros_here,
+        retire: !retirements.is_empty(),
+        definitions: definitions_here,
+        macros: macros_here,
     };
-    // The rules whose file is gone, once the platform's own are sent.
-    let deployed_here = match deployed_here {
-        Ok(()) if !retirements.is_empty() && !sender.interrupted() => {
-            sender.retire(system, &retirements, log)
-        }
-        other => other,
-    };
-    // Then what left `sysdig.toml`'s entries: after the rules, retired ones
-    // included, so a definition no rule names any more can go (#3547).
-    let deployed_here = match deployed_here {
-        Ok(()) if definitions_here && !sender.interrupted() => sender.definitions_finish_all(log),
-        other => other,
-    };
-    // Then the Splunk macros that left `splunk.toml`, after the saved
-    // searches (splunk-macros-1.0, "Ordering").
-    let deployed_here = if finishes_macros(&deployed_here, macros_here, sender.interrupted()) {
-        sender.splunk_macros_finish_all(log)
-    } else {
-        deployed_here
-    };
+    let mut deployed_here = Ok(());
+    let mut ended = None;
+    while let Some(phase) = next_phase(ended, work) {
+        deployed_here = match phase {
+            Phase::Send => sender.platform(system, uuids, log),
+            Phase::Retire => sender.retire(system, &retirements, log),
+            Phase::Definitions => sender.definitions_finish_all(log),
+            Phase::Macros => sender.splunk_macros_finish_all(log),
+        };
+        ended = Some((phase, deployed_here.is_ok() && !sender.interrupted()));
+    }
     // A platform that stopped its own tenants on an interrupt returns:
     // the run stops after it all the same.
     let deployed_here = match deployed_here {
@@ -331,16 +317,7 @@ fn deployed_to(sender: &Sender<'_, '_>, log: &DeployLog<'_>, system: &str) -> bo
 
 #[cfg(test)]
 mod step_tests {
-    use super::{Raised, finishes_macros, has_definitions_here, has_macros_here, step_units};
-
-    #[test]
-    fn a_step_finishes_the_macros_only_when_all_three_hold() {
-        let failed: Result<(), Raised> = Err(Raised::new("failed"));
-        assert!(finishes_macros(&Ok(()), true, false));
-        assert!(!finishes_macros(&failed, true, false));
-        assert!(!finishes_macros(&Ok(()), false, false));
-        assert!(!finishes_macros(&Ok(()), true, true));
-    }
+    use super::{has_definitions_here, has_macros_here, step_units};
 
     #[test]
     fn a_step_counts_rules_retirements_and_only_sysdigs_definitions() {

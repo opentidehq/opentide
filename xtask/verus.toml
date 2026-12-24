@@ -231,7 +231,8 @@ verified = [
   # `render::fit`: the job-summary cut is at most the limit, whole lines, every
   # `<details>` closed; `commands::result`/`envelope`: exit codes read back,
   # a non-zero exit carries `error` and `failure`, the envelope's key order;
-  # `commands::deploy_send::verdict`: a completed deploy has no failed row.
+  # `commands::deploy_send::verdict`: a completed deploy has no failed row;
+  # `commands::deploy_send::phases`: nothing is taken away after a failed phase.
   "opentide-cli",
 ]
 
