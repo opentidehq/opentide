@@ -372,6 +372,29 @@ mod tests {
             .collect()
     }
 
+    /// The finding carries the name itself, also one that holds the backtick
+    /// its message puts around names.
+    #[test]
+    fn the_finding_carries_the_dataset_to_declare() {
+        let src = "index=main sourcetype=\"odd`name\"";
+        let mut out = Vec::new();
+        check(
+            src,
+            Catalog::cached(),
+            &declared(),
+            &opentide_core::LineIndex::new(src),
+            &mut out,
+        );
+        let carried: Vec<_> = out.iter().map(|d| d.undeclared.clone()).collect();
+        assert_eq!(
+            carried,
+            [Some(opentide_core::datasets::UndeclaredDataset {
+                platform: opentide_core::platform::PlatformId::Splunk,
+                name: "odd`name".to_string(),
+            })]
+        );
+    }
+
     #[test]
     fn declared_sourcetypes_pass_and_undeclared_ones_warn() {
         let d = declared();

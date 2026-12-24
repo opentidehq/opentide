@@ -20,10 +20,9 @@ use vstd::prelude::*;
 pub const COUNT: usize = 14;
 
 /// A built-in platform, by name: what code matches on in place of its
-/// identifier's text. Its variants are `opentide_schema::platforms::PLATFORMS`'s rows, in their
-/// order.
-/// A platform plugin's identifier is none of them (`PlatformId::parse` gives
-/// `None`).
+/// identifier's text. Its variants are the rows of
+/// `opentide_schema::platforms::PLATFORMS`, in their order. A platform
+/// plugin's identifier is none of them ([`PlatformId::parse`] gives `None`).
 #[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum PlatformId {

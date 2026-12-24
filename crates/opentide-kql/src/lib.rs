@@ -3843,6 +3843,34 @@ mod tests {
         }
     }
 
+    /// A finding names the table a declaration would add, whatever the table's
+    /// name holds, and none where a declaration is no way out.
+    #[test]
+    fn an_unknown_table_finding_carries_the_table_to_declare() {
+        let undeclared = |query: &str, dialect| -> Vec<Option<(PlatformId, String)>> {
+            analyze(query, dialect)
+                .diagnostics
+                .into_iter()
+                .filter(|d| d.code == codes::KQL_UNKNOWN_TABLE)
+                .map(|d| d.undeclared.map(|u| (u.platform, u.name)))
+                .collect()
+        };
+        for (query, name) in [
+            ("MyCustom_CL | take 1", "MyCustom_CL"),
+            (r#"["O'Brien logs_CL"] | take 1"#, "O'Brien logs_CL"),
+        ] {
+            assert_eq!(
+                undeclared(query, Dialect::Sentinel),
+                [Some((PlatformId::Sentinel, name.to_string()))],
+                "{query}"
+            );
+        }
+        assert_eq!(
+            undeclared("NTANetAnalytics | take 1", Dialect::Defender),
+            [None]
+        );
+    }
+
     #[test]
     fn unknown_table_stays_an_error_under_defender() {
         // A Log Analytics table is not an advanced hunting table.
