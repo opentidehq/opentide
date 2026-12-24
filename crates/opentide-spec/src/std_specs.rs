@@ -21,6 +21,8 @@ use core::cmp::Ordering;
 #[cfg(verus_keep_ghost)]
 use core::str::Chars;
 #[cfg(verus_keep_ghost)]
+use std::sync::Arc;
+#[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -210,6 +212,16 @@ pub assume_specification<T>[ core::mem::replace::<T> ](dest: &mut T, src: T) -> 
     ensures
         r == *old(dest),
         *final(dest) == src,
+;
+
+/// `Arc::ptr_eq`: two handles on one allocation hold the same value. Nothing is known when they
+/// are not.
+pub assume_specification<T: ?Sized, A: Allocator>[ Arc::<T, A>::ptr_eq ](
+    a: &Arc<T, A>,
+    b: &Arc<T, A>,
+) -> (r: bool)
+    ensures
+        r ==> *a == *b,
 ;
 
 } // verus!

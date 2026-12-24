@@ -738,8 +738,9 @@ fn a_skills_catalogue_with_no_answer_in_time_fails_as_an_unreachable_one() {
     let document = ran.document();
     assert_eq!(
         document["error"],
-        "Could not fetch skills catalogue from opentidehq/skills@main. Check network access and \
-         that the skills repository is publicly reachable.",
+        "Could not fetch skills catalogue from opentidehq/skills@main: no connection to \
+         raw.githubusercontent.com. Check network access and that the skills repository \
+         is publicly reachable.",
         "{document}"
     );
     assert!(
@@ -749,6 +750,12 @@ fn a_skills_catalogue_with_no_answer_in_time_fails_as_an_unreachable_one() {
     );
     assert!(
         ran.took >= opentide_cli::commands::skills::TIMEOUT,
+        "{:?}",
+        ran.took
+    );
+    // Not sent again: the time was spent on the first.
+    assert!(
+        ran.took < opentide_cli::commands::skills::TIMEOUT * 2,
         "{:?}",
         ran.took
     );

@@ -1,0 +1,15 @@
+//! Lowering: a detection query as a module of the detection MIR.
+//!
+//! Every language's lowering is made of the same five parts: the builders of
+//! [`form`], the vendor's meaning as data in a [`profile`], the state of a
+//! [`session`], the option [`words`], and [`seal`], the proved step that gives a
+//! module out only if it keeps its query. `AGENTS.md` says how to write one.
+//!
+//! Verus: out of scope (rule 1): the list of the modules
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
+pub mod form;
+pub mod profile;
+pub mod seal;
+pub mod session;
+pub mod words;
