@@ -127,6 +127,7 @@ impl Item {
             action,
             fails: false,
             retired: false,
+            deselected: false,
         })
     }
 

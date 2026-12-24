@@ -10,8 +10,9 @@
 //! commit against its first parent. A repository's first commit, which has no
 //! parent, added every file it holds. Added, renamed and modified files count;
 //! deleted ones do not (there is nothing left to deploy), but
-//! [`deleted_paths`] lists them with their old content, for retirement (#1713). Paths are relative
-//! to the git top level, as git writes them, non-ASCII paths included.
+//! [`changed_rules`] lists them with their old content, for retirement (#1713).
+//! Paths are relative to the git top level, as git writes them, non-ASCII paths
+//! included.
 //!
 //! This module and [`crate::plan::state_id`] are the crate's only reads: the
 //! repository's objects, through gix, and the CI event file.
@@ -1191,44 +1192,6 @@ fn changed_between(
     Ok(paths)
 }
 
-/// The files deleted from `base` to `head`, each with the content `base`
-/// held, sorted by path. With no `base`, nothing was deleted.
-fn deleted_between(
-    repo: &Repo,
-    base: Option<ObjectId>,
-    head: ObjectId,
-) -> Result<Vec<Deleted>, GitError> {
-    if base.is_none() {
-        return Ok(Vec::new());
-    }
-    let mut deleted = Vec::new();
-    for change in tree_changes(repo, base, head)? {
-        let gix_diff::tree::recorder::Change::Deletion {
-            entry_mode,
-            oid,
-            path,
-            ..
-        } = change
-        else {
-            continue;
-        };
-        if entry_mode.is_tree() {
-            continue;
-        }
-        let mut buf = Vec::new();
-        let blob = repo
-            .odb
-            .find_blob(&oid, &mut buf)
-            .map_err(|error| failed(format!("Could not find git object {oid}: {error}")))?;
-        deleted.push(Deleted {
-            path: String::from_utf8_lossy(&path).into_owned(),
-            content: blob.data.to_vec(),
-        });
-    }
-    deleted.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(deleted)
-}
-
 /// A file a commit changed against its first parent, with its content on
 /// each side.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1413,15 +1376,6 @@ fn tree_changes(
     Ok(recorder.records)
 }
 
-/// A file the run's commits deleted, with the content it had before.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Deleted {
-    /// Its path, relative to the git top level.
-    pub path: String,
-    /// What the base commit held.
-    pub content: Vec<u8>,
-}
-
 /// The commits a run's diff spans: `base` (none for a root commit or a
 /// push that created its branch) to `head`.
 struct Range {
@@ -1466,23 +1420,6 @@ pub fn changed_paths_noted(
             range.note,
         )),
         None => Ok((Vec::new(), None)),
-    }
-}
-
-/// The rule files [`changed_paths_noted`]'s diff deleted, each with the
-/// content its base held, so a deploy can retire the rule (#1713). The diff
-/// is the same one: a base it cannot find (a shallow checkout, a missing
-/// commit) is the same error, never an empty list, and a push that created
-/// its branch, or a repository's first commit, deleted nothing.
-pub fn deleted_paths(
-    workspace: &Path,
-    cwd: &Path,
-    env: Env<'_>,
-    source: DiffSource,
-) -> Result<Vec<Deleted>, GitError> {
-    match diff_range(workspace, cwd, env, source)? {
-        Some(range) => deleted_between(&range.repo, range.base, range.head),
-        None => Ok(Vec::new()),
     }
 }
 

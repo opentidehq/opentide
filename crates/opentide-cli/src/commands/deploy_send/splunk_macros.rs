@@ -204,7 +204,7 @@ impl Sender<'_, '_> {
             self.settle_macro(item, &mut result, &outcome, (run.0, run.1.as_ref()));
             if outcome.action == Some(MacroAction::Retire) && outcome.failure.is_none() {
                 macros.retired(tenant, &item.identity);
-                result.retired = true;
+                result.retired = Some(super::log::Retired::Gone);
             }
             log.finished(result);
         }

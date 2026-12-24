@@ -810,7 +810,8 @@ fn a_deleted_rule_whose_promotion_was_never_written_is_retired_on_production_too
             (true, "PRODUCTION", &[("production", false)]),
             (true, "DESIGN", &[("production", true)]),
             (false, "DESIGN", &[]),
-            (true, "REMOVED", &[]),
+            // Its own delete is sent again, in case it failed (#4719).
+            (true, "REMOVED", &[("lab", true), ("production", true)]),
             (true, "UNNAMED", &[]),
         ] {
             let (tenants, only_marked) = pruned_across_tenants(platform, promotion, status);
@@ -944,8 +945,8 @@ fn a_deleted_design_rule_asks_for_no_carbon_black_cloud_removal() {
 }
 
 #[test]
-fn a_rule_already_retired_or_never_deployed_is_left_alone() {
-    for status in ["REMOVED", "DESIGN", "UNNAMED"] {
+fn a_rule_never_deployed_is_left_alone() {
+    for status in ["DESIGN", "UNNAMED"] {
         let ws = workspace(
             "sentinel",
             SENTINEL_SETUP,
@@ -1139,10 +1140,10 @@ fn carbon_black_says_it_cannot_retire_a_deleted_rule() {
 }
 
 /// A SentinelOne workspace that holds `KEPT` and records both rules on
-/// SentinelOne. `KEPT`'s file now has a block for another platform only, so
-/// the run sends SentinelOne nothing of its own: what it sends is retirement.
+/// SentinelOne. `KEPT`'s status deploys nowhere, so the run sends SentinelOne
+/// nothing of its own: what it sends is retirement.
 fn s1_state() -> tempfile::TempDir {
-    let block = "  sentinel:\n    status: DRAFT\n";
+    let block = "  sentinel_one:\n    status: DESIGN\n";
     let ws = workspace(
         "sentinel_one",
         S1_SETUP,
@@ -1540,4 +1541,488 @@ fn a_retired_sigma_rule_with_a_yara_binding_deletes_both() {
             format!("DELETE {YARA_FILES}41/"),
         ]
     );
+}
+
+/// Adds the tenant `other` to *platform*, with *setup* and the *extra* lines.
+fn other_tenant(ws: &Path, platform: &str, setup: &str, extra: &str) {
+    let config = ws.join(format!(
+        ".opentide/configurations/platforms/{platform}.toml"
+    ));
+    let text = std::fs::read_to_string(&config).unwrap();
+    let other = format!(
+        "\n[[tenants]]\nname = \"other\"\nstrategies = [\"RELEASE\"]\n{extra}[tenants.setup]\n{setup}"
+    );
+    std::fs::write(&config, text + &other).unwrap();
+}
+
+/// Commits what `ws` holds.
+fn committed(ws: &Path) {
+    git(ws, &["init", "-q"]);
+    git(ws, &["add", "-A"]);
+    git(ws, &["commit", "-q", "-m", "change"]);
+}
+
+/// Each planned change: `tenant action`, ` (deselected)` after a retirement
+/// of a rule whose file is still there.
+fn planned(sent: &Sent) -> Vec<String> {
+    let Some(Json::Array(changes)) = get(sent, "changes") else {
+        return Vec::new();
+    };
+    let text =
+        |change: &Json, key: &str| change.get(key).and_then(Json::as_str).unwrap().to_owned();
+    changes
+        .iter()
+        .map(|change| {
+            let deselected = change.get("deselected") == Some(&Json::Bool(true));
+            assert!(!deselected || change.get("retired") == Some(&Json::Bool(true)));
+            format!(
+                "{} {}{}",
+                text(change, "tenant"),
+                text(change, "action"),
+                if deselected { " (deselected)" } else { "" }
+            )
+        })
+        .collect()
+}
+
+const OTHER_ELASTIC: &str = "url = \"https://other.invalid\"\napi_key = \"$ELASTIC_API_KEY\"\n";
+
+/// An Elastic block of *status*, with the *tenants* line's value.
+fn elastic_block(status: &str, tenants: &str) -> String {
+    let tenants = match tenants {
+        "" => String::new(),
+        listed => format!("    tenants: {listed}\n"),
+    };
+    format!("  elastic:\n    status: {status}\n    query: process.name:cmd.exe\n{tenants}")
+}
+
+/// A push that changes the Elastic rule's configurations from *before* to
+/// *after*, on the tenants `lab` and `other` (*setup*, *extra* lines).
+fn edited(
+    (setup, extra): (&str, &str),
+    before: &str,
+    after: &str,
+    prune: bool,
+) -> (Vec<String>, Vec<String>) {
+    let file = |block: &str| rule("Edited rule", GONE, block);
+    let ws = workspace("elastic", ELASTIC_SETUP, &[("rule.yaml", file(before))]);
+    other_tenant(ws.path(), "elastic", setup, extra);
+    committed(ws.path());
+    std::fs::write(ws.path().join("objects/rules/rule.yaml"), file(after)).unwrap();
+    committed(ws.path());
+    let (registry, _) = recorder("elastic", Vec::new());
+    let (sent, _) = deploy(ws.path(), &release("elastic", prune), &registry);
+    (planned(&sent), warnings(&sent))
+}
+
+/// #4719: a rule whose file no longer selects a tenant is retired there, and
+/// only there: its platform block removed, or the tenant dropped from it.
+#[test]
+fn a_rule_is_retired_from_the_tenants_its_file_no_longer_selects() {
+    let both = elastic_block("PRODUCTION", "");
+    let named = elastic_block("PRODUCTION", "[lab, other]");
+    let lab = elastic_block("PRODUCTION", "[lab]");
+    let elsewhere = sentinel_block("PRODUCTION");
+    let other = (OTHER_ELASTIC, "");
+    let manual = (OTHER_ELASTIC, "manual = true\n");
+    let gone = "other delete (deselected)";
+    for (case, tenant, before, after, expected) in [
+        (
+            "the block removed",
+            other,
+            &both,
+            elsewhere,
+            &["lab delete (deselected)", gone][..],
+        ),
+        (
+            "a tenant dropped",
+            other,
+            &named,
+            lab.clone(),
+            &["lab upsert", gone],
+        ),
+        (
+            "a list added",
+            other,
+            &both,
+            lab.clone(),
+            &["lab upsert", gone],
+        ),
+        (
+            "the list of a manual tenant removed",
+            manual,
+            &named,
+            both.clone(),
+            &["lab upsert", gone],
+        ),
+        // The configuration made it manual: the rule never named it.
+        (
+            "nothing dropped",
+            manual,
+            &both,
+            both.replace("cmd.exe", "x.exe"),
+            &["lab upsert"],
+        ),
+        (
+            "every tenant still selected",
+            other,
+            &named,
+            both.clone(),
+            &["lab upsert", "other upsert"],
+        ),
+        // A status that deploys nowhere is not a removal.
+        (
+            "only the status changed",
+            other,
+            &both,
+            elastic_block("DESIGN", ""),
+            &[],
+        ),
+        (
+            "the status changed and a tenant dropped",
+            other,
+            &both,
+            elastic_block("DESIGN", "[lab]"),
+            &[gone],
+        ),
+    ] {
+        let (changes, warned) = edited(tenant, before, &after, true);
+        assert_eq!(changes, expected, "{case}: {warned:?}");
+    }
+}
+
+/// Two files hold one UUID: each selects its tenants, so an edit of either
+/// retires nothing; the tenant neither selects is.
+#[test]
+fn each_file_that_holds_the_rule_speaks_for_its_tenants() {
+    let file = |tenants: &str, query: &str| {
+        let block = elastic_block("PRODUCTION", tenants).replace("cmd.exe", query);
+        rule("Edited rule", GONE, &block)
+    };
+    for (after, expected) in [
+        ("[lab]", &[][..]),
+        ("[other]", &["lab delete (deselected)"]),
+    ] {
+        let files = [
+            ("a.yaml", file("[lab]", "a.exe")),
+            ("b.yaml", file("[other]", "b.exe")),
+        ];
+        let ws = workspace("elastic", ELASTIC_SETUP, &files);
+        other_tenant(ws.path(), "elastic", OTHER_ELASTIC, "");
+        committed(ws.path());
+        std::fs::write(ws.path().join("objects/rules/a.yaml"), file(after, "c.exe")).unwrap();
+        committed(ws.path());
+        let (registry, _) = recorder("elastic", Vec::new());
+        let (sent, _) = deploy(ws.path(), &release("elastic", true), &registry);
+        let mut deletes = planned(&sent);
+        deletes.retain(|change| change.contains("delete"));
+        assert_eq!(deletes, expected, "{after}: {:?}", warnings(&sent));
+    }
+}
+
+/// A file whose `configurations` are gone does not say the rule left its
+/// platforms; an empty mapping does.
+#[test]
+fn a_file_without_configurations_drops_no_tenant() {
+    let other = (OTHER_ELASTIC, "");
+    let both = elastic_block("PRODUCTION", "");
+    let (changes, _) = edited(other, &both, "", true);
+    assert_eq!(changes, [""; 0]);
+    let empty = |text: String| text.replace("configurations:\n", "configurations: {}\n");
+    let ws = workspace(
+        "elastic",
+        ELASTIC_SETUP,
+        &[("rule.yaml", rule("R", GONE, &both))],
+    );
+    committed(ws.path());
+    let path = ws.path().join("objects/rules/rule.yaml");
+    std::fs::write(path, empty(rule("R", GONE, ""))).unwrap();
+    committed(ws.path());
+    let (registry, _) = recorder("elastic", Vec::new());
+    let (sent, _) = deploy(ws.path(), &release("elastic", true), &registry);
+    assert_eq!(planned(&sent), ["lab delete (deselected)"]);
+    let Some(Json::Array(results)) = get(&sent, "results") else {
+        panic!("results")
+    };
+    assert_eq!(results[0].get("deselected"), Some(&Json::Bool(true)));
+}
+
+/// A tenant deployment state records that the configuration no longer has is
+/// named, for a rule whose file dropped it as for one whose file is gone.
+#[test]
+fn a_dropped_tenant_that_is_no_longer_configured_is_warned_about() {
+    for (block, said) in [
+        ("  sentinel:\n    status: DESIGN\n", true),
+        ("  sentinel_one:\n    status: DESIGN\n", false),
+    ] {
+        let files = [("kept.yaml", rule("Kept rule", KEPT, block))];
+        let ws = workspace("sentinel_one", S1_SETUP, &files);
+        record(ws.path(), "sentinel_one", KEPT, "43");
+        let shard = ws
+            .path()
+            .join(format!(".opentide/states/deployment/{KEPT}.json"));
+        let text = std::fs::read_to_string(&shard).unwrap();
+        std::fs::write(&shard, text.replace("\"lab\"", "\"old\"")).unwrap();
+        let (registry, recorder) = recorder("sentinel_one", Vec::new());
+        let mut args = release("sentinel_one", true);
+        args.all = true;
+        let (sent, _) = deploy(ws.path(), &args, &registry);
+        assert!(recorder.seen.lock().unwrap().is_empty());
+        let start =
+            format!("rule {KEPT} no longer selects the tenant and deployment state records");
+        let warned = warnings(&sent);
+        assert_eq!(
+            warned.iter().any(|w| w.starts_with(&start)),
+            said,
+            "{warned:?}"
+        );
+    }
+}
+
+/// Without `--prune` nothing is retired, and the warning says what the file
+/// dropped, not that it is gone.
+#[test]
+fn without_prune_a_dropped_tenant_is_only_warned_about() {
+    let (changes, warned) = edited(
+        (OTHER_ELASTIC, ""),
+        &elastic_block("PRODUCTION", ""),
+        &elastic_block("PRODUCTION", "[lab]"),
+        false,
+    );
+    assert_eq!(changes, ["lab upsert"]);
+    let said = format!(
+        "1 rule deployed earlier no longer selects its tenant and is not retired from 1 tenant: \
+         Edited rule ({GONE}); a --strategy RELEASE run with --prune retires it"
+    );
+    assert!(warned.contains(&said), "{warned:?}");
+}
+
+/// A delete on a dropped tenant would reach the rule on the tenant of the
+/// same backend the file still selects: it is never sent, and the run says so
+/// when it cannot tell whether the backends are one.
+#[test]
+fn a_dropped_tenant_that_shares_its_backend_with_a_selected_one_is_left() {
+    let unknown = "url = \"$OTHER_URL\"\napi_key = \"$ELASTIC_API_KEY\"\n";
+    for (setup, warns) in [(ELASTIC_SETUP, false), (unknown, true)] {
+        let (changes, warned) = edited(
+            (setup, ""),
+            &elastic_block("PRODUCTION", ""),
+            &elastic_block("DESIGN", "[lab]"),
+            true,
+        );
+        assert_eq!(changes, [""; 0], "{setup}");
+        let said = (warned.iter()).any(|warning| warning.contains("which may reach the same"));
+        assert_eq!(said, warns, "{setup}: {warned:?}");
+    }
+}
+
+/// A file moved in the push that dropped a tenant is compared with the one
+/// that holds the rule now; one whose UUID changed no longer holds the rule.
+#[test]
+fn a_changed_file_is_compared_by_the_rule_it_holds() {
+    let both = elastic_block("DESIGN", "").replace("DESIGN", "PRODUCTION");
+    let lab = elastic_block("PRODUCTION", "[lab]");
+    for (case, file, uuid, expected) in [
+        (
+            "moved",
+            "new.yaml",
+            GONE,
+            &["lab upsert", "other delete (deselected)"][..],
+        ),
+        (
+            "another UUID",
+            "rule.yaml",
+            KEPT,
+            &["lab upsert", "lab delete", "other delete"],
+        ),
+        // Not a UUID: the run cannot tell which rule the file holds.
+        ("no UUID", "rule.yaml", "00000000-typo", &["lab upsert"]),
+    ] {
+        let ws = workspace(
+            "elastic",
+            ELASTIC_SETUP,
+            &[("rule.yaml", rule("Edited rule", GONE, &both))],
+        );
+        other_tenant(ws.path(), "elastic", OTHER_ELASTIC, "");
+        committed(ws.path());
+        std::fs::remove_file(ws.path().join("objects/rules/rule.yaml")).unwrap();
+        std::fs::write(
+            ws.path().join("objects/rules").join(file),
+            rule("Edited rule", uuid, &lab),
+        )
+        .unwrap();
+        committed(ws.path());
+        let (registry, recorder) = recorder("elastic", Vec::new());
+        let (sent, _) = deploy(ws.path(), &release("elastic", true), &registry);
+        let retired = |change: &&String| change.contains("delete");
+        let got = planned(&sent);
+        assert_eq!(
+            got.iter().filter(retired).collect::<Vec<_>>(),
+            expected
+                .iter()
+                .filter(|change| change.contains("delete"))
+                .collect::<Vec<_>>(),
+            "{case}: {:?}",
+            warnings(&sent)
+        );
+        let seen = recorder.seen.lock().unwrap();
+        let deletes = seen
+            .iter()
+            .filter(|seen| seen.operation == Operation::Delete);
+        assert!(deletes.clone().all(|seen| seen.rule_id == GONE), "{case}");
+    }
+}
+
+/// A rule file that does not load may hold the block the rule seems to have
+/// lost: nothing is retired, and the run says why.
+#[test]
+fn an_unreadable_rule_file_keeps_the_tenants_another_dropped() {
+    let block = elastic_block("PRODUCTION", "");
+    let files = [("rule.yaml", rule("Edited rule", GONE, &block))];
+    let ws = workspace("elastic", ELASTIC_SETUP, &files);
+    committed(ws.path());
+    let moved = rule("Edited rule", GONE, &sentinel_block("PRODUCTION"));
+    std::fs::write(ws.path().join("objects/rules/rule.yaml"), moved).unwrap();
+    committed(ws.path());
+    std::fs::write(ws.path().join("objects/rules/broken.yaml"), "name: [\n").unwrap();
+    let (registry, recorder) = recorder("elastic", Vec::new());
+    let (sent, _) = deploy(ws.path(), &release("elastic", true), &registry);
+    assert!(recorder.seen.lock().unwrap().is_empty());
+    let warned = warnings(&sent);
+    assert!(
+        warned.iter().any(|warning| warning.starts_with(
+            "1 rule no longer selects a tenant deployed to earlier, but 1 object file could not"
+        )),
+        "{warned:?}"
+    );
+}
+
+/// On a platform whose ids deployment state records, an `--all` run retires
+/// the tenants it records that the rule's file no longer selects, and forgets
+/// them; the tenant it still selects keeps its id.
+#[test]
+fn an_all_run_retires_the_recorded_tenants_a_rule_no_longer_selects() {
+    let other = S1_SETUP.replace("s1.invalid", "s1-other.invalid");
+    for (block, left) in [
+        (
+            "  sentinel_one:\n    status: DESIGN\n    tenants: [lab]\n",
+            true,
+        ),
+        ("  sentinel:\n    status: DESIGN\n", false),
+    ] {
+        let ws = workspace(
+            "sentinel_one",
+            S1_SETUP,
+            &[("kept.yaml", rule("Kept rule", KEPT, block))],
+        );
+        other_tenant(ws.path(), "sentinel_one", &other, "");
+        record(ws.path(), "sentinel_one", KEPT, "43");
+        let shard = ws
+            .path()
+            .join(format!(".opentide/states/deployment/{KEPT}.json"));
+        let text = std::fs::read_to_string(&shard).unwrap();
+        std::fs::write(&shard, text.replace("\"43\"", "\"43\", \"other\": \"44\"")).unwrap();
+        let (registry, recorder) = recorder("sentinel_one", Vec::new());
+        let mut args = release("sentinel_one", true);
+        args.all = true;
+        let (sent, _) = deploy(ws.path(), &args, &registry);
+        let seen = recorder.seen.lock().unwrap();
+        let mut ids: Vec<&str> = seen.iter().map(|seen| seen.rule_id.as_str()).collect();
+        ids.sort_unstable();
+        assert!(seen.iter().all(|seen| seen.operation == Operation::Delete));
+        assert_eq!(
+            ids,
+            if left { vec!["44"] } else { vec!["43", "44"] },
+            "{:?}",
+            warnings(&sent)
+        );
+        let now = std::fs::read_to_string(&shard).unwrap_or_default();
+        assert_eq!(now.contains("\"43\""), left, "{now}");
+        assert!(!now.contains("\"44\""), "{now}");
+    }
+}
+
+/// One run that updates the rule on a tenant and retires it on another keeps
+/// the first's id and forgets the second's, whichever it writes last.
+#[test]
+fn a_run_that_updates_and_retires_one_rule_records_both() {
+    let block = |tenants: &str| {
+        format!(
+            "  sentinel_one:\n    status: PRODUCTION\n    tenants: {tenants}\n    condition:\n      \
+             type: Events\n      query: EventType = \"Process Creation\"\n"
+        )
+    };
+    let file = |tenants: &str| rule("Kept rule", KEPT, &block(tenants));
+    let files = [("kept.yaml", file("[lab, other]"))];
+    let ws = workspace("sentinel_one", S1_SETUP, &files);
+    let other = S1_SETUP.replace("s1.invalid", "s1-other.invalid");
+    other_tenant(ws.path(), "sentinel_one", &other, "");
+    record(ws.path(), "sentinel_one", KEPT, "77");
+    let shard = ws
+        .path()
+        .join(format!(".opentide/states/deployment/{KEPT}.json"));
+    let text = std::fs::read_to_string(&shard).unwrap();
+    std::fs::write(&shard, text.replace("\"77\"", "\"77\", \"other\": \"44\"")).unwrap();
+    committed(ws.path());
+    std::fs::write(ws.path().join("objects/rules/kept.yaml"), file("[lab]")).unwrap();
+    committed(ws.path());
+    let (registry, _) = recorder("sentinel_one", Vec::new());
+    let (sent, _) = deploy(ws.path(), &release("sentinel_one", true), &registry);
+    assert_eq!(
+        planned(&sent),
+        ["lab update", "other delete (deselected)"],
+        "{:?}",
+        sent.result
+    );
+    let now = std::fs::read_to_string(&shard).unwrap();
+    assert!(now.contains("\"77\"") && !now.contains("\"44\""), "{now}");
+}
+
+/// The delete of a `REMOVED` rule is sent again when its file goes, in case it
+/// failed: only with `--prune`, with no warning without, and however many such
+/// files a push cleans up.
+#[test]
+fn the_delete_of_a_removed_rule_is_sent_again_when_its_file_goes() {
+    let harfanglab = "url = \"hl.invalid\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\n\
+                      yara_source_id = \"y\"\nsigma_source_id = \"s\"\n";
+    let sigma = "  harfanglab:\n    status: REMOVED\n    sigma:\n      condition: selection\n";
+    for (platform, setup, block, prune) in [
+        ("elastic", ELASTIC_SETUP, elastic_block("REMOVED", ""), true),
+        (
+            "elastic",
+            ELASTIC_SETUP,
+            elastic_block("REMOVED", ""),
+            false,
+        ),
+        ("harfanglab", harfanglab, sigma.to_owned(), true),
+    ] {
+        let uuid = |n: usize| format!("00000000-0000-4000-8113-0000000001{n:02}");
+        let names: Vec<String> = (0..3).map(|n| format!("r{n}.yaml")).collect();
+        let files: Vec<(&str, String)> = (names.iter().enumerate())
+            .map(|(n, name)| (name.as_str(), rule(&format!("Rule {n}"), &uuid(n), &block)))
+            .collect();
+        let ws = workspace(platform, setup, &files);
+        std::fs::write(
+            ws.path().join(".opentide/configurations/deployment.toml"),
+            "[deployment]\nmax_changed_rules = 1\n",
+        )
+        .unwrap();
+        committed(ws.path());
+        for name in &names {
+            std::fs::remove_file(ws.path().join("objects/rules").join(name)).unwrap();
+        }
+        committed(ws.path());
+        let (registry, recorder) = recording(platform, Vec::new(), true);
+        let (sent, _) = deploy(ws.path(), &release(platform, prune), &registry);
+        let seen = recorder.seen.lock().unwrap().len();
+        assert_eq!(seen, if prune { 3 } else { 0 }, "{:?}", sent.result);
+        assert!(rows(&sent).iter().all(|row| row.1 == "skipped"));
+        assert!(get(&sent, "retirable").is_none());
+        assert_eq!(sent.result.exit, ExitCode::Success);
+        let warned = warnings(&sent);
+        assert!(
+            !warned.iter().any(|w| w.contains("not retired")),
+            "{warned:?}"
+        );
+    }
 }
