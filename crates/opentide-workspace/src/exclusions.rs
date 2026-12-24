@@ -7,7 +7,7 @@
 //! A rule's entries are its block's and those of `exclusions.toml` that
 //! target the block ([`targeting`]). The ones that apply to a tenant on a
 //! date, the rule's then the file's, each in name order, are written as the
-//! platform's language takes them ([`Language`], one module each). The date
+//! platform's language takes them (`Language`, one module each). The date
 //! is an argument: nothing here reads a clock.
 //!
 //! Verus: out of scope (rule 3): picks the entries of a tenant and hands them to the language's writer
