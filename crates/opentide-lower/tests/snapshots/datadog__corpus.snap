@@ -5,8 +5,8 @@ source: crates/opentide-lower/tests/common/mod.rs
    150  open datadog:facet_type
     22  open datadog:no_words
     13  open datadog:message_search
+     7  open datadog:question_mark
      7  open datadog:status_case
-     6  open datadog:question_mark
      5  open datadog:term_words
      4  open datadog:wildcard_separators
      2  open datadog:quoted_field

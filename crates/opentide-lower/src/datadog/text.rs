@@ -93,8 +93,13 @@ impl Lowering<'_> {
             // A value without a word: nothing, or everything with a text.
             let why = self.unknown("no_words", None);
             let nothing = self.at(Predicate::literal(Truth::False), at);
-            let field = self.term_at(Term::field("message", None), at);
-            let any = self.at(Predicate::present(field), at);
+            let any = if reads == Reads::All {
+                Predicate::literal(Truth::True)
+            } else {
+                let field = self.term_at(Term::field("message", None), at);
+                Predicate::present(field)
+            };
+            let any = self.at(any, at);
             return self.at(Predicate::open(&why, nothing, any), at);
         }
         let value = self.term_at(Term::text(&written.text), at);
@@ -173,6 +178,20 @@ impl Lowering<'_> {
 
     /// A term with wildcards.
     fn pattern(&self, reads: Reads, written: &Written, at: ByteSpan) -> Predicate {
+        let any_character = self.wildcards(reads, written, at);
+        if !written.question || written.double {
+            return any_character;
+        }
+        // `?` for a letter or a digit is not said.
+        let why = self.unknown("question_mark", None);
+        let inner = scan::regex(&written.pattern, r"\w*", r"[\W_]");
+        let pattern = format!(r"(?:^|\W){inner}(?:\W|$)");
+        let special = self.regex(self.whole(reads, at), &pattern, written, at);
+        self.at(Predicate::open(&why, any_character, special), at)
+    }
+
+    /// What a pattern's `*` and `?` match, `?` being any character.
+    fn wildcards(&self, reads: Reads, written: &Written, at: ByteSpan) -> Predicate {
         let segments: Vec<&str> = written
             .pattern
             .split(' ')

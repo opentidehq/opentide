@@ -257,6 +257,14 @@ waiting\ un*
 waiting**time
 {"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,13],"id":"datadog:double_star","open":[{"at":[0,13],"case":"simple","missing":false,"op":"glob","test":{"at":[0,13],"field":"message"},"values":[{"at":[0,13],"const":"*waiting**time*"}],"wildcards":"*?"},{"at":[0,13],"case":"simple","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"part","test":{"at":[0,13],"field":"message"},"values":[{"at":[0,13],"const":"(?:^|\\W)waiting.*.*time(?:\\W|$)"}]}],"reason":"`**` matches across words. Nothing says whether what it matches starts and ends where words do."}}},"profile":"datadog/1"}
 
+## question_mark_in_a_word_as_any_character
+te?t
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"id":"datadog:question_mark","open":[{"at":[0,4],"case":"simple","missing":false,"op":"glob","test":{"all":true,"args":[{"at":[0,4],"field":"message"}],"at":[0,4],"call":"capture","case":"exact","dialect":"oniguruma","pattern":"(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))+"},"values":[{"at":[0,4],"const":"te?t"}],"wildcards":"*?"},{"at":[0,4],"case":"simple","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"part","test":{"at":[0,4],"field":"message"},"values":[{"at":[0,4],"const":"(?:^|\\W)te[\\W_]t(?:\\W|$)"}]}],"reason":"`?` is documented for one special character or space. Nothing says whether it also matches a letter or a digit."}}},"profile":"datadog/1"}
+
+## question_mark_in_a_word_as_special
+te?t
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"id":"datadog:question_mark","open":[{"at":[0,4],"case":"simple","missing":false,"op":"glob","test":{"all":true,"args":[{"at":[0,4],"field":"message"}],"at":[0,4],"call":"capture","case":"exact","dialect":"oniguruma","pattern":"(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))+"},"values":[{"at":[0,4],"const":"te?t"}],"wildcards":"*?"},{"at":[0,4],"case":"simple","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"part","test":{"at":[0,4],"field":"message"},"values":[{"at":[0,4],"const":"(?:^|\\W)te[\\W_]t(?:\\W|$)"}]}],"reason":"`?` is documented for one special character or space. Nothing says whether it also matches a letter or a digit."}}},"profile":"datadog/1"}
+
 ## star_field_searches_every_value
 *:hello
 {"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"case":"simple","missing":false,"op":"word","part":"phrase","test":{"row":"values"},"tokenizer":"uax29","values":[{"at":[0,7],"const":"hello"}]}}},"profile":"datadog/1"}

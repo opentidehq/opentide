@@ -2029,6 +2029,76 @@
   ]
  },
  {
+  "name": "question_mark_in_a_word_as_any_character",
+  "query": "te?t",
+  "covers": [
+   "operator::?",
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "a test ran"
+    }
+   },
+   {
+    "fields": {
+     "message": "te-t"
+    }
+   },
+   {
+    "fields": {
+     "message": "tet"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:question_mark": 0
+   }
+  }
+ },
+ {
+  "name": "question_mark_in_a_word_as_special",
+  "query": "te?t",
+  "covers": [
+   "operator::?",
+   "text::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "a test ran"
+    }
+   },
+   {
+    "fields": {
+     "message": "te-t"
+    }
+   },
+   {
+    "fields": {
+     "message": "tet"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:question_mark": 1
+   }
+  }
+ },
+ {
   "name": "star_field_searches_every_value",
   "query": "*:hello",
   "covers": [
