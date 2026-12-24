@@ -288,6 +288,7 @@ impl Resends {
             r.sends() == 0,
             r.max_retries() == max_retries,
             r.idempotent() == idempotent,
+            !r.out() && !r.stopped(),
     )]
     pub(crate) fn new(max_retries: u32, base: u128, idempotent: bool) -> Self {
         proof_with! { resent: Ghost(Seq::empty()), sends: Ghost(0) }
@@ -343,6 +344,18 @@ impl Resends {
                 &&& final(self).resent() == old(self).resent().push(ended)
             }),
             r is Stop ==> last is Some && r == Step::Stop(last.unwrap().1),
+            // Exactly when: a send while none is out, and after one a wait
+            // when `wait_nanos` gives one and a stop when it gives none.
+            r is Send <==> !old(self).out() && !old(self).stopped(),
+            old(self).out() && last is Some ==> (r is Wait) == wait_nanos_spec(
+                old(self).max_retries(),
+                old(self).idempotent(),
+                last.unwrap().0,
+                old(self).resent().len(),
+            ),
+            old(self).stopped() && last is Some ==> r is Stop,
+            final(self).out() == (r is Send || (old(self).out() && last is None)),
+            final(self).stopped() == (old(self).stopped() || r is Stop),
             // A `POST` or `PATCH` is sent again only after a send that never
             // left or that a rate limit refused: never after an answer.
             !final(self).idempotent() ==> forall|i: int|
@@ -580,6 +593,16 @@ impl Resends {
     /// The resends the policy allows.
     pub(crate) closed spec fn max_retries(self) -> nat {
         self.max_retries as nat
+    }
+
+    /// Whether a send is out: given, and not reported yet.
+    pub(crate) closed spec fn out(self) -> bool {
+        self.out
+    }
+
+    /// Whether a stop was given.
+    pub(crate) closed spec fn stopped(self) -> bool {
+        self.stopped
     }
 
     /// Whether the request is idempotent.
