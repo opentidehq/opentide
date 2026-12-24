@@ -313,6 +313,11 @@ impl World {
         self.listed(RECORDS, tenant, lists)
     }
 
+    /// The ids the shards bind on *tenant*.
+    pub fn bound_by_shards(&self, tenant: Tenant) -> BTreeSet<String> {
+        self.listed(SHARDS, tenant, &["platforms"])
+    }
+
     fn listed(&self, folder: &str, tenant: Tenant, lists: &[&str]) -> BTreeSet<String> {
         let platform = self.pipeline.platform.id;
         let mut listed = BTreeSet::new();

@@ -85,6 +85,7 @@ fn a_pull_request_leaves_production_running(world: &World, ran: &Ran) -> Verdict
 
 /// The copy of *letter* production runs on *tenant*, as it was before *ran*:
 /// the one the shard binds, or the one at the address the rule derives.
+/// `None` for a rule the branch retired: what is there is a pull request's.
 fn production_copy<'r>(
     world: &World,
     tenant: Tenant,
@@ -97,7 +98,13 @@ fn production_copy<'r>(
             let mut names = tenant.names();
             names.find_map(|name| repository.shard_id(&letter.uuid(), platform.id, name))?
         }
-        Address::Derived(address) => address(&world.main[&letter]),
+        Address::Derived(address) => {
+            let rule = &world.main[&letter];
+            if rule.status == Status::Removed {
+                return None;
+            }
+            address(rule)
+        }
     };
     let before = ran.before[tenant.host].iter();
     let mut ours = before.filter(|copy| is_of(copy, letter));
@@ -156,7 +163,7 @@ fn every_copy_is_named_by_the_state(world: &World, ran: &Ran) -> Verdict {
 /// Law 5. After a production job, a tenant holds each rule of the default
 /// branch as an empty tenant would, had the branch been deployed to it, and
 /// no rule the branch does not have, beside the copies of pull requests an
-/// inflight record lists for the cleanup.
+/// inflight record lists for the cleanup and no shard binds.
 fn production_holds_the_default_branch(world: &World, ran: &Ran) -> Verdict {
     if !matches!(ran.job, Job::Production { .. }) {
         return Ok(());
@@ -173,7 +180,12 @@ fn production_holds_the_default_branch(world: &World, ran: &Ran) -> Verdict {
             }
             let expected = of(&afresh, letter);
             let mut held = of(&ran.after[tenant.host], letter);
-            held.retain(|copy| !recorded.contains(&copy.id) || find(&afresh, &copy.id).is_some());
+            let bound = world.bound_by_shards(*tenant);
+            held.retain(|copy| {
+                !recorded.contains(&copy.id)
+                    || bound.contains(&copy.id)
+                    || find(&afresh, &copy.id).is_some()
+            });
             let status = world.main.get(&letter).map(|rule| rule.status);
             let same = match status {
                 Some(Status::Disabled) => held.iter().all(|copy| !copy.enabled),

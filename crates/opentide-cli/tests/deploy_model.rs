@@ -42,8 +42,8 @@
 //!
 //! **What it cannot find**, since the model leaves it out: jobs that run at
 //! once, GitLab's and Azure's pipelines, a pull request that edits the
-//! configuration, Sysdig's bindings and the name-keyed definitions, and whatever a vendor does that its recordings and
-//! specification do not say.
+//! configuration, Sysdig's bindings and the name-keyed definitions, and
+//! whatever a vendor does that its recordings and specification do not say.
 //!
 //! **Whether it finds bugs** was checked by putting fixed ones back, one at a
 //! time: `deploy_model/pinned.rs`, `FIXED`.
@@ -234,8 +234,10 @@ fn known_failures_still_fail() {
 fn fixed_bugs_stay_fixed() {
     for fixed in &FIXED {
         let history = ops::history(fixed.history);
-        if let Some(broken) = broken(fixed.platform, fixed.layout, &history) {
-            panic!("back again: {}\n\n{broken}", fixed.bug);
+        for platform in fixed.platforms {
+            if let Some(broken) = broken(platform, fixed.layout, &history) {
+                panic!("back again: {}\n\n{broken}", fixed.bug);
+            }
         }
     }
 }
