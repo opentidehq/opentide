@@ -1,1 +1,0 @@
-- **`opentide deploy` and `deploy retire-staging` no longer forget a Sysdig rule that a rename replaced** ([#4753](https://github.com/opentidehq/opentide/issues/4753)). When a rule's record listed one id twice, or listed it without the rule it replaces, the replaced rule could stay on the tenant with nothing left to delete it.

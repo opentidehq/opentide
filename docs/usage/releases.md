@@ -109,8 +109,9 @@ opentide validate --strict
 **Security**
 
 - **Generated GitHub workflows give tenant secrets only to the steps that use them** ([#4480](https://github.com/opentidehq/opentide/issues/4480)).
+- **Redacted output masks identifiers that overlap** ([#4755](https://github.com/opentidehq/opentide/issues/4755)).
 
-See the [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md#150--2026-12-24) for every change. It lists all 187 fixes.
+See the [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md#150--2026-12-24) for every change. It lists all 199 fixes.
 
 **Links**
 
