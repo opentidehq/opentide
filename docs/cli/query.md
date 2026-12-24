@@ -147,7 +147,7 @@ With `--json`, for a Splunk tenant (sample values):
 }
 ```
 
-A failed tenant has `status: "failed"`, `error` and, when the platform gave one, `detail` (the parser's message). `sent` appears when the query sent differs from the one given. `partial` is `true` when the platform stopped early (a Sentinel partial result, an Elastic time-out). For a rule, `rule` replaces `query`: `{uuid, name, queries}`.
+A failed tenant has `status: "failed"`, `error` and, when the platform gave one, `detail` (the parser's message). `sent` appears when the query sent differs from the one given. `partial` is `true` when rows may be missing because the platform stopped early or could not read everything (a time-out, a failed shard or cluster, an error beside the rows, a warning on the search), and the reason is among the tenant's `warnings`. SentinelOne, HarfangLab and Google SecOps have no such signal that opentide reads: there `false` says only that none was seen. An answer that does not hold the platform's list of results fails the tenant, it is never 0 rows; Google SecOps leaves empty fields out, so its `{}` is 0 rows. For a rule, `rule` replaces `query`: `{uuid, name, queries}`.
 
 ## Exit codes
 

@@ -1877,7 +1877,7 @@ async fn a_search_reads_one_event_past_the_shared_limit_and_says_it_is_cut() {
             .and(path(SEARCH))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "data": events,
-                "meta": {"page": {"after": "next"}},
+                "meta": {"page": {"after": "next"}, "status": "done"},
             })))
             .expect(1)
             .mount(&stand.server)
@@ -2068,6 +2068,17 @@ async fn a_block_s_rule_is_validated_whole() {
     stand.validation(204, 1).await;
     let check = check_rule(&stand.session(), &golden()).await.unwrap();
     assert!(check.errors.is_empty());
+    // Datadog answers 204: a 200 with a body is not its verdict.
+    for body in ["{}", r#"{"message":"slow down"}"#] {
+        let stand = Stand::start().await;
+        Mock::given(method("POST"))
+            .and(path(VALIDATION))
+            .respond_with(ResponseTemplate::new(200).set_body_string(body))
+            .mount(&stand.server)
+            .await;
+        let check = check_rule(&stand.session(), &golden()).await.unwrap();
+        assert!(!check.errors.is_empty(), "{body}");
+    }
     let stand = Stand::start().await;
     Mock::given(method("POST"))
         .and(path(VALIDATION))
