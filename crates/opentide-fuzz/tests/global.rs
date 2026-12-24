@@ -1,10 +1,10 @@
-//! A target that installs catalogs for the process runs alone (#2781): another
-//! target running on a thread of the same process never sees them.
+//! A target that changes the state of the process runs alone (#2781): another
+//! target running on a thread of the same process never sees the change.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use arbitrary::Unstructured;
-use opentide_fuzz::{Target, find};
+use opentide_fuzz::{Target, find, global};
 
 /// A target that leaves the process as it found it, and says so.
 fn looks(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
@@ -87,7 +87,47 @@ fn another_target_never_sees_the_toolkits_repairs() {
 
 #[test]
 fn every_exclusive_target_is_a_real_target() {
-    for name in opentide_fuzz::global::WRITERS {
+    for name in global::WRITERS {
         assert!(find(name).is_some(), "{name}: no such target");
     }
+}
+
+/// #4973: `serve` and `answers` install a transport for every tenant client of
+/// the process, so one that ran beside the other took its requests and left
+/// them unanswered. The code that installs one fails unless it runs alone, on
+/// any one input: the replay shows a target missing from `WRITERS` even where
+/// each test has a process of its own.
+#[test]
+fn a_target_that_installs_a_transport_is_exclusive() {
+    for name in ["answers", "serve"] {
+        let target = find(name).expect("the target");
+        assert!(matches!(global::hold(name), global::Held::Exclusive(_)));
+        // As a target missing from `WRITERS` runs: its lock is shared.
+        let run = |input: &[u8]| {
+            let held = global::hold("observer");
+            assert!(matches!(held, global::Held::Shared(_)));
+            std::panic::catch_unwind(|| {
+                let _ = (target.run)(&mut Unstructured::new(input));
+            })
+        };
+        let refused = [[0_u8; 256], [1; 256]]
+            .iter()
+            .all(|input| run(input).is_err());
+        assert!(refused, "{name} ran beside other targets");
+    }
+}
+
+/// The exclusive lock is this thread's, and only until it is let go.
+#[test]
+fn a_thread_is_alone_only_while_it_holds_the_exclusive_lock() {
+    let alone = || std::panic::catch_unwind(global::assert_alone).is_ok();
+    assert!(!alone(), "nothing held");
+    let held = global::hold("serve");
+    assert!(alone());
+    let elsewhere = std::thread::scope(|scope| scope.spawn(alone).join());
+    assert!(matches!(elsewhere, Ok(false)), "another thread's lock");
+    drop(held);
+    assert!(!alone(), "let go");
+    let _shared = global::hold("observer");
+    assert!(!alone(), "a shared lock");
 }

@@ -715,6 +715,7 @@ mod tests {
 
     #[test]
     fn a_client_that_shows_a_planted_secret_in_its_debug_is_found() {
+        let _held = crate::global::hold("credentials");
         let env = Environment::default();
         let settings = HttpSettings::default();
         let clean = HttpClient::new(&TenantLabel::new("sentinel", "t"), &settings, &env, None)
