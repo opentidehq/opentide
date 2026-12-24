@@ -288,6 +288,44 @@ jobs:
           cache: full-set-${{ runner.os }}
       - name: lsp parity on the faults corpus
         run: cargo xtask lsp parity --corpus faults
+      - name: Every fault kind on the command line
+        if: ${{ !cancelled() }}
+        run: |
+          cargo xtask corpus faults --check
+          cargo xtask corpus coverage --check
+
+  # Random histories of pull requests and deploys, against vendors in memory
+  # that remember (crates/opentide-cli/tests/deploy_model.rs): a pull request
+  # plays the same ten a platform and layout, this plays 300 others. A failure
+  # prints its shrunk history, ready to pin. `cargo test`, because nextest's
+  # default profile ends a test after five minutes.
+  deploy-histories:
+    name: Random deploy histories (300 a platform)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: "-Dwarnings"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: "0"
+      OPENTIDE_DEPLOY_MODEL_HISTORIES: "300"
+      OPENTIDE_DEPLOY_MODEL_SEED: ${{ github.run_number }}000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: sccache@0.19.0
+          cache: full-set-${{ runner.os }}
+      - name: Random histories of deploys
+        run: cargo test --locked -p opentide-cli --test deploy_model random_histories
 
   # The incremental analysis against a fresh server after random edit
   # sequences (#1777): the pull request gate runs 200 of them in the
@@ -591,6 +629,7 @@ jobs:
       - elastic-sweep
       - lsp-parity
       - lsp-differential
+      - deploy-histories
       - clients
       - coverage
       - benchmarks
