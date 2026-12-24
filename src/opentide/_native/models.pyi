@@ -6478,6 +6478,12 @@ class Exclusion:
         The last day it applies (`YYYY-MM-DD`, inclusive, UTC). Required when `tenants` is set.
         """
     @property
+    def false_positive(self, /) -> str | None:
+        """
+        The `name` of the entry of the rule's `fidelity.false_positives` that explains these
+        matches. A `rule::1.x` has no such list. Never sent to the platform.
+        """
+    @property
     def let(self, /) -> dict[str, Any] | None:
         """
         KQL `let` bindings, with `raw` only. Values are strings, numbers or booleans.
