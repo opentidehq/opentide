@@ -1,0 +1,2 @@
+FROM logs	|
+ LIMIT 1

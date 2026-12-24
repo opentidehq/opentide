@@ -25,6 +25,7 @@ use std::ops::ControlFlow;
 
 use crate::lexer;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
+use crate::unreadable::Reason;
 use opentide_parse::{CompletedMarker, Grammar, Marker, Parse, Parser, TokenSet, build};
 
 /// Nesting deeper than this is one error: the floor every new language keeps
@@ -32,6 +33,7 @@ use opentide_parse::{CompletedMarker, Grammar, Marker, Parse, Parser, TokenSet, 
 pub(crate) const MAX_DEPTH: u32 = 1_000;
 
 pub(crate) const UNEXPECTED: &str = "unexpected";
+pub(crate) const UNREADABLE: &str = "a token that cannot be read";
 pub(crate) const PIPE: &str = "a rule body is one filter expression: `|` starts a PowerQuery pipeline, which a rule does not take";
 pub(crate) const LAMBDA: &str = "a lambda (`->`) is not part of a rule body";
 pub(crate) const UNTERMINATED: &str = "the string is never closed: a backslash escapes the character after it, so a string that ends in one backslash escapes its own closing quote";
@@ -241,33 +243,32 @@ fn fail(p: &mut Parser<'_>, ctx: Ctx, message: &'static str) {
     }
 }
 
-/// The message of an error the lexer or a stray token stands for.
+/// The message of an error the lexer or a stray token stands for. A token the lexer could not
+/// read gets [`UNREADABLE`]: the crate's `parse_error` asks why for the one error it reports.
 fn describe(p: &Parser<'_>, ctx: Ctx) -> &'static str {
     match kind(p, 0) {
         K::ARROW if ctx.search => STRAY_ARROW,
         K::ARROW => LAMBDA,
         K::BAD_NUMBER => BAD_NUMBER,
         K::BAD_MODIFIER => BAD_MODIFIER,
-        K::ERROR_TOKEN if opens(p, "\"\"\"") => UNTERMINATED_TRIPLE,
-        K::ERROR_TOKEN if p.current_text().starts_with(['\'', '"']) => UNTERMINATED,
-        K::ERROR_TOKEN if p.current_text().starts_with(['r', 'R']) => UNTERMINATED_RAW,
-        K::ERROR_TOKEN if opens(p, "$\"") => UNTERMINATED_REGEX,
-        K::ERROR_TOKEN if p.current_text() == "$" => STRAY_DOLLAR,
-        K::ERROR_TOKEN if p.current_text() == "\\" => STRAY_BACKSLASH,
-        K::ERROR_TOKEN => BAD_CHARACTER,
+        K::ERROR_TOKEN => UNREADABLE,
         // A `|` never gets here: a rule body's is `unexpected`'s own, a hunt's stages take theirs.
         _ => UNEXPECTED,
     }
 }
 
-/// Whether the error token the parser is at begins `opener` in the text: the lexer cuts the
-/// opener of a `"""` or a `$"` that is never closed into single characters.
-fn opens(p: &Parser<'_>, opener: &str) -> bool {
-    p.current_range().is_some_and(|range| {
-        p.source()
-            .get(usize::from(range.start())..)
-            .is_some_and(|rest| rest.starts_with(opener))
-    })
+/// The wording of why the lexer could not read a token.
+pub(crate) fn unreadable(reason: Reason) -> &'static str {
+    match reason {
+        Reason::String => UNTERMINATED,
+        Reason::RegexShorthand => UNTERMINATED_REGEX,
+        Reason::Triple => UNTERMINATED_TRIPLE,
+        Reason::Raw => UNTERMINATED_RAW,
+        Reason::StrayDollar => STRAY_DOLLAR,
+        Reason::StrayBackslash => STRAY_BACKSLASH,
+        Reason::Character => BAD_CHARACTER,
+        Reason::NoFault => UNEXPECTED,
+    }
 }
 
 /// A token no term, operator or closer takes: one error, the token in an error node (a rule body's

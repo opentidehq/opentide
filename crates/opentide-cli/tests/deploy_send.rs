@@ -15093,7 +15093,9 @@ fn sysdig_a_pull_request_rerun_leaves_the_policy_its_record_records() {
 }
 
 /// A pull request rerun finishes the replacement its record holds pending:
-/// rule 42, which the earlier run's rename could not delete, goes.
+/// rule 42, which the earlier run's rename could not delete, goes. The tenant
+/// takes `PREVIEW` alone: on production's, `deploy_unwritten_shard.rs` holds
+/// when a rule no shard binds goes.
 #[test]
 fn sysdig_a_pull_request_rerun_finishes_the_replacement_its_record_holds() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -15105,6 +15107,11 @@ fn sysdig_a_pull_request_rerun_finishes_the_replacement_its_record_holds() {
         uuid,
         r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
     );
+    let config = (ws.path()).join(".opentide/configurations/platforms/sysdig.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let preview = text.replace("[\"PREVIEW\", \"RELEASE\"]", "[\"PREVIEW\"]");
+    assert_ne!(preview, text);
+    std::fs::write(&config, preview).unwrap();
     let events = tempfile::tempdir().unwrap();
     let env = pull_request_env(events.path(), SYSDIG_TOKEN);
     // The first run renames: rule 43 replaces 42, whose delete fails.
@@ -17357,6 +17364,19 @@ impl Default for DerivedRun<'_> {
     }
 }
 
+/// A rule every tip holds: one with no rules folder tells nothing.
+fn bystander() -> (&'static str, String) {
+    (
+        "objects/rules/bystander.yaml",
+        rule(
+            "Bystander",
+            "00000000-0000-4000-8099-0000000004fe",
+            "Another rule.",
+            "  splunk: null\n",
+        ),
+    )
+}
+
 /// [`derived_on_a_release_tenant`], as *run* varies it. A tip file the
 /// pull request's work tree also has (its configuration) is committed at
 /// the tip's text and put back after.
@@ -17407,7 +17427,8 @@ fn derived_run(run: &DerivedRun<'_>) -> (String, String) {
     };
     git(&["init", "-q"]);
     let mut kept = Vec::new();
-    for (file, text) in run.tip {
+    let bystander = bystander();
+    for (file, text) in std::iter::once(&bystander).chain(run.tip) {
         let path = root.join(file);
         kept.push((path.clone(), std::fs::read(&path).ok()));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

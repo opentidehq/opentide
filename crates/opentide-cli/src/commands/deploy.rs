@@ -13,7 +13,7 @@ use opentide_compile::plan::Scope;
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{OsFs, Scratch, root};
 
-use super::deploy_send::FOLD_FAILED;
+use super::deploy_send::{FOLD_FAILED, Guard, Kept};
 use super::result::{ExitCode, Status};
 use super::{COMMAND_FAILED, placement};
 use crate::env::Env;
@@ -621,13 +621,30 @@ fn finish(
     owned: &Owned,
     states: &ChangeStates,
 ) {
-    let refused = with_retirements(dry, args, cx, workspace, owned);
+    let tip = super::deploy_send::Tip::default();
+    let runs = opentide_compile::strategy::parse_strategies(
+        &args.strategies,
+        &owned.statuses,
+        "--strategy",
+    );
+    let guard = Guard {
+        fs: workspace.fs().as_ref(),
+        workspace,
+        owned,
+        runs: runs.as_deref().unwrap_or_default(),
+        persist: args.persist_state_externally,
+        env: cx.env,
+        tip: &tip,
+    };
+    let refused = with_retirements(dry, args, cx, &guard);
     with_definitions(dry, args, cx, workspace, owned, states);
     with_macros(dry, args, cx, workspace, owned, states);
     let records = records_inflight(workspace, cx, args);
     super::deploy_replace::with_replacements(dry, workspace, records);
     super::deploy_bindings::with_policies(dry, workspace, owned, records);
-    with_kept(dry, args, cx, workspace, owned);
+    if runs.is_ok() {
+        with_kept(dry, args, cx, &guard);
+    }
     with_bulk(dry, args, cx, owned);
     super::deploy_read::with_stored(dry, cx, owned);
     // Row 2: the real run fails a retirement whose state does not read, after
@@ -654,21 +671,9 @@ fn finish(
 /// So is each Sysdig disable of a rule under a new name or kind that the run
 /// would keep ([`kept_disable`]), which loses its `replaces`,
 /// `replaces_name` and `policies` and is not counted under `disable`.
-fn with_kept(
-    dry: &mut DryRun,
-    args: &Args,
-    cx: &Context<'_>,
-    workspace: &opentide_workspace::Workspace,
-    owned: &Owned,
-) {
+fn with_kept(dry: &mut DryRun, args: &Args, cx: &Context<'_>, guard: &Guard<'_>) {
+    let (workspace, owned) = (guard.workspace, guard.owned);
     let Some(Json::Array(rows)) = dry.result.get("changes") else {
-        return;
-    };
-    let Ok(runs) = opentide_compile::strategy::parse_strategies(
-        &args.strategies,
-        &owned.statuses,
-        "--strategy",
-    ) else {
         return;
     };
     // The registry row the plan's `adopt` reads (`dry_run::plan_changes`).
@@ -684,35 +689,21 @@ fn with_kept(
                 return row.clone();
             };
             // The run's own flag: a run that commits the shards itself deletes.
-            let deleted = super::deploy_send::kept_delete(
-                workspace.fs().as_ref(),
-                &change,
-                workspace.root(),
-                (&runs, args.persist_state_externally),
-                cx.env,
-                &owned.config,
-                &adopts,
-                workspace.index(),
-            )
-            // A Splunk rename another open change's copy holds back
-            // (splunk-1.0 1.10, #4587).
-            .or_else(|| {
-                super::deploy_send::kept_rename(
-                    workspace,
-                    owned,
-                    &change,
-                    (&runs, args.persist_state_externally),
-                    cx.env,
-                )
-            })
-            .map(|kept| kept.message);
-            let disabled = kept_disable(
-                row,
-                &change,
-                (args, cx, workspace, owned),
-                &runs,
-                dry.result.get("payloads"),
-            );
+            let deleted = super::deploy_send::kept_delete(guard, &change, &adopts)
+                // A Splunk rename another open change's copy holds back
+                // (splunk-1.0 1.10, #4587).
+                .or_else(|| {
+                    super::deploy_send::kept_rename(
+                        workspace,
+                        owned,
+                        &change,
+                        (guard.runs, guard.persist),
+                        cx.env,
+                    )
+                })
+                .map(|kept| kept.message);
+            let disabled =
+                kept_disable(row, &change, (args, cx, guard), dry.result.get("payloads"));
             let Json::Object(members) = row else {
                 return row.clone();
             };
@@ -768,21 +759,27 @@ fn with_kept(
 fn kept_disable(
     row: &Json,
     change: &opentide_compile::plan::Change,
-    (args, cx, workspace, owned): (&Args, &Context<'_>, &opentide_workspace::Workspace, &Owned),
-    runs: &[opentide_compile::strategy::StatusStrategy],
+    (args, cx, guard): (&Args, &Context<'_>, &Guard<'_>),
     payloads: Option<&Json>,
 ) -> Option<String> {
-    if change.action != "disable" || change.platform != opentide_connectors::sysdig::PLATFORM {
+    let (workspace, owned) = (guard.workspace, guard.owned);
+    if change.action != "disable" {
         return None;
     }
-    super::deploy_send::kept_binding(
-        workspace.fs().as_ref(),
-        change,
-        workspace.root(),
-        (runs, args.persist_state_externally),
-        cx.env,
-        &owned.config,
-    )?;
+    // Carbon Black Cloud has no disabled state: the run sends a delete, kept
+    // as a `DELETION`'s is.
+    if change.platform == opentide_connectors::carbon_black::PLATFORM {
+        let delete = opentide_compile::plan::Change {
+            action: "delete",
+            ..change.clone()
+        };
+        let adopts = opentide_schema::platforms::adopts_by_marker;
+        return super::deploy_send::kept_delete(guard, &delete, &adopts).map(|kept| kept.message);
+    }
+    if change.platform != opentide_connectors::sysdig::PLATFORM {
+        return None;
+    }
+    super::deploy_send::kept_binding(guard, change)?;
     let tenant = change.tenant.as_deref()?;
     let shard = opentide_workspace::state::shard::Shard::load(
         workspace.fs().as_ref(),
@@ -968,13 +965,12 @@ fn with_retirements(
     dry: &mut DryRun,
     args: &Args,
     cx: &Context<'_>,
-    workspace: &opentide_workspace::Workspace,
-    owned: &Owned,
+    guard: &Guard<'_>,
 ) -> Option<opentide_workspace::state::shard::StateError> {
     if !dry.outcome.ok() {
         return None;
     }
-    let found = &retirements(args, cx, workspace, owned);
+    let found = &retirements(args, cx, guard.workspace, guard.owned);
     dry.warnings.extend(found.warnings.iter().cloned());
     // What `--prune` would retire, sent nowhere.
     if let Some(retirable) = found.retirable_json() {
@@ -988,25 +984,8 @@ fn with_retirements(
     if found.retirements.is_empty() {
         return None;
     }
-    let runs = opentide_compile::strategy::parse_strategies(
-        &args.strategies,
-        &owned.statuses,
-        "--strategy",
-    )
-    .unwrap_or_default();
-    let rows: Vec<Json> = found
-        .retirements
-        .iter()
-        .map(|retirement| {
-            retirement_row(
-                retirement,
-                (&runs, args.persist_state_externally),
-                cx,
-                workspace,
-                owned,
-                &mut dry.warnings,
-            )
-        })
+    let rows: Vec<Json> = (found.retirements.iter())
+        .map(|retirement| retirement_row(retirement, guard, &mut dry.warnings))
         .collect();
     let counted = found
         .retirements
@@ -1023,24 +1002,20 @@ fn with_retirements(
         })
 }
 
-/// *retirement*'s plan row, as the real run (of the strategies *runs*, and
-/// persisting state itself when *persist*) would send it: a shard binding row 3c keeps is marked `kept: true` with
-/// its warning as `reason`; a record binding whose Sysdig `replaces` row 3c
-/// keeps is a delete, and *warnings* gets why the shard's rule stays; one
+/// *retirement*'s plan row, as the real run of *guard* would send it: one the
+/// run keeps ([`Guard::kept_retirement`]) is marked `kept: true` with the
+/// warning as `reason`; a record binding whose Sysdig `replaces` is kept is a
+/// delete, and *warnings* gets why that rule stays; one
 /// whose state does not read `fails`, with the state's `code` and `reason`;
 /// one the platform cannot send has the reason as `reason`. A retired row
 /// with a `reason` sends nothing, and the bulk guard does not count it.
 fn retirement_row(
     retirement: &super::deploy_retire::Retirement,
-    (runs, persist): (&[opentide_compile::strategy::StatusStrategy], bool),
-    cx: &Context<'_>,
-    workspace: &opentide_workspace::Workspace,
-    owned: &Owned,
+    guard: &Guard<'_>,
     warnings: &mut Vec<String>,
 ) -> Json {
-    use super::deploy_retire::{Binding, Request};
-    let change = retirement.change();
-    let mut row = change.to_json();
+    use super::deploy_retire::Request;
+    let mut row = retirement.change().to_json();
     let Json::Object(members) = &mut row else {
         return row;
     };
@@ -1049,61 +1024,17 @@ fn retirement_row(
             members.insert("code".to_owned(), Json::str(error.code));
             members.insert("reason".to_owned(), Json::str(&error.message));
         }
-        Request::Delete {
-            binding: Binding::Shard,
-            ..
-        } => {
-            if let Some(kept) = super::deploy_send::kept_delete(
-                workspace.fs().as_ref(),
-                &change,
-                workspace.root(),
-                (runs, persist),
-                cx.env,
-                &owned.config,
-                &|_| false,
-                workspace.index(),
-            ) {
+        Request::Delete { .. } => match guard.kept_retirement(retirement) {
+            Some(Kept::Rule(kept)) => {
                 members.insert("kept".to_owned(), Json::Bool(true));
                 members.insert("reason".to_owned(), Json::str(&kept.message));
             }
-        }
-        Request::Delete { .. }
-            if !persist && let Some(kept) = super::deploy_send::unfinished_kept(retirement) =>
-        {
-            members.insert("kept".to_owned(), Json::Bool(true));
-            members.insert("reason".to_owned(), Json::str(&kept.message));
-        }
-        // An address the default branch may deploy (deployment 1.20).
-        Request::Delete { .. }
-            if let Some(kept) = retirement.production_address().and_then(|address| {
-                super::deploy_send::kept_address(
-                    &change,
-                    &address,
-                    workspace.root(),
-                    (runs, false),
-                    cx.env,
-                    &owned.config,
-                )
-            }) =>
-        {
-            members.insert("kept".to_owned(), Json::Bool(true));
-            members.insert("reason".to_owned(), Json::str(&kept.message));
-        }
-        Request::Delete {
-            rule_id,
-            binding:
-                Binding::Record {
-                    keeps_replaced: Some(kept),
-                    ..
-                },
-            ..
-        } => {
-            warnings.push(super::deploy_send::replaced_kept(retirement, rule_id, kept).message);
-        }
+            Some(Kept::Replaced(kept)) => warnings.push(kept.message),
+            None => {}
+        },
         Request::Unsupported(reason) => {
             members.insert("reason".to_owned(), Json::str(reason));
         }
-        Request::Delete { .. } => {}
     }
     row
 }

@@ -852,11 +852,13 @@ impl Retiring<'_> {
     }
 
     /// Whether the tip routes the rule *uuid* to *(platform, tenant)* in a
-    /// run of *strategy* ([`tip_routes`]); a tip whose rules do not all read
-    /// cannot tell.
+    /// run of *strategy* ([`routed`](super::deploy_send::routed)), a
+    /// `RELEASE` one under the status `[promotion]` gives the rule too: the
+    /// write-back that carries it carries the shard, and either may be
+    /// missing. A tip whose rules do not all read cannot tell.
     fn routes(&self, uuid: &str, at: (&str, &str), strategy: StatusStrategy) -> Answer {
         let rules = self.rules.as_ref().map_err(Clone::clone)?;
-        tip_routes(&self.compile, rules, uuid, at, &[strategy])
+        super::deploy_send::routed(&self.compile, rules, uuid, at, &[strategy], &|_| Ok(true))
     }
 
     /// Whether *retirement*, a copy of the rule *uuid*, is a HarfangLab value
@@ -935,16 +937,19 @@ impl Retiring<'_> {
         let rules = self.rules.as_ref().map_err(Clone::clone)?;
         let key = PlatformKey::new(platform);
         let modifiers = opentide_compile::modifiers::of_platform(self.compile.config, &key);
-        let mut held = Vec::new();
-        for rule in rules.iter().filter(|rule| rule.uuid == uuid) {
-            let sent = opentide_compile::modifiers::rule_for_tenant(modifiers, &key, rule, tenant)
-                .map_err(|error| error.to_string())?;
-            if sent.block(platform).is_some() && is(&sent)? {
-                held.push(rule.clone());
-            }
-        }
-        let run = [StatusStrategy::Release];
-        tip_routes(&self.compile, &held, uuid, (platform, tenant), &run)
+        super::deploy_send::routed(
+            &self.compile,
+            rules,
+            uuid,
+            (platform, tenant),
+            &[StatusStrategy::Release],
+            &|rule| {
+                let sent =
+                    opentide_compile::modifiers::rule_for_tenant(modifiers, &key, rule, tenant)
+                        .map_err(|error| error.to_string())?;
+                Ok(sent.block(platform).is_some() && is(&sent)?)
+            },
+        )
     }
 
     /// Whether *change* closed without merging ([`closed`]); a tip whose
@@ -1326,51 +1331,6 @@ fn rules_of(workspace: &Workspace) -> Result<Vec<Rule>, String> {
                 })
         })
         .collect()
-}
-
-/// Whether the tip routes the rule *uuid* to *tenant* of *platform* in a run
-/// of the strategies *run*: it holds the rule with a block for the platform
-/// whose status maps to a strategy such a run routes to that tenant
-/// (`[RELEASE]`: the tip deploys it there; `[PREVIEW]`: it still targets a
-/// `PREVIEW`-only tenant). A rule whose status deletes it is not deployed.
-///
-/// # Errors
-///
-/// The rule's status maps to no strategy: the caller cannot tell, and fails
-/// closed.
-fn tip_routes(
-    compile: &opentide_compile::Context<'_>,
-    rules: &[Rule],
-    uuid: &str,
-    (platform, tenant): (&str, &str),
-    run: &[StatusStrategy],
-) -> Answer {
-    for rule in rules.iter().filter(|rule| rule.uuid == uuid) {
-        let Some(block) = rule.block(platform) else {
-            continue;
-        };
-        let status = opentide_compile::deploy::status(block).unwrap_or_default();
-        let strategy = compile
-            .statuses
-            .strategy(&status)
-            .map_err(|_| format!("the {platform} status {status:?} maps to no strategy"))?;
-        // Production deletes it: a copy is not the one it deploys (#4645).
-        if strategy == StatusStrategy::Deletion {
-            continue;
-        }
-        let tables = opentide_compile::plan::tenants(compile.config, &PlatformKey::new(platform));
-        let routed: Vec<_> = tables
-            .iter()
-            .map(opentide_compile::plan::Tenant::from_config)
-            .collect();
-        // As the generated pipelines' runs route it: they never pass
-        // `--wide`, which would take a rule of any status.
-        let reached = opentide_compile::plan::rule_tenants(&routed, block, strategy, run, false);
-        if reached.iter().any(|reached| reached.name == tenant) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 /// What the platform is asked to delete for *retirement*, a copy of the rule

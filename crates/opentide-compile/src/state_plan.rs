@@ -133,7 +133,15 @@ pub struct Settings<'a> {
     /// cannot persist state keep it as on a tenant that accepts `RELEASE`
     /// itself (deployment-state 1.45, #4606).
     pub peers: &'a dyn Fn(&str, &str) -> Vec<Peer>,
+    /// The first of the tenants (third argument) of a platform (second) that a
+    /// `RELEASE` run routes the rule (first) to, as the tip production deploys
+    /// from says ([`git::target_tip_files`]); why it cannot tell,
+    /// otherwise. Asked only while no shard binds the rule there.
+    pub deployed_on: DeployedOn<'a>,
 }
+
+/// [`Settings::deployed_on`].
+pub type DeployedOn<'a> = &'a dyn Fn(&str, &str, &[String]) -> Result<Option<String>, String>;
 
 /// Production's binding of a rule on another tenant of the backend a request
 /// reaches ([`Settings::peers`]).
@@ -485,10 +493,13 @@ impl Settings<'_> {
     /// that is the rule's UUID is a Sigma rule's derived address, the default
     /// branch's too, whatever the block now holds; any other binding is this
     /// change's own copy to delete only when the record lists this change
-    /// alone ([`held_by_this_change`](Self::held_by_this_change)). `None` on a
-    /// tenant that does not accept `RELEASE` (*release_tenant*), or in a run
-    /// that persists state.
-    fn record_delete_kept(
+    /// alone ([`held_by_this_change`](Self::held_by_this_change)) and the rule
+    /// is not one production deployed and has not written the shard of
+    /// ([`unwritten_production`](Self::unwritten_production), #4763). `None` on
+    /// a tenant that does not accept `RELEASE` (*release_tenant*), or in a run
+    /// that persists state. Planning and the dry run both decide by it.
+    #[must_use]
+    pub fn record_delete_kept(
         &self,
         record: &DeploymentRecord,
         uuid: &str,
@@ -504,7 +515,7 @@ impl Settings<'_> {
             return Some(kept);
         }
         if self.held_by_this_change(record, platform, tenant) {
-            return None;
+            return self.unwritten_production(uuid, (platform, tenant), shard, release_tenant);
         }
         self.record_kept(uuid, platform, tenant, id, shard, release_tenant)
     }
@@ -580,6 +591,56 @@ impl Settings<'_> {
         }
         let held = self.elsewhere_of(fs, &shard, uuid, (platform, tenant))?;
         self.elsewhere_kept(uuid, (platform, tenant), &held, &shard.path)
+    }
+
+    /// Why the rule *uuid* that *tenant* of *platform* holds may be
+    /// production's though *shard* does not bind it: the [`SHARD_KEPT`]
+    /// warning of a run that then must not delete it, to remove it or to
+    /// replace it. Production's write-back may be lost or on its way. The
+    /// marker does not tell production's rule from a pull request's copy, and
+    /// a record that lists this change alone does not either, since a rule
+    /// adopted is recorded as one created. What tells them is what production
+    /// deploys ([`Settings::deployed_on`]) on the production tenants of the
+    /// backend (*tenant* when it accepts `RELEASE`, *release_tenant*, and its
+    /// [`peers`](Self::peers)) that the shard binds nothing on. A tip that
+    /// cannot tell counts as deploying it. `None` when the rule is the
+    /// change's own, and in a run that persists state.
+    #[must_use]
+    pub fn unwritten_production(
+        &self,
+        uuid: &str,
+        (platform, tenant): (&str, &str),
+        shard: &Shard,
+        release_tenant: bool,
+    ) -> Option<StateError> {
+        self.cannot_persist()?;
+        let own = release_tenant.then(|| tenant.to_owned());
+        let peers = (self.peers)(platform, tenant).into_iter();
+        let unwritten: Vec<String> = own
+            .into_iter()
+            .chain(peers.map(|peer| peer.tenant))
+            .filter(|name| shard.get(platform, name).is_none())
+            .collect();
+        let first = unwritten.first()?;
+        let (production, why) = match (self.deployed_on)(uuid, platform, &unwritten) {
+            Ok(None) => return None,
+            Ok(Some(name)) => (name, "a production run deploys it there".to_owned()),
+            Err(why) => (
+                first.clone(),
+                format!("whether a production run deploys it there is not known ({why})"),
+            ),
+        };
+        Some(StateError {
+            code: SHARD_KEPT,
+            message: format!(
+                "no deployment shard binds rule {uuid} on {platform} tenant {:?}, and {why}, so \
+                 the rule tenant {:?} holds may be production's: this run cannot persist state, \
+                 and does not delete it. That is left to the next production run (--strategy \
+                 RELEASE on the default branch).",
+                production.trim(),
+                tenant.trim(),
+            ),
+        })
     }
 
     /// The id the shard of *uuid* binds on *tenant* of *platform*, or that
@@ -831,12 +892,21 @@ mod tests {
             env,
             os_env: &none_os,
             adopting: &never,
+            deployed_on: &not_there,
             peers: &no_peers,
         }
     }
 
     fn never(_: &str) -> bool {
         false
+    }
+
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the answer Settings::deployed_on gives"
+    )]
+    fn not_there(_: &str, _: &str, _: &[String]) -> Result<Option<String>, String> {
+        Ok(None)
     }
 
     #[test]
@@ -1490,6 +1560,90 @@ mod tests {
                 assert_eq!(plan.unwrap(), Planned::Update("7".to_owned()), "{place}");
             }
         }
+    }
+
+    /// #4763: a record that lists this change alone does not say that the rule
+    /// is its own while no shard binds it. What production deploys does: on the
+    /// tenant when it accepts `RELEASE`, and on each peer of its backend the
+    /// shard binds nothing on. A tip that cannot tell keeps the rule. A run
+    /// that persists state asks nothing.
+    #[test]
+    fn a_rule_production_deploys_is_kept_while_no_shard_binds_it() {
+        fn pr_9(name: &str) -> Option<String> {
+            match name {
+                "GITHUB_ACTIONS" => Some("true".to_owned()),
+                "GITHUB_EVENT_NAME" => Some("pull_request".to_owned()),
+                "INFLIGHT_CHANGE_JSON" => Some(
+                    r#"{"platform": "github", "number": 9, "url": "https://github.com/o/r/pull/9"}"#
+                        .to_owned(),
+                ),
+                _ => None,
+            }
+        }
+        let peer = |tenant: &str| Peer {
+            tenant: tenant.to_owned(),
+            certain: true,
+        };
+        let peers = |_: &str, _: &str| vec![peer("bound"), peer("unbound")];
+        let dir = with_record();
+        let mut shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
+        shard
+            .set("sentinel_one", "bound", &ExternalId::Int(7))
+            .unwrap();
+        shard.save(&OsFs).unwrap();
+        let told = |answer: Result<Option<&str>, &str>, release_tenant, persist| {
+            let asked = std::cell::RefCell::new(Vec::new());
+            let answers = |uuid: &str, platform: &str, tenants: &[String]| {
+                assert_eq!((uuid, platform), (UUID, "sentinel_one"));
+                asked.borrow_mut().extend_from_slice(tenants);
+                answer
+                    .map(|name| name.map(str::to_owned))
+                    .map_err(str::to_owned)
+            };
+            let plan = Settings {
+                persist,
+                peers: &peers,
+                deployed_on: &answers,
+                ..settings(dir.path(), &ALL, &pr_9)
+            }
+            .plan(
+                &OsFs,
+                UUID,
+                "sentinel_one",
+                "lab",
+                release_tenant,
+                StatusStrategy::Deletion,
+            );
+            (plan, asked.take())
+        };
+        for (release_tenant, asked) in [(true, vec!["lab", "unbound"]), (false, vec!["unbound"])] {
+            for (answer, why) in [
+                (Ok(Some("unbound")), "a production run deploys it there"),
+                (Err("not fetched"), "is not known (not fetched)"),
+            ] {
+                let (plan, names) = told(answer, release_tenant, false);
+                let kept = plan.unwrap_err();
+                assert_eq!(kept.code, SHARD_KEPT);
+                assert!(kept.message.contains(why), "{}", kept.message);
+                assert_eq!(names, asked);
+            }
+            let (plan, names) = told(Ok(None), release_tenant, false);
+            assert_eq!(plan.unwrap().action, Planned::Delete("41".to_owned()));
+            assert_eq!(names, asked);
+        }
+        let shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
+        let production = |_: &str, _: &str, _: &[String]| Ok(Some("lab".to_owned()));
+        let kept = |persist| {
+            Settings {
+                persist,
+                deployed_on: &production,
+                ..settings(dir.path(), &ALL, &pr_9)
+            }
+            .unwritten_production(UUID, ("sentinel_one", "lab"), &shard, true)
+        };
+        assert!(kept(false).is_some());
+        assert_eq!(kept(true), None);
+        assert_eq!(told(Ok(None), true, true).1, Vec::<String>::new());
     }
 
     /// A pull request run plans through the record's binding when the shard

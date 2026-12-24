@@ -2,11 +2,15 @@
 //! whose file is gone, tenant by tenant.
 
 use opentide_compile::plan;
+use opentide_compile::state_plan::Settings;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{DeployRequest, Deployer, Operation};
 use opentide_schema::platforms::{PlatformId, PlatformKey};
+use opentide_workspace::state::inflight::DeploymentRecord;
+use opentide_workspace::state::shard::{Shard, StateError};
+use opentide_workspace::{FileSystem, OsFs};
 
-use super::deploy_retire::Binding;
+use super::deploy_retire::{Binding, Request};
 use super::log::Retired;
 use super::tenant::bound_on;
 use super::{
@@ -26,7 +30,6 @@ impl Sender<'_, '_> {
         retirements: &[&super::deploy_retire::Retirement],
         log: &mut DeployLog<'_>,
     ) -> Result<(), Raised> {
-        use super::deploy_retire::Request;
         let mut tenants: Vec<&str> = Vec::new();
         for retirement in retirements {
             if !tenants.contains(&retirement.tenant.as_str()) {
@@ -134,15 +137,21 @@ impl Sender<'_, '_> {
         Ok(())
     }
 
+    /// [`retirement_kept`] for *retirement*, on a tenant that accepts
+    /// `RELEASE` or not (*release_tenant*).
+    fn kept_retirement(
+        &self,
+        retirement: &super::deploy_retire::Retirement,
+        release_tenant: bool,
+    ) -> Option<Kept> {
+        self.with_planning(|planning| retirement_kept(planning, &OsFs, retirement, release_tenant))
+    }
+
     /// Row 3c and deployment 1.20: *retirements* of *platform* without those
     /// a run that cannot persist state leaves to the production run, on a
-    /// tenant that accepts `RELEASE` (*release_tenant*): a retirement by an
-    /// id deployment state binds, whose binding stays, and one of an address
-    /// the default branch may deploy there
-    /// ([`Retirement::production_address`](super::deploy_retire::Retirement::production_address)).
-    /// Each is skipped with the
-    /// [`SHARD_KEPT`](opentide_compile::state_plan::SHARD_KEPT) warning. A
-    /// record binding of an id the tenant gave this change's copy is sent.
+    /// tenant that accepts `RELEASE` (*release_tenant*): [`Kept::Rule`]. Each is
+    /// skipped with the
+    /// [`SHARD_KEPT`](opentide_compile::state_plan::SHARD_KEPT) warning.
     fn unless_kept<'r>(
         &mut self,
         retirements: Vec<&'r super::deploy_retire::Retirement>,
@@ -152,31 +161,8 @@ impl Sender<'_, '_> {
     ) -> Vec<&'r super::deploy_retire::Retirement> {
         let mut sendable = Vec::new();
         for retirement in retirements {
-            let kept = self.with_planning(|planning| {
-                if retirement.binding() == Some(&Binding::Shard) {
-                    return planning.bound_kept(
-                        &opentide_workspace::OsFs,
-                        &retirement.uuid,
-                        platform,
-                        &retirement.tenant,
-                        release_tenant,
-                    );
-                }
-                if retirement.unfinished().is_some()
-                    && planning.leaves_production(platform, &retirement.tenant, release_tenant)
-                {
-                    return unfinished_kept(retirement);
-                }
-                let address = retirement.production_address()?;
-                planning.address_kept(
-                    &retirement.uuid,
-                    platform,
-                    &retirement.tenant,
-                    &address,
-                    release_tenant,
-                )
-            });
-            let Some(error) = kept else {
+            let kept = self.kept_retirement(retirement, release_tenant);
+            let Some(Kept::Rule(error)) = kept else {
                 sendable.push(retirement);
                 continue;
             };
@@ -246,9 +232,9 @@ impl Sender<'_, '_> {
 
     /// *request* for a Sysdig retirement: on the tenant's one policy
     /// *listing*, with the name and policies the rule's *binding* records.
-    /// A record binding whose `replaces` row 3c keeps goes without it: the
-    /// record's own rule is deleted, the shard's stays, and the run warns
-    /// `deployment_state_shard_kept`. Another platform's as it is.
+    /// A record binding whose `replaces` is kept ([`Kept::Replaced`]) goes
+    /// without it: the record's own rule is deleted, production's stays, and
+    /// the run warns `deployment_state_shard_kept`. Another platform's as it is.
     fn sysdig_retirement(
         &mut self,
         platform: &str,
@@ -263,14 +249,12 @@ impl Sender<'_, '_> {
         let mut recorded = (*binding != Binding::None)
             .then(|| self.sysdig_recorded(&retirement.uuid, &retirement.tenant))
             .flatten();
-        if let Binding::Record {
-            keeps_replaced: Some(kept),
-            ..
-        } = binding
-            && let Some(recorded) = &mut recorded
+        let tables = plan::tenants(self.compile.config, &PlatformKey::new(platform));
+        let release_tenant = accepts_release(tables, &retirement.tenant);
+        if let Some(recorded) = &mut recorded
+            && let Some(Kept::Replaced(warning)) = self.kept_retirement(retirement, release_tenant)
         {
             recorded.replaces = None;
-            let warning = replaced_kept(retirement, &request.rule_id, kept);
             self.report_failure(&warning, &retirement.uuid, platform, &retirement.tenant);
         }
         request.with_state(listing.clone()).with_recorded(recorded)
@@ -286,7 +270,6 @@ impl Sender<'_, '_> {
         platform: &str,
         tenant: &str,
     ) {
-        use super::deploy_retire::Request;
         match request {
             Request::Unsupported(reason) => result.skip(reason),
             Request::Refused(error) => {
@@ -404,14 +387,89 @@ impl Sender<'_, '_> {
     }
 }
 
+/// What a run that cannot persist state keeps of a `--prune` retirement: the
+/// [`SHARD_KEPT`](opentide_compile::state_plan::SHARD_KEPT) warning.
+pub(crate) enum Kept {
+    /// The rule: nothing is sent.
+    Rule(StateError),
+    /// The rule the change's own Sysdig rule replaces: only its own is deleted.
+    Replaced(StateError),
+}
+
+/// What a run of *settings* keeps of *retirement*, on a tenant that accepts
+/// `RELEASE` or not (*release_tenant*): the one decision of the run, its bulk
+/// guard and its dry run. It keeps
+/// - the rule the shard binds (row 3c), and an address the default branch may
+///   deploy there (deployment 1.20,
+///   [`Retirement::production_address`](super::deploy_retire::Retirement::production_address));
+/// - a rule the inflight id record binds while production has not finished a
+///   rename of it, or while production may have deployed it and not written
+///   its shard ([`unwritten_production`](Settings::unwritten_production),
+///   #4763). A Sysdig rule the change made beside that one is its own: it goes,
+///   and the rule it `replaces` stays, as where the shard binds that rule.
+///
+/// `None`: the retirement is sent whole.
+pub(crate) fn retirement_kept(
+    settings: &Settings<'_>,
+    fs: &dyn FileSystem,
+    retirement: &super::deploy_retire::Retirement,
+    release_tenant: bool,
+) -> Option<Kept> {
+    let (uuid, platform, tenant) = (
+        retirement.uuid.as_str(),
+        retirement.platform.as_str(),
+        retirement.tenant.as_str(),
+    );
+    let Request::Delete {
+        rule_id, binding, ..
+    } = &retirement.request
+    else {
+        return None;
+    };
+    if *binding == Binding::Shard {
+        let kept = settings.bound_kept(fs, uuid, platform, tenant, release_tenant);
+        return kept.map(Kept::Rule);
+    }
+    if retirement.unfinished().is_some()
+        && settings.leaves_production(platform, tenant, release_tenant)
+    {
+        return unfinished_kept(retirement).map(Kept::Rule);
+    }
+    if let Some(address) = retirement.production_address() {
+        let kept = settings.address_kept(uuid, platform, tenant, &address, release_tenant);
+        return kept.map(Kept::Rule);
+    }
+    let Binding::Record { keeps_replaced, .. } = binding else {
+        return None;
+    };
+    if let Some(kept) = keeps_replaced {
+        let whose = "that the deployment shard binds";
+        return Some(Kept::Replaced(replaced_kept(
+            retirement, rule_id, kept, whose,
+        )));
+    }
+    let shard = Shard::load(fs, settings.root, uuid).ok()?;
+    let unwritten =
+        settings.unwritten_production(uuid, (platform, tenant), &shard, release_tenant)?;
+    let replaced = DeploymentRecord::load(fs, settings.root, uuid)
+        .ok()
+        .filter(|_| platform == opentide_workspace::state::sysdig::PLATFORM)
+        .and_then(|record| record.sysdig_binding(tenant)?.recorded.replaces);
+    Some(match replaced {
+        Some(old) => {
+            let whose = "that may be production's, whose shard is not written";
+            Kept::Replaced(replaced_kept(retirement, rule_id, &old.id, whose))
+        }
+        None => Kept::Rule(unwritten),
+    })
+}
+
 /// Row 3c's warning for *retirement*'s Sysdig record binding while the
 /// shard's own still replaces a rule on a tenant that accepts `RELEASE`
 /// (deployment-state 1.43): nothing is deleted. `None` for any other.
-pub(crate) fn unfinished_kept(
-    retirement: &super::deploy_retire::Retirement,
-) -> Option<opentide_workspace::state::shard::StateError> {
+fn unfinished_kept(retirement: &super::deploy_retire::Retirement) -> Option<StateError> {
     let (id, old) = retirement.unfinished()?;
-    Some(opentide_workspace::state::shard::StateError {
+    Some(StateError {
         code: opentide_compile::state_plan::SHARD_KEPT,
         message: format!(
             "rule {} {}; its inflight id record binds sysdig id {id} on tenant {:?}, \
@@ -427,19 +485,20 @@ pub(crate) fn unfinished_kept(
 }
 
 /// Row 3c's warning for *retirement*'s Sysdig record binding *id* whose
-/// `replaces` is *kept*, the rule the shard binds on a tenant that accepts
-/// `RELEASE`: the record's own rule is deleted, and the shard's rule and
+/// `replaces` is *kept*, production's rule on a tenant that accepts `RELEASE`,
+/// as *whose* says: the record's own rule is deleted, and production's rule and
 /// binding stay for the production run.
-pub(crate) fn replaced_kept(
+fn replaced_kept(
     retirement: &super::deploy_retire::Retirement,
     id: &str,
     kept: &str,
-) -> opentide_workspace::state::shard::StateError {
-    opentide_workspace::state::shard::StateError {
+    whose: &str,
+) -> StateError {
+    StateError {
         code: opentide_compile::state_plan::SHARD_KEPT,
         message: format!(
             "rule {} {}; its inflight id record binds sysdig id {id} on tenant {:?}, \
-             which replaces id {kept} that the deployment shard binds, and this pull or merge \
+             which replaces id {kept} {whose}, and this pull or merge \
              request run cannot persist state: it deletes rule {id} alone and leaves rule \
              {kept} and its binding. The production run (--strategy RELEASE on the default \
              branch) deletes it after merge.",

@@ -34,6 +34,13 @@ const IN_EXPRESSIONS: &[&str] = &[
     "with_itemindex", "with_match_id", "with_step_name", "writeaheadlog",
 ];
 
+/// The words of [`IN_EXPRESSIONS`] that open a call: the types that convert a
+/// value (`long(1)`), and the three the parser reads by themselves.
+#[rustfmt::skip]
+const CALLED: &[&str] = &[
+    "date", "datetime", "decimal", "double", "dynamic", "int", "int32", "int64", "long", "materialize", "real", "time", "timespan", "toscalar", "totable",
+];
+
 /// The longest word of [`IN_EXPRESSIONS`].
 const MAX_RESERVED: usize = 27;
 
@@ -68,6 +75,13 @@ pub(super) fn in_expressions(word: &str) -> bool {
         && IN_EXPRESSIONS.binary_search(&word).is_ok()
 }
 
+/// Whether Kusto refuses `word` as the name of a function that is called:
+/// `where(a)`, `T | sort by asc (a)` (#4788). `kind` is a name, and no
+/// function's.
+pub(super) fn in_calls(word: &str) -> bool {
+    word == "kind" || (in_expressions(word) && CALLED.binary_search(&word).is_err())
+}
+
 /// Whether Kusto refuses `word` as a `find … project` column.
 pub(super) fn in_find_project(word: &str) -> bool {
     in_expressions(word) || IN_FIND_PROJECT.binary_search(&word).is_ok()
@@ -84,13 +98,18 @@ pub(super) fn keyword_message(word: &str) -> String {
     format!("`{word}` is a keyword; to use it as a name, bracket it as ['{word}']")
 }
 
+/// What is wrong with calling a reserved `word`.
+pub(super) fn called_message(word: &str) -> String {
+    format!("`{word}` is a keyword of KQL and no function")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn the_lists_are_sorted_for_the_binary_search() {
-        for list in [IN_EXPRESSIONS, IN_FIND_PROJECT, TYPES, FIND_TYPES] {
+        for list in [IN_EXPRESSIONS, CALLED, IN_FIND_PROJECT, TYPES, FIND_TYPES] {
             assert!(list.windows(2).all(|w| w[0] < w[1]), "{list:?}");
         }
     }
@@ -106,6 +125,15 @@ mod tests {
             Some(MAX_RESERVED)
         );
         assert!(!in_expressions("") && !in_expressions("l") && !in_expressions("Long"));
+    }
+
+    #[test]
+    fn a_keyword_is_no_function_but_a_conversion_is() {
+        assert!(CALLED.iter().all(|w| in_expressions(w) && !in_calls(w)));
+        for word in ["where", "and", "asc", "in", "string", "first", "kind"] {
+            assert!(in_calls(word), "{word}");
+        }
+        assert!(!in_calls("not") && !in_calls("Where") && !in_calls("count"));
     }
 
     #[test]

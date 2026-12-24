@@ -286,9 +286,10 @@ fn words<'s>(a: &'s str, b: &'s str) -> (&'s str, &'s str) {
 
 /// `strsim::osa_distance`: the optimal string alignment distance, counted in
 /// characters.
+#[must_use]
 #[verus_verify(external_body)]
 #[verus_spec(r => ensures r as int == osa(a@, b@))]
-fn osa_distance(a: &str, b: &str) -> usize {
+pub fn osa_distance(a: &str, b: &str) -> usize {
     strsim::osa_distance(a, b)
 }
 
@@ -1242,7 +1243,7 @@ proof fn lemma_mid(a: Seq<char>, b: Seq<char>)
 
 /// The optimal string alignment distance is at least the difference in
 /// length: each edit changes the length by at most one.
-proof fn lemma_osa_gap(a: Seq<char>, b: Seq<char>)
+pub proof fn lemma_osa_gap(a: Seq<char>, b: Seq<char>)
     ensures
         osa(a, b) >= a.len() - b.len(),
         osa(a, b) >= b.len() - a.len(),
@@ -1256,6 +1257,143 @@ proof fn lemma_osa_gap(a: Seq<char>, b: Seq<char>)
         if a.len() >= 2 && b.len() >= 2 {
             lemma_osa_gap(x.drop_last(), y.drop_last());
         }
+    }
+}
+
+/// No distance is more than the longer length: substitute what both have,
+/// then delete or insert the rest.
+pub proof fn lemma_osa_max(a: Seq<char>, b: Seq<char>)
+    ensures
+        osa(a, b) <= a.len() || osa(a, b) <= b.len(),
+    decreases a.len() + b.len(),
+{
+    if a.len() > 0 && b.len() > 0 {
+        lemma_osa_max(a.drop_last(), b.drop_last());
+    }
+}
+
+/// The distance is the same in both directions.
+proof fn lemma_osa_swap(a: Seq<char>, b: Seq<char>)
+    ensures
+        osa(a, b) == osa(b, a),
+    decreases a.len() + b.len(),
+{
+    if a.len() > 0 && b.len() > 0 {
+        let (x, y) = (a.drop_last(), b.drop_last());
+        lemma_osa_swap(x, b);
+        lemma_osa_swap(a, y);
+        lemma_osa_swap(x, y);
+        if a.len() >= 2 && b.len() >= 2 {
+            lemma_osa_swap(x.drop_last(), y.drop_last());
+        }
+    }
+}
+
+/// One character more at the end of `b` brings it at most one edit closer.
+proof fn lemma_osa_trim(a: Seq<char>, b: Seq<char>, c: char)
+    ensures
+        osa(a, b) <= osa(a, b.push(c)) + 1,
+    decreases a.len() + b.len(),
+{
+    let longer = b.push(c);
+    assert(longer.drop_last() =~= b);
+    if a.len() > 0 {
+        let x = a.drop_last();
+        lemma_osa_trim(x, b, c);
+        // Deleting `a`'s last character is one edit.
+        assert(osa(a, b) <= osa(x, b) + 1);
+        if a.len() >= 2 && longer.len() >= 2 && a.last() != c && a.last() == b.last() && x.last()
+            == c {
+            let (x2, b2) = (x.drop_last(), b.drop_last());
+            assert(osa(a, b) <= osa(x, b2));
+            assert(osa(x, b2) <= osa(x2, b2) + 1);
+        }
+    }
+}
+
+/// A character both texts end with costs nothing.
+proof fn lemma_osa_append(a: Seq<char>, b: Seq<char>, c: char)
+    ensures
+        osa(a.push(c), b.push(c)) == osa(a, b),
+{
+    assert(a.push(c).drop_last() =~= a);
+    assert(b.push(c).drop_last() =~= b);
+    lemma_osa_trim(a, b, c);
+    lemma_osa_trim(b, a, c);
+    lemma_osa_swap(a, b);
+    lemma_osa_swap(a.push(c), b);
+}
+
+/// A character both texts start with costs nothing.
+proof fn lemma_osa_prepend(c: char, a: Seq<char>, b: Seq<char>)
+    ensures
+        osa(seq![c] + a, seq![c] + b) == osa(a, b),
+    decreases a.len() + b.len(),
+{
+    let (ca, cb) = (seq![c] + a, seq![c] + b);
+    lemma_osa_gap(ca, cb);
+    if a.len() == 0 && b.len() == 0 {
+        assert(ca.drop_last() =~= Seq::<char>::empty());
+        assert(cb.drop_last() =~= Seq::<char>::empty());
+        assert(osa(ca.drop_last(), cb.drop_last()) == 0);
+    } else if a.len() == 0 {
+        let y = b.drop_last();
+        lemma_osa_prepend(c, a, y);
+        assert(cb.drop_last() =~= seq![c] + y);
+        assert(osa(ca, cb) <= osa(ca, seq![c] + y) + 1);
+    } else if b.len() == 0 {
+        let x = a.drop_last();
+        lemma_osa_prepend(c, x, b);
+        assert(ca.drop_last() =~= seq![c] + x);
+        assert(osa(ca, cb) <= osa(seq![c] + x, cb) + 1);
+    } else {
+        let (x, y) = (a.drop_last(), b.drop_last());
+        assert(ca.drop_last() =~= seq![c] + x);
+        assert(cb.drop_last() =~= seq![c] + y);
+        lemma_osa_prepend(c, x, b);
+        lemma_osa_prepend(c, a, y);
+        lemma_osa_prepend(c, x, y);
+        if a.len() >= 2 && b.len() >= 2 {
+            let (x2, y2) = (x.drop_last(), y.drop_last());
+            assert(ca.drop_last().drop_last() =~= seq![c] + x2);
+            assert(cb.drop_last().drop_last() =~= seq![c] + y2);
+            lemma_osa_prepend(c, x2, y2);
+        } else if a.len() == 1 && b.len() >= 2 {
+            // The only swap new here reaches the shared start, and costs no
+            // less than what is there without it.
+            lemma_osa_gap(Seq::<char>::empty(), cb.drop_last().drop_last());
+            assert(ca.drop_last().drop_last() =~= Seq::<char>::empty());
+            lemma_osa_max(a, b);
+        } else if b.len() == 1 && a.len() >= 2 {
+            lemma_osa_gap(ca.drop_last().drop_last(), Seq::<char>::empty());
+            assert(cb.drop_last().drop_last() =~= Seq::<char>::empty());
+            lemma_osa_max(a, b);
+        }
+    }
+}
+
+/// A prefix and a suffix both texts share change no distance, so what lies
+/// between them decides it.
+pub proof fn lemma_osa_ends(p: Seq<char>, x: Seq<char>, y: Seq<char>, s: Seq<char>)
+    ensures
+        osa(p + x + s, p + y + s) == osa(x, y),
+    decreases p.len() + s.len(),
+{
+    if s.len() > 0 {
+        let rest = s.drop_last();
+        assert(p + x + s =~= (p + x + rest).push(s.last()));
+        assert(p + y + s =~= (p + y + rest).push(s.last()));
+        lemma_osa_append(p + x + rest, p + y + rest, s.last());
+        lemma_osa_ends(p, x, y, rest);
+    } else if p.len() > 0 {
+        let rest = p.drop_first();
+        assert(p + x + s =~= seq![p[0]] + (rest + x + s));
+        assert(p + y + s =~= seq![p[0]] + (rest + y + s));
+        lemma_osa_prepend(p[0], rest + x + s, rest + y + s);
+        lemma_osa_ends(rest, x, y, s);
+    } else {
+        assert(p + x + s =~= x);
+        assert(p + y + s =~= y);
     }
 }
 

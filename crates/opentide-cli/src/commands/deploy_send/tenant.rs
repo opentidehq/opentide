@@ -156,6 +156,42 @@ impl<R: Ruled> Run<'_, '_, '_, '_, '_, R> {
         })
     }
 
+    /// [`keep_bound`](Self::keep_bound) while no shard binds the rule *uuid*
+    /// and production may have deployed it
+    /// ([`unwritten_production`](opentide_compile::state_plan::Settings::unwritten_production)):
+    /// a rule found by its marker, or that the inflight id record binds, is
+    /// kept as one the shard binds is. A platform that keeps no id guards the
+    /// addresses it derives.
+    fn keep_unwritten(&self, uuid: &str) -> Option<DeployWarning> {
+        if !self.adopts {
+            return None;
+        }
+        let at = (self.platform, self.tenant);
+        let root = self.sender.workspace.root();
+        // A shard that does not read: planning refused its rule.
+        let shard = opentide_workspace::state::shard::Shard::load(&OsFs, root, uuid).ok()?;
+        self.sender
+            .with_planning(|planning| {
+                planning.unwritten_production(uuid, at, &shard, self.release_tenant)
+            })
+            .map(|kept| DeployWarning::new(kept.code, kept.message))
+    }
+
+    /// The Sysdig rule of *uuid* that production may have here while no shard
+    /// says so: the one the inflight id record's binding `replaces` (this
+    /// change made the binding's own), else the one it binds.
+    fn unwritten_bound(&self, uuid: &str) -> Option<String> {
+        if self.platform != opentide_workspace::state::sysdig::PLATFORM {
+            return None;
+        }
+        let root = self.sender.workspace.root();
+        let record =
+            opentide_workspace::state::inflight::DeploymentRecord::load(&OsFs, root, uuid).ok()?;
+        let binding = record.sysdig_binding(self.tenant)?;
+        let replaces = binding.recorded.replaces.map(|old| old.id);
+        Some(replaces.unwrap_or(binding.id))
+    }
+
     /// The other open changes the inflight id record's binding of the rule
     /// *uuid* lists on this tenant beside *change*, this run's, as a message
     /// names them: a rule of this change they hold is theirs too.
@@ -222,7 +258,7 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
         // A rule to look up by its marker may be one the shard binds for
         // another tenant of the backend.
         let kept = (out.stored.is_some() || out.request.adopt)
-            .then(|| self.keep_bound(uuid))
+            .then(|| self.keep_bound(uuid).or_else(|| self.keep_unwritten(uuid)))
             .flatten();
         let change = self.sender.inflight_change(rule.rule());
         let request = match kept {
@@ -233,7 +269,10 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
                     .with_shared_with(self.shared_with(uuid, change.as_ref()))
                     .with_record_bound(self.record_bound(uuid))
                     .with_shard_replaces(self.shard_replaces(uuid));
-                match self.shard_bound(uuid) {
+                match self
+                    .shard_bound(uuid)
+                    .or_else(|| self.unwritten_bound(uuid))
+                {
                     Some(id) => request.with_shard_bound(id),
                     None => request,
                 }

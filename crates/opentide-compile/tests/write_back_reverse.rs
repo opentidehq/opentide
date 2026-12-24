@@ -752,6 +752,38 @@ fn a_harfanglab_setting_the_block_leaves_unset_is_not_added() {
     );
 }
 
+/// #4671: a rule that leaves an override unset expects `null` (#4297). One set on the tenant is
+/// refused, not written into the rule as a key its author never gave.
+#[test]
+fn a_harfanglab_override_the_rule_leaves_null_is_not_added() {
+    let unset = |text: String| {
+        assert!(!text.contains("    confidence:"), "{text}");
+        let kept: Vec<&str> = text
+            .lines()
+            .filter(|line| !line.contains("alert_severity:"))
+            .collect();
+        kept.join("\n") + "\n"
+    };
+    for (path, held) in [
+        (
+            "rule_confidence_override",
+            r#"{"rule_confidence_override":"strong"}"#,
+        ),
+        (
+            "rule_level_override",
+            r#"{"rule_level_override":"critical"}"#,
+        ),
+    ] {
+        let write_back = plan_for("harfanglab", unset, path, held);
+        assert!(write_back.files().is_empty(), "{path}");
+        assert_eq!(
+            refusals(&write_back),
+            [(path.to_owned(), "field_unset")],
+            "{path}"
+        );
+    }
+}
+
 #[test]
 fn a_graylog_priority_that_depends_on_the_server_version_is_not_written_back() {
     let one = plan_for("graylog", |text| text, "priority", r#"{"priority":1}"#);
