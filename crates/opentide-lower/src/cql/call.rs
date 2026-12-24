@@ -18,6 +18,11 @@ use super::filter::{Cond, RAW, number, parameter_default, regexp};
 use super::text::{self, Pattern};
 use super::{Columns, Flow, Lowerer};
 
+/// What `parseUrl()` takes a URL apart into.
+const URL_PARTS: [&str; 8] = [
+    "scheme", "username", "password", "host", "port", "path", "fragment", "query",
+];
+
 impl Lowerer<'_> {
     /// A function as a stage.
     pub(super) fn call_step(
@@ -120,6 +125,7 @@ impl Lowerer<'_> {
             "correlate" => self.correlate(call, flow, at),
             "createEvents" => self.create_events(call, flow, at),
             "dropEvent" => self.drop_event(call, flow, at),
+            "parseJson" => self.parse_json(call, flow, at),
             "readFile" => self.read_file(call, flow, at),
             "eval" => self.eval(call, flow, at),
             "join" => self.join(call, flow, at),
@@ -265,6 +271,27 @@ impl Lowerer<'_> {
                 under(&["country", "city", "lat", "lon", "state"]),
             ),
             "asn" => (BoxRows::Each, under(&["asn", "org"])),
+            // Their pages say that they give no event or one for each.
+            "parseUrl" => {
+                let prefix = call.literal(self.query, "as");
+                let prefix = prefix.or_else(|| call.literal(self.query, "field"));
+                let written = call.get("as").is_some() || call.get("field").is_some();
+                let prefix = prefix.or_else(|| (!written).then(|| "url".to_owned()));
+                let parts = prefix.map(|prefix| {
+                    URL_PARTS
+                        .iter()
+                        .map(|part| format!("{prefix}.{part}"))
+                        .collect()
+                });
+                (BoxRows::Some, parts)
+            }
+            "parseCsv" => {
+                let columns = call.all("columns");
+                let names = columns.iter().map(|c| c.literal(self.query)).collect();
+                (BoxRows::Some, names)
+            }
+            "findTimestamp" | "kvParse" | "parseCEF" | "parseFixedWidth" | "parseJson"
+            | "parseLEEF" | "parseTimestamp" | "parseUri" | "parseXml" => (BoxRows::Some, None),
             // The rows of the main query pass.
             "defineTable" => (BoxRows::Each, Some(Vec::new())),
             "ioc:lookup" => match call.flag(self.query, "strict", false) {

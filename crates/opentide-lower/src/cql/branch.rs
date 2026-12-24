@@ -31,12 +31,11 @@ const LATE: usize = 16;
 
 /// The stages a branch of `case` may have beside its filters: those that keep
 /// every row and only change columns.
-const KEEPS_ROWS: [&str; 9] = [
+const KEEPS_ROWS: [&str; 8] = [
     "rename",
     "default",
     "drop",
     "parseCsv",
-    "parseJson",
     "kvParse",
     "parseUrl",
     "ipLocation",
@@ -175,6 +174,10 @@ impl Lowerer<'_> {
             ast::Step::Assignment(_) => Some(false),
             ast::Step::FunctionCall(_) | ast::Step::FieldShorthand(_) => {
                 let call = self.branch_call(step)?;
+                // It may drop an event that is not JSON.
+                if call.name == "parseJson" {
+                    return Some(true);
+                }
                 if call.name == "match" {
                     let one = call.get("nrows").is_none() && call.get("include").is_some();
                     return call.flag(self.query, "strict", true).filter(|_| one);

@@ -10975,5 +10975,135 @@
     "_count": 1
    }
   ]
+ },
+ {
+  "name": "parseJson adds a field for each value that is read later",
+  "query": "parseJson() | table([service, id, a.b.h, a.j, a, kept])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"service\": \"userService\", \"id\": 47, \"a\": {\"b\": {\"h\": \"i\"}, \"j\": \"k\"}}",
+     "kept": "x",
+     "service": "old"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:json_null": 0
+   }
+  },
+  "rows": [
+   {
+    "service": "userService",
+    "id": "47",
+    "a.b.h": "i",
+    "a.j": "k",
+    "kept": "x"
+   }
+  ]
+ },
+ {
+  "name": "parseJson puts its prefix before each name",
+  "query": "parseJson(field=details, prefix=\"user.\") | table([user.email, email, user.n, handle])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [
+   {
+    "fields": {
+     "details": "{\"email\": \"foo@test.com\", \"name\": \"Peter\", \"handle\": \"no\"}",
+     "email": "own"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:json_null": 0
+   }
+  },
+  "rows": [
+   {
+    "user.email": "foo@test.com",
+    "email": "own"
+   }
+  ]
+ },
+ {
+  "name": "parseJson discards a null when it is told to",
+  "query": "parseJson(handleNull=discard, excludeEmpty=true) | table([a, b, c])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"a\": null, \"b\": \"\", \"c\": \"x\"}",
+     "a": "old"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "old",
+    "c": "x"
+   }
+  ]
+ },
+ {
+  "name": "parseJson gives a null as the text null",
+  "query": "parseJson() | a = \"null\" | count()",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"a\": null}"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:json_null": 1
+   }
+  },
+  "rows": [
+   {
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "parseJson gives the elements of an array names of their own",
+  "query": "parseJson(handleNull=discard) | groupBy([a.c, a])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"a\": [{\"c\": \"x\"}]}"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 1
+   }
+  ]
  }
 ]
