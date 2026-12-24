@@ -7,9 +7,17 @@
 //! boolean or a network a plain `term`. On analysed `text` the compared value
 //! is one token of the field, so a field ECS types as text is refused.
 //!
+//! Elasticsearch takes `case_insensitive` and `wildcard` only on the keyword
+//! family, and fails the rule's search otherwise. So on an `ip`, number, date
+//! or boolean field ECS defines, `is` is a plain `term` of a value of that type
+//! and the string operators are refused. A network is searched only on a field
+//! ECS types as `ip`: on any other it is literal text, which excludes nothing.
+//! A field ECS does not define is compared as a keyword.
+//!
 //! Verus: out of scope (rule 3): builds one JSON clause per condition, held by the spec's goldens
 
 use opentide_core::json::Json;
+use opentide_ecs::ValueType;
 use opentide_schema::objects::platform::exclusion::{Condition, Literal, Operator};
 
 use super::{Refusal, Term};
@@ -58,13 +66,7 @@ fn any(clauses: Vec<Json>) -> Json {
 
 pub(super) fn clause(condition: &Condition) -> Result<Json, Refusal> {
     let field = condition.field.as_str();
-    if opentide_ecs::field(field)
-        .is_some_and(|known| matches!(known.type_name.as_str(), "text" | "match_only_text"))
-    {
-        return Err(Refusal::operator(format!(
-            "`{field}`, which is analysed text"
-        )));
-    }
+    let typed = typed(field, &condition.operator)?;
     let leaf = |kind: &str, value: Json, caseless: bool| {
         let mut test = vec![("value", value)];
         if caseless {
@@ -84,6 +86,10 @@ pub(super) fn clause(condition: &Condition) -> Result<Json, Refusal> {
         vec![leaf("wildcard", Json::str(&body), true)]
     };
     let mut clauses = match &condition.operator {
+        Operator::Is(values) if typed.is_some() => values
+            .iter()
+            .map(|value| Ok(leaf("term", term_of(field, typed, value)?, false)))
+            .collect::<Result<_, Refusal>>()?,
         Operator::Is(values) => values
             .iter()
             .map(|value| match value {
@@ -109,4 +115,103 @@ pub(super) fn clause(condition: &Condition) -> Result<Json, Refusal> {
         }
         None => any(clauses),
     })
+}
+
+/// The type ECS gives `field`, when it is not of the keyword family: `None`
+/// for a keyword and for a field ECS does not define. Refuses the operator
+/// Elasticsearch cannot run on the field.
+fn typed(field: &str, operator: &Operator) -> Result<Option<(&'static str, ValueType)>, Refusal> {
+    let known = opentide_ecs::field(field).map(|known| known.type_name.as_str());
+    let refused = |why: String| Err(Refusal::operator(why));
+    if let Operator::Cidr(_) = operator
+        && known != Some("ip")
+    {
+        return refused(match known {
+            Some(name) => format!(
+                "`cidr` on `{field}`, a `{name}` field: a network is searched only on an `ip` field"
+            ),
+            None => format!(
+                "`cidr` on `{field}`, which ECS does not define, so it may not be an `ip` field: \
+                 name an ECS `ip` field, such as `source.ip`"
+            ),
+        });
+    }
+    let Some(name) = known else {
+        return Ok(None);
+    };
+    let value_type = match ValueType::of(name) {
+        Some(ValueType::String) if matches!(name, "text" | "match_only_text") => {
+            return refused(format!("`{field}`, which is analysed text"));
+        }
+        Some(ValueType::String) => return Ok(None),
+        Some(value_type) => value_type,
+        None => {
+            return refused(format!(
+                "a condition on `{field}`, a `{name}` field: name a keyword, `ip`, number, date \
+                 or boolean field"
+            ));
+        }
+    };
+    let word = match operator {
+        Operator::Contains(_) => "contains",
+        Operator::StartsWith(_) => "starts_with",
+        Operator::EndsWith(_) => "ends_with",
+        Operator::Is(_) | Operator::Cidr(_) => return Ok(Some((name, value_type))),
+    };
+    let instead = if value_type == ValueType::Ip {
+        "`is` or `cidr`"
+    } else {
+        "`is`"
+    };
+    refused(format!(
+        "`{word}` on `{field}`, a `{name}` field: use {instead}"
+    ))
+}
+
+/// `value` as a term of a field of `typed`, which is no keyword: a value
+/// Elasticsearch cannot read as the type fails the rule's search.
+fn term_of(
+    field: &str,
+    typed: Option<(&str, ValueType)>,
+    value: &Literal,
+) -> Result<Json, Refusal> {
+    let text = super::scalar(value);
+    let (name, fits) = match typed {
+        Some((name, value_type)) => (
+            name,
+            match value_type {
+                // One address: a network is `cidr`, which refuses `/0`.
+                ValueType::Ip => text.parse::<std::net::IpAddr>().is_ok(),
+                ValueType::Numeric => text.parse::<f64>().is_ok_and(f64::is_finite),
+                ValueType::Boolean => {
+                    text.eq_ignore_ascii_case("true") || text.eq_ignore_ascii_case("false")
+                }
+                ValueType::Date => is_date(value, &text),
+                ValueType::String => true,
+            },
+        ),
+        None => ("keyword", true),
+    };
+    if !fits {
+        return Err(Refusal::operator(format!(
+            "`is: {text}` on `{field}`, a `{name}` field, which cannot hold that value"
+        )));
+    }
+    Ok(match value {
+        // Elasticsearch reads `true` and `false` in lower case only.
+        Literal::Str(text) if name == "boolean" => Json::str(text.to_ascii_lowercase()),
+        Literal::Str(text) => Json::str(text),
+        Literal::Bool(flag) => Json::Bool(*flag),
+        Literal::Int(integer) => Json::Int(*integer),
+        Literal::Float(float) => Json::from(*float),
+    })
+}
+
+/// Milliseconds since 1970, or an ISO 8601 date or instant.
+fn is_date(value: &Literal, text: &str) -> bool {
+    if matches!(value, Literal::Int(_)) {
+        return true;
+    }
+    !text.contains([' ', '['])
+        && (text.parse::<jiff::civil::Date>().is_ok() || text.parse::<jiff::Timestamp>().is_ok())
 }

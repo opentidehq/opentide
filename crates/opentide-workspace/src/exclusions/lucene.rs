@@ -77,7 +77,7 @@ fn graylog(condition: &Condition) -> Result<String, Refusal> {
                 .iter()
                 .map(|value| match value {
                     Literal::Str(text) => pattern(text, "", ""),
-                    other => Ok(format!("{field}:{}", super::scalar(other))),
+                    other => Ok(format!("{field}:{}", number(other))),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(super::any_of(&parts, " OR "))
@@ -87,6 +87,17 @@ fn graylog(condition: &Condition) -> Result<String, Refusal> {
         Operator::EndsWith(value) => pattern(value, ".*", ""),
         // Refused above.
         Operator::Cidr(_) => Ok(String::new()),
+    }
+}
+
+/// A number or a boolean as a term. A negative number is quoted: a bare `-`
+/// starts no Lucene term.
+fn number(value: &Literal) -> String {
+    let text = super::scalar(value);
+    if text.starts_with('-') {
+        format!("\"{text}\"")
+    } else {
+        text
     }
 }
 
@@ -128,7 +139,7 @@ fn carbon_black(condition: &Condition) -> Result<String, Refusal> {
             .iter()
             .map(|value| match value {
                 Literal::Str(_) => Err(unverified()),
-                other => Ok(format!("{field}:{}", super::scalar(other))),
+                other => Ok(format!("{field}:{}", number(other))),
             })
             .collect::<Result<Vec<_>, _>>()?,
         Operator::Contains(_) | Operator::StartsWith(_) | Operator::EndsWith(_) => {

@@ -473,7 +473,7 @@ fn assembled(
     for (index, entry) in applicable {
         match language.term(entry) {
             Ok(Some(term)) => {
-                if let Some(why) = language.misplaced(base, &term) {
+                if let Some((condition, why)) = language.misplaced(base, entry, &term) {
                     unwritten = true;
                     faults.push(Fault {
                         finding: Finding {
@@ -482,7 +482,7 @@ fn assembled(
                             message: format!("exclusion `{}`: {why}", entry.name),
                         },
                         culprit: culprit(index, entry),
-                        condition: None,
+                        condition,
                     });
                 }
                 terms.push((index, entry, term));
@@ -656,11 +656,20 @@ impl Language {
         }
     }
 
-    /// Why `term` names what `base` does not have, or `None`: a YARA-L entry
-    /// reads one event variable of `events`.
-    fn misplaced(self, base: &str, term: &Term<'_>) -> Option<String> {
+    /// Why `term`, written for `entry`, names what `base` does not have where
+    /// the filter lands, and the condition that does, or `None`: a YARA-L
+    /// entry reads one event variable of `events`, an ES|QL one the columns
+    /// the query returns.
+    fn misplaced(
+        self,
+        base: &str,
+        entry: &Exclusion,
+        term: &Term<'_>,
+    ) -> Option<(Option<usize>, String)> {
         match self {
-            Self::Yaral => yaral::variable_fault(base, term),
+            Self::Yaral => yaral::variable_fault(base, term).map(|why| (None, why)),
+            Self::Esql => esql::removed_column(base, entry.r#match.as_deref()?)
+                .map(|(at, why)| (Some(at), why)),
             _ => None,
         }
     }

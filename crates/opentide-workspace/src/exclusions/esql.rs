@@ -4,6 +4,10 @@
 //! with a missing or multivalued field is null, which `COALESCE` turns into a
 //! row that stays.
 //!
+//! The filter reads the rows the query returns, so a field the query's own
+//! `STATS`, `KEEP`, `DROP` or `RENAME` removed is an unknown column, which
+//! fails the whole query: such an entry is refused.
+//!
 //! Verus: out of scope (rule 5): writes each value as ES|QL reads it, held by the spec's goldens
 
 use opentide_core::Severity;
@@ -79,6 +83,53 @@ pub(super) fn predicate(condition: &Condition) -> Result<String, Refusal> {
             format!("CIDR_MATCH({field}, {})", ranges.join(", "))
         }
     })
+}
+
+/// The first condition on a field `base` no longer has where the filter lands,
+/// by index, and why.
+pub(super) fn removed_column(base: &str, conditions: &[Condition]) -> Option<(usize, String)> {
+    conditions.iter().enumerate().find_map(|(at, condition)| {
+        let field = condition.field.as_str();
+        if !opentide_esql::removes_column(base, field) {
+            return None;
+        }
+        let stage = removing_stage(base, field)?;
+        let kept = opentide_esql::output_columns(base).map_or_else(String::new, |columns| {
+            let named: Vec<String> = columns.iter().map(|name| format!("`{name}`")).collect();
+            format!(", one of {}", named.join(", "))
+        });
+        Some((
+            at,
+            format!(
+                "`{field}` is no column after the query's `{stage}`, so ES|QL would fail with \
+                 an unknown column: exclude on a column the query still has{kept}, or filter \
+                 `{field}` in the query before `{stage}`"
+            ),
+        ))
+    })
+}
+
+/// The command of `base` after which `name` is gone for good, such as `STATS`.
+fn removing_stage(base: &str, name: &str) -> Option<String> {
+    let query = opentide_esql::syntax_tree(base)
+        .descendants()
+        .find(|node| node.kind() == SyntaxKind::QUERY)?;
+    let mut removed_by = None;
+    for command in query.children().skip(1) {
+        let end = usize::from(command.text_range().end());
+        if !opentide_esql::removes_column(base.get(..end)?, name) {
+            removed_by = None;
+        } else if removed_by.is_none() {
+            let written = command.text().to_string();
+            removed_by = written
+                .trim_start()
+                .trim_start_matches('|')
+                .split_whitespace()
+                .next()
+                .map(str::to_ascii_uppercase);
+        }
+    }
+    removed_by
 }
 
 /// Why `raw` is no filter: it is `| WHERE` stages, and it parses.

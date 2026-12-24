@@ -610,3 +610,196 @@ fn a_row_says_an_entry_of_the_file_is_the_workspaces() {
         .is_empty()
     );
 }
+
+fn one_entry(
+    platform: PlatformId,
+    kind: &str,
+    base: &str,
+    condition: &str,
+) -> Result<String, Vec<Finding>> {
+    let block = Json::object([("type", Json::str(kind))]);
+    let target = Target::of(platform, Some(&block), "rule");
+    let yaml = format!("- {{name: a, reason: r, owner: o, match: [{condition}]}}");
+    compile_written(base, Some(&list(&yaml)), &target, "lab", DAY)
+}
+
+fn elastic(condition: &str) -> Result<String, Vec<Finding>> {
+    one_entry(PlatformId::Elastic, "query", "", condition)
+}
+
+/// The test of the one clause of the deployed filter.
+fn elastic_test(condition: &str) -> String {
+    let filter = elastic(condition).unwrap();
+    let filter: serde_json::Value = serde_json::from_str(&filter).unwrap();
+    filter["query"]["bool"]["should"][0]["bool"]["filter"][0].to_string()
+}
+
+/// A field that is no keyword takes a plain `term`: Elasticsearch fails the
+/// search on `case_insensitive` there.
+#[test]
+fn elastic_is_on_a_typed_field_is_a_plain_term() {
+    for (condition, written) in [
+        (
+            "{field: source.ip, is: 10.20.0.7}",
+            r#"{"term":{"source.ip":{"value":"10.20.0.7"}}}"#,
+        ),
+        (
+            "{field: source.ip, is: '2001:db8::1'}",
+            r#"{"term":{"source.ip":{"value":"2001:db8::1"}}}"#,
+        ),
+        (
+            "{field: destination.port, is: 443}",
+            r#"{"term":{"destination.port":{"value":443}}}"#,
+        ),
+        (
+            "{field: destination.port, is: '443'}",
+            r#"{"term":{"destination.port":{"value":"443"}}}"#,
+        ),
+        (
+            "{field: event.created, is: '2026-01-31'}",
+            r#"{"term":{"event.created":{"value":"2026-01-31"}}}"#,
+        ),
+        (
+            "{field: dll.code_signature.trusted, is: 'TRUE'}",
+            r#"{"term":{"dll.code_signature.trusted":{"value":"true"}}}"#,
+        ),
+        (
+            "{field: custom.name, is: x}",
+            r#"{"term":{"custom.name":{"case_insensitive":true,"value":"x"}}}"#,
+        ),
+        (
+            "{field: custom.name, contains: x}",
+            r#"{"wildcard":{"custom.name":{"case_insensitive":true,"value":"*x*"}}}"#,
+        ),
+    ] {
+        assert_eq!(elastic_test(condition), written, "{condition}");
+    }
+}
+
+#[test]
+fn elastic_refuses_what_the_field_type_cannot_run() {
+    for (condition, why) in [
+        (
+            r#"{field: source.ip, starts_with: "10.20."}"#,
+            "`starts_with` on `source.ip`, a `ip` field: use `is` or `cidr`",
+        ),
+        ("{field: source.ip, contains: '20'}", "use `is` or `cidr`"),
+        (
+            "{field: destination.port, ends_with: '3'}",
+            "a `long` field: use `is`",
+        ),
+        (
+            "{field: event.created, starts_with: '2026'}",
+            "a `date` field: use `is`",
+        ),
+        (
+            "{field: dll.code_signature.trusted, contains: ru}",
+            "a `boolean` field: use `is`",
+        ),
+        (
+            "{field: host.name, cidr: 10.20.0.0/24}",
+            "only on an `ip` field",
+        ),
+        (
+            "{field: destination.port, cidr: 10.20.0.0/24}",
+            "only on an `ip` field",
+        ),
+        (
+            "{field: custom.address, cidr: 10.20.0.0/24}",
+            "which ECS does not define",
+        ),
+        ("{field: source.ip, is: build-01}", "cannot hold that value"),
+        (
+            "{field: source.ip, is: 10.0.0.0/0}",
+            "cannot hold that value",
+        ),
+        ("{field: destination.port, is: [443, https]}", "`is: https`"),
+        (
+            "{field: destination.port, is: true}",
+            "cannot hold that value",
+        ),
+        (
+            "{field: dll.code_signature.trusted, is: 1}",
+            "cannot hold that value",
+        ),
+        (
+            "{field: event.created, is: build-01}",
+            "cannot hold that value",
+        ),
+        ("{field: labels, is: x}", "a `object` field"),
+    ] {
+        let found = elastic(condition).unwrap_err();
+        assert_eq!(found.len(), 1, "{condition}: {found:?}");
+        assert_eq!(
+            found[0].code, "exclusion_operator_unsupported",
+            "{condition}"
+        );
+        assert!(
+            found[0].message.contains(why),
+            "{condition}: {}",
+            found[0].message
+        );
+    }
+}
+
+/// The filter reads the rows the query returns, so a removed column would fail
+/// the whole query.
+#[test]
+fn esql_refuses_a_column_the_query_removed() {
+    let esql =
+        |base: &str, condition: &str| one_entry(PlatformId::Elastic, "esql", base, condition);
+    let stats = "FROM logs-* | STATS c = COUNT(*) BY source.ip | WHERE c > 10";
+    let found = esql(stats, "{field: user.name, is: svc_scan}").unwrap_err();
+    assert_eq!(codes_of(Err(found.clone())), ["exclusion_field"]);
+    assert_eq!(
+        found[0].message,
+        "exclusion `a`: `user.name` is no column after the query's `STATS`, so ES|QL would fail \
+         with an unknown column: exclude on a column the query still has, one of `c`, \
+         `source.ip`, or filter `user.name` in the query before `STATS`"
+    );
+    for (base, stage) in [
+        ("FROM logs-* | KEEP host.name", "`KEEP`"),
+        ("FROM logs-* | DROP user.* | LIMIT 5", "`DROP`"),
+        ("FROM logs-* | RENAME user.name AS account", "`RENAME`"),
+    ] {
+        let found = esql(base, "{field: user.name, is: x}").unwrap_err();
+        assert_eq!(found[0].code, "exclusion_field", "{base}");
+        assert!(
+            found[0].message.contains(stage),
+            "{base}: {}",
+            found[0].message
+        );
+    }
+    for base in [stats, "FROM logs-* | KEEP source.*", "FROM logs-*"] {
+        assert!(
+            esql(base, "{field: source.ip, cidr: 10.0.0.0/8}").is_ok(),
+            "{base}"
+        );
+    }
+}
+
+#[test]
+fn a_negative_number_is_quoted_in_lucene() {
+    use opentide_lucene::{Dialect, analyze_with};
+    for (platform, dialect) in [
+        (PlatformId::Graylog, Dialect::Graylog),
+        (PlatformId::CarbonBlackCloud, Dialect::CarbonBlack),
+    ] {
+        for (condition, written) in [
+            ("{field: event_code, is: -1}", r#"event_code:"-1""#),
+            (
+                "{field: event_code, is: [-1.5, 2]}",
+                r#"(event_code:"-1.5" OR event_code:2)"#,
+            ),
+        ] {
+            let query = one_entry(platform, "", "a:1", condition).unwrap();
+            assert_eq!(query, format!("(a:1) AND NOT (({written}))"));
+            let errors: Vec<_> = analyze_with(&query, dialect)
+                .diagnostics
+                .into_iter()
+                .filter(|d| d.severity == opentide_core::Severity::Error)
+                .collect();
+            assert!(errors.is_empty(), "{query}: {errors:?}");
+        }
+    }
+}
