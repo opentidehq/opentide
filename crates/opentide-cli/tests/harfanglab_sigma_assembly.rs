@@ -1,10 +1,12 @@
 //! The Sigma document the editor and `validate` check for a HarfangLab `sigma` block is the one
 //! deploy sends (harfanglab-1.0, "The assembled document", #1561): `opentide-analysis` assembles
-//! it from the block's YAML, with a map back to the file, and `opentide-compile` writes it with
-//! its YAML serialiser. The two crates cannot depend on each other (one layer), so this test, at
-//! the layer above both, holds them equal: the same text, line for line, for each rule, but
-//! `status`, which deploy writes as HarfangLab's own word (`testing`) and the analysed document
-//! leaves out (it is not a Sigma `status`).
+//! it from the block's YAML, with a map back to the file, and `opentide-compile` sends it. Both
+//! take its text from one builder (`opentide-schema`'s `harfanglab::document::sigma`), but each
+//! hands it a rule of its own: the file as read, and the rule after the tenant's modifiers. This
+//! test, at the layer above both, holds the two equal for each rule, but `status`, which deploy
+//! writes as HarfangLab's own word (`testing`) and the analysed document leaves out (it is not a
+//! Sigma `status`). It also holds the builder's text to the YAML serialiser it follows
+//! (`serde-saphyr`), for each scalar and for whole documents.
 
 #![expect(
     clippy::unwrap_used,
@@ -19,6 +21,9 @@ use opentide_compile::{Owned, Rule, harfanglab};
 use opentide_core::LanguageId;
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
+use proptest::prelude::*;
+
+mod harfanglab_styles;
 
 const TENANT: &str = r#"{"name":"t","setup":{"url":"https://hl.example/","source_id":"src-1"}}"#;
 
@@ -543,8 +548,21 @@ fn quoted(text: &str) -> String {
     out
 }
 
-/// What deploy writes for a rule whose pieces are the given ones (`harfanglab::sigma_yaml` over the
-/// document `harfanglab::sigma` builds, without `status`).
+/// A Sigma rule as the YAML serialiser writes it: four-space indents, lists indented under
+/// their key, a multi-line string as a `|` block, one line per scalar. The document's text is
+/// held to it.
+fn sigma_yaml(rule: &Json) -> String {
+    let options = serde_saphyr::ser_options! {
+        indent_step: 4,
+        compact_list_indent: false,
+        folded_wrap_chars: usize::MAX,
+        min_fold_chars: usize::MAX,
+    };
+    serde_saphyr::to_string_with_options(rule, options).unwrap()
+}
+
+/// What deploy writes for a rule whose pieces are the given ones, without `status`, as the
+/// serialiser writes the document.
 fn deployed_pieces(
     description: &str,
     value: &Json,
@@ -577,7 +595,7 @@ fn deployed_pieces(
         );
     }
     document.insert("level".into(), "informational".into());
-    harfanglab::sigma_yaml(&Json::Object(document)).unwrap()
+    sigma_yaml(&Json::Object(document))
 }
 
 /// The rule's text, each piece written as a double-quoted scalar.
@@ -931,5 +949,392 @@ fn a_service_is_written_after_the_product() {
     ] {
         let content = deployed(text(name));
         assert!(content.contains(lines), "{name}:\n{content}");
+    }
+}
+
+// Each field written each way YAML writes a scalar: whatever deploy sends is what is checked.
+
+/// A rule with a mark at every field the document is built from.
+const TEMPLATE: &str = "name: @name@
+metadata:
+  uuid: 00000000-0000-4000-8005-0000000007e1
+  schema: rule::1.0
+  version: 1
+  created: @created@
+  modified: 2026-01-02
+  tlp: clear
+  author: @author@
+description: @desc@
+references:
+  public:
+    1: @ref@
+response:
+  alert_severity: @severity@
+configurations:
+  harfanglab:
+    status: STAGING
+    tags:
+      - @tag@
+    sigma:
+      logsource:
+        category: @category@
+        product: windows
+      selections:
+        - name: @selection@
+          field: @field@
+          value: @value@
+        - name: t
+          field: Image
+          value:
+            - @item@
+      condition: @condition@
+";
+
+const DEFAULTS: &[(&str, &str)] = &[
+    ("name", "HL Rule"),
+    ("created", "2026-01-01"),
+    ("author", "Team"),
+    ("desc", "A rule."),
+    ("ref", "https://e.example/a"),
+    ("severity", "High"),
+    ("tag", "attack.execution"),
+    ("category", "process_creation"),
+    ("selection", "s"),
+    ("field", "Image"),
+    ("value", "x.exe"),
+    ("item", "y.exe"),
+    ("condition", "any of them"),
+];
+
+/// The deployed content of `text`, or `None` when deploy refuses it.
+fn sent(text: &str) -> Option<String> {
+    compile_error(text).is_empty().then(|| deployed(text))
+}
+
+#[test]
+fn every_way_of_writing_each_field_is_analysed_as_deploy_sends_it() {
+    let (mut compared, mut failures) = (0, Vec::new());
+    for (field, _) in DEFAULTS {
+        for (name, text) in harfanglab_styles::written(TEMPLATE, field, DEFAULTS) {
+            // A file that does not load, or a rule deploy refuses, has nothing to compare.
+            if opentide_core::node::load(&text).is_err() {
+                continue;
+            }
+            let Some(deployed) = sent(&text) else {
+                continue;
+            };
+            compared += 1;
+            let analysed = analysed_or_none(&text);
+            let deployed = without_status(&deployed);
+            if analysed.as_deref().map(str::trim_end) != Some(deployed.trim_end()) {
+                failures.push(format!("{name}:\n{deployed}\n--- analysed\n{analysed:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(compared > 450, "{compared}");
+}
+
+// What deploy writes and the analysis used to leave out (#4757), each by name.
+
+/// A rule with the metadata dates, references and log source given.
+fn with(created: &str, references: &str, logsource: &str) -> String {
+    format!(
+        "name: HL Rule\nmetadata:\n  uuid: 00000000-0000-4000-8005-0000000007e1\n  schema: \
+         rule::1.0\n  version: 1\n  created: {created}\n  modified: {created}\n  tlp: clear\n\
+         references:\n  public: {references}\nconfigurations:\n  harfanglab:\n    status: \
+         STAGING\n    sigma:\n      logsource:\n{logsource}      selections:\n        - name: s\n  \
+         \x20       field: Image\n          value: x\n      condition: s\n"
+    )
+}
+
+const LOGSOURCE: &str = "        category: c\n        product: windows\n";
+
+/// The analysed document, which is the deployed one.
+fn same(text: &str) -> String {
+    let deployed = without_status(&deployed(text));
+    let analysed = analysed(text);
+    assert_eq!(analysed.trim_end(), deployed.trim_end(), "{text}");
+    analysed
+}
+
+#[test]
+fn a_date_that_is_no_string_is_analysed_as_deploy_writes_it() {
+    for (created, written) in [
+        ("2026", "\"2026\""),
+        ("1.50", "\"1.5\""),
+        ("0x1F", "\"31\""),
+        ("True", "\"true\""),
+    ] {
+        let document = same(&with(created, "{1: a}", LOGSOURCE));
+        let lines = format!("date: {written}\nmodified: {written}\n");
+        assert!(document.contains(&lines), "{created}:\n{document}");
+    }
+}
+
+#[test]
+fn a_reference_that_is_no_string_is_analysed_as_deploy_writes_it() {
+    let document = same(&with(
+        "2026-01-01",
+        "{1: '', 2: null, 3: 7, 4: true, 5: a}",
+        LOGSOURCE,
+    ));
+    assert!(
+        document.contains(
+            "references:\n    - \"\"\n    - \"null\"\n    - \"7\"\n    - \"true\"\n    - a\n"
+        ),
+        "{document}"
+    );
+}
+
+#[test]
+fn a_log_source_with_neither_category_nor_service_is_analysed_as_deploy_sends_it() {
+    for category in ["", "        category:\n", "        category: ~\n"] {
+        let document = same(&with(
+            "2026-01-01",
+            "{1: a}",
+            &format!("{category}        product: windows\n"),
+        ));
+        assert!(
+            document.contains("logsource:\n    product: windows\ndetection:\n"),
+            "{document}"
+        );
+    }
+    let document = same(&with(
+        "2026-01-01",
+        "{1: a}",
+        "        category: ''\n        product: windows\n",
+    ));
+    assert!(document.contains("    category: \"\"\n"), "{document}");
+}
+
+// Whole documents against the serialiser: any texts, values and groups.
+
+/// A selection's value, as the block writes it and as the document holds it.
+#[derive(Clone, Debug)]
+enum Value {
+    Text(String),
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Null,
+    List(Vec<Value>),
+}
+
+impl Value {
+    /// The value as the block writes it.
+    fn block(&self) -> String {
+        match self {
+            Self::Text(text) => quoted(text),
+            Self::Int(number) => number.to_string(),
+            Self::Float(number) => format!("{number:?}"),
+            Self::Bool(flag) => flag.to_string(),
+            Self::Null => "~".into(),
+            Self::List(items) => {
+                let items: Vec<String> = items.iter().map(Self::block).collect();
+                format!("[{}]", items.join(", "))
+            }
+        }
+    }
+
+    /// The value as the document holds it.
+    fn document(&self) -> Json {
+        match self {
+            Self::Text(text) => text.as_str().into(),
+            Self::Int(number) => Json::Int(*number),
+            Self::Float(number) => Json::Float(*number),
+            Self::Bool(flag) => Json::Bool(*flag),
+            Self::Null => Json::Null,
+            Self::List(items) => Json::Array(items.iter().map(Self::document).collect()),
+        }
+    }
+}
+
+fn text() -> impl Strategy<Value = String> {
+    const ALPHABET: &[char] = &[
+        'a',
+        'e',
+        'é',
+        '1',
+        '0',
+        ' ',
+        '\n',
+        '-',
+        '.',
+        ':',
+        '#',
+        ',',
+        '[',
+        '{',
+        '?',
+        '_',
+        '\t',
+        '"',
+        '\'',
+        '\\',
+        '|',
+        '>',
+        '*',
+        '&',
+        '\r',
+        '\u{85}',
+        '\u{1f600}',
+    ];
+    proptest::collection::vec(proptest::sample::select(ALPHABET), 0..7)
+        .prop_map(|chars| chars.into_iter().collect())
+}
+
+fn value() -> impl Strategy<Value = Value> {
+    let item = prop_oneof![
+        text().prop_map(Value::Text),
+        any::<i64>().prop_map(Value::Int),
+        any::<f64>()
+            .prop_filter("finite", |n| n.is_finite())
+            .prop_map(Value::Float),
+        Just(Value::Null),
+    ];
+    prop_oneof![
+        item.clone(),
+        any::<bool>().prop_map(Value::Bool),
+        proptest::collection::vec(item, 0..3).prop_map(Value::List),
+    ]
+}
+
+/// One selection: its name's number, its group when its name has groups, its field, its
+/// modifiers and its value.
+type Selection = (usize, usize, String, Vec<String>, Value);
+
+/// The `detection` map of `selections` (harfanglab-1.0 1.14): the entries of one name are one
+/// map, or, for a name with groups, one map per group, in the order each first appears.
+fn detection(names: &[(String, bool)], selections: &[Selection]) -> Object {
+    let mut detection = Object::new();
+    for (index, ..) in selections {
+        let (name, grouped) = &names[*index];
+        let map = |group: Option<usize>| {
+            let mut map = Object::new();
+            for (of, its, field, modifiers, value) in selections {
+                if of == index && group.is_none_or(|group| group == *its) {
+                    let mut key = vec![field.as_str()];
+                    key.extend(modifiers.iter().map(String::as_str));
+                    map.insert(key.join("|"), value.document());
+                }
+            }
+            Json::Object(map)
+        };
+        let value = if *grouped {
+            let mut groups = Vec::new();
+            for (of, group, ..) in selections {
+                if of == index && !groups.contains(group) {
+                    groups.push(*group);
+                }
+            }
+            Json::Array(groups.into_iter().map(|group| map(Some(group))).collect())
+        } else {
+            map(None)
+        };
+        detection.insert(name.clone(), value);
+    }
+    detection
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 192, ..ProptestConfig::default() })]
+
+    #[test]
+    fn a_whole_document_is_the_one_the_serialiser_writes(
+        title in text(),
+        description in text(),
+        author in text(),
+        references in proptest::collection::vec(text(), 0..3),
+        tags in proptest::collection::vec(text(), 0..3),
+        positives in proptest::collection::vec(text(), 0..3),
+        condition in text(),
+        product in text(),
+        names in proptest::collection::vec((text(), any::<bool>()), 3),
+        selections in proptest::collection::vec(
+            (0..3_usize, 0..2_usize, text(), proptest::collection::vec(text(), 0..3), value()),
+            0..5,
+        ),
+    ) {
+        // Three names, apart, and none the condition's key; no key twice in one map.
+        let distinct: std::collections::BTreeSet<&str> =
+            names.iter().map(|(name, _)| name.as_str()).collect();
+        prop_assume!(distinct.len() == names.len() && !distinct.contains("condition"));
+        let mut keys = std::collections::BTreeSet::new();
+        for (name, group, field, modifiers, _) in &selections {
+            let group = names[*name].1.then_some(*group);
+            let mut key = vec![field.clone()];
+            key.extend(modifiers.clone());
+            prop_assume!(keys.insert((*name, group, key.join("|"))));
+        }
+        let list = |items: &[String]| {
+            let items: Vec<String> = items.iter().map(|item| quoted(item)).collect();
+            format!("[{}]", items.join(", "))
+        };
+        let public: Vec<String> = references
+            .iter()
+            .enumerate()
+            .map(|(index, text)| format!("{}: {}", index + 1, quoted(text)))
+            .collect();
+        let mut block = String::new();
+        for (name, group, field, modifiers, value) in &selections {
+            block.push_str(&format!(
+                "        - name: {}\n          field: {}\n          modifiers: {}\n          value: {}\n",
+                quoted(&names[*name].0),
+                quoted(field),
+                list(modifiers),
+                value.block(),
+            ));
+            if names[*name].1 {
+                block.push_str(&format!("          group: g{group}\n"));
+            }
+        }
+        let selections_key = if selections.is_empty() { " []" } else { "" };
+        let rule = format!(
+            "name: {}\nmetadata:\n  uuid: 00000000-0000-4000-8005-0000000007e1\n  schema: \
+             rule::1.0\n  author: {}\ndescription: {}\nreferences:\n  public: {{{}}}\n\
+             configurations:\n  harfanglab:\n    status: STAGING\n    tags: {}\n    sigma:\n      \
+             logsource:\n        product: {}\n      selections:{selections_key}\n{block}      \
+             condition: {}\n      false_positives: {}\n",
+            quoted(&title),
+            quoted(&author),
+            quoted(&description),
+            public.join(", "),
+            list(&tags),
+            quoted(&product),
+            quoted(&condition),
+            list(&positives),
+        );
+
+        let strings = |items: &[String]| {
+            Json::Array(items.iter().map(|item| item.as_str().into()).collect())
+        };
+        let mut document = Object::new();
+        document.insert("title".into(), title.as_str().into());
+        document.insert("id".into(), "00000000-0000-4000-8005-0000000007e1".into());
+        if !description.is_empty() {
+            document.insert("description".into(), description.as_str().into());
+        }
+        if !references.is_empty() {
+            document.insert("references".into(), strings(&references));
+        }
+        if !author.is_empty() {
+            document.insert("author".into(), author.as_str().into());
+        }
+        if !tags.is_empty() {
+            document.insert("tags".into(), strings(&tags));
+        }
+        let mut source = Object::new();
+        source.insert("product".into(), product.as_str().into());
+        document.insert("logsource".into(), Json::Object(source));
+        let mut found = detection(&names, &selections);
+        found.insert("condition".into(), condition.as_str().into());
+        document.insert("detection".into(), Json::Object(found));
+        if !positives.is_empty() {
+            document.insert("falsepositives".into(), strings(&positives));
+        }
+        document.insert("level".into(), "informational".into());
+
+        prop_assert_eq!(analysed(&rule), sigma_yaml(&Json::Object(document)), "{}", rule);
     }
 }
