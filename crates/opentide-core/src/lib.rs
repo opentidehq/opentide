@@ -1816,8 +1816,36 @@ impl CharLines {
     }
 
     /// The first byte of 0-based line `line`, or 0 past the last line.
+    ///
+    /// Proved: for the text the table was built from, the byte of the char
+    /// index at position (`line`, 0) (`line_starts_at`) when the text has that
+    /// line, else 0.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            forall|t: Seq<char>| #[trigger]
+                self.wf(t) ==> if line <= opentide_spec::pos_after(t, t.len() as int).0 {
+                    line_starts_at(t, line as nat, r as nat)
+                } else {
+                    r == 0
+                },
+    )]
     pub fn line_start_byte(&self, line: usize) -> usize {
+        proof! {
+            assert forall|t: Seq<char>| #[trigger] self.wf(t) implies if line
+                <= opentide_spec::pos_after(t, t.len() as int).0 {
+                line < self.starts@.len() && line_starts_at(t, line as nat, self.starts@[line as int] as nat)
+            } else {
+                line >= self.starts@.len()
+            } by {
+                let ls = self.line_chars@;
+                lemma_lines_pos(t, ls, t.len() as int, ls.len() - 1);
+                if line < ls.len() {
+                    lemma_lines_start(t, ls, line as int);
+                    assert(self.starts@[line as int] == opentide_spec::utf8_len(t.take(ls[line as int])));
+                }
+            }
+        }
         if line < self.starts.len() {
             self.starts[line]
         } else {
@@ -3359,6 +3387,17 @@ proof fn lemma_lines_start(t: Seq<char>, ls: Seq<int>, l: int)
     } else {
         assert(t.take(0) =~= Seq::<char>::empty());
     }
+}
+
+/// Line `line` of `t` starts at byte `byte`: the bytes before the char index
+/// at position (`line`, 0), not between a `\r` and its `\n` (which reads as
+/// where the `\r` starts).
+pub open spec fn line_starts_at(t: Seq<char>, line: nat, byte: nat) -> bool {
+    exists|k: int|
+        0 <= k <= t.len() && !opentide_spec::in_crlf(t, k) && #[trigger] opentide_spec::pos_after(
+            t,
+            k,
+        ) == (line, 0nat) && byte == opentide_spec::utf8_len(t.take(k))
 }
 
 /// Along a line, its start stays where it is.
@@ -5128,9 +5167,9 @@ pub mod codes {
         SIGMA_MODIFIER_UNSUPPORTED = "sigma_modifier_unsupported"
             => "A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers, less those a 6.3.25 tenant refuses although its documentation lists them): an error, since the tenant refuses the rule.";
         SIGMA_UNKNOWN_LOGSOURCE = "sigma_unknown_logsource" suggests Replacement
-            => "A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`, and an error for a service HarfangLab's tenant refuses; a hint under the standard taxonomy).";
+            => "A Sigma log source's product, category or service is outside the dialect's catalogue (under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`: an error where its tenant refuses the log source, and a warning where that is not known; a hint under the standard taxonomy).";
         SIGMA_UNKNOWN_FIELD = "sigma_unknown_field" suggests Replacement
-            => "A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue, and an error for one its tenant refuses: under a service alone, or an `event_data.` or `user_data.` field outside a service and `eventlog`; a hint under the standard taxonomy, only where it lists that log source's fields).";
+            => "A Sigma field is not among the fields of its log source (under HarfangLab's catalogue: an error for one its tenant refuses, such as a field of another category, and a warning for a name not known to have been tried; a hint under the standard taxonomy, only where it lists that log source's fields).";
         SIGMA_UNUSED_IDENTIFIER = "sigma_unused_identifier"
             => "A Sigma search identifier is defined but no condition reaches it: not named, not covered by `them` or a pattern, and not prefixed with an underscore.";
         SIGMA_ALL_OF_THEM = "sigma_all_of_them"
@@ -5386,6 +5425,15 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A line starts after the break before it (`\n`, `\r\n` or a lone `\r`),
+    /// in bytes; past the last line the answer is 0.
+    #[test]
+    fn a_line_starts_at_the_byte_after_the_break_before_it() {
+        let lines = CharLines::new("a\r\né\rb\n");
+        let starts: Vec<usize> = (0..6).map(|line| lines.line_start_byte(line)).collect();
+        assert_eq!(starts, [0, 3, 6, 8, 0, 0]);
     }
 
     /// An empty or reversed range marks one character; an end at column 1

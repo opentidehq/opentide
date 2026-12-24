@@ -282,8 +282,8 @@ fn harfanglab_judges_fields_by_its_6_3_catalogue() {
         None
     );
     // Outside a family and the category's list, a field is still reported, and a family has
-    // no prefix: the tenant refuses `SessionId` and `ProcessMadeUp`.
-    for field in ["ParentAgent", "SessionId", "ProcessMadeUp"] {
+    // no prefix. No category has these names, or `EventID` was not tried: warnings.
+    for field in ["ParentAgent", "ProcessMadeUp", "EventID", "queryname"] {
         assert_eq!(
             severity_of(&rule("process_creation", field), Dialect::HarfangLab, code),
             Some(Severity::Warning),
@@ -311,9 +311,27 @@ fn harfanglab_judges_fields_by_its_6_3_catalogue() {
         severity_of(&rule("wmi_event", "Anything"), Dialect::HarfangLab, code),
         Some(Severity::Warning)
     );
-    // The event log fields the tenant refuses are reported (#4199).
+    // A field of another category was tried here, and the tenant refused it (#4196); so were the
+    // event log fields it refuses everywhere (#4199).
+    for (category, field) in [
+        ("process_creation", "QueryName"),
+        ("eventlog", "QueryName"),
+        ("eventlog", "Provider"),
+        ("process_creation", "Keywords"),
+    ] {
+        assert_eq!(
+            severity_of(&rule(category, field), Dialect::HarfangLab, code),
+            Some(Severity::Error),
+            "{category} {field}"
+        );
+    }
+    // Beside a service, a category's fields were not tried one by one.
+    let beside = rule("process_creation", "QueryName").replace(
+        "  product: windows\n",
+        "  product: windows\n  service: security\n",
+    );
     assert_eq!(
-        severity_of(&rule("eventlog", "Provider"), Dialect::HarfangLab, code),
+        severity_of(&beside, Dialect::HarfangLab, code),
         Some(Severity::Warning)
     );
     assert_eq!(
@@ -2465,6 +2483,11 @@ fn a_text_modifier_takes_a_string() {
             }
         }
     }
+    // Only a network is written another way than quoted.
+    assert_eq!(
+        errors("Image|contains: 10", Dialect::Standard),
+        ["sigma_modifier_combination `contains` takes a string, not an integer: quote the value"]
+    );
     assert_eq!(
         errors("Image|cidr: 10", Dialect::HarfangLab),
         [

@@ -1025,7 +1025,7 @@ fn check_rule_files(
                     .as_ref()
                     .ok()
                     .and_then(|bytes| crate::queries::decode(bytes).ok())
-                    .map(|text| profiles.check_object(&text))
+                    .map(|text| profiles.check_object_alone(&text))
                     .unwrap_or_default();
                 // The bytes only say why a file has no query: not kept for the rest.
                 let bytes = found.is_empty().then_some(bytes);

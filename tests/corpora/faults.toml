@@ -23,16 +23,9 @@ threats = 120
 objectives = 60
 rules = 700
 
-# Kinds whose expectation is right and whose run is not: a defect of the
-# product, each with the reason. `faults --check` prints them, and fails when one
-# passes, so the entry goes with the fix.
-[[known_failure]]
-kind = "google-secops-rule-name"
-reason = "a second yaral_parse_error, on the correct `events:` key: the engine parses the rule deploy assembles, whose header the bad name breaks"
-
-[[known_failure]]
-kind = "google-secops-meta-key"
-reason = "a second yaral_parse_error, on the correct `events:` key: the engine parses the rule deploy assembles, whose header the bad meta key breaks"
+# A `[[known_failure]]` (`kind`, `reason`) names a kind whose expectation is
+# right and whose run is not: a defect of the product. `faults --check` prints
+# them, and fails when one passes, so the entry goes with the fix. None today.
 
 [[kind]]
 id = "uuid-invalid-rule"

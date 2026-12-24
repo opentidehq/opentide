@@ -184,11 +184,19 @@ fn shard(ws: &Path, uuid: &str) -> PathBuf {
 
 /// `opentide --json <words>` from *cwd*: the exit code and the document.
 fn opentide(cwd: &Path, words: &[&str]) -> (i32, Value) {
-    let ran = Cli::at(cwd)
+    opentide_with(cwd, words, &[])
+}
+
+/// [`opentide`] with the CI variables *place* set.
+fn opentide_with(cwd: &Path, words: &[&str], place: &[(&str, &str)]) -> (i32, Value) {
+    let cli = Cli::at(cwd)
         .home()
         .env("ACME_URL", "http://127.0.0.1:9")
-        .env("ACME_TOKEN", "acme-test-token")
-        .run(&[&["--json"], words].concat());
+        .env("ACME_TOKEN", "acme-test-token");
+    let cli = place
+        .iter()
+        .fold(cli, |cli, (name, value)| cli.env(name, *value));
+    let ran = cli.run(&[&["--json"], words].concat());
     (ran.code, ran.json())
 }
 
@@ -314,6 +322,42 @@ fn a_plugin_deploy_creates_updates_disables_and_deletes_from_deployment_state() 
     assert_eq!(code, 0, "{document}");
     assert!(sent(RULE).is_empty(), "{document}");
     assert_eq!(document["results"][0]["status"], "skipped", "{document}");
+}
+
+/// A plugin never adopts by marker, so a removal that nothing binds has no
+/// rule to keep for the production run: a pull request's dry run does not
+/// plan it as kept, as it does a built-in's marked rule.
+#[test]
+fn a_pull_requests_dry_run_keeps_no_unbound_plugin_removal_for_its_marker() {
+    let (_scratch, ws) = workspace();
+    edit(
+        &ws,
+        "status: STAGING\n    query",
+        "status: REMOVED\n    query",
+    );
+    let (code, plan) = opentide_with(
+        &ws,
+        &[
+            "deploy",
+            "--platform",
+            "acme",
+            "--strategy",
+            "RELEASE",
+            "--file",
+            rule_file(&ws).to_str().unwrap(),
+            "--dry-run",
+        ],
+        &[
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", "pull_request"),
+        ],
+    );
+    assert_eq!(code, 0, "{plan}");
+    let row = &plan["changes"][0];
+    assert_eq!(row["action"], "delete", "{plan}");
+    assert!(row.get("kept").is_none(), "{plan}");
+    assert!(!plan.to_string().contains("by its marker"), "{plan}");
+    assert!(sent(RULE).is_empty(), "a dry run sends nothing");
 }
 
 #[test]

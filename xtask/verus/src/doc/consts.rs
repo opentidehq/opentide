@@ -423,6 +423,10 @@ mod tests {
             text.contains("```rust\\n// verusdoc_special_attr ensures\\nROWS@.len() == 2,\\n```")
         );
         assert!(text.contains("Row { id: \"b\" }];\n    \n    rows\n};\n"));
+        // The contract follows the const's own docs and attributes: their first line stays its
+        // summary.
+        assert!(text.contains("/// The rows.\n#[verifier::external_body]\n#[doc = "));
+        assert!(text.contains("```\\n\"] pub exec const ROWS"));
         // Everything after the const stays as it is.
         let rest = |text| {
             str::split_once(text, "spec const BOUND")
@@ -431,6 +435,31 @@ mod tests {
                 .to_owned()
         };
         assert_eq!(rest(&text), rest(SOURCE));
+    }
+
+    #[test]
+    fn a_const_in_a_module_is_rewritten_as_one_at_the_top_of_a_file_is() {
+        let source = r#"mod around {
+    verus! {
+    exec const OUTER: usize ensures OUTER == 2 { 2 }
+    }
+}
+
+verus! {
+mod within {
+    exec const INNER: usize ensures INNER == 3 { 3 }
+}
+}
+"#;
+        let (text, consts) = rewrite(source).unwrap().unwrap();
+        assert_eq!(
+            consts,
+            [
+                shown("OUTER", &["OUTER == 2"]),
+                shown("INNER", &["INNER == 3"])
+            ]
+        );
+        assert_eq!(text.matches(MARKER).count(), 2);
     }
 
     #[test]

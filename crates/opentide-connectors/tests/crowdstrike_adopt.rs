@@ -1265,30 +1265,60 @@ async fn a_rule_deleted_in_the_run_is_not_found_by_its_marker_after() {
 /// again. The adoption creates it again; it never addresses the gone id.
 #[tokio::test]
 async fn a_rule_found_gone_in_the_run_is_not_found_by_its_marker_after() {
+    // By its id alone, and by a delete that names its marker and is done
+    // without a lookup (deployment 1.20).
+    for delete in [
+        DeployRequest::delete(CREATED),
+        DeployRequest::delete(CREATED)
+            .marked(UUID, Vec::new())
+            .without_gone_lookup(),
+    ] {
+        let run = Run::new().await;
+        let platform = run.platform();
+        run.send(&platform, &adoption(Operation::Create))
+            .await
+            .unwrap();
+        run.state
+            .lock()
+            .unwrap()
+            .rules
+            .retain(|(id, _)| id != CREATED);
+        let gone = run.send(&platform, &delete).await.unwrap();
+        assert!(gone.gone());
+        run.send(&platform, &adoption(Operation::Create))
+            .await
+            .unwrap();
+        let calls = run.calls().await;
+        let count = |what: &str| calls.iter().filter(|call| *call == what).count();
+        assert_eq!(
+            (count("POST"), count(&format!("DELETE {CREATED}"))),
+            (2, 1),
+            "{calls:?}"
+        );
+        assert_eq!(calls.last().map(String::as_str), Some("POST"), "{calls:?}");
+    }
+}
+
+/// #4507: a listing the run read earlier holds the recorded rule, which the
+/// single read then lacks. The tenant is listed again, and a rule it still
+/// lists is not created a second time.
+#[tokio::test]
+async fn a_recorded_rule_an_earlier_listing_holds_is_listed_again_before_it_counts_as_gone() {
     let run = Run::new().await;
+    run.hold(STALE, &described(UUID));
     let platform = run.platform();
-    run.send(&platform, &adoption(Operation::Create))
+    run.send(&platform, &adopting(OTHER_UUID, Operation::Create))
         .await
         .unwrap();
-    run.state
-        .lock()
-        .unwrap()
-        .rules
-        .retain(|(id, _)| id != CREATED);
-    let gone = run
-        .send(&platform, &DeployRequest::delete(CREATED))
+    run.state.lock().unwrap().hide_first_read_of = Some(STALE.to_owned());
+    let error = run
+        .send(&platform, &recorded(STALE, Operation::Update))
         .await
-        .unwrap();
-    assert!(gone.gone());
-    run.send(&platform, &adoption(Operation::Create))
-        .await
-        .unwrap();
+        .unwrap_err();
+    assert_eq!(error.failure.code, crowdstrike::RULE_LOOKUP_FAILED);
+    assert_eq!(error.failure.field("rule_id"), Some(STALE));
     let calls = run.calls().await;
     let count = |what: &str| calls.iter().filter(|call| *call == what).count();
-    assert_eq!(
-        (count("POST"), count(&format!("DELETE {CREATED}"))),
-        (2, 1),
-        "{calls:?}"
-    );
-    assert_eq!(calls.last().map(String::as_str), Some("POST"), "{calls:?}");
+    // The one `POST` is the other rule's.
+    assert_eq!((count("LIST"), count("POST")), (2, 1), "{calls:?}");
 }

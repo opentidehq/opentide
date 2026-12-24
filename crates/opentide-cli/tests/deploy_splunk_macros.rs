@@ -1512,7 +1512,8 @@ fn holders(record: &Value) -> Vec<u64> {
 
 /// splunk-macros 1.2, "Pull-request staging": a pull request's create is
 /// recorded in the tenant's inflight record with its change, never in the
-/// state file.
+/// state file. A macro it creates is not one it adopted, and is not logged
+/// as `splunk_macro_adopted`.
 #[test]
 fn a_pull_request_run_creates_a_macro_and_records_it_with_its_change() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
@@ -1536,6 +1537,7 @@ fn a_pull_request_run_creates_a_macro_and_records_it_with_its_change() {
     assert!(entry["updated"].is_string(), "{record}");
     assert_eq!(holders(&record), [42]);
     assert!(entry["changes"][0].get("version").is_none(), "{record}");
+    assert!(!err.contains("splunk_macro_adopted"), "{err}");
 }
 
 /// A rerun, or another change, binds the macro its record names, logs

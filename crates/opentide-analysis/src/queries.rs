@@ -418,6 +418,31 @@ impl Profiles {
         one_secops_rule(checked)
     }
 
+    /// [`Profiles::check_object`] for a caller that runs no schema check of
+    /// the object (`opentide validate query`, MCP `validate_query`): a Google
+    /// SecOps rule whose `name` or `meta` deploy cannot write is reported with
+    /// the rule, by the block's own code (#4676).
+    pub fn check_object_alone(&self, text: &str) -> Vec<CheckedQuery> {
+        let mut checked = self.check_object(text);
+        let Some(rule) = checked
+            .iter_mut()
+            .find(|query| query.platform == crate::tide::google_secops::PLATFORM)
+        else {
+            return checked;
+        };
+        let text = universal_newlines(text);
+        let lines = LineStarts::new(&text);
+        let styles = crate::tide::ShownStyles::new(&text);
+        rule.findings.extend(
+            crate::tide::google_secops::header(&text)
+                .into_iter()
+                .map(|diagnostic| finding_in(&text, &lines, &styles, diagnostic)),
+        );
+        rule.findings
+            .sort_by_key(|finding| (finding.line, finding.column));
+        checked
+    }
+
     /// [`check_query_at`] with these profiles' declared datasets.
     pub fn check_query(
         &self,
@@ -1573,6 +1598,58 @@ mod tests {
                 .all(|query| query.platform != "google_secops"),
             "{queries:?}"
         );
+    }
+
+    /// `validate query` runs no schema check: a header deploy cannot write is
+    /// its finding, once, by the block's code. `validate` has the schema check
+    /// for it, so the queries check stays silent (#4676).
+    #[test]
+    fn a_bad_google_secops_header_is_found_by_a_query_check_alone() {
+        let rule = |header: &str| {
+            format!(
+                "name: A\nconfigurations:\n  google_secops:\n{header}    events: |\n      \
+                 $e.metadata.event_type = \"USER_LOGIN\"\n    outcome: |\n      \
+                 $risk_score = 10\n    condition: |\n      $e\n"
+            )
+        };
+        let profiles = Profiles {
+            host: MemoryWorkspace { files: Vec::new() },
+            datasets: crate::Datasets::of_workspace(None).unwrap(),
+            visibility_problem: None,
+            graylog_tenants: Vec::new(),
+            sysdig_tenants: None,
+            falco_definitions: None,
+            splunk_macros: None,
+        };
+        let good = rule("    name: a_rule\n    meta:\n      team: x\n");
+        assert_eq!(profiles.check_object_alone(&good)[0].findings, []);
+        for (header, code, field, line) in [
+            (
+                "    name: not a name 1!\n",
+                "google_secops_rule_name",
+                &["configurations", "google_secops", "name"][..],
+                4,
+            ),
+            (
+                "    meta:\n      bad key: x\n",
+                "google_secops_meta_key",
+                &["configurations", "google_secops", "meta", "bad key"][..],
+                5,
+            ),
+        ] {
+            let text = rule(header);
+            assert_eq!(profiles.check_object(&text)[0].findings, [], "{header}");
+            // On CRLF line endings too: the place is counted in the text read.
+            for text in [text.clone(), text.replace('\n', "\r\n")] {
+                let checked = profiles.check_object_alone(&text);
+                assert_eq!(checked.len(), 1, "{checked:?}");
+                assert_eq!(checked[0].errors(), 1, "{checked:?}");
+                let found = &checked[0].findings[0];
+                assert_eq!(found.code, code);
+                assert_eq!(found.field_path, field);
+                assert_eq!(found.line, line, "{found:?}");
+            }
+        }
     }
 
     #[test]

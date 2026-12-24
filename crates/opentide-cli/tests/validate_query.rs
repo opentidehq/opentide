@@ -467,6 +467,45 @@ fn google_secops_sections_and_yaral_files_are_checked_offline() {
     assert_eq!(yl2.json()["queries"][0]["language"], "yaral");
 }
 
+/// A rule name or `meta` key deploy cannot write fails `validate query`, and
+/// `validate`, with the block's own code and no parse error beside it (#4676).
+#[test]
+fn a_bad_google_secops_header_is_one_finding_in_both_commands() {
+    let (_scratch, ws) = corpus();
+    let file = ws.join("objects/rules/secops.yaml");
+    for (header, code) in [
+        ("name: not a name 1!", "google_secops_rule_name"),
+        ("meta: {bad key: x}", "google_secops_meta_key"),
+    ] {
+        std::fs::write(
+            &file,
+            format!(
+                "name: Secops rule\nmetadata:\n  uuid: 00000000-0000-4000-8003-0000000005ec\n  \
+                 schema: rule::1.1\n  version: 1\n  created: 2026-01-01\n  modified: \
+                 2026-01-02\n  tlp: clear\ndescription: d\nconfigurations:\n  google_secops:\n    \
+                 status: STAGING\n    {header}\n    events: |\n      $a.metadata.event_type = \
+                 \"USER_LOGIN\"\n    outcome: |\n      $risk_score = 40\n    condition: |\n      \
+                 $a\n"
+            ),
+        )
+        .unwrap();
+        let path = file.to_str().unwrap();
+        for words in [
+            &["--json", "validate", "query", "--file", path][..],
+            &["--json", "validate"][..],
+        ] {
+            let ran = opentide(&ws, words, &[]);
+            assert_eq!(ran.code, 1, "{words:?}: {}", ran.stdout);
+            assert!(ran.stdout.contains(code), "{words:?}: {}", ran.stdout);
+            assert!(
+                !ran.stdout.contains("yaral_parse_error"),
+                "{words:?}: {}",
+                ran.stdout
+            );
+        }
+    }
+}
+
 #[test]
 fn exabeam_sequences_and_exabeam_files_are_checked_offline() {
     let (_scratch, ws) = corpus();
