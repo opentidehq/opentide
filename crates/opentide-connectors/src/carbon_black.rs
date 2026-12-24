@@ -34,7 +34,7 @@ use crate::{HttpSettings, Secret};
 mod retire;
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "carbon_black_cloud";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::CarbonBlackCloud.as_str();
 
 /// How long between two polls of a running search (`time.sleep(.5)`).
 pub const POLL_DELAY: Duration = Duration::from_millis(500);

@@ -34,7 +34,7 @@ use vstd::std_specs::char::is_white_space;
 use vstd::string::StrSliceExecFns;
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "bitdefender";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Bitdefender.as_str();
 
 /// The platform's display name, in a failure's message.
 pub const DISPLAY: &str = "Bitdefender GravityZone";

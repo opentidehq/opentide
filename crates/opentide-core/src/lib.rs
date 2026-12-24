@@ -4810,6 +4810,8 @@ pub mod codes {
             => "A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores; `opentide deploy` and its dry run refuse the rule.";
         HARFANGLAB_YARA_CONTEXT = "harfanglab_yara_context"
             => "A HarfangLab YARA rule's meta context is not a comma-joined list, without blanks, of file, memory, file.pe, file.elf, file.macho, file.pdf, process and thread.";
+        HARFANGLAB_UNKNOWN_SETTING = "harfanglab_unknown_setting"
+            => "A HarfangLab action, maturity or confidence is none of the words opentide knows, so the rule deploys as Alert, Experimental or Moderate instead.";
         HARFANGLAB_BLOCK_NOT_STABLE = "harfanglab_block_not_stable"
             => "A HarfangLab rule blocks or quarantines but its maturity is not Stable, so the agent only alerts.";
 

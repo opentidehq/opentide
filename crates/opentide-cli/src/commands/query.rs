@@ -22,7 +22,7 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::credentials::{self, Mode as Resolve};
 use opentide_connectors::{ConnectorError, Environment, HttpClient, HttpSettings, Tenant};
-use opentide_schema::platforms::PlatformKey;
+use opentide_schema::platforms::{PlatformId, PlatformKey};
 use tokio_util::sync::CancellationToken;
 
 use super::query_rule::RuleQuery;
@@ -803,7 +803,7 @@ fn run_on_tenant(
     // Google SecOps reads Application Default Credentials from the command's
     // environment, not the process's.
     let secops = opentide_connectors::google_secops::GoogleSecops::new(environment.clone());
-    let found = if platform == "google_secops" {
+    let found = if platform == PlatformId::GoogleSecops.as_str() {
         Some(&secops as &dyn opentide_connectors::connector::QueryRunner)
     } else {
         registry

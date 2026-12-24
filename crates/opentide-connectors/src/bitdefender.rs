@@ -64,7 +64,7 @@ use crate::reply::{Member, object_or_none};
 use crate::retry::{Attempt, RetryPolicy};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "bitdefender";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Bitdefender.as_str();
 
 /// The Incidents API's JSON-RPC endpoint, under the tenant's `url`.
 pub const API_PATH: &str = "/v1.0/jsonrpc/incidents";
