@@ -1070,6 +1070,58 @@ fn cps_names_after_a_step_that_makes_fields_are_not_read() {
     no_field_finding("#Vendor=okta | join({#repo=x}, field=a, include=[b]) | process.nmae=1");
 }
 
+/// A join changes the fields after it, not the ones its subquery reads (#4775).
+#[test]
+fn a_subquery_s_fields_are_read_in_every_function_that_takes_one() {
+    for source in [
+        "join({ #Vendor=okta process.nmae=x }, field=aid)",
+        "join(query={ #Vendor=okta process.nmae=x }, field=aid)",
+        "#event_simpleName=ProcessRollup2 | join({ #Vendor=okta | process.nmae=x }, field=aid)",
+        // An anti-join: the `!` negates the join, not the pin in it.
+        "#Vendor=aws | !join({ #Vendor=okta process.nmae=x }, field=aid)",
+        "join({ #Vendor=okta | join({ #repo=x }, field=a) }, field=b) | join({ #Vendor=okta process.nmae=x }, field=c)",
+        "join({ a=1 | join({ #Vendor=okta process.nmae=x }, field=b) }, field=c)",
+        "defineTable(query={ #Vendor=okta process.nmae=x }, include=[a], name=\"t\")",
+        "correlate(a: { #Vendor=okta process.nmae=x }, b: { #repo=base_sensor process.nmae=x }, within=1h)",
+        // The rows of a self-join are the query's.
+        "#Vendor=okta | selfJoin(field=[aid], where=[{ process.nmae=x }, { user.name=y }])",
+        "selfJoin(field=[aid], where=[{ #Vendor=okta process.nmae=x }, { user.nmae=y }])",
+        // What the query pins after the subquery is still its own.
+        "#Vendor=okta process.nmae=x | join({ #event_simpleName=DnsRequest }, field=aid)",
+    ] {
+        cps_hit(source, "process.name");
+    }
+    for source in [
+        "join({ #event_simpleName=DataEgress | size=1 }, field=aid)",
+        "#Vendor=okta | join({ #event_simpleName=DataEgress | size=1 }, field=aid)",
+        "#event_simpleName=DataEgress | selfJoin(field=[aid], where=[{ size=1 }, { a=2 }])",
+    ] {
+        let found = field_findings(source);
+        assert_eq!(found.len(), 1, "{source}: {found:?}");
+        assert_eq!(found[0].0, codes::CQL_EVENT_FIELD_NEAR_MISS, "{source}");
+    }
+}
+
+#[test]
+fn a_subquery_is_read_by_its_own_data_and_its_own_steps() {
+    // The pins of one query say nothing of the other's data.
+    no_field_finding("#Vendor=okta | join({ process.nmae=x }, field=aid)");
+    no_field_finding("process.nmae=x | join({ #Vendor=okta }, field=aid)");
+    no_field_finding("#Vendor=okta | join({ not #Vendor=okta process.nmae=x }, field=aid)");
+    no_field_finding(
+        "#Vendor=okta | join({ #event_simpleName=ProcessRollup2 process.nmae=x }, field=aid)",
+    );
+    // A step of the subquery that brings in fields, and one before a self-join.
+    no_field_finding("join({ #Vendor=okta | parseJson() | process.nmae=x }, field=aid)");
+    no_field_finding(
+        "#Vendor=okta | parseJson() | selfJoin(field=[aid], where=[{ process.nmae=x }, { a=1 }])",
+    );
+    // After the call the fields are the join's.
+    no_field_finding("join({ #Vendor=okta }, field=aid) | #Vendor=okta process.nmae=x");
+    // A name one of the queries makes may be the other's.
+    no_field_finding("process.nmae := 1 | join({ #Vendor=okta process.nmae=x }, field=aid)");
+}
+
 #[test]
 fn cps_vendor_tag_metadata_and_custom_names_are_never_reported() {
     no_field_finding("#Vendor=okta Vendor.process.nmae=x");

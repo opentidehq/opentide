@@ -671,6 +671,7 @@ fn stages(
     }
     let mut broken = BrokenOwners::new(index, errors);
     for node in &index.nodes {
+        subsearch_without_command(node, &mut broken, lines, out);
         if let Some((name, what, error)) = empty_command(node)
             && !in_broken_pipeline(node, &mut broken)
         {
@@ -766,6 +767,52 @@ fn command_without_pipe(
             lines.range(shown(first.text_range())),
         )
         .with_suggestion(format!("| {name}")),
+    );
+}
+
+/// `append [ index=main error ]`: Splunk adds the implied `search` to a query
+/// only. The first word of a subsearch runs as a command, with a `|` before
+/// it or not, so terms there fail the whole search (measured on Splunk 10:
+/// `Unknown search command 'index'.`, and `Missing a search command before
+/// '"'` for a quoted one). A macro at the head may hold the command.
+fn subsearch_without_command(
+    node: &SyntaxNode,
+    broken: &mut BrokenOwners<'_>,
+    lines: &LineIndex<'_>,
+    out: &mut Vec<Diagnostic>,
+) {
+    let Some(search) = ast::Subsearch::cast(node.clone())
+        .and_then(|subsearch| subsearch.pipeline()?.stages().next())
+    else {
+        return;
+    };
+    let ast::Stage::BareSearch(search) = search else {
+        return;
+    };
+    let Some(first) = search.search_items().next() else {
+        return;
+    };
+    if matches!(first, ast::SearchItem::MacroCall(_)) || broken.has_error(node) {
+        return;
+    }
+    let Some(token) = first
+        .syntax()
+        .descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .find(|token| !trivia(token.kind()))
+    else {
+        return;
+    };
+    let word = quoted(token.text());
+    out.push(
+        Diagnostic::error(
+            codes::SPL_UNKNOWN_COMMAND,
+            format!(
+                "a subsearch must start with a command: Splunk takes `{word}` for one, and the search fails; write `search` before these terms"
+            ),
+            lines.range(shown(token.text_range())),
+        )
+        .with_suggestion(format!("search {}", token.text())),
     );
 }
 

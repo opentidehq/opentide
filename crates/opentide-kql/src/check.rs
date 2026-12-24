@@ -13,6 +13,7 @@ use crate::{
     Catalog, CatalogRef, Hir, HirOp, TYPED_LITERAL_TYPES, ast, check_table_named, declares_exactly,
     overlay_catalog_captures, perf, schema,
 };
+use foldhash::{HashSet, HashSetExt};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, codes, suggest};
 use opentide_highlight::{HighlightSpec, HighlightToken, tokens_in};
 use opentide_parse::SyntaxError;
@@ -308,26 +309,60 @@ fn same_catalog(a: &CatalogRef, b: &CatalogRef) -> bool {
     }
 }
 
-/// The tabular expressions of the query, in source order, as the
-/// performance checks read them; none in a query that does not parse
+/// The tabular expressions of the query and the subqueries of its `fork`,
+/// `partition`, `mv-apply` and `facet`, in source order, as the performance
+/// checks read them; none in a query that does not parse
 /// (`clean`), whose operators recovery may have made of fragments: broken
 /// input gets no performance hint (the text-based scope checks still run).
 fn pipelines(nodes: &[SyntaxNode], clean: bool) -> Vec<perf::Pipeline> {
-    nodes
-        .iter()
-        .filter(|_| clean)
-        .filter_map(|n| ast::TabularExpression::cast(n.clone()))
-        .map(|expr| perf::Pipeline {
-            span: span(expr.syntax()),
-            ops: expr
-                .tabular_operators()
-                .map(|op| perf::Op {
-                    kind: legacy_kind(op.syntax().kind()),
-                    span: span(op.syntax()),
-                })
-                .collect(),
-        })
-        .collect()
+    if !clean {
+        return Vec::new();
+    }
+    // The operators that read their pipeline's rows as its source gives them,
+    // where they hold a subquery. A pipeline comes before its subqueries.
+    let mut first: HashSet<rowan::TextRange> = HashSet::new();
+    let mut out = Vec::new();
+    for node in nodes {
+        let (operators, place) = if let Some(expr) = ast::TabularExpression::cast(node.clone()) {
+            (expr.tabular_operators(), perf::Place::Query)
+        } else if let Some(subquery) = ast::Subquery::cast(node.clone()) {
+            let of_source = node
+                .ancestors()
+                .skip(1)
+                .find(|n| ast::TabularOperator::can_cast(n.kind()))
+                .is_some_and(|operator| first.contains(&operator.text_range()));
+            let place = perf::Place::Subquery { of_source };
+            (subquery.tabular_operators(), place)
+        } else {
+            continue;
+        };
+        let mut ops = Vec::new();
+        for op in operators {
+            let kind = op.syntax().kind();
+            if ops.is_empty()
+                && place.of_source()
+                && matches!(
+                    kind,
+                    K::FORK_OPERATOR
+                        | K::PARTITION_OPERATOR
+                        | K::MV_APPLY_OPERATOR
+                        | K::FACET_OPERATOR
+                )
+            {
+                first.insert(op.syntax().text_range());
+            }
+            ops.push(perf::Op {
+                kind: legacy_kind(kind),
+                span: span(op.syntax()),
+            });
+        }
+        out.push(perf::Pipeline {
+            span: span(node),
+            place,
+            ops,
+        });
+    }
+    out
 }
 
 /// The HIR (`opentide_kql::lower`): the `let`s, the first source, and every

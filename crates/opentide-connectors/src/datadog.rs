@@ -1213,7 +1213,8 @@ pub const NEW_VALUE_DEFAULTS: [(&str, i64); 2] = [
 
 /// The compiled body with the defaults Datadog holds for what it leaves out
 /// written in (RFC §8.2, "absent equals default"): every query's
-/// `hasOptionalGroupByFields: false`, `groupSignalsBy: []`, an impossible
+/// `hasOptionalGroupByFields: false`, `groupSignalsBy: []`,
+/// `schedulingOptions: null`, `calculatedFields: []`, an impossible
 /// travel rule's `detectIpTransition: false`, an anomaly rule's
 /// [`ANOMALY_DEFAULTS`] and a new value rule's [`NEW_VALUE_DEFAULTS`], each
 /// with `instantaneousBaseline: false`. The comparison reads it, so a value
@@ -1258,14 +1259,15 @@ pub fn with_defaults(compiled: &Json) -> Json {
             }
         }
     }
-    // A `PUT` that leaves a schedule out keeps it: a rule without one clears
-    // it (RFC 0031, probed).
-    if !fields.contains_key("schedulingOptions") {
-        fields.insert("schedulingOptions".to_owned(), Json::Null);
-        fields
-            .entry("calculatedFields".to_owned())
-            .or_insert_with(|| Json::Array(Vec::new()));
-    }
+    // A `PUT` keeps what it leaves out (RFC 0031, probed on a schedule): a
+    // rule without a schedule, or without calculated fields, clears each,
+    // whether or not it has the other (#4778).
+    fields
+        .entry("schedulingOptions".to_owned())
+        .or_insert(Json::Null);
+    fields
+        .entry("calculatedFields".to_owned())
+        .or_insert_with(|| Json::Array(Vec::new()));
     fields
         .entry("groupSignalsBy".to_owned())
         .or_insert_with(|| Json::Array(Vec::new()));
@@ -1667,7 +1669,9 @@ async fn run(
             outcome.failure = Some(rule_failure(failure)?);
             return Ok(());
         }
-        update_body(&rule.body, version)
+        let mut body = update_body(&rule.body, version);
+        clear_held(&mut body, &outcome.changed);
+        body
     };
     outcome.calls.push("PUT");
     let reply = match session.update_rule(rule_id, &Json::Object(body)).await {
@@ -1727,6 +1731,18 @@ pub fn update_body(compiled: &Json, version: Json) -> Object {
     body.shift_remove("type");
     body.insert("version".into(), version);
     body
+}
+
+/// Empties the third-party cases the tenant's rule holds and the compiled
+/// rule has none of (`changed` names them): the rule used to be a third-party
+/// rule. A `PUT` that left them out would keep them, and every deploy would
+/// find the same difference again (#4778). They are sent only then, not on
+/// every update as [`with_defaults`] does: no probe says that Datadog takes
+/// the key on a rule that never had any.
+fn clear_held(body: &mut Object, changed: &[&'static str]) {
+    if changed.contains(&"thirdPartyCases") && !body.contains_key("thirdPartyCases") {
+        body.insert("thirdPartyCases".into(), Json::Array(Vec::new()));
+    }
 }
 
 fn missing(rule_id: &str) -> Event {

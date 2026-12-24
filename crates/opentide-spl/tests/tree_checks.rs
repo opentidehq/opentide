@@ -131,6 +131,59 @@ mod stages {
         }
     }
 
+    /// Splunk 10 fails each of these: `Unknown search command 'index'.`, or
+    /// `Missing a search command before '"'`.
+    #[test]
+    fn a_subsearch_that_starts_with_search_terms_is_an_error_with_a_fix() {
+        for (body, first) in [
+            ("index=b error", "index"),
+            ("| index=b error", "index"),
+            ("index!=b", "index"),
+            ("sourcetype IN (a, b) | head 1", "sourcetype"),
+            ("NOT error | head 1", "NOT"),
+            ("\"error\"", "\"error\""),
+            ("(index=b)", "("),
+            ("* | head 1", "*"),
+            ("TERM(error)", "TERM"),
+        ] {
+            for (before, after) in [
+                ("index=a | append [ ", " ]"),
+                ("index=a [", "] | stats count"),
+                ("index=a | join host [ search index=c | append [ ", " ] ]"),
+            ] {
+                let src = format!("{before}{body}{after}");
+                let d = only(&src, codes::SPL_UNKNOWN_COMMAND);
+                assert_eq!(d.severity, Severity::Error, "{src}");
+                let start = src.find(body).unwrap() + body.find(first).unwrap();
+                let at = usize::try_from(d.range.start.character).unwrap();
+                assert_eq!(at, start, "{src}");
+                assert_eq!(d.suggestion, Some(format!("search {}", first)), "{src}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_subsearch_that_starts_with_a_command_or_a_macro_is_sound() {
+        for src in [
+            "index=a [ search index=b | fields host ]",
+            "index=a [ | search index=b | fields host ]",
+            // Splunk runs the word, with a `|` or not (#4776).
+            "index=a | append [ stats count by host ]",
+            "index=a [ inputlookup t.csv | fields host ]",
+            "index=a [ `events` ]",
+            "index=a [ `events` error | fields host ]",
+            "index=a | foreach * [ eval <<FIELD>>=1 ]",
+        ] {
+            let found = analyze(src).diagnostics;
+            assert!(
+                !found
+                    .iter()
+                    .any(|d| d.severity == Severity::Error || d.code == codes::SPL_UNKNOWN_COMMAND),
+                "{src}: {found:?}"
+            );
+        }
+    }
+
     #[test]
     fn searches_that_look_for_words_are_not_commands_without_pipe() {
         for src in [
