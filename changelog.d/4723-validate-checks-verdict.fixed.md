@@ -1,0 +1,1 @@
+- **`opentide validate` names the check that failed** ([#4723](https://github.com/opentidehq/opentide/issues/4723)). With `drift_policy_invalid`, `yaral_section_alias`, `yara_signature_alias`, or `missing_uuid` under `--check queries`, it exited 1 while every entry of `checks` said `passed`.

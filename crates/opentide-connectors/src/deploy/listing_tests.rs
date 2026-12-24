@@ -477,3 +477,45 @@ async fn a_rule_answered_not_found_is_judged_by_a_listing_begun_after() {
         (Some(vec!["f"]), 1)
     );
 }
+
+/// #4724: a rule answered not found is not dropped from the listing: the
+/// tenant is listed again, and the lookup reads what it then holds.
+#[tokio::test]
+async fn a_doubted_rule_is_found_or_not_as_the_tenant_lists_it_again() {
+    let listings = Rules::default();
+    // Nothing kept: nothing to doubt.
+    listings.doubt("t", "a");
+    load(&listings, "t", &["a", "b"]).await;
+    // One the listing does not hold is no reason to list again.
+    listings.doubt("t", "c");
+    assert_eq!(kept(&listings, "t").await, ["a", "b"]);
+    listings.doubt("t", "a");
+    let failed = listings.get("t", || async { Err("refused") }).await;
+    assert_eq!(failed, Err("refused"));
+    assert_eq!(load(&listings, "t", &["b"]).await, ["b"]);
+    assert_eq!(kept(&listings, "t").await, ["b"]);
+    // Another rule's later answer lists the tenant again too.
+    listings.doubt("t", "b");
+    assert_eq!(load(&listings, "t", &[]).await, [""; 0]);
+}
+
+/// Credentials that reach none of a tenant's rules list it once more, not
+/// once for each rule.
+#[tokio::test]
+async fn a_listing_read_again_that_holds_a_doubted_rule_serves_the_run() {
+    let listings = Rules::default();
+    load(&listings, "t", &["a", "b", "c"]).await;
+    listings.doubt("t", "a");
+    assert_eq!(
+        load(&listings, "t", &["a", "b", "c"]).await,
+        ["a", "b", "c"]
+    );
+    for id in ["a", "b", "c"] {
+        listings.doubt("t", id);
+        assert_eq!(kept(&listings, "t").await, ["a", "b", "c"]);
+    }
+    listings.invalidate("t");
+    load(&listings, "t", &["a"]).await;
+    listings.doubt("t", "a");
+    assert_eq!(load(&listings, "t", &[]).await, [""; 0]);
+}

@@ -880,9 +880,10 @@ impl GoogleSecops {
 /// under the rule's marker, so the rest of the run finds it; a create that
 /// failed after the rule was made (its run state could not be set) is noted
 /// too: the instance holds the rule all the same, and a retry in the run must
-/// adopt it, never make a second. When the rule *addressed* was deleted, or
-/// found gone, its id is dropped, so the rest of the run never addresses it;
-/// one the seam is about to look up is left for that lookup to judge (#4507).
+/// adopt it, never make a second. When the rule *addressed* was deleted,
+/// its id is dropped, so the rest of the run never addresses it; when it was
+/// answered not found, the tenant is listed again (#4724); one the seam is
+/// about to look up is left for that lookup to judge (#4507).
 async fn noted(
     sent: impl Future<Output = Result<Sent, DeployError>>,
     request: &DeployRequest,
@@ -892,8 +893,11 @@ async fn noted(
 ) -> Result<Sent, DeployError> {
     let sent = sent.await;
     if let Some(id) = &addressed {
+        if matches!(&sent, Ok(Sent::Gone(_))) && (lookup.is_none() || !looks_up_gone(request, id)) {
+            marked.doubt(tenant, id);
+        }
         let removed = match &sent {
-            Ok(Sent::Gone(_)) => lookup.is_none() || !looks_up_gone(request, id),
+            Ok(Sent::Gone(_)) => false,
             Ok(Sent::Done(done)) => {
                 // Gone, and created again under a new id by a request the
                 // seam does not look up.
