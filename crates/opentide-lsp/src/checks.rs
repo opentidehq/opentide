@@ -13,8 +13,8 @@ use opentide_workspace::validate::{
     ObjectMemo, Options as ValidateOptions, QueriesMode, Selection,
 };
 use opentide_workspace::{
-    Change, Diagnostic, FileSystem, MemoryFs, OpenError, Options, OsFs, Renamed, RootOptions,
-    Workspace,
+    Change, Crossed, Diagnostic, FileSystem, MemoryFs, OpenError, Options, OsFs, Renamed,
+    RootOptions, Workspace,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::io;
@@ -706,7 +706,7 @@ impl RootChecks {
                     // something that did.
                     let stale = invalidation.full
                         || invalidation.configuration
-                        || invalidation.cross_changed
+                        || invalidation.crossed == Crossed::Everything
                         || (invalidation.identity_changed && invalidation.renamed.is_none());
                     let now = match &invalidation.renamed {
                         _ if stale => Others::Stale,
@@ -715,6 +715,9 @@ impl RootChecks {
                     };
                     self.others = self.others.max(now);
                     self.dirty.extend(invalidation.changed);
+                    if let Crossed::Files(files) = invalidation.crossed {
+                        self.dirty.extend(files);
+                    }
                     self.dirty
                         .extend(invalidation.renamed.into_iter().flat_map(|to| to.restemmed));
                 }),
@@ -1157,10 +1160,10 @@ impl RootChecks {
         {
             let worded = files_that_may_word_a_name(workspace, &kept.found);
             self.dirty.extend(worded);
-            // Past this many, one run over every object is the cheaper one.
-            if self.dirty.len() > NARROWED.max(workspace.index().sources.len() / 4) {
-                self.others = Others::Stale;
-            }
+        }
+        // Past this many, one run over every object is the cheaper one.
+        if self.dirty.len() > NARROWED.max(workspace.index().sources.len() / 4) {
+            self.others = Others::Stale;
         }
         let kept = self.all.take().filter(|_| self.others != Others::Stale);
         let states_changed = std::mem::take(&mut self.states_changed) && kept.is_some();
@@ -1230,7 +1233,7 @@ impl RootChecks {
     }
 }
 
-/// How many files a rename may have checked again by themselves in any
+/// How many files an edit may have checked again by themselves in any
 /// workspace; in a larger one, a quarter of its files.
 const NARROWED: usize = 16;
 
@@ -2330,7 +2333,7 @@ mod tests {
             ),
             (
                 "the third rule takes the second's name",
-                false,
+                true,
                 Box::new(write(&third, with_block("3", "SHARED_NAME"))),
             ),
             (
@@ -2346,7 +2349,7 @@ mod tests {
             ),
             (
                 "the third rule names another again",
-                false,
+                true,
                 Box::new(write(&third, with_block("3", "other_name"))),
             ),
             (
@@ -2465,12 +2468,12 @@ mod tests {
             ),
             (
                 "the displaced file takes another rule's Exabeam name",
-                false,
+                true,
                 Box::new(write(&third, other(exabeam))),
             ),
             (
                 "the displaced file names another",
-                false,
+                true,
                 Box::new(write(&third, other(&exabeam.replace("One", "Another")))),
             ),
         ]

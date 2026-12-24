@@ -3824,7 +3824,10 @@ mod tests {
             let (writes, changes) = key_write(1, key_rule(1).replace("typed", "typed é"));
             let (done, _, steps) = k.edit("a keystroke in another rule", &writes, &changes);
             assert_eq!(steps, 6, "a keystroke in another rule");
-            assert!(!done.identity_changed && !done.cross_changed, "{done:?}");
+            assert!(
+                !done.identity_changed && done.crossed == crate::Crossed::Nothing,
+                "{done:?}"
+            );
         }
 
         fn renames(k: &mut Keystroke) {
@@ -3856,7 +3859,10 @@ mod tests {
             );
             let (writes, changes) = key_write(2, key_rule_with(2, "Règle é😀 2", &exabeam));
             let (done, found, _) = k.edit("an Exabeam name", &writes, &changes);
-            assert!(!done.identity_changed && done.cross_changed, "{done:?}");
+            assert!(
+                !done.identity_changed && done.crossed != crate::Crossed::Nothing,
+                "{done:?}"
+            );
             assert_eq!(key_codes(&found), key_set(&["exabeam_name_duplicate"]));
             let google = KEY_BLOCKS.replace(
                 "  google_secops:\n    enabled: true\n",
@@ -3909,7 +3915,10 @@ mod tests {
             );
             let (writes, changes) = key_write(1, key_rule_with(1, "Règle é😀 0", KEY_BLOCKS));
             let (done, _, _) = k.edit("a HarfangLab block of another kind", &writes, &changes);
-            assert!(!done.identity_changed && done.cross_changed, "{done:?}");
+            assert!(
+                !done.identity_changed && done.crossed != crate::Crossed::Nothing,
+                "{done:?}"
+            );
             assert_eq!(
                 k.ws.name_groups()
                     .harfanglab
@@ -3927,7 +3936,10 @@ mod tests {
             // name is written `7` either way, and its blocks are the same.
             let (writes, changes) = key_write(3, key_rule_with(3, "\"7\"", KEY_BLOCKS));
             let (done, found, _) = k.edit("a name that becomes text", &writes, &changes);
-            assert!(!done.identity_changed && done.cross_changed, "{done:?}");
+            assert!(
+                !done.identity_changed && done.crossed != crate::Crossed::Nothing,
+                "{done:?}"
+            );
             assert_eq!(key_codes(&found), key_set(&["graylog_title_duplicate"]));
             let (writes, changes) = key_write(3, key_rule(3));
             k.edit("the name a number again", &writes, &changes);

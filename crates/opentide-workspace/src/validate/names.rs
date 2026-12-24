@@ -128,11 +128,60 @@ pub(crate) struct Facts {
     datadog: bool,
 }
 
+impl Facts {
+    /// Whether the findings of the rule `other` may read these: a platform
+    /// gives both rules one name, compared as its table compares it.
+    pub(crate) fn share_a_name(&self, other: &Self) -> bool {
+        /// Whether both have a name and `key` makes them one.
+        fn same<T, K: PartialEq>(a: Option<&T>, b: Option<&T>, key: impl Fn(&T) -> K) -> bool {
+            a.zip(b).is_some_and(|(a, b)| key(a) == key(b))
+        }
+        // Every fact is named: one more has to be compared here, or said to
+        // be no name.
+        let Self {
+            uuid: _,
+            title,
+            exabeam,
+            google,
+            bitdefender,
+            carbon_black,
+            harfanglab,
+            datadog: _,
+        } = self;
+        same(title.as_ref(), other.title.as_ref(), String::clone)
+            || same(exabeam.as_ref(), other.exabeam.as_ref(), |name| {
+                exabeam::name_key(name)
+            })
+            || same(google.as_ref(), other.google.as_ref(), |name| {
+                advisories::name_key(name)
+            })
+            || same(bitdefender.as_ref(), other.bitdefender.as_ref(), |rule| {
+                rule.name.clone()
+            })
+            || same(carbon_black.as_ref(), other.carbon_black.as_ref(), |rule| {
+                rule.title.clone()
+            })
+            || same(harfanglab.as_ref(), other.harfanglab.as_ref(), Clone::clone)
+    }
+
+    /// Whether a reference to the rule reads the same of both (its UUID,
+    /// whether it has a Datadog block): they differ in names alone, and
+    /// [`Self::share_a_name`] says whom that reaches.
+    pub(crate) fn refer_alike(&self, other: &Self) -> bool {
+        self.uuid == other.uuid && self.datadog == other.datadog
+    }
+}
+
 /// [`Facts`] of a parse; `None` for one that did not load or has no root.
 pub(crate) fn facts(parsed: &Parsed) -> Option<Facts> {
     let Parsed::Document(document) = parsed else {
         return None;
     };
+    document_facts(document)
+}
+
+/// [`Facts`] of a document; `None` for one with no root.
+pub(crate) fn document_facts(document: &opentide_schema::node::Document) -> Option<Facts> {
     let root = document.root_node()?;
     Some(Facts {
         uuid: source_uuid(root).map(|uuid| uuid.to_string()),
@@ -144,4 +193,44 @@ pub(crate) fn facts(parsed: &Parsed) -> Option<Facts> {
         harfanglab: harfanglab::sent_name(root).map(|(kind, name)| (kind, name.to_owned())),
         datadog: datadog::has_block(root),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Facts, document_facts};
+
+    /// The facts of a rule named `title` with `block` under `configurations`.
+    fn facts(title: &str, block: &str) -> Facts {
+        let yaml = format!("name: {title}\nconfigurations:\n  {block}\n");
+        let document = opentide_schema::node::load(&yaml).unwrap_or_else(|e| panic!("{e:?}"));
+        document_facts(&document).unwrap_or_else(|| panic!("no root"))
+    }
+
+    /// Two rules share a name when one platform's table holds them under one:
+    /// compared as that platform compares it, and never across platforms.
+    #[test]
+    fn rules_share_a_name_as_each_platform_compares_it() {
+        let blocks = [
+            ("graylog: {enabled: true}", false),
+            ("exabeam: {enabled: true}", true),
+            ("google_secops: {enabled: true}", true),
+            ("bitdefender: {enabled: true}", false),
+            ("carbon_black_cloud: {enabled: true, query: x}", false),
+            ("harfanglab: {enabled: true, sigma: {}}", false),
+        ];
+        for (at, (block, folds)) in blocks.iter().enumerate() {
+            let one = facts("One", block);
+            assert!(one.share_a_name(&facts("One", block)), "{block}");
+            assert!(!one.share_a_name(&facts("Two", block)), "{block}");
+            assert_eq!(one.share_a_name(&facts("ONE", block)), *folds, "{block}");
+            for (other, (another, _)) in blocks.iter().enumerate() {
+                assert_eq!(
+                    one.share_a_name(&facts("One", another)),
+                    at == other,
+                    "{block} and {another}"
+                );
+            }
+        }
+        assert!(!facts("One", "sentinel: {}").share_a_name(&facts("One", "sentinel: {}")));
+    }
 }

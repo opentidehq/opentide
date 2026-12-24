@@ -127,19 +127,32 @@ pub struct Invalidation {
     /// it was: an object's UUID, family or name, a signal, or a UUID another
     /// file now shares. When it is not, an edit changes the findings of
     /// the files in `changed` alone, but for the cross-rule checks
-    /// ([`cross_changed`](Self::cross_changed)). Also set when a nested file
+    /// ([`crossed`](Self::crossed)). Also set when a nested file
     /// came, went or changed, or an object file became, stopped being or
     /// retargeted a symbolic link: a host that keys findings by the file a
     /// path resolves to checks every object again.
     pub identity_changed: bool,
-    /// What the cross-rule checks read of a rule of `changed` (the name each
-    /// platform gives it, whether it has the block another rule refers to) is
-    /// not what it was: the findings of other rules may change too. The rest
-    /// of a platform's block, its query included, is no other rule's.
-    pub cross_changed: bool,
+    /// The other files whose findings the cross-rule checks may change, for
+    /// what they read of the rules of `changed` is not what it was.
+    pub crossed: Crossed,
     /// Set when all of [`identity_changed`](Self::identity_changed) is the
     /// name of objects or signals: which other files that reaches.
     pub renamed: Option<Renamed>,
+}
+
+/// Which other files the cross-rule checks may have other findings on after an
+/// edit ([`Invalidation::crossed`]). A rule's platform block is no other
+/// rule's, its query included, but for the name the platform gives the rule
+/// and whether it has the block another rule refers to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Crossed {
+    /// None: the cross-rule checks read what they did.
+    #[default]
+    Nothing,
+    /// These: they had, or have now, a name of an edited rule's.
+    Files(Vec<PathBuf>),
+    /// Any file.
+    Everything,
 }
 
 /// What a change of nothing but names does to the other objects' findings
@@ -150,7 +163,7 @@ pub struct Invalidation {
 /// name of the signal a binding reuses. So a name another object has never
 /// makes or clears a finding, but for the file names lint expects
 /// ([`restemmed`](Self::restemmed)) and the names platforms compare across
-/// rules ([`Invalidation::cross_changed`]): a host that keeps findings checks
+/// rules ([`Invalidation::crossed`]): a host that keeps findings checks
 /// again the files of [`Invalidation::changed`], the ones below, and each
 /// file with a finding [`Self::may_word`] is true of.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1150,7 +1163,7 @@ impl Workspace {
             changed,
             identity_changed,
             // The caller compares what the cross-rule checks read.
-            cross_changed: false,
+            crossed: Crossed::Nothing,
             renamed,
         })
     }
@@ -1284,6 +1297,40 @@ impl Workspace {
             .get_or_init(|| crate::validate::has_duplicate_ids(&self.index))
     }
 
+    /// Which other rules read something of the files `edited` that is not what
+    /// it was, `before` being [`name_facts`] of them then.
+    fn crossed(
+        &self,
+        before: &BTreeMap<PathBuf, Option<names::Facts>>,
+        edited: &HashSet<PathBuf>,
+    ) -> Crossed {
+        let after = name_facts(&self.parsed, edited);
+        if *before == after {
+            return Crossed::Nothing;
+        }
+        let mut changed: Vec<&names::Facts> = Vec::new();
+        for (path, now) in &after {
+            match (before.get(path).and_then(Option::as_ref), now) {
+                (Some(then), Some(now)) if then == now => {}
+                (Some(then), Some(now)) if then.refer_alike(now) => changed.extend([then, now]),
+                // A file that came or went as a rule, or that others refer to.
+                _ => return Crossed::Everything,
+            }
+        }
+        if before.len() != after.len() {
+            return Crossed::Everything;
+        }
+        let edited = Reread::of(edited);
+        let shares = |source: &&index::Source| {
+            source.family == "rule"
+                && !edited.contains(&source.path)
+                && names::document_facts(&source.document)
+                    .is_some_and(|facts| changed.iter().any(|name| name.share_a_name(&facts)))
+        };
+        let sources = self.index.sources.iter().filter(shares);
+        Crossed::Files(sources.map(|source| source.path.clone()).collect())
+    }
+
     /// Drops [`Self::name_groups`] unless `kept`.
     fn keep_name_groups(&mut self, kept: bool) {
         if !kept {
@@ -1378,7 +1425,7 @@ impl Workspace {
                     let same_rules =
                         !invalidation.identity_changed || invalidation.renamed.is_some();
                     self.keep_name_groups(same_rules && !names_changed);
-                    invalidation.cross_changed = names_changed;
+                    invalidation.crossed = self.crossed(&names, &stale);
                     return Ok(invalidation);
                 }
                 Err(reread) => {
@@ -1399,6 +1446,7 @@ impl Workspace {
         // change the tables.
         let names_changed = names != name_facts(&self.parsed, &stale);
         let names_kept = !names_changed && reparsed.iter().all(|path| stale.contains(path));
+        let before_paths = stale.clone();
         let paths: HashSet<PathBuf> = stale.into_iter().chain(reparsed.iter().cloned()).collect();
         let mut reread: Vec<PathBuf> = paths.iter().cloned().collect();
         // A file below a family's folder that came, went, or was reported
@@ -1441,6 +1489,11 @@ impl Workspace {
             None
         };
         let identity_lost = identity_changed && renamed.is_none();
+        let crossed = if configuration {
+            Crossed::Everything
+        } else {
+            self.crossed(&names, &before_paths)
+        };
         self.forget_derived(identity_lost, configuration, &uuid_rows, &paths);
         self.keep_name_groups(names_kept && !identity_lost && !configuration);
         Ok(Invalidation {
@@ -1450,7 +1503,7 @@ impl Workspace {
             affected: affected(&before, &self.index, &edited),
             changed: reread,
             identity_changed: identity_changed || configuration,
-            cross_changed: names_changed || configuration,
+            crossed,
             renamed,
         })
     }
@@ -1551,7 +1604,7 @@ impl Workspace {
             ),
             changed: reread,
             identity_changed: true,
-            cross_changed: true,
+            crossed: Crossed::Everything,
             renamed: None,
         })
     }
@@ -2011,7 +2064,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        Change, Edited, OBJECT_SCAN_STEPS, Options, STALE_SCAN_STEPS, Workspace, affected,
+        Change, Crossed, Edited, OBJECT_SCAN_STEPS, Options, STALE_SCAN_STEPS, Workspace, affected,
         identity_facts,
     };
     use crate::fs::{FileSystem, MemoryFs};
@@ -2081,7 +2134,10 @@ mod tests {
         ] {
             fs.write(&file, text.clone());
             let done = ws.invalidate(&[Change::changed(&file)]).unwrap();
-            assert!(done.identity_changed && !done.cross_changed, "{text}");
+            assert!(
+                done.identity_changed && done.crossed == Crossed::Nothing,
+                "{text}"
+            );
             assert_eq!(done.renamed.map(|to| to.restemmed), Some(reached), "{text}");
             assert_eq!(run(&ws), run(&open()), "{text}");
         }
@@ -2895,7 +2951,10 @@ mod tests {
             0,
             "a keystroke compares no object's path"
         );
-        assert!(!done.identity_changed && !done.cross_changed, "{done:?}");
+        assert!(
+            !done.identity_changed && done.crossed == Crossed::Nothing,
+            "{done:?}"
+        );
         assert!(
             done.affected
                 .contains("00000000-0000-4000-8003-000000000003")
@@ -2903,10 +2962,16 @@ mod tests {
         fs.write(r3, rule(3, "other"));
         let done = ws.invalidate(&[Change::changed(r3)]).unwrap();
         assert_eq!(OBJECT_SCAN_STEPS.get() - before, 0);
-        assert!(!done.identity_changed && done.cross_changed, "{done:?}");
+        assert!(
+            !done.identity_changed && done.crossed != Crossed::Nothing,
+            "{done:?}"
+        );
         // What no other rule reads of the block is no other rule's.
         fs.write(r3, format!("{}    query: x\n", rule(3, "other")));
         let done = ws.invalidate(&[Change::changed(r3)]).unwrap();
-        assert!(!done.identity_changed && !done.cross_changed, "{done:?}");
+        assert!(
+            !done.identity_changed && done.crossed == Crossed::Nothing,
+            "{done:?}"
+        );
     }
 }
