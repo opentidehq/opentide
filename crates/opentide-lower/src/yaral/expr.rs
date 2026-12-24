@@ -470,7 +470,7 @@ impl Lowering<'_, '_> {
         let multi = self.inputs.len() > 1;
         let prefixed = match self.inputs.get(input) {
             Some(one) if multi && !matches!(ctx, Ctx::Below(_)) && !name.starts_with("$ph.") => {
-                format!("{}.{name}", one.var)
+                format!("{}.{name}", one.shown)
             }
             _ => name.to_owned(),
         };
@@ -645,6 +645,11 @@ impl Lowering<'_, '_> {
             }
             body
         };
+        // An empty text that is not the one asked for changes neither: `any`
+        // finds nothing in it, and `all` nothing against it.
+        if matches!(made.zero, Zero::Text) && asks_for_a_text(expr, all) {
+            return Some(over(&levels, body, false));
+        }
         let again = body.again();
         let plain = over(&levels, body, false);
         let padded = over(&levels, again, true);
@@ -700,6 +705,21 @@ fn epoch_seconds(time: Term) -> Term {
     Term::call("cast", vec![time])
         .with("to", "int")
         .with("unit", "1s")
+}
+
+/// Whether a quantified test is `any … = "text"` or `all … != "text"`, of a
+/// text that is not empty.
+fn asks_for_a_text(expr: &Expr, all: bool) -> bool {
+    let Expr::Comparison(c) = unparen(expr.clone()) else {
+        return false;
+    };
+    let wanted = if all { "!=" } else { "=" };
+    c.op().is_some_and(|op| op.text() == wanted)
+        && [c.left(), c.right()]
+            .into_iter()
+            .flatten()
+            .filter_map(|side| super::funcs::string_of(&side))
+            .any(|text| !text.is_empty())
 }
 
 /// Nothing where a key of a path has an escape no page has.

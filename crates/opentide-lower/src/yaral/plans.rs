@@ -318,11 +318,7 @@ impl Lowering<'_, '_> {
         let Some(one) = self.inputs.get(input) else {
             return plan;
         };
-        let var = if one.var.is_empty() {
-            "events"
-        } else {
-            &one.var
-        };
+        let var = &one.shown;
         let mut names = one.columns();
         if matches!(one.source, Source::Graph) {
             names.push("metadata.interval.start_time".to_owned());
@@ -565,7 +561,7 @@ impl Lowering<'_, '_> {
                 let sides = [first, input]
                     .map(|i| self.named(i, name, Ctx::Above).at(at, &[]))
                     .into();
-                let var = self.inputs.get(first).map_or("", |i| i.var.as_str());
+                let var = self.inputs.get(first).map_or("", |i| i.shown.as_str());
                 (
                     format!("{var}.{name}"),
                     Term::call("coalesce", sides).at(at, &[]),
@@ -586,7 +582,7 @@ impl Lowering<'_, '_> {
         };
         let mut set: Vec<(String, Term)> = Vec::new();
         for (name, zero) in &one.zeros {
-            let column = format!("{}.{name}", one.var);
+            let column = format!("{}.{name}", one.shown);
             if set.iter().any(|(made, _)| *made == column) {
                 continue;
             }

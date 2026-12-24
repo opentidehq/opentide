@@ -273,6 +273,7 @@ fn typed_call(name: &str) -> Typed {
                 | "cast.as_bool"
                 | "strings.length"
                 | "strings.count_substrings"
+                | "timestamp.get_date"
                 | "timestamp.get_day_of_week"
                 | "timestamp.get_hour"
                 | "timestamp.get_minute"

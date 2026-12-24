@@ -6439,5 +6439,174 @@
     "yaral:search_case": 1
    }
   }
+ },
+ {
+  "name": "any of a list with no element is no text",
+  "query": "rule r {\n  events:\n    any $e.principal.ip = \"1.1.1.1\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A"
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "1.1.1.1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "1.1.1.1",
+      "2.2.2.2"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "all of a list with no element are other than a text",
+  "query": "rule r {\n  events:\n    all $e.principal.ip != \"2.2.2.2\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A"
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "1.1.1.1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "1.1.1.1",
+      "2.2.2.2"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "bare fields beside a stage",
+  "query": "stage top {\n  metadata.event_type = \"A\"\n  $host = principal.hostname\n  match:\n    $host\n  outcome:\n    $most = max(network.sent_bytes)\n}\nmetadata.event_type = \"B\"\n$h = principal.hostname\n$h = $top.host\nmatch:\n  $h\noutcome:\n  $over = max(network.sent_bytes - $top.most)",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x",
+     "network.sent_bytes": 3
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x",
+     "network.sent_bytes": 5
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "x",
+     "network.sent_bytes": 12
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "y",
+     "network.sent_bytes": 12
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "x",
+    "over": 7
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:search_case": 0
+   }
+  }
+ },
+ {
+  "name": "bare fields beside a variable named events",
+  "query": "metadata.event_type = \"B\"\n$h = principal.hostname\n$events.metadata.event_type = \"A\"\n$events.principal.hostname = $h\nmatch:\n  $h by 1h\noutcome:\n  $over = max(network.sent_bytes)\n  $under = max($events.network.sent_bytes)",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x",
+     "network.sent_bytes": 3
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x",
+     "network.sent_bytes": 5
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "x",
+     "network.sent_bytes": 12
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "y",
+     "network.sent_bytes": 12
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "x",
+    "over": 12,
+    "under": 5,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:search_case": 0
+   }
+  }
  }
 ]

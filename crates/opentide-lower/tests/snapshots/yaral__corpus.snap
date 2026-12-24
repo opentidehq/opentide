@@ -8,10 +8,10 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
     22  open yaral:search_case
      9  open yaral:interval_edges
      6  open yaral:column_type
-     4  open yaral:empty_list
      4  open yaral:window_edges
      3  open yaral:int_fraction
      2  box yaral (unsupported)
+     2  open yaral:empty_list
      2  open yaral:empty_search
      1  box graph_override (unsupported)
      1  box metrics.auth_attempts_fail (closed)

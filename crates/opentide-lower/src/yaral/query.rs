@@ -320,6 +320,12 @@ impl Lowering<'_, '_> {
             let at = parts.at;
             self.inputs.push(fields::Input::new(&name, source, at));
         }
+        // A variable may have the name that the bare fields are shown under.
+        if self.inputs.iter().any(|i| i.var == "events")
+            && let Some(bare) = self.inputs.iter_mut().find(|i| i.var.is_empty())
+        {
+            "$events".clone_into(&mut bare.shown);
+        }
         if self.inputs.is_empty() {
             self.inputs
                 .push(fields::Input::new("", Source::Events, parts.at));

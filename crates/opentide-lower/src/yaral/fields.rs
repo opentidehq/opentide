@@ -287,6 +287,8 @@ type Level = (Vec<(String, Term)>, Vec<(String, String)>);
 /// The columns of one event variable, and how its source gets them.
 pub(super) struct Input {
     pub var: String,
+    /// What its columns are named by above a join. A bare field has no variable.
+    pub shown: String,
     pub source: Source,
     /// Where the query first names it.
     pub at: ByteSpan,
@@ -311,6 +313,7 @@ impl Input {
     pub(super) fn new(var: &str, source: Source, at: ByteSpan) -> Self {
         Self {
             var: var.to_owned(),
+            shown: if var.is_empty() { "events" } else { var }.to_owned(),
             source,
             at,
             depths: vec![(Vec::new(), Vec::new())],
