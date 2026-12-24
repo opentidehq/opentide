@@ -678,12 +678,7 @@ fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
     )
-    .map_err(|error| {
-        (
-            opentide_schema::configuration::codes::SCHEMA_VALIDATION,
-            error.to_string(),
-        )
-    })?;
+    .map_err(|error| (error.code(), error.to_string()))?;
     let paths = record_paths(&root).map_err(|message| (super::COMMAND_FAILED, message))?;
     let (mut owners, records, mut unread) = read_all(&root, &paths);
     let named = named::read(&root, &mut unread);

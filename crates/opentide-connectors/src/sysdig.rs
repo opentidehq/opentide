@@ -3363,9 +3363,9 @@ async fn reconcile(
 /// The policies its own record lists for the displaced rule that *rule* is now:
 /// the one it updates, or the one this run records.
 fn displaced_policies(client: &Client<'_>, rule: &RuleDeploy, outcome: &RuleOutcome) -> Vec<i64> {
-    let id = match (&outcome.state, &rule.action) {
-        (IdChange::Record(id), _) | (_, Action::Update(id)) => id,
-        _ => return Vec::new(),
+    let ((IdChange::Record(id), _) | (_, Action::Update(id))) = (&outcome.state, &rule.action)
+    else {
+        return Vec::new();
     };
     client
         .displaced

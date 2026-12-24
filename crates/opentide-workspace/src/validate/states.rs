@@ -151,7 +151,10 @@ pub fn check_shard(
         )));
     }
     if !names.contains(&name) || !fs.is_file(&path) {
-        return Ok(());
+        return match fs.kind_if_present(&path) {
+            Ok(_) => Ok(()),
+            Err(error) => Err(Some(unread(&path, &error))),
+        };
     }
     read_shard(fs, &path, Some(&canonical)).map_err(Some)
 }
@@ -161,12 +164,15 @@ pub fn check_shard(
 pub fn scan(fs: &dyn FileSystem, workspace: &Path) -> Vec<StateError> {
     let root = deployment_state_dir(workspace);
     if !fs.is_dir(&root) {
-        return Vec::new();
+        return match fs.kind_if_present(&root) {
+            Ok(_) => Vec::new(),
+            Err(error) => vec![unread(&root, &error)],
+        };
     }
     let mut files = Vec::new();
-    walk(fs, &root, &mut files);
-    files.sort();
     let mut errors = Vec::new();
+    walk(fs, &root, &mut files, &mut errors);
+    files.sort();
     let mut by_uuid: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
     for path in files {
         let name = path
@@ -216,16 +222,34 @@ pub fn scan(fs: &dyn FileSystem, workspace: &Path) -> Vec<StateError> {
     errors
 }
 
+/// What is there and cannot be read.
+fn unread(path: &Path, error: &std::io::Error) -> StateError {
+    StateError::new(
+        "deployment_state_shape",
+        format!("{} cannot be read: {error}", path.display()),
+        path,
+    )
+}
+
 /// Every file under `dir`, recursively; linked folders are not entered.
-fn walk(fs: &dyn FileSystem, dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs.read_dir(dir) else {
-        return;
+fn walk(fs: &dyn FileSystem, dir: &Path, out: &mut Vec<PathBuf>, errors: &mut Vec<StateError>) {
+    let entries = match fs.read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            errors.push(unread(dir, &error));
+            return;
+        }
     };
     for entry in entries {
         let path = dir.join(&entry.file_name);
         match entry.kind {
             EntryKind::File => out.push(path),
-            EntryKind::Dir if !entry.symlink => walk(fs, &path, out),
+            EntryKind::Dir if !entry.symlink => walk(fs, &path, out, errors),
+            // A link to nothing: reading it says why it cannot be. `.#name` is
+            // an editor's lock, a link to nothing by design.
+            EntryKind::Other if !entry.name.starts_with(".#") && fs.kind(&path).is_err() => {
+                out.push(path);
+            }
             _ => {}
         }
     }

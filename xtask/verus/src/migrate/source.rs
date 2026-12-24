@@ -127,6 +127,12 @@ impl<'a> Source<'a> {
     }
 }
 
+/// Whether `text` holds the start of a comment, which a rewrite that drops the
+/// text would lose.
+pub fn has_comment(text: &str) -> bool {
+    text.contains("//") || text.contains("/*")
+}
+
 /// The edits that take some items out of a comma-separated list (the
 /// parameters of a signature, the arguments of a call, the fields of a
 /// literal): `items` are the ranges of all the list's items, `remove` says
@@ -151,16 +157,14 @@ pub fn remove_list_items(
             gone.push(items[at].start..items[at + 1].start);
         }
     }
-    if keep_from < count {
-        if keep_from == 0 {
-            gone.push(open_end..close_start);
-        } else {
-            gone.push(items[keep_from - 1].end..items[count - 1].end);
-        }
+    if let Some(last) = items[keep_from..].last() {
+        gone.push(match keep_from.checked_sub(1) {
+            None => open_end..close_start,
+            Some(kept) => items[kept].end..last.end,
+        });
     }
     for range in gone {
-        let text = src.slice(&range);
-        if text.contains("//") || text.contains("/*") {
+        if has_comment(src.slice(&range)) {
             return None;
         }
         edits.push(Edit::replace(range, ""));

@@ -545,7 +545,16 @@ fn shared(args: &Args, cx: &Context<'_>, workspace: &Workspace, sharing: &Sharin
             }
         }
     }
-    let ledger = ledger::Ledger::load(&ledger::path(workspace.root()));
+    let ledger = match ledger::Ledger::load(&ledger::path(workspace.root())) {
+        Ok(ledger) => ledger,
+        Err(error) => {
+            let message = format!(
+                "Could not read the sharing ledger .opentide/states/sharing.jsonl: {error}"
+            );
+            return Payload::preflight("command_failed", sharing, &[], Some(&message))
+                .with_warnings(&nested);
+        }
+    };
     let mut validator = None;
     if effective == Mode::Push {
         validator = Some(engine::Validator::new(workspace, &documents));

@@ -729,7 +729,7 @@ fn a_tenant_without_strategies_takes_both() {
 fn targets_lists_every_rule_it_does_not_send_and_each_rule_once_a_name() {
     let tenants = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"one\"\n\
         description = \"d\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\nssl = true\n\n\
-        [[tenants]]\nname = \"one\"\ndescription = \"d\"\nstrategies = [\"PREVIEW\"]\n\
+        [[tenants]]\nname = \"two\"\ndescription = \"d\"\nstrategies = [\"PREVIEW\"]\n\
         [tenants.setup]\nssl = true\n";
     let a = "00000000-0000-4000-8000-00000000000a";
     let b = "00000000-0000-4000-8000-00000000000b";
@@ -748,11 +748,20 @@ fn targets_lists_every_rule_it_does_not_send_and_each_rule_once_a_name() {
             &rule(b, "microsoft_defender", "NOPE", &defender("")),
         ),
     ]);
-    let owned = Owned::new(
+    let mut owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
     )
     .unwrap();
+    // A configuration with two tenants of one name is refused as it loads
+    // (#4684), so the second is renamed once read.
+    owned
+        .config
+        .platforms
+        .get_mut("microsoft_defender")
+        .unwrap()
+        .tenants[1]
+        .name = "one".to_owned();
     let deployment: indexmap::IndexMap<String, Vec<String>> = [(
         "microsoft_defender".to_owned(),
         vec![missing.to_owned(), a.to_owned(), b.to_owned()],

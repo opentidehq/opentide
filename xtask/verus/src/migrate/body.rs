@@ -14,7 +14,7 @@
 )]
 
 use super::attr;
-use super::source::{Edit, Source, remove_list_items};
+use super::source::{Edit, Source, has_comment, remove_list_items};
 use super::world::{Ctx, FnShape};
 use proc_macro2::Span;
 use std::collections::{BTreeMap, BTreeSet};
@@ -466,7 +466,9 @@ impl<'a> Body<'a> {
     /// a call that nothing with an effect, or that it could change, is
     /// evaluated before in the statement moves: the scrutinee of a `match`
     /// or an `if`, the right side of an assignment, an argument after
-    /// arguments that read variables only.
+    /// arguments that read variables only. A call could change what is read
+    /// behind a name it is passed, a `&mut` variable being passed by its
+    /// name alone, so it does not move before a field or a `*` of one.
     fn hoist(&mut self, start: usize, expr: &Expr) {
         if !self.src.starts_line(start) {
             return;
@@ -520,14 +522,12 @@ impl<'a> Body<'a> {
                     && site.outputs.is_none()
                     && !site.result
                 {
-                    if !walk.pure || self.has_site_inside(expr) {
+                    if !walk.pure {
                         return false;
                     }
                     let kept = self.kept_tokens(expr, &site.keep);
-                    if kept
-                        .roots_mutated
-                        .iter()
-                        .any(|root| walk.earlier.contains(root))
+                    if !kept.roots_mutated.is_disjoint(&walk.earlier)
+                        || !kept.names.is_disjoint(&walk.read_through)
                     {
                         return false;
                     }
@@ -591,9 +591,7 @@ impl<'a> Body<'a> {
                 }
                 self.child(&node.right, walk)
             }
-            Expr::Unary(node) if !matches!(node.op, UnOp::Proof(_)) => {
-                self.first_sites(&node.expr, walk)
-            }
+            Expr::Unary(node) => self.first_sites(&node.expr, walk),
             Expr::Reference(node) => self.first_sites(&node.expr, walk),
             Expr::Paren(node) => self.first_sites(&node.expr, walk),
             Expr::Cast(node) => self.first_sites(&node.expr, walk),
@@ -634,18 +632,18 @@ impl<'a> Body<'a> {
         }
         walk.pure = walk.pure && effect_free(expr, &walk.found);
         walk.earlier.extend(idents(expr));
+        read_through(expr, &mut walk.read_through);
         true
     }
 
-    /// Whether the arguments of a site that stay hold a call with ghost
-    /// arguments of their own.
+    /// Whether the arguments of a call that goes into `verus_exec_expr!` hold
+    /// a call with ghost arguments of their own.
     fn has_site_inside(&mut self, expr: &Expr) -> bool {
         let parts: Vec<&Expr> = match expr {
             Expr::Call(node) => node.args.iter().collect(),
             Expr::MethodCall(node) => std::iter::once(&*node.receiver)
                 .chain(node.args.iter())
                 .collect(),
-            Expr::Struct(node) => node.fields.iter().map(|f| &f.expr).collect(),
             _ => Vec::new(),
         };
         parts.into_iter().any(|part| {
@@ -691,11 +689,13 @@ impl<'a> Body<'a> {
             ),
             _ => {}
         }
-        for part in parts {
+        for &part in &parts {
             mutated_roots(part, &mut roots);
         }
+        let names = parts.iter().copied().flat_map(idents).collect();
         Kept {
             roots_mutated: roots,
+            names,
         }
     }
 
@@ -753,6 +753,9 @@ impl<'a> Body<'a> {
         };
         let cut = if n == 2 {
             // `(a, Ghost(g))` is `a`.
+            if has_comment(&self.src.text[whole.start..open.start]) {
+                self.block("a comment in a result tuple");
+            }
             self.edits
                 .push(Edit::replace(whole.start..open.start, prefix));
             whole.end
@@ -765,9 +768,7 @@ impl<'a> Body<'a> {
             };
             let close = self.src.text[..whole.end].rfind(')').unwrap_or(whole.end);
             self.edits.push(Edit::replace(before.end..close, ""));
-            if !self.src.text[before.end..close].trim().starts_with(',')
-                || self.src.text[before.end..close].contains("//")
-            {
+            if has_comment(&self.src.text[before.end..close]) {
                 self.block("a comment in a result tuple");
             }
             self.edits.push(Edit::insert(whole.end, suffix));
@@ -776,7 +777,7 @@ impl<'a> Body<'a> {
             }
             return;
         };
-        if self.src.text[open.end..cut].contains("//") {
+        if has_comment(&self.src.text[open.end..cut]) {
             self.block("a comment in a result tuple");
         }
         self.edits.push(Edit::replace(open.end..cut, suffix));
@@ -1013,6 +1014,8 @@ struct Hoist<'e> {
     pure: bool,
     /// The names read by what was evaluated so far.
     earlier: BTreeSet<String>,
+    /// Those of them a field or a `*` was read of.
+    read_through: BTreeSet<String>,
 }
 
 impl Default for Hoist<'_> {
@@ -1021,6 +1024,7 @@ impl Default for Hoist<'_> {
             found: Vec::new(),
             pure: true,
             earlier: BTreeSet::new(),
+            read_through: BTreeSet::new(),
         }
     }
 }
@@ -1028,6 +1032,8 @@ impl Default for Hoist<'_> {
 /// What a site's arguments that stay may change.
 struct Kept {
     roots_mutated: BTreeSet<String>,
+    /// Every name in the arguments that stay.
+    names: BTreeSet<String>,
 }
 
 /// Finds a call with ghost arguments in an expression.
@@ -1116,6 +1122,23 @@ fn mutated_roots(expr: &Expr, out: &mut BTreeSet<String>) {
         }
     }
     Roots(out).visit_expr(expr);
+}
+
+/// The names an expression reads a field or a `*` of.
+fn read_through(expr: &Expr, out: &mut BTreeSet<String>) {
+    struct Through<'o>(&'o mut BTreeSet<String>);
+    impl<'ast> Visit<'ast> for Through<'_> {
+        fn visit_expr_field(&mut self, node: &'ast ExprField) {
+            self.0.extend(idents(&node.base));
+        }
+        fn visit_expr_unary(&mut self, node: &'ast ExprUnary) {
+            if matches!(node.op, UnOp::Deref(_)) {
+                self.0.extend(idents(&node.expr));
+            }
+            visit::visit_expr_unary(self, node);
+        }
+    }
+    Through(out).visit_expr(expr);
 }
 
 /// A call or literal whose ghost parts move into a `with` clause.
@@ -1278,7 +1301,7 @@ impl Body<'_> {
         for (at, (field, ghost)) in node.fields.iter().zip(&flags).enumerate() {
             let range = self.src.range(field)?;
             if *ghost {
-                if field.colon_token.is_none() || !Self::is_wrapper_call(&field.expr) {
+                if !Self::is_wrapper_call(&field.expr) {
                     self.block(format!(
                         "a ghost field of `{name}` that is not `Ghost(..)` or `Tracked(..)` in a literal"
                     ));
@@ -1442,7 +1465,7 @@ impl Body<'_> {
             };
             kept.push(self.src.slice(&range).to_string());
         }
-        if self.src.slice(&whole).contains("//") {
+        if has_comment(self.src.slice(&whole)) {
             self.block("a comment in a pattern that binds a ghost result");
             return;
         }
@@ -1755,7 +1778,7 @@ impl<'ast> Visit<'ast> for Body<'_> {
             .range(node)
             .is_some_and(|r| self.inline_closures.contains(&(r.start, r.end)));
         if node.invariants.is_some() || node.proof_fn.is_some() {
-            self.block("a closure with `invariant` or `proof_fn`");
+            self.block("a closure with `opens_invariants` or `proof_fn`");
         } else if !inline && (node.requires.is_some() || node.ensures.is_some()) {
             self.block_at(
                 node,
@@ -1816,13 +1839,13 @@ impl<'ast> Visit<'ast> for Body<'_> {
         self.block_at(node, "`is` in exec code");
     }
     fn visit_expr_is_not(&mut self, node: &'ast ExprIsNot) {
-        self.block_at(node, "`!is` in exec code");
+        self.block_at(node, "`isnt` in exec code");
     }
     fn visit_expr_has(&mut self, node: &'ast ExprHas) {
         self.block_at(node, "`has` in exec code");
     }
     fn visit_expr_has_not(&mut self, node: &'ast ExprHasNot) {
-        self.block_at(node, "`!has` in exec code");
+        self.block_at(node, "`hasnt` in exec code");
     }
     fn visit_expr_matches(&mut self, node: &'ast ExprMatches) {
         self.block_at(node, "`matches` in exec code");

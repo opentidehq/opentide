@@ -2813,6 +2813,14 @@ exit: 0
       "meaning": "Every template this opentide version generates exists and matches what it would write."
     },
     {
+      "code": "tenant_duplicate_name",
+      "meaning": "Two `[[tenants]]` of one platform file have the same `name`."
+    },
+    {
+      "code": "tenant_name_padded",
+      "meaning": "A tenant `name` has white space at the start or the end."
+    },
+    {
       "code": "tenant_unreachable",
       "meaning": "A tenant did not answer, so nothing was checked on it."
     },
@@ -3137,13 +3145,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "781 diagnostic codes",
+  "message": "783 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 781
+    "codes": 783
   }
 }
 

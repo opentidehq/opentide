@@ -394,7 +394,9 @@ pub fn find(search: &Search<'_>) -> Found {
             .filter(|object| strays::mistyped(&object.uuid))
             .map(|object| object.path.clone()),
     );
-    let unread = index.load_errors.len() + strays.unread.len();
+    // A broken link in the rules folder is in both.
+    let failed = (index.load_errors.iter()).filter(|error| !strays.unread.contains(&error.path));
+    let unread = failed.count() + strays.unread.len();
     if unread > 0 {
         found.warnings.push(format!(
             "{} deployed earlier {} no rule file, but {} could not be read{}, so deploy cannot \

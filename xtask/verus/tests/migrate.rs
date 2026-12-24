@@ -1529,6 +1529,13 @@ fn a_call_with_ghost_arguments_that_may_change_what_its_statement_read_first_sta
         "let w = (&mut v, count(x, &mut reads));\n    w.1",
         "let w = (v += 1, count(x, &mut reads));\n    w.1",
         "let w = (*&mut v, count(x, &mut reads));\n    w.1",
+        // `r` and `s` are passed by name, and the call may write through them.
+        "let r = &mut v;\n    let w = *r + bump(r, &mut reads);\n    w",
+        "let w = s.a + S::step(s, &mut reads);\n    w",
+        "let w = (s.a, S::step(s, &mut reads));\n    w.1",
+        // `?` may return before the call runs.
+        "let w = (x?, count(x, &mut reads));\n    w.1",
+        "let w = x?[count(x, &mut reads) as usize];\n    w",
     ] {
         let migrated = caller(body);
         let text = &migrated.text;
@@ -1578,10 +1585,57 @@ fn a_call_with_ghost_arguments_after_reads_it_cannot_change_is_taken_out_into_a_
             "let w = !count(x, &mut reads);\n    w",
             "let call_1 = count(x);\n    let w = !call_1;",
         ),
+        (
+            "let w = x + (count(x, &mut reads));\n    w",
+            "let call_1 = count(x);\n    let w = x + (call_1);",
+        ),
+        (
+            "let w = count(x, &mut reads).pow;\n    w",
+            "let call_1 = count(x);\n    let w = call_1.pow;",
+        ),
+        (
+            "let w = count(x, &mut reads)? + 1;\n    w",
+            "let call_1 = count(x);\n    let w = call_1? + 1;",
+        ),
+        (
+            "let w = t[count(x, &mut reads) as usize];\n    w",
+            "let call_1 = count(x);\n    let w = t[call_1 as usize];",
+        ),
+        (
+            "return count(x, &mut reads);",
+            "let call_1 = count(x);\n    return call_1;",
+        ),
+        // Reads the call cannot change: a field and a `*` of names it is not passed, and
+        // operators, parentheses and casts over variables.
+        (
+            "let w = (s.a, count(x, &mut reads));\n    w.1",
+            "let call_1 = count(x);\n    let w = (s.a, call_1);",
+        ),
+        (
+            "let r = &v;\n    let w = *r + count(x, &mut reads);\n    w",
+            "let r = &v;\n    proof_with! { Tracked(&mut reads) }\n    let call_1 = count(x);\n    let w = *r + call_1;",
+        ),
+        (
+            "let w = (!v, count(x, &mut reads));\n    w.1",
+            "let call_1 = count(x);\n    let w = (!v, call_1);",
+        ),
+        (
+            "let w = ((v), count(x, &mut reads));\n    w.1",
+            "let call_1 = count(x);\n    let w = ((v), call_1);",
+        ),
+        (
+            "let w = (v as u16, count(x, &mut reads));\n    w.1",
+            "let call_1 = count(x);\n    let w = (v as u16, call_1);",
+        ),
     ] {
         let migrated = caller(body);
         let text = &migrated.text;
-        let want = format!("proof_with! {{ Tracked(&mut reads) }}\n    {want}");
+        // A `let` before the statement's own keeps its place above the `proof_with!`.
+        let want = if want.starts_with("let r = ") {
+            want.to_string()
+        } else {
+            format!("proof_with! {{ Tracked(&mut reads) }}\n    {want}")
+        };
         assert!(text.contains(&want), "{body}\n{text}");
         assert_eq!(migrated.moved, 7, "{body}\n{text}");
         assert_plain_outside(text);
@@ -1629,7 +1683,7 @@ fn hasnt_in_exec_code_keeps_its_function() {
     let migrated = run("fn h(s: Set<u8>) -> bool {\n    s hasnt 1\n}\n");
     assert_eq!(migrated.moved, 0, "{}", migrated.text);
     let whys: Vec<&str> = migrated.findings.iter().map(|f| f.why.as_str()).collect();
-    assert_eq!(whys, ["`!has` in exec code (line 6)"], "{}", migrated.text);
+    assert_eq!(whys, ["`hasnt` in exec code (line 6)"], "{}", migrated.text);
 }
 
 #[test]
@@ -2047,4 +2101,321 @@ fn a_trait_of_another_file_is_read_too() {
     let blind: Visible = [("top".to_string(), BTreeSet::new())].into();
     let moved = migrate_scoped(&texts, &base, &blind).unwrap();
     assert_eq!(moved[0].moved, 1);
+}
+
+/// `proof_with!` takes a ghost field only as `Ghost(..)` or `Tracked(..)`: a literal that
+/// writes it another way keeps the struct in `verus!`, with the field, and is left as written.
+#[test]
+fn a_ghost_field_written_any_other_way_in_a_literal_keeps_its_struct() {
+    for body in [
+        "S { a: t, g: ghost_of(t) }",
+        "S { a: t, g: t }",
+        "let g = t;\n    S { a: t, g }",
+    ] {
+        let migrated = run(&format!(
+            "struct S {{\n    a: u8,\n    g: Ghost<int>,\n}}\n\nfn f(t: u8) -> S {{\n    {body}\n}}\n"
+        ));
+        assert_eq!(
+            refused(&migrated),
+            [("struct S", "a type with a ghost or tracked field")],
+            "{body}"
+        );
+        assert!(migrated.text.contains(body), "{}", migrated.text);
+        assert!(!migrated.text.contains("proof_with!"), "{}", migrated.text);
+    }
+}
+
+/// `verus!` takes these in a body and `rustc` does not, or reads something else into them
+/// (`||| a ||| b` is a closure): the function stays, and the report names what and where.
+#[test]
+fn what_only_verus_reads_in_a_body_keeps_its_function_and_is_named() {
+    for (body, why) in [
+        ("||| x\n    ||| y", "`|||` in exec code (line 6)"),
+        ("&&& x\n    &&& y", "`&&&` in exec code (line 6)"),
+        ("x is A", "`is` in exec code (line 6)"),
+        ("x isnt A", "`isnt` in exec code (line 6)"),
+        ("x has y", "`has` in exec code (line 6)"),
+        ("x matches A(z)", "`matches` in exec code (line 6)"),
+        ("x->A_0", "`->` in exec code (line 6)"),
+        ("x@", "a view `@` in exec code (line 6)"),
+        ("final(x)", "`final` in exec code (line 6)"),
+        (
+            "#[verifier::truncate]\n    (x as u8)",
+            "`#[cfg_attr(verus_keep_ghost, verifier::truncate)]` inside the body",
+        ),
+        (
+            "#[verifier::external]\n    x",
+            "`#[verifier::external]` inside the body",
+        ),
+        (
+            "#[verus::internal(x)]\n    x",
+            "`#[verus::internal(x)]` inside the body",
+        ),
+    ] {
+        let migrated = run(&format!("fn f(x: u8, y: u8) -> u8 {{\n    {body}\n}}\n"));
+        assert_eq!(migrated.moved, 0, "{body}\n{}", migrated.text);
+        assert_eq!(refused(&migrated), [("fn f", why)], "{body}");
+    }
+}
+
+#[test]
+fn a_ghost_value_handed_to_a_macro_or_beside_a_variable_named_proof_keeps_its_function() {
+    for body in [
+        "let v = vec![Ghost(x)];",
+        "take(proof, Ghost(x));",
+        "take(proof_with, Tracked(x));",
+        "let v = vec![x - pick(Ghost(x))];",
+        "let v = vec![x != Ghost(x)];",
+    ] {
+        let migrated = run(&format!(
+            "fn f(x: u8, proof: u8, proof_with: u8) {{\n    {body}\n}}\n"
+        ));
+        let name = if body.contains("Tracked") {
+            "`Tracked` outside a proof block"
+        } else {
+            "`Ghost` outside a proof block"
+        };
+        assert_eq!(refused(&migrated), [("fn f", name)], "{body}");
+    }
+}
+
+/// A `with` clause takes `Ghost(x): Ghost<T>`, `Tracked(x): Tracked<T>` and a ghost counter;
+/// the report says which way another form misses it.
+#[test]
+fn a_ghost_parameter_in_a_form_a_with_clause_does_not_take_is_named() {
+    const BY_NAME: &str = "a `Ghost<..>` parameter bound by name, not as `Ghost(x)`";
+    const INSIDE: &str = "`Ghost` or `Tracked` inside a parameter's type";
+    for (parameter, why) in [
+        ("t: Tracked<u8>", BY_NAME),
+        ("Tracked(t): Ghost<int>", BY_NAME),
+        ("Ghost(a, b): Ghost<int>", BY_NAME),
+        ("t: &Ghost<int>", INSIDE),
+        ("t: &mut Tracked<int>", INSIDE),
+        ("t: Option<Ghost<int>>", INSIDE),
+    ] {
+        let block = format!("fn f({parameter}) {{}}\n");
+        let migrated = run(&block);
+        assert_eq!(migrated.text, unchanged(&block), "{parameter}");
+        assert_eq!(refused(&migrated), [("fn f", why)], "{parameter}");
+    }
+}
+
+/// A crate's own function hides the one of the same name in a crate it depends on: a caller
+/// that stays in `verus!` keeps its own crate's `scan` there, and not the dependency's.
+#[test]
+fn a_caller_that_stays_keeps_its_own_crate_s_function_and_not_a_dependency_s() {
+    const SCAN: &str = "fn scan(x: u8, Ghost(t): Ghost<int>) -> u8 {\n    x\n}\n";
+    let base = unchanged(SCAN);
+    let top = unchanged(&format!(
+        "{SCAN}\n#[verus::internal(spec)]\nfn caller(x: u8) -> u8 {{\n    scan(x, Ghost(0))\n}}\n"
+    ));
+    let units = [
+        Unit {
+            krate: "base",
+            text: &base,
+        },
+        Unit {
+            krate: "top",
+            text: &top,
+        },
+    ];
+    let visible: Visible = [("top".to_string(), BTreeSet::from(["base".to_string()]))].into();
+    let migrated = migrate_scoped(&units, &[], &visible).unwrap();
+    assert_eq!(migrated[0].moved, 1, "{}", migrated[0].text);
+    assert_eq!(migrated[1].moved, 0, "{}", migrated[1].text);
+}
+
+#[test]
+fn a_ghost_value_left_in_a_function_that_returns_a_ghost_keeps_it() {
+    let block = "fn f(x: u8) -> Ghost<int> {\n    let v = vec![Ghost(x)];\n    Ghost(0)\n}\n";
+    let migrated = run(block);
+    assert_eq!(migrated.text, unchanged(block));
+    assert_eq!(
+        refused(&migrated),
+        [("fn f", "`Ghost` outside a proof block")]
+    );
+}
+
+/// A match arm that is a ghost statement without a block has no plain-Rust form.
+#[test]
+fn a_ghost_statement_that_is_a_match_arm_keeps_its_function() {
+    for (arm, why) in [
+        ("assert(x == 0)", "a ghost `assert` outside a statement"),
+        (
+            "assert forall|i: u8| i == i by {}",
+            "a ghost `assert forall` outside a statement",
+        ),
+        ("assume(false)", "an `assume` outside a statement"),
+        ("reveal(g)", "a `reveal` outside a statement"),
+    ] {
+        let block = format!(
+            "fn f(x: u8) {{\n    match x {{\n        0 => {arm},\n        _ => (),\n    }}\n}}\n"
+        );
+        let migrated = run(&block);
+        assert_eq!(migrated.text, unchanged(&block), "{arm}");
+        assert_eq!(refused(&migrated), [("fn f", why)], "{arm}");
+    }
+}
+
+/// A ghost field is `cfg`'d out of a normal build once its struct moves: exec code that
+/// reads it keeps the struct in `verus!`, and a pattern that names it keeps its function.
+#[test]
+fn exec_code_that_names_a_ghost_field_does_not_lose_it() {
+    const S: &str = "struct S {\n    a: u8,\n    g: Ghost<int>,\n}\n\n";
+    let read = run(&format!("{S}fn f(s: S) {{\n    let w = s.g;\n}}\n"));
+    assert_eq!(
+        refused(&read),
+        [("struct S", "a type with a ghost or tracked field")]
+    );
+    let pattern = run(&format!(
+        "{S}fn f(s: S) {{\n    let S {{ g, .. }} = s;\n}}\n"
+    ));
+    assert_eq!(
+        refused(&pattern),
+        [("fn f", "a pattern that names a ghost field (line 11)")]
+    );
+}
+
+/// `c.reads` is not a name the check of the result knows as ghost: only the call itself shows
+/// that the caller cannot move, inside a larger expression or inside a `Ghost(..)`.
+#[test]
+fn a_call_with_ghost_arguments_that_is_no_statement_keeps_both() {
+    for (result, body) in [
+        ("bool", "x > 0 && count(x, &mut c.reads) > 0"),
+        ("Ghost<int>", "Ghost(count(x, &mut c.reads))"),
+    ] {
+        let block = format!(
+            "fn count(x: u8, reads: &mut Ghost<int>) -> u8 {{\n    x\n}}\n\nfn f(x: u8, c: &mut C) -> {result} {{\n    {body}\n}}\n"
+        );
+        let migrated = run(&block);
+        assert_eq!(migrated.text, unchanged(&block), "{body}");
+    }
+}
+
+#[test]
+fn a_closure_with_one_clause_that_is_not_an_argument_keeps_its_function() {
+    for clause in ["requires x > 0", "ensures k == x"] {
+        let migrated = run(&format!(
+            "fn f() {{\n    let c = |x: u8| -> (k: u8) {clause} {{ x }};\n}}\n"
+        ));
+        assert_eq!(migrated.moved, 0, "{clause}\n{}", migrated.text);
+        assert_eq!(
+            refused(&migrated),
+            [(
+                "fn f",
+                "a closure with a contract that is not a call's argument (an attribute there needs a nightly feature): pass it inline, or name it as a `fn` (line 6)"
+            )],
+            "{clause}"
+        );
+    }
+}
+
+/// A struct literal is taken out of its statement like a call, and not before a read of what
+/// a field that stays may change.
+#[test]
+fn a_literal_with_a_ghost_field_does_not_move_before_a_read_of_what_it_changes() {
+    const ITEMS: &str = "struct T {\n    a: u8,\n    g: Ghost<int>,\n}\n\n";
+    let text = out(&format!(
+        "{ITEMS}fn f(mut v: u8) {{\n    let w = (1u8, T {{ a: v, g: Ghost(0) }});\n}}\n"
+    ));
+    assert!(
+        text.contains(
+            "proof_with! { g: Ghost(0) }\n    let call_1 = T { a: v };\n    let w = (1u8, call_1);"
+        ),
+        "{text}"
+    );
+    let body = "let w = (v, T { a: touch(&mut v), g: Ghost(0) });";
+    let migrated = run(&format!("{ITEMS}fn f(mut v: u8) {{\n    {body}\n}}\n"));
+    assert!(migrated.text.contains(body), "{}", migrated.text);
+    assert!(!migrated.text.contains("call_1"), "{}", migrated.text);
+}
+
+/// The result's ghost value goes into `proof_with!`: on the line above the last expression of
+/// a block, and in braces around any other exit, however the lines break.
+#[test]
+fn a_ghost_result_s_exit_is_braced_unless_it_ends_a_block_on_its_own_line() {
+    let text = out(concat!(
+        "fn f(x: u8) -> (u8, Ghost<int>) {\n",
+        "    match x {\n        0 =>\n            (0, Ghost(0)),\n",
+        "        1 => { (1, Ghost(1)) }\n",
+        "        _ => {\n            (2, Ghost(2))\n        }\n    }\n}\n",
+    ));
+    for want in [
+        "0 =>\n            { proof_with! { |= Ghost(0) } 0 },",
+        "1 => { { proof_with! { |= Ghost(1) } 1 } }",
+        "_ => {\n            proof_with! { |= Ghost(2) }\n            2\n        }",
+    ] {
+        assert!(text.contains(want), "{want}\n{text}");
+    }
+    assert_plain_outside(&text);
+}
+
+#[test]
+fn a_comment_that_a_ghost_result_s_rewrite_would_drop_keeps_the_function() {
+    for tuple in [
+        "(x /* why */, Ghost(0))",
+        "(x, // why\n        Ghost(0))",
+        "(/* why */ x, Ghost(0))",
+        "(x, x /* why */, Ghost(0))",
+        "(x, x, // why\n        Ghost(0))",
+        "(x, x, /* why */ Ghost(0))",
+    ] {
+        let ty = if tuple.contains("x, x") {
+            "(u8, u8, Ghost<int>)"
+        } else {
+            "(u8, Ghost<int>)"
+        };
+        let block = format!("fn f(x: u8) -> {ty} {{\n    {tuple}\n}}\n");
+        let migrated = run(&block);
+        assert_eq!(migrated.text, unchanged(&block), "{tuple}");
+    }
+    let migrated = run(
+        "fn word(x: u8) -> (u8, Ghost<int>) {\n    (x, Ghost(0))\n}\n\nfn f(x: u8) {\n    let (a, /* why */ Ghost(g)) = word(x);\n}\n",
+    );
+    assert!(
+        migrated
+            .text
+            .contains("let (a, /* why */ Ghost(g)) = word(x);"),
+        "{}",
+        migrated.text
+    );
+}
+
+/// A file that is only read builds a literal of a struct with a ghost field, which it cannot
+/// pass outside `verus!`: the struct stays. A struct of that name that the file defines is its
+/// own.
+#[test]
+fn a_literal_in_the_world_keeps_the_struct_it_builds() {
+    let own = unchanged("struct S {\n    a: u8,\n    g: Ghost<int>,\n}\n");
+    let builds = unchanged("fn f() -> S {\n    S { a: 1, g: Ghost(0) }\n}\n");
+    let defines = unchanged("struct S {\n    a: u8,\n}\n\nfn f() -> S {\n    S { a: 1 }\n}\n");
+    assert_eq!(migrate_files(&[&own], &[]).unwrap()[0].moved, 1);
+    assert_eq!(migrate_files(&[&own], &[&builds]).unwrap()[0].moved, 0);
+    assert_eq!(migrate_files(&[&own], &[&defines]).unwrap()[0].moved, 1);
+}
+
+#[test]
+fn a_ghost_result_bound_by_name_is_the_with_clause_s_output() {
+    let text = out(
+        "fn word(x: u8) -> (u8, Ghost<int>) {\n    (x, Ghost(0))\n}\n\nfn f(x: u8) {\n    let (a, g) = word(x);\n}\n",
+    );
+    assert!(
+        text.contains("    proof_with! { => g }\n    let a = word(x);\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_closure_that_opens_invariants_or_is_a_proof_fn_keeps_its_function() {
+    for closure in [
+        "|x: u8| -> u8 opens_invariants none { x }",
+        "proof_fn |x: u8| x",
+    ] {
+        let migrated = run(&format!("fn f() {{\n    let c = {closure};\n}}\n"));
+        assert_eq!(
+            refused(&migrated),
+            [("fn f", "a closure with `opens_invariants` or `proof_fn`")],
+            "{closure}"
+        );
+    }
 }

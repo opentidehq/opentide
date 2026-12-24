@@ -1522,16 +1522,35 @@ pub fn assemble<S: std::hash::BuildHasher>(
     }
     for family_scan in scans {
         match &family_scan.scan {
-            Ok(scan) => index.nested.extend(scan.nested.iter().map(|path| Nested {
-                path: path.clone(),
-                folder: family_scan.folder.clone().unwrap_or_default(),
-                family: family_scan.family.clone(),
-            })),
-            Err(problem) => index.skipped_folders.push(SkippedFolder {
-                family: family_scan.family.clone(),
-                path: family_scan.folder.clone(),
-                problem: problem.clone(),
-            }),
+            Ok(scan) => {
+                index.nested.extend(scan.nested.iter().map(|path| Nested {
+                    path: path.clone(),
+                    folder: family_scan.folder.clone().unwrap_or_default(),
+                    family: family_scan.family.clone(),
+                }));
+                for (path, cause) in &scan.unreadable {
+                    index
+                        .load_errors
+                        .push(unread_folder(family_scan, path, cause, display_base));
+                }
+            }
+            Err(problem) => {
+                let cause = match problem {
+                    FolderProblem::Missing => None,
+                    FolderProblem::NotADirectory => Some("it is not a folder"),
+                    FolderProblem::Unreadable(cause) => Some(cause.as_str()),
+                };
+                if let (Some(path), Some(cause)) = (&family_scan.folder, cause) {
+                    index
+                        .load_errors
+                        .push(unread_folder(family_scan, path, cause, display_base));
+                }
+                index.skipped_folders.push(SkippedFolder {
+                    family: family_scan.family.clone(),
+                    path: family_scan.folder.clone(),
+                    problem: problem.clone(),
+                });
+            }
         }
     }
     // The parses, in discovery order (`ingest_all`, proved).
@@ -1539,6 +1558,27 @@ pub fn assemble<S: std::hash::BuildHasher>(
     index.rebuild_signals();
     references(&mut index);
     index
+}
+
+/// The load error of a folder whose objects could not be listed: what is in
+/// it is unknown, not absent.
+fn unread_folder(
+    family_scan: &FamilyScan,
+    path: &Path,
+    cause: &str,
+    display_base: &Path,
+) -> LoadError {
+    LoadError {
+        path: path.to_path_buf(),
+        family: family_scan.family.clone(),
+        code: YAML_PARSE,
+        error: cause.to_owned(),
+        message: Some(format!(
+            "Could not read object folder {}: {cause}",
+            shown_path(path, display_base)
+        )),
+        failure: Some(crate::load::FailureKind::Unreadable),
+    }
 }
 
 /// Takes in one listed file's parse: a load error for a file that did not
