@@ -2898,7 +2898,9 @@ async fn rejoin(
 /// it is left where it is, in its policies, with [`SHARD_KEPT`] (sysdig-1.1
 /// 1.31), and the record lists it unless the shard names it. While no shard
 /// binds the rule ([`Client::unwritten`]), the record binds *back* in the
-/// place of *own*, with the policies it is in. A step that
+/// place of *own*, with the policies it is in. If *own* may be production's
+/// there (a merged change lists it too), it is left as well, for the staging
+/// cleanup to decide on by what production deploys ([`either_kept`]). A step that
 /// fails leaves the binding as it was, so the rerun comes back here.
 async fn take_back(
     client: &Client<'_>,
@@ -2911,9 +2913,15 @@ async fn take_back(
     let unfinished = client.shard_replaces.as_deref();
     let left = shared || unfinished.is_some();
     // Asked before the first write.
-    if !left {
-        client.may_replace(&own.id)?;
-    }
+    let productions = match client.may_replace(&own.id) {
+        _ if left => false,
+        Err(Failure::Rule(why)) if client.unwritten() && why.code == SHARD_KEPT => true,
+        asked => {
+            asked?;
+            false
+        }
+    };
+    let retires = !left && !productions;
     let targets = if rule.disable {
         Vec::new()
     } else {
@@ -2923,7 +2931,7 @@ async fn take_back(
         .iter()
         .map(|(id, name)| format!("add rule {back} to policy '{name}' ({id})"))
         .collect();
-    if !left {
+    if retires {
         todo.extend(retire_steps(own));
     }
     let mut steps = Steps::new(todo);
@@ -2952,7 +2960,7 @@ async fn take_back(
             held = BTreeSet::new();
         }
         let held = rejoin(client, rule, (back, held), &targets, &mut steps, outcome).await?;
-        if !left {
+        if retires {
             retire_replaced(client, rule, own, &rule.name, false, &mut steps, outcome).await?;
         }
         Ok(held)
@@ -2970,7 +2978,11 @@ async fn take_back(
         outcome.binding = Some(binding(rule, held));
         outcome.beside = None;
         outcome.replaces = None;
-        outcome.ended.retired.push(own.id.clone());
+        if productions {
+            outcome.warnings.push(either_kept(rule, own, None));
+        } else {
+            outcome.ended.retired.push(own.id.clone());
+        }
         return Ok(());
     }
     outcome.warnings.extend(own_left(client, back, own));
