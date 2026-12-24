@@ -54,14 +54,6 @@ fn rows() -> Vec<Row> {
     ]
 }
 
-/// `Schema` reads no name after a `join`, the names of its own subquery included.
-const JOIN: &str = "fault #4775: no field name inside a `join` subquery is read";
-
-const EXCEPTIONS: &[(&str, &str, &str)] = &[
-    ("cql_unknown_field", "join subquery", JOIN),
-    ("cql_event_field_near_miss", "join subquery", JOIN),
-];
-
 pub fn language() -> Language {
     Language {
         id: LanguageId::Cql,
@@ -100,6 +92,6 @@ pub fn language() -> Language {
         ],
         clean: ("aid=1 | groupBy(aid)", ""),
         unrowed: &[],
-        exceptions: EXCEPTIONS,
+        exceptions: &[],
     }
 }

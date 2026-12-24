@@ -76,11 +76,6 @@ fn rows() -> Vec<Row> {
 /// A control command is its whole request: anywhere else it does not parse
 /// (<https://learn.microsoft.com/en-us/kusto/query/>).
 const COMMAND: &str = "not there: a control command is a request of its own";
-/// The subqueries of these operators are not read by these checks: the
-/// performance checks read `TabularExpression` nodes only (`check.rs`,
-/// `pipelines`), and the schema walk does not check inside them
-/// (`schema/new_tree.rs`, `operator`).
-const SUBQUERY: &str = "fault #4774: nothing inside this operator's subquery is checked";
 
 const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ("kql_control_command_unsupported", "parentheses", COMMAND),
@@ -95,34 +90,6 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ("kql_control_command_unsupported", "union arm", COMMAND),
     ("kql_control_command_unsupported", "in subquery", COMMAND),
     ("kql_control_command_unsupported", "toscalar", COMMAND),
-    ("kql_where_not_first", "fork arm", SUBQUERY),
-    ("kql_where_not_first", "partition subquery", SUBQUERY),
-    ("kql_where_not_first", "mv-apply subquery", SUBQUERY),
-    ("kql_where_not_first", "facet with", SUBQUERY),
-    ("kql_join_summarize_before_project", "fork arm", SUBQUERY),
-    (
-        "kql_join_summarize_before_project",
-        "partition subquery",
-        SUBQUERY,
-    ),
-    (
-        "kql_join_summarize_before_project",
-        "mv-apply subquery",
-        SUBQUERY,
-    ),
-    ("kql_join_summarize_before_project", "facet with", SUBQUERY),
-    ("kql_unknown_column", "fork arm", SUBQUERY),
-    ("kql_unknown_column", "partition subquery", SUBQUERY),
-    ("kql_unknown_column", "mv-apply subquery", SUBQUERY),
-    ("kql_unknown_column", "facet with", SUBQUERY),
-    ("kql_type_mismatch", "fork arm", SUBQUERY),
-    ("kql_type_mismatch", "partition subquery", SUBQUERY),
-    ("kql_type_mismatch", "mv-apply subquery", SUBQUERY),
-    ("kql_type_mismatch", "facet with", SUBQUERY),
-    ("kql_unknown_value", "fork arm", SUBQUERY),
-    ("kql_unknown_value", "partition subquery", SUBQUERY),
-    ("kql_unknown_value", "mv-apply subquery", SUBQUERY),
-    ("kql_unknown_value", "facet with", SUBQUERY),
 ];
 
 /// The operators that hold a subquery of their own input.

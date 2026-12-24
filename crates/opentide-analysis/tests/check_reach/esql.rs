@@ -63,31 +63,6 @@ fn other_case(text: &str) -> String {
     })
 }
 
-/// The parser reads an unknown command to the next `|`, over the `)` that ends
-/// the branch or the subquery.
-const SWALLOWED: &str = "fault #4810: a false syntax error (expected `)`) comes with the finding";
-/// `metadata_id_advisory` reads the outer `FROM` only, where
-/// `requests_document_id` counts a subquery's `METADATA _id`.
-const OUTER: &str = "fault #4810: the outer `FROM` is reported whatever its subqueries ask for";
-
-/// `opentide_esql::ecs` stops at `FORK`, whose branches read known columns, and
-/// reads no index of a `FROM` that has a subquery.
-const ECS: &str = "fault #4809: the ECS checks read no `FORK` branch and no `FROM` subquery";
-
-const EXCEPTIONS: &[(&str, &str, &str)] = &[
-    ("esql_unknown_command", "fork branch", SWALLOWED),
-    ("esql_unknown_command", "from subquery", SWALLOWED),
-    ("esql_metadata_id", "from subquery", OUTER),
-    ("ecs_type_mismatch", "fork branch", ECS),
-    ("ecs_type_mismatch", "from subquery", ECS),
-    ("ecs_unknown_field", "fork branch", ECS),
-    ("ecs_unknown_field", "from subquery", ECS),
-    ("ecs_unknown_value", "fork branch", ECS),
-    ("ecs_unknown_value", "from subquery", ECS),
-    ("ecs_unexpected_event_type", "fork branch", ECS),
-    ("ecs_unexpected_event_type", "from subquery", ECS),
-];
-
 pub fn language() -> Language {
     Language {
         id: LanguageId::Esql,
@@ -139,6 +114,6 @@ pub fn language() -> Language {
             "esql_group_by_column",
             "a suppression field of a rule block, not of the query",
         )],
-        exceptions: EXCEPTIONS,
+        exceptions: &[],
     }
 }

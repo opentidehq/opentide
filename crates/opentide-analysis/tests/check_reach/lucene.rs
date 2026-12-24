@@ -1,6 +1,6 @@
 //! Lucene. `AND`, `OR` and `NOT` are operators in upper case only, so no
-//! letter-case form, and parentheses group:
-//! <https://lucene.apache.org/core/9_0_0/queryparser/org/apache/lucene/queryparser/classic/package-summary.html>.
+//! letter-case form, and parentheses group: "Query Parser Syntax" in
+//! <https://lucene.apache.org/core/9_0_0/queryparser/index.html>.
 //! That page documents no comments; that a query may span lines is assumed.
 
 use super::{Form, Language, LanguageId, Row, at_spaces, row};
