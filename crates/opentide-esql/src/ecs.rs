@@ -854,7 +854,7 @@ mod tests {
             .map(|d| {
                 let at = |c: u32| usize::try_from(c).unwrap();
                 let (start, end) = (at(d.range.start.character), at(d.range.end.character));
-                (d.code, query[start..end].to_owned())
+                (d.code, query.get(start..end).unwrap().to_owned())
             })
             .collect()
     }

@@ -379,6 +379,11 @@ fn pipelines(nodes: &[SyntaxNode], clean: bool) -> Vec<perf::Pipeline> {
     out
 }
 
+/// Whether the query has a node of `kind`.
+fn holds(nodes: &[SyntaxNode], kind: K) -> bool {
+    nodes.iter().any(|node| node.kind() == kind)
+}
+
 /// Whether `name`, written at `node`, is the key of a `partition` around it:
 /// `partition by Account { SigninLogs | where Identity == toscalar(Account) }`
 /// reads the partition's value, not a table.
@@ -2492,9 +2497,7 @@ fn tables(
     let count = nodes.len();
     // Each function definition's tabular parameters, when it has some: its
     // layer. A query with no function definition allocates neither list.
-    let any = nodes
-        .iter()
-        .any(|node| node.kind() == K::FUNCTION_DEFINITION);
+    let any = holds(nodes, K::FUNCTION_DEFINITION);
     let (walk, params) = walked_scopes(walked, any, &mut |node: &SyntaxNode| {
         if node.kind() != K::FUNCTION_DEFINITION {
             return None;
@@ -2532,9 +2535,7 @@ fn tables(
             }
         }
     }
-    let partitioned = nodes
-        .iter()
-        .any(|node| node.kind() == K::PARTITION_OPERATOR);
+    let partitioned = holds(nodes, K::PARTITION_OPERATOR);
     for (index, node) in nodes.iter().enumerate() {
         if node.kind() != K::TABLE_REF {
             continue;
