@@ -18,7 +18,7 @@ API reference is served behind a sign-in, and no repository cassette records a r
 - `expected/*.json`: the verdict and differences the read-back gives each case today, each checked by
   hand against the case, and held by `tests/drift_parity.rs`.
 - A rule the tenant does not hold has no `held/` file: the fixtures describe a rule that is there.
-  Its states (`missing`, even when expected disabled; `not_reached`; `unreadable`) are held by
+  Its states (`missing`, or `in_sync` when expected disabled; `not_reached`; `unreadable`) are held by
   `tests/sentinel_one_drift.rs` and the unit tests of `sentinel_one::held_rule`.
 
 A recorded answer (a real `GET /web/api/v2.1/cloud-detection/rules?ids=`) replaces a synthetic one

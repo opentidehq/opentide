@@ -219,7 +219,7 @@ pub fn plugin_request(
 }
 
 /// The request a CrowdStrike rule sends, from the compiled *body* the dry run
-/// shows: a delete names the stored id; an update is the one-rule list that
+/// shows: a delete names the stored id; an update, or a disable, is the one-rule list that
 /// holds the body and the id; a create is the body under the rule's UUID. An
 /// adoption is the body under the rule's UUID, its operation the
 /// *strategy*'s ([`for_action`]): the connector builds the update from it
@@ -250,7 +250,8 @@ pub fn crowdstrike_request(
         Planned::Update(id) => {
             let list = opentide_compile::crowdstrike::update_rule(body, id);
             let bytes = serde_json::to_vec(&Json::Array(vec![list])).unwrap_or_default();
-            DeployRequest::new(id.clone(), Operation::Update, bytes)
+            let (operation, _) = operation_of(action, strategy);
+            DeployRequest::new(id.clone(), operation, bytes)
         }
         Planned::Create => DeployRequest::new(
             rule.uuid.clone(),
@@ -766,7 +767,7 @@ pub fn google_secops_request(
 }
 
 /// The request a SentinelOne rule sends, from the compiled *body*: the stored
-/// id addresses an update or a delete. An adoption is the body under the
+/// id addresses an update, a disable or a delete. An adoption is the body under the
 /// rule's UUID, its operation the *strategy*'s ([`for_action`]).
 #[must_use]
 pub fn sentinel_one_request(
@@ -792,7 +793,10 @@ pub fn sentinel_one_request(
             )
         }
         Planned::Delete(id) => DeployRequest::delete(id.clone()),
-        Planned::Update(id) => DeployRequest::new(id.clone(), Operation::Update, compiled()),
+        Planned::Update(id) => {
+            let (operation, _) = operation_of(action, strategy);
+            DeployRequest::new(id.clone(), operation, compiled())
+        }
         Planned::Create => DeployRequest::new(rule.uuid.clone(), Operation::Create, compiled()),
     }
 }
@@ -985,6 +989,28 @@ mod tests {
         for action in [Planned::Create, Planned::Update("7".into())] {
             assert!(!crowdstrike_request(&rule, &action, StatusStrategy::Release, &body).adopt);
             assert!(!sentinel_one_request(&rule, &action, StatusStrategy::Release, &body).adopt);
+        }
+    }
+
+    /// #4695: sent as an update, a disable of a rule gone from the tenant
+    /// would create it again (row 3b).
+    #[test]
+    fn a_crowdstrike_or_sentinel_one_disable_by_id_is_a_disable() {
+        let (rule, body) = (rule(), Json::object([("name", "n".into())]));
+        let update = Planned::Update("7".into());
+        for (strategy, operation) in [
+            (StatusStrategy::Disablement, Operation::Disable),
+            (StatusStrategy::Release, Operation::Update),
+            (StatusStrategy::Preview, Operation::Update),
+        ] {
+            for request in [
+                crowdstrike_request(&rule, &update, strategy, &body),
+                sentinel_one_request(&rule, &update, strategy, &body),
+            ] {
+                assert_eq!(request.operation, operation);
+                assert_eq!(request.rule_id, "7");
+                assert!(!request.body.is_empty());
+            }
         }
     }
 
