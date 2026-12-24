@@ -14,6 +14,7 @@ use crate::{AnalyzeResult, SyntaxNode, ecs, tree};
 use gates::{
     SyntaxElement, element_span, first_token, is_named, nodes_after, parts, span_of, text_of,
 };
+use opentide_core::text::foreign_space;
 use opentide_core::{ByteSpan, Diagnostic, Range, Severity, codes, span_to_range};
 use opentide_highlight::HighlightSpec;
 use rowan::NodeOrToken;
@@ -184,6 +185,7 @@ fn node_diagnostics(
         }
     } else if kind == K::INDEX_PATTERN {
         diagnostics.extend(index_characters(node, source));
+        diagnostics.extend(index_space(node, source));
     } else if kind == K::QUALIFIED_INTERVAL {
         // The number; the unit after it.
         let value = node
@@ -244,6 +246,17 @@ fn index_characters(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
             "an index name cannot contain `{refused}`; Elasticsearch refuses `\\`, `/`, `?`, `\"`, `<`, `>`, `|`, a space and a comma in one, and takes a date math name as `<logs-{{now/d}}>`"
         ),
         range(source, span_of(&name)),
+    ))
+}
+
+/// An index pattern with a no-break space or the like in it, which
+/// Elasticsearch takes for a part of the name: `Unknown index [logs\u{a0}]`.
+fn index_space(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
+    let space = foreign_space(text_of(node, source))?;
+    Some(Diagnostic::warning(
+        codes::ESQL_PARSE_ERROR,
+        format!("this index name holds {space}"),
+        range(source, span_of(node)),
     ))
 }
 
@@ -1292,6 +1305,16 @@ fn parse_problem(tree: &tree::Tree, source: &str) -> Option<Diagnostic> {
         Some(c) if stop(c) => rest.split_at_checked(c.len_utf8()).map_or(rest, |(c, _)| c),
         _ => chunk.split(stop).next().unwrap_or_default(),
     };
+    if word.is_empty()
+        && let Some(c) = rest.chars().next()
+        && let Some(space) = foreign_space(c.encode_utf8(&mut [0; 4]))
+    {
+        return Some(Diagnostic::error(
+            codes::ESQL_PARSE_ERROR,
+            format!("ES|QL syntax error near {space}"),
+            range(source, ByteSpan::new(at, at + c.len_utf8())),
+        ));
+    }
     let near = if word.is_empty() {
         "ES|QL syntax error at the end of the query".to_string()
     } else {
@@ -1490,6 +1513,13 @@ fn unknown_command(node: &SyntaxNode, source: &str, suggestions: &mut Suggestion
     // The name: the command's first node.
     let name_node = node.children().next().unwrap_or_else(|| node.clone());
     let name = text_of(&name_node, source);
+    if let Some(space) = foreign_space(name) {
+        return Diagnostic::error(
+            codes::ESQL_UNKNOWN_COMMAND,
+            format!("this ES|QL command's name holds {space}"),
+            range(source, span_of(&name_node)),
+        );
+    }
     let mut d = Diagnostic::error(
         codes::ESQL_UNKNOWN_COMMAND,
         format!(

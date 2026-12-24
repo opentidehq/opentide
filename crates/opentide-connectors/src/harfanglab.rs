@@ -191,6 +191,24 @@ pub fn check_filters(given: &[(String, String)], listed: Option<&[String]>) -> F
     }
 }
 
+/// The warning of a search that found nothing with a `*` in a filter's value, naming each such
+/// filter: the tenant compares the value as it is, so a `*` meant as a wildcard matches nothing
+/// (`commandline=*a*` answered no row on a 6.3.25 tenant, #4216, #4671). `None` without one.
+fn starred(filters: &[(String, String)]) -> Option<String> {
+    let names: Vec<&str> = filters
+        .iter()
+        .filter(|(_, value)| value.contains('*'))
+        .map(|(field, _)| field.as_str())
+        .collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "no row matched, and the value of {} has a `*`: HarfangLab's telemetry API does not \
+             read it as a wildcard, so give the whole value",
+            names.join(", ")
+        )
+    })
+}
+
 /// How a HarfangLab tenant is reached when nothing else says: 120 s and
 /// the connectors' retries.
 pub fn http_defaults() -> HttpSettings {
@@ -1104,7 +1122,10 @@ impl<'a> Client<'a> {
                 "HarfangLab",
             ));
         }
-        let warnings = self.confirm_filters(source, filters, listed);
+        let mut warnings = self.confirm_filters(source, filters, listed);
+        if rows.is_empty() {
+            warnings.extend(starred(filters));
+        }
         let truncated =
             rows.len() > request.limit || count.is_some_and(|count| count > request.limit);
         let kept: Vec<Row> = rows.into_iter().take(request.limit).collect();

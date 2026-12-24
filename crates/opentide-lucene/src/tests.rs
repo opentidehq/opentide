@@ -3384,3 +3384,38 @@ fn a_quoted_run_inside_a_regexp_hides_its_pcre_habits_and_shows_its_capitals() {
     // An escaped capital in a class is a class escape, not a letter.
     assert_eq!(cb("[a\\D]"), Vec::<String>::new());
 }
+
+/// #4790: Elasticsearch 9.5.5 and Lucene 10.5.2 fail an empty group wherever it is.
+#[test]
+fn an_empty_group_is_an_error() {
+    for src in [
+        "()",
+        "( )",
+        "f:( )",
+        "a AND ( )",
+        "(( ))",
+        "+( ) a",
+        "a OR (b ( ))",
+    ] {
+        assert_eq!(codes_of(src), [codes::LUCENE_PARSE_ERROR], "{src}");
+    }
+    // What is in the group is the error, once.
+    assert_eq!(codes_of("( AND )"), [codes::LUCENE_PARSE_ERROR]);
+    assert!(codes_of("(a)").is_empty());
+}
+
+/// #4790: a `~` after a regular expression is read and ignored, whatever its number.
+#[test]
+fn fuzziness_after_a_regexp_is_a_warning() {
+    for src in ["/r/~", "f:/r/~2", "f:/r/~22", "/r/^2~", "/r/~1^2"] {
+        let found = analyze(src).diagnostics;
+        assert_eq!(found.len(), 1, "{src}: {found:?}");
+        assert_eq!(found[0].code, codes::LUCENE_FUZZY, "{src}");
+        assert_eq!(found[0].severity, Severity::Warning, "{src}");
+    }
+    assert!(codes_of("/r/^2").is_empty());
+    assert_eq!(
+        codes_of("/r/~1~1"),
+        [codes::LUCENE_PARSE_ERROR, codes::LUCENE_FUZZY]
+    );
+}

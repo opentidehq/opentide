@@ -1,34 +1,34 @@
 ---
 source: crates/opentide-kql/src/parser/tests.rs
-expression: "show(\"T | where a or b and not c has \\\"x\\\" or d == 1 + 2 * 3 - 4\")"
+expression: "show(\"T | where a or b and not(c has \\\"x\\\") or d == 1 + 2 * 3 - 4\")"
 ---
-SOURCE_FILE@0..56
-  QUERY@0..56
-    TABULAR_EXPRESSION@0..56
+SOURCE_FILE@0..57
+  QUERY@0..57
+    TABULAR_EXPRESSION@0..57
       TABULAR_SOURCE@0..1
         TABLE_REF@0..1
           IDENT@0..1 "T"
       WHITESPACE@1..2 " "
       PIPE@2..3 "|"
       WHITESPACE@3..4 " "
-      WHERE_OPERATOR@4..56
+      WHERE_OPERATOR@4..57
         WHERE_KW@4..9 "where"
         WHITESPACE@9..10 " "
-        OR_EXPR@10..56
+        OR_EXPR@10..57
           NAME_REF@10..11
             IDENT@10..11 "a"
           WHITESPACE@11..12 " "
           OR_KW@12..14 "or"
           WHITESPACE@14..15 " "
-          AND_EXPR@15..34
+          AND_EXPR@15..35
             NAME_REF@15..16
               IDENT@15..16 "b"
             WHITESPACE@16..17 " "
             AND_KW@17..20 "and"
             WHITESPACE@20..21 " "
-            NOT_EXPR@21..34
-              NOT_KW@21..24 "not"
-              WHITESPACE@24..25 " "
+            FUNCTION_CALL@21..35
+              IDENT@21..24 "not"
+              L_PAREN@24..25 "("
               COMPARISON_EXPR@25..34
                 NAME_REF@25..26
                   IDENT@25..26 "c"
@@ -37,31 +37,32 @@ SOURCE_FILE@0..56
                 WHITESPACE@30..31 " "
                 LITERAL@31..34
                   STRING@31..34 "\"x\""
-          WHITESPACE@34..35 " "
-          OR_KW@35..37 "or"
-          WHITESPACE@37..38 " "
-          COMPARISON_EXPR@38..56
-            NAME_REF@38..39
-              IDENT@38..39 "d"
-            WHITESPACE@39..40 " "
-            CMP_OP@40..42 "=="
-            WHITESPACE@42..43 " "
-            ADDITIVE_EXPR@43..56
-              LITERAL@43..44
-                NUMBER@43..44 "1"
-              WHITESPACE@44..45 " "
-              PLUS@45..46 "+"
-              WHITESPACE@46..47 " "
-              MULTIPLICATIVE_EXPR@47..52
-                LITERAL@47..48
-                  NUMBER@47..48 "2"
-                WHITESPACE@48..49 " "
-                STAR@49..50 "*"
-                WHITESPACE@50..51 " "
-                LITERAL@51..52
-                  NUMBER@51..52 "3"
-              WHITESPACE@52..53 " "
-              MINUS@53..54 "-"
-              WHITESPACE@54..55 " "
-              LITERAL@55..56
-                NUMBER@55..56 "4"
+              R_PAREN@34..35 ")"
+          WHITESPACE@35..36 " "
+          OR_KW@36..38 "or"
+          WHITESPACE@38..39 " "
+          COMPARISON_EXPR@39..57
+            NAME_REF@39..40
+              IDENT@39..40 "d"
+            WHITESPACE@40..41 " "
+            CMP_OP@41..43 "=="
+            WHITESPACE@43..44 " "
+            ADDITIVE_EXPR@44..57
+              LITERAL@44..45
+                NUMBER@44..45 "1"
+              WHITESPACE@45..46 " "
+              PLUS@46..47 "+"
+              WHITESPACE@47..48 " "
+              MULTIPLICATIVE_EXPR@48..53
+                LITERAL@48..49
+                  NUMBER@48..49 "2"
+                WHITESPACE@49..50 " "
+                STAR@50..51 "*"
+                WHITESPACE@51..52 " "
+                LITERAL@52..53
+                  NUMBER@52..53 "3"
+              WHITESPACE@53..54 " "
+              MINUS@54..55 "-"
+              WHITESPACE@55..56 " "
+              LITERAL@56..57
+                NUMBER@56..57 "4"

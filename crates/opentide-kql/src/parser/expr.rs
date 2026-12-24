@@ -1,4 +1,4 @@
-//! Expressions, by precedence: `or`, `and`, `not`, a comparison, `+ -`,
+//! Expressions, by precedence: `or`, `and`, a comparison, `+ -`,
 //! `* / %`, a sign, then a primary with its `.member` and `[index]`.
 //! A chain of `or` (or `and`, `+`, `*`) is one node with all its operands.
 
@@ -8,6 +8,9 @@ use opentide_parse::CompletedMarker;
 
 const AN_EXPRESSION: &str = "an expression";
 const MATERIALIZE_IN_SCALAR: &str = "`materialize` takes a tabular expression and is not a scalar function; if it is meant as a name, bracket it as ['materialize']";
+
+const NOT_WITHOUT_PARENS: &str =
+    "`not` is a function: put what it negates in parentheses, as in `not(Account == \"x\")`";
 
 /// An expression, or an error where one was expected. `false` when the
 /// nesting limit was reached.
@@ -78,21 +81,37 @@ fn or_expr(p: &mut P<'_>) -> Option<CompletedMarker> {
 }
 
 fn and_expr(p: &mut P<'_>) -> Option<CompletedMarker> {
-    chain(p, K::AND_EXPR, |p| p.at(K::AND_KW), not_expr)
+    chain(p, K::AND_EXPR, |p| p.at(K::AND_KW), negated)
 }
 
-/// `not` takes a comparison, and only one: `not not a` is an error, as it
-/// was in the tree-sitter grammar.
-fn not_expr(p: &mut P<'_>) -> Option<CompletedMarker> {
-    if p.current() != K::NOT_KW {
-        return comparison(p);
+/// Kusto's `not` is a function and no operator: `not(...)` is a call and a
+/// bare `not` a name, both read by [`primary`] (#4788). The `not` of `not a`
+/// is an error, and the comparison after it is read as if it were not there.
+fn negated(p: &mut P<'_>) -> Option<CompletedMarker> {
+    while p.current() == K::NOT_KW && operand_after_not(p) {
+        p.0.err_and_bump(NOT_WITHOUT_PARENS);
     }
-    let m = p.start();
-    p.bump();
-    if comparison(p).is_none() {
-        p.expected(AN_EXPRESSION);
-    }
-    Some(p.done(m, K::NOT_EXPR))
+    comparison(p)
+}
+
+/// Whether the token after a `not` starts a value, so that the `not` is no
+/// name: `not a`, `not "x"`. A sign does not, as `not - 1` subtracts from a
+/// column named `not`.
+fn operand_after_not(p: &P<'_>) -> bool {
+    matches!(
+        p.nth(1),
+        K::IDENT
+            | K::QUOTED_IDENT
+            | K::STRING
+            | K::NUMBER
+            | K::TIMESPAN
+            | K::TYPED_LITERAL
+            | K::BOOLEAN
+            | K::NULL_KW
+            | K::DYNAMIC_KW
+            | K::TOSCALAR_KW
+            | K::NOT_KW
+    )
 }
 
 /// `a == b`, `a matches regex b`, `a in (..)`, `a between (x .. y)`: one
@@ -272,6 +291,10 @@ fn primary(p: &mut P<'_>) -> Option<CompletedMarker> {
         }
         _ if p.name_at(0) => {
             if p.nth(1) == K::L_PAREN {
+                if reserved::in_calls(p.nth_text(0)) {
+                    let message = reserved::called_message(p.nth_text(0));
+                    p.error(&message);
+                }
                 function_call(p)
             } else if !p.1.in_typeof && reserved::in_expressions(p.nth_text(0)) {
                 // `T | project long`: Kusto reads no name there, and reports

@@ -899,6 +899,14 @@ fn fuzziness(
     out: &mut Vec<Diagnostic>,
 ) {
     let source = cx.source;
+    if ancestors.last().is_some_and(|p| p.kind() == K::RegexpQuery) {
+        out.push(Diagnostic::warning(
+            codes::LUCENE_FUZZY,
+            "Lucene ignores a `~` after a regular expression: only what matches `/.../` is found",
+            cx.range(node.span()),
+        ));
+        return;
+    }
     // Phrase slop (`"a b"~3`) is a proximity, not an edit distance.
     if ancestors.last().is_none_or(|p| p.kind() != K::TermQuery) {
         return;

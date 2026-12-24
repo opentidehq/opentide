@@ -1443,6 +1443,27 @@ pub fn shell_line<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
     line
 }
 
+/// What to say of the first character of `text` that looks like a space, or
+/// like nothing, and that Elasticsearch's ES|QL and EQL do not take as white
+/// space: theirs is space, tab, line feed and carriage return (#4808).
+#[must_use]
+pub fn foreign_space(text: &str) -> Option<String> {
+    let c = text.chars().find(|&c| {
+        (c.is_whitespace() && !matches!(c, ' ' | '\t' | '\n' | '\r'))
+            || matches!(c, '\u{200B}' | '\u{2060}' | '\u{FEFF}')
+    })?;
+    let name = match c {
+        '\u{A0}' => "a no-break space",
+        '\u{0B}' => "a vertical tab",
+        '\u{0C}' => "a form feed",
+        _ => "an unusual space",
+    };
+    Some(format!(
+        "{name} (U+{:04X}), which is no white space to Elasticsearch: replace it with a plain space",
+        u32::from(c)
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     /// #3313: a lone `\r` ends the `metadata:` line, so its block is found.
