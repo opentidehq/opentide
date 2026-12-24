@@ -306,6 +306,8 @@ impl<L, C> Kept<L, C> {
                 &&& now.count() == count(final(loads).log())
                 &&& #[trigger] noted(old(self).doubted@, final(self).doubted@, id@, now)
                 &&& final(self).stale == old(self).stale || final(self).stale == Some(now)
+                // A load now running began before this answer, and lifts nothing.
+                &&& old(self).stale is Some ==> final(self).stale == Some(now)
                 // A rule the listing holds is not served from it again, unless
                 // the listing contradicts such answers.
                 &&& old(self).listing is Some && !final(self).settled() && final(self).stale
@@ -335,6 +337,10 @@ impl<L, C> Kept<L, C> {
         let now = self.answered(id, loads);
         if again {
             self.contradict();
+        } else if self.stale.is_some() {
+            // A load now running began before this answer.
+            self.stale = Some(now);
+            proof! { assert(noted(old(self).doubted@, self.doubted@, id@, now)); }
         } else if !self.contradicts() {
             let text = id.to_owned();
             let held = match &self.listing {
@@ -597,8 +603,8 @@ impl<L, C> Kept<L, C> {
     /// Drops the not-found answers a listing, the load *begun*'s, refutes, and
     /// no other: a rule the run created that is listed after its answer is
     /// there, so a later listing that lacks it is late again, not proof that
-    /// the rule is gone. Whether it dropped one.
-    #[verus_spec(r =>
+    /// the rule is gone.
+    #[verus_spec(
         requires
             forall|rule: &C| #[trigger] holds.requires((rule,)),
             forall|rule: &C, id: &String| #[trigger] names.requires((rule, id)),
@@ -607,7 +613,6 @@ impl<L, C> Kept<L, C> {
             final(self).stale == old(self).stale,
             final(self).contradicted == old(self).contradicted,
             final(self).made == old(self).made,
-            !r ==> final(self).doubted == old(self).doubted,
             forall|one: (String, Moment)| #[trigger]
                 final(self).doubted@.contains(one) ==> old(self).doubted@.contains(one)
                     && stands(old(self).made@, one, holds, names, begun),
@@ -615,7 +620,7 @@ impl<L, C> Kept<L, C> {
                 old(self).doubted@.contains(one) ==> final(self).doubted@.contains(one)
                     || refuted(old(self).made@, one, holds, names, begun),
     )]
-    fn relist<G, N>(&mut self, begun: Begun, holds: G, names: N) -> bool
+    fn relist<G, N>(&mut self, begun: Begun, holds: G, names: N)
     where
         G: Fn(&C) -> bool,
         N: Fn(&C, &String) -> bool,
@@ -623,7 +628,6 @@ impl<L, C> Kept<L, C> {
         proof_decl! {
             let ghost all = self.doubted@;
         }
-        let mut dropped = false;
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
@@ -635,7 +639,6 @@ impl<L, C> Kept<L, C> {
                 self.stale == old(self).stale,
                 self.contradicted == old(self).contradicted,
                 self.made == old(self).made,
-                !dropped ==> self.doubted == old(self).doubted,
                 forall|k: int|
                     0 <= k < i ==> stands(self.made@, #[trigger] self.doubted@[k], holds, names, begun),
                 forall|one: (String, Moment)| #[trigger]
@@ -656,13 +659,11 @@ impl<L, C> Kept<L, C> {
                     let ghost before = self.doubted@;
                 }
                 self.doubted.remove(i);
-                dropped = true;
                 proof! { lemma_removed(before, i as int); }
             } else {
                 i += 1;
             }
         }
-        dropped
     }
 
     /// The run created *rule*: held from now on, once, whatever the tenant
@@ -676,7 +677,13 @@ impl<L, C> Kept<L, C> {
             final(self).listing == old(self).listing,
             final(self).stale == old(self).stale,
             final(self).contradicted == old(self).contradicted,
-            final(self).made@.contains(rule),
+            final(self).made@.len() > 0 && final(self).made@.last() == rule,
+            // Once: no other rule held is the one it tells.
+            forall|k: int|
+                0 <= k < final(self).made@.len() - 1 ==> same.ensures(
+                    (#[trigger] &final(self).made@[k],),
+                    false,
+                ) && old(self).made@.contains(final(self).made@[k]),
             forall|other: C| #[trigger]
                 old(self).made@.contains(other) ==> final(self).made@.contains(other)
                     || same.ensures((&other,), true),
@@ -699,6 +706,12 @@ impl<L, C> Kept<L, C> {
         self.made.push(rule);
         proof! {
             assert(self.made@[before.len() as int] == rule);
+            assert forall|k: int| 0 <= k < before.len() implies same.ensures(
+                (#[trigger] &self.made@[k],),
+                false,
+            ) && old(self).made@.contains(self.made@[k]) by {
+                assert(before.contains(before[k]));
+            }
             assert forall|other: C| before.contains(other) implies #[trigger]
                 self.made@.contains(other) by {
                 let j = choose|j: int| 0 <= j < before.len() && before[j] == other;
@@ -1250,8 +1263,8 @@ impl<T: Clone> Listings<T> {
         for note in state.notes.drain(..) {
             note(&mut listing);
         }
-        // Listed after a not-found answer: the listing contradicts it.
-        let relisted = state
+        // Listed after a not-found answer: the answer says no more.
+        state
             .kept
             .relist(begun, |own| (own.held)(&listing), |own, id| (own.is)(id));
         let owed = state
@@ -1262,9 +1275,6 @@ impl<T: Clone> Listings<T> {
         }
         let listing = Arc::new(listing);
         state.kept.keep(begun, Arc::clone(&listing));
-        if relisted {
-            state.kept.contradict();
-        }
         Ok((begun, listing))
     }
 
