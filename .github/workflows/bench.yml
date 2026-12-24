@@ -165,6 +165,19 @@ jobs:
             --require-reference \
             --summary "$GITHUB_STEP_SUMMARY"
 
+      # The budgets above are for 500 rules, where a scan of every object for
+      # each object still fits: `generate docs` took 126 s on 5,000 rules in
+      # 1.4.0 and passed here. Ten times the workspace may take 15 times the
+      # time. `generate docs` is not held to it: its pages grow 35 times.
+      - name: Check the growth from 500 rules to 5,000
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          cargo xtask bench --engine "$ENGINE" --scale 10 --runs 3 \
+            --only validate_clean,lint,deploy_dry_run,generate_exports_navigator \
+            --out bench-10.json > /dev/null
+          cargo xtask bench --growth bench.json bench-10.json | tee -a "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
