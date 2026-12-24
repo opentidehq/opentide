@@ -15,33 +15,79 @@ pub struct Known {
     pub layout: Layout,
     /// The shortest history that shows it.
     pub history: &'static str,
-    /// What the broken law says, in part.
-    pub says: &'static str,
+    /// What the broken law says, in part: enough to tell this bug from
+    /// another that breaks the same law.
+    pub says: &'static [&'static str],
 }
 
 /// The bugs the model knows. When one is fixed its history keeps the laws,
 /// `known_failures_still_fail` fails, and the entry moves to [`FIXED`].
-pub const KNOWN: [Known; 1] = [Known {
-    bug: "A deploy replaces a saved search a person made under the rule's name, and says it \
+pub const KNOWN: [Known; 3] = [
+    Known {
+        bug: "A deploy replaces a saved search a person made under the rule's name, and says it \
           updated it (#4653): Splunk is written by name, whoever's the search is \
           (docs/cli/deploy.md, \"The other platforms write a rule whether it exists or not\"). \
           A macro of a taken name is refused (`splunk_macro_name_taken`).",
-    platforms: &[&SPLUNK],
-    layout: Layout::Separate,
-    history: "a person creates a on tenant 0
+        platforms: &[&SPLUNK],
+        layout: Layout::Separate,
+        history: "a person creates a on tenant 0
               push 1: new a",
-    says: "the rule a person made changed",
-}];
+        // What is there now is opentide's, not gone.
+        says: &[
+            "the rule a person made changed",
+            "\"description\":\"Finds a process.",
+        ],
+    },
+    Known {
+        bug: "A closed pull request's rule runs on for good (#4678). A person deleted \
+              production's copy, the pull request's run made the rule again under a new id, and \
+              the cleanup leaves it as the default branch's (`guarded` in \
+              crates/opentide-workspace/src/state/retire.rs), though the shard still binds the \
+              old id: no state names the copy.",
+        platforms: &[&SENTINEL_ONE, &GRAYLOG],
+        layout: Layout::Shared,
+        history: "push 1: new a
+                  merge 1
+                  a person deletes a on tenant 0
+                  push 2: edit a
+                  close 2",
+        says: &[
+            "no deployment state names this copy",
+            "left (left)",
+            "deployed by the default branch",
+        ],
+    },
+    Known {
+        bug: "A pull request that renames a rule is never staged on Splunk once an earlier pull \
+              request staged the rule and merged: the merged one stays listed on the copy, and \
+              `decide` in crates/opentide-cli/src/commands/deploy_send/splunk_rename.rs takes it \
+              for another open one. The row says `skipped` (docs/cli/deploy.md: \"when the \
+              record's binding also lists another open change\").",
+        platforms: &[&SPLUNK],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  merge 1
+                  push 2: rename 2 a",
+        says: &[
+            "is not there as an open pull request has it",
+            "(skipped)",
+            "which another open pull or merge request also holds",
+        ],
+    },
+];
 
 impl Known {
-    /// Whether *history*, cut down to the steps it needs, broke the law this
-    /// bug breaks (*verdict*) with the kinds of steps this bug takes.
-    pub fn explains(&self, platform: &Platform, history: &[Op], verdict: &str) -> bool {
-        let says = verdict.replace("rule b", "rule a");
+    /// Whether *history* broke a law on *platform* as this bug does: *how*
+    /// says what this bug's says, and the history has the kinds of steps this
+    /// bug takes.
+    pub fn explains(&self, platform: &Platform, history: &[Op], how: &str) -> bool {
         let here = self.platforms.iter().any(|known| known.id == platform.id);
         let steps: Vec<&str> = history.iter().map(|op| op.kind()).collect();
         let mut needed = ops::history(self.history).into_iter();
-        here && says.contains(self.says) && needed.all(|op| steps.contains(&op.kind()))
+        // A history closes at its end the pull requests it left open.
+        let played = |kind: &str| kind == "close" || steps.contains(&kind);
+        here && self.says.iter().all(|part| how.contains(part))
+            && needed.all(|op| played(op.kind()))
     }
 }
 

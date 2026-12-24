@@ -9,7 +9,7 @@ use super::ops::Op;
 use super::pipeline::{Job, Layout, Pipeline, Ran, Tenant, branch};
 use super::platforms::{Address, Platform};
 use super::repository::{RECORDS, SHARDS};
-use super::rules::{Change, Files, Letter, NotNow, Rule, title};
+use super::rules::{Change, Files, Letter, NotNow, Rule, Status, title};
 use super::vendors::Remote;
 use super::wire::Trouble;
 
@@ -44,6 +44,19 @@ impl Pull {
     }
 }
 
+/// A rule's copy on a tenant that takes previews, as the last pull request
+/// that deployed it there left it.
+#[derive(Default)]
+struct Staged {
+    /// The rule, as that pull request had it: `None` when a job that met
+    /// trouble, a person or production may have changed the copy since.
+    rule: Option<Rule>,
+    /// The open pull requests that deployed it.
+    by: BTreeSet<u64>,
+    /// Those the inflight record lists on it, and whether it surely does.
+    listed: BTreeMap<u64, bool>,
+}
+
 /// The last job, for a person to run again.
 struct Last {
     job: Job,
@@ -67,6 +80,8 @@ pub struct World {
     /// since something else changed one of them: a merge whose production
     /// job failed, a pull request's run on a shared tenant, a person.
     pub owed: BTreeSet<Letter>,
+    /// What open pull requests deployed, by host and rule.
+    staged: BTreeMap<(&'static str, Letter), Staged>,
     pulls: BTreeMap<u8, Pull>,
     last: Option<Last>,
     /// The newest production job, when it failed: a person runs it again.
@@ -84,6 +99,7 @@ impl World {
             made_by_hand: Vec::new(),
             adrift: BTreeSet::new(),
             owed: BTreeSet::new(),
+            staged: BTreeMap::new(),
             pulls: BTreeMap::new(),
             last: None,
             failed_production: None,
@@ -123,11 +139,15 @@ impl World {
                 if tenant.takes_releases() {
                     self.owed.insert(letter);
                 }
+                self.no_longer_known(tenant, letter);
                 self.unsettle();
                 Ok(None)
             }
             Op::LoseState => {
                 self.pipeline.repository.lose_state();
+                for staged in self.staged.values_mut() {
+                    staged.listed.clear();
+                }
                 self.adrift = self.unnamed();
                 self.unsettle();
                 Ok(None)
@@ -194,6 +214,7 @@ impl World {
             return Err(NotNow);
         }
         let pull = self.pulls.remove(&slot).ok_or(NotNow)?;
+        self.no_longer_open(pull.number);
         self.pipeline.forge.insert(pull.number, "merged");
         self.main = pull.merged_into(&self.main);
         let letters: Vec<Letter> = pull.edits.keys().copied().collect();
@@ -212,6 +233,7 @@ impl World {
 
     fn close(&mut self, slot: u8) -> Result<Ran, NotNow> {
         let number = self.pulls.remove(&slot).ok_or(NotNow)?.number;
+        self.no_longer_open(number);
         self.pipeline.forge.insert(number, "closed");
         Ok(self.run(Job::ClosedCleanup { number }))
     }
@@ -243,6 +265,7 @@ impl World {
             Job::Staging { letters, .. } if self.shares_a_tenant() => self.owed.extend(letters),
             _ => {}
         }
+        self.note_staged(&ran.job, settled);
         self.note_copies_adrift(&ran);
         self.last = Some(Last {
             job: ran.job.clone(),
@@ -250,6 +273,129 @@ impl World {
             settled,
         });
         ran
+    }
+
+    /// Notes what *job* did to the copies of pull requests. Of a job that did
+    /// not succeed (not *settled*) nothing is known, a production job writes
+    /// over a tenant that takes both, and a cleanup may delete a copy whose
+    /// open pull requests no record surely lists: their jobs met trouble, or
+    /// the state was lost since.
+    fn note_staged(&mut self, job: &Job, settled: bool) {
+        if settled {
+            self.no_longer_listed(job);
+        }
+        let tenants = self.pipeline.tenants.iter().copied();
+        let previews = tenants.filter(|tenant| tenant.takes_previews());
+        for tenant in previews {
+            match job {
+                Job::Staging {
+                    number, letters, ..
+                } => {
+                    for letter in letters {
+                        self.note_preview(tenant, *number, *letter, settled);
+                    }
+                }
+                Job::Production { letters, .. } if tenant.takes_releases() => {
+                    for letter in letters {
+                        self.no_longer_known(tenant, *letter);
+                    }
+                }
+                Job::Production { .. } => {}
+                Job::ClosedCleanup { .. } | Job::DailyCleanup => {
+                    let staged = self.staged.values_mut();
+                    let unlisted = staged.filter(|staged| !staged.listed.values().any(|&it| it));
+                    unlisted.for_each(|staged| staged.rule = None);
+                }
+            }
+        }
+    }
+
+    /// Notes what the staging job of the pull request *number* did to
+    /// *letter*'s copy on *tenant*. It deploys a rule in `DEVELOPMENT`, but
+    /// for one whose new name moves a copy another open pull request deployed
+    /// too: that copy stays as it was (docs/cli/deploy.md, "Splunk's renamed
+    /// rules").
+    fn note_preview(&mut self, tenant: Tenant, number: u64, letter: Letter, settled: bool) {
+        let Some(rule) = self.previewed(number, letter).cloned() else {
+            return;
+        };
+        let address = self.pipeline.platform.address;
+        // An address production deploys is not listed.
+        let listed = !(matches!(address, Address::Derived(_))
+            && tenant.takes_releases()
+            && self.main.contains_key(&letter));
+        let staged = self.staged.entry((tenant.host, letter)).or_default();
+        let moves = match (address, &staged.rule) {
+            (Address::Recorded, _) => Some(false),
+            (Address::Derived(address), Some(held)) => Some(address(held) != address(&rule)),
+            (Address::Derived(_), None) => None,
+        };
+        let mut others = staged.listed.iter().filter(|(other, _)| **other != number);
+        let shared = others.clone().next().is_some();
+        let surely_shared = others.any(|(_, surely)| *surely);
+        if settled && moves == Some(true) && surely_shared {
+            return;
+        }
+        let deployed = settled && (moves == Some(false) || !shared);
+        staged.rule = deployed.then_some(rule);
+        staged.by.insert(number);
+        staged.listed.insert(number, deployed && listed);
+    }
+
+    /// The rule *letter* as the open pull request *number* asks to preview it.
+    fn previewed(&self, number: u64, letter: Letter) -> Option<&Rule> {
+        let mut pulls = self.pulls.values();
+        let pull = pulls.find(|pull| pull.number == number)?;
+        let rule = pull.edits.get(&letter)?.as_ref();
+        rule.filter(|rule| rule.status == Status::Development)
+    }
+
+    /// The copy of *letter* on *tenant* may be another than was staged.
+    fn no_longer_known(&mut self, tenant: Tenant, letter: Letter) {
+        if let Some(staged) = self.staged.get_mut(&(tenant.host, letter)) {
+            staged.rule = None;
+        }
+    }
+
+    /// The pull request *number* is open no more: the copies it alone
+    /// deployed are the cleanup's. The record may list it until the job that
+    /// follows succeeds ([`World::no_longer_listed`]).
+    fn no_longer_open(&mut self, number: u64) {
+        self.staged.retain(|_, staged| {
+            staged.by.remove(&number);
+            if let Some(surely) = staged.listed.get_mut(&number) {
+                *surely = false;
+            }
+            !staged.by.is_empty()
+        });
+    }
+
+    /// *job*, which succeeded, settled the pull requests it is about: no
+    /// record lists them as open any more.
+    fn no_longer_listed(&mut self, job: &Job) {
+        let forge = &self.pipeline.forge;
+        let settles = |number: &u64| match job {
+            Job::Staging { .. } => false,
+            Job::Production { .. } => forge[number] == "merged",
+            Job::ClosedCleanup { number: closed } => number == closed,
+            Job::DailyCleanup => forge[number] == "closed",
+        };
+        for staged in self.staged.values_mut() {
+            staged.listed.retain(|number, _| !settles(number));
+        }
+    }
+
+    /// The copies open pull requests still ask for, by host and rule, each as
+    /// it was last deployed.
+    pub fn staged(&self) -> impl Iterator<Item = (&'static str, &Rule)> {
+        let asked = |letter: Letter, staged: &Staged| {
+            let mut by = staged.by.iter();
+            by.any(|number| self.previewed(*number, letter).is_some())
+        };
+        let staged = self.staged.iter();
+        staged
+            .filter(move |((_, letter), staged)| asked(*letter, staged))
+            .filter_map(|((host, _), staged)| Some((*host, staged.rule.as_ref()?)))
     }
 
     /// Notes the copies no deployment state names after *ran*. One stays

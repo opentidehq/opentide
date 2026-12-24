@@ -150,11 +150,6 @@ impl Repository {
         copy_folder(&self.job().join(RULES), &self.main().join(RULES));
     }
 
-    /// Copies the default branch's rules to *workspace*.
-    pub fn copy_main_rules(&self, workspace: &Path) {
-        copy_folder(&self.main().join(RULES), &workspace.join(RULES));
-    }
-
     /// The text of the default branch's rule file *name*.
     pub fn main_rule(&self, name: &str) -> String {
         std::fs::read_to_string(self.main().join(RULES).join(name)).unwrap()
@@ -190,7 +185,7 @@ pub fn write_settings(workspace: &Path, platform: &str, settings: &str) {
 }
 
 /// Makes *files* the only rules of *checkout*.
-fn write_rules(checkout: &Path, files: &Files, yaml: &dyn Fn(&Rule) -> String) {
+pub fn write_rules(checkout: &Path, files: &Files, yaml: &dyn Fn(&Rule) -> String) {
     let folder = checkout.join(RULES);
     std::fs::create_dir_all(&folder).unwrap();
     for entry in std::fs::read_dir(&folder).unwrap() {

@@ -196,12 +196,16 @@ impl Vendor for SentinelOne {
     fn rules(&self) -> Vec<Remote> {
         self.rules
             .iter()
-            .map(|rule| Remote {
-                id: rule.id.to_string(),
-                marker: marker(&rule.data),
-                name: rule.data["name"].as_str().unwrap_or_default().to_owned(),
-                enabled: rule.active(),
-                body: json!({"site": rule.site, "data": rule.data}),
+            .map(|rule| {
+                let mut data = rule.data.clone();
+                data.remove("status");
+                Remote {
+                    id: rule.id.to_string(),
+                    marker: marker(&rule.data),
+                    name: rule.data["name"].as_str().unwrap_or_default().to_owned(),
+                    enabled: rule.active(),
+                    body: json!({"site": rule.site, "data": data}),
+                }
             })
             .collect()
     }

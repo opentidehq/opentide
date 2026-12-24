@@ -153,12 +153,14 @@ impl Vendor for Elastic {
             .map(|rule| {
                 let ours = rule.sent.get("tags").and_then(Value::as_array);
                 let ours = ours.is_some_and(|tags| tags.contains(&"opentide".into()));
+                let mut body = rule.kept();
+                body.as_object_mut().expect("an object").remove("enabled");
                 Remote {
                     id: rule.text("rule_id").to_owned(),
                     marker: ours.then(|| rule.text("rule_id").to_owned()),
                     name: rule.text("name").to_owned(),
                     enabled: rule.sent.get("enabled") == Some(&Value::Bool(true)),
-                    body: rule.kept(),
+                    body,
                 }
             })
             .collect()

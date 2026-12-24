@@ -16,9 +16,11 @@ pub struct Platform {
     pub setup: fn(host: &str) -> String,
     /// The variables the setup names, with their values.
     pub secrets: &'static [(&'static str, &'static str)],
-    /// The members of a rule's platform block after its `status`, each line
-    /// indented by four spaces.
-    pub block: fn(&Rule) -> String,
+    /// The query of a rule whose query is this number.
+    pub query: fn(u32) -> String,
+    /// The members of a rule's platform block after its `status`, with this
+    /// query, each line indented by four spaces.
+    pub block: fn(&Rule, &str) -> String,
     /// A tenant that holds nothing.
     pub empty: fn() -> Box<dyn Vendor>,
     /// Where the default branch's copy of a rule is on a tenant.
@@ -31,7 +33,7 @@ pub struct Platform {
 impl Platform {
     /// The file of *rule*.
     pub fn yaml(&self, rule: &Rule) -> String {
-        rule.yaml(self.id, &(self.block)(rule))
+        rule.yaml(self.id, &(self.block)(rule, &(self.query)(rule.query)))
     }
 }
 
@@ -54,7 +56,8 @@ pub const SENTINEL_ONE: Platform = Platform {
         )
     },
     secrets: &[("S1_API_TOKEN", "token")],
-    block: |rule| {
+    query: |number| format!("src.process.name = 'tool-{number}.exe'"),
+    block: |rule, query| {
         let cool_off = if rule.optional {
             "      cool_off: 30m\n"
         } else {
@@ -62,9 +65,8 @@ pub const SENTINEL_ONE: Platform = Platform {
         };
         format!(
             "    condition:\n      type: Single Event\n      single_event:\n        query: \
-             src.process.name = 'tool-{}.exe'\n{cool_off}    response:\n      treat_as_threat: \
-             Malicious\n      network_quarantine: false\n",
-            rule.query
+             {query}\n{cool_off}    response:\n      treat_as_threat: \
+             Malicious\n      network_quarantine: false\n"
         )
     },
     empty: || Box::<SentinelOne>::default(),
@@ -83,7 +85,8 @@ pub const ELASTIC: Platform = Platform {
         )
     },
     secrets: &[("ELASTIC_API_KEY", "key")],
-    block: |rule| {
+    query: |number| format!("process.name: \"tool-{number}.exe\""),
+    block: |rule, query| {
         let max_alerts = if rule.optional {
             "      max_alerts: 50\n"
         } else {
@@ -91,9 +94,8 @@ pub const ELASTIC: Platform = Platform {
         };
         format!(
             "    schema: platform::elastic::1.0\n    type: query\n    language: kuery\n    \
-             query: 'process.name: \"tool-{}.exe\"'\n    scheduling:\n      \
-             interval: 5m\n      lookback: 1m\n{max_alerts}",
-            rule.query
+             query: '{query}'\n    scheduling:\n      \
+             interval: 5m\n      lookback: 1m\n{max_alerts}"
         )
     },
     empty: || Box::<Elastic>::default(),
@@ -110,16 +112,16 @@ pub const SPLUNK: Platform = Platform {
         )
     },
     secrets: &[("SPLUNK_TOKEN", "token")],
-    block: |rule| {
+    query: |number| format!("index=main tool={number}"),
+    block: |rule, query| {
         let throttling = if rule.optional {
             "    trigger:\n      throttling:\n        duration: 1h\n"
         } else {
             ""
         };
         format!(
-            "    query: index=main tool={}\n    scheduling:\n      schedule:\n        \
-             cron: \"0 * * * *\"\n{throttling}",
-            rule.query
+            "    query: {query}\n    scheduling:\n      schedule:\n        \
+             cron: \"0 * * * *\"\n{throttling}"
         )
     },
     empty: || Box::<Splunk>::default(),
@@ -134,16 +136,16 @@ pub const GRAYLOG: Platform = Platform {
         format!("ssl = true\nurl = \"https://{host}\"\ntoken = \"$GRAYLOG_TOKEN\"\nstreams = []\n")
     },
     secrets: &[("GRAYLOG_TOKEN", "token")],
-    block: |rule| {
+    query: |number| format!("process_name:tool{number}.exe"),
+    block: |rule, query| {
         let summary = if rule.optional {
             "    summary: A process ran\n"
         } else {
             ""
         };
         format!(
-            "    query: process_name:tool{}.exe\n    schedule:\n      window: 5m\n      every: \
-             5m\n{summary}",
-            rule.query
+            "    query: {query}\n    schedule:\n      window: 5m\n      every: \
+             5m\n{summary}"
         )
     },
     empty: || Box::<Graylog>::default(),

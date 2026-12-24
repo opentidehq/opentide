@@ -206,14 +206,16 @@ impl Vendor for Splunk {
     fn rules(&self) -> Vec<Remote> {
         self.searches
             .iter()
-            .map(|(name, settings)| Remote {
-                id: name.clone(),
-                marker: marker(settings),
-                name: name.clone(),
-                enabled: settings
-                    .get("disabled")
-                    .is_none_or(|disabled| disabled == "0"),
-                body: json!(settings),
+            .map(|(name, settings)| {
+                let mut body = settings.clone();
+                let disabled = body.remove("disabled");
+                Remote {
+                    id: name.clone(),
+                    marker: marker(settings),
+                    name: name.clone(),
+                    enabled: disabled.is_none_or(|disabled| disabled == "0"),
+                    body: json!(body),
+                }
             })
             .collect()
     }

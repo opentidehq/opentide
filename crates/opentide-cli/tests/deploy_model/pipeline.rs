@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use opentide_cli::commands::deploy_retire_staging as retire_staging;
 use opentide_cli::commands::deploy_send::{self, Lines, Pace};
@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 
 use super::isolate;
 use super::platforms::Platform;
-use super::repository::{RECORDS, Repository, SHARDS, write_settings};
-use super::rules::Letter;
+use super::repository::{RECORDS, Repository, SHARDS, write_rules, write_settings};
+use super::rules::{Files, Letter, Rule};
 use super::vendors::Remote;
 use super::wire::{Exchange, Factory, Trouble, Wire};
 
@@ -529,20 +529,44 @@ fn deploy(
     }
 }
 
-/// What an empty *tenant* holds once the default branch's rules are deployed
-/// to it, with no deployment state: `deploy --all --strategy RELEASE`, by
-/// hand.
-pub fn deployed_afresh(pipeline: &Pipeline, tenant: Tenant) -> Vec<Remote> {
+/// The copy an empty *tenant* holds of *rule* once a run of *strategy* has
+/// deployed it there, with no deployment state: `deploy --all --strategy`,
+/// by hand. `None` when such a run leaves none.
+///
+/// # Panics
+///
+/// The run fails, or what it leaves has not the name and the query of *rule*.
+pub fn deployed_afresh(
+    pipeline: &Pipeline,
+    tenant: Tenant,
+    strategy: &str,
+    rule: &Rule,
+) -> Option<Remote> {
+    // No tenant is told the version, so that rules that differ in it alone
+    // are deployed once.
+    let rule = Rule {
+        version: 1,
+        ..rule.clone()
+    };
+    let platform = pipeline.platform;
+    let settings = settings(platform, &[tenant]);
+    let asked = format!("{strategy}\n{settings}\n{}", platform.yaml(&rule));
+    static ANSWERED: Mutex<BTreeMap<String, Option<Remote>>> = Mutex::new(BTreeMap::new());
+    let mut answered = ANSWERED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(copy) = answered.get(&asked) {
+        return copy.clone();
+    }
     let workspace = tempfile::tempdir().unwrap();
     let workspace = workspace.path();
-    let platform = pipeline.platform;
-    write_settings(workspace, platform.id, &settings(platform, &[tenant]));
-    pipeline.repository.copy_main_rules(workspace);
+    write_settings(workspace, platform.id, &settings);
+    let letter = rule.letter;
+    let files = Files::from([(letter, rule)]);
+    write_rules(workspace, &files, &|rule| platform.yaml(rule));
     let vendors = vec![(tenant.host, (platform.empty)())];
     let wire = Wire::new(vendors, workspace.to_owned(), workspace.join("kept"));
     let _installed = install(Arc::new(Factory(Arc::clone(&wire))));
     let args = deploy_send::Args {
-        strategies: vec!["RELEASE".to_owned()],
+        strategies: vec![strategy.to_owned()],
         all: true,
         ..deploy_send::Args::default()
     };
@@ -551,7 +575,21 @@ pub fn deployed_afresh(pipeline: &Pipeline, tenant: Tenant) -> Vec<Remote> {
     let env = Env::from_pairs(secrets.chain(isolate::env()));
     let said = deploy(workspace, &args, &env, pipeline.now(), &|| false);
     assert!(said.succeeded, "a first deploy failed: {}", said.text);
-    wire.rules(tenant.host)
+    let mut copies = wire.rules(tenant.host);
+    let copy = copies.pop();
+    assert!(copies.is_empty(), "a first deploy made several: {copies:?}");
+    // The laws compare a copy with this one: it is held to the file itself.
+    let says = |text: String| Value::from(text).to_string();
+    let query = says((platform.query)(files[&letter].query));
+    assert!(
+        copy.as_ref().is_none_or(|copy| {
+            copy.name == files[&letter].title()
+                && copy.body.to_string().contains(query.trim_matches('"'))
+        }),
+        "a first deploy left another rule than its file's: {copy:?}"
+    );
+    answered.insert(asked, copy.clone());
+    copy
 }
 
 fn value(json: &Json) -> Value {

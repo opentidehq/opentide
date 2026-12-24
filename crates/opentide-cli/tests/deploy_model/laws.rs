@@ -3,29 +3,76 @@
 
 use super::pipeline::{Job, Ran, Row, Tenant, deployed_afresh};
 use super::platforms::Address;
-use super::rules::{Letter, Status};
+use super::rules::{Letter, Rule, Status};
 use super::vendors::Remote;
 use super::world::World;
 
 /// `Err` says how a law was broken.
-pub type Verdict = Result<(), String>;
+type Verdict = Result<(), String>;
+
+/// A law that was broken.
+pub struct Fault {
+    /// Which.
+    pub law: &'static str,
+    /// How.
+    pub how: String,
+}
+
+type AfterAJob = fn(&World, &Ran) -> Verdict;
+
+/// The laws that speak of one job, by the name a failure gives them.
+const AFTER_A_JOB: [(&str, AfterAJob); 9] = [
+    ("a job without trouble succeeds", |_, ran| {
+        a_job_without_trouble_succeeds(ran)
+    }),
+    ("1, a rule a person made is left alone", |world, _| {
+        a_rule_made_by_hand_is_left_alone(world)
+    }),
+    (
+        "2, a pull request leaves production running",
+        a_pull_request_leaves_production_running,
+    ),
+    (
+        "3, a rule has one copy for each holder",
+        a_rule_has_one_copy_per_holder,
+    ),
+    (
+        "4, the state names every copy",
+        every_copy_is_named_by_the_state,
+    ),
+    (
+        "5, production holds the default branch",
+        production_holds_the_default_branch,
+    ),
+    (
+        "6, a job run again changes nothing",
+        running_again_changes_nothing,
+    ),
+    (
+        "9, the report says what happened",
+        the_report_says_what_changed,
+    ),
+    (
+        "10, staging holds the open pull requests",
+        staging_holds_the_open_pull_requests,
+    ),
+];
 
 /// Checks every law that speaks of one job, after *ran*.
-pub fn after_a_job(world: &World, ran: &Ran) -> Verdict {
-    a_job_without_trouble_succeeds(ran)?;
-    a_rule_made_by_hand_is_left_alone(world)?;
-    a_pull_request_leaves_production_running(world, ran)?;
-    a_rule_has_one_copy_per_holder(world, ran)?;
-    every_copy_is_named_by_the_state(world, ran)?;
-    production_holds_the_default_branch(world, ran)?;
-    running_again_changes_nothing(world, ran)?;
-    the_report_says_what_changed(world, ran)
+pub fn after_a_job(world: &World, ran: &Ran) -> Result<(), Fault> {
+    for (law, holds) in AFTER_A_JOB {
+        holds(world, ran).map_err(|how| Fault { law, how })?;
+    }
+    Ok(())
 }
 
 /// Checks the law of a history at rest: no pull request is open and the
 /// cleanup has run.
-pub fn at_rest(world: &World) -> Verdict {
-    staging_holds_nothing_of_closed_pull_requests(world)
+pub fn at_rest(world: &World) -> Result<(), Fault> {
+    staging_holds_nothing_of_closed_pull_requests(world).map_err(|how| Fault {
+        law: "7, staging holds nothing of a closed pull request",
+        how,
+    })
 }
 
 macro_rules! require {
@@ -151,10 +198,13 @@ fn every_copy_is_named_by_the_state(world: &World, ran: &Ran) -> Verdict {
         let letter = held.and_then(|held| Letter::of(held.marker.as_deref()?));
         let owed = letter.is_some_and(|letter| world.owed.contains(&letter));
         let derived = matches!(world.pipeline.platform.address, Address::Derived(_));
+        let rows = ran.rows.iter().filter(|row| row.id.as_ref() == Some(id));
+        let rows: Vec<String> = rows.map(ToString::to_string).collect();
         require!(
             world.adrift.contains(&copy) || (derived && owed),
-            "{tenant}: no deployment state names this copy:{}",
-            shown(held)
+            "{tenant}: no deployment state names this copy:{}\n  the job said of its id: {}",
+            shown(held),
+            rows.join("; ")
         );
     }
     Ok(())
@@ -164,12 +214,21 @@ fn every_copy_is_named_by_the_state(world: &World, ran: &Ran) -> Verdict {
 /// branch as an empty tenant would, had the branch been deployed to it, and
 /// no rule the branch does not have, beside the copies of pull requests an
 /// inflight record lists for the cleanup and no shard binds.
+///
+/// A `DISABLED` rule is there like any other, turned off. Only where the
+/// tenant gives the ids and held no copy is there none: opentide has nothing
+/// to turn off and makes none (docs/cli/deploy.md, "or a rule to disable on
+/// a platform that records its ids").
+///
+/// A copy of a rule whose file is gone may stay when no state names it
+/// ([`World::adrift`]): the state is all that is left to find it by
+/// (docs/cli/deploy.md, "only the tenants and ids the rule's shard records
+/// are retired").
 fn production_holds_the_default_branch(world: &World, ran: &Ran) -> Verdict {
     if !matches!(ran.job, Job::Production { .. }) {
         return Ok(());
     }
     for tenant in releases(world) {
-        let afresh = deployed_afresh(&world.pipeline, *tenant);
         let recorded = world.recorded(*tenant, &["platforms", "displaced", "duplicates"]);
         for letter in Letter::ALL {
             // A pull request's run writes over a tenant that takes both, and
@@ -178,18 +237,23 @@ fn production_holds_the_default_branch(world: &World, ran: &Ran) -> Verdict {
             if staged || world.owed.contains(&letter) {
                 continue;
             }
-            let expected = of(&afresh, letter);
+            let rule = world.main.get(&letter);
+            let status = rule.map(|rule| rule.status);
+            let expected = rule.and_then(|rule| production_leaves(world, *tenant, rule, ran));
             let mut held = of(&ran.after[tenant.host], letter);
             let bound = world.bound_by_shards(*tenant);
+            let address = rule.and_then(|rule| derived_address(world, rule));
             held.retain(|copy| {
-                !recorded.contains(&copy.id)
-                    || bound.contains(&copy.id)
-                    || find(&afresh, &copy.id).is_some()
+                let staged = recorded.contains(&copy.id)
+                    && !bound.contains(&copy.id)
+                    && address.as_ref() != Some(&copy.id);
+                let lost = rule.is_none() && world.adrift.contains(&(tenant.host, copy.id.clone()));
+                !staged && !lost
             });
-            let status = world.main.get(&letter).map(|rule| rule.status);
-            let same = match status {
-                Some(Status::Disabled) => held.iter().all(|copy| !copy.enabled),
-                _ => bodies(&held) == bodies(&expected),
+            let same = match (held.as_slice(), &expected) {
+                ([], None) => true,
+                ([copy], Some(expected)) => is_as(copy, expected),
+                _ => false,
             };
             require!(
                 same,
@@ -197,11 +261,41 @@ fn production_holds_the_default_branch(world: &World, ran: &Ran) -> Verdict {
                  holds:{}\n  expected:{}",
                 tenant.host,
                 shown(held),
-                shown(expected)
+                shown(&expected)
             );
         }
     }
     Ok(())
+}
+
+/// The copy of *rule* the production job *ran* leaves on *tenant*: a rule to
+/// disable is the rule as it would run, turned off.
+fn production_leaves(world: &World, tenant: Tenant, rule: &Rule, ran: &Ran) -> Option<Remote> {
+    if rule.status != Status::Disabled {
+        return deployed_afresh(&world.pipeline, tenant, "RELEASE", rule);
+    }
+    let gives_ids = matches!(world.pipeline.platform.address, Address::Recorded);
+    if gives_ids && of(&ran.before[tenant.host], rule.letter).is_empty() {
+        return None;
+    }
+    let running = Rule {
+        status: Status::Production,
+        ..rule.clone()
+    };
+    let copy = deployed_afresh(&world.pipeline, tenant, "RELEASE", &running)?;
+    Some(Remote {
+        enabled: false,
+        ..copy
+    })
+}
+
+/// The address the file of *rule* derives, when the platform keeps no id and
+/// the rule is not one to delete.
+fn derived_address(world: &World, rule: &Rule) -> Option<String> {
+    match world.pipeline.platform.address {
+        Address::Derived(address) if rule.status != Status::Removed => Some(address(rule)),
+        _ => None,
+    }
 }
 
 /// Law 6. A job run again with nothing changed since leaves every tenant as
@@ -250,6 +344,36 @@ fn staging_holds_nothing_of_closed_pull_requests(world: &World) -> Verdict {
                 shown([&copy])
             );
         }
+    }
+    Ok(())
+}
+
+/// Law 10. While a pull request is open, a tenant that takes previews holds
+/// each rule its file asks to preview (`DEVELOPMENT`), as an empty tenant
+/// would after the last pull request's run that deployed it: they share the
+/// copy, and the last run's content stays. [`World::staged`] says what ends
+/// that: a job that met trouble, a production job on a tenant that takes
+/// both, a person.
+fn staging_holds_the_open_pull_requests(world: &World, ran: &Ran) -> Verdict {
+    for (host, rule) in world.staged() {
+        let mut tenants = world.pipeline.tenants.iter();
+        let tenant = tenants.find(|tenant| tenant.host == host);
+        let tenant = *tenant.expect("a tenant of the layout");
+        let expected = deployed_afresh(&world.pipeline, tenant, "PREVIEW", rule);
+        let expected = expected.expect("a PREVIEW run deploys a rule in DEVELOPMENT");
+        let rules = world.pipeline.wire.rules(host);
+        let copies = of(&rules, rule.letter);
+        let rows = ran.rows.iter().filter(|row| row.letter == rule.letter);
+        let rows: Vec<String> = rows.map(ToString::to_string).collect();
+        require!(
+            copies.iter().any(|copy| is_as(copy, &expected)),
+            "{host}: rule {} is not there as an open pull request has it\n  holds:{}\n  \
+             expected:{}\n  the job said of it: {}",
+            rule.letter,
+            shown(copies),
+            shown([&expected]),
+            rows.join("; ")
+        );
     }
     Ok(())
 }
@@ -326,8 +450,9 @@ fn find<'r>(rules: impl IntoIterator<Item = &'r Remote>, id: &str) -> Option<&'r
     rules.into_iter().find(|rule| rule.id == id)
 }
 
-fn bodies<'r>(rules: &[&'r Remote]) -> Vec<&'r serde_json::Value> {
-    rules.iter().map(|rule| &rule.body).collect()
+/// Whether *copy* is *expected*, whatever id the tenant gave it.
+fn is_as(copy: &Remote, expected: &Remote) -> bool {
+    copy.enabled == expected.enabled && copy.name == expected.name && copy.body == expected.body
 }
 
 /// *copies*, one a line.

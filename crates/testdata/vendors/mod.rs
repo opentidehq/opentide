@@ -121,8 +121,9 @@ pub struct Remote {
     /// Whether it runs.
     pub enabled: bool,
     /// Every member a person or a deploy wrote, without those the vendor
-    /// writes itself (ids, dates, counters): two tenants that were given the
-    /// same rule hold equal bodies.
+    /// writes itself (ids, dates, counters) and the one `enabled` reads: two
+    /// tenants that were given the same rule hold equal bodies, whether it
+    /// runs or not.
     pub body: Value,
 }
 

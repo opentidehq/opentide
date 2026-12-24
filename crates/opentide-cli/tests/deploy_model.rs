@@ -19,17 +19,18 @@
 //! 7. staging holds nothing of a closed pull request;
 //! 8. after a crash, one more run reaches what a run that never crashed
 //!    does;
-//! 9. the report says what happened.
+//! 9. the report says what happened;
+//! 10. staging holds what the open pull requests say.
 //!
 //! Law 8 has no code of its own: `next job: request 2 killed` cuts a job off
 //! in the middle, the history ends by running it again, and the other laws
 //! must then hold.
 //!
 //! **When it fails**, the message holds the shortest history that still
-//! fails, one step a line, and what every job of it sent and said. It can be
-//! pasted into `deploy_model/pinned.rs` as it is: under `KNOWN` while the bug
-//! is open (the entry must then fail, so it cannot outlive its bug), under
-//! `FIXED` once it is not.
+//! breaks the same law, one step a line, and what every job of it sent and
+//! said. It can be pasted into `deploy_model/pinned.rs` as it is: under
+//! `KNOWN` while the bug is open (the entry must then fail, so it cannot
+//! outlive its bug), under `FIXED` once it is not.
 //!
 //! **How many.** A pull request plays the same few histories each time
 //! ([`HISTORIES`] for each platform and layout). The nightly plays others:
@@ -82,8 +83,9 @@ mod world;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Mutex, PoisonError};
 
+use laws::Fault;
 use ops::{Dice, Op, draw, text};
-use pinned::{FIXED, KNOWN};
+use pinned::{FIXED, KNOWN, Known};
 use pipeline::Layout;
 use platforms::{ELASTIC, GRAYLOG, Platform, SENTINEL_ONE, SPLUNK};
 use world::World;
@@ -96,15 +98,18 @@ const STEPS: usize = 8;
 
 /// A law a history broke.
 struct Broken {
+    /// Which.
+    law: &'static str,
     /// How.
-    law: String,
+    how: String,
     /// What every job of the history did, up to there.
     story: String,
 }
 
 impl std::fmt::Display for Broken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}\n\nwhat happened:\n{}", self.law, self.story)
+        let Self { law, how, story } = self;
+        write!(f, "law {law}\n{how}\n\nwhat happened:\n{story}")
     }
 }
 
@@ -132,32 +137,50 @@ fn broken(platform: &'static Platform, layout: Layout, history: &[Op]) -> Option
         }
         laws::at_rest(&world)
     }));
-    let law = match played {
+    let Fault { law, how } = match played {
         Ok(verdict) => verdict.err()?,
         Err(panic) => {
             let text = panic.downcast_ref::<String>().cloned();
             let text = text.or_else(|| panic.downcast_ref::<&str>().map(ToString::to_string));
-            format!("panicked: {}", text.unwrap_or_default())
+            Fault {
+                law: "nothing panics",
+                how: text.unwrap_or_default(),
+            }
         }
     };
-    Some(Broken { law, story })
+    Some(Broken { law, how, story })
 }
 
-/// The shortest history found by dropping steps one at a time while it still
-/// breaks a law.
-fn shrink(platform: &'static Platform, layout: Layout, mut history: Vec<Op>) -> Vec<Op> {
+/// The bug of [`KNOWN`] that *broken* shows, after *history* on *platform*.
+fn known(platform: &Platform, history: &[Op], broken: &Broken) -> Option<&'static Known> {
+    let mut known = KNOWN.iter();
+    known.find(|known| known.explains(platform, history, &broken.how))
+}
+
+/// The shortest history found by dropping steps one at a time while it
+/// breaks the same law as *found* and for no reason [`KNOWN`] holds, and how
+/// it breaks it: an unknown bug must not shrink into another.
+fn shrink(
+    platform: &'static Platform,
+    layout: Layout,
+    mut history: Vec<Op>,
+    mut found: Broken,
+) -> (Vec<Op>, Broken) {
     let mut at = 0;
     while at < history.len() {
         let mut shorter = history.clone();
         shorter.remove(at);
-        if broken(platform, layout, &shorter).is_some() {
-            history = shorter;
+        let same = broken(platform, layout, &shorter).filter(|broken| {
+            broken.law == found.law && known(platform, &shorter, broken).is_none()
+        });
+        if let Some(broken) = same {
+            (history, found) = (shorter, broken);
             at = 0;
         } else {
             at += 1;
         }
     }
-    history
+    (history, found)
 }
 
 /// The number the environment's *variable* holds, or *otherwise*.
@@ -174,20 +197,19 @@ fn random_histories_keep_the_laws(platform: &'static Platform) {
     for layout in Layout::ALL {
         for seed in first..first + count {
             let history = draw(&mut Dice::new(seed), layout, STEPS);
-            if broken(platform, layout, &history).is_none() {
+            let Some(broken) = broken(platform, layout, &history) else {
+                continue;
+            };
+            if let Some(known) = known(platform, &history, &broken) {
+                println!("{layout:?}, seed {seed}: known. {}", known.bug);
                 continue;
             }
-            let history = shrink(platform, layout, history);
-            let broken = broken(platform, layout, &history).unwrap();
-            let mut known = KNOWN.iter();
-            match known.find(|known| known.explains(platform, &history, &broken.law)) {
-                Some(known) => println!("{layout:?}, seed {seed}: known. {}", known.bug),
-                None => panic!(
-                    "{}, {layout:?}, seed {seed}: this history breaks a law\n\n{}\n{broken}",
-                    platform.id,
-                    text(&history)
-                ),
-            }
+            let (history, broken) = shrink(platform, layout, history, broken);
+            panic!(
+                "{}, {layout:?}, seed {seed}: this history breaks a law\n\n{}\n{broken}",
+                platform.id,
+                text(&history)
+            );
         }
     }
 }
@@ -218,7 +240,7 @@ fn known_failures_still_fail() {
         for platform in known.platforms {
             let history = ops::history(known.history);
             let broken = broken(platform, known.layout, &history);
-            let as_known = |broken: &Broken| known.explains(platform, &history, &broken.law);
+            let as_known = |broken: &Broken| known.explains(platform, &history, &broken.how);
             assert!(
                 broken.as_ref().is_some_and(as_known),
                 "{}: fixed? Then move this entry of `KNOWN` to `FIXED`: {}\n\n{}",
