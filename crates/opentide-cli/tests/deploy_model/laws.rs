@@ -635,7 +635,7 @@ fn the_report_says_what_changed(world: &World, ran: &Ran) -> Verdict {
             // lost under a name the rule has no more (law 5), nor one left in
             // policies no state recorded, which the job warns of.
             let rule = world.main.get(&letter);
-            let warned = (ran.text).contains("Some rules reported deployment warnings");
+            let warned = ran.text.contains("sysdig_policy_unrecorded");
             let mut still_on = after.iter().filter(|copy| {
                 let forgotten =
                     rule.is_some_and(|rule| is_lost_under_another_name(world, *tenant, rule, copy));
