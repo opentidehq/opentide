@@ -2,7 +2,7 @@
 
 The plan packs xtask/fuzz.toml's targets into shards by class; a shard runs `cargo
 xtask fuzz` (a fake `call` here); the merge carries corpora between nights; the
-report opens one issue per crash signature no open issue holds. gh is a fake that
+report opens one issue per fault no open issue holds. gh is a fake that
 answers from a table; nothing is filed.
 """
 
@@ -394,7 +394,7 @@ def write_crash(
     entry = {
         "signature": signature, "kind": "panic", "target": target, "message": message,
         "location": extra.pop("location", "crates/x/src/lib.rs:1:1"),
-        "inputs": ["/runner/a"], "reproduces": True,
+        "inputs": ["/runner/a"], "reproduces": extra.pop("reproduces", True),
         "size": len(data), "minimised_size": len(data),
         "minimised": f"/runner/work/triage/{target}/abc123",
         **extra,
@@ -448,6 +448,74 @@ def test_the_signature_is_a_marker_per_target_and_one_crash_is_read_once(tmp_pat
     assert sorted(c.target for c in crashes) == ["kql", "spl"], "one per target and signature"
     assert len({c.key for c in crashes}) == 2
     assert all(len(c.key) == 16 for c in crashes)
+
+
+def test_crashes_of_one_check_or_place_are_one_fault(tmp_path: Path) -> None:
+    # The night of 2026-12-24 filed 17 issues for seven faults: each input that failed a
+    # check had a message, and so an issue, of its own.
+    messages = {
+        "datadog": ["[datadog_trimmed] a at 0..13", "[datadog_trimmed] b at 4..6"],
+        "s1ql": ["[lone_cr/s1ql_backtick] x", "[lone_cr/s1ql_pipe_in_rule] y"],
+        "yara": ["[lone_cr/yara_hex_string] x", "[line_comments/yara_parse_error] y"],
+    }
+    for target, texts in messages.items():
+        for text in texts:
+            write_crash(tmp_path, target, f"known.rs:1:1: {text}", b"a", message=text)
+    write_crash(tmp_path, "kql", "a.rs:1:1: `x`", b"a", message="at `x`", location="a.rs:1:1")
+    write_crash(tmp_path, "kql", "a.rs:1:1: `y`", b"a", message="at `y`", location="a.rs:1:1")
+    write_crash(tmp_path, "kql", "a.rs:2:1: `x`", b"a", message="at `x`", location="a.rs:2:1")
+    write_crash(tmp_path, "spl", "timeout", b"a", kind="timeout", location=None)
+    write_crash(tmp_path, "spl", "leak", b"a", kind="leak", location=None)
+    faults = nf.by_fault(nf.read_triage(tmp_path))
+    assert [(fault[0].target, len(fault)) for fault in faults] == [
+        ("datadog", 2), ("kql", 2), ("kql", 1), ("s1ql", 2), ("spl", 1), ("spl", 1),
+        ("yara", 1), ("yara", 1),
+    ]  # fmt: skip
+
+
+def test_a_faults_issue_and_comment_hold_every_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    for i in range(nf.OTHERS + 3):
+        write_crash(tmp_path, "kql", f"s{i}", b"in", message=f"[check] input {i}.")
+    crashes = nf.read_triage(tmp_path)
+    args = argparse.Namespace(triage=tmp_path, file_issues=True, dry_run=False, known=False)
+
+    fake = FakeGh()
+    assert nf.report(args, fake) == 0
+    (issue,) = [p for path, p in fake.posted if path.endswith("/issues")]
+    assert "failed on 12 more inputs" in issue["body"]
+    assert "input 10." in issue["body"] and "input 11." not in issue["body"]
+    assert "2 more are in the run's" in issue["body"]
+    assert issue["body"].count("aW4=") == 2 + nf.OTHERS, "the block, the recipe and each other"
+    assert nf.marker_of(issue["body"]) == crashes[0].key
+    assert "13 signatures of 1 faults, 1 new" in capsys.readouterr().out
+
+    fake = FakeGh(issues=[issue["body"]])
+    assert nf.report(args, fake) == 0
+    ((path, comment),) = fake.posted
+    assert path == "repos/o/r/issues/1/comments"
+    assert "input 0." in comment["body"] and "input 9." in comment["body"]
+
+
+def test_a_crash_that_reproduces_heads_its_faults_issue(tmp_path: Path) -> None:
+    write_crash(tmp_path, "kql", "a", b"a", message="[check] flaky", reproduces=False)
+    write_crash(tmp_path, "kql", "b", b"b", message="[check] steady")
+    ((first, *others),) = nf.by_fault(nf.read_triage(tmp_path))
+    title, body = nf.render_issue(first, "run", others)
+    assert title.endswith("[check] steady")
+    assert "It passed on a second run" in body[body.index("[check] flaky") :]
+
+
+def test_the_largest_issue_fits_a_github_body(tmp_path: Path) -> None:
+    for i in range(nf.OTHERS + 1):
+        write_crash(tmp_path, "kql", f"{i}" * 600, b"\x01" * 700, message=f"[c] {i}" + "x" * 9_000)
+    first, *others = nf.read_triage(tmp_path)
+    (tmp_path / "kql" / "abc123").write_bytes(b"\x01" * 8_900)
+    _, body = nf.render_issue(first, "run", others)
+    assert len(body) < 65_536
 
 
 def issue_body(key: str) -> str:
@@ -600,6 +668,40 @@ def test_a_bad_triage_file_is_skipped_and_named(
     assert "half.json: not JSON" in out and "bad-entry.json: an entry without" in out
 
 
+def report_args(triage: Path) -> argparse.Namespace:
+    return argparse.Namespace(triage=triage, file_issues=True, dry_run=False, known=False)
+
+
+@pytest.mark.parametrize("broken", ['[{"signature": "x", "kin', "", '{"not": "a list"}'])
+def test_an_unreadable_triage_files_the_other_crashes_and_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    write_crash(tmp_path, "kql", "ok", b"a")
+    (tmp_path / "spl.json").write_text(broken)
+    gh = FakeGh()
+    assert nf.report(report_args(tmp_path), gh) == 1
+    assert [path.rsplit("/", 1)[1] for path, _ in gh.posted] == ["issues"]
+
+
+def test_a_missing_triage_folder_fails_and_one_without_crashes_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    assert nf.report(report_args(tmp_path / "gone"), FakeGh()) == 1
+    assert "no triage folder, though the shards ran" in capsys.readouterr().out
+    assert nf.shard(shard_args(tmp_path), FakeCall({})) == 0
+    triage = tmp_path / "work" / "triage"
+    assert [p.name for p in triage.iterdir()] == ["s-1.ran"]
+    assert nf.report(report_args(triage), FakeGh()) == 0
+
+
+def test_the_report_job_makes_no_triage_folder_of_its_own() -> None:
+    """`mkdir -p fuzz-triage` there would hide a night whose triage was lost."""
+    workflow = (ROOT / ".github/workflows/engine-fuzz.yml").read_text(encoding="utf-8")
+    assert "mkdir -p fuzz-triage" not in workflow
+
+
 def test_the_marker_counts_only_on_the_bodys_last_line() -> None:
     key = "0123456789abcdef"
     marker = f"<!-- fuzz-signature: {key} -->"
@@ -710,18 +812,50 @@ def test_the_summary_lists_the_slow_targets_and_those_without_figures(
     plan = tmp_path / "plan"
     plan.mkdir()
     (plan / "shards.json").write_text(json.dumps([{"targets": ["datadog", "kql", "gone"]}]))
-    assert nf.throughput(argparse.Namespace(stats=stats, plan=plan)) == 0  # never a failure
+    assert nf.throughput(argparse.Namespace(stats=stats, plan=plan)) == 1  # "gone"
     text = summary.read_text()
     assert "| datadog | deep | 217,800 | - | 1,800 | 121 | 556 | 900 | 40 | too slow |" in text
     assert "| kql | deep | 3,600,000 | - | 1,800 | 2,000 | 556 | 900 | 40 | ok |" in text
     assert "**Too slow (1):** datadog" in text and "the run did not finish?):** gone" in text
     out = capsys.readouterr().out
     assert "::warning title=Fuzz target too slow::datadog ran 121 inputs a second" in out
-    assert out.count("::warning") == 2  # datadog too slow, gone without figures
+    assert out.count("::warning") == 1  # datadog too slow
+    assert "::error title=Fuzz target not fuzzed::gone left no figures" in out
 
 
-def test_no_stats_at_all_is_an_empty_table_not_a_crash(tmp_path: Path) -> None:
-    assert nf.throughput(argparse.Namespace(stats=tmp_path / "none", plan=None)) == 0
+def test_no_stats_at_all_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert nf.throughput(argparse.Namespace(stats=tmp_path / "none", plan=None)) == 1
+    assert "no figures from any target" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "figures", [{"fuzz_seconds": 0.0, "fuzz_executions": 0}, {"seconds": 0.0, "executions": 0}]
+)
+def test_a_target_that_fuzzed_for_0_seconds_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], figures: dict[str, float]
+) -> None:
+    stats = tmp_path / "stats"
+    stats_file(stats, "kql")
+    stats_file(stats, "cli", **figures)
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    (plan / "shards.json").write_text(json.dumps([{"targets": ["cli", "kql"]}]))
+    assert nf.throughput(argparse.Namespace(stats=stats, plan=plan)) == 1
+    out = capsys.readouterr().out
+    assert "::error title=Fuzz target not fuzzed::cli fuzzed for 0 seconds" in out
+    # One that crashed while loading has its crash filed: not a second failure.
+    stats_file(stats, "cli", ended="restarts", **figures)
+    assert nf.throughput(argparse.Namespace(stats=stats, plan=plan)) == 0
+    assert "not fuzzed::kql" not in out
+
+
+def test_a_slow_target_alone_only_warns(tmp_path: Path) -> None:
+    stats = tmp_path / "stats"
+    stats_file(stats, "datadog", executions=121 * 1800)
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    (plan / "shards.json").write_text(json.dumps([{"targets": ["datadog"]}]))
+    assert nf.throughput(argparse.Namespace(stats=stats, plan=plan)) == 0
 
 
 def test_a_short_manual_run_is_judged_against_the_classs_time_not_its_own(tmp_path: Path) -> None:
@@ -748,7 +882,7 @@ def test_a_malformed_or_key_less_figures_file_is_a_warning_and_a_row_never_a_fai
     assert out.count("::warning title=Unreadable fuzz figures::") == 3
 
 
-def test_a_planned_target_with_no_figures_is_a_warning_but_an_unreadable_one_is_not_also_missing(
+def test_a_planned_target_without_readable_figures_fails_and_is_named(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     stats = tmp_path / "stats"
@@ -757,10 +891,10 @@ def test_a_planned_target_with_no_figures_is_a_warning_but_an_unreadable_one_is_
     plan = tmp_path / "plan"
     plan.mkdir()
     (plan / "shards.json").write_text(json.dumps([{"targets": ["kql", "spl", "ghost"]}]))
-    assert nf.throughput(argparse.Namespace(stats=stats, plan=plan)) == 0
+    assert nf.throughput(argparse.Namespace(stats=stats, plan=plan)) == 1
     out = capsys.readouterr().out
-    assert "::warning title=Fuzz target without figures::ghost left no figures" in out
-    assert "without figures::spl" not in out
+    assert "::error title=Fuzz target not fuzzed::ghost left no figures" in out
+    assert "::error title=Fuzz target not fuzzed::spl left no figures" in out
     assert "::warning title=Unreadable fuzz figures::spl.json" in out
 
 
@@ -772,9 +906,10 @@ def test_a_malformed_plan_is_reported_and_the_table_still_comes(
     plan = tmp_path / "plan"
     plan.mkdir()
     (plan / "shards.json").write_text("nope")
-    assert nf.throughput(argparse.Namespace(stats=stats, plan=plan)) == 0
+    assert nf.throughput(argparse.Namespace(stats=stats, plan=plan)) == 1
     out = capsys.readouterr().out
     assert "| kql | deep |" in out and "Unreadable fuzz figures::the plan" in out
+    assert "the plan names no target that can be read" in out
 
 
 def test_a_row_without_a_floor_says_so_and_a_met_floor_says_ok(
@@ -1014,28 +1149,10 @@ def test_the_reach_commands_name_absolute_paths(
     assert all(Path(a).is_absolute() for a in gate[5:] if a != "--previous")
 
 
-def test_a_plan_that_skips_cmin_runs_each_target_and_triages_but_never_minimises(
-    tmp_path: Path,
-) -> None:
-    """#2978: the PR tier keeps no corpus, and `cmin` on the carried one took 140-280 s."""
-    args = shard_args(tmp_path)
-    (args.plan / "shards.json").write_text(json.dumps([{**SHARD, "cmin": False}]))
-    call = FakeCall({("run", "kql"): 1}, crash={"kql"})
-    assert nf.shard(args, call) == 0
-    assert call.calls == [("run", "kql"), ("triage", "kql"), ("run", "tide")]
-    assert not (tmp_path / "work/corpus").exists()
-
-
-def test_a_plan_without_the_key_minimises_as_the_nightly_does(tmp_path: Path) -> None:
-    call = FakeCall({})
-    assert nf.shard(shard_args(tmp_path), call) == 0
-    assert ("cmin", "kql") in call.calls and ("cmin", "tide") in call.calls
-
-
 def test_a_built_xtask_replaces_cargo_xtask_when_the_variable_names_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """#2978: `cargo xtask` compiled xtask again before every command of the PR tier's shard."""
+    """#2978: `cargo xtask` compiles xtask again before every command of a shard."""
     monkeypatch.delenv(nf.XTASK_BINARY_VAR, raising=False)
     assert nf.xtask("run", "kql") == ["cargo", "xtask", "fuzz", "run", "kql"]
     monkeypatch.setenv(nf.XTASK_BINARY_VAR, "/w/target/debug/xtask")

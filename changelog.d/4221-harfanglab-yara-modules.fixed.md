@@ -1,1 +1,0 @@
-- **HarfangLab: `dotnet`, `string` and `macho` are confirmed YARA modules** ([#4221](https://github.com/opentidehq/opentide/issues/4221)). HarfangLab's documentation lists them as available on its agents, so importing one no longer warns as `yara_module_unconfirmed`.

@@ -186,7 +186,7 @@ pub struct Policy {
     /// An RSS difference at or under this many MiB is never a regression.
     pub noise_floor_rss_mib: f64,
     /// The time tolerance against a baseline measured on another CPU model
-    /// than the report's: generous (0.50), so that a runner on an unrecorded
+    /// than the report's, wider than `regression`, so that a runner on an unrecorded
     /// CPU still has a ceiling. RSS keeps `regression` on every CPU.
     pub cross_cpu_regression: f64,
     /// When the recorded reference ran (seconds since the Unix epoch): a

@@ -2643,11 +2643,11 @@ mod validate {
         fn check(
             &self,
             _ws: &Workspace,
-            objects: &[QueryObject<'_>],
+            objects: Vec<QueryObject>,
             as_warnings: bool,
         ) -> QueryFindings {
             self.calls.lock().unwrap().push((
-                objects.iter().map(|o| o.uuid.to_owned()).collect(),
+                objects.iter().map(|o| o.uuid.clone()).collect(),
                 as_warnings,
             ));
             let mut found = QueryFindings {
@@ -2662,8 +2662,8 @@ mod validate {
                         Diagnostic::error("kql_syntax", "bad query")
                     };
                     severity
-                        .object(object.uuid, object.family)
-                        .file(object.path)
+                        .object(&object.uuid, &object.family)
+                        .file(&object.path)
                         .at(field.iter().copied())
                         .with("source", "engine")
                 };
@@ -2767,7 +2767,7 @@ mod validate {
     }
 
     impl QueryCheck for Slow {
-        fn check(&self, _ws: &Workspace, objects: &[QueryObject<'_>], _: bool) -> QueryFindings {
+        fn check(&self, _ws: &Workspace, objects: Vec<QueryObject>, _: bool) -> QueryFindings {
             std::thread::sleep(self.pause);
             QueryFindings {
                 queries: objects.len(),
@@ -2838,20 +2838,31 @@ mod validate {
         fn check(
             &self,
             ws: &Workspace,
-            objects: &[QueryObject<'_>],
+            objects: Vec<QueryObject>,
             as_warnings: bool,
         ) -> QueryFindings {
+            // The document is the one the other checks read (#4806).
+            assert!(
+                ws.index().is_empty()
+                    || objects.iter().all(|o| {
+                        let indexed = ws.index().object(&o.family, &o.uuid).unwrap();
+                        Arc::ptr_eq(&indexed.document, &o.document)
+                    })
+            );
             self.seen.lock().unwrap().push((
                 ws.index().is_empty(),
-                objects.iter().map(|o| o.source.to_owned()).collect(),
+                objects
+                    .iter()
+                    .map(|o| o.document.source().to_owned())
+                    .collect(),
             ));
             self.inner.check(ws, objects, as_warnings)
         }
     }
 
-    /// The command line's run frees the node trees before the queries check
+    /// The command line's run frees the index before the queries check
     /// (#1071) and reports what the library's run reports, finding for
-    /// finding: the queries read the same texts, and every finding is placed
+    /// finding: the queries read the same documents, and every finding is placed
     /// as before, from a document kept for it or from its file.
     #[test]
     fn a_releasing_run_frees_the_index_before_the_queries_and_reports_the_same() {

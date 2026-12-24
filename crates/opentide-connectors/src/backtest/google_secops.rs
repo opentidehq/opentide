@@ -116,6 +116,7 @@ use opentide_compile::json::Object;
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
+use super::extent::{Extent, Parts};
 use super::{
     Backtester, Bins, BinsRequest, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
     SourceEvents, SourceRequest,
@@ -767,6 +768,7 @@ impl GoogleSecops {
         if !known && (continues || calls.len() > 1) {
             out.truncated = true;
         }
+        let mut read = Parts::new(calls.len());
         let mut seen: HashSet<String> = HashSet::new();
         for (index, part) in calls.into_iter().enumerate() {
             if index > 0 {
@@ -775,7 +777,7 @@ impl GoogleSecops {
             let call = self
                 .test_rule(cx, &setup, &authorizer, text, part.ask)
                 .await?;
-            out.truncated |= call.truncated;
+            read.add(Extent::of(false, call.truncated));
             for (id, at) in call.detections {
                 // Only the call's own `[start, end)`. What lies before it (the
                 // overlap) was the call before's, which kept it; what lies
@@ -792,6 +794,7 @@ impl GoogleSecops {
                 out.alerts.push(Alert::new(at));
             }
         }
+        out.truncated |= read.extent().lower_bound();
         Ok(out)
     }
 
@@ -817,15 +820,19 @@ impl GoogleSecops {
             ));
         }
         let (setup, authorizer) = self.backtest_setup(cx)?;
-        let mut total = SourceEvents::default();
+        let mut events = 0_u64;
+        let mut read = Parts::new(queries.len());
         for query in queries {
             let found = self
                 .count_events(cx, &setup, &authorizer, query, request.span)
                 .await?;
-            total.events = total.events.saturating_add(found.events);
-            total.partial |= found.partial;
+            events = events.saturating_add(found.events);
+            read.add(Extent::of(found.partial, false));
         }
-        Ok(total)
+        Ok(SourceEvents {
+            events,
+            partial: read.extent().lower_bound(),
+        })
     }
 
     /// The events matching the UDM filter `query` over `span`, one search.
@@ -923,7 +930,7 @@ fn read_call(body: &[u8], tenant: &str) -> Result<Call, ConnectorError> {
         {
             warned = true;
         }
-        if message.get("tooManyDetections").and_then(Value::as_bool) == Some(true) {
+        if says_more(message.get("tooManyDetections")) {
             call.truncated = true;
         }
         if let Some(percent) = message.get("progressPercent").and_then(Value::as_u64) {
@@ -982,6 +989,13 @@ fn detection_time(detection: &Value) -> Option<Timestamp> {
         .ok()
 }
 
+/// Whether `flag` says there is more than the answer holds, as
+/// `reply::says_more` reads it: one that can't be read is no proof of a whole
+/// answer.
+fn says_more(flag: Option<&Value>) -> bool {
+    !matches!(flag, None | Some(Value::Null | Value::Bool(false)))
+}
+
 /// A `udmSearch` answer as the events it holds: its `events` (a list, or an
 /// object whose own `events` are the list, as `google_secops::search` reads
 /// it; absent or null is none), `partial` when it says more are available
@@ -1005,7 +1019,7 @@ fn read_search(body: &[u8], tenant: &str) -> Result<SourceEvents, ConnectorError
     .ok_or_else(|| unreadable(tenant, "search"))?;
     let flagged = ["/moreDataAvailable", "/stats/tooManyResults"]
         .iter()
-        .any(|pointer| value.pointer(pointer).and_then(Value::as_bool) == Some(true));
+        .any(|pointer| says_more(value.pointer(pointer)));
     Ok(SourceEvents {
         events: u64::try_from(events).unwrap_or(u64::MAX),
         partial: flagged || events >= MAX_UDM_LIMIT,
@@ -1259,6 +1273,20 @@ mod tests {
     }
 
     #[test]
+    fn only_a_false_flag_says_a_test_run_gave_every_detection() {
+        for (flag, truncated) in [
+            ("true", true),
+            (r#""true""#, true),
+            ("false", false),
+            ("null", false),
+        ] {
+            let body = format!(r#"[{{"tooManyDetections": {flag}, "progressPercent": 100}}]"#);
+            let call = read_call(body.as_bytes(), "t").unwrap();
+            assert_eq!(call.truncated, truncated, "{flag}");
+        }
+    }
+
+    #[test]
     fn a_search_counts_its_events_and_says_when_more_remain() {
         let read = |body: &str| read_search(body.as_bytes(), "t").unwrap();
         assert_eq!(
@@ -1270,6 +1298,13 @@ mod tests {
         );
         assert_eq!(
             read(r#"{"events": [{}], "moreDataAvailable": true}"#),
+            SourceEvents {
+                events: 1,
+                partial: true
+            }
+        );
+        assert_eq!(
+            read(r#"{"events": [{}], "moreDataAvailable": "true"}"#),
             SourceEvents {
                 events: 1,
                 partial: true

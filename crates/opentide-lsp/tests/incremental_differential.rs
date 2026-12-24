@@ -17,6 +17,10 @@
 //! batch, so a sequence costs milliseconds. The process-wide engine state
 //! (declared datasets, catalogs) makes this a test binary of its own.
 //!
+//! The sequences are dealt out to [`PARTS`] tests: nextest runs each in a
+//! process of its own, side by side, which the threads of one process cannot
+//! do. The settings below are of the whole run, whatever part a seed is in.
+//!
 //! - `OPENTIDE_DIFF_SEQUENCES`: how many sequences (200)
 //! - `OPENTIDE_DIFF_SEED`: the first seed (1); `OPENTIDE_DIFF_ONLY` runs that
 //!   one seed alone, as the failure message names it
@@ -33,6 +37,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// What the file watcher reports about a path.
 const CREATED: u8 = 1;
@@ -870,8 +875,44 @@ fn serial() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-#[test]
-fn incremental_findings_equal_a_fresh_servers_after_any_edit_sequence() {
+/// How many tests share the sequences. No multiple of three, so each part has
+/// every kind of client ([`sequence`]).
+const PARTS: u64 = 8;
+
+/// One test for each part: the sequences whose seed is the part, modulo
+/// [`PARTS`].
+macro_rules! parts {
+    ($($name:ident = $part:literal),+ $(,)?) => {
+        $(
+            #[test]
+            fn $name() {
+                incremental_findings_equal_a_fresh_servers($part);
+            }
+        )+
+
+        /// Every seed is in a part that a test runs.
+        #[test]
+        fn the_parts_are_every_sequence() {
+            let parts: Vec<u64> = vec![$($part),+];
+            assert_eq!(parts, (0..PARTS).collect::<Vec<_>>());
+        }
+    };
+}
+
+parts! {
+    incremental_findings_equal_a_fresh_servers_part_0 = 0,
+    incremental_findings_equal_a_fresh_servers_part_1 = 1,
+    incremental_findings_equal_a_fresh_servers_part_2 = 2,
+    incremental_findings_equal_a_fresh_servers_part_3 = 3,
+    incremental_findings_equal_a_fresh_servers_part_4 = 4,
+    incremental_findings_equal_a_fresh_servers_part_5 = 5,
+    incremental_findings_equal_a_fresh_servers_part_6 = 6,
+    incremental_findings_equal_a_fresh_servers_part_7 = 7,
+}
+
+/// After any edit sequence of `part`, the findings of the kept server are
+/// those of a fresh one.
+fn incremental_findings_equal_a_fresh_servers(part: u64) {
     let _serial = serial();
     let count = env("OPENTIDE_DIFF_SEQUENCES", 200);
     let first = env("OPENTIDE_DIFF_SEED", 1);
@@ -884,10 +925,16 @@ fn incremental_findings_equal_a_fresh_servers_after_any_edit_sequence() {
         None => (first..first + count).collect(),
     };
     // A regression diverges in many sequences, and shrinking costs more than
-    // a pass: print each failure as it is found, and stop after a few.
+    // a pass: print each failure as it is found, and stop after a few, those
+    // of the other parts in this process counted (`cargo test`, the nightly).
     const MAX_FAILURES: usize = 5;
+    static FAILURES: AtomicUsize = AtomicUsize::new(0);
+    assert!(
+        FAILURES.load(Ordering::Relaxed) < MAX_FAILURES,
+        "not run: {MAX_FAILURES} sequences of the other parts diverge"
+    );
     let mut failures = Vec::new();
-    for seed in seeds {
+    for seed in seeds.into_iter().filter(|seed| seed % PARTS == part) {
         let (ops, pull, watch) = sequence(seed, steps);
         let Some((first_step, first)) = run(&ops, seed, pull, watch) else {
             continue;
@@ -923,7 +970,7 @@ fn incremental_findings_equal_a_fresh_servers_after_any_edit_sequence() {
         message.push_str(&difference);
         eprintln!("{message}");
         failures.push(message);
-        if failures.len() >= MAX_FAILURES {
+        if FAILURES.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_FAILURES {
             break;
         }
     }

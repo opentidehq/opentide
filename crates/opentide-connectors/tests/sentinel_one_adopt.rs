@@ -887,14 +887,33 @@ fn a_lost_rule_of_a_request_that_names_no_marker_fails_without_a_lookup() {
 }
 
 #[test]
-fn a_marker_that_is_not_a_uuid_is_not_looked_up_after_a_404() {
+fn a_marker_that_is_not_a_uuid_finds_no_rule_after_a_404() {
     let run = Run::new();
     run.console.hold(HELD, UUID);
     let request = DeployRequest::new(STALE, Operation::Update, body(UUID, "Active"))
         .marked("not-a-uuid", Vec::new());
     let outcome = run.send(&request).unwrap();
-    assert_eq!(calls(&run), strings(&[&format!("PUT {STALE}"), "POST"]));
+    assert_eq!(
+        calls(&run),
+        strings(&[&format!("PUT {STALE}"), "LIST", "POST"])
+    );
     assert_eq!(outcome.remote_id.as_deref(), Some(CREATED));
+}
+
+/// deployment-state, "A not-found answer is not proof that the rule is gone":
+/// the listing is read for the id whatever the marker.
+#[test]
+fn a_rule_whose_marker_is_not_a_uuid_is_gone_only_when_the_listing_lacks_it() {
+    for operation in [Operation::Update, Operation::Disable] {
+        let run = Run::new();
+        run.console.hold(STALE, OTHER_UUID);
+        run.console.state().put_status.insert(STALE.to_owned(), 404);
+        let request = recorded(STALE, operation).marked("not-a-uuid", Vec::new());
+        let error = run.send(&request).unwrap_err();
+        assert_eq!(calls(&run), strings(&[&format!("PUT {STALE}"), "LIST"]));
+        assert_eq!(error.failure.code, sentinel_one::RULE_LOOKUP_FAILED);
+        assert!(error.partial.is_none(), "{operation:?}");
+    }
 }
 
 #[test]
@@ -1031,4 +1050,26 @@ fn a_second_adopted_delete_of_a_deleted_rule_finds_none() {
     );
     assert_eq!(error.scope, DeployScope::Rule);
     assert_eq!(error.failure.code, "external_id_missing");
+}
+
+/// A listed rule whose description or scope is there in another shape can't be
+/// told from the rule's own copy: the lookup fails and nothing is created.
+#[test]
+fn a_listed_member_of_another_type_fails_the_lookup_and_creates_nothing() {
+    let marked = format!("opentide: {UUID}");
+    let odd = [
+        json!({"id": HELD, "siteId": SITE, "accountId": "4242", "description": [marked]}),
+        json!({"id": HELD, "siteId": [SITE], "accountId": "4242", "description": marked}),
+    ];
+    for item in odd {
+        let run = Run::new();
+        run.console
+            .state()
+            .rules
+            .insert(HELD.to_owned(), item.clone());
+        let sent = run.send(&adoption(Operation::Create));
+        assert_eq!(calls(&run), strings(&["LIST"]), "{item}");
+        let failed = sent.unwrap_err();
+        assert_eq!(failed.failure.code, sentinel_one::RULE_LOOKUP_FAILED);
+    }
 }

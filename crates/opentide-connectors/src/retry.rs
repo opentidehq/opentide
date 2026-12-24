@@ -187,13 +187,7 @@ pub fn backoff_nanos(base: u128, retry: u32) -> u128 {
 #[verus_spec(w =>
     ensures
         w is Some <==> (may_resend(idempotent, ended) && retried < max_retries),
-        w matches Some(d) ==> match ended {
-            Ended::RateLimited { retry_after: Some(asked) } => d == honoured(asked as int),
-            Ended::RateLimited { retry_after: None } => d == honoured(base as int),
-            Ended::Answer { status, retry_after: Some(asked) } if status == 429 || status == 503 =>
-                d == honoured(asked as int),
-            _ => d == backoff_of(base as int, retried as nat),
-        },
+        w matches Some(d) ==> d == wait_of(base as int, ended, retried as nat),
         w matches Some(d) ==> d <= MAX_BACKOFF_NANOS,
 )]
 pub(crate) fn wait_nanos(
@@ -288,6 +282,7 @@ impl Resends {
             r.sends() == 0,
             r.max_retries() == max_retries,
             r.idempotent() == idempotent,
+            !r.out() && !r.stopped(),
     )]
     pub(crate) fn new(max_retries: u32, base: u128, idempotent: bool) -> Self {
         proof_with! { resent: Ghost(Seq::empty()), sends: Ghost(0) }
@@ -317,6 +312,7 @@ impl Resends {
         ensures
             final(self).max_retries() == old(self).max_retries(),
             final(self).idempotent() == old(self).idempotent(),
+            final(self).base() == old(self).base(),
             final(self).sends() <= final(self).max_retries() + 1,
             final(self).sends() <= final(self).resent().len() + 1,
             forall|i: int|
@@ -331,6 +327,12 @@ impl Resends {
                 + 1),
             !(r is Send) ==> final(self).sends() == old(self).sends(),
             r matches Step::Wait(d) ==> d <= MAX_BACKOFF_NANOS,
+            // After a send, the wait is `wait_nanos`'s for how it ended.
+            r matches Step::Wait(d) ==> (if old(self).out() && last is Some {
+                d == wait_of(old(self).base(), last.unwrap().0, old(self).resent().len())
+            } else {
+                d == 0
+            }),
             r matches Step::Wait(d) ==> d == 0 || ({
                 let (ended, _) = last.unwrap();
                 &&& last is Some
@@ -343,6 +345,18 @@ impl Resends {
                 &&& final(self).resent() == old(self).resent().push(ended)
             }),
             r is Stop ==> last is Some && r == Step::Stop(last.unwrap().1),
+            // Exactly when: a send while none is out, and after one a wait
+            // when `wait_nanos` gives one and a stop when it gives none.
+            r is Send <==> !old(self).out() && !old(self).stopped(),
+            old(self).out() && last is Some ==> (r is Wait) == wait_nanos_spec(
+                old(self).max_retries(),
+                old(self).idempotent(),
+                last.unwrap().0,
+                old(self).resent().len(),
+            ),
+            old(self).stopped() && last is Some ==> r is Stop,
+            final(self).out() == (r is Send || (old(self).out() && last is None)),
+            final(self).stopped() == (old(self).stopped() || r is Stop),
             // A `POST` or `PATCH` is sent again only after a send that never
             // left or that a rate limit refused: never after an answer.
             !final(self).idempotent() ==> forall|i: int|
@@ -491,6 +505,19 @@ pub open spec fn honoured(asked: int) -> int {
     min(asked, MAX_BACKOFF_NANOS as int)
 }
 
+/// The wait before a request that `ended` so is sent again, after `retried`
+/// resends: a `Retry-After` honoured (on 429 and 503, and on a rate limit), a
+/// rate limit's `base` honoured, else the backoff.
+pub(crate) open spec fn wait_of(base: int, ended: Ended, retried: nat) -> int {
+    match ended {
+        Ended::RateLimited { retry_after: Some(asked) } => honoured(asked as int),
+        Ended::RateLimited { retry_after: None } => honoured(base),
+        Ended::Answer { status, retry_after: Some(asked) } if status == 429 || status
+            == 503 => honoured(asked as int),
+        _ => backoff_of(base, retried),
+    }
+}
+
 /// Whether `wait_nanos` gives a wait: `may_resend` allows the end, and
 /// fewer than `max_retries` resends were made.
 pub(crate) open spec fn wait_nanos_spec(
@@ -580,6 +607,21 @@ impl Resends {
     /// The resends the policy allows.
     pub(crate) closed spec fn max_retries(self) -> nat {
         self.max_retries as nat
+    }
+
+    /// Whether a send is out: given, and not reported yet.
+    pub(crate) closed spec fn out(self) -> bool {
+        self.out
+    }
+
+    /// Whether a stop was given.
+    pub(crate) closed spec fn stopped(self) -> bool {
+        self.stopped
+    }
+
+    /// The policy's base wait, in nanoseconds.
+    pub(crate) closed spec fn base(self) -> int {
+        self.base as int
     }
 
     /// Whether the request is idempotent.

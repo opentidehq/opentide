@@ -10,6 +10,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use xtask::coverage;
+use xtask::duties;
 use xtask::languages;
 use xtask::layers::{self, LayerTable, Metadata};
 use xtask::toml_values;
@@ -42,6 +43,9 @@ enum Cmd {
     /// artefacts of the add-language checklist, but the gaps
     /// xtask/src/languages.rs grandfathers (#2237)
     CheckLanguages,
+    /// Check that every platform of the registry has, for each duty of
+    /// xtask/src/duties.rs, a test, a documented exception or a named gap
+    CheckDuties,
     /// Check each workspace crate's line coverage against its gate
     /// (xtask/coverage.toml, plan section 5.4)
     Coverage {
@@ -52,8 +56,8 @@ enum Cmd {
     /// through the Rust, Python and Node SDKs and require byte-identical
     /// documents (UC-5.4, #839)
     Conformance(xtask::conformance::cli::ConformanceArgs),
-    /// Generate the heavy workspace, run the fault catalogue against the
-    /// oracle, report coverage (UC-0.6, #804); `corpus help` lists its commands
+    /// Generate the heavy workspace, run the fault catalogue through the
+    /// command line, report coverage (UC-0.6, #804); `corpus help` lists its commands
     Corpus {
         #[command(subcommand)]
         command: xtask::corpus::cli::Cmd,
@@ -168,21 +172,6 @@ enum Cmd {
     /// Exit status: 0 documented, 1 the build failed, 2 usage error or a tool
     /// is missing.
     Verusdoc(xtask_verus::DocArgs),
-    /// Moves the exec code of a `verus!` block out, into plain Rust with
-    /// `#[verus_spec]` attributes (#4116).
-    ///
-    /// Each top-level `verus!` block of the files is parsed with
-    /// `verus_syn` and rewritten by the spans of what it parses, so comments
-    /// and layout stay: exec functions, structs, enums, constants and impls
-    /// move out as attributes, loop contracts as `cfg_attr` attributes, proof
-    /// blocks as `proof! { }`; ghost items stay in one `verus! { }` block
-    /// after the code, and anything the tool cannot write safely stays there
-    /// too and is reported. Check the result with `cargo xtask verify -p
-    /// <crate> --compare <rev>`. The driver is the package xtask-verus.
-    ///
-    /// Exit status: 0 everything moved or is ghost, 1 an item stayed that
-    /// could not be moved (the report says which and why), 2 usage error.
-    VerusMigrate(xtask_verus::migrate::MigrateArgs),
 }
 
 #[derive(Args)]
@@ -271,6 +260,7 @@ fn main() -> ExitCode {
         Cmd::CheckLayers(args) => verdict("check-layers", check_layers(&args)),
         Cmd::CheckTomlValues => verdict("check-toml-values", check_toml_values()),
         Cmd::CheckLanguages => verdict("check-languages", check_languages()),
+        Cmd::CheckDuties => verdict("check-duties", check_duties()),
         Cmd::Coverage { command } => verdict("coverage", coverage_command(&command)),
         Cmd::Conformance(args) => status("conformance", xtask::conformance::cli::run(&args)),
         Cmd::Corpus { command } => status("corpus", xtask::corpus::cli::run_command(&command)),
@@ -288,7 +278,6 @@ fn main() -> ExitCode {
         Cmd::VerifyScope(args) => verdict("verify-scope", xtask_verus::scope::run(&args)),
         Cmd::Verusdoc(args) => verdict("verusdoc", xtask_verus::doc::run(&args)),
         Cmd::Verusfmt(args) => verdict("verusfmt", xtask_verus::fmt::run(&args)),
-        Cmd::VerusMigrate(args) => verdict("verus-migrate", xtask_verus::migrate::run(&args)),
     }
 }
 
@@ -388,6 +377,26 @@ fn check_toml_values() -> Result<bool> {
 
 /// Runs the language check and prints its report: whether every query
 /// language has every artefact, but the grandfathered gaps.
+fn check_duties() -> Result<bool> {
+    let root = repository_root()?;
+    let problems = duties::check(&root, duties::TABLE).context("could not read crates/")?;
+    for problem in &problems {
+        eprintln!("error: {problem}");
+    }
+    if problems.is_empty() {
+        println!(
+            "check-duties: {} duties, every platform answered",
+            duties::TABLE.len()
+        );
+    } else {
+        eprintln!(
+            "check-duties: {} violation(s) (xtask/src/duties.rs)",
+            problems.len()
+        );
+    }
+    Ok(problems.is_empty())
+}
+
 fn check_languages() -> Result<bool> {
     let root = repository_root()?;
     if !root.join("crates/opentide-core/src/lib.rs").is_file() {
@@ -426,7 +435,7 @@ fn check_languages() -> Result<bool> {
 }
 
 /// The repository to check, found at run time and never compiled in
-/// (xtask/AGENTS.md, "Invariants"): the parent of `CARGO_MANIFEST_DIR`, which
+/// (xtask/AGENTS.md, "Rules"): the parent of `CARGO_MANIFEST_DIR`, which
 /// `cargo run` sets to xtask's directory, else the working directory.
 fn repository_root() -> Result<PathBuf> {
     match std::env::var_os("CARGO_MANIFEST_DIR") {

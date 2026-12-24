@@ -1,2 +1,0 @@
-#### `opentide-analysis`
-- **A HarfangLab `sigma` block's OR groups are assembled as deploy sends them** ([#4204](https://github.com/opentidehq/opentide/issues/4204)). The entries of one selection name that carry a `group` become a list of maps in the document the Sigma engine checks, one per group, so a key repeated within one group is reported as `sigma_duplicate_key` on the second entry's `field` and the same key in two groups is not. The new model codes `harfanglab_sigma_group_mixed` and `harfanglab_sigma_empty` are reported on `selections[i].group`.

@@ -6,7 +6,7 @@ Exit 1, as `failure.code`. `message` and `error` say what went wrong.
 
 ## Example
 
-```text
+```bash
 opentide deploy --strategy PREVIEW --all --platform sentinel
 ```
 

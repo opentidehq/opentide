@@ -6,32 +6,16 @@
     reason = "a test: a slice off a char boundary panics, and a panic is a failed test"
 )]
 
+#[path = "../../testdata/corpus_files.rs"]
+mod corpus_files;
+
 use opentide_lucene::debug_lex;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Every `.lucene` file of the corpus and the external sets under
 /// `crates/testdata`.
 fn corpus() -> Vec<PathBuf> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|e| e == "lucene") {
-                out.push(path);
-            }
-        }
-    }
-    let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata");
-    let mut out = Vec::new();
-    for dir in ["corpus/lucene", "conformance/external"] {
-        walk(&testdata.join(dir), &mut out);
-    }
-    out.sort();
-    out
+    corpus_files::corpus_in(&["corpus/lucene", "conformance/external"], "lucene", 100)
 }
 
 /// The query of a corpus file: the `# prod:<rule>` tag on its first line is

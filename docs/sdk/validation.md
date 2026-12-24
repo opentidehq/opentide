@@ -31,7 +31,7 @@ Positions are 1-based lines and columns, in Unicode code points, `end_column` ex
 
 ## On a tenant
 
-`Connection.validate_query` runs the query on one tenant, as `opentide validate query --live` does for a rule's queries: see [tenant operations](./workspace.md#tenant-operations). CrowdStrike, HarfangLab and Sysdig have no tenant check and say so (`operation_unsupported`), never a fake pass.
+`Connection.validate_query` runs the query on one tenant, as `opentide validate query --live` does for a rule's queries: see [tenant operations](./workspace.md#tenant-operations). CrowdStrike, Sysdig and Bitdefender have no tenant check and say so (`operation_unsupported`), never a fake pass. On HarfangLab the query is a whole Sigma document, sent as a dry run; any other text is refused and not sent.
 
 <Callout type="info">
 Four entry points — pick deliberately:

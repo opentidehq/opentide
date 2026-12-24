@@ -6,11 +6,13 @@
     reason = "test helpers: every workspace they open resolves"
 )]
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use opentide_workspace::validate::{
-    Check, DriftPolicyCheck, DriftPolicyFault, Options, Validation,
+    Check, CompileCheck, CompileFailure, CompileRule, DriftPolicyCheck, DriftPolicyFault, Options,
+    Validation,
 };
 use opentide_workspace::{FileSystem, MemoryFs, RootOptions, Workspace};
 
@@ -19,7 +21,10 @@ const UUID: &str = "11111111-1111-4111-8111-111111111111";
 /// A workspace of the one rule *rule*.
 fn open(rule: &str) -> Workspace {
     let fs = Arc::new(MemoryFs::new());
-    fs.create_dir("/ws/.opentide/configurations");
+    fs.write(
+        "/ws/.opentide/configurations/platforms/google_secops.toml",
+        "[platform]\nenabled = true\n",
+    );
     fs.write("/ws/objects/rules/a.yaml", rule);
     Workspace::open(
         fs as Arc<dyn FileSystem>,
@@ -141,4 +146,45 @@ fn a_file_with_no_uuid_fails_the_queries_check_alone() {
         verdict(&validation),
         (vec!["missing_uuid"], vec![Check::Queries])
     );
+}
+
+/// A host's compiler that refuses every rule under a code of its own.
+struct Foreign;
+
+impl CompileCheck for Foreign {
+    fn check(
+        &self,
+        _: &Workspace,
+        rules: &[CompileRule<'_>],
+        _: &BTreeSet<String>,
+    ) -> Vec<Vec<CompileFailure>> {
+        let failure = || CompileFailure {
+            platform: "google_secops".to_owned(),
+            code: "a_code_no_check_lists".to_owned(),
+            message: "refused".to_owned(),
+            hint: None,
+            field_path: Vec::new(),
+        };
+        rules.iter().map(|_| vec![failure()]).collect()
+    }
+}
+
+/// An error under a code no check lists is the `schema` check's, which runs
+/// the compile check, and never no check's.
+#[test]
+fn an_error_no_check_owns_fails_the_schema_check() {
+    let workspace = open(&rule("$e"));
+    for check in [None, Some(Check::Schema)] {
+        let validation = workspace.validate(&Options {
+            check,
+            compile_check: Some(&Foreign),
+            ..Options::default()
+        });
+        assert_eq!(validation.exit_code(), 1);
+        assert_eq!(
+            verdict(&validation),
+            (vec!["a_code_no_check_lists"], vec![Check::Schema]),
+            "{check:?}"
+        );
+    }
 }

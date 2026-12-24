@@ -8,7 +8,7 @@ Operators are upper case only. A lower-case `or` between two field clauses is a 
 
 ## Example
 
-```text
+```datadog
 @login_type:(k OR n or E)
 ```
 

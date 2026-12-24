@@ -326,6 +326,6 @@ whether it passed or not. `report` runs `report.py`: it merges the reports and t
 one summary (the job summary and the issue body) and, from `development` only, opens or comments on
 **one** issue titled "Nightly platform e2e: failures" (label `platform-e2e`) when something failed,
 and closes it when a night passes. Failing means: a step failed, a known failure passed, a target
-could not run, or a job failed; a known failure is listed and not failing. `OPENTIDE_E2E_REQUIRED=1`
+could not run, a planned target left no readable report, or a job failed; a known failure is listed and not failing. `OPENTIDE_E2E_REQUIRED=1`
 is set on every job. The container jobs need no secret: `start.sh` generates their passwords and
 tokens, and masks them in the log.

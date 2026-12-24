@@ -331,4 +331,5 @@ diagnostics: 76 to 74 ms, 100.7 to 86.2 MiB; typing on 5,000 rules: 21 to 18 ms,
 
 Item 1 of #1071 landed without the wall-time regression it had: freeing the trees is now a few
 thousand calls, and `validate`'s own run (`Workspace::validate_releasing`) frees them before the
-queries check at no measurable cost.
+queries check at no measurable cost. (Since #4806 the queries check reads those trees, where it parsed
+each text again, and drops each as it goes: 5 MiB more at 1,100 objects, 13 MiB less at 11,000.)

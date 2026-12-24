@@ -24,6 +24,7 @@ mod pipeline;
 use crate::Context;
 use crate::ast;
 use crate::catalog::Catalog;
+use crate::distance::within;
 use crate::highlight::capture;
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
 use opentide_core::{ByteSpan, Severity, codes};
@@ -1488,92 +1489,6 @@ impl FieldIndex {
         let to = group.partition_point(|e| e.chars <= len + limit);
         &group[from..to]
     }
-}
-
-/// Whether `a` and `b` are within `limit` edits of each other, the optimal string alignment
-/// distance over characters (`strsim::osa_distance(a, b) <= limit`).
-///
-/// For ASCII text the text the two share at both ends is set aside first (it changes no distance).
-/// With one edit allowed what remains decides it by its shape, with no distance computed: one edit
-/// changes at most two characters of each side, and all of them lie between the shared ends. With
-/// two edits the edits may lie far apart, so the remainders are measured.
-pub(crate) fn within(one: &str, other: &str, limit: usize) -> bool {
-    if !(one.is_ascii() && other.is_ascii()) {
-        return strsim::osa_distance(one, other) <= limit;
-    }
-    let (left, right) = (one.as_bytes(), other.as_bytes());
-    let head = left.iter().zip(right).take_while(|(l, r)| l == r).count();
-    let tail = left[head..]
-        .iter()
-        .rev()
-        .zip(right[head..].iter().rev())
-        .take_while(|(l, r)| l == r)
-        .count();
-    let left = &left[head..left.len() - tail];
-    let right = &right[head..right.len() - tail];
-    if limit == 1 {
-        // Neither remainder starts, or ends, with the other's character: an insertion, a deletion
-        // or a substitution is one character against none or one, and a swapped pair is two
-        // against two that read each other's way round.
-        return match (left, right) {
-            ([] | [_], [] | [_]) => true,
-            ([first, second], [third, fourth]) => first == fourth && second == third,
-            _ => false,
-        };
-    }
-    if left.len().max(right.len()) > BOUNDED_MAX {
-        return strsim::osa_distance(one, other) <= limit;
-    }
-    bounded_osa(left, right, limit)
-}
-
-/// The longest remainder [`bounded_osa`] measures on the stack.
-const BOUNDED_MAX: usize = 48;
-
-/// `strsim::osa_distance(left, right) <= limit` for ASCII text of at most [`BOUNDED_MAX`] bytes
-/// each, without an allocation: only the cells of the table within `limit` of its diagonal can be
-/// within the limit, values past it are all "over", and the walk stops at the first row that is
-/// all over: no later row has a smaller value (a swapped pair reaches back two rows, to a cell
-/// that is one edit at most below one of the row between).
-fn bounded_osa(left: &[u8], right: &[u8], limit: usize) -> bool {
-    let (rows, cols) = (left.len(), right.len());
-    if rows.abs_diff(cols) > limit {
-        return false;
-    }
-    // Values are kept at `over`, one past the limit: all that matters is whether one is within it.
-    let over = u8::try_from(limit + 1).unwrap_or(u8::MAX);
-    let step = |value: u8| value.saturating_add(1).min(over);
-    let at = |count: usize| u8::try_from(count).unwrap_or(u8::MAX).min(over);
-    let mut two_back = [over; BOUNDED_MAX + 1];
-    let mut one_back = [over; BOUNDED_MAX + 1];
-    let mut current = [over; BOUNDED_MAX + 1];
-    for (col, cell) in one_back.iter_mut().enumerate().take(cols + 1) {
-        *cell = at(col);
-    }
-    for row in 1..=rows {
-        current[..=cols].fill(over);
-        current[0] = at(row);
-        let mut least = current[0];
-        for col in row.saturating_sub(limit).max(1)..=(row + limit).min(cols) {
-            let mut value = step(one_back[col]).min(step(current[col - 1]));
-            value = value.min(one_back[col - 1] + u8::from(left[row - 1] != right[col - 1]));
-            if row > 1
-                && col > 1
-                && left[row - 1] == right[col - 2]
-                && left[row - 2] == right[col - 1]
-            {
-                value = value.min(step(two_back[col - 2]));
-            }
-            current[col] = value.min(over);
-            least = least.min(current[col]);
-        }
-        if usize::from(least) > limit {
-            return false;
-        }
-        two_back = one_back;
-        one_back = current;
-    }
-    usize::from(one_back[cols]) <= limit
 }
 
 /// The text of a field path before its first `.`: the whole path when it has none.

@@ -4,6 +4,7 @@
 //! columns) become byte offsets here, once, before any engine sees them
 //! (P1.5).
 
+use crate::protocol::PullParts;
 use crate::reply::Reply;
 use crate::server::{host_info, path_to_uri_value};
 use crate::session::{Document, Root, ScopeKind, Session, SessionHost, path_key};
@@ -16,7 +17,10 @@ use opentide_analysis::{
     completions, configuration_completions, configuration_hover, declare_dataset, hover,
     signature_help, workspace_index,
 };
-use opentide_core::{ByteSpan, LanguageId, LineIndex, Position, Range, span_to_range};
+use opentide_core::datasets::UndeclaredDataset;
+use opentide_core::{
+    ByteSpan, CompletionKind, LanguageId, LineIndex, Position, Range, span_to_range,
+};
 use opentide_highlight::encode_lsp_semantic_tokens;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -338,18 +342,27 @@ impl Dispatcher<'_> {
 const PREVIOUS_RESULT_IDS: &str = "previousResultIds";
 
 /// Answer one request.
-pub(crate) fn request(session: &mut Session, request: &Request) -> Reply {
+///
+/// `parts`: where a workspace pull may send what is ready before its answer.
+pub(crate) fn request(
+    session: &mut Session,
+    request: &Request,
+    mut parts: Option<&mut PullParts<'_>>,
+) -> Reply {
     if request.method != <WorkspacePull as lsp::request::Request>::METHOD {
-        return dispatch(session, request);
+        return dispatch(session, request, None);
     }
-    if let Some(reply) = repeated_pull(session, request) {
+    // A pull that sent parts tells the client more than its ids do.
+    let whole = parts.as_ref().is_none_or(|parts| parts.sent.is_empty());
+    if whole && let Some(reply) = repeated_pull(session, request, parts.as_deref_mut()) {
         return reply;
     }
     let hits = session.workspace_report_hits.get();
-    let reply = dispatch(session, request);
+    let reply = dispatch(session, request, parts.as_deref_mut());
     // Kept once the report itself is: a pull after a change is answered with
     // other ids, and is not repeated.
-    if session.workspace_report_hits.get() > hits
+    if whole
+        && session.workspace_report_hits.get() > hits
         && let Ok(result) = &reply.result
         && let Some(previous) = request.params.get(PREVIOUS_RESULT_IDS)
     {
@@ -357,6 +370,7 @@ pub(crate) fn request(session: &mut Session, request: &Request) -> Reply {
             key: session.state_key(),
             previous: previous.clone(),
             result: result.clone(),
+            nothing_new: parts.is_some_and(|parts| parts.nothing_new),
         });
     }
     reply
@@ -364,7 +378,11 @@ pub(crate) fn request(session: &mut Session, request: &Request) -> Reply {
 
 /// The answer to a workspace pull that asks what the last one did, of a
 /// workspace that did not change.
-fn repeated_pull(session: &Session, request: &Request) -> Option<Reply> {
+fn repeated_pull(
+    session: &Session,
+    request: &Request,
+    parts: Option<&mut PullParts<'_>>,
+) -> Option<Reply> {
     if !session.caps.watch_files || session.answered_pull.borrow().is_none() {
         return None;
     }
@@ -381,6 +399,9 @@ fn repeated_pull(session: &Session, request: &Request) -> Option<Reply> {
     session.repeated_pulls.set(session.repeated_pulls.get() + 1);
     let hits = &session.workspace_report_hits;
     hits.set(hits.get() + 1);
+    if let Some(parts) = parts {
+        parts.nothing_new = answered.nothing_new;
+    }
     Some(Reply {
         id: request.id.clone(),
         result: Ok(answered.result.clone()),
@@ -388,7 +409,7 @@ fn repeated_pull(session: &Session, request: &Request) -> Option<Reply> {
 }
 
 /// [`request`], by the handler of its method.
-fn dispatch(session: &mut Session, request: &Request) -> Reply {
+fn dispatch(session: &mut Session, request: &Request, parts: Option<&mut PullParts<'_>>) -> Reply {
     // `allow`, not `expect`: clippy's glob-import lints never fulfil an expectation.
     #[allow(
         clippy::wildcard_imports,
@@ -437,7 +458,7 @@ fn dispatch(session: &mut Session, request: &Request) -> Reply {
         .on_refusable::<DocumentDiagnosticRequest>(|s, p| {
             handle_pull_diagnostics(s, p).map_err(Refusal::Retrigger)
         })
-        .on::<WorkspacePull>(handle_workspace_diagnostics)
+        .on::<WorkspacePull>(|s, p| handle_workspace_diagnostics(s, p, parts))
         .on::<CodeActionRequest>(handle_code_action)
         .on::<FoldingRangeRequest>(handle_folding)
         .on::<PrepareRenameRequest>(handle_prepare_rename)
@@ -534,6 +555,7 @@ fn debug_stats(s: &Session) -> Value {
         "closedAnalyses": s.closed_analyses.get(),
         "workspaceReportHits": s.workspace_report_hits.get(),
         "repeatedPulls": s.repeated_pulls.get(),
+        "heldPulls": s.held_pulls.get(),
         "filesVisited": s.files_visited.get(),
         "pullYields": s.pull_yields.get(),
         "validateStops": s.validate_stops(),
@@ -580,6 +602,10 @@ fn read_caps(caps: &lsp::ClientCapabilities, raw: &Value) -> crate::session::Cli
             .unwrap_or(false)
     });
     crate::session::ClientCaps {
+        hold_pulls: raw
+            .pointer("/initializationOptions/holdWorkspaceDiagnostics")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         watch_files: workspace
             .and_then(|w| w.did_change_watched_files.as_ref())
             .and_then(|w| w.dynamic_registration)
@@ -1407,8 +1433,19 @@ fn lsp_diagnostic(
         message: d.message.clone(),
         related_information,
         tags,
-        data: Some(json!({ "field_path": d.field_path, "suggestion": d.suggestion })),
+        data: Some(finding_data(d)),
     }
+}
+
+/// What the server reads back from a finding a client returns
+/// ([`Finding::from_client`]). `undeclared` is there only for a dataset the
+/// workspace does not declare.
+fn finding_data(d: &opentide_core::Diagnostic) -> Value {
+    let mut data = json!({ "field_path": d.field_path, "suggestion": d.suggestion });
+    if let Some(undeclared) = &d.undeclared {
+        data["undeclared"] = json!(undeclared);
+    }
+    data
 }
 
 /// Whether an editor strikes through what a finding covers.
@@ -1536,7 +1573,7 @@ fn pulled_diagnostics(
         let id = result_id(&found);
         Some(Arc::new((file_uri(path)?, id, found)))
     };
-    let mut entries = session.closed_entries(root, &open, &host, &build, Some(&key));
+    let mut entries = session.closed_entries(root, &open, &host, &build, Some(&key), &mut |_| {});
     entries.extend(session.closed_falco_entries(root, &open, &build, Some(&key)));
     let Some(entry) = entries.first() else {
         return Err(format!(
@@ -1594,16 +1631,17 @@ fn handle_pull_diagnostics(
 }
 
 /// The object files no editor has open, with what their analysis finds:
-/// a `duplicate_id` or `invalid_ref` in a file nobody opened (P3.6).
+/// a `duplicate_id` or `invalid_ref` in a file nobody opened (P3.6). With
+/// `parts`, the reports of the files that are ready are sent as the others are
+/// made, [`PART`] at a time; LSP then wants the answer itself empty, so what
+/// is left goes in a last part.
 fn handle_workspace_diagnostics(
     session: &mut Session,
     params: WorkspacePullParams,
+    mut parts: Option<&mut PullParts<'_>>,
 ) -> lsp::WorkspaceDiagnosticReportResult {
-    let previous: HashMap<String, String> = params
-        .previous_result_ids
-        .into_iter()
-        .map(|p| (p.uri, p.value))
-        .collect();
+    let ids = params.previous_result_ids.into_iter();
+    let mut previous = PreviousIds::new(ids.map(|p| (p.uri, p.value)).collect());
     // A pull that has done nothing yet gives way to a message already sent
     // (#2502), before it reads the disk or checks a file.
     if session.should_yield_at_start() {
@@ -1647,7 +1685,12 @@ fn handle_workspace_diagnostics(
             entries
         }
         None => {
-            let entries = Arc::new(workspace_report(session));
+            let mut ready = Vec::new();
+            let entries = Arc::new(workspace_report(session, &mut |entries| {
+                if let Some(parts) = parts.as_deref_mut().filter(|parts| parts.wanted()) {
+                    send_ready(parts, &previous, &mut ready, entries);
+                }
+            }));
             if session.has_yielded() {
                 // Part of the files: nothing is kept of the report itself.
                 return unsent();
@@ -1658,10 +1701,17 @@ fn handle_workspace_diagnostics(
             entries
         }
     };
+    // What the parts said stands for what the client held: a file they
+    // reported is left out, unless it is another report now.
+    let sent = parts.as_ref().map(|parts| parts.sent.clone());
+    let sent = sent.unwrap_or_default();
+    let said = sent.iter().map(|(uri, id)| (uri.clone(), id.clone()));
+    previous.by_uri.extend(said);
     let mut items: Vec<lsp::WorkspaceDocumentDiagnosticReport> = entries
         .iter()
+        .filter(|entry| sent.get(entry.0.as_str()) != Some(&entry.1))
         .map(|entry| {
-            let (uri, id, found) = &**entry;
+            let (uri, id, _) = &**entry;
             if previous.get(uri.as_str()) == Some(id) {
                 lsp::WorkspaceDocumentDiagnosticReport::Unchanged(
                     lsp::WorkspaceUnchangedDocumentDiagnosticReport {
@@ -1674,21 +1724,100 @@ fn handle_workspace_diagnostics(
                     },
                 )
             } else {
-                lsp::WorkspaceDocumentDiagnosticReport::Full(
-                    lsp::WorkspaceFullDocumentDiagnosticReport {
-                        uri: uri.clone(),
-                        version: None,
-                        full_document_diagnostic_report: lsp::FullDocumentDiagnosticReport {
-                            result_id: Some(id.clone()),
-                            items: found.clone(),
-                        },
-                    },
-                )
+                full_report(entry)
             }
         })
         .collect();
-    items.extend(cleared(session, &previous, &entries));
+    items.extend(cleared(session, &previous.by_uri, &entries));
+    if let Some(parts) = parts {
+        if !sent.is_empty() {
+            if !items.is_empty() {
+                parts.send(items, []);
+            }
+            return unsent();
+        }
+        parts.nothing_new = items
+            .iter()
+            .all(|item| matches!(item, lsp::WorkspaceDocumentDiagnosticReport::Unchanged(_)));
+    }
     lsp::WorkspaceDiagnosticReportResult::Report(lsp::WorkspaceDiagnosticReport { items })
+}
+
+/// The id of the report the client holds of each file (`previousResultIds`).
+struct PreviousIds {
+    by_uri: HashMap<String, String>,
+    /// The same by the file's path: a client may spell a URI another way than
+    /// the server does (VS Code escapes a drive's `:`, and a `+`). Made when a
+    /// file is not found as the server spells it.
+    by_path: std::cell::OnceCell<HashMap<String, String>>,
+}
+
+impl PreviousIds {
+    fn new(by_uri: HashMap<String, String>) -> Self {
+        Self {
+            by_uri,
+            by_path: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn get(&self, uri: &str) -> Option<&String> {
+        if self.by_uri.is_empty() {
+            return None;
+        }
+        let key = |uri: &str| crate::session::path_key(&uri_to_path(uri));
+        self.by_uri.get(uri).or_else(|| {
+            let by_path = self.by_path.get_or_init(|| {
+                let ids = self.by_uri.iter();
+                ids.map(|(uri, id)| (key(uri), id.clone())).collect()
+            });
+            by_path.get(&key(uri))
+        })
+    }
+}
+
+/// How many files a part of a workspace pull's answer reports, but for the
+/// last: enough that a
+/// small workspace is answered at once, few enough that the first part of a
+/// large one comes soon.
+const PART: usize = 500;
+
+/// Add to `ready` what `entries` tell a client that holds `previous` and what
+/// `parts` sent, and send it once it makes a [`PART`].
+fn send_ready(
+    parts: &mut PullParts<'_>,
+    previous: &PreviousIds,
+    ready: &mut Vec<crate::session::ReportEntry>,
+    entries: &[crate::session::ReportEntry],
+) {
+    ready.extend(
+        entries
+            .iter()
+            .filter(|entry| {
+                let uri = entry.0.as_str();
+                parts.sent.get(uri).or_else(|| previous.get(uri)) != Some(&entry.1)
+            })
+            .cloned(),
+    );
+    if ready.len() >= PART {
+        let reports = ready.iter().map(full_report).collect();
+        let ids = ready
+            .drain(..)
+            .map(|entry| (entry.0.as_str().to_owned(), entry.1.clone()));
+        parts.send(reports, ids);
+    }
+}
+
+/// The whole report of a file.
+fn full_report(entry: &crate::session::ReportEntry) -> lsp::WorkspaceDocumentDiagnosticReport {
+    let (uri, id, found) = &**entry;
+    lsp::WorkspaceDocumentDiagnosticReport::Full(lsp::WorkspaceFullDocumentDiagnosticReport {
+        uri: uri.clone(),
+        version: None,
+        full_document_diagnostic_report: lsp::FullDocumentDiagnosticReport {
+            result_id: Some(id.clone()),
+            items: found.clone(),
+        },
+    })
 }
 
 /// An empty report for each closed file the client holds a report of
@@ -1749,8 +1878,12 @@ fn report_uri(report: &lsp::WorkspaceDocumentDiagnosticReport) -> &str {
 
 /// What the pull reports for each closed object file, in the order of the
 /// roots and their files: the workspace's findings and the engine's analysis,
-/// as the client takes them.
-fn workspace_report(session: &Session) -> Vec<crate::session::ReportEntry> {
+/// as the client takes them. `ready` is given each file's as it is made, in
+/// batches.
+fn workspace_report(
+    session: &Session,
+    ready: &mut dyn FnMut(&[crate::session::ReportEntry]),
+) -> Vec<crate::session::ReportEntry> {
     let open: BTreeSet<String> = session
         .docs
         .keys()
@@ -1773,8 +1906,17 @@ fn workspace_report(session: &Session) -> Vec<crate::session::ReportEntry> {
             let id = result_id(&found);
             Some(Arc::new((uri, id, found)))
         };
-        entries.extend(session.closed_entries(root, &open, &host, &build, None));
+        entries.extend(session.closed_entries(root, &open, &host, &build, None, ready));
         entries.extend(session.closed_falco_entries(root, &open, &build, None));
+    }
+    if session.roots.len() > 1 {
+        // A file two roots hold (a folder inside another) is reported once, as
+        // the last of them finds it: a client keeps the last report, and two
+        // that differ would make the file new at every pull.
+        let mut seen: HashSet<String> = HashSet::new();
+        entries.reverse();
+        entries.retain(|entry| seen.insert(entry.0.as_str().to_owned()));
+        entries.reverse();
     }
     entries
 }
@@ -1824,19 +1966,22 @@ fn handle_hover(session: &mut Session, params: lsp::HoverParams) -> Option<lsp::
     })
 }
 
-fn completion_kind(kind: &str) -> lsp::CompletionItemKind {
+/// The kind an editor shows for each kind of completion. No wildcard: a new
+/// one does not compile until it has its own.
+fn completion_kind(kind: CompletionKind) -> lsp::CompletionItemKind {
+    use CompletionKind as K;
     match kind {
-        "operator" | "keyword" | "command" => lsp::CompletionItemKind::KEYWORD,
-        "function" | "plugin" => lsp::CompletionItemKind::FUNCTION,
-        "table" | "type" => lsp::CompletionItemKind::CLASS,
-        "column" | "property" | "field" => lsp::CompletionItemKind::FIELD,
-        "variable" => lsp::CompletionItemKind::VARIABLE,
-        "constant" => lsp::CompletionItemKind::CONSTANT,
-        "macro" => lsp::CompletionItemKind::TYPE_PARAMETER,
-        "enum" => lsp::CompletionItemKind::ENUM,
-        "reference" => lsp::CompletionItemKind::REFERENCE,
-        "module" => lsp::CompletionItemKind::MODULE,
-        _ => lsp::CompletionItemKind::TEXT,
+        K::Operator | K::Keyword | K::Command => lsp::CompletionItemKind::KEYWORD,
+        K::Function | K::Plugin => lsp::CompletionItemKind::FUNCTION,
+        K::Table | K::Type => lsp::CompletionItemKind::CLASS,
+        K::Column | K::Property | K::Field => lsp::CompletionItemKind::FIELD,
+        K::Variable => lsp::CompletionItemKind::VARIABLE,
+        K::Constant => lsp::CompletionItemKind::CONSTANT,
+        K::Macro => lsp::CompletionItemKind::TYPE_PARAMETER,
+        K::Enum => lsp::CompletionItemKind::ENUM,
+        K::Reference => lsp::CompletionItemKind::REFERENCE,
+        K::Module => lsp::CompletionItemKind::MODULE,
+        K::Value => lsp::CompletionItemKind::VALUE,
     }
 }
 
@@ -1944,7 +2089,7 @@ fn handle_completion(
             // not of the label.
             let dotted_edit =
                 (!dotted.is_empty() && c.label.starts_with(dotted)) || c.insert_text.is_some();
-            let field = (c.kind == "enum")
+            let field = (c.kind == CompletionKind::Enum)
                 .then(|| c.detail.as_deref()?.split_once(' '))
                 .flatten();
             let data = ItemData {
@@ -1967,7 +2112,7 @@ fn handle_completion(
             let resolvable = session.caps.resolve_completion_documentation
                 && field.is_some_and(|(schema, path)| {
                     opentide_highlight::tide_field_at(schema, path).is_some_and(|tide| {
-                        opentide_analysis::tide::vocab_value(tide, &c.label).is_some()
+                        opentide_analysis::tide::vocab_value(&tide, &c.label).is_some()
                             || own_documentation(schema, path, &c.label) == c.documentation
                     })
                 });
@@ -1984,7 +2129,7 @@ fn handle_completion(
                 .clone()
                 .filter(|_| !session.caps.completion_label_details);
             let item = lsp::CompletionItem {
-                kind: Some(completion_kind(&c.kind)),
+                kind: Some(completion_kind(c.kind)),
                 detail: named_detail.or_else(|| c.detail.clone().filter(|_| !detail_resolved)),
                 label_details: c
                     .label_detail
@@ -2191,7 +2336,7 @@ fn handle_resolve(session: &mut Session, mut item: lsp::CompletionItem) -> lsp::
     // to a client that shows no `labelDetails`.
     let resolved_detail = named.map(|(schema, path)| {
         opentide_highlight::tide_field_at(schema, path)
-            .and_then(|field| opentide_analysis::tide::vocab_value(field, &item.label))
+            .and_then(|field| opentide_analysis::tide::vocab_value(&field, &item.label))
             .map(|entry| entry.name)
             .filter(|name| !name.is_empty())
             .map_or_else(|| format!("{schema} {path}"), str::to_owned)
@@ -2216,7 +2361,7 @@ fn handle_resolve(session: &mut Session, mut item: lsp::CompletionItem) -> lsp::
 fn own_documentation(schema: &str, path: &str, label: &str) -> Option<String> {
     let field = opentide_highlight::tide_field_at(schema, path)?;
     // A vocabulary value: its entry's name, identifier and description.
-    if let Some(markdown) = opentide_analysis::tide::vocab_markdown(field, label) {
+    if let Some(markdown) = opentide_analysis::tide::vocab_markdown(&field, label) {
         return Some(markdown.to_owned());
     }
     let index = field.enum_values.iter().position(|value| value == label)?;
@@ -2678,13 +2823,13 @@ fn handle_code_lens(
 struct Finding {
     diagnostic: lsp::Diagnostic,
     code: String,
-    field_path: Option<Vec<String>>,
     suggestion: Option<String>,
+    undeclared: Option<UndeclaredDataset>,
 }
 
 impl Finding {
-    /// A diagnostic the client sends back: its `data` carries the field path
-    /// and suggestion the server put there.
+    /// A diagnostic the client sends back: its `data` carries the suggestion
+    /// and the undeclared dataset the server put there ([`finding_data`]).
     fn from_client(d: lsp::Diagnostic) -> Option<Self> {
         let lsp::NumberOrString::String(code) = d.code.clone()? else {
             return None;
@@ -2692,8 +2837,8 @@ impl Finding {
         let data = d.data.clone().unwrap_or(Value::Null);
         Some(Self {
             code,
-            field_path: data
-                .get("field_path")
+            undeclared: data
+                .get("undeclared")
                 .and_then(|v| serde_json::from_value(v.clone()).ok()),
             suggestion: data
                 .get("suggestion")
@@ -2702,6 +2847,25 @@ impl Finding {
             diagnostic: d,
         })
     }
+}
+
+/// `d` with the `data` the server put on it, read again from the document's
+/// findings for a client that does not send it back (one without
+/// `publishDiagnostics.dataSupport`).
+fn with_data(session: &Session, uri: &str, mut d: lsp::Diagnostic) -> lsp::Diagnostic {
+    if d.data.is_none()
+        && let Some(lsp::NumberOrString::String(code)) = &d.code
+        && let Some(analysis) = session.analysis(uri)
+    {
+        d.data = analysis
+            .diagnostics
+            .iter()
+            .find(|own| {
+                own.code == *code && lsp_range(own.range) == d.range && own.message == d.message
+            })
+            .map(finding_data);
+    }
+    d
 }
 
 fn fix_all_kind() -> lsp::CodeActionKind {
@@ -2747,8 +2911,8 @@ fn handle_code_action(
             .map(|d| Finding {
                 diagnostic: lsp_diagnostic(session, root, &path, d),
                 code: d.code.clone(),
-                field_path: d.field_path.clone(),
                 suggestion: d.suggestion.clone(),
+                undeclared: d.undeclared.clone(),
             })
             .collect()
     } else {
@@ -2758,6 +2922,7 @@ fn handle_code_action(
             .iter()
             .filter(|d| d.source.as_deref().is_none_or(|s| s == "opentide"))
             .cloned()
+            .map(|d| with_data(session, uri.as_str(), d))
             .filter_map(Finding::from_client)
             .collect()
     };
@@ -2978,13 +3143,13 @@ fn declare_actions(
     let mut seen = BTreeSet::new();
     let mut actions = Vec::new();
     for finding in findings {
-        let Some((platform, name)) = undeclared_dataset(finding) else {
+        let Some(UndeclaredDataset { platform, name }) = &finding.undeclared else {
             continue;
         };
-        if !seen.insert((platform, name.clone())) {
+        if !seen.insert((platform, name)) {
             continue;
         }
-        let edit = match declare_dataset(existing.as_deref(), platform, &name) {
+        let edit = match declare_dataset(existing.as_deref(), platform.as_str(), name) {
             DatasetDeclaration::Edit(edit) => edit,
             // Declared already (the diagnostic is stale): nothing to add.
             DatasetDeclaration::AlreadyDeclared => continue,
@@ -3159,41 +3324,6 @@ fn fix_all(session: &Session, uri: &lsp::Uri) -> Option<lsp::CodeActionOrCommand
         }),
         ..Default::default()
     }))
-}
-
-/// The dataset a "declare it in visibility.toml" diagnostic names: its
-/// platform and name (quoted in the message: `'X'` for KQL, `` `X` `` for
-/// SPL and Elastic).
-fn undeclared_dataset(finding: &Finding) -> Option<(&'static str, String)> {
-    let message = &finding.diagnostic.message;
-    let name = message.split('\'').nth(1).unwrap_or_default().to_string();
-    let in_defender = finding
-        .field_path
-        .as_ref()
-        .is_some_and(|p| p.iter().any(|s| s == "microsoft_defender"));
-    let kql = if in_defender {
-        "microsoft_defender"
-    } else {
-        "sentinel"
-    };
-    match finding.code.as_str() {
-        codes::KQL_TABLE_NOT_DECLARED => Some((kql, name)),
-        // A near miss of a known table may still be a real one the workspace
-        // holds: declaring it is the way out.
-        codes::KQL_TABLE_MISSPELT => Some((kql, name)),
-        // An unknown table whose message names the declaration: Sentinel's
-        // warning (#111), and Defender's error once it declares tables (#147).
-        codes::KQL_UNKNOWN_TABLE if message.contains("visibility.toml") => Some((kql, name)),
-        // `sourcetype `syslog` is not declared ...`
-        codes::SPL_DATASET_NOT_DECLARED => Some(("splunk", backticked(message)?)),
-        // `index pattern `logs-*` is not declared ...`
-        codes::ELASTIC_DATASET_NOT_DECLARED => Some(("elastic", backticked(message)?)),
-        _ => None,
-    }
-}
-
-fn backticked(message: &str) -> Option<String> {
-    Some(message.split('`').nth(1)?.to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -3552,22 +3682,22 @@ fn handle_custom_analyze(
 ) -> Result<Value, String> {
     let language = requested_language(params.language.as_deref(), LanguageId::TideYaml)?;
     let uri = params.uri.unwrap_or_else(|| "memory".to_string());
-    // The object checks are validate's, as for an open document.
-    let mut diagnostics = if language == LanguageId::TideYaml {
-        session.analyze_findings(&uri, opentide_core::strip_bom(&params.text))
-    } else {
-        Vec::new()
-    };
     let host = session.host_for(&uri);
     let response = opentide_analysis::analyze(
         &host,
         opentide_analysis::AnalyzeRequest {
-            uri,
+            uri: uri.clone(),
             language,
-            text: params.text,
+            text: params.text.clone(),
         },
     );
-    diagnostics.extend(response.diagnostics);
+    // The object checks are validate's, as for an open document.
+    let diagnostics = if language == LanguageId::TideYaml {
+        let text = opentide_core::strip_bom(&params.text);
+        session.analyze_findings(&uri, text, &response.diagnostics)
+    } else {
+        response.diagnostics
+    };
     Ok(json!({ "diagnostics": diagnostics }))
 }
 
@@ -3636,6 +3766,34 @@ mod tests {
 
     fn uuid_at(text: &str, position: lsp::Position) -> Option<String> {
         uuid_match_at(text, position).map(|(uuid, _)| uuid)
+    }
+
+    /// Kinds an editor has an icon for show it; a workspace's or tenant's
+    /// value (a Sysdig policy) is a value, not plain text (#4704).
+    #[test]
+    fn a_completion_shows_the_icon_of_its_kind() {
+        use lsp::CompletionItemKind as Icon;
+        for (kind, icon) in [
+            (CompletionKind::Command, Icon::KEYWORD),
+            (CompletionKind::Operator, Icon::KEYWORD),
+            (CompletionKind::Keyword, Icon::KEYWORD),
+            (CompletionKind::Function, Icon::FUNCTION),
+            (CompletionKind::Plugin, Icon::FUNCTION),
+            (CompletionKind::Table, Icon::CLASS),
+            (CompletionKind::Type, Icon::CLASS),
+            (CompletionKind::Column, Icon::FIELD),
+            (CompletionKind::Property, Icon::FIELD),
+            (CompletionKind::Field, Icon::FIELD),
+            (CompletionKind::Variable, Icon::VARIABLE),
+            (CompletionKind::Constant, Icon::CONSTANT),
+            (CompletionKind::Macro, Icon::TYPE_PARAMETER),
+            (CompletionKind::Enum, Icon::ENUM),
+            (CompletionKind::Reference, Icon::REFERENCE),
+            (CompletionKind::Module, Icon::MODULE),
+            (CompletionKind::Value, Icon::VALUE),
+        ] {
+            assert_eq!(completion_kind(kind), icon, "{kind:?}");
+        }
     }
 
     /// A tenant's Falco state file, and its folder, are what the Falco

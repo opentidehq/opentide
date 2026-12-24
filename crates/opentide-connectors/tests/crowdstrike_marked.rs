@@ -264,6 +264,48 @@ async fn an_empty_page_before_the_total_fails_the_listing() {
     assert!(refusal(&error, Some(200)), "{error:?}");
 }
 
+/// A rule deleted between two pages moves the ones after it up by one, so the
+/// first of the second page is on no page read, while the ids read still add
+/// up to the total that fell with it: the listing is short, not whole.
+#[tokio::test]
+async fn a_rule_that_slipped_between_two_pages_fails_the_listing() {
+    let server = server().await;
+    page(&server, 0, 100, Some(200)).await;
+    Mock::given(method("GET"))
+        .and(path(IDS))
+        .and(query_param("offset", "100"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "resources": (101..200).map(id).collect::<Vec<_>>(),
+            "meta": {"pagination": {"offset": 100, "limit": 100, "total": 199}},
+        })))
+        .mount(&server)
+        .await;
+    rules(&server, plain).await;
+    let error = listed(&server).await.unwrap_err();
+    assert!(refusal(&error, Some(200)), "{error:?}");
+    assert!(error.to_string().contains("199 of 200"), "{error}");
+}
+
+/// A rule created between two pages repeats the last id of the page before:
+/// it counts once.
+#[tokio::test]
+async fn an_id_read_twice_does_not_stand_in_for_one_never_read() {
+    let server = server().await;
+    page(&server, 0, 100, Some(102)).await;
+    Mock::given(method("GET"))
+        .and(path(IDS))
+        .and(query_param("offset", "100"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "resources": [id(99), id(100)],
+            "meta": {"pagination": {"offset": 100, "limit": 100, "total": 102}},
+        })))
+        .mount(&server)
+        .await;
+    rules(&server, plain).await;
+    let error = listed(&server).await.unwrap_err();
+    assert!(error.to_string().contains("101 of 102"), "{error}");
+}
+
 #[tokio::test]
 async fn a_marker_only_on_the_last_page_is_found() {
     let server = server().await;

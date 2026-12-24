@@ -6,7 +6,7 @@ Exit 1, as `failure.code`. Set by `validate` (errors, or under `--strict` warnin
 
 ## Example
 
-```text
+```bash
 opentide validate
 ```
 

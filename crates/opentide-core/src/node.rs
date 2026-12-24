@@ -6,7 +6,8 @@
 //!
 //! The text is read as **YAML 1.2** with the core schema, by the saphyr
 //! project's crates: [`saphyr_parser`] turns the text into events, each with
-//! its span. This module resolves each plain scalar by the core schema (`true`,
+//! its span, and what a scalar says is read between its marks by [`scalar`], the
+//! one reader of the workspace (#4757). This module resolves each plain scalar by the core schema (`true`,
 //! `null`, `0x1f`, `.inf`, `1.5`; everything else is a string), with a
 //! classifier proved against its grammar, assembles the events into a tree
 //! that keeps every node's position, and refuses what an object file must not
@@ -51,6 +52,7 @@ use vstd::prelude::*;
 
 use crate::tree::{KeyRef, NodeRef, Scalar as TreeScalar, Tree, Writer};
 use accounts::Accounts;
+use scalar::Form;
 
 /// A `String` that keeps up to 24 bytes inline ([`compact_str`]): what a mapping key is
 /// compared by while a document is read.
@@ -210,6 +212,10 @@ pub use offsets::{CharOffsets, block_text, scalar_end, value_start};
 /// Byte offsets the parser's marks turn into, proved with Verus (#2612).
 mod offsets;
 
+pub mod repair;
+pub mod scalar;
+pub mod span_map;
+
 /// Reads `bytes`: UTF-8, then [`load`].
 pub fn load_bytes(bytes: &[u8]) -> Result<Document, LoadError> {
     let text = utf8(bytes)?;
@@ -271,6 +277,9 @@ fn build(text: &str, mut builder: Builder) -> Result<Document, LoadError> {
 #[derive(Debug, Default)]
 struct Frame {
     start: Mark,
+    /// The column of a block collection, from 0: what the indentation of a block scalar inside
+    /// it counts from. A flow collection's is not read: a `|` in one is text.
+    column: u32,
     base: usize,
     map: Option<HashMap<KeyId, usize>>,
 }
@@ -310,9 +319,16 @@ struct Builder {
     accounts: Accounts<Frame>,
     documents: usize,
     root: Option<u32>,
+    /// The block scalars written ([`Tree::blocks`]).
+    blocks: Vec<(u32, Option<u32>)>,
     /// Keep every entry of a mapping that repeats a key, instead of failing
     /// with [`LoadErrorKind::DuplicateKey`].
     keep_repeated_keys: bool,
+}
+
+/// The column of `mark` from 0.
+fn column_of(mark: Mark) -> u32 {
+    u32::try_from(mark.column().saturating_sub(1)).unwrap_or(u32::MAX)
 }
 
 /// A tree past what its indexes hold, at `mark`.
@@ -661,16 +677,7 @@ impl Builder {
                 mark,
             ));
         }
-        // A block scalar that ends the file without a line break: saphyr
-        // adds one, which the YAML specification's chomping (§8.1.1.2: the
-        // end of the file instead of a final line break) does not.
-        // Only when the scalar's last content line is that unterminated last
-        // line: after a final line break, or a last line of blanks only (the
-        // scalar's trailing indentation), saphyr's line break is the
-        // scalar's own.
         let length = source.chars().count();
-        let last_line = source.rsplit(['\n', '\r']).next().unwrap_or_default();
-        let unterminated_content = !last_line.trim_matches([' ', '\t']).is_empty();
         for event in Parser::new_from_str(source) {
             let (event, span) = event.map_err(|error| self.scan_error(&error, source))?;
             // What the end of the input closes (a block collection, the
@@ -682,11 +689,13 @@ impl Builder {
                     event,
                     Event::SequenceEnd | Event::MappingEnd | Event::DocumentEnd | Event::StreamEnd
                 );
-            let (start, end) = if closed_by_the_end {
+            let (start, end, from) = if closed_by_the_end {
                 let end = marks.stream_end();
-                (end, end)
+                (end, end, marks.byte())
             } else {
-                (marks.mark(span.start.index()), marks.mark(span.end.index()))
+                let start = marks.mark(span.start.index());
+                let from = marks.byte();
+                (start, marks.mark(span.end.index()), from)
             };
             match event {
                 Event::Nothing | Event::StreamStart | Event::StreamEnd | Event::DocumentEnd => {}
@@ -700,20 +709,40 @@ impl Builder {
                         ));
                     }
                 }
-                Event::Scalar(text, style, anchor, tag) => {
-                    let ends_unterminated = unterminated_content && end.index() == length;
-                    self.scalar((text, style, anchor, tag), (start, end), ends_unterminated)?;
+                Event::Scalar(scanned, style, anchor, tag) => {
+                    let form = self.form(style);
+                    let at = value_start(source, from, marks.byte());
+                    // A plain scalar with no text is a node nothing is written for. The parser
+                    // marks it at its properties, or at the token after it, which is not its own.
+                    let absent = style == ScalarStyle::Plain && scanned.is_empty();
+                    let end = if absent && at == from { start } else { end };
+                    let text = if absent {
+                        String::new()
+                    } else {
+                        // The tokenizer says where the scalar is and how it is written; what it
+                        // says is read by the reader `validate` places it with ([`scalar`]).
+                        scalar::read_text(source, at, marks.byte(), form).ok_or_else(|| {
+                            // The parser reads a comment that a tab starts as an empty
+                            // line of the scalar; the text of any other scalar it takes
+                            // is one the reader has a value for.
+                            let problem = "a comment cannot stand between the lines of a \
+                                               plain scalar";
+                            LoadError::at(LoadErrorKind::Syntax, problem, start)
+                        })?
+                    };
+                    self.scalar((text, style, anchor, tag), (start, end), form)?;
                 }
                 Event::Alias(id) => self.alias(id, start)?,
                 Event::SequenceStart(anchor, tag) => {
                     collection_tag_fits(tag.as_ref(), "seq")
                         .map_err(|refusal| refusal.at(start))?;
-                    self.open(anchor, start, false)?;
+                    let column = self.sequence_column(source, marks.byte(), end);
+                    self.open(anchor, start, (column, false))?;
                 }
                 Event::MappingStart(anchor, tag) => {
                     collection_tag_fits(tag.as_ref(), "map")
                         .map_err(|refusal| refusal.at(start))?;
-                    self.open(anchor, start, true)?;
+                    self.open(anchor, start, (column_of(end), true))?;
                 }
                 Event::SequenceEnd | Event::MappingEnd => self.close(end)?,
             }
@@ -732,17 +761,44 @@ impl Builder {
         // Every node expands to at most the root's size, within `limit`: the bound a walk over
         // the document spends ([`crate::tree::Node::expansion_bound`]).
         tree.expansion = self.accounts.limit();
+        tree.blocks = self.blocks;
         Ok(tree)
     }
 
-    /// A scalar event: its resolved value, the text as written for a plain
-    /// number, bool or null, and the chomping fix for an unterminated block
-    /// scalar at the end of the file.
+    /// How a scalar of `style` is written: a block scalar with the column of the collection open.
+    fn form(&self, style: ScalarStyle) -> Form {
+        if matches!(style, ScalarStyle::Literal | ScalarStyle::Folded) {
+            Form::Block(self.accounts.top().map(|frame| frame.column as usize))
+        } else {
+            Form::Flow
+        }
+    }
+
+    /// The column of the sequence whose first `-` or `[` ends or starts at `end`, byte `at` of
+    /// `source`. The parser marks a block sequence at its `-`, except one at its key's own
+    /// column (`k:` over `- a`), which it marks past the `-`: that one has the key's.
+    fn sequence_column(&self, source: &str, at: usize, end: Mark) -> u32 {
+        let column = column_of(end);
+        let Some(key) = self.accounts.top().filter(|frame| frame.map.is_some()) else {
+            return column;
+        };
+        let before = source.as_bytes().get(..at).unwrap_or_default();
+        let line = before.iter().rposition(|b| matches!(b, b'\n' | b'\r'));
+        let dash = line.map_or(0, |at| at + 1) + key.column as usize;
+        if before.get(dash) == Some(&b'-') {
+            key.column
+        } else {
+            column
+        }
+    }
+
+    /// A scalar event: its resolved value, and the text as written for a plain
+    /// number, bool or null.
     fn scalar(
         &mut self,
-        (text, style, anchor, tag): (Cow<'_, str>, ScalarStyle, usize, Option<Cow<'_, Tag>>),
+        (text, style, anchor, tag): (String, ScalarStyle, usize, Option<Cow<'_, Tag>>),
         (start, end): (Mark, Mark),
-        ends_unterminated: bool,
+        form: Form,
     ) -> Result<(), LoadError> {
         // A plain scalar's text is written once: it is the string's own text, or
         // the written text of a null, a boolean or a number.
@@ -751,15 +807,11 @@ impl Builder {
         } else {
             None
         };
-        let value =
-            scalar_value(text, style, tag.as_deref()).map_err(|refusal| refusal.at(start))?;
+        let value = scalar_value(text.into(), style, tag.as_deref())
+            .map_err(|refusal| refusal.at(start))?;
         let made = match &value {
             Parsed::Str(text) => {
-                let mut text: &str = text;
-                if matches!(style, ScalarStyle::Literal | ScalarStyle::Folded) && ends_unterminated
-                {
-                    text = text.strip_suffix('\n').unwrap_or(text);
-                }
+                let text: &str = text;
                 match written {
                     Some(range) if self.writer.text(range) == text => {
                         self.writer.string_at(range, start, end)
@@ -781,6 +833,11 @@ impl Builder {
             }
         };
         let id = made.map_err(|_| too_large(start))?;
+        if let Form::Block(column) = form {
+            // A column is a mark's, a `u32`.
+            let column = column.and_then(|column| u32::try_from(column).ok());
+            self.blocks.push((id, column));
+        }
         self.accounts.scalar(id, anchor);
         self.attach(id, start)
     }
@@ -814,9 +871,15 @@ impl Builder {
         self.attach(id, frame.start)
     }
 
-    fn open(&mut self, anchor: usize, start: Mark, map: bool) -> Result<(), LoadError> {
+    fn open(
+        &mut self,
+        anchor: usize,
+        start: Mark,
+        (column, map): (u32, bool),
+    ) -> Result<(), LoadError> {
         let frame = Frame {
             start,
+            column,
             base: self.writer.begin(),
             map: map.then(HashMap::new),
         };
@@ -874,7 +937,6 @@ impl Builder {
 
 #[cfg(test)]
 mod tests {
-
     #[test]
     fn a_quoted_scalar_ends_at_its_closing_quote() {
         let cases = [

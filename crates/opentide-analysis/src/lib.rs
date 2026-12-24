@@ -15,8 +15,9 @@
 )]
 
 pub use opentide_core::datasets::{
-    DatasetKind, Declaration, DeclaredColumn, DeclaredDatasets, DeclaredSource,
+    DatasetKind, Declaration, DeclaredColumn, DeclaredDatasets, DeclaredSource, UndeclaredDataset,
 };
+pub use opentide_core::platform::PlatformId;
 pub use visibility::{DatasetDeclaration, DatasetEdit, VISIBILITY_CONFIGURATION, declare_dataset};
 
 mod visibility;
@@ -98,7 +99,7 @@ pub trait WorkspaceHost {
     }
 
     /// The text of the Elastic platform configuration
-    /// ([`ELASTIC_CONFIGURATION`]) that [`elastic_tenants`] reads: by
+    /// ([`ELASTIC_CONFIGURATION`]) that [`crate::tide::elastic_tenants`] reads: by
     /// default the first of [`documents`](Self::documents) at that path. A
     /// host that holds many documents answers without copying them all.
     fn elastic_configuration(&self) -> Option<String> {
@@ -241,12 +242,33 @@ pub fn workspace_index(host: &dyn WorkspaceHost) -> std::sync::Arc<[IndexedObjec
 /// exists.
 pub const ELASTIC_CONFIGURATION: &str = ".opentide/configurations/platforms/elastic.toml";
 
-/// Elastic tenants declared in the workspace, if the host supplies the
-/// configuration file.
-pub fn elastic_tenants(host: &dyn WorkspaceHost) -> Vec<ElasticTenant> {
+/// Whether the object `text` can have an `elastic` block: it holds the word, or
+/// a backslash, as a quoted key can spell any of its letters with an escape
+/// (`"\x65lastic"`).
+fn may_name_elastic(text: &str) -> bool {
+    text.contains("elastic") || text.contains('\\')
+}
+
+/// The Elastic tenants declared in the workspace, if the host supplies the
+/// configuration file, for the object `text`: none when it names no Elastic
+/// block and no Elastic hunt, which costs nothing more.
+fn elastic_tenants_for(host: &dyn WorkspaceHost, text: &str) -> Vec<ElasticTenant> {
+    if !may_name_elastic(text) {
+        return Vec::new();
+    }
     host.elastic_configuration()
         .map(|text| crate::tide::elastic_tenants(&text))
         .unwrap_or_default()
+}
+
+/// The host's index for the advisories of `text`'s Elastic block, the one
+/// block that reads other objects (its techniques): none when `text` names no
+/// such block.
+fn index_for_blocks(host: &dyn WorkspaceHost, text: &str) -> std::sync::Arc<[IndexedObject]> {
+    if !may_name_elastic(text) {
+        return std::sync::Arc::from([]);
+    }
+    workspace_index(host)
 }
 
 /// The engine's analysis of one document: the queries a Tide object carries,
@@ -278,7 +300,7 @@ pub fn analyze(host: &dyn WorkspaceHost, request: AnalyzeRequest) -> AnalyzeResp
                 crate::tide::analyze(crate::tide::AnalyzeInput {
                     path: &request.uri,
                     source: &request.text,
-                    elastic_tenants: &elastic_tenants(host),
+                    elastic_tenants: &elastic_tenants_for(host, &request.text),
                 })
             });
             let mut diagnostics = r.diagnostics;
@@ -352,20 +374,43 @@ pub struct QueryReport {
 pub fn analyze_queries(host: &dyn WorkspaceHost, text: &str) -> Vec<QueryReport> {
     // Ranges are those of the text after a byte-order mark, as an editor shows them.
     let text = opentide_core::strip_bom(text);
+    let queries = with_sysdig(host, || {
+        crate::tide::analyze_queries(text, &elastic_tenants_for(host, text))
+    });
+    query_reports(text, queries)
+}
+
+/// [`analyze_queries`] of the text `document` was read from
+/// ([`opentide_core::node::load`]), on its tree: the text is not parsed again
+/// (#4806).
+pub fn analyze_queries_parsed(
+    host: &dyn WorkspaceHost,
+    document: &opentide_core::node::Document,
+) -> Vec<QueryReport> {
+    let text = document.source();
+    let queries = with_sysdig(host, || {
+        crate::tide::analyze_queries_parsed(document, &elastic_tenants_for(host, text))
+    });
+    query_reports(text, queries)
+}
+
+/// `queries` of the object file `text` as a host reads them.
+fn query_reports(text: &str, queries: Vec<crate::tide::QueryAnalysis>) -> Vec<QueryReport> {
+    if queries.is_empty() {
+        return Vec::new();
+    }
     let lines = opentide_core::LineIndex::new(text);
-    with_sysdig(host, || {
-        crate::tide::analyze_queries(text, &elastic_tenants(host))
-    })
-    .into_iter()
-    .map(|query| QueryReport {
-        placeholder: crate::tide::is_placeholder_query(text, &query.query),
-        language: query.query.language,
-        platform: query.query.platform,
-        field_path: query.query.field_path,
-        range: lines.range(query.query.host_span),
-        diagnostics: query.diagnostics,
-    })
-    .collect()
+    queries
+        .into_iter()
+        .map(|query| QueryReport {
+            placeholder: crate::tide::is_placeholder_query(text, &query.query),
+            language: query.query.language,
+            platform: query.query.platform.as_str().to_owned(),
+            field_path: query.query.field_path,
+            range: lines.range(query.query.host_span),
+            diagnostics: query.diagnostics,
+        })
+        .collect()
 }
 
 /// What the Tide object `text`'s platform blocks say, apart from the queries
@@ -379,7 +424,7 @@ pub fn analyze_queries(host: &dyn WorkspaceHost, text: &str) -> Vec<QueryReport>
 /// report a block fault twice (UC-2.6, #821).
 pub fn analyze_blocks(host: &dyn WorkspaceHost, text: &str) -> Vec<Diagnostic> {
     with_sysdig(host, || {
-        crate::tide::block_diagnostics(text, &workspace_index(host))
+        crate::tide::block_diagnostics(text, &index_for_blocks(host, text))
     })
 }
 
@@ -392,34 +437,46 @@ pub fn analyze_blocks_parsed(
     document: &opentide_core::node::Document,
 ) -> Vec<Diagnostic> {
     with_sysdig(host, || {
-        crate::tide::block_diagnostics_parsed(text, document, &workspace_index(host))
+        crate::tide::block_diagnostics_parsed(text, document, &index_for_blocks(host, text))
     })
 }
 
-/// [`analyze`] of the Tide object `text` ([`LanguageId::TideYaml`]) at
-/// `uri`, on `document`, the host's parse of `text` after its byte-order
-/// mark, which it reads instead of parsing the text again (#1233).
-pub fn analyze_tide_parsed(
+/// The diagnostics of [`analyze`] of the Tide object `text`
+/// ([`LanguageId::TideYaml`]), without its tokens and symbols, on
+/// `document`, the host's parse of `text` after its byte-order mark, which
+/// it reads instead of parsing the text again (#1233).
+pub fn tide_diagnostics_parsed(
     host: &dyn WorkspaceHost,
-    uri: &str,
     text: &str,
     document: &opentide_core::node::Document,
-) -> AnalyzeResponse {
-    let r = with_sysdig(host, || {
-        crate::tide::analyze_parsed(
-            crate::tide::AnalyzeInput {
-                path: uri,
-                source: text,
-                elastic_tenants: &elastic_tenants(host),
-            },
-            document,
-        )
-    });
-    AnalyzeResponse {
-        diagnostics: r.diagnostics,
-        tokens: r.tokens,
-        symbols: r.symbols,
+) -> Vec<Diagnostic> {
+    with_sysdig(host, || {
+        crate::tide::diagnostics_parsed(text, document, &elastic_tenants_for(host, text))
+    })
+}
+
+/// The diagnostics of [`analyze`] of the Tide object `text`
+/// ([`LanguageId::TideYaml`]), all of them, without the tokens and symbols
+/// only an open document shows. `document` is the host's parse of `text`
+/// after its byte-order mark, where it has one: the text is parsed here only
+/// without it.
+pub fn tide_diagnostics(
+    host: &dyn WorkspaceHost,
+    text: &str,
+    document: Option<&opentide_core::node::Document>,
+) -> Vec<Diagnostic> {
+    let text = opentide_core::strip_bom(text);
+    let mut diagnostics = match document {
+        Some(document) => tide_diagnostics_parsed(host, text, document),
+        // A text that is not YAML is `validate`'s `yaml_parse`: nothing here.
+        None => opentide_core::node::load(text)
+            .map(|document| tide_diagnostics_parsed(host, text, &document))
+            .unwrap_or_default(),
+    };
+    if let Some(policies) = sysdig_policies_for(host, text) {
+        diagnostics.extend(crate::tide::sysdig_policies::diagnostics(text, &policies));
     }
+    diagnostics
 }
 
 /// Where a query on its own will sit: the profile [`analyze_query_at`]
@@ -830,7 +887,7 @@ pub fn bundled_catalog() -> Catalog {
 }
 
 /// The opentide version the Tide field catalog in use was generated from.
-pub fn catalog_version() -> &'static str {
+pub fn catalog_version() -> String {
     opentide_highlight::tide_catalog_version()
 }
 
@@ -937,7 +994,7 @@ pub fn hover(
 /// against the workspace's macros (splunk-macros-1.0).
 fn splunk_rule_query(inj: &crate::tide::InjectedQuery) -> bool {
     inj.language == LanguageId::Spl
-        && inj.platform == "splunk"
+        && inj.platform == PlatformId::Splunk
         && inj.field_path.first().map(String::as_str) == Some("configurations")
 }
 
@@ -1202,7 +1259,7 @@ mod tests {
         let is = |language, platform: &str, first: &str| {
             splunk_rule_query(&crate::tide::InjectedQuery {
                 language,
-                platform: platform.to_owned(),
+                platform: PlatformId::parse(platform).unwrap(),
                 field_path: vec![first.to_owned(), platform.to_owned(), "query".to_owned()],
                 inner: "x".into(),
                 host_map: vec![0].into(),
@@ -1696,7 +1753,7 @@ detection_model: 00000000-0000-4000-8002-000000000001
         let (inj, _) = crate::tide::injection_at_offset(rule, at).unwrap();
         assert!(splunk_rule_query(&inj));
         let mut other = inj.clone();
-        other.platform = "sentinel".to_owned();
+        other.platform = PlatformId::Sentinel;
         assert!(!splunk_rule_query(&other));
         let mut other = inj.clone();
         other.language = LanguageId::Kql;

@@ -1,11 +1,7 @@
 //! The framework, per tenant: TLS, CA bundles, proxies, timeouts and retries,
 //! with two or more tenants of different settings in one run; credentials,
-//! redaction, the fan-out, cancellation and progress.
+//! redaction and cancellation.
 
-#![expect(
-    clippy::string_slice,
-    reason = "a test: a slice off a char boundary panics, and a panic is a failed test"
-)]
 #![expect(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -22,10 +18,9 @@ use std::time::Duration;
 use opentide_cassette::tls::TestCa;
 use opentide_cassette::{Mode, Proxy, Redaction};
 use opentide_connectors::credentials::{self, Credential, Mode as Resolve, Origin};
-use opentide_connectors::progress::{Ndjson, ProgressSink, TenantEvent};
 use opentide_connectors::proxy::ProxySettings;
 use opentide_connectors::retry::RetryPolicy;
-use opentide_connectors::runtime::{block_on, fan_out};
+use opentide_connectors::runtime::block_on;
 use opentide_connectors::tls::TlsSettings;
 use opentide_connectors::{
     ConnectorError, Environment, HttpClient, HttpSettings, Secret, Tenant, TenantLabel,
@@ -1336,156 +1331,20 @@ fn framework_no_credential_in_errors_or_debug() {
     assert!(!format!("{error} {error:?}").contains(secret), "{error}");
 }
 
-#[derive(Default)]
-struct Events(Mutex<Vec<TenantEvent>>);
-
-impl ProgressSink for Events {
-    fn emit(&self, event: &TenantEvent) {
-        self.0.lock().unwrap().push(event.clone());
-    }
-}
-
-#[derive(Debug)]
-struct Rows(u64);
-
-impl opentide_connectors::runtime::Rows for Rows {
-    fn rows(&self) -> u64 {
-        self.0
-    }
-}
-
+/// How a command reports work that did not end: stopped, or panicked.
 #[test]
-fn framework_fan_out_is_bounded_ordered_reported_and_cancellable() {
-    let running = Arc::new(AtomicUsize::new(0));
-    let peak = Arc::new(AtomicUsize::new(0));
-    let events = Arc::new(Events::default());
-    let tenants: Vec<TenantLabel> = (0..6).map(|n| label(&format!("t{n}"))).collect();
-    // Each tenant waits for a second one to be running before it ends, so two run at once
-    // whatever the scheduling (the 10 s are a backstop: a fan-out that ran one at a time would
-    // fail on the peak, not hang). Six tenants meet in pairs.
-    let pair = Arc::new(tokio::sync::Barrier::new(2));
-    let cancel = CancellationToken::new();
-    let runs = block_on(fan_out(
-        tenants.clone(),
-        2,
-        &cancel,
-        events.clone(),
-        |tenant, _token| {
-            let running = running.clone();
-            let peak = peak.clone();
-            let pair = pair.clone();
-            async move {
-                let now = running.fetch_add(1, Ordering::SeqCst) + 1;
-                peak.fetch_max(now, Ordering::SeqCst);
-                let _ = tokio::time::timeout(Duration::from_secs(10), pair.wait()).await;
-                running.fetch_sub(1, Ordering::SeqCst);
-                if tenant.tenant == "t3" {
-                    Err(ConnectorError::Setup {
-                        platform: "mock".into(),
-                        tenant: "t3".into(),
-                        message: "broken".into(),
-                    })
-                } else {
-                    Ok(Rows(tenant.tenant[1..].parse().unwrap()))
-                }
-            }
-        },
-    ))
-    .unwrap();
-    assert_eq!(peak.load(Ordering::SeqCst), 2);
-    let names: Vec<&str> = runs.iter().map(|run| run.label.tenant.as_str()).collect();
-    assert_eq!(names, ["t0", "t1", "t2", "t3", "t4", "t5"]);
-    assert!(runs[3].result.is_err());
-    let mut seen = events.0.lock().unwrap().clone();
-    seen.sort_by(|a, b| a.tenant.cmp(&b.tenant));
-    assert_eq!(seen.len(), 6);
-    assert_eq!(seen[3].status, "failed");
-    assert_eq!(seen[5].status, "ok");
-    assert_eq!(seen[5].rows, 5);
-    assert_eq!(seen[3].rows, 0);
-    // The event's JSON, as `progress_events.tenant` writes it.
-    let sink = Ndjson::new(Vec::new());
-    let mut event = TenantEvent::new("sentinel", "prod-é", true, 120, 1800);
-    sink.emit(&event);
-    event.label = Some("q1".into());
-    sink.emit(&event);
-    assert_eq!(
-        String::from_utf8(sink.into_inner()).unwrap(),
-        "{\"event\":\"tenant\",\"platform\":\"sentinel\",\"tenant\":\"prod-\\u00e9\",\"status\":\"ok\",\"rows\":120,\"elapsed_ms\":1800}\n\
-         {\"event\":\"tenant\",\"platform\":\"sentinel\",\"tenant\":\"prod-\\u00e9\",\"status\":\"ok\",\"rows\":120,\"elapsed_ms\":1800,\"label\":\"q1\"}\n"
-    );
-
-    // Cancelled: the tenants still waiting never start, the running one stops.
-    let started = Arc::new(AtomicUsize::new(0));
-    let cancel = CancellationToken::new();
-    let trigger = cancel.clone();
-    let counted = started.clone();
-    let events = Arc::new(Events::default());
-    let cancelled_events = events.clone();
-    // The run is cancelled once the first tenant has started, never before.
-    let first = Arc::new(tokio::sync::Notify::new());
-    let begun = first.clone();
-    let runs = block_on(async move {
-        let handle = tokio::spawn(async move {
-            begun.notified().await;
-            trigger.cancel();
-        });
-        let runs = fan_out(tenants, 1, &cancel, cancelled_events, move |_, token| {
-            let counted = counted.clone();
-            let first = first.clone();
-            async move {
-                counted.fetch_add(1, Ordering::SeqCst);
-                // `notify_one` keeps a permit when no one waits yet.
-                first.notify_one();
-                token.cancelled().await;
-                Ok::<(), ConnectorError>(())
-            }
-        })
-        .await;
-        handle.await.unwrap();
-        runs
-    })
-    .unwrap();
-    assert_eq!(started.load(Ordering::SeqCst), 1);
-    assert!(
-        runs.iter()
-            .all(|run| matches!(run.result, Err(ConnectorError::Cancelled)))
-    );
+fn framework_a_cancelled_and_a_crashed_run_say_so() {
     assert_eq!(ConnectorError::Cancelled.failure_code(), "interrupted");
-    // A cancelled tenant is not reported as failed: no event at all.
-    assert_eq!(events.0.lock().unwrap().len(), 0);
-}
-
-#[test]
-fn framework_fan_out_reports_a_tenant_whose_work_panics() {
-    let events = Arc::new(Events::default());
-    let tenants: Vec<TenantLabel> = (0..3).map(|n| label(&format!("t{n}"))).collect();
-    let runs = block_on(fan_out(
-        tenants,
-        2,
-        &CancellationToken::new(),
-        events.clone(),
-        |tenant, _token| async move {
-            assert!(tenant.tenant != "t1", "the t1 connector broke");
-            Ok(Rows(1))
-        },
-    ))
-    .unwrap();
-    let names: Vec<&str> = runs.iter().map(|run| run.label.tenant.as_str()).collect();
-    assert_eq!(names, ["t0", "t1", "t2"]);
-    assert!(runs[0].result.is_ok());
-    assert!(runs[2].result.is_ok());
-    let error = runs[1].result.as_ref().unwrap_err();
-    assert!(matches!(error, ConnectorError::Crashed { .. }), "{error:?}");
+    let crashed = ConnectorError::Crashed {
+        platform: "mock".into(),
+        tenant: "t1".into(),
+        message: "the t1 connector broke".into(),
+    };
     assert_eq!(
-        error.to_string(),
+        crashed.to_string(),
         "mock tenant 't1': the connector stopped unexpectedly: the t1 connector broke"
     );
-    assert_eq!(error.failure_code(), "command_failed");
-    let mut seen = events.0.lock().unwrap().clone();
-    seen.sort_by(|a, b| a.tenant.cmp(&b.tenant));
-    let statuses: Vec<&str> = seen.iter().map(|event| event.status).collect();
-    assert_eq!(statuses, ["ok", "failed", "ok"]);
+    assert_eq!(crashed.failure_code(), "command_failed");
 }
 
 #[test]
@@ -1507,14 +1366,9 @@ fn framework_a_send_stops_when_cancelled() {
     let started = std::time::Instant::now();
     let outcome = block_on(async {
         let trigger = cancel.clone();
-        let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let watched = flag.clone();
-        let _watch = opentide_connectors::runtime::cancel_when(&trigger, move || {
-            watched.load(Ordering::SeqCst)
-        });
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(100)).await;
-            flag.store(true, Ordering::SeqCst);
+            trigger.cancel();
         });
         let request = client
             .request(reqwest::Method::GET, &server.uri())

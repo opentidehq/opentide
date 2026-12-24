@@ -2,14 +2,17 @@
 //! create, update or delete it. The rule's UUID is its id on the platform:
 //! no deployment state.
 //!
-//! The Sigma rule is written as YAML by serde-saphyr (four-space indents,
-//! lists indented under their key, a multi-line string as a `|` block, no
-//! folding), and reads back to the same document.
+//! The text of both, the Sigma document and the decomposed YARA rule, is
+//! built by `opentide-schema`'s [`document`], which `validate` and the editor
+//! read too; a block deploy cannot write as its author meant is refused here,
+//! before it is built.
 
-use opentide_schema::objects::checks;
+pub mod live_check;
+
+use opentide_schema::objects::platform::harfanglab::document::{self, groups};
 use opentide_schema::objects::platform::harfanglab::{
-    self, HarfangLabConfig, HarfangLabSigma, HarfangLabYara, HarfangLabYaraScore, SelectionItem,
-    SelectionValue, group_issues, yara as yara_meta,
+    self, HarfangLabConfig, HarfangLabSigma, HarfangLabYara, HarfangLabYaraScore, group_issues,
+    yara as yara_meta,
 };
 use std::collections::HashMap;
 
@@ -18,12 +21,9 @@ use crate::config::Tenant;
 use crate::deploy::{self, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileCode, CompileError, Rule};
-use crate::sigma_groups;
 use crate::strategy::StatusStrategy;
-use crate::typed::{self, set};
+use crate::typed;
 use opentide_schema::configuration::models::{SigmaSourceId, YaraSourceId};
-// A string inside a YARA `meta` value.
-use opentide_core::yara::escape_string as escape;
 
 /// The platform's key under `configurations`.
 pub const PLATFORM: &str = "harfanglab";
@@ -47,69 +47,6 @@ fn hl_status(maturity: &str) -> &'static str {
         "Testing" => "testing",
         _ => "experimental",
     }
-}
-
-/// `rule_confidence_override` of an opentide `confidence`.
-fn confidence(confidence: &str) -> &'static str {
-    match confidence {
-        "Weak" => "weak",
-        "Strong" => "strong",
-        _ => "moderate",
-    }
-}
-
-/// `rule_level_override` of an alert severity.
-fn level(severity: &str) -> &'static str {
-    match severity {
-        "Informational" => "informational",
-        "Low" => "low",
-        "High" => "high",
-        "Critical" => "critical",
-        _ => "medium",
-    }
-}
-
-/// The YARA score of a severity.
-fn score(severity: &str) -> Option<i64> {
-    Some(match severity {
-        "Informational" => 10,
-        "Low" => 30,
-        "Medium" => 50,
-        "High" => 70,
-        "Critical" => 90,
-        _ => return None,
-    })
-}
-
-/// A list of strings the block sets, as the Sigma rule's list: `None` when
-/// it is unset or empty.
-fn filled(items: Option<&Vec<String>>) -> Option<Json> {
-    items
-        .filter(|items| !items.is_empty())
-        .map(|items| Json::Array(items.iter().map(|item| item.as_str().into()).collect()))
-}
-
-/// The rule's public references (`references.public`), in their order: what the Sigma
-/// document's `references` list and the YARA meta's `references` line hold. Empty when there
-/// are none.
-fn public_references(rule: &Rule) -> Vec<String> {
-    match deploy::rule_value(rule, &["references", "public"]) {
-        Some(Json::Object(public)) => public.values().map(Json::to_text).collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// A Sigma rule as YAML: four-space indents, lists indented under their key,
-/// a multi-line string as a `|` block, one line per scalar.
-pub fn sigma_yaml(rule: &Json) -> Result<String, CompileError> {
-    let options = serde_saphyr::ser_options! {
-        indent_step: 4,
-        compact_list_indent: false,
-        folded_wrap_chars: usize::MAX,
-        min_fold_chars: usize::MAX,
-    };
-    serde_saphyr::to_string_with_options(rule, options)
-        .map_err(|error| CompileError::failed(DISPLAY, &error.to_string()))
 }
 
 /// What the agent does on a match, as a create and an update of a Sigma rule or a YARA file both
@@ -165,8 +102,8 @@ fn common(block: &HarfangLabConfig, rule: &Rule, strategy: StatusStrategy) -> Co
     Common {
         status: hl_status(&block.maturity),
         response: agent_response(&block.action, strategy),
-        confidence_override: authored_confidence(rule).map(confidence),
-        level_override: authored_severity(rule).map(level),
+        confidence_override: authored_confidence(rule).map(document::confidence),
+        level_override: authored_severity(rule).map(document::level),
     }
 }
 
@@ -209,28 +146,6 @@ fn insert_settings(body: &mut Object, settings: &Common) {
         "rule_level_override".into(),
         settings.level_override.map_or(Json::Null, Json::from),
     );
-}
-
-/// A selection's match value as the Sigma rule writes it.
-fn selection_value(value: &SelectionValue) -> Json {
-    match value {
-        SelectionValue::Text(text) => text.as_str().into(),
-        SelectionValue::List(items) => Json::Array(items.iter().map(selection_item).collect()),
-        SelectionValue::Bool(flag) => Json::Bool(*flag),
-        SelectionValue::Int(number) => Json::Int(*number),
-        SelectionValue::Float(number) => Json::Float(*number),
-        SelectionValue::Null(_) => Json::Null,
-    }
-}
-
-/// An item of a selection's list as the Sigma rule writes it.
-fn selection_item(item: &SelectionItem) -> Json {
-    match item {
-        SelectionItem::Text(text) => text.as_str().into(),
-        SelectionItem::Int(number) => Json::Int(*number),
-        SelectionItem::Float(number) => Json::Float(*number),
-        SelectionItem::Null(_) => Json::Null,
-    }
 }
 
 /// The tenant's setup value at `key` as a source id: a string, or any other
@@ -284,55 +199,10 @@ fn sigma(
     strategy: StatusStrategy,
 ) -> Result<Json, CompileError> {
     let settings = common(block, rule, strategy);
-    let mut document = Object::new();
-    document.insert("title".into(), rule.name.clone().into());
-    document.insert("id".into(), rule.uuid.clone().into());
-    if !rule.description().is_empty() {
-        document.insert("description".into(), rule.description().into());
-    }
-    let references = public_references(rule);
-    if !references.is_empty() {
-        document.insert(
-            "references".into(),
-            Json::Array(references.into_iter().map(Json::Str).collect()),
-        );
-    }
-    if let Some(author) = deploy::rule_text(rule, &["metadata", "author"]) {
-        document.insert("author".into(), author.into());
-    }
-    // The rule's dates, as the YARA meta writes them (#4218); a datetime as its day, the form a
-    // Sigma `date` holds.
-    for (key, field) in [("created", "date"), ("modified", "modified")] {
-        if let Some(value) = deploy::rule_value(rule, &["metadata", key]).filter(|v| v.is_filled())
-        {
-            let text = Json::to_text(value);
-            document.insert(field.into(), checks::calendar_day(&text).into());
-        }
-    }
-    document.insert("status".into(), settings.status.into());
-    if let Some(tags) = filled(block.tags.as_ref()) {
-        document.insert("tags".into(), tags);
-    }
-    let mut source = Object::new();
-    // category, product, service, each when set (harfanglab-1.0 1.13, #4205).
-    if let Some(category) = &sigma.logsource.category {
-        source.insert("category".into(), category.as_str().into());
-    }
-    source.insert("product".into(), sigma.logsource.product.as_str().into());
-    if let Some(service) = &sigma.logsource.service {
-        source.insert("service".into(), service.as_str().into());
-    }
-    document.insert("logsource".into(), Json::Object(source));
-    let mut detection = detection(sigma)?;
-    detection.insert("condition".into(), sigma.condition.as_str().into());
-    document.insert("detection".into(), Json::Object(detection));
-    if let Some(positives) = filled(sigma.false_positives.as_ref()) {
-        document.insert("falsepositives".into(), positives);
-    }
-    // The document's level follows the severity, its default when unset, even when the body
-    // sends no `rule_level_override` (#4210): it is the rule's own text, not an override.
-    document.insert("level".into(), level(rule.alert_severity()).into());
-    let content = sigma_yaml(&Json::Object(document))?;
+    refuse_selections(sigma)?;
+    let mut content = String::new();
+    document::sigma::write(rule.node.node(), Some(settings.status), &mut content)
+        .ok_or_else(|| CompileError::failed(DISPLAY, "the block's Sigma rule cannot be written"))?;
     let mut body = Object::new();
     body.insert("name".into(), rule.name.clone().into());
     body.insert("content".into(), content.into());
@@ -401,24 +271,19 @@ fn refuse_selection_names(sigma: &HarfangLabSigma) -> Result<(), CompileError> {
     Ok(())
 }
 
-/// The block's selections as the Sigma `detection` deploy writes, without its `condition`
-/// (harfanglab-1.0 1.14, #4204): the entries of one `name` are one map, or, when they carry a
-/// `group`, a list of maps, one per group in the order each first appears; the group names are
-/// not written. Each map holds its entries' `field|modifier|…` keys in order.
-///
-/// [`sigma_groups::group_selections`] is proved to put every entry in exactly one class (one
-/// map), in order of first appearance; writing the maps from the classes, here, is trusted and
-/// held by tests (`docs/internal/proofs.md`).
-/// One key twice in one map is refused: a map holds it once, so deploy would drop a test.
-fn detection(sigma: &HarfangLabSigma) -> Result<Object, CompileError> {
+/// The selections deploy refuses: [`refuse_selection_names`]'s, and one key twice in one map
+/// of the detection (harfanglab-1.0 1.14, #4204), which holds it once, so deploy would drop a
+/// test. The maps are [`groups::group_selections`]'s classes, the ones the document is written
+/// from ([`document::sigma`]).
+fn refuse_selections(sigma: &HarfangLabSigma) -> Result<(), CompileError> {
     refuse_selection_names(sigma)?;
-    let entries: Vec<sigma_groups::Entry> = sigma
+    let entries: Vec<groups::Entry> = sigma
         .selections
         .iter()
         .map(|selection| {
             let mut key = vec![selection.field.as_str()];
             key.extend(selection.modifiers.iter().flatten().map(String::as_str));
-            sigma_groups::Entry {
+            groups::Entry {
                 name: selection.name.clone(),
                 grouped: selection.group.is_some(),
                 group: selection.group.clone().unwrap_or_default(),
@@ -426,124 +291,35 @@ fn detection(sigma: &HarfangLabSigma) -> Result<Object, CompileError> {
             }
         })
         .collect();
-    let classes = sigma_groups::group_selections(&entries).map_err(|(first, repeat)| {
-        let entry = &entries[repeat];
-        let index = repeat.to_string();
-        let group = sigma.selections[repeat]
-            .group
-            .as_deref()
-            .map_or_else(String::new, |group| format!(", group `{group}`"));
-        CompileError::new(
-            CompileCode::InvalidValue,
-            format!(
-                "selections[{repeat}] repeats the key `{}` of selections[{first}] in the \
-                 selection `{}`{group}; a Sigma map holds a key once, so one test would be lost",
-                entry.key, entry.name
-            ),
-            Some(
-                "merge the two values into one list, or put the second entry in another group \
-                 or selection",
-            ),
-        )
-        .at(&[
-            "configurations",
-            "harfanglab",
-            "sigma",
-            "selections",
-            &index,
-            "field",
-        ])
-    })?;
-    let map = |class: usize| {
-        let mut fields = Object::new();
-        for (k, of) in classes.of.iter().enumerate() {
-            if *of == class {
-                fields.insert(
-                    entries[k].key.clone(),
-                    selection_value(&sigma.selections[k].value),
-                );
-            }
-        }
-        Json::Object(fields)
+    let Some((first, repeat)) = groups::group_selections(&entries).repeat else {
+        return Ok(());
     };
-    let mut detection = Object::new();
-    for (class, first) in classes.first.iter().enumerate() {
-        let entry = &entries[*first];
-        if detection.contains_key(&entry.name) {
-            continue;
-        }
-        // A name's entries all have a group or none ([`refuse_selection_names`]), so a name
-        // without one is one class, and a grouped name is a list, of one map or more.
-        let value = if entry.grouped {
-            Json::Array(
-                (class..classes.first.len())
-                    .filter(|c| entries[classes.first[*c]].name == entry.name)
-                    .map(map)
-                    .collect(),
-            )
-        } else {
-            map(class)
-        };
-        detection.insert(entry.name.clone(), value);
-    }
-    Ok(detection)
-}
-
-// The words YARA reserves (libyara 4.5): a rule cannot be named by one. One list, the schema's,
-// which the analysis tests check against the YARA catalog.
-use opentide_schema::objects::platform::harfanglab::yara::YARA_KEYWORDS;
-
-/// The YARA rule name of a rule name: an identifier YARA accepts
-/// (`[a-z_][a-z0-9_]*`, never empty). ASCII letters are lowercased, every
-/// other character but an ASCII digit or `_` becomes an underscore, and
-/// `rule_` goes before a leading digit.
-///
-/// A name with a character outside ASCII (it would become an underscore, so
-/// `é` and `è` would be one identifier), with no letter or digit at all, or
-/// that is a YARA keyword (`rule`, `condition`), ends in `_` and the first eight hex digits of the rule's `uuid`, which is
-/// unique to the rule. An empty name is `rule_` and those digits.
-///
-/// Two ASCII names that differ only in punctuation or case (`a b`, `a-b`)
-/// still map to one identifier: a compile that holds both refuses them
-/// ([`yara_name_clashes`], #3267), and no name is changed to avoid it.
-pub fn yara_name(name: &str, uuid: &str) -> String {
-    let mapped: String = name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' {
-                c.to_ascii_lowercase()
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let plain = name.is_ascii()
-        && mapped.chars().any(|c| c.is_ascii_alphanumeric())
-        && !YARA_KEYWORDS.contains(&mapped.as_str());
-    let mut identifier = if mapped.starts_with(|c: char| c.is_ascii_digit()) {
-        format!("rule_{mapped}")
-    } else {
-        mapped
-    };
-    if !plain {
-        let digits: String = uuid
-            .chars()
-            .filter(char::is_ascii_hexdigit)
-            .take(8)
-            .map(|digit| digit.to_ascii_lowercase())
-            .collect();
-        if !identifier.ends_with('_') && !identifier.is_empty() {
-            identifier.push('_');
-        }
-        identifier.push_str(&digits);
-        if identifier.starts_with(|c: char| c.is_ascii_digit()) {
-            identifier.insert_str(0, "rule_");
-        }
-        if identifier.is_empty() {
-            identifier.push_str("rule");
-        }
-    }
-    identifier
+    let entry = &entries[repeat];
+    let index = repeat.to_string();
+    let group = sigma.selections[repeat]
+        .group
+        .as_deref()
+        .map_or_else(String::new, |group| format!(", group `{group}`"));
+    Err(CompileError::new(
+        CompileCode::InvalidValue,
+        format!(
+            "selections[{repeat}] repeats the key `{}` of selections[{first}] in the \
+             selection `{}`{group}; a Sigma map holds a key once, so one test would be lost",
+            entry.key, entry.name
+        ),
+        Some(
+            "merge the two values into one list, or put the second entry in another group \
+             or selection",
+        ),
+    )
+    .at(&[
+        "configurations",
+        "harfanglab",
+        "sigma",
+        "selections",
+        &index,
+        "field",
+    ]))
 }
 
 /// The YARA rule name `rule` is deployed under, when it is deployed as a YARA
@@ -560,10 +336,10 @@ fn assembled_yara_name(cx: &Context<'_>, rule: &Rule) -> Option<String> {
     let yara = config.yara.as_ref().filter(|_| config.sigma.is_none())?;
     yara.signature
         .is_none()
-        .then(|| yara_name(&rule.name, &rule.uuid))
+        .then(|| yara_meta::yara_name(&rule.name, &rule.uuid))
 }
 
-/// The rules of `rules` that share a [`yara_name`] with another of them, by
+/// The rules of `rules` that share a [`yara_meta::yara_name`] with another of them, by
 /// uuid, each with the error its compile gives (#3267): YARA refuses two
 /// rules of one name, so the deploy would fail on the platform or one rule
 /// would replace the other. Nothing is renamed: a suffix would change a
@@ -612,17 +388,6 @@ pub fn yara_name_clashes<'a>(
     clashes
 }
 
-/// The lines of `text` stripped, each indented eight spaces.
-#[expect(
-    clippy::str_split_at_newline,
-    reason = "split at `\\n` alone: a CRLF line keeps its `\\r`, which `lines` would drop"
-)]
-fn indented(lines: &mut Vec<String>, text: &str) {
-    for line in text.trim().split('\n') {
-        lines.push(format!("        {line}"));
-    }
-}
-
 /// The YARA file body (`YaraRule`, its `id` the rule's uuid): one body for a create and an
 /// update, with no `overwrite` (#4192), and the agent response of [`agent_response`], so that a
 /// new file is not stored enabled with block and quarantine on whatever the rule says (#4195).
@@ -640,7 +405,11 @@ fn yara(
         Some(signature) => {
             opentide_schema::objects::platform::harfanglab::yara::deployed_signature(signature)
         }
-        None => assembled(rule, block, yara),
+        None => {
+            let mut content = String::new();
+            document::yara::write(rule.node.node(), &mut content);
+            content
+        }
     };
     let mut body = Object::new();
     // The file's id on the tenant is the rule's uuid, as a Sigma rule's is: the update and the
@@ -695,85 +464,6 @@ fn yara_meta_refused(yara: &HarfangLabYara) -> Option<CompileError> {
         );
     }
     None
-}
-
-/// A text line of the generated `meta`, `key = "value"`. Every text deploy
-/// writes there goes through here, so each is escaped, whatever its schema
-/// lets through: a line break or a quote in one is a rule that does not
-/// parse (#4721).
-fn meta_line(lines: &mut Vec<String>, key: &str, value: &str) {
-    lines.push(format!("        {key} = \"{}\"", escape(value)));
-}
-
-/// The one YARA rule the decomposed form builds: imports,
-/// the derived name, the meta deploy generates, and the bodies.
-fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> String {
-    let mut lines: Vec<String> = Vec::new();
-    let imports = yara.imports.as_deref().unwrap_or_default();
-    if !imports.is_empty() {
-        for module in imports {
-            lines.push(format!("import \"{}\"", escape(module)));
-        }
-        lines.push(String::new());
-    }
-    lines.push(format!("rule {} {{", yara_name(&rule.name, &rule.uuid)));
-    let author = deploy::rule_text(rule, &["metadata", "author"])
-        .or_else(|| deploy::rule_text(rule, &["metadata", "organisation", "name"]))
-        .unwrap_or_default();
-    lines.push("    meta:".into());
-    meta_line(&mut lines, "id", &rule.uuid);
-    meta_line(&mut lines, "title", &rule.name);
-    meta_line(&mut lines, "description", rule.description());
-    meta_line(&mut lines, "author", author);
-    for (key, field) in [("created", "date"), ("modified", "modified")] {
-        if let Some(value) = deploy::rule_value(rule, &["metadata", key]).filter(|v| v.is_filled())
-        {
-            meta_line(&mut lines, field, &Json::to_text(value));
-        }
-    }
-    let references = public_references(rule);
-    if !references.is_empty() {
-        // One reference a line of the value: each break is written `\n`.
-        meta_line(&mut lines, "references", &references.join("\n"));
-    }
-    let tags = block.tags.as_deref().unwrap_or_default();
-    if !tags.is_empty() {
-        meta_line(&mut lines, "tags", &tags.join(";"));
-    }
-    let meta = yara.meta.as_ref();
-    let os = meta.map(|meta| meta.os.names()).unwrap_or_default();
-    let contexts = meta.map(|meta| meta.context.as_slice()).unwrap_or_default();
-    if !contexts.is_empty() {
-        let context = yara_meta::decomposed_context(contexts, &os);
-        meta_line(&mut lines, "context", &context);
-    }
-    meta_line(&mut lines, "os", &yara_meta::deployed_os(&os));
-    if let Some(arch) = meta
-        .and_then(|meta| meta.arch.as_ref())
-        .filter(|arch| !arch.is_empty())
-    {
-        meta_line(&mut lines, "arch", &arch.join(","));
-    }
-    if let Some(classification) = set(meta.and_then(|meta| meta.classification.as_ref())) {
-        meta_line(&mut lines, "classification", classification);
-    }
-    let given = match meta.and_then(|meta| meta.score.as_ref()) {
-        Some(HarfangLabYaraScore::Number(number)) => Some(*number),
-        Some(HarfangLabYaraScore::Word(word)) => set(Some(word)).and_then(score),
-        None => None,
-    };
-    let score = given.or_else(|| score(rule.alert_severity())).unwrap_or(50);
-    lines.push(format!("        score = {score}"));
-    meta_line(&mut lines, "confidence", confidence(&block.confidence));
-    // Without `strings` the rule has no `strings:` section (harfanglab-1.0 1.14, #4222).
-    if let Some(strings) = yara.strings.as_deref() {
-        lines.push("    strings:".into());
-        indented(&mut lines, strings);
-    }
-    lines.push("    condition:".into());
-    indented(&mut lines, yara.condition.as_deref().unwrap_or_default());
-    lines.push("}".into());
-    lines.join("\n")
 }
 
 /// The kind of a HarfangLab rule, which its block's `sigma` or `yara` key
@@ -956,53 +646,6 @@ pub fn deploy_body(compiled: &Compiled) -> Json {
 
 #[cfg(test)]
 mod tests {
-    /// #4220: `null` is written as JSON `null`, and numbers stay numbers (never strings), alone
-    /// and inside a list; a list keeps its items' order and kinds.
-    #[test]
-    fn a_selection_writes_null_and_numbers_as_json_values() {
-        use super::{Json, selection_item, selection_value};
-        use opentide_schema::objects::platform::harfanglab::{Null, SelectionItem, SelectionValue};
-        assert_eq!(selection_value(&SelectionValue::Null(Null)), Json::Null);
-        assert_eq!(selection_value(&SelectionValue::Int(4625)), Json::Int(4625));
-        assert_eq!(
-            selection_value(&SelectionValue::Float(3.1)),
-            Json::Float(3.1)
-        );
-        assert_eq!(
-            selection_value(&SelectionValue::Bool(false)),
-            Json::Bool(false)
-        );
-        assert_eq!(
-            selection_value(&SelectionValue::Text("4625".into())),
-            Json::from("4625")
-        );
-        assert_eq!(selection_item(&SelectionItem::Null(Null)), Json::Null);
-        assert_eq!(selection_item(&SelectionItem::Int(-1)), Json::Int(-1));
-        assert_eq!(selection_item(&SelectionItem::Float(0.5)), Json::Float(0.5));
-        assert_eq!(
-            selection_item(&SelectionItem::Text("a".into())),
-            Json::from("a")
-        );
-        assert_eq!(
-            selection_value(&SelectionValue::List(vec![
-                SelectionItem::Text("cmd.exe".into()),
-                SelectionItem::Int(7),
-                SelectionItem::Float(1.5),
-                SelectionItem::Null(Null),
-            ])),
-            Json::Array(vec![
-                Json::from("cmd.exe"),
-                Json::Int(7),
-                Json::Float(1.5),
-                Json::Null
-            ])
-        );
-        assert_eq!(
-            selection_value(&SelectionValue::List(vec![])),
-            Json::Array(vec![])
-        );
-    }
-
     /// The schema's `harfanglab_block_not_stable` advisory reads `action` and `maturity` with
     /// its own predicates (the schema crate cannot see this one); they agree with what deploy
     /// sends, on every word of the vocabularies and on words outside them (#4215).
@@ -1033,6 +676,7 @@ mod tests {
     }
 
     use super::*;
+    use opentide_core::yara::escape_string;
 
     /// The YARA file body of `rule`, its block read by the model.
     fn yara_body(rule: &Rule) -> Json {
@@ -1073,60 +717,17 @@ mod tests {
     }
 
     #[test]
-    fn yara_names_are_identifiers() {
-        assert_eq!(
-            yara_name("HarfangLab YARA-Loader", UUID),
-            "harfanglab_yara_loader"
-        );
-        assert_eq!(yara_name("3 Rule: x", UUID), "rule_3_rule__x");
-    }
-
-    const UUID: &str = "0a1b2c3d-0000-4000-8000-000000000001";
-
-    /// An identifier YARA accepts: `[a-z_][a-z0-9_]*`.
-    fn is_identifier(text: &str) -> bool {
-        text.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
-            && text
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-    }
-
-    /// #2952: a name with a character outside ASCII, an empty name, and a
-    /// name of punctuation alone give an identifier YARA accepts, and two
-    /// rules whose names differ in such a character do not share one.
-    #[test]
-    fn yara_names_are_ascii_never_empty_and_apart() {
-        for name in ["é", "", "!!!", "日本語", "Détection été", "_", "123", "1é"] {
-            let identifier = yara_name(name, UUID);
-            assert!(is_identifier(&identifier), "{name:?} gave {identifier:?}");
-        }
-        assert_eq!(yara_name("", UUID), "rule_0a1b2c3d");
-        assert_eq!(yara_name("é", UUID), "_0a1b2c3d");
-        assert_eq!(yara_name("Détection", UUID), "d_tection_0a1b2c3d");
-        let other = "0f0f0f0f-0000-4000-8000-000000000002";
-        assert_ne!(yara_name("é", UUID), yara_name("è", other));
-        // A keyword is no rule name; a malformed UUID gives no capital.
-        assert_eq!(yara_name("rule", UUID), "rule_0a1b2c3d");
-        assert_eq!(yara_name("Condition", UUID), "condition_0a1b2c3d");
-        assert_eq!(yara_name("rules", UUID), "rules");
-        assert_eq!(yara_name("é", "NOT-A-UUID"), "_ad");
-        // A rule without a UUID still gets an identifier.
-        assert_eq!(yara_name("", ""), "rule");
-        assert_eq!(yara_name("é", ""), "_");
-    }
-
-    #[test]
     fn unknown_values_map_to_their_defaults() {
         assert_eq!(global_state("Alert & Block"), "block");
         assert_eq!(global_state("other"), "alert");
         assert_eq!(hl_status("Testing"), "testing");
-        assert_eq!(confidence("Weak"), "weak");
-        assert_eq!(level("Unknown"), "medium");
-        assert_eq!(score("Critical"), Some(90));
-        assert_eq!(score("x"), None);
-        assert_eq!(escape("a\"b\\c\nd\r"), "a\\\"b\\\\c\\nd");
+        assert_eq!(document::confidence("Weak"), "weak");
+        assert_eq!(document::level("Unknown"), "medium");
+        assert_eq!(document::score("Critical"), Some(90));
+        assert_eq!(document::score("x"), None);
+        assert_eq!(escape_string("a\"b\\c\nd\r"), "a\\\"b\\\\c\\nd");
         // No raw tab or control character in a meta value (#1939).
-        assert_eq!(escape("é\t😀\u{7}"), "é\\t😀\\x07");
+        assert_eq!(escape_string("é\t😀\u{7}"), "é\\t😀\\x07");
     }
 
     /// The YARA content of a rule whose `meta.arch` is written `arch`.
@@ -1643,31 +1244,6 @@ mod tests {
         assert!(
             with.contains("    strings:\n        $a = \"x\"\n    condition:\n        $a\n}"),
             "{with}"
-        );
-    }
-
-    #[test]
-    fn sigma_lists_indent_under_their_key_and_lines_stay_whole() {
-        let rule: Json = serde_json::from_str(
-            r#"{"title":"T","tags":["a","b"],"detection":{"s":{"f|contains":["x"]}},"description":"one\ntwo"}"#,
-        )
-        .unwrap();
-        let yaml = sigma_yaml(&rule).unwrap();
-        assert!(yaml.contains("tags:\n    - a\n    - b\n"), "{yaml}");
-        assert!(
-            yaml.contains("    s:\n        f|contains:\n            - x\n"),
-            "{yaml}"
-        );
-        assert!(
-            yaml.contains("description: |-\n    one\n    two\n"),
-            "{yaml}"
-        );
-        let long = Json::Str("word ".repeat(40));
-        let mut object = Object::new();
-        object.insert("description".into(), long);
-        assert_eq!(
-            sigma_yaml(&Json::Object(object)).unwrap().lines().count(),
-            1
         );
     }
 

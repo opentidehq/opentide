@@ -1,2 +1,0 @@
-#### `opentide-sigma`
-- **`harfanglab`: `sigma_unknown_field` and `sigma_unknown_logsource` are errors where the tenant refuses the name** ([#4196](https://github.com/opentidehq/opentide/issues/4196)): a field of another (product, category) pair, the seven names a 6.3.25 tenant refuses everywhere, a product or category outside its list, and a `product` alone. What nobody is known to have tried stays a warning. `Catalog::harfanglab_tried` says which field names were.

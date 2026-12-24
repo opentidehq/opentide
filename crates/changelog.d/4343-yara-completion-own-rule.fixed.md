@@ -1,2 +1,0 @@
-#### `opentide-yara`
-- **Completion takes the rule being edited from the syntax tree** ([#4343](https://github.com/opentidehq/opentide/issues/4343)): `assist::completions` and `assist::completions_for` searched the text for `rule `, so a rule named `my_rule`, or one with `rule` in a comment or a string, was offered in its own condition, and its strings could be missed. The tree is the one highlighting parsed: the same text is not parsed again.

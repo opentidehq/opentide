@@ -52,7 +52,9 @@ import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(ROOT / "scripts/ci"))
 import feed  # noqa: E402  (the weekly feed: OPENTIDE_ORACLE_FEED)
+from compared import compared  # noqa: E402
 
 EXCEPTIONS = ROOT / "crates/testdata/oracles/exceptions.toml"
 KUSTO = ROOT / "scripts/engine/oracles/kusto"
@@ -264,6 +266,11 @@ def elastic_embedded(language: str) -> list[Query]:
     return queries
 
 
+#: The rule files of elastic/detection-rules that may fail to parse as TOML before the run
+#: fails: none does at the pinned commit.
+UNPARSED_RULES_ALLOWED = 3
+
+
 def detection_rules(language: str) -> list[Query]:
     """Elastic's public rules from an elastic/detection-rules checkout named
     by OPENTIDE_DETECTION_RULES (ELv2: read at CI time, never vendored).
@@ -277,10 +284,13 @@ def detection_rules(language: str) -> list[Query]:
     )
     if not files:
         sys.exit(f"error: {base} (OPENTIDE_DETECTION_RULES) holds no rule")
+    unparsed: list[str] = []
     for path in files:
         try:
             doc = tomllib.loads(path.read_text())
         except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+            unparsed.append(path.relative_to(base).as_posix())
+            print(f"skipped: {unparsed[-1]} is not TOML this can read")
             continue
         ident = f"detection-rules:{path.relative_to(base).as_posix()}"
         rule = doc.get("rule") or {}
@@ -300,6 +310,11 @@ def detection_rules(language: str) -> list[Query]:
             for n, query in enumerate(hunt.get("query") or []):
                 if isinstance(query, str):
                     queries.append(Query(f"{ident}#hunt.query.{n}", query.strip(), False))
+    if len(unparsed) > UNPARSED_RULES_ALLOWED:
+        sys.exit(
+            f"error: {len(unparsed)} rules of {base} are not TOML this can read, more than "
+            f"the {UNPARSED_RULES_ALLOWED} allowed: {', '.join(unparsed[:5])}"
+        )
     return queries
 
 
@@ -522,25 +537,25 @@ def unknown_names(language: str, diagnostics: dict[str, list[dict]]) -> dict[str
 # --- Kusto.Language ---------------------------------------------------------
 
 
-def kusto(*args: str) -> str:
+def kusto_command(*args: str) -> list[str]:
+    """The command that runs scripts/engine/oracles/kusto, built once."""
     out = KUSTO / "bin/oracle"
-    if not kusto.built:
+    if not kusto_command.built:
         subprocess.run(
             ["dotnet", "build", str(KUSTO), "-c", "Release", "-o", str(out), "--nologo", "-v", "q"],
             check=True,
             stdout=sys.stderr,
         )
-        kusto.built = True
-    run = subprocess.run(
-        ["dotnet", str(out / "KustoOracle.dll"), *args],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+        kusto_command.built = True
+    return ["dotnet", str(out / "KustoOracle.dll"), *args]
+
+
+kusto_command.built = False
+
+
+def kusto(*args: str) -> str:
+    run = subprocess.run(kusto_command(*args), check=True, capture_output=True, text=True)
     return run.stdout
-
-
-kusto.built = False
 
 
 def kql_reference(queries: list[Query], scratch: pathlib.Path) -> dict[str, list[str]]:
@@ -634,8 +649,9 @@ def kql_columns(
     semantic: dict[str, list[dict]],
     known: Ledger,
     errors: list[str],
-) -> None:
-    """Every column or type error ours reports, Kusto.Language reports too."""
+) -> int:
+    """Every column or type error ours reports, Kusto.Language reports too. Returns how many
+    ours reported."""
     checked = confirmed = listed = 0
     for query in queries:
         reported = [
@@ -668,6 +684,7 @@ def kql_columns(
         f"Kusto.Language semantics: {checked} column and type errors from ours, "
         f"{confirmed} confirmed, {listed} listed"
     )
+    return checked
 
 
 def kql_names(flagged: dict[str, str]) -> dict[str, str]:
@@ -1027,6 +1044,8 @@ def ledger(language: str, ids: set[str], errors: list[str]) -> Ledger:
         if not ident or not entry.get("reason"):
             errors.append(f"[[{language}]] exception {ident!r} needs an id and a reason")
             continue
+        if "short" in entry and "paths" not in entry and "names" not in entry:
+            continue  # short.py's alone
         if ("paths" in entry) == ("names" in entry):
             errors.append(
                 f"[[{language}]] exception {ident}: give exactly one of `paths` or `names`"
@@ -1130,6 +1149,39 @@ def compare(
                 print(f'\n[[{language}]]\nid = "TODO"\nreason = "TODO"\n{key} = [\n{body},\n]')
 
 
+def sources(language: str) -> dict[str, tuple[str, str]]:
+    """Each check of `language`'s run (scripts/ci/minimums.toml): the prefix of the ids of the
+    queries it counts, and the variable naming their checkout (both empty: the repository's)."""
+    found = {f"oracle.{language}": ("", "")}
+    if language in ELASTIC_LANGUAGES:
+        found[f"oracle.{language}.detection-rules"] = (
+            "detection-rules:",
+            "OPENTIDE_DETECTION_RULES",
+        )
+    if language in SIGMA_BACKENDS:
+        found[f"oracle.{language}.sigma"] = ("sigma:", "OPENTIDE_SIGMA_RULES")
+    return found
+
+
+def count_compared(language: str, queries: list[Query], reference: dict[str, list[str]]) -> None:
+    """Hold what was compared, source by source, to its minimum. A source whose checkout is
+    not named was left out on purpose (`checkout`, which fails CI for it)."""
+    found = sources(language)
+    prefixes = tuple(prefix for prefix, _ in found.values() if prefix)
+    for check, (prefix, variable) in found.items():
+        if variable and not os.environ.get(variable):
+            continue
+        compared(
+            check,
+            sum(
+                1
+                for q in queries
+                if q.id in reference
+                and (q.id.startswith(prefix) if prefix else not q.id.startswith(prefixes or "\0"))
+            ),
+        )
+
+
 def fed(language: str) -> int:
     """The weekly feed (scripts/engine/oracles/feed.py): the fed entries of `language`
     through ours and the reference, the verdicts that differ reported and never failed.
@@ -1204,7 +1256,9 @@ def main() -> int:
         if language == "kql":
             reference = kql_reference(queries, scratch)
             names = kql_names(flagged)
-            kql_columns(queries, diagnostics, kql_semantic(queries, scratch), known, errors)
+            checked = kql_columns(
+                queries, diagnostics, kql_semantic(queries, scratch), known, errors
+            )
         elif language == "carbon_black":
             # The tenant has no Carbon Black catalogue to compare names with.
             reference = carbon_black_reference(queries)
@@ -1223,6 +1277,9 @@ def main() -> int:
     compare(language, queries, diagnostics, reference, names, known, errors)
     for error in errors:
         print(f"error: {error}", file=sys.stderr)
+    count_compared(language, queries, reference)
+    if language == "kql":
+        compared("oracle.kql.semantic", checked)
     return 1 if errors else 0
 
 

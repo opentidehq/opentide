@@ -78,81 +78,81 @@ impl<'v> Vocab<'v> {
         Self { vocabularies }
     }
 
-    /// The entry `key` names in `field`: by key once the stage prefix is
-    /// resolved, else the entry whose `legacy` is the key.
-    fn entry(&self, field: &str, key: &str) -> Option<Entry> {
+    /// What `read` takes of the entry `key` names in `field`: by key once the
+    /// stage prefix is resolved, else the entry whose `legacy` is the key.
+    /// The entry is the vocabulary's own, which keeps its description once it
+    /// is decoded; a copy decodes it again.
+    fn entry<T>(&self, field: &str, key: &str, read: impl FnOnce(&Entry) -> T) -> Option<T> {
         let vocabulary = self.vocabularies.get(field)?;
         let resolved = self.vocabularies.identifier(field, key);
-        if let Some(entry) = vocabulary.entries.get(resolved) {
-            return Some(entry.clone());
-        }
         vocabulary
             .entries
-            .values()
-            .find(|entry| {
-                entry
-                    .extra
-                    .get("legacy")
-                    .and_then(|value| value.as_str())
-                    .is_some_and(|legacy| legacy == resolved)
+            .get(resolved)
+            .or_else(|| {
+                vocabulary.entries.values().find(|entry| {
+                    entry
+                        .extra
+                        .get("legacy")
+                        .and_then(|value| value.as_str())
+                        .is_some_and(|legacy| legacy == resolved)
+                })
             })
-            .cloned()
+            .map(read)
     }
 
     /// `enrich(field, key)`.
     pub fn enrich(&self, field: &str, key: &str) -> Enriched {
-        let Some(entry) = self.entry(field, key) else {
-            return Enriched {
-                key: key.to_owned(),
-                label: key.to_owned(),
-                ..Enriched::default()
+        self.entry(field, key, |entry| {
+            let label = if entry.name.is_empty() {
+                entry
+                    .extra
+                    .get("label")
+                    .and_then(|value| value.as_str())
+                    .filter(|label| !label.is_empty())
+                    .unwrap_or(key)
+                    .to_owned()
+            } else {
+                entry.name.clone()
             };
-        };
-        let label = if entry.name.is_empty() {
-            entry
-                .extra
-                .get("label")
-                .and_then(|value| value.as_str())
-                .filter(|label| !label.is_empty())
-                .unwrap_or(key)
-                .to_owned()
-        } else {
-            entry.name.clone()
-        };
-        Enriched {
+            Enriched {
+                key: key.to_owned(),
+                label,
+                description: entry.description.to_string(),
+                link: entry.link.clone(),
+                id: entry
+                    .extra
+                    .get("id")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+                stages: entry.stages.clone(),
+                found: true,
+            }
+        })
+        .unwrap_or_else(|| Enriched {
             key: key.to_owned(),
-            label,
-            description: entry.description.to_string(),
-            link: entry.link.clone(),
-            id: entry
-                .extra
-                .get("id")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_owned(),
-            stages: entry.stages.clone(),
-            found: true,
-        }
+            label: key.to_owned(),
+            ..Enriched::default()
+        })
     }
 
     /// One field of an entry as `get_vocab_entry(…, field=…)` gives it:
     /// newlines dropped, empty when unset.
     pub fn description(&self, field: &str, key: &str) -> String {
-        self.entry(field, key)
-            .map(|entry| entry.description.replace('\n', ""))
+        self.entry(field, key, |entry| entry.description.replace('\n', ""))
             .unwrap_or_default()
     }
 
     /// The extra key `name` of an entry, as text (`tide.vocab.relation.type`).
     pub fn extra(&self, field: &str, key: &str, name: &str) -> String {
-        self.entry(field, key)
-            .and_then(|entry| {
-                entry
-                    .extra
-                    .get(name)
-                    .and_then(|value| value.as_str().map(str::to_owned))
-            })
-            .unwrap_or_default()
+        self.entry(field, key, |entry| {
+            entry
+                .extra
+                .get(name)
+                .and_then(|value| value.as_str().map(str::to_owned))
+        })
+        .flatten()
+        .unwrap_or_default()
     }
 
     /// The name and description of the stage `id` of `field`.
@@ -359,5 +359,52 @@ impl<'v> Vocab<'v> {
             inverse,
             bidirectional: relation_type == "bidirectional",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An entry is found by its key, a scoped key or its `legacy` key, and shown by its name,
+    /// else its `label`, else the key that was asked for.
+    #[test]
+    fn an_entry_is_found_by_its_key_or_its_legacy_key_and_shown_by_what_names_it() {
+        let text = r#"
+name = "Groups"
+field = "groups"
+key = "id"
+stages = [{ id = "misp" }]
+keys = [
+    { id = "G1", name = "One", legacy = "first" },
+    { id = "G2", name = "Two", legacy = "second", description = "a\nb", link = "https://two.example", "tide.vocab.stages" = ["misp"] },
+    { id = "G3", name = "", label = "Three" },
+    { id = "G4", name = "", label = "" },
+]
+"#;
+        let (vocabularies, errors) = Vocabularies::from_files([("groups.vocab.toml", text)]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let vocab = Vocab::new(&vocabularies);
+        let shown = |key: &str| {
+            let entry = vocab.enrich("groups", key);
+            assert_eq!(entry.key, key);
+            (entry.id, entry.label, entry.found)
+        };
+        let found = |id: &str, label: &str| (id.to_owned(), label.to_owned(), true);
+        assert_eq!(shown("G1"), found("G1", "One"));
+        assert_eq!(shown("misp::G2"), found("G2", "Two"));
+        assert_eq!(shown("second"), found("G2", "Two"));
+        assert_eq!(shown("G3"), found("G3", "Three"));
+        assert_eq!(shown("G4"), found("G4", "G4"));
+        assert_eq!(shown("third"), (String::new(), "third".to_owned(), false));
+
+        let second = vocab.enrich("groups", "second");
+        assert_eq!(second.description, "a\nb");
+        assert_eq!(second.link, "https://two.example");
+        assert_eq!(second.stages, ["misp"]);
+        assert_eq!(vocab.description("groups", "second"), "ab");
+        assert_eq!(vocab.extra("groups", "second", "legacy"), "second");
+        assert_eq!(vocab.extra("groups", "second", "none"), "");
+        assert_eq!(vocab.extra("groups", "third", "legacy"), "");
     }
 }

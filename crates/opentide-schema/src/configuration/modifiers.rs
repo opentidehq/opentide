@@ -35,7 +35,7 @@ use serde_json::Value;
 
 use super::{Finding, Severity};
 use crate::generate::model_schemas::platform_schema;
-use crate::platforms::PlatformId;
+use crate::platforms::{Platform, PlatformId};
 
 mod edit;
 
@@ -556,7 +556,7 @@ impl Reader<'_> {
                         format!(
                             "`{}` is not a field of the {} block{}.",
                             display_path(keys),
-                            shape.platform.spec().label,
+                            Platform::of(shape.platform).label,
                             if fields.is_empty() {
                                 String::new()
                             } else {
@@ -675,7 +675,7 @@ impl Reader<'_> {
                 format!(
                     "`{}` is required by the {} block, so it cannot be unset.",
                     display_path(keys),
-                    shape.platform.spec().label
+                    Platform::of(shape.platform).label
                 ),
             );
             return None;

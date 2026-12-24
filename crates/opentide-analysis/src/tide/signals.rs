@@ -13,7 +13,7 @@ use crate::tide::refs::ObjectRef;
 use crate::tide::yaml_path::YamlCursor;
 use opentide_core::tree::Node;
 use opentide_core::tree::Value;
-use opentide_core::{CompletionItem, Range};
+use opentide_core::{CompletionItem, CompletionKind, Range};
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -718,7 +718,7 @@ pub fn reuse_completions(
                 if !def.severity.is_empty() {
                     detail.push_str(&format!(" · {}", def.severity));
                 }
-                CompletionItem::new(label.clone(), "reference")
+                CompletionItem::new(label.clone(), CompletionKind::Reference)
                     .with_detail(detail)
                     .with_docs(signal_markdown(def))
                     .with_filter_text(format!("{} {label}", def.uuid))
@@ -1135,7 +1135,7 @@ mod tests {
         assert_eq!(items.len(), 1);
         let item = &items[0];
         assert_eq!(item.label, "O1::alpha");
-        assert_eq!(item.kind, "reference");
+        assert_eq!(item.kind, CompletionKind::Reference);
         assert_eq!(item.detail.as_deref(), Some("O1 · Low"));
         assert_eq!(item.insert_text.as_deref(), Some(A));
         assert_eq!(

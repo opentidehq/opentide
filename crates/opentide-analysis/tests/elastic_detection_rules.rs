@@ -20,11 +20,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn rule_files(root: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
+    let entries = fs::read_dir(root).unwrap_or_else(|error| panic!("{}: {error}", root.display()));
+    for entry in entries {
+        let path = entry
+            .unwrap_or_else(|error| panic!("{}: {error}", root.display()))
+            .path();
         if path.is_dir() {
             rule_files(&path, out);
         } else if path.extension().is_some_and(|e| e == "toml") {

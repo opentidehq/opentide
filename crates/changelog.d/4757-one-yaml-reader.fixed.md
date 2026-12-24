@@ -1,0 +1,2 @@
+#### `opentide-core`
+- **A YAML value is read once, by `opentide_core::node::scalar`** ([#4757](https://github.com/opentidehq/opentide/issues/4757)). The loader and the editor's positions use the same reader, proved equal to a reference written from YAML 1.2.2, so the text a diagnostic stands on is the text deploy sends. In a file that does not load yet, an escape such as `\x+1` is no longer read as a character, and a `|+` block of empty lines keeps its line breaks.

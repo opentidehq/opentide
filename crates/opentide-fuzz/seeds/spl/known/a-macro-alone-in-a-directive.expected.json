@@ -1,0 +1,21 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "search CASE(`m`)",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:6 keyword",
+      "0:7-0:11 function.builtin",
+      "0:11-0:12 punctuation.bracket",
+      "0:12-0:15 macro",
+      "0:15-0:16 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

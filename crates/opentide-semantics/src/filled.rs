@@ -157,11 +157,10 @@ proof fn lemma_fed(x: Search, waiting: Waiting, row: Entry, n: nat, ids: ISet<Te
         };
         if let (Some(other), Some(found)) = (at_slot(x, row, i), found) {
             let rows = x.tables[x.slots[x.wanted[i]].step];
+            lemma_last_of(rows, row);
             assert(within(other.tuple, ids)) by {
                 reveal(filled_by);
-                let k = choose|k: int|
-                    0 <= k < rows.len() && (#[trigger] rows[k]).who == row.who && rows[k].key
-                        == row.key;
+                let k = choose|k: int| 0 <= k < rows.len() && #[trigger] rows[k] == other;
                 lemma_one(rows, entry_of(ids), k);
             }
             let grown = found.push(other);

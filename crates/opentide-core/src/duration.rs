@@ -976,6 +976,16 @@ fn push_decimal(out: &mut String, n: u64) {
     proof! { assert(n < 10 ==> decimal_text(n as nat) =~= seq![digit_char((n % 10) as u8)]); }
 }
 
+/// `n` in decimal, without a leading zero, as `u64::to_string` writes it.
+#[verus_spec(r => ensures r@ == decimal_text(n as nat))]
+#[must_use]
+pub fn decimal_of(n: u64) -> String {
+    let mut out = String::new();
+    push_decimal(&mut out, n);
+    proof! { assert(out@ =~= decimal_text(n as nat)); }
+    out
+}
+
 /// `out` with `n`, below 100, written after it as two digits.
 #[verus_spec(requires n < 100, ensures final(out)@ == old(out)@ + pad2(n as nat))]
 fn push_pair(out: &mut String, n: u64) {
@@ -1081,8 +1091,9 @@ pub fn elastic_format(total: u64) -> String {
 /// seconds.
 ///
 /// Proved: `Ok` exactly when the duration is positive and at most
-/// [`ELASTIC_MAX_SECONDS`], and the text reads back as the same seconds:
-/// `elastic_seconds(elastic_date_math(v)) == elastic_seconds(v)`.
+/// [`ELASTIC_MAX_SECONDS`]; the text is the canonical one for those seconds
+/// (`elastic_text`: `PT60M` and `60m` are both `1h`), and it reads back as the
+/// same seconds: `elastic_seconds(elastic_date_math(v)) == elastic_seconds(v)`.
 ///
 /// # Errors
 ///
@@ -1090,6 +1101,7 @@ pub fn elastic_format(total: u64) -> String {
 #[verus_spec(r =>
     ensures
         r is Ok == (elastic_spec(value@, false) is Ok),
+        r matches Ok(text) ==> text@ == elastic_text(elastic_spec(value@, false)->Ok_0 as nat),
         r matches Ok(text) ==> elastic_spec(text@, false) == elastic_spec(value@, false),
 )]
 pub fn elastic_date_math(value: &str) -> Result<String, DurationError> {
@@ -2557,7 +2569,7 @@ pub open spec fn read_spec(text: Seq<char>) -> Option<Schedule> {
 
 /// `decimal_text` writes digits, without a leading zero, that read back as
 /// the number.
-proof fn lemma_decimal_text(n: nat)
+pub proof fn lemma_decimal_text(n: nat)
     ensures
         is_digits(decimal_text(n)),
         dec(decimal_text(n)) == n,
@@ -2990,6 +3002,14 @@ mod tests {
         assert!(
             parts("18446744073709551616é", &[('é', 1)]).is_some_and(|read| read.seconds.is_none())
         );
+    }
+
+    /// `decimal_of` writes what `u64::to_string` writes.
+    #[test]
+    fn decimal_of_is_to_string() {
+        for n in [0, 1, 9, 10, 100, 1_000_007, u64::MAX] {
+            assert_eq!(super::decimal_of(n), n.to_string());
+        }
     }
 
     /// `decimal_u64` reads what `str::parse::<u64>` reads.

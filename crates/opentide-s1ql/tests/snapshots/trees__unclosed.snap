@@ -30,6 +30,6 @@ QUERY@0..18
               ERROR_TOKEN@16..17 "'"
           FIELD@17..18
             IDENT@17..18 "x"
-15..16: the string is never closed: a backslash escapes the character after it, so a string that ends in one backslash escapes its own closing quote
+15..16: a token that cannot be read
 18..18: missing `)` (expected R_PAREN)
 18..18: missing `)` (expected R_PAREN)

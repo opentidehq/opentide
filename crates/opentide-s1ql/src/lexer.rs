@@ -28,19 +28,21 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 /// The rule of `'…'`: a backslash takes the character after it; a line break does not end the
 /// string.
+#[verus_verify]
 pub(crate) const SINGLE: QuoteRule = QuoteRule {
     delim: b'\'',
     escape: Escape::Backslash,
-    stops: ByteSet::none(),
-    unescaped: ByteSet::none(),
+    stops: ByteSet(0),
+    unescaped: ByteSet(0),
 };
 
 /// The rule of `"…"` (and of `$"…"`).
+#[verus_verify]
 pub(crate) const DOUBLE: QuoteRule = QuoteRule {
     delim: b'"',
     escape: Escape::Backslash,
-    stops: ByteSet::none(),
-    unescaped: ByteSet::none(),
+    stops: ByteSet(0),
+    unescaped: ByteSet(0),
 };
 
 /// What the lexer's scans remember of the text (logos's `extras`, fresh for each text).
@@ -406,8 +408,11 @@ fn raw_double(lex: &mut Lexer<'_>) -> bool {
 fn backtick(lex: &mut Lexer<'_>) {
     let from = lex.span().end;
     let rest = lex.source().get(from..).unwrap_or("");
-    let line = rest.find('\n').unwrap_or(rest.len());
-    if let Some(i) = rest.get(..line).and_then(|l| l.find('`')) {
+    // One search for whichever comes first: finding the end of the line on its own reads the rest
+    // of a long line again for every name on it.
+    if let Some(i) = rest.find(['`', '\n'])
+        && rest.as_bytes().get(i) == Some(&b'`')
+    {
         lex.bump(i + 1);
     }
 }

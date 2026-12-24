@@ -11,10 +11,31 @@ use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
 
 const CITE: &str = "https://learn.microsoft.com/en-us/kusto/query/best-practices";
 
-/// One tabular expression as the checks read it: its span, and its
-/// operators (the legacy node name of each, and its span).
+/// Where a [`Pipeline`] is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// A tabular expression, with its own source.
+    Query,
+    /// The subquery of a `fork`, `partition`, `mv-apply` or `facet`.
+    Subquery {
+        /// The operator is the first of its pipeline, so the rows are the
+        /// source's own, which no operator filtered or reshaped before.
+        of_source: bool,
+    },
+}
+
+impl Place {
+    /// The pipeline's rows are a source's own.
+    pub(crate) fn of_source(self) -> bool {
+        matches!(self, Place::Query | Place::Subquery { of_source: true })
+    }
+}
+
+/// One tabular expression, or a subquery, as the checks read it: its span,
+/// and its operators (the legacy node name of each, and its span).
 pub(crate) struct Pipeline {
     pub(crate) span: ByteSpan,
+    pub(crate) place: Place,
     pub(crate) ops: Vec<Op>,
 }
 
@@ -23,6 +44,23 @@ pub(crate) struct Pipeline {
 pub(crate) struct Op {
     pub(crate) kind: &'static str,
     pub(crate) span: ByteSpan,
+    /// It calls a function of the rows' order ([`reads_row_order`]).
+    pub(crate) ordered: bool,
+}
+
+/// The function reads the rows before or after its own, so a filter that calls
+/// it needs the order an operator before it made, and all of its rows.
+pub(crate) fn reads_row_order(function: &str) -> bool {
+    matches!(
+        function,
+        "prev"
+            | "next"
+            | "row_number"
+            | "row_cumsum"
+            | "row_rank_dense"
+            | "row_rank_min"
+            | "row_window_session"
+    )
 }
 
 /// The checks over the pipelines of a query, in source order.
@@ -124,13 +162,34 @@ fn reads_made_column(filter: ByteSpan, expr: ByteSpan, columns: &Columns<'_>) ->
             .column
             .as_ref()
             .and_then(|c| c.made_by)
-            .is_some_and(|made| made.span.end <= filter.start);
+            // A column an operator around a subquery made is there from the
+            // subquery's first operator on.
+            .is_some_and(|made| expr.start <= made.span.start && made.span.end <= filter.start);
         made || source.is_some_and(|s| s.column(&r.name).is_none())
     })
 }
 
 fn is_filter(kind: &str) -> bool {
     matches!(kind, "where_operator" | "filter_operator")
+}
+
+/// The operator picks rows by their place or their number: a filter after it
+/// asks something of the rows picked (`top 1 by TimeGenerated | where EventID
+/// == 4625`: the last event is a failure), and before it picks other rows.
+fn picks_rows(kind: &str) -> bool {
+    matches!(
+        kind,
+        "take_operator"
+            | "limit_operator"
+            | "top_operator"
+            | "top_nested_operator"
+            | "top_hitters_operator"
+            | "sample_distinct_operator"
+            // `scan` steps through the rows, each by the ones before it.
+            | "scan_operator"
+            // `sample`, and other operators the pass reads by name only.
+            | "keyword_operator"
+    )
 }
 
 fn is_narrowing_project(kind: &str) -> bool {
@@ -158,11 +217,15 @@ fn warn_pipeline(
 ) {
     let ops = &pipeline.ops;
     let expr = pipeline.span;
-    if source_is_table(expr, columns)
+    if pipeline.place.of_source()
+        && source_is_table(expr, columns)
         && let Some(first) = ops.first()
         && !is_filter(first.kind)
         && let Some(late) = ops
             .iter()
+            // Past an operator that reads the rows' order (`extend n =
+            // row_number()`), a filter would change what it gives.
+            .take_while(|op| !picks_rows(op.kind) && !op.ordered)
             .find(|op| is_filter(op.kind))
             .filter(|late| !reads_made_column(late.span, expr, columns))
     {
@@ -171,12 +234,16 @@ fn warn_pipeline(
         } else {
             "where"
         };
+        let place = match pipeline.place {
+            Place::Query => "after the table reference",
+            Place::Subquery { .. } => "of its subquery",
+        };
         push(
             out,
             lines,
             codes::KQL_WHERE_NOT_FIRST,
             format!(
-                "`{keyword}` is not the first operator after the table reference; filter before later operators ({CITE})"
+                "`{keyword}` is not the first operator {place}; filter before later operators ({CITE})"
             ),
             late.span.start,
             late.span.end,

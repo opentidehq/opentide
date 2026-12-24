@@ -31,6 +31,7 @@ use std::path::Path;
 use crate::{LineStarts, MemoryWorkspace, Severity as EngineSeverity};
 use indexmap::IndexMap;
 use opentide_schema::objects::platform::graylog::{self, ConfiguredTenant};
+use opentide_schema::platforms::PlatformId;
 use opentide_workspace::diagnostic::ContextValue;
 use opentide_workspace::validate::annotate::relative_path;
 use opentide_workspace::validate::{QueryCheck, QueryFindings, QueryObject};
@@ -38,7 +39,7 @@ use opentide_workspace::{Diagnostic, FileSystem, Severity, Workspace};
 use rayon::prelude::*;
 
 /// Graylog's `configurations` key, and the platform of its queries.
-const GRAYLOG: &str = "graylog";
+const GRAYLOG: &str = PlatformId::Graylog.as_str();
 
 /// The engine's code for a leading `*` or `?` in a Graylog query.
 const LEADING_WILDCARD: &str = "graylog_leading_wildcard";
@@ -390,15 +391,43 @@ impl Profiles {
     /// mark), each checked in its language with its platform's profile.
     pub fn check_object(&self, text: &str) -> Vec<CheckedQuery> {
         let text = universal_newlines(text);
-        let lines = LineStarts::new(&text);
-        let styles = crate::tide::ShownStyles::new(&text);
-        let reports = self
-            .datasets
-            .scope(|| self.with_sysdig(|| crate::analyze_queries(&self.host, &text)));
+        self.checked_queries(&text, None)
+    }
+
+    /// [`Profiles::check_object`] of the text `document` was read from, on
+    /// its tree: the queries checked are those of the document the caller
+    /// checks, which is not parsed again (#4806).
+    pub fn check_document(&self, document: &opentide_core::node::Document) -> Vec<CheckedQuery> {
+        match universal_newlines(document.source()) {
+            Cow::Borrowed(text) => self.checked_queries(text, Some(document)),
+            // The tree's positions are those of the text before its line
+            // endings were rewritten: the rewritten text is parsed.
+            Cow::Owned(text) => self.checked_queries(&text, None),
+        }
+    }
+
+    /// The queries of `text` (its line endings `\n`), read from `document`
+    /// where the caller has the parse of that very text.
+    fn checked_queries(
+        &self,
+        text: &str,
+        document: Option<&opentide_core::node::Document>,
+    ) -> Vec<CheckedQuery> {
+        let reports = self.datasets.scope(|| {
+            self.with_sysdig(|| match document {
+                Some(document) => crate::analyze_queries_parsed(&self.host, document),
+                None => crate::analyze_queries(&self.host, text),
+            })
+        });
+        if reports.is_empty() {
+            return Vec::new();
+        }
+        let lines = LineStarts::new(text);
+        let styles = crate::tide::ShownStyles::new(text);
         let mut checked: Vec<CheckedQuery> = reports
             .into_iter()
             .map(|report| {
-                let (line, column, _, _) = lines.convert(&text, report.range);
+                let (line, column, _, _) = lines.convert(text, report.range);
                 CheckedQuery {
                     platform: report.platform,
                     language: report.language.as_str().to_owned(),
@@ -409,12 +438,12 @@ impl Profiles {
                     findings: report
                         .diagnostics
                         .into_iter()
-                        .map(|diagnostic| finding_in(&text, &lines, &styles, diagnostic))
+                        .map(|diagnostic| finding_in(text, &lines, &styles, diagnostic))
                         .collect(),
                 }
             })
             .collect();
-        self.allow_leading_wildcards(&text, &mut checked);
+        self.allow_leading_wildcards(text, document, &mut checked);
         one_secops_rule(checked)
     }
 
@@ -466,7 +495,12 @@ impl Profiles {
     /// every tenant the rule's Graylog block reaches sets
     /// `allow_leading_wildcard = true`: those servers take a leading `*` or
     /// `?`. With no tenant the code stays an error.
-    fn allow_leading_wildcards(&self, text: &str, checked: &mut [CheckedQuery]) {
+    fn allow_leading_wildcards(
+        &self,
+        text: &str,
+        document: Option<&opentide_core::node::Document>,
+        checked: &mut [CheckedQuery],
+    ) {
         let wildcard = |finding: &Finding| finding.code == LEADING_WILDCARD;
         if !checked
             .iter()
@@ -474,8 +508,16 @@ impl Profiles {
         {
             return;
         }
-        let Ok(document) = opentide_schema::node::load(text) else {
-            return; // an unparsable file keeps every finding
+        let loaded;
+        let document = match document {
+            Some(document) => document,
+            None => match opentide_schema::node::load(text) {
+                Ok(document) => {
+                    loaded = document;
+                    &loaded
+                }
+                Err(_) => return, // an unparsable file keeps every finding
+            },
         };
         let Some(block) = document
             .root_node()
@@ -544,25 +586,19 @@ impl Profiles {
     /// [`Profiles::check_file`] on `text` (its line endings `\n`), whose
     /// parse after its byte-order mark is `document`: the queries and the
     /// blocks are read from that one tree (#1233).
-    fn check_parsed(
-        &self,
-        path: &Path,
-        text: &str,
-        document: &opentide_core::node::Document,
-    ) -> Vec<Finding> {
+    fn check_parsed(&self, text: &str, document: &opentide_core::node::Document) -> Vec<Finding> {
         let lines = LineStarts::new(text);
         let styles = crate::tide::ShownStyles::new(text);
         // The workspace's datasets, on the thread of lint's job (#1142).
-        let (response, blocks) = self.datasets.scope(|| {
+        let (queries, blocks) = self.datasets.scope(|| {
             self.with_sysdig(|| {
                 (
-                    crate::analyze_tide_parsed(&self.host, &path.to_string_lossy(), text, document),
+                    crate::tide_diagnostics_parsed(&self.host, text, document),
                     crate::analyze_blocks_parsed(&self.host, text, document),
                 )
             })
         });
-        response
-            .diagnostics
+        queries
             .into_iter()
             .chain(blocks)
             .map(|diagnostic| finding_in(text, &lines, &styles, diagnostic))
@@ -794,7 +830,7 @@ impl EngineLintQueries {
         // Lint's parse is of the text after its byte-order mark, as the
         // engine reads it; the check's own parse above is the advisories'.
         let checked = match parsed {
-            Some(document) => self.profiles.check_parsed(file, &text, document),
+            Some(document) => self.profiles.check_parsed(&text, document),
             None => self.profiles.check_file(file, &text),
         };
         for item in checked {
@@ -1261,12 +1297,7 @@ fn one_secops_rule(checked: Vec<CheckedQuery>) -> Vec<CheckedQuery> {
 pub struct EngineQueries;
 
 impl QueryCheck for EngineQueries {
-    fn check(
-        &self,
-        ws: &Workspace,
-        objects: &[QueryObject<'_>],
-        as_warnings: bool,
-    ) -> QueryFindings {
+    fn check(&self, ws: &Workspace, objects: Vec<QueryObject>, as_warnings: bool) -> QueryFindings {
         let fs = ws.fs().as_ref();
         let root = ws.root();
         let profiles = Profiles::install(fs, Some(root));
@@ -1278,12 +1309,16 @@ impl QueryCheck for EngineQueries {
         };
         // The engines analyse the objects on every core, each job with the
         // workspace's datasets; the findings are then gathered in the
-        // objects' order.
-        let checked: Vec<Vec<CheckedQuery>> = objects
-            .par_iter()
-            .map(|object| profiles.check_object(object.source))
+        // objects' order. An object's document goes with its job: the trees
+        // are freed while the engines build their catalogs (#1071).
+        let checked: Vec<_> = objects
+            .into_par_iter()
+            .map(|object| {
+                let queries = profiles.check_document(&object.document);
+                (object.path, object.uuid, object.family, queries)
+            })
             .collect();
-        for (object, queries) in objects.iter().zip(checked) {
+        for (path, uuid, family, queries) in &checked {
             let mut shown = None;
             for query in queries {
                 if query.placeholder {
@@ -1296,8 +1331,8 @@ impl QueryCheck for EngineQueries {
                         // Style: lint's queries check.
                         continue;
                     }
-                    let path = shown
-                        .get_or_insert_with(|| relative_path(fs, object.path, root))
+                    let shown_path = shown
+                        .get_or_insert_with(|| relative_path(fs, path, root))
                         .clone();
                     let mut position = IndexMap::new();
                     position.insert("line".to_owned(), number(item.line));
@@ -1309,8 +1344,8 @@ impl QueryCheck for EngineQueries {
                     } else {
                         severity
                     };
-                    let mut diagnostic = engine_diagnostic(item, level, object.path, path)
-                        .object(object.uuid, object.family)
+                    let mut diagnostic = engine_diagnostic(item, level, path, shown_path)
+                        .object(uuid.as_str(), family.as_str())
                         .with("source", ENGINE_SOURCE)
                         .with("language", query.language.as_str())
                         .with("platform", query.platform.as_str())
@@ -2323,7 +2358,7 @@ mod tests {
                     .map(|finding| (finding.code, finding.severity))
                     .collect()
             };
-            let parsed = only(profiles.check_parsed(path, tuning, &document));
+            let parsed = only(profiles.check_parsed(tuning, &document));
             assert_eq!(parsed, only(profiles.check_file(path, tuning)));
             parsed
         };
@@ -2614,13 +2649,13 @@ mod tests {
             },
         )
         .unwrap();
-        let objects: Vec<QueryObject<'_>> = rules
+        let objects: Vec<QueryObject> = rules
             .iter()
             .map(|(path, uuid, text)| QueryObject {
-                path,
-                uuid,
-                family: "rule",
-                source: text,
+                path: path.clone(),
+                uuid: uuid.clone(),
+                family: "rule".to_owned(),
+                document: std::sync::Arc::new(opentide_core::node::load(text).unwrap()),
             })
             .collect();
         // The calling thread's catalog declares the other table: no job sees it.
@@ -2629,7 +2664,7 @@ mod tests {
             ..crate::Catalog::default()
         })
         .unwrap();
-        let found = EngineQueries.check(&ws, &objects, false);
+        let found = EngineQueries.check(&ws, objects, false);
         assert_eq!(found.queries, 64);
         let mut unknown: Vec<String> = found
             .errors
@@ -2702,5 +2737,19 @@ mod tests {
             .map(|(_, (_, uuid, _))| uuid.clone())
             .collect();
         assert_eq!(undeclared, expected, "{:#?}", report.findings);
+    }
+
+    /// The queries are the document's own: its text is not parsed again (#4806).
+    /// A tree that carries no query, under a text that does, shows which is read.
+    #[test]
+    fn a_document_s_queries_are_read_from_its_tree() {
+        let text = "name: A\nconfigurations:\n  sentinel:\n    query: SecurityEvent | where (\n";
+        let profiles =
+            Profiles::install(&opentide_workspace::MemoryFs::new(), Some(Path::new("/ws")));
+        let loaded = opentide_core::node::load(text).unwrap();
+        assert_eq!(profiles.check_document(&loaded).len(), 1);
+        let bare = opentide_core::node::load("name: A\n").unwrap();
+        let other = opentide_core::node::Document::from_tree(text, &bare.root_ref().unwrap());
+        assert_eq!(profiles.check_document(&other), []);
     }
 }

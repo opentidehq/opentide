@@ -1,3 +1,5 @@
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{lemma_encode_utf8_len, lemma_utf8_len_concat, utf8_len};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::iter::IteratorSpec;
@@ -180,6 +182,40 @@ impl<'s> Marks<'s> {
             line: self.line,
             column: self.column,
         }
+    }
+
+    /// Where the char of the last mark starts, in bytes: the text's length
+    /// at its end.
+    #[expect(
+        clippy::needless_as_bytes,
+        reason = "Verus specifies `as_bytes`, not `str::len`"
+    )]
+    #[verus_spec(r =>
+        requires
+            self.wf(),
+        ensures
+            r == utf8_len(self.text().take(self.at() as int)),
+    )]
+    pub(crate) fn byte(&self) -> usize {
+        let length = self.source.as_bytes().len();
+        proof! {
+            let t = self.text@;
+            lemma_encode_utf8_len(t);
+            assert(t.take(t.len() as int) =~= t);
+        }
+        let Some(next) = self.next else {
+            return length;
+        };
+        let rest = self.chars.as_str().as_bytes().len();
+        proof! {
+            let t = self.text@;
+            let k = self.index as int;
+            lemma_encode_utf8_len(t.skip(k + 1));
+            lemma_utf8_len_concat(t.take(k + 1), t.skip(k + 1));
+            assert(t.take(k + 1) + t.skip(k + 1) =~= t);
+            assert(t.take(k + 1).drop_last() =~= t.take(k));
+        }
+        length - rest - next.len_utf8()
     }
 
     /// The mark of the end of the stream (`Mark::is_stream_end`): where

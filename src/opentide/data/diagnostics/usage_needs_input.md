@@ -6,7 +6,7 @@ Exit 2, as `failure.code`. Raised under `--json`, without a terminal, or when a 
 
 ## Example
 
-```text
+```bash
 opentide --json setup
 ```
 

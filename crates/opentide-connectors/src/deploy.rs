@@ -6,9 +6,11 @@
 //! The builders are pure: they compile and encode, and send nothing.
 
 pub mod adopt;
+pub(crate) mod body;
 pub mod driver;
 pub mod listing;
 pub mod outcome;
+mod window;
 
 use opentide_compile::Json;
 use opentide_compile::compiler::{

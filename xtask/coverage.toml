@@ -1,6 +1,6 @@
 # Line-coverage gates per workspace crate: plan §5.4 "Strength" (UC-X.2, #844),
 # as `cargo xtask coverage gate` enforces them in the `coverage` workflow
-# (.github/workflows/coverage.yml) on every pull request and push.
+# (.github/workflows/coverage.yml), nightly and on Run workflow.
 #
 # One cargo-llvm-cov build (`show-env`) runs the workspace's Rust tests
 # (`cargo nextest run --workspace --profile ci`), the Python suite, which
@@ -12,8 +12,8 @@
 # none of whose lines the run measured fails.
 #
 # One declaration is not an exclusion: a `[[ghost]]` entry (`crate`, `reason`)
-# names a crate that holds only Verus ghost code, which a normal build erases,
-# so no run can measure a line of it. It passes only while the run measures no
+# names a crate with no code to run (only Verus ghost code, which a normal build
+# erases, or none), so no run can measure a line of it. It passes only while the run measures no
 # line of code for it, and fails the moment one is measured: a crate that grew
 # executable code loses its entry and takes a gate. A ghost entry that also has
 # a `[[gate]]`, is repeated, or names a non-member is an error.
@@ -65,6 +65,10 @@ reason = "only Verus ghost code, which a normal build erases: no line to measure
 crate = "opentide-semantics"
 reason = "only Verus specifications (#4515), which a normal build erases: no line to measure"
 
+[[ghost]]
+crate = "opentide-ci-anchor"
+reason = "no code: its manifest turns on the features CI's test shards build with"
+
 # Fuzz reach (#2763, epic #2759): `cargo xtask coverage gate --fuzz reach.json
 # [--previous old.json]` holds the lines the replay of opentide-fuzz's saved
 # inputs reaches (`cargo xtask coverage fuzz`, run by the nightly) to these.
@@ -74,7 +78,7 @@ reason = "only Verus specifications (#4515), which a normal build erases: no lin
 # - `floor`: each crate's reach in percent of its lines, the first measured
 #   value (2026-12-05, seeds and regressions only, no grown corpus) rounded
 #   down. A floor only rises: raise it in the change that raises the reach.
-#   `cargo xtask fuzz-floors --base <rev>` (a step of the `wiring` job, #2891)
+#   `cargo xtask fuzz-floors --base <rev>` (a step of the `rust-tests` job, #2891)
 #   compares this table, `ratchet` (a larger one loosens the gate) and
 #   fuzz.toml's `floor_inputs` with the base branch's
 #   and fails a pull request that lowers one, unless it is labelled

@@ -5,6 +5,7 @@ use super::*;
 use crate::check::{FIELD_SETS_PREPARED, field_near_miss};
 use crate::event_types::{CodeSet, EventCodes, MACRO_PARSES, MACRO_RESOLUTIONS, evt_num_invariant};
 use crate::loader::{Expanded, expand_lists, leading_bool_op, resolve_list};
+use opentide_core::CompletionKind;
 
 /// The prepared names suggest what preparing them per call suggested,
 /// for every source and a source the catalog does not list, over typos
@@ -2554,7 +2555,11 @@ fn with_a_snapshot_hover_shows_each_tenants_definition() {
 
 /// What completion offers of `kind` at the end of `text`: label, detail and
 /// documentation.
-fn offered(ctx: &Context, text: &str, kind: &str) -> Vec<(String, Option<String>, Option<String>)> {
+fn offered(
+    ctx: &Context,
+    text: &str,
+    kind: CompletionKind,
+) -> Vec<(String, Option<String>, Option<String>)> {
     completions(text, text.len(), ctx)
         .into_iter()
         .filter(|i| i.kind == kind)
@@ -2569,7 +2574,7 @@ fn offered(ctx: &Context, text: &str, kind: &str) -> Vec<(String, Option<String>
 fn with_a_snapshot_completion_offers_what_every_tenant_defines() {
     let (one, two) = eu3_and_us2();
     assert_eq!(
-        offered(&two, "proc.name = x and ", "macro"),
+        offered(&two, "proc.name = x and ", CompletionKind::Macro),
         [(
             "shared".to_owned(),
             Some("macro (defined differently by the tenants)".to_owned()),
@@ -2577,7 +2582,7 @@ fn with_a_snapshot_completion_offers_what_every_tenant_defines() {
         )]
     );
     assert_eq!(
-        offered(&one, "proc.name = x and ", "macro"),
+        offered(&one, "proc.name = x and ", CompletionKind::Macro),
         [
             (
                 "shared".to_owned(),
@@ -2592,7 +2597,7 @@ fn with_a_snapshot_completion_offers_what_every_tenant_defines() {
         ]
     );
     assert_eq!(
-        offered(&two, "proc.name in (", "variable"),
+        offered(&two, "proc.name in (", CompletionKind::Variable),
         [(
             "tenant_bins".to_owned(),
             Some("list (snapshot of tenants `eu3`, `us2`)".to_owned()),
@@ -2609,7 +2614,7 @@ fn with_a_snapshot_completion_offers_what_every_tenant_defines() {
         ("us2", defining(&[], &[("both", &["b"])])),
     ]);
     let labels = |ctx: &Context| -> Vec<String> {
-        offered(ctx, "proc.name in (", "variable")
+        offered(ctx, "proc.name in (", CompletionKind::Variable)
             .into_iter()
             .map(|(label, detail, _)| format!("{label}: {}", detail.unwrap_or_default()))
             .collect()
@@ -2625,7 +2630,7 @@ fn with_a_snapshot_completion_offers_what_every_tenant_defines() {
     block
         .macros
         .insert("shared".to_owned(), "proc.name = mine".to_owned());
-    let mine = offered(&block, "proc.name = x and ", "macro");
+    let mine = offered(&block, "proc.name = x and ", CompletionKind::Macro);
     assert_eq!(mine.len(), 1, "{mine:?}");
     assert_eq!(mine[0].1.as_deref(), Some("macro (this block)"));
     // Without a snapshot: the bundled defaults.
@@ -2634,12 +2639,12 @@ fn with_a_snapshot_completion_offers_what_every_tenant_defines() {
         ..Context::default()
     };
     assert!(
-        offered(&none, "proc.name = x and spawned_p", "macro")
+        offered(&none, "proc.name = x and spawned_p", CompletionKind::Macro)
             .iter()
             .any(|(label, ..)| label == "spawned_process")
     );
     assert!(
-        offered(&none, "proc.name in (shell_b", "variable")
+        offered(&none, "proc.name in (shell_b", CompletionKind::Variable)
             .iter()
             .any(|(label, ..)| label == "shell_binaries")
     );
@@ -3300,7 +3305,7 @@ fn an_append_without_a_base_defines_nothing() {
         vec![("eu3", defining(&[("ws_a", "proc.name = y")], &[]))],
         None,
     );
-    let macros = offered(&snap, "proc.name = x and ws_", "macro");
+    let macros = offered(&snap, "proc.name = x and ws_", CompletionKind::Macro);
     assert_eq!(macros.len(), 1, "{macros:?}");
     assert_ne!(macros[0].1.as_deref(), Some("macro (workspace definition)"));
 }
@@ -3433,7 +3438,7 @@ fn completion_offers_the_names_all_the_rules_tenants_have() {
         entry(Macro, "spawned_process", &["eu3", "us2"]),
     ];
     let ctx = workspace_ctx(defs.clone(), &["eu3", "us2"], Vec::new(), None);
-    let macros = offered(&ctx, "proc.name = x and ", "macro");
+    let macros = offered(&ctx, "proc.name = x and ", CompletionKind::Macro);
     assert!(
         macros.contains(&(
             "ws_macro".to_owned(),
@@ -3452,7 +3457,7 @@ fn completion_offers_the_names_all_the_rules_tenants_have() {
         1
     );
     assert_eq!(
-        offered(&ctx, "fd.sip in (ws_", "variable"),
+        offered(&ctx, "fd.sip in (ws_", CompletionKind::Variable),
         [(
             "ws_ips".to_owned(),
             Some("list (workspace definition)".to_owned()),
@@ -3462,7 +3467,7 @@ fn completion_offers_the_names_all_the_rules_tenants_have() {
     // eu3 alone has ws_eu3.
     let eu3 = workspace_ctx(defs.clone(), &["eu3", "us2"], Vec::new(), Some(&["eu3"]));
     assert!(
-        offered(&eu3, "proc.name = x and ws_", "macro")
+        offered(&eu3, "proc.name = x and ws_", CompletionKind::Macro)
             .iter()
             .any(|(label, ..)| label == "ws_eu3")
     );
@@ -3488,13 +3493,13 @@ fn completion_offers_the_names_all_the_rules_tenants_have() {
         ],
         None,
     );
-    let offered_macros = offered(&snap, "proc.name = x and ws_m", "macro");
+    let offered_macros = offered(&snap, "proc.name = x and ws_m", CompletionKind::Macro);
     assert_eq!(offered_macros.len(), 1, "{offered_macros:?}");
     assert_eq!(
         offered_macros[0].1.as_deref(),
         Some("macro (workspace definition)")
     );
-    let lists = offered(&snap, "fd.sip in (ws_", "variable");
+    let lists = offered(&snap, "fd.sip in (ws_", CompletionKind::Variable);
     assert_eq!(lists.len(), 1, "{lists:?}");
     assert_eq!(lists[0].1.as_deref(), Some("list (workspace definition)"));
 }
@@ -3795,16 +3800,19 @@ fn completion_hides_a_name_the_block_defines_or_a_tenant_lacks() {
         .insert("ws_block".to_owned(), vec!["x".to_owned()]);
     ctx.macros
         .insert("ws_block_m".to_owned(), "proc.name = x".to_owned());
-    let workspace_names = |text: &str, kind: &str| -> Vec<String> {
+    let workspace_names = |text: &str, kind: CompletionKind| -> Vec<String> {
         offered(&ctx, text, kind)
             .into_iter()
             .filter(|(_, detail, _)| detail.as_deref().is_some_and(|d| d.contains("workspace")))
             .map(|(label, ..)| label)
             .collect()
     };
-    assert_eq!(workspace_names("fd.sip in (ws_", "variable"), ["ws_both"]);
     assert_eq!(
-        workspace_names("proc.name = x and ws_", "macro"),
+        workspace_names("fd.sip in (ws_", CompletionKind::Variable),
+        ["ws_both"]
+    );
+    assert_eq!(
+        workspace_names("proc.name = x and ws_", CompletionKind::Macro),
         ["ws_both_m"]
     );
 }

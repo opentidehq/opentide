@@ -4,6 +4,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "support/stand.rs"]
+mod shared;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,33 +14,12 @@ use opentide_connectors::connector::TenantContext;
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::pace::{Clock, Pacer};
 use opentide_connectors::sysdig_catalog::{self, Progress};
-use opentide_connectors::{ConnectorError, Environment, HttpClient, Tenant};
+use opentide_connectors::{Environment, HttpClient, Tenant};
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// A clock that sleeps by moving its time, and records each sleep.
-#[derive(Default)]
-struct Recorded {
-    now: Mutex<Duration>,
-    slept: Mutex<Vec<Duration>>,
-}
-
-impl Clock for Recorded {
-    fn now(&self) -> Duration {
-        *self.now.lock().unwrap()
-    }
-
-    fn sleep<'a>(
-        &'a self,
-        duration: Duration,
-        _cancel: &'a CancellationToken,
-    ) -> opentide_connectors::connector::BoxFuture<'a, Result<(), ConnectorError>> {
-        *self.now.lock().unwrap() += duration;
-        self.slept.lock().unwrap().push(duration);
-        Box::pin(async { Ok(()) })
-    }
-}
+use shared::Recorded;
 
 struct Stand {
     server: MockServer,

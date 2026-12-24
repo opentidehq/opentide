@@ -3,7 +3,7 @@
 //! section 9).
 //!
 //! Specifications and lemmas only. A normal build erases them, and nothing
-//! here runs. `opentide-mir` is proved against these definitions, and they
+//! here runs. The crate `opentide-mir` is proved against these definitions, and they
 //! are a crate of their own so that no change to that code can also change
 //! what is proved about it.
 //!

@@ -17,9 +17,17 @@ use opentide_connectors::runtime::block_on;
 use opentide_connectors::sysdig::{
     self, Action, Client, IdChange, PolicyIndex, RuleDeploy, RuleOutcome,
 };
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use opentide_workspace::state::sysdig::Recorded;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
+
+/// The permit to delete the rule *id*, on this caller's word.
+fn permit(id: &str) -> DeletePermit {
+    Clearance::by_caller()
+        .permit(id, Identity::Recorded)
+        .unwrap()
+}
 
 const TOKEN: (&str, &str) = ("SYSDIG_SECURE_API_TOKEN", "sysdig-test-token-only");
 const NAME: &str = "Shell in container (opentide)";
@@ -32,8 +40,8 @@ struct Held {
     policies: BTreeMap<i64, Value>,
     /// Policies the listing names that answer `404` by id (deleted since).
     gone: BTreeSet<i64>,
-    /// Policies whose `PUT` answers `500`.
-    broken: BTreeSet<i64>,
+    /// Policies whose `PUT` answers this status.
+    broken: BTreeMap<i64, u16>,
     /// `DELETE`s refused `400` whatever the policies hold (a policy joined
     /// the rule after it was listed).
     joined_meanwhile: u32,
@@ -150,8 +158,8 @@ impl wiremock::Respond for Stand {
             }
             return match verb {
                 "GET" => ResponseTemplate::new(200).set_body_json(&held.policies[&id]),
-                "PUT" if held.broken.contains(&id) => {
-                    ResponseTemplate::new(500).set_body_string(r#"{"message":"down"}"#)
+                "PUT" if held.broken.contains_key(&id) => {
+                    ResponseTemplate::new(held.broken[&id]).set_body_string(r#"{"message":"down"}"#)
                 }
                 "PUT" => {
                     let mut taken = body();
@@ -257,10 +265,17 @@ fn tenant(
     server: &wiremock::MockServer,
     setup: &str,
 ) -> (opentide_connectors::Tenant, opentide_connectors::HttpClient) {
+    tenant_at(&server.uri(), setup)
+}
+
+/// The tenant at *url*, its setup's policies *setup* (ids as TOML).
+fn tenant_at(
+    url: &str,
+    setup: &str,
+) -> (opentide_connectors::Tenant, opentide_connectors::HttpClient) {
     let env = opentide_connectors::Environment::from_pairs([(TOKEN.0, TOKEN.1)]);
     let setup: opentide_core::json::Object = toml::from_str(&format!(
-        "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n{setup}",
-        server.uri()
+        "url = \"{url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n{setup}"
     ))
     .unwrap();
     let tenant = opentide_connectors::Tenant::from_setup(
@@ -469,11 +484,7 @@ fn a_delete_leaves_every_holding_policy_first() {
     let stand = Stand::new(&[(101, &[NAME]), (102, &[]), (104, &[NAME, "Other"])]);
     let (outcomes, requests) = deploy(
         &stand,
-        &[rule(
-            Action::Delete("42".to_owned()),
-            &[102],
-            recorded(&[101]),
-        )],
+        &[rule(Action::Delete(permit("42")), &[102], recorded(&[101]))],
     );
     let outcome = &outcomes[0];
     assert_eq!(outcome.failure, None);
@@ -503,7 +514,7 @@ fn a_tuning_delete_leaves_the_policies_of_the_rule_it_tunes_alone() {
         tuning["version"] = 1.into();
         held.rules.insert(50, tuning);
     });
-    let mut tuning = rule(Action::Delete("50".to_owned()), &[], None);
+    let mut tuning = rule(Action::Delete(permit("50")), &[], None);
     tuning.name = "Base rule".to_owned();
     tuning.tuning = true;
     tuning.body = serde_json::to_vec(&rule_body("Base rule", true)).unwrap();
@@ -531,7 +542,7 @@ fn a_delete_whose_name_another_rule_holds_fails_with_nothing_written() {
         });
         let (outcomes, requests) = deploy(
             &stand,
-            &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
+            &[rule(Action::Delete(permit("42")), &[], recorded(&[101]))],
         );
         let outcome = &outcomes[0];
         assert_eq!(outcome.state, IdChange::Keep, "{origin}");
@@ -579,7 +590,7 @@ fn a_delete_looks_the_name_up_again_whatever_the_run_kept() {
         other["id"] = 60.into();
         held.rules.insert(60, other);
     }));
-    let delete = rule(Action::Delete("42".to_owned()), &[], recorded(&[101]));
+    let delete = rule(Action::Delete(permit("42")), &[], recorded(&[101]));
     let deleted = block_on(client.deploy(&delete)).unwrap().unwrap();
     let failure = deleted.failure.unwrap();
     assert_eq!(failure.code, "sysdig_rule_name_taken");
@@ -619,7 +630,7 @@ fn a_delete_whose_name_only_a_tuning_shares_retires_the_rule() {
     });
     let (outcomes, _) = deploy(
         &stand,
-        &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
+        &[rule(Action::Delete(permit("42")), &[], recorded(&[101]))],
     );
     assert_eq!(outcomes[0].failure, None);
     assert_eq!(outcomes[0].state, IdChange::Forget);
@@ -641,7 +652,7 @@ fn a_delete_whose_name_lookup_fails_writes_nothing() {
         let stand = Stand::new(&[(101, &[NAME])]).with(|held| held.lookup = Some(answer));
         let (outcomes, requests) = deploy(
             &stand,
-            &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
+            &[rule(Action::Delete(permit("42")), &[], recorded(&[101]))],
         );
         let outcome = &outcomes[0];
         assert_eq!(outcome.state, IdChange::Keep);
@@ -667,7 +678,7 @@ fn a_delete_refused_as_in_use_fails_with_its_code() {
     let stand = Stand::new(&[(101, &[])]).with(|held| held.joined_meanwhile = 1);
     let (outcomes, _) = deploy(
         &stand,
-        &[rule(Action::Delete("42".to_owned()), &[], recorded(&[]))],
+        &[rule(Action::Delete(permit("42")), &[], recorded(&[]))],
     );
     let outcome = &outcomes[0];
     assert_eq!(outcome.state, IdChange::Keep);
@@ -682,20 +693,23 @@ fn a_delete_refused_as_in_use_fails_with_its_code() {
     assert!(stand.has_rule(42));
 }
 
-/// A join that fails part-way records what landed: the created rule, in the
-/// policies it joined before the failure.
+/// A join that fails part-way records the created rule in the policies it
+/// joined before, and in the one whose write a `500` answered: it may have
+/// landed (#4783). One the tenant refused did not.
 #[test]
 fn a_failed_join_records_the_policies_that_landed() {
-    let stand = Stand::new(&[(101, &[]), (102, &[])]).with(|held| {
-        held.broken.insert(102);
-        // A create's name must be free (the preflight, #3451).
-        held.rules.remove(&42);
-    });
-    let (outcomes, _) = deploy(&stand, &[rule(Action::Create, &[101, 102], None)]);
-    let outcome = &outcomes[0];
-    assert_eq!(outcome.state, IdChange::Record("43".to_owned()));
-    assert_eq!(policies_of(outcome), Some(vec![101]));
-    assert_eq!(outcome.failure.as_ref().unwrap().status, Some(500));
+    for (status, policies) in [(500, &[101, 102][..]), (400, &[101]), (422, &[101])] {
+        let stand = Stand::new(&[(101, &[]), (102, &[])]).with(|held| {
+            held.broken.insert(102, status);
+            // A create's name must be free (the preflight, #3451).
+            held.rules.remove(&42);
+        });
+        let (outcomes, _) = deploy(&stand, &[rule(Action::Create, &[101, 102], None)]);
+        let outcome = &outcomes[0];
+        assert_eq!(outcome.state, IdChange::Record("43".to_owned()));
+        assert_eq!(policies_of(outcome), Some(policies.to_vec()), "{status}");
+        assert_eq!(outcome.failure.as_ref().unwrap().status, Some(status));
+    }
 }
 
 /// A create records the rule in no policy before it joins any, then the
@@ -727,7 +741,7 @@ fn a_run_decides_from_its_one_listing_and_its_own_writes() {
         &stand,
         &[
             rule(update(), &[102], recorded(&[101])),
-            rule(Action::Delete("42".to_owned()), &[], recorded(&[102])),
+            rule(Action::Delete(permit("42")), &[], recorded(&[102])),
         ],
     );
     assert_eq!(outcomes[1].failure, None);
@@ -786,7 +800,7 @@ fn a_delete_of_a_rule_sysdig_no_longer_has_writes_nothing_and_is_gone() {
         });
         let (outcomes, requests) = deploy(
             &stand,
-            &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
+            &[rule(Action::Delete(permit("42")), &[], recorded(&[101]))],
         );
         let outcome = &outcomes[0];
         assert_eq!(outcome.failure, None, "{other}");
@@ -824,7 +838,7 @@ fn a_delete_of_a_rule_the_read_answers_retires_it() {
     let stand = Stand::new(&[(101, &[NAME])]);
     let (outcomes, requests) = deploy(
         &stand,
-        &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
+        &[rule(Action::Delete(permit("42")), &[], recorded(&[101]))],
     );
     let outcome = &outcomes[0];
     assert_eq!(outcome.failure, None);
@@ -862,7 +876,7 @@ fn a_delete_whose_read_says_404_but_the_lookup_lists_the_id_fails() {
     let stand = Stand::new(&[(101, &[NAME])]).with(|held| held.read = Some(not_found()));
     let (outcomes, requests) = deploy(
         &stand,
-        &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
+        &[rule(Action::Delete(permit("42")), &[], recorded(&[101]))],
     );
     let outcome = &outcomes[0];
     assert_eq!(outcome.state, IdChange::Keep);
@@ -922,7 +936,7 @@ fn a_delete_the_tenant_does_not_confirm_gone_fails_and_writes_nothing() {
         });
         let (outcomes, requests) = deploy(
             &stand,
-            &[rule(Action::Delete("42".to_owned()), &[], recorded(&[101]))],
+            &[rule(Action::Delete(permit("42")), &[], recorded(&[101]))],
         );
         let outcome = &outcomes[0];
         assert_eq!(outcome.state, IdChange::Keep, "{message}");
@@ -1021,11 +1035,141 @@ fn the_deployer_hands_back_the_binding_to_record() {
     assert_eq!(stand.holding(NAME), [102]);
 }
 
-/// A failed deploy's partial carries the binding as far as it got.
+/// The policies any other entry of deployment state names for the rule count
+/// as recorded (#4780, #4781): it leaves those the block does not name. What
+/// is known of another rule, or of this one under another name, is not its.
+#[test]
+fn a_rule_leaves_every_policy_deployment_state_knows_it_in() {
+    let stand = Stand::new(&[
+        (101, &[NAME]),
+        (102, &[]),
+        (103, &[NAME]),
+        (104, &[NAME]),
+        (105, &[NAME]),
+    ]);
+    let named = |name: &str, policy: i64| {
+        opentide_workspace::state::sysdig::Recorded::new(name, vec![policy])
+    };
+    let request = DeployRequest::new(
+        "42",
+        Operation::Update,
+        serde_json::to_vec(&rule_body(NAME, false)).unwrap(),
+    )
+    .with_policies(Some(vec!["102".to_owned()]))
+    .with_recorded(recorded(&[101]))
+    .with_policies_known(vec![
+        ("42".to_owned(), named(NAME, 103)),
+        ("41".to_owned(), named(NAME, 104)),
+        ("42".to_owned(), named("Earlier", 105)),
+    ]);
+    let done = through_deployer(&stand, "", request).unwrap();
+    assert_eq!(done.sysdig().unwrap().recorded, recorded(&[102]).unwrap());
+    assert_eq!(stand.holding(NAME), [102, 104, 105]);
+}
+
+/// A run that cannot write the shard records of the shard's rule only the
+/// policies it put it in: one a person did is production's to adopt, since the
+/// change may close (#4780). Any other run adopts it.
+#[test]
+fn a_pull_request_does_not_record_what_a_person_joined_productions_rule_to() {
+    let request = || {
+        DeployRequest::new(
+            "42",
+            Operation::Update,
+            serde_json::to_vec(&rule_body(NAME, false)).unwrap(),
+        )
+        .with_policies(Some(vec!["102".to_owned(), "103".to_owned()]))
+        .with_recorded(recorded(&[101]))
+    };
+    let kept = || {
+        let warning =
+            opentide_connectors::connector::DeployWarning::new("deployment_state_shard_kept", "");
+        request().keeping_bound(warning)
+    };
+    for (request, policies) in [
+        (request(), &[102, 103][..]),
+        (kept().with_shard_bound("42"), &[103]),
+        // The change's own copy.
+        (kept().with_shard_bound("40"), &[102, 103]),
+    ] {
+        let stand = Stand::new(&[(101, &[NAME]), (102, &[NAME]), (103, &[])]);
+        let done = through_deployer(&stand, "", request).unwrap();
+        assert_eq!(done.sysdig().unwrap().recorded.policies, policies);
+        assert_eq!(stand.holding(NAME), [102, 103]);
+    }
+}
+
+/// The address of a relay to *server* that cuts the end off the answer to
+/// every `PUT`, which *server* has taken by then.
+fn cutting_puts(server: std::net::SocketAddr) -> String {
+    use std::io::{Read as _, Write as _};
+    let relay = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", relay.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in relay.incoming().flatten() {
+            let (mut asked, mut byte) = (Vec::new(), [0]);
+            while !asked.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
+                asked.push(byte[0]);
+            }
+            let head = String::from_utf8(asked).unwrap().to_ascii_lowercase();
+            let length = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: "))
+                .map_or(0, |length| length.parse().unwrap());
+            let mut body = vec![0; length];
+            stream.read_exact(&mut body).unwrap();
+            // The method and the path are compared as they were sent.
+            let (line, headers) = head.split_once("\r\n").unwrap();
+            let line = line.replacen(" http/", " HTTP/", 1);
+            let (method, rest) = line.split_once(' ').unwrap();
+            let method = method.to_ascii_uppercase();
+            let mut up = std::net::TcpStream::connect(server).unwrap();
+            write!(up, "{method} {rest}\r\nconnection: close\r\n{headers}").unwrap();
+            up.write_all(&body).unwrap();
+            let mut answer = Vec::new();
+            up.read_to_end(&mut answer).unwrap();
+            if method == "PUT" {
+                answer.truncate(answer.len() - 5);
+            }
+            stream.write_all(&answer).unwrap();
+        }
+    });
+    url
+}
+
+/// #4783: a join whose answer is cut off after its status may have landed, so
+/// the failed deploy records it, though the deploy did nothing else.
+#[test]
+fn a_join_whose_answer_is_cut_off_is_recorded() {
+    let stand = Stand::new(&[(101, &[])]);
+    let (_rt, server) = stand.serve();
+    let (tenant, http) = tenant_at(&cutting_puts(*server.address()), "");
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let request = DeployRequest::new(
+        "42",
+        Operation::Update,
+        serde_json::to_vec(&rule_body(NAME, false)).unwrap(),
+    )
+    .with_policies(Some(vec!["101".to_owned()]))
+    .with_recorded(recorded(&[]));
+    let platform = sysdig::Sysdig::default();
+    let deployed = block_on(platform.deployer().unwrap().deploy(cx, &request)).unwrap();
+    let error = deployed.unwrap_err();
+    assert_eq!(stand.holding(NAME), [101]);
+    let binding = error.partial.as_deref().unwrap().sysdig().unwrap();
+    assert_eq!(binding.recorded.policies, [101]);
+}
+
+/// A failed deploy's partial carries the binding as far as it may have got.
 #[test]
 fn a_failed_deploy_hands_back_the_binding_it_reached() {
     let stand = Stand::new(&[(101, &[]), (102, &[])]).with(|held| {
-        held.broken.insert(102);
+        held.broken.insert(102, 500);
         // A create's name must be free (the preflight, #3451).
         held.rules.remove(&42);
     });
@@ -1040,15 +1184,15 @@ fn a_failed_deploy_hands_back_the_binding_it_reached() {
     assert_eq!(partial.remote_id.as_deref(), Some("43"));
     let binding = partial.sysdig().unwrap();
     assert_eq!(binding.id, "43");
-    assert_eq!(binding.recorded.policies, [101]);
+    assert_eq!(binding.recorded.policies, [101, 102]);
 }
 
 /// An update that fails at a join leaves no new id, warning or event: its
-/// partial still carries the binding, the policies joined before included.
+/// partial still carries the binding, with the policies it is or may be in.
 #[test]
 fn a_failed_update_hands_back_the_binding_alone() {
     let stand = Stand::new(&[(101, &[]), (102, &[])]).with(|held| {
-        held.broken.insert(102);
+        held.broken.insert(102, 500);
     });
     let request = DeployRequest::new(
         "42",
@@ -1063,7 +1207,7 @@ fn a_failed_update_hands_back_the_binding_alone() {
     assert_eq!(partial.warnings, []);
     let binding = partial.sysdig().unwrap();
     assert_eq!(binding.id, "42");
-    assert_eq!(binding.recorded.policies, [101]);
+    assert_eq!(binding.recorded.policies, [101, 102]);
 }
 
 /// A `400` on the delete for another reason keeps its own failure, not
@@ -1073,7 +1217,7 @@ fn a_delete_refused_for_another_reason_is_not_in_use() {
     let stand = Stand::new(&[(101, &[])]).with(|held| held.refused = true);
     let (outcomes, _) = deploy(
         &stand,
-        &[rule(Action::Delete("42".to_owned()), &[], recorded(&[]))],
+        &[rule(Action::Delete(permit("42")), &[], recorded(&[]))],
     );
     let failure = outcomes[0].failure.as_ref().unwrap();
     assert_ne!(failure.code, "sysdig_rule_in_use");

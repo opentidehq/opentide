@@ -106,6 +106,7 @@ use serde::Deserialize;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
+use super::extent::{Extent, Parts};
 use super::kql::chunks;
 use super::{
     Backtester, Bin, Bins, BinsRequest, Clock, Limits, NativeAlerts, NativeRequest, Rows,
@@ -589,7 +590,7 @@ impl CrowdstrikeBacktest {
             };
             let cancelled = status.cancelled.as_ref().is_some_and(Json::is_true);
             let done = status.done.as_ref().is_some_and(Json::is_true);
-            let said = !status.messages.is_empty();
+            let said = !status.messages.is_empty() || !status.warnings.is_empty();
             // The job counted more events than it sent: the server capped it.
             let capped = status
                 .meta
@@ -601,8 +602,7 @@ impl CrowdstrikeBacktest {
                 return Ok((
                     Done {
                         events: seen,
-                        partial: true,
-                        truncated: false,
+                        extent: Extent::of(true, false),
                     },
                     true,
                 ));
@@ -611,8 +611,10 @@ impl CrowdstrikeBacktest {
                 return Ok((
                     Done {
                         events: seen,
-                        partial: said,
-                        truncated: capped,
+                        extent: Extent::of(
+                            !crate::completeness::crowdstrike(false, said).is_complete(),
+                            capped,
+                        ),
                     },
                     false,
                 ));
@@ -659,9 +661,11 @@ impl CrowdstrikeBacktest {
         build: impl Fn(usize) -> Option<String>,
     ) -> Result<Done, ConnectorError> {
         let tenant = &cx.tenant.label.tenant;
-        let mut joined = Done::default();
-        for part in chunks(span, chunk) {
-            let budget = MAX_LEN - joined.events.len();
+        let mut events = Vec::new();
+        let parts = chunks(span, chunk);
+        let mut read = Parts::new(parts.len());
+        for part in parts {
+            let budget = MAX_LEN - events.len();
             let text = build(budget).ok_or_else(|| unplaceable(tenant))?;
             let mut done = self.job(cx, &text, part).await?;
             // Half-open `[start, end)`: an event on the boundary belongs to
@@ -670,17 +674,19 @@ impl CrowdstrikeBacktest {
             done.events.retain(|event| {
                 cell_time(event.get(time_field)).is_none_or(|at| part.start <= at && at < part.end)
             });
-            joined.partial |= done.partial;
-            joined.truncated |= done.truncated;
             if done.events.len() > budget {
                 done.events.truncate(budget);
-                joined.events.append(&mut done.events);
-                joined.truncated = true;
+                events.append(&mut done.events);
+                read.add(done.extent.and(Extent::cut()));
                 break;
             }
-            joined.events.append(&mut done.events);
+            events.append(&mut done.events);
+            read.add(done.extent);
         }
-        Ok(joined)
+        Ok(Done {
+            events,
+            extent: read.extent(),
+        })
     }
 
     async fn read_rows(
@@ -711,8 +717,8 @@ impl CrowdstrikeBacktest {
             .collect::<Result<Vec<_>, ConnectorError>>()?;
         Ok(Rows {
             observations,
-            truncated: done.truncated,
-            partial: done.partial,
+            truncated: done.extent.truncated(),
+            partial: done.extent.partial(),
         })
     }
 
@@ -748,8 +754,8 @@ impl CrowdstrikeBacktest {
             .collect::<Result<Vec<_>, ConnectorError>>()?;
         Ok(Bins {
             bins,
-            truncated: done.truncated,
-            partial: done.partial,
+            truncated: done.extent.truncated(),
+            partial: done.extent.partial(),
         })
     }
 }
@@ -799,21 +805,19 @@ enum Sent {
 }
 
 /// What a job came to: its events and how far they can be trusted.
-#[derive(Default)]
 struct Done {
     events: Vec<Json>,
-    /// The tenant cancelled the job, or said something beside its events.
-    partial: bool,
-    /// A limit cut the job (its time, the request's, a `504`).
-    truncated: bool,
+    /// `partial`: the tenant cancelled the job, or said something beside its
+    /// events. `truncated`: a limit cut the job (its time, the request's, a
+    /// `504`).
+    extent: Extent,
 }
 
 impl Done {
     fn cut(events: Vec<Json>) -> Self {
         Self {
             events,
-            partial: false,
-            truncated: true,
+            extent: Extent::cut(),
         }
     }
 }
@@ -837,6 +841,8 @@ struct Status {
     events: Vec<Json>,
     #[serde(default)]
     messages: Vec<Json>,
+    #[serde(default)]
+    warnings: Vec<Json>,
     #[serde(default, rename = "metaData")]
     meta: Option<Json>,
 }
@@ -1066,7 +1072,7 @@ impl Backtester for CrowdstrikeBacktest {
             let done = self.job(cx, OLDEST_QUERY, retention_span(now)).await?;
             // A partial or cut answer holds the oldest event of what was read:
             // a shorter retention, and a silent clip. It is "cannot say".
-            if done.partial || done.truncated {
+            if done.extent.lower_bound() {
                 return Ok(None);
             }
             let tenant = &cx.tenant.label.tenant;
@@ -1118,19 +1124,23 @@ impl Backtester for CrowdstrikeBacktest {
                 .map(|_| request.filter.count_query.trim().to_owned())
                 .ok_or_else(|| unplaceable(&tenant))?;
             let mut events = 0_u64;
-            let mut partial = false;
-            for part in chunks(request.span, MAX_SPAN) {
+            let parts = chunks(request.span, MAX_SPAN);
+            let mut read = Parts::new(parts.len());
+            for part in parts {
                 let done = self.job(cx, &text, part).await?;
                 // A job the server cut or the tenant cancelled counts what it
                 // read: a lower bound.
-                partial |= done.partial || done.truncated;
+                read.add(done.extent);
                 for event in &done.events {
                     let count =
                         cell_count(event.get(SOURCE_COUNT)).ok_or_else(|| unreadable(&tenant))?;
                     events = events.saturating_add(count);
                 }
             }
-            Ok(SourceEvents { events, partial })
+            Ok(SourceEvents {
+                events,
+                partial: read.extent().lower_bound(),
+            })
         })
     }
 

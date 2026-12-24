@@ -38,6 +38,10 @@ pub struct RootOptions {
     pub ceilings: Vec<PathBuf>,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "reads for `RootOptions::from_env`"
+)]
 fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name)
         .filter(|value| !value.is_empty())
@@ -53,6 +57,10 @@ impl RootOptions {
     /// # Errors
     ///
     /// The working directory cannot be read.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the caller asks for the process's options"
+    )]
     pub fn from_env(repo: Option<PathBuf>) -> std::io::Result<Self> {
         let fs = crate::fs::OsFs;
         Ok(Self {
@@ -358,9 +366,8 @@ mod tests {
     }
 
     /// The workspace is the repository root, whatever it holds: a repository
-    /// with `tests/fixtures/generation/tide_workspace` (opentide's own
-    /// checkout, or any that happens to have that path) does not make the
-    /// fixture its workspace.
+    /// that happens to hold `tests/fixtures/generation/tide_workspace` does not
+    /// make that folder its workspace.
     #[test]
     fn a_generation_fixture_in_the_repo_is_not_the_workspace() {
         let fs = MemoryFs::new();

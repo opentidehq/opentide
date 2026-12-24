@@ -8,7 +8,7 @@ A field is everything before the first unescaped colon. A second one in a value 
 
 ## Example
 
-```text
+```datadog
 @usr.id:system:serviceaccount:x
 @a:(b:c)
 @pa:y&&@pb:y

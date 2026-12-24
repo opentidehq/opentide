@@ -11,6 +11,7 @@ pub mod codegen;
 pub mod conformance;
 pub mod corpus;
 pub mod coverage;
+pub mod duties;
 pub mod files;
 pub mod fuzz;
 pub mod fuzz_floors;
@@ -19,7 +20,6 @@ pub mod layers;
 pub mod lsp;
 pub mod parallel;
 pub mod pymodels;
-pub(crate) mod recorded;
 #[cfg(unix)]
 pub mod script;
 pub mod spec_fields;

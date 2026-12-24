@@ -152,19 +152,22 @@ fn token_kind(token: Result<Token, ()>, text: &str) -> rowan::SyntaxKind {
 }
 
 /// [`K::Word`] for a keyword candidate that ends the query or sits directly
-/// before `)` or `}`: Kibana reads it as value text. Claims nothing: the kind
-/// does not move a lexeme's span.
+/// before `)`, `}`, `:`, `<` or `>`: Kibana's keywords take white space after
+/// them, so it reads `not:a` as a search of a field named `not` (#4789).
+/// Claims nothing: the kind does not move a lexeme's span.
 #[verus_verify(external_body)]
 fn masked(source: &str, l: &Lexeme) -> Option<rowan::SyntaxKind> {
     let keyword = [K::OrKw, K::AndKw, K::NotKw].map(K::raw).contains(&l.kind);
     let next = source.as_bytes().get(usize::from(l.range.end())).copied();
-    (keyword && matches!(next, None | Some(b')' | b'}'))).then(|| K::Word.raw())
+    (keyword && matches!(next, None | Some(b')' | b'}' | b':' | b'<' | b'>')))
+        .then(|| K::Word.raw())
 }
 
 /// Lexes `source`. A word spelled `or`, `and` or `not` (any case) becomes
 /// a keyword candidate, which the parser reads as a word where Kibana's
 /// grammar has no keyword. With `mask`, one that ends the query or sits
-/// directly before `)` or `}` stays a word: Kibana reads it as value text.
+/// directly before a closer, `:` or a range operator stays a word, as in
+/// Kibana ([`masked`]).
 /// The lexemes tile `source` (`tiled`): the mask changes kinds alone.
 #[verus_spec(r => ensures tiled(r@, source.spec_bytes()))]
 pub(crate) fn lex(source: &str, mask: bool) -> Vec<Lexeme> {

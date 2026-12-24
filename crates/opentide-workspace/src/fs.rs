@@ -334,6 +334,42 @@ pub fn check_file_len(len: u64) -> io::Result<()> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
+/// The entries of the folder at `path`, and what the listing says each is.
+#[cfg(not(target_os = "wasi"))]
+fn listed(path: &Path) -> io::Result<Vec<(OsString, std::fs::FileType)>> {
+    std::fs::read_dir(path)?
+        .map(|entry| {
+            let entry = entry?;
+            Ok((entry.file_name(), entry.file_type()?))
+        })
+        .collect()
+}
+
+/// The entries of the folder at `path`, and what the listing says each is.
+/// Not through `std`, which panics when the host fails to close a folder: VS
+/// Code's WASI host (`ms-vscode.wasm-wasi-core`) answers `EBADF` from the
+/// second time a window's modules close the workspace's root, and the panic
+/// ends the server (#4885). The listing is whole by then.
+#[cfg(target_os = "wasi")]
+fn listed(path: &Path) -> io::Result<Vec<(OsString, rustix::fs::FileType)>> {
+    use rustix::fs::{Dir, Mode, OFlags};
+    use std::os::wasi::ffi::OsStrExt as _;
+
+    let folder = rustix::fs::open(path, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())?;
+    let mut entries = Vec::new();
+    for entry in Dir::new(folder)? {
+        let entry = entry?;
+        let name = entry.file_name().to_bytes();
+        if name != b"." && name != b".." {
+            entries.push((
+                std::ffi::OsStr::from_bytes(name).to_owned(),
+                entry.file_type(),
+            ));
+        }
+    }
+    Ok(entries)
+}
+
 impl FileSystem for OsFs {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         read_bounded(path)
@@ -373,14 +409,13 @@ impl FileSystem for OsFs {
 
     fn read_dir(&self, path: &Path) -> io::Result<Vec<DirEntry>> {
         let mut entries = Vec::new();
-        for entry in std::fs::read_dir(path)? {
-            let entry = entry?;
-            let file_type = entry.file_type()?;
+        for (file_name, file_type) in listed(path)? {
             let symlink = file_type.is_symlink();
             let kind = if symlink {
                 // What the link leads to. A broken link, or one the process
                 // may not follow, is neither.
-                self.kind(&entry.path()).unwrap_or(EntryKind::Other)
+                self.kind(&path.join(&file_name))
+                    .unwrap_or(EntryKind::Other)
             } else if file_type.is_dir() {
                 // The entry's own type, which is what `metadata` would say of
                 // anything but a link: no call per entry (a thousand under
@@ -393,9 +428,9 @@ impl FileSystem for OsFs {
                 // what the host's listing reports, and a filesystem that
                 // reports no type (XFS without `ftype`, some network mounts)
                 // gives "unknown" where native std would have looked. Look.
-                self.kind(&entry.path()).unwrap_or(EntryKind::Other)
+                self.kind(&path.join(&file_name))
+                    .unwrap_or(EntryKind::Other)
             };
-            let file_name = entry.file_name();
             entries.push(DirEntry {
                 name: file_name.to_string_lossy().into_owned(),
                 file_name,
@@ -523,6 +558,10 @@ const TEMPORARY_NAME_CHARS: usize = 50;
 /// # Errors
 ///
 /// The folder or the file cannot be written.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a device or a pipe (`/dev/stdout`) is written, not replaced"
+)]
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
     let target = match settled(|| dunce::canonicalize(path)) {

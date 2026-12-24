@@ -1,0 +1,3 @@
+- **`opentide validate` and `opentide deploy` read a YAML value with the same code** ([#4757](https://github.com/opentidehq/opentide/issues/4757)). Each had its own reading of block, quoted and plain text, so they could disagree about a query. There is now one, proved to follow YAML 1.2.2. A file that loaded before loads with the same values, except:
+  - A `|` or `>` block whose last line is only spaces, with no line break after them, no longer gets a line break the file doesn't have
+  - A comment line that starts with a tab, between the lines of an unquoted value, is now an error. It was read as an empty line

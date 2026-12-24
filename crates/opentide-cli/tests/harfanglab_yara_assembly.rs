@@ -1,6 +1,8 @@
 //! The YARA rule the editor and `validate` check for a decomposed HarfangLab `yara` block is the
 //! one deploy sends (harfanglab-1.0, "Decomposed YARA", #4721): `opentide-analysis` assembles it
-//! from the block's YAML, with a map back to the file, and `opentide-compile` writes it. The two
+//! from the block's YAML, with a map back to the file, and `opentide-compile` sends it. Both take
+//! its text from one builder (`opentide-schema`'s `harfanglab::document::yara`), but each hands
+//! it a rule of its own: the file as read, and the rule after the tenant's modifiers. The two
 //! crates cannot depend on each other (one layer), so this test, at the layer above both, holds
 //! them equal byte for byte, and holds each to be a rule YARA parses, whatever text the fields
 //! hold.
@@ -19,6 +21,8 @@ use opentide_core::LanguageId;
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 use proptest::prelude::*;
+
+mod harfanglab_styles;
 
 const TENANT: &str = r#"{"name":"t","setup":{"url":"https://hl.invalid/","yara_source_id":"y-1"}}"#;
 const UUID: &str = "00000000-0000-4000-8005-0000000007e1";
@@ -270,5 +274,154 @@ proptest! {
             ..Fields::plain()
         };
         agree("generated", &fields.rule());
+    }
+}
+
+// Each field written each way YAML writes a scalar: whatever deploy sends is what is checked.
+
+/// A rule with a mark at every field the rule's text is built from.
+const TEMPLATE: &str = "name: @name@
+metadata:
+  uuid: @uuid@
+  schema: rule::1.0
+  version: 1
+  created: @created@
+  modified: 2026-01-02
+  tlp: clear
+  author: @author@
+description: @desc@
+references:
+  public:
+    1: @ref@
+response:
+  alert_severity: @severity@
+configurations:
+  harfanglab:
+    status: STAGING
+    confidence: @confidence@
+    tags:
+      - @tag@
+    yara:
+      imports:
+        - @import@
+      meta:
+        os: @os@
+        context: [file]
+        classification: @classification@
+        score: @score@
+      strings: @strings@
+      condition: @condition@
+";
+
+const DEFAULTS: &[(&str, &str)] = &[
+    ("name", "HL Rule"),
+    ("uuid", UUID),
+    ("created", "2026-01-01"),
+    ("author", "Team"),
+    ("desc", "A rule."),
+    ("ref", "https://e.example/a"),
+    ("severity", "High"),
+    ("confidence", "Strong"),
+    ("tag", "attack.execution"),
+    ("import", "pe"),
+    ("os", "Windows"),
+    ("classification", "Windows.Trojan.X"),
+    ("score", "75"),
+    ("strings", "$a = \"x\""),
+    ("condition", "any of them"),
+];
+
+/// The content deploy sends for `text`, or `None` when it refuses or does not index it.
+fn sent(text: &str) -> Option<String> {
+    opentide_core::node::load(text).ok()?;
+    std::panic::catch_unwind(|| deployed(text)).ok()
+}
+
+#[test]
+fn every_way_of_writing_each_field_is_analysed_as_deploy_sends_it() {
+    let (mut compared, mut failures) = (0, Vec::new());
+    for (field, _) in DEFAULTS {
+        for (name, text) in harfanglab_styles::written(TEMPLATE, field, DEFAULTS) {
+            let Some(deployed) = sent(&text) else {
+                continue;
+            };
+            compared += 1;
+            let analysed = analysed(&text);
+            if analysed != deployed {
+                failures.push(format!("{name}:\n{deployed}\n--- analysed\n{analysed}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(compared > 500, "{compared}");
+}
+
+// What deploy writes and the analysis used to write otherwise (#4757), each by name.
+
+/// The template's rule with `changes` for its defaults.
+fn with(changes: &[(&str, &str)]) -> String {
+    let mut text = TEMPLATE.to_owned();
+    for (field, value) in changes.iter().chain(DEFAULTS) {
+        text = text.replace(&format!("@{field}@"), value);
+    }
+    text
+}
+
+/// The analysed rule, which is the deployed one.
+fn same(text: &str) -> String {
+    let deployed = deployed(text);
+    assert_eq!(analysed(text), deployed, "{text}");
+    deployed
+}
+
+#[test]
+fn the_analysed_rule_name_is_the_one_deploy_writes() {
+    for (name, written) in [
+        ("Détection", "d_tection_00000000"),
+        ("''", "rule_00000000"),
+        ("rule", "rule_00000000"),
+        ("|\n  Loader\n", "loader_"),
+        ("5", "rule_00000000"),
+        ("Loader 😀", "loader__00000000"),
+    ] {
+        // A name that is no string has no text: deploy writes an empty name's rule.
+        let rule = same(&with(&[("name", name)]));
+        assert!(
+            rule.contains(&format!("\nrule {written}")),
+            "{name}: {rule}"
+        );
+    }
+}
+
+#[test]
+fn a_block_scalar_confidence_is_moderate_in_both() {
+    let rule = same(&with(&[("confidence", "|\n      Strong\n")]));
+    assert!(rule.contains("confidence = \"moderate\""), "{rule}");
+}
+
+#[test]
+fn an_empty_or_null_condition_is_an_empty_body_in_both() {
+    for condition in ["''", "~", ""] {
+        let rule = same(&with(&[("condition", condition)]));
+        assert!(
+            rule.ends_with("    condition:\n        \n}"),
+            "{condition:?}: {rule}"
+        );
+    }
+}
+
+/// A block with no `condition`, no key at all, or a `signature` of `null` is still the rule
+/// deploy assembles.
+#[test]
+fn a_block_deploy_assembles_is_analysed_whatever_it_leaves_out() {
+    let base = with(&[]);
+    let (head, _) = base.split_once("    yara:\n").unwrap();
+    for block in [
+        "    yara: {}\n",
+        "    yara:\n      signature: ~\n",
+        "    yara:\n      signature:\n      condition: any of them\n",
+        "    yara:\n      strings: '$a = \"x\"'\n",
+    ] {
+        same(&format!("{head}{block}"));
     }
 }
