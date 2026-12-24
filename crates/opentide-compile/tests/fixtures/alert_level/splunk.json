@@ -1,0 +1,619 @@
+{
+  "advanced_wins_over_the_block": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "15m"
+        },
+        "times": [
+          {
+            "in": "cron",
+            "text": "*/10 * * * *",
+            "zone": {
+              "example": "UTC",
+              "id": "splunk::cron_zone",
+              "open": "any",
+              "reason": "Splunk reads a cron expression in the search head's time zone, which the saved search does not name."
+            }
+          }
+        ]
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 3
+        },
+        "op": "gt"
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "cron_schedule": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "0s"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "times": [
+          {
+            "in": "cron",
+            "text": "*/15 * * * *",
+            "zone": {
+              "example": "UTC",
+              "id": "splunk::cron_zone",
+              "open": "any",
+              "reason": "Splunk reads a cron expression in the search head's time zone, which the saved search does not name."
+            }
+          }
+        ]
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "custom_condition_is_the_search_to_append": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "0s"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "times": [
+          {
+            "in": "cron",
+            "text": "9 */1 * * *",
+            "zone": {
+              "example": "UTC",
+              "id": "splunk::cron_zone",
+              "open": "any",
+              "reason": "Splunk reads a cron expression in the search head's time zone, which the saved search does not name."
+            }
+          }
+        ]
+      },
+      "unit": "run"
+    },
+    "missing": [
+      "the custom trigger condition, a search over a run's results"
+    ]
+  },
+  "earliest_and_latest_win_over_lookback": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "10m"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "times": [
+          {
+            "in": "cron",
+            "text": "9 */1 * * *",
+            "zone": {
+              "example": "UTC",
+              "id": "splunk::cron_zone",
+              "open": "any",
+              "reason": "Splunk reads a cron expression in the search head's time zone, which the saved search does not name."
+            }
+          }
+        ]
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "frequency_is_its_cron": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "0s"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "times": [
+          {
+            "in": "cron",
+            "text": "*/15 * * * *",
+            "zone": {
+              "example": "UTC",
+              "id": "splunk::cron_zone",
+              "open": "any",
+              "reason": "Splunk reads a cron expression in the search head's time zone, which the saved search does not name."
+            }
+          }
+        ]
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "frequency_that_does_not_divide_its_hour": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "0s"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "45m"
+        },
+        "times": [
+          {
+            "in": "cron",
+            "text": "*/45 * * * *",
+            "zone": {
+              "example": "UTC",
+              "id": "splunk::cron_zone",
+              "open": "any",
+              "reason": "Splunk reads a cron expression in the search head's time zone, which the saved search does not name."
+            }
+          }
+        ]
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "latest_now_has_no_delay": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "0s"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "2h"
+        },
+        "times": [
+          {
+            "in": "cron",
+            "text": "9 */1 * * *",
+            "zone": {
+              "example": "UTC",
+              "id": "splunk::cron_zone",
+              "open": "any",
+              "reason": "Splunk reads a cron expression in the search head's time zone, which the saved search does not name."
+            }
+          }
+        ]
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "once_is_one_notable_per_run": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "0s"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "times": [
+          {
+            "in": "cron",
+            "text": "9 */1 * * *",
+            "zone": {
+              "example": "UTC",
+              "id": "splunk::cron_zone",
+              "open": "any",
+              "reason": "Splunk reads a cron expression in the search head's time zone, which the saved search does not name."
+            }
+          }
+        ]
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "other_type_is_one_notable_per_result": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "0s"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "times": [
+          {
+            "in": "cron",
+            "text": "9 */1 * * *",
+            "zone": {
+              "example": "UTC",
+              "id": "splunk::cron_zone",
+              "open": "any",
+              "reason": "Splunk reads a cron expression in the search head's time zone, which the saved search does not name."
+            }
+          }
+        ]
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "real_time_is_streaming": {
+    "alert": {
+      "schedule": {
+        "stream": true
+      },
+      "unit": "event"
+    },
+    "missing": [
+      "the rolling window of a real-time search"
+    ]
+  },
+  "real_time_trigger_condition_is_not_applied": {
+    "alert": {
+      "schedule": {
+        "stream": true
+      },
+      "suppression": {
+        "by": [
+          {
+            "field": "host"
+          }
+        ],
+        "for": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "missing_key": {
+          "id": "splunk::suppression_missing_key",
+          "open": "any",
+          "reason": "Splunk does not say whether alerts without a value in a suppression's fields are suppressed together."
+        },
+        "what": "alert"
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 5
+        },
+        "op": "gt"
+      },
+      "unit": "event"
+    },
+    "missing": [
+      "the rolling window of a real-time search"
+    ]
+  },
+  "snapped_earliest_is_unverified": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "0s"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1d"
+        },
+        "times": [
+          {
+            "in": "cron",
+            "text": "9 */1 * * *",
+            "zone": {
+              "example": "UTC",
+              "id": "splunk::cron_zone",
+              "open": "any",
+              "reason": "Splunk reads a cron expression in the search head's time zone, which the saved search does not name."
+            }
+          }
+        ]
+      },
+      "unit": "run"
+    },
+    "missing": [
+      "scheduling.timerange.earliest snaps to @h: the snap is ignored, and a run reads up to a unit of it more or less than the span states"
+    ]
+  },
+  "tenant_skew_and_offset_move_a_lookback": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "0s"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h11m"
+        },
+        "times": [
+          {
+            "in": "cron",
+            "text": "9 */1 * * *",
+            "zone": {
+              "example": "UTC",
+              "id": "splunk::cron_zone",
+              "open": "any",
+              "reason": "Splunk reads a cron expression in the search head's time zone, which the saved search does not name."
+            }
+          }
+        ]
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "throttling_per_group": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "0s"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "times": [
+          {
+            "in": "cron",
+            "text": "9 */1 * * *",
+            "zone": {
+              "example": "UTC",
+              "id": "splunk::cron_zone",
+              "open": "any",
+              "reason": "Splunk reads a cron expression in the search head's time zone, which the saved search does not name."
+            }
+          }
+        ]
+      },
+      "suppression": {
+        "by": [
+          {
+            "field": "host"
+          },
+          {
+            "field": "user"
+          }
+        ],
+        "for": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "missing_key": {
+          "id": "splunk::suppression_missing_key",
+          "open": "any",
+          "reason": "Splunk does not say whether alerts without a value in a suppression's fields are suppressed together."
+        },
+        "what": "alert"
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "throttling_whole_rule": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "0s"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "times": [
+          {
+            "in": "cron",
+            "text": "9 */1 * * *",
+            "zone": {
+              "example": "UTC",
+              "id": "splunk::cron_zone",
+              "open": "any",
+              "reason": "Splunk reads a cron expression in the search head's time zone, which the saved search does not name."
+            }
+          }
+        ]
+      },
+      "suppression": {
+        "by": [],
+        "for": {
+          "from": "rule",
+          "value": "1m30s"
+        },
+        "what": "alert"
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "trigger_equal_to": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "0s"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "times": [
+          {
+            "in": "cron",
+            "text": "9 */1 * * *",
+            "zone": {
+              "example": "UTC",
+              "id": "splunk::cron_zone",
+              "open": "any",
+              "reason": "Splunk reads a cron expression in the search head's time zone, which the saved search does not name."
+            }
+          }
+        ]
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 4
+        },
+        "op": "eq"
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "trigger_greater_than": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "0s"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "times": [
+          {
+            "in": "cron",
+            "text": "9 */1 * * *",
+            "zone": {
+              "example": "UTC",
+              "id": "splunk::cron_zone",
+              "open": "any",
+              "reason": "Splunk reads a cron expression in the search head's time zone, which the saved search does not name."
+            }
+          }
+        ]
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 4
+        },
+        "op": "gt"
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "trigger_less_than": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "0s"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "times": [
+          {
+            "in": "cron",
+            "text": "9 */1 * * *",
+            "zone": {
+              "example": "UTC",
+              "id": "splunk::cron_zone",
+              "open": "any",
+              "reason": "Splunk reads a cron expression in the search head's time zone, which the saved search does not name."
+            }
+          }
+        ]
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 4
+        },
+        "op": "lt"
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "trigger_not_equal_to": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "0s"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "times": [
+          {
+            "in": "cron",
+            "text": "9 */1 * * *",
+            "zone": {
+              "example": "UTC",
+              "id": "splunk::cron_zone",
+              "open": "any",
+              "reason": "Splunk reads a cron expression in the search head's time zone, which the saved search does not name."
+            }
+          }
+        ]
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 4
+        },
+        "op": "ne"
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "unset_type_follows_the_spec_and_is_said": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "0s"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "times": [
+          {
+            "in": "cron",
+            "text": "9 */1 * * *",
+            "zone": {
+              "example": "UTC",
+              "id": "splunk::cron_zone",
+              "open": "any",
+              "reason": "Splunk reads a cron expression in the search head's time zone, which the saved search does not name."
+            }
+          }
+        ]
+      },
+      "unit": "run"
+    },
+    "missing": []
+  }
+}

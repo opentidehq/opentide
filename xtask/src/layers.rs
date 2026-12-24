@@ -1250,6 +1250,7 @@ mod tests {
             "opentide-compile",
             &[
                 ("opentide-core", None),
+                ("opentide-lower", None),
                 ("opentide-schema", None),
                 ("opentide-spec", None),
                 ("opentide-workspace", None),

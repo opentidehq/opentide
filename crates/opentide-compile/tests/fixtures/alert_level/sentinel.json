@@ -1,0 +1,386 @@
+{
+  "alert_per_result_cap_150": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "engine",
+          "value": 149
+        },
+        "past": "all"
+      },
+      "schedule": {
+        "delay": {
+          "from": "engine",
+          "value": "5m"
+        },
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "frequency_and_lookback_at_the_upper_bound": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "engine",
+          "value": "5m"
+        },
+        "every": {
+          "from": "rule",
+          "value": "14d"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "14d"
+        }
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "incident_grouping_is_not_budgeted": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "engine",
+          "value": "5m"
+        },
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        }
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "lookback_equals_frequency_at_the_lower_bound": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "engine",
+          "value": "5m"
+        },
+        "every": {
+          "from": "rule",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "5m"
+        }
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "lookback_shorter_than_the_frequency_as_written": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "engine",
+          "value": "5m"
+        },
+        "every": {
+          "from": "rule",
+          "value": "2h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        }
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "nrt_alert_per_result_cap_30": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "engine",
+          "value": 29
+        },
+        "past": "all"
+      },
+      "schedule": {
+        "delay": {
+          "from": "engine",
+          "value": "2m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "1m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "1m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "nrt_single_alert": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "engine",
+          "value": "2m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "1m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "1m"
+        }
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "overlapping_lookbacks_are_not_deduplicated": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "engine",
+          "value": 149
+        },
+        "past": "all"
+      },
+      "schedule": {
+        "delay": {
+          "from": "engine",
+          "value": "5m"
+        },
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "6h"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "scheduled_single_alert": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "engine",
+          "value": "5m"
+        },
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "2h"
+        }
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 0
+        },
+        "op": "gt"
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "shorthand_durations": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "engine",
+          "value": "5m"
+        },
+        "every": {
+          "from": "rule",
+          "value": "30m"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h10m"
+        }
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "suppression_off": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "engine",
+          "value": "5m"
+        },
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        }
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "suppression_stops_the_whole_rule": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "engine",
+          "value": "5m"
+        },
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        }
+      },
+      "suppression": {
+        "by": [],
+        "for": {
+          "from": "rule",
+          "value": "5h"
+        },
+        "what": "alert"
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "trigger_equal": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "engine",
+          "value": "5m"
+        },
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        }
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 3
+        },
+        "op": "eq"
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "trigger_greater_than": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "engine",
+          "value": "5m"
+        },
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        }
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 3
+        },
+        "op": "gt"
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "trigger_less_than": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "engine",
+          "value": "5m"
+        },
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        }
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 3
+        },
+        "op": "lt"
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "trigger_not_equal": {
+    "alert": {
+      "schedule": {
+        "delay": {
+          "from": "engine",
+          "value": "5m"
+        },
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        }
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 3
+        },
+        "op": "ne"
+      },
+      "unit": "run"
+    },
+    "missing": []
+  }
+}

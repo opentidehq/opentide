@@ -3720,6 +3720,7 @@ dependencies = [
  "opentide-core",
  "opentide-esql",
  "opentide-kql",
+ "opentide-lower",
  "opentide-schema",
  "opentide-spec",
  "opentide-spl",

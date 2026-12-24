@@ -1,0 +1,815 @@
+{
+  "audit_and_events_queries_are_supported": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "1d"
+        },
+        "by": [],
+        "open_for": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "group_by": [
+        {
+          "field": "@usr.id"
+        }
+      ],
+      "schedule": {
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        },
+        "stream": true
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 3
+        },
+        "op": "gt"
+      },
+      "unit": "group"
+    },
+    "missing": []
+  },
+  "compound_condition_is_left_to_the_replay": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "1d"
+        },
+        "by": [],
+        "open_for": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "group_by": [
+        {
+          "field": "@usr.name"
+        }
+      ],
+      "schedule": {
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        },
+        "stream": true
+      },
+      "unit": "group"
+    },
+    "missing": [
+      "the conditions of its cases, where they are more than one comparison of a number of events"
+    ]
+  },
+  "count_distinct_condition_is_left_to_the_backtester": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "1d"
+        },
+        "by": [],
+        "open_for": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "group_by": [
+        {
+          "field": "@usr.name"
+        }
+      ],
+      "schedule": {
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        },
+        "stream": true
+      },
+      "unit": "group"
+    },
+    "missing": [
+      "the conditions of its cases, where they are more than one comparison of a number of events"
+    ]
+  },
+  "downgrade_non_production_changes_no_count": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "rule",
+          "value": "12h"
+        },
+        "by": [],
+        "open_for": {
+          "from": "rule",
+          "value": "3h"
+        }
+      },
+      "group_by": [
+        {
+          "field": "@usr.name"
+        }
+      ],
+      "schedule": {
+        "lookback": {
+          "from": "rule",
+          "value": "5m"
+        },
+        "stream": true
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 5
+        },
+        "op": "gt"
+      },
+      "unit": "group"
+    },
+    "missing": []
+  },
+  "every_comparison_has_its_operator": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "1d"
+        },
+        "by": [],
+        "open_for": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "group_by": [
+        {
+          "field": "@usr.name"
+        }
+      ],
+      "schedule": {
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        },
+        "stream": true
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 3
+        },
+        "op": "le"
+      },
+      "unit": "group"
+    },
+    "missing": []
+  },
+  "keep_alive_and_max_duration": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "rule",
+          "value": "12h"
+        },
+        "by": [],
+        "open_for": {
+          "from": "rule",
+          "value": "3h"
+        }
+      },
+      "group_by": [
+        {
+          "field": "@usr.name"
+        }
+      ],
+      "schedule": {
+        "lookback": {
+          "from": "rule",
+          "value": "5m"
+        },
+        "stream": true
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 5
+        },
+        "op": "gt"
+      },
+      "unit": "group"
+    },
+    "missing": []
+  },
+  "max_condition_is_left_to_the_backtester": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "1d"
+        },
+        "by": [],
+        "open_for": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "group_by": [
+        {
+          "field": "@usr.name"
+        }
+      ],
+      "schedule": {
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        },
+        "stream": true
+      },
+      "unit": "group"
+    },
+    "missing": [
+      "the conditions of its cases, where they are more than one comparison of a number of events"
+    ]
+  },
+  "multi_byte_group_by_is_kept_whole": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "1d"
+        },
+        "by": [
+          {
+            "field": "@usr.名前"
+          }
+        ],
+        "open_for": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "group_by": [
+        {
+          "field": "@usr.名前"
+        },
+        {
+          "field": "@réseau.ip"
+        }
+      ],
+      "schedule": {
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        },
+        "stream": true
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 5
+        },
+        "op": "gt"
+      },
+      "unit": "group"
+    },
+    "missing": []
+  },
+  "new_value_tests_each_event": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "1d"
+        },
+        "by": [],
+        "open_for": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "schedule": {
+        "stream": true
+      },
+      "unit": "event"
+    },
+    "missing": [
+      "the values that a new_value rule has learned",
+      "the conditions of its cases, where they are more than one comparison of a number of events"
+    ]
+  },
+  "no_group_by_is_one_signal_per_run": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "1d"
+        },
+        "by": [],
+        "open_for": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "schedule": {
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        },
+        "stream": true
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 0
+        },
+        "op": "gt"
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "scheduled_rrule_in_another_zone": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "1d"
+        },
+        "by": [],
+        "open_for": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "group_by": [
+        {
+          "field": "@usr.name"
+        }
+      ],
+      "schedule": {
+        "lookback": {
+          "from": "rule",
+          "value": "1d"
+        },
+        "times": [
+          {
+            "in": "rrule",
+            "start": "2026-12-01T06:00:00",
+            "text": "FREQ=DAILY;INTERVAL=1",
+            "zone": "Europe/Brussels"
+          }
+        ]
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 5
+        },
+        "op": "gt"
+      },
+      "unit": "group"
+    },
+    "missing": []
+  },
+  "scheduled_rrule_in_etc_utc": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "1d"
+        },
+        "by": [],
+        "open_for": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "group_by": [
+        {
+          "field": "@usr.name"
+        }
+      ],
+      "schedule": {
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "times": [
+          {
+            "in": "rrule",
+            "start": "2026-12-01T08:30:00",
+            "text": "FREQ=HOURLY;INTERVAL=2",
+            "zone": "Etc/UTC"
+          }
+        ]
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 5
+        },
+        "op": "gt"
+      },
+      "unit": "group"
+    },
+    "missing": []
+  },
+  "scheduled_rrule_in_utc": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "1d"
+        },
+        "by": [],
+        "open_for": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "group_by": [
+        {
+          "field": "@usr.name"
+        }
+      ],
+      "schedule": {
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "times": [
+          {
+            "in": "rrule",
+            "start": "2026-12-01T08:30:00",
+            "text": "FREQ=HOURLY;INTERVAL=1",
+            "zone": "UTC"
+          }
+        ]
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 5
+        },
+        "op": "gt"
+      },
+      "unit": "group"
+    },
+    "missing": []
+  },
+  "scheduled_rrule_without_start": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "1d"
+        },
+        "by": [],
+        "open_for": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "group_by": [
+        {
+          "field": "@usr.name"
+        }
+      ],
+      "schedule": {
+        "lookback": {
+          "from": "rule",
+          "value": "6h"
+        },
+        "times": [
+          {
+            "in": "rrule",
+            "text": "FREQ=HOURLY;INTERVAL=6",
+            "zone": "UTC"
+          }
+        ]
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 5
+        },
+        "op": "gt"
+      },
+      "unit": "group"
+    },
+    "missing": []
+  },
+  "sequence_is_estimated_per_entity": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "1d"
+        },
+        "by": [],
+        "open_for": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "group_by": [
+        {
+          "field": "@usr.name"
+        }
+      ],
+      "schedule": {
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "stream": true
+      },
+      "unit": "group"
+    },
+    "missing": [
+      "the steps of a sequence, which its query has to put in order"
+    ]
+  },
+  "several_cases_are_left_to_the_replay": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "1d"
+        },
+        "by": [],
+        "open_for": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "group_by": [
+        {
+          "field": "@usr.name"
+        }
+      ],
+      "schedule": {
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        },
+        "stream": true
+      },
+      "unit": "group"
+    },
+    "missing": [
+      "the conditions of its cases, where they are more than one comparison of a number of events"
+    ]
+  },
+  "signal_group_by_equal_to_the_queries": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "1d"
+        },
+        "by": [
+          {
+            "field": "@network.client.ip"
+          },
+          {
+            "field": "@usr.name"
+          }
+        ],
+        "open_for": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "group_by": [
+        {
+          "field": "@usr.name"
+        },
+        {
+          "field": "@network.client.ip"
+        }
+      ],
+      "schedule": {
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        },
+        "stream": true
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 5
+        },
+        "op": "gt"
+      },
+      "unit": "group"
+    },
+    "missing": []
+  },
+  "signal_group_by_narrower_than_the_queries": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "1d"
+        },
+        "by": [
+          {
+            "field": "@usr.name"
+          }
+        ],
+        "open_for": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "group_by": [
+        {
+          "field": "@usr.name"
+        },
+        {
+          "field": "@network.client.ip"
+        }
+      ],
+      "schedule": {
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        },
+        "stream": true
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 5
+        },
+        "op": "gt"
+      },
+      "unit": "group"
+    },
+    "missing": []
+  },
+  "sum_condition_is_left_to_the_backtester": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "1d"
+        },
+        "by": [],
+        "open_for": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "group_by": [
+        {
+          "field": "@usr.name"
+        }
+      ],
+      "schedule": {
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        },
+        "stream": true
+      },
+      "unit": "group"
+    },
+    "missing": [
+      "the conditions of its cases, where they are more than one comparison of a number of events"
+    ]
+  },
+  "threshold_defaults": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "1d"
+        },
+        "by": [],
+        "open_for": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "group_by": [
+        {
+          "field": "@usr.name"
+        }
+      ],
+      "schedule": {
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        },
+        "stream": true
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 5
+        },
+        "op": "gt"
+      },
+      "unit": "group"
+    },
+    "missing": []
+  },
+  "window_15m_is_the_sliding_window": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "1d"
+        },
+        "by": [],
+        "open_for": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "group_by": [
+        {
+          "field": "@usr.name"
+        }
+      ],
+      "schedule": {
+        "lookback": {
+          "from": "rule",
+          "value": "15m"
+        },
+        "stream": true
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 10
+        },
+        "op": "ge"
+      },
+      "unit": "group"
+    },
+    "missing": []
+  },
+  "window_zero_tests_each_event": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "rule",
+          "value": "0s"
+        },
+        "by": [],
+        "open_for": {
+          "from": "rule",
+          "value": "0s"
+        }
+      },
+      "schedule": {
+        "stream": true
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 0
+        },
+        "op": "gt"
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "window_zero_without_a_signal_keeps_none_open": {
+    "alert": {
+      "dedup": {
+        "at_most": {
+          "from": "default",
+          "value": "0s"
+        },
+        "by": [],
+        "open_for": {
+          "from": "default",
+          "value": "0s"
+        }
+      },
+      "schedule": {
+        "stream": true
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 0
+        },
+        "op": "gt"
+      },
+      "unit": "event"
+    },
+    "missing": []
+  }
+}
