@@ -3,4 +3,5 @@
 # Behaviour: a Splunk detection over the risk index is finding-based: unsupported
 platform: splunk
 block:
+  status: RELEASE
   query: "index=risk risk_object=* | stats dc(source) as sources by risk_object | where sources > 3"

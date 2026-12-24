@@ -192,7 +192,7 @@ fn alert_model(
             let keeps_id = block
                 .get("query")
                 .and_then(Json::as_str)
-                .is_some_and(esql_keeps_id);
+                .is_some_and(opentide_esql::requests_document_id);
             if keeps_id {
                 Dedup::ByDocument
             } else {
@@ -352,34 +352,6 @@ fn names(value: Option<&Json>, path: &str) -> Result<Vec<String>, Unsupported> {
         .iter()
         .map(|item| item.as_str().map(str::to_owned).ok_or_else(bad))
         .collect()
-}
-
-/// Whether an ES|QL query names `_id` in a `METADATA` clause, which Kibana needs
-/// to know a document by: `FROM logs-* METADATA _id, _version | ...`.
-///
-/// Read from the text: a clause is the words after `METADATA` up to the next
-/// pipe, `METADATA` a word of its own, in any case. A comment or a string that
-/// says it too counts: an error in the direction of deduplicating, which is
-/// what a rule that wrote it for Kibana means.
-fn esql_keeps_id(query: &str) -> bool {
-    let lower = query.to_ascii_lowercase();
-    let is_word = |c: char| c.is_alphanumeric() || c == '_';
-    lower.match_indices("metadata").any(|(start, word)| {
-        let end = start + word.len();
-        let before = lower.get(..start).unwrap_or_default();
-        let after = lower.get(end..).unwrap_or_default();
-        if before.chars().next_back().is_some_and(is_word)
-            || after.chars().next().is_some_and(is_word)
-        {
-            return false;
-        }
-        after
-            .split('|')
-            .next()
-            .unwrap_or_default()
-            .split(',')
-            .any(|field| field.split_whitespace().next() == Some("_id"))
-    })
 }
 
 /// Where the rule reads, as deploy sends it: its data view, else its index
@@ -713,9 +685,28 @@ mod tests {
         // A word character on one side of `metadata` only is enough.
         assert_eq!(dedup("FROM logs-* | KEEP nometadata, _id"), Dedup::None);
         assert_eq!(dedup("FROM logs-* | KEEP metadata_x, _id"), Dedup::None);
-        // A second clause that has it.
+        // A comment beside the name, in the clause or before it (#4688).
+        for query in [
+            "FROM logs-* METADATA /* c */ _id | WHERE a == 1",
+            "FROM logs-* METADATA _id/* c */ | WHERE a == 1",
+            "FROM logs-* METADATA _version, // the version\n _id | WHERE a == 1",
+            "FROM logs-* /* a | b */ METADATA _id | WHERE a == 1",
+            "// METADATA\nFROM logs-* METADATA _id",
+            "FROM logs-* [METADATA _id]",
+        ] {
+            assert_eq!(dedup(query), Dedup::ByDocument, "{query}");
+        }
+        // One that only a comment or a string has is not a clause.
+        for query in [
+            "FROM logs-* /* METADATA _id */ | WHERE a == 1",
+            "// metadata _id\nFROM logs-* | WHERE a == 1",
+            "FROM logs-* | WHERE x == \"metadata _id\"",
+        ] {
+            assert_eq!(dedup(query), Dedup::None, "{query}");
+        }
+        // A subquery's documents have theirs.
         assert_eq!(
-            dedup("FROM a METADATA _index | EVAL m = metadata_x | FROM b METADATA _id"),
+            dedup("FROM a, (FROM b METADATA _id | WHERE x == 1) | WHERE y == 2"),
             Dedup::ByDocument
         );
         // No query: nothing to read it from.

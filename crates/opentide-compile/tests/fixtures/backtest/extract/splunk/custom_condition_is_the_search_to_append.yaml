@@ -2,6 +2,7 @@
 # Source: RFC 0023 Appendix A.3 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
 # Behaviour: trigger.condition custom with trigger.custom_condition: the condition is a search over the results, appended to the replayed search
 block:
+  status: RELEASE
   query: index=main sourcetype=WinEventLog EventCode=4625
   scheduling:
     schedule:

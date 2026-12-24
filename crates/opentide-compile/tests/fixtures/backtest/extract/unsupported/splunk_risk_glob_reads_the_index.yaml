@@ -3,6 +3,7 @@
 # Behaviour: a glob that starts with risk reads the risk index: unsupported
 platform: splunk
 block:
+  status: RELEASE
   query: "index=risk* | stats count"
   scheduling:
     schedule:

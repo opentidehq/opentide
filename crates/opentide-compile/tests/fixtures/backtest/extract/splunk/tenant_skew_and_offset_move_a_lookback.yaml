@@ -3,6 +3,7 @@
 # Source: crates/opentide-compile/src/splunk.rs splunk_timerange (what deploy writes for dispatch.earliest_time)
 # Behaviour: the tenant's allow_skew stretches a lookback and schedule_offset moves it: 60 min * 1.1 + 5 = 71
 block:
+  status: RELEASE
   query: index=main sourcetype=WinEventLog EventCode=4625
   scheduling:
     schedule:

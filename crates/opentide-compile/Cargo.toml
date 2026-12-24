@@ -16,6 +16,8 @@ workspace = true
 
 [dependencies]
 opentide-core = { workspace = true, features = ["shell"] }
+# `requests_document_id`: whether the backtest knows an ES|QL alert's document (#4688).
+opentide-esql.workspace = true
 # `kql_string`, the one KQL string literal writer (#2920).
 opentide-kql.workspace = true
 # `syntax_tree`: the Splunk risk-index read of the backtest's unsupported kinds (#3716).

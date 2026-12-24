@@ -13,6 +13,8 @@ use opentide_compile::backtest::simulate::simulate;
 use opentide_compile::backtest::{Observation, Window};
 use opentide_schema::platforms::PlatformId;
 
+const UUID: &str = "11111111-2222-4333-8444-555555555555";
+
 fn at(text: &str) -> Timestamp {
     text.parse().unwrap()
 }
@@ -22,6 +24,7 @@ fn at(text: &str) -> Timestamp {
 fn count(block: &str, times: &[&str], groups: &[&str]) -> Vec<u32> {
     let extracted = extract(
         PlatformId::Splunk,
+        UUID,
         &Json::parse(block).unwrap(),
         &Json::parse("{}").unwrap(),
     )
@@ -57,20 +60,19 @@ const TIMES: [&str; 5] = [
 
 #[test]
 fn a_real_time_search_raises_one_alert_per_matching_event_on_the_day_of_the_event() {
-    let block = r#"{"query":"index=main","scheduling":{"type":"Real Time"}}"#;
+    let block = r#"{"status":"RELEASE","query":"index=main","scheduling":{"type":"Real Time"}}"#;
     assert_eq!(count(block, &TIMES, &[]), [2, 1]);
 }
 
 #[test]
 fn a_real_time_search_with_trigger_type_once_still_counts_its_events() {
-    let block =
-        r#"{"query":"index=main","scheduling":{"type":"Real Time"},"trigger":{"type":"once"}}"#;
+    let block = r#"{"status":"RELEASE","query":"index=main","scheduling":{"type":"Real Time"},"trigger":{"type":"once"}}"#;
     assert_eq!(count(block, &TIMES, &[]), [2, 1]);
 }
 
 #[test]
 fn a_real_time_search_is_throttled_per_group() {
-    let block = r#"{"query":"index=main","scheduling":{"type":"Real Time"},
+    let block = r#"{"status":"RELEASE","query":"index=main","scheduling":{"type":"Real Time"},
         "trigger":{"throttling":{"fields":["host"],"duration":"1d"}}}"#;
     // Group a: 12-01 00:00:00 raises, 12-01 23:59:59 is inside its day; group b
     // raises on its own; a again at 12-02 12:00 is past the window's end (24 h

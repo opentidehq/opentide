@@ -3675,6 +3675,7 @@ dependencies = [
  "jiff-tzdb",
  "minijinja",
  "opentide-core",
+ "opentide-esql",
  "opentide-kql",
  "opentide-schema",
  "opentide-spec",

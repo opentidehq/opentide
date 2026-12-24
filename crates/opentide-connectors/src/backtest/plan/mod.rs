@@ -439,7 +439,13 @@ fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Pla
     };
 
     // Bins start on the grid of run times, so that a bin is a run's read.
-    let bin = bin_width(extracted, input.limits, row_wise && !native);
+    let folds = row_wise && !native;
+    let cron_runs: Vec<Run> = if folds && matches!(schedule, Schedule::Cron { .. }) {
+        (env.runs)(&effective, Duration::ZERO)?.collect()
+    } else {
+        Vec::new()
+    };
+    let bin = bin_width(extracted, input.limits, folds, &cron_runs);
     if let (PlanKind::Folded, Some(every)) = (kind, bin) {
         let grid = nanos(every);
         let floored = required.start.as_nanosecond().div_euclid(grid) * grid;
@@ -564,24 +570,58 @@ fn by_day(runs: &[Run], window: &Window) -> Vec<u32> {
 
 /// The bin width of a folded replay that counts instead of reading rows: the
 /// rule's `every`, when a run's count is the sum of whole bins and nothing but
-/// the count is needed. `None` reads rows.
-fn bin_width(extracted: &Extracted, limits: Limits, folded: bool) -> Option<Duration> {
-    let Schedule::Interval {
-        every,
-        lookback,
-        delay,
-        ..
-    } = &extracted.schedule
-    else {
-        return None;
+/// the count is needed. A cron schedule has no `every`: its bin is the widest
+/// that divides a day and starts and ends every read of `runs`, the schedule's
+/// over the window (an hour for `0 * * * *` over an hour, 15 minutes for
+/// `*/45 * * * *`, a minute for `17 * * * *`). `None` reads rows.
+fn bin_width(
+    extracted: &Extracted,
+    limits: Limits,
+    folded: bool,
+    runs: &[Run],
+) -> Option<Duration> {
+    let counts_only = extracted.model.columns().is_empty() && extracted.model.dedup == Dedup::None;
+    let (every, lookback, delay) = match &extracted.schedule {
+        Schedule::Interval {
+            every,
+            lookback,
+            delay,
+            ..
+        } => (every, lookback, delay),
+        Schedule::Cron { .. } => {
+            let width = cron_bin(runs)?;
+            return (folded && counts_only && limits.max_span >= width).then_some(width);
+        }
+        Schedule::Recurrence { .. } | Schedule::Streaming { .. } => return None,
     };
     let width = nanos(*every);
-    let counts_only = extracted.model.columns().is_empty() && extracted.model.dedup == Dedup::None;
     let aligned = width > 0
         && DAY_NANOS % width == 0
         && nanos(lookback.saturating_add(*delay)) % width == 0
         && nanos(limits.max_span) >= width;
     (folded && counts_only && aligned).then_some(*every)
+}
+
+/// The widest bin that divides a day and has every read of `runs` start and end
+/// on its grid, which starts at the epoch; `None` for no run, or for a read that
+/// is not on a whole second (a bin is whole seconds).
+fn cron_bin(runs: &[Run]) -> Option<Duration> {
+    const DAY: i64 = 86_400;
+    if runs.is_empty() {
+        return None;
+    }
+    let mut width = DAY;
+    for edge in runs.iter().flat_map(|run| [run.read_from, run.read_to]) {
+        if edge.subsec_nanosecond() != 0 {
+            return None;
+        }
+        // Euclid's: the largest width that divides both.
+        let mut rest = edge.as_second().rem_euclid(DAY);
+        while rest != 0 {
+            (width, rest) = (rest, width % rest);
+        }
+    }
+    u64::try_from(width).ok().map(Duration::from_secs)
 }
 
 /// A request's chunk length: the platform's `max_span`, a whole number of bins
@@ -1303,11 +1343,11 @@ mod tests {
         let counting = interval(5 * MIN, 5 * MIN, Duration::ZERO);
         let mut limits = limits();
         limits.max_span = 4 * MIN;
-        assert_eq!(bin_width(&counting, limits, true), None);
+        assert_eq!(bin_width(&counting, limits, true, &[]), None);
         limits.max_span = 5 * MIN;
-        assert_eq!(bin_width(&counting, limits, true), Some(5 * MIN));
+        assert_eq!(bin_width(&counting, limits, true, &[]), Some(5 * MIN));
         // And a replay that is not folded counts nothing.
-        assert_eq!(bin_width(&counting, limits, false), None);
+        assert_eq!(bin_width(&counting, limits, false, &[]), None);
         // A platform span of 10 minutes is cut into whole bins.
         let mut case = folded_case();
         case.limits.max_span = 10 * MIN;
@@ -1697,6 +1737,43 @@ mod tests {
         let plan = case.plan();
         assert_eq!(plan.warnings, [Warning::PhasesIgnored]);
         assert_eq!(plan.phases.len(), 1);
+    }
+
+    /// A cron rule that only counts is replayed with bins too: the widest grid
+    /// every read is on, so the hours of a frequency (which deploys as a cron,
+    /// #4687) cost what they cost as an interval.
+    #[test]
+    fn a_cron_rule_counts_in_the_widest_bins_its_reads_are_on() {
+        let bin = |expression: &str, lookback: Duration, delay: Duration| {
+            let mut counting = extracted(Schedule::Cron {
+                expression: expression.into(),
+                zone: "UTC".into(),
+                lookback,
+                delay,
+                clock: Clock::Event,
+            });
+            counting.model.dedup = Dedup::None;
+            let window = Window::new(ts("2026-12-01T00:00:00Z"), ts("2026-12-08T00:00:00Z"));
+            let runs: Vec<Run> = counting
+                .schedule
+                .runs(&window.unwrap(), Duration::ZERO)
+                .unwrap()
+                .collect();
+            bin_width(&counting, limits(), true, &runs)
+        };
+        let none = Duration::ZERO;
+        assert_eq!(bin("0 * * * *", HOUR, none), Some(HOUR));
+        assert_eq!(bin("*/45 * * * *", 45 * MIN, none), Some(15 * MIN));
+        assert_eq!(bin("17 * * * *", HOUR, none), Some(MIN));
+        assert_eq!(bin("30 */2 * * *", 2 * HOUR, none), Some(30 * MIN));
+        // The read's length and its delay count as much as the run's time.
+        assert_eq!(bin("0 * * * *", 65 * MIN, none), Some(5 * MIN));
+        assert_eq!(bin("0 * * * *", HOUR, 10 * MIN), Some(10 * MIN));
+        // Never wider than a day, and none without a run.
+        assert_eq!(bin("0 0 * * *", 2 * DAY, none), Some(DAY));
+        assert_eq!(bin("0 0 30 2 *", DAY, none), None);
+        // A span off the second has no grid of whole seconds.
+        assert_eq!(bin("0 * * * *", Duration::from_millis(1500), none), None);
     }
 
     #[test]
