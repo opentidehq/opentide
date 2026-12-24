@@ -20,7 +20,12 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::encode_utf8;
 
+use crate::deploy::outcome::IdChange;
 use crate::error::ConnectorError;
 use crate::{HttpClient, Tenant};
 
@@ -39,6 +44,7 @@ pub struct TenantContext<'a> {
 }
 
 /// What a deploy does to one rule on one tenant.
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
     /// The rule is new there.
@@ -604,6 +610,8 @@ impl DeployRequest {
 /// [`DeployOutcome::new`] (and [`DeployOutcome::with_warnings`]).
 /// Two outcomes are equal when what a caller reads of them is: the
 /// crate's own `id_change` is not compared.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, Debug, Eq)]
 #[non_exhaustive]
 pub struct DeployOutcome {
@@ -686,26 +694,6 @@ impl DeployOutcome {
         }
     }
 
-    /// Why the deploy wrote nothing although it did not fail: the warning of a
-    /// Sysdig rename that waits for the other open change its rule serves
-    /// (sysdig-1.1 1.29). `None` for any other deploy, one that took the
-    /// shard's rule back and left a shared one included.
-    #[must_use]
-    pub fn waits(&self) -> Option<&DeployWarning> {
-        let kept = matches!(self.id_change, Some(crate::deploy::outcome::IdChange::Keep));
-        self.warnings
-            .iter()
-            .find(|warning| kept && !self.released && warning.code == crate::sysdig::RULE_SHARED)
-    }
-
-    /// Whether the deploy left production's rule as it is and wrote nothing
-    /// ([`RULE_KEPT`](crate::sysdig::RULE_KEPT)).
-    pub(crate) fn kept(&self) -> bool {
-        self.events
-            .iter()
-            .any(|event| event.name == crate::sysdig::RULE_KEPT)
-    }
-
     /// `operation` done by a by-id connector that says what it did to the
     /// stored id (`change`, #2939); `remote_id` is what that change means
     /// for a request naming `rule_id`.
@@ -766,39 +754,239 @@ impl DeployOutcome {
         self.events = events;
         self
     }
+}
+
+#[verus_verify]
+impl DeployOutcome {
+    /// Why the deploy wrote nothing although it did not fail: the warning of a
+    /// Sysdig rename that waits for the other open change its rule serves
+    /// (sysdig-1.1 1.29). `None` for any other deploy, one that took the
+    /// shard's rule back and left a shared one included.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r is Some <==> waiting(*self),
+    )]
+    pub fn waits(&self) -> Option<&DeployWarning> {
+        if self.released || !matches!(self.id_change, Some(IdChange::Keep)) {
+            return None;
+        }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                !self.released,
+                self.id_change == Some(IdChange::Keep),
+                i <= self.warnings@.len(),
+                forall|j: int| 0 <= j < i ==> (#[trigger] self.warnings@[j]).code@ != RULE_SHARED@,
+            decreases self.warnings@.len() - i,
+        ))]
+        while i < self.warnings.len() {
+            if self.warnings[i].code.as_str() == RULE_SHARED {
+                return Some(&self.warnings[i]);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// Whether the deploy left production's rule as it is and wrote nothing
+    /// ([`RULE_KEPT`]).
+    #[verus_spec(r =>
+        ensures
+            r == raised(events_of(*self), RULE_KEPT@),
+    )]
+    pub(crate) fn kept(&self) -> bool {
+        raises(&self.events, RULE_KEPT)
+    }
 
     /// Whether the tenant already held the rule as the request has it, so
     /// nothing was written (its [`RULE_UNCHANGED`] event, #1711).
+    #[verus_spec(r =>
+        ensures
+            r == raised(events_of(*self), RULE_UNCHANGED@),
+    )]
     pub fn unchanged(&self) -> bool {
-        self.events.iter().any(|event| event.name == RULE_UNCHANGED)
+        raises(&self.events, RULE_UNCHANGED)
     }
 
     /// Whether a deletion found the rule gone from the tenant already (its
     /// [`RULE_GONE`] event): nothing was deleted. A recorded rule found gone
     /// whose marked copy was then adopted and acted on is not: the adopted
     /// rule was ([`DeployOutcome::adopted`]).
+    #[verus_spec(r =>
+        ensures
+            r == found_gone(events_of(*self)),
+    )]
     pub fn gone(&self) -> bool {
-        !self.adopted() && self.events.iter().any(|event| event.name == RULE_GONE)
+        raises(&self.events, RULE_GONE) && !self.adopted()
     }
 
     /// Whether the deploy acted on a rule it adopted by its marker (#4228):
     /// one of its events is `<platform>_rule_adopted`.
+    #[verus_spec(r =>
+        ensures
+            r == has_adoption(events_of(*self)),
+    )]
     pub fn adopted(&self) -> bool {
-        self.events
-            .iter()
-            .any(|event| event.name.ends_with(ADOPTED_SUFFIX))
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.events@.len(),
+                forall|j: int| 0 <= j < i ==> !adoption(#[trigger] self.events@[j]),
+            decreases self.events@.len() - i,
+        ))]
+        while i < self.events.len() {
+            if ends_with(self.events[i].name.as_str(), ADOPTED_SUFFIX) {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 }
 
+/// Whether one of *events* is named *name*.
+#[verus_spec(r =>
+    ensures
+        r == raised(events@, name@),
+)]
+fn raises(events: &[DeployEvent], name: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= events@.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] events@[j]).name@ != name@,
+        decreases events@.len() - i,
+    ))]
+    while i < events.len() {
+        if events[i].name.as_str() == name {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether *text* ends with *end*, byte for byte.
+#[verus_spec(r =>
+    ensures
+        r == ended_by(text.spec_bytes(), end.spec_bytes()),
+)]
+fn ends_with(text: &str, end: &str) -> bool {
+    let (bytes, tail) = (text.as_bytes(), end.as_bytes());
+    if bytes.len() < tail.len() {
+        return false;
+    }
+    let from = bytes.len() - tail.len();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            bytes@ == text.spec_bytes(),
+            tail@ == end.spec_bytes(),
+            i <= tail@.len(),
+            from + tail@.len() == bytes@.len() <= usize::MAX,
+            forall|j: int| 0 <= j < i ==> bytes@[from + j] == #[trigger] tail@[j],
+        decreases tail@.len() - i,
+    ))]
+    while i < tail.len() {
+        if bytes[from + i] != tail[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// What an outcome says, as its events and warnings do. Ghost only, erased from a normal build.
+verus! {
+
+/// Whether one of `events` is named `name`.
+pub open spec fn raised(events: Seq<DeployEvent>, name: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < events.len() && (#[trigger] events[i]).name@ == name
+}
+
+/// Whether `text` ends with `end`.
+pub open spec fn ended_by(text: Seq<u8>, end: Seq<u8>) -> bool {
+    &&& text.len() >= end.len()
+    &&& forall|j: int| 0 <= j < end.len() ==> text[text.len() - end.len() + j] == #[trigger] end[j]
+}
+
+/// Whether `event` says a rule was adopted.
+pub open spec fn adoption(event: DeployEvent) -> bool {
+    ended_by(encode_utf8(event.name@), encode_utf8(ADOPTED_SUFFIX@))
+}
+
+/// Whether one of `events` says a rule was adopted.
+pub open spec fn has_adoption(events: Seq<DeployEvent>) -> bool {
+    exists|i: int| 0 <= i < events.len() && adoption(#[trigger] events[i])
+}
+
+/// Whether the rule was found gone, and none was adopted in its place.
+pub open spec fn found_gone(events: Seq<DeployEvent>) -> bool {
+    raised(events, RULE_GONE@) && !has_adoption(events)
+}
+
+/// The events of `done`.
+pub open(crate) spec fn events_of(done: DeployOutcome) -> Seq<DeployEvent> {
+    done.events@
+}
+
+/// The operation `done` answers.
+pub open(crate) spec fn operation_of(done: DeployOutcome) -> Operation {
+    done.operation
+}
+
+/// Whether the deploy waits for another open change.
+pub open(crate) spec fn waiting(done: DeployOutcome) -> bool {
+    &&& !done.released
+    &&& done.id_change == Some(IdChange::Keep)
+    &&& exists|i: int|
+        0 <= i < done.warnings@.len() && (#[trigger] done.warnings@[i]).code@ == RULE_SHARED@
+}
+
+/// A failure, which the proofs carry and never read: not modelled.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExDeployError(DeployError);
+
+/// The Sysdig binding an outcome carries: not modelled.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExSysdigBinding(opentide_workspace::state::sysdig::SysdigBinding);
+
+/// The Sysdig rules an outcome ended: not modelled.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExOffTenant(opentide_workspace::state::sysdig::OffTenant);
+
+} // verus!
+
 /// The end of every platform's adoption event, `<platform>_rule_adopted`
 /// ([`DeployOutcome::adopted`]).
+#[verus_verify]
 pub const ADOPTED_SUFFIX: &str = "_rule_adopted";
 
 /// The event of a deletion the tenant answered with its own "no such rule":
 /// the rule is gone from the tenant already, so nothing was deleted
 /// ([`DeployOutcome::gone`]). The sender reports the row `skipped`, as it does
 /// a retirement the tenant answers `404`, and forgets the rule's binding.
+#[verus_verify]
 pub const RULE_GONE: &str = "rule_gone";
+
+/// The event of a rule to disable or delete that row 3c kept, nothing written
+/// for it (deployment-state, Deploy decisions): `opentide deploy` reports its
+/// row as kept.
+#[verus_verify]
+pub const RULE_KEPT: &str = "sysdig_rule_kept";
+
+/// The warning of a rule of this change another open change also holds: left
+/// to it when the block is back under the shard rule's name, and not replaced
+/// when the block is renamed again (sysdig-1.1 1.28 and 1.29).
+#[verus_verify]
+pub const RULE_SHARED: &str = "sysdig_rule_shared";
 
 /// How many `DELETE`s a deploy sends a SentinelOne rule the console still
 /// lists after a `200` that matched it
@@ -812,10 +1000,13 @@ pub const DELETE_PASSES: usize = 3;
 /// The event of a deploy that wrote nothing: the tenant already held the
 /// rule as the request has it, in every field the request sends
 /// ([`DeployOutcome::unchanged`], #1711).
+#[verus_verify]
 pub const RULE_UNCHANGED: &str = "rule_unchanged";
 
 /// Something a deploy did, as an event: its name (`sysdig_rule_created`)
 /// and the fields it is logged with, in order (`rule_id`).
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DeployEvent {
@@ -844,6 +1035,8 @@ impl DeployEvent {
 }
 
 /// A warning a deploy raised: the rule is deployed, with something to check.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DeployWarning {
@@ -878,6 +1071,7 @@ impl DeployWarning {
 }
 
 /// What a failed deploy stops.
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DeployScope {

@@ -9,10 +9,17 @@ use vstd::utf8::encode_utf8;
 /// follow each. Never past `end`, the parser's end mark, so what follows a node that is only its
 /// properties (`a: !!str` over `'b': 1`) is not its value. Without a property, `start`.
 ///
-/// Proved (#4302): the result is `start`, or after it and no further than `end` and the text.
+/// Proved (#4302): the result is `value_from`, the reference reading (every property passed, with
+/// all that separates it from what follows, and nothing of the value): `start`, or after it and
+/// no further than `end` and the text.
 #[must_use]
 #[verus_spec(r =>
     ensures
+        r == value_from(
+            encode_utf8(source@),
+            start as int,
+            within(end as int, encode_utf8(source@)),
+        ),
         r == start || (start < r <= end && r <= opentide_spec::utf8_len(source@)),
 )]
 pub fn value_start(source: &str, start: usize, end: usize) -> usize {
@@ -28,6 +35,11 @@ pub fn value_start(source: &str, start: usize, end: usize) -> usize {
         invariant
             stop <= bytes@.len(),
             at == start || start < at <= stop,
+            value_from(bytes@, start as int, stop as int) == value_from(
+                bytes@,
+                at as int,
+                stop as int,
+            ),
         decreases stop - at,
     ))]
     while at < stop && (bytes[at] == b'!' || bytes[at] == b'&') {
@@ -38,6 +50,11 @@ pub fn value_start(source: &str, start: usize, end: usize) -> usize {
                 start <= from <= at <= stop,
                 from < stop,
                 bytes@[from as int] == b'!' || bytes@[from as int] == b'&',
+                property_end(bytes@, from as int, stop as int) == property_end(
+                    bytes@,
+                    at as int,
+                    stop as int,
+                ),
             decreases stop - at,
         ))]
         while at < stop && !matches!(bytes[at], b' ' | b'\t' | b'\r' | b'\n') {
@@ -45,15 +62,27 @@ pub fn value_start(source: &str, start: usize, end: usize) -> usize {
         }
         // A `#` here follows a blank: a comment, to the end of its line.
         let mut comment = false;
+        proof_decl! { let ghost after = at as int; }
+        proof! {
+            assert(after == property_end(bytes@, from as int, stop as int));
+        }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 stop <= bytes@.len(),
                 start <= from < at <= stop,
+                gap_end(bytes@, after, stop as int) == if comment {
+                    gap_end(bytes@, line_end(bytes@, at as int, stop as int), stop as int)
+                } else {
+                    gap_end(bytes@, at as int, stop as int)
+                },
             decreases stop - at,
         ))]
         while at < stop && (comment || matches!(bytes[at], b' ' | b'\t' | b'\r' | b'\n' | b'#')) {
             comment = (comment || bytes[at] == b'#') && bytes[at] != b'\r' && bytes[at] != b'\n';
             at += 1;
+        }
+        proof! {
+            assert(at == gap_end(bytes@, after, stop as int));
         }
     }
     at
@@ -66,12 +95,15 @@ pub fn value_start(source: &str, start: usize, end: usize) -> usize {
 /// rewrite the comment too. `start` may sit on the scalar's tag or anchor,
 /// which are skipped ([`value_start`]). A plain or block scalar keeps `end`.
 ///
-/// Proved (#2612): the result is `end`, or a char boundary after `start`
-/// just after a quote. Every byte it compares is ASCII, so it reads the
+/// Proved (#2612): the result is `scalar_until`, the reference reading: just
+/// after the first quote that closes the scalar, `end` when it is not quoted
+/// or never closes. So it is `end`, or a char boundary after `start` just
+/// after a quote. Every byte it compares is ASCII, so it reads the
 /// UTF-8 bytes and never lands inside a char.
 #[must_use]
 #[verus_spec(r =>
     ensures
+        r == scalar_until(encode_utf8(source@), start as int, end as int),
         r == end || (start < r <= opentide_spec::utf8_len(source@) && is_quote_byte(
             encode_utf8(source@)[r - 1],
         ) && opentide_spec::char_boundary(source@, r as nat)),
@@ -100,11 +132,24 @@ pub fn scalar_end(source: &str, start: usize, end: usize) -> usize {
             n == opentide_spec::utf8_len(t),
             start <= at < i <= n + 1,
             quote == 34 || quote == 39,
+            at == value_from(bytes@, start as int, within(end as int, bytes@)),
+            at < end,
+            at < n,
+            quote == bytes@[at as int],
+            quote == 34 ==> double_close(bytes@, at + 1) == double_close(bytes@, i as int),
+            quote == 39 ==> single_close(bytes@, at + 1) == single_close(bytes@, i as int),
         decreases n + 1 - i,
     ))]
     while i < n {
         if quote == b'"' && bytes[i] == b'\\' {
             // An escape: the next byte is not the closing quote.
+            proof! {
+                // The largest text: `i` stops at its end, where nothing is left to close.
+                if i + 2 > usize::MAX {
+                    assert(double_close(bytes@, i + 2) is None);
+                    assert(double_close(bytes@, usize::MAX as int) is None);
+                }
+            }
             i = i.saturating_add(2);
         } else if bytes[i] == quote {
             if quote == b'\'' && i + 1 < n && bytes[i + 1] == b'\'' {
@@ -324,6 +369,171 @@ verus! {
 /// Whether byte `b` is a quote that opens a YAML flow scalar.
 pub open spec fn is_quote_byte(b: u8) -> bool {
     b == 34 || b == 39
+}
+
+/// `end`, or the end of `s` when that comes first.
+pub open spec fn within(end: int, s: Seq<u8>) -> int {
+    if end < s.len() {
+        end
+    } else {
+        s.len() as int
+    }
+}
+
+/// Where a tag or an anchor read from `i` ends: at the first blank or line
+/// break, or at `stop`.
+pub open spec fn property_end(s: Seq<u8>, i: int, stop: int) -> int
+    decreases stop - i,
+{
+    if i < stop && !is_space(s[i]) {
+        property_end(s, i + 1, stop)
+    } else {
+        i
+    }
+}
+
+/// Where the line `i` is on ends: at its line break, or at `stop`.
+pub open spec fn line_end(s: Seq<u8>, i: int, stop: int) -> int
+    decreases stop - i,
+{
+    if i < stop && !is_line_break(s[i]) {
+        line_end(s, i + 1, stop)
+    } else {
+        i
+    }
+}
+
+/// Where what separates two parts of a node ends, from `i`: past blanks,
+/// line breaks and comments (a `#` to the end of its line).
+pub open spec fn gap_end(s: Seq<u8>, i: int, stop: int) -> int
+    decreases stop - i,
+    via gap_end_decreases
+{
+    if i < stop && is_space(s[i]) {
+        gap_end(s, i + 1, stop)
+    } else if i < stop && s[i] == 0x23 {
+        gap_end(s, line_end(s, i + 1, stop), stop)
+    } else {
+        i
+    }
+}
+
+#[via_fn]
+proof fn gap_end_decreases(s: Seq<u8>, i: int, stop: int) {
+    lemma_line_end(s, i + 1, stop);
+}
+
+/// A line's end is at or after where it is read from.
+proof fn lemma_line_end(s: Seq<u8>, i: int, stop: int)
+    ensures
+        line_end(s, i, stop) >= i,
+        i <= stop ==> line_end(s, i, stop) <= stop,
+    decreases stop - i,
+{
+    if i < stop && !is_line_break(s[i]) {
+        lemma_line_end(s, i + 1, stop);
+    }
+}
+
+/// A tag's or an anchor's end is at or after where it is read from.
+proof fn lemma_property_end(s: Seq<u8>, i: int, stop: int)
+    ensures
+        property_end(s, i, stop) >= i,
+        i <= stop ==> property_end(s, i, stop) <= stop,
+    decreases stop - i,
+{
+    if i < stop && !is_space(s[i]) {
+        lemma_property_end(s, i + 1, stop);
+    }
+}
+
+/// What follows a gap is at or after where it starts.
+proof fn lemma_gap_end(s: Seq<u8>, i: int, stop: int)
+    ensures
+        gap_end(s, i, stop) >= i,
+        i <= stop ==> gap_end(s, i, stop) <= stop,
+    decreases stop - i,
+{
+    if i < stop && is_space(s[i]) {
+        lemma_gap_end(s, i + 1, stop);
+    } else if i < stop && s[i] == 0x23 {
+        lemma_line_end(s, i + 1, stop);
+        lemma_gap_end(s, line_end(s, i + 1, stop), stop);
+    }
+}
+
+/// Where the value of the node written from `i` starts: past each property
+/// (a tag, `!..`, or an anchor, `&..`) and the gap after it, no further than
+/// `stop`.
+pub open spec fn value_from(s: Seq<u8>, i: int, stop: int) -> int
+    decreases stop - i,
+    via value_from_decreases
+{
+    if i < stop && (s[i] == 0x21 || s[i] == 0x26) {
+        value_from(s, gap_end(s, property_end(s, i, stop), stop), stop)
+    } else {
+        i
+    }
+}
+
+#[via_fn]
+proof fn value_from_decreases(s: Seq<u8>, i: int, stop: int) {
+    lemma_property_end(s, i + 1, stop);
+    lemma_gap_end(s, property_end(s, i, stop), stop);
+}
+
+/// Where a double-quoted scalar whose text starts at `i` ends: after the
+/// first `"` no backslash escapes; `None` when none does.
+pub open spec fn double_close(s: Seq<u8>, i: int) -> Option<int>
+    decreases s.len() + 1 - i,
+{
+    if i < 0 || i >= s.len() {
+        None
+    } else if s[i] == 0x5c {
+        double_close(s, i + 2)
+    } else if s[i] == 0x22 {
+        Some(i + 1)
+    } else {
+        double_close(s, i + 1)
+    }
+}
+
+/// Where a single-quoted scalar whose text starts at `i` ends: after the
+/// first `'` that is not doubled (`''` is a quote in the text).
+pub open spec fn single_close(s: Seq<u8>, i: int) -> Option<int>
+    decreases s.len() + 1 - i,
+{
+    if i < 0 || i >= s.len() {
+        None
+    } else if s[i] == 0x27 {
+        if i + 1 < s.len() && s[i + 1] == 0x27 {
+            single_close(s, i + 2)
+        } else {
+            Some(i + 1)
+        }
+    } else {
+        single_close(s, i + 1)
+    }
+}
+
+/// Where the scalar written from `start` ends, `end` the parser's end mark:
+/// past its tag and its anchor, a quoted one after its closing quote; any
+/// other, or one that never closes, at `end`.
+pub open spec fn scalar_until(s: Seq<u8>, start: int, end: int) -> int {
+    let at = value_from(s, start, within(end, s));
+    let close = if at >= within(end, s) {
+        None
+    } else if s[at] == 0x22 {
+        double_close(s, at + 1)
+    } else if s[at] == 0x27 {
+        single_close(s, at + 1)
+    } else {
+        None
+    };
+    match close {
+        Some(after) => after,
+        None => end,
+    }
 }
 
 /// Whether byte `b` ends a line.

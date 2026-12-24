@@ -53,7 +53,7 @@ use crate::connector::{
     QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext, columns_of, flatten,
 };
 use crate::deploy::adopt::{Listing, Sent, Target, looks_up_gone};
-use crate::deploy::listing::ListedRule;
+use crate::deploy::listing::{ListedRule, Shown, lists, shown};
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::pace::Pacer;
@@ -1752,15 +1752,15 @@ async fn unconfirmed_gone(
     rule_id: &str,
     error: &ApiError,
 ) -> Result<Option<Event>, Failure> {
-    let shown = match session.all_rules().await {
-        Ok(rules) if !rules.iter().any(|rule| rule.is(rule_id)) => {
-            return Ok(None);
-        }
-        Ok(_) => "the tenant's rule list still holds the rule".to_owned(),
-        Err(Failure::Api(listing)) => {
+    let listed = session.all_rules().await;
+    let listed = listed.map(|rules| lists(&rules, |rule| rule.is(rule_id)));
+    let shown = match shown(listed) {
+        Shown::Gone => return Ok(None),
+        Shown::Listed => "the tenant's rule list still holds the rule".to_owned(),
+        Shown::Unread(Failure::Api(listing)) => {
             format!("listing the tenant's rules to confirm it gone failed ({listing})")
         }
-        Err(other) => return Err(other),
+        Shown::Unread(other) => return Err(other),
     };
     Ok(Some(Event::new(
         crate::tenant_codes::EXABEAM.request_failed,

@@ -24,6 +24,7 @@ use opentide_workspace::state::{
 };
 
 use super::outcome::{Keeps, Plan, RemoteId, RuleOutcome, StateChange, settle};
+use super::window::{Fill, Going, Render, Tenant, Work, drive_windows, requests};
 use crate::connector::{
     DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, TenantContext,
 };
@@ -480,7 +481,8 @@ pub fn drive_tenant<H: TenantHost>(
 /// still have their state written, so an id a tenant gave is never lost,
 /// and those the tenant took are rendered; the others are left to the host
 /// ([`TenantHost::left_out`]), as rules not attempted. A host that raises stops
-/// the rendering, never the state.
+/// the rendering, never the state. *rules* must end: an endless iterator is
+/// driven for as long as the host lets it.
 ///
 /// # Errors
 ///
@@ -492,90 +494,156 @@ pub fn drive_tenant_at_once<H: TenantHost>(
     root: &Path,
     width: usize,
 ) -> Result<(), H::Error> {
-    let width = width.max(1);
-    let mut rules = rules.into_iter();
-    // A rule that waited for the window before it opens the next one.
-    let mut held: Option<H::Rule> = None;
-    loop {
-        let mut window: Vec<(H::Rule, Option<Box<Prepared>>)> = Vec::new();
-        let mut sends = 0;
-        let mut last = false;
-        while sends < width {
-            let Some(rule) = held.take().or_else(|| rules.next()) else {
-                last = true;
-                break;
-            };
-            if !window.is_empty() {
-                let before: Vec<&H::Rule> = window.iter().map(|(rule, _)| rule).collect();
-                if host.waits_for(&rule, &before) {
-                    held = Some(rule);
-                    break;
-                }
-            }
-            host.begin(&rule);
-            match host.prepare(&rule)? {
-                Prepare::Next => {}
-                Prepare::Stop => {
-                    last = true;
-                    break;
-                }
-                Prepare::Report => window.push((rule, None)),
-                Prepare::Send(prepared) => {
-                    window.push((rule, Some(prepared)));
-                    sends += 1;
-                }
+    let mut windows = Windows {
+        rules: rules.into_iter(),
+        held: None,
+        host,
+        fs,
+        root,
+        window: Vec::new(),
+        answers: Vec::new(),
+        raised: None,
+    };
+    drive_windows(&mut Tenant(&mut windows), width);
+    windows.raised.map_or(Ok(()), Err)
+}
+
+/// A rule of a window with its request, or none when it is reported in its
+/// turn; `None` once it has ended.
+type Entry<R> = Option<(R, Option<Box<Prepared>>)>;
+
+/// The work of each step of a tenant's deploy, which [`drive_windows`] puts
+/// in order.
+struct Windows<'a, H: TenantHost, I> {
+    /// The rules not begun yet.
+    rules: I,
+    /// A rule that waited for the window before it opens the next one.
+    held: Option<H::Rule>,
+    host: &'a mut H,
+    fs: &'a dyn WriteFs,
+    root: &'a Path,
+    /// The rules of the window.
+    window: Vec<Entry<H::Rule>>,
+    /// The answers to the window's requests, in their order, each taken once.
+    answers: Vec<Option<Result<DeployOutcome, DeployError>>>,
+    /// What the host raised to stop the run.
+    raised: Option<H::Error>,
+}
+
+impl<H: TenantHost, I> Windows<'_, H, I> {
+    /// Whether the run goes on after what the host answered; what it raised
+    /// is kept.
+    fn going(&mut self, said: Result<Flow, H::Error>) -> Going {
+        match said {
+            Ok(Flow::Continue) => Going::On,
+            Ok(Flow::Stop) => Going::Stop,
+            Err(raised) => {
+                self.raised = Some(raised);
+                Going::Raised
             }
         }
-        let requests: Vec<&DeployRequest> = window
-            .iter()
-            .filter_map(|(_, prepared)| prepared.as_ref().map(|prepared| &prepared.request))
+    }
+}
+
+impl<H: TenantHost, I: Iterator<Item = H::Rule>> Work for Windows<'_, H, I> {
+    fn fill(&mut self, first: bool) -> Fill {
+        if first {
+            self.window.clear();
+        }
+        let Some(rule) = self.held.take().or_else(|| self.rules.next()) else {
+            return Fill::End;
+        };
+        if !first {
+            let before: Vec<&H::Rule> =
+                self.window.iter().flatten().map(|(rule, _)| rule).collect();
+            if self.host.waits_for(&rule, &before) {
+                self.held = Some(rule);
+                return Fill::Waits;
+            }
+        }
+        self.host.begin(&rule);
+        match self.host.prepare(&rule) {
+            Err(raised) => {
+                self.raised = Some(raised);
+                Fill::Raised
+            }
+            Ok(Prepare::Next) => Fill::Next,
+            Ok(Prepare::Stop) => Fill::Stop,
+            Ok(Prepare::Report) => {
+                self.window.push(Some((rule, None)));
+                Fill::Report
+            }
+            Ok(Prepare::Send(prepared)) => {
+                self.window.push(Some((rule, Some(prepared))));
+                Fill::Send
+            }
+        }
+    }
+
+    fn send(&mut self) {
+        let requests: Vec<&DeployRequest> = requests(&self.window)
+            .into_iter()
+            .map(|prepared| &prepared.request)
             .collect();
-        let mut answers = if requests.is_empty() {
+        self.answers = if requests.is_empty() {
             Vec::new()
         } else {
-            host.send_all(&requests)
-        }
-        .into_iter();
-        let mut flow: Result<Flow, H::Error> = Ok(Flow::Continue);
-        for (at, (rule, prepared)) in window.into_iter().enumerate() {
-            let going = matches!(flow, Ok(Flow::Continue));
-            let Some(prepared) = prepared else {
-                if going {
-                    if at > 0 {
-                        host.begin(&rule);
-                    }
-                    flow = host.report(&rule);
-                } else {
-                    host.left_out(&rule, None);
-                }
-                continue;
-            };
-            let answer = answers.next().unwrap_or_else(|| {
-                Err(DeployError::from(ConnectorError::Crashed {
-                    platform: prepared.platform.clone(),
-                    tenant: prepared.tenant.clone(),
-                    message: "the host gave no answer to the request".to_owned(),
-                }))
-            });
-            let driven = drive(answer, &prepared.plan(), &prepared.target(fs, root));
-            if going {
+            self.host
+                .send_all(&requests)
+                .into_iter()
+                .map(Some)
+                .collect()
+        };
+    }
+
+    fn settle(&mut self, at: usize, nth: usize, render: Render) -> Going {
+        let Some((rule, Some(prepared))) = self.window.get_mut(at).and_then(Option::take) else {
+            return Going::On;
+        };
+        let answer = self.answers.get_mut(nth).and_then(Option::take);
+        let answer = answer.unwrap_or_else(|| {
+            Err(DeployError::from(ConnectorError::Crashed {
+                platform: prepared.platform.clone(),
+                tenant: prepared.tenant.clone(),
+                message: "the host gave no answer to the request".to_owned(),
+            }))
+        });
+        let driven = drive(
+            answer,
+            &prepared.plan(),
+            &prepared.target(self.fs, self.root),
+        );
+        let said = match render {
+            Render::Always => {
                 if at > 0 {
-                    host.begin(&rule);
+                    self.host.begin(&rule);
                 }
-                flow = host.ended(&rule, driven);
-            } else if matches!(flow, Ok(Flow::Stop))
-                && matches!(driven.outcome, RuleOutcome::Done { .. })
-            {
-                if let Err(raised) = host.ended(&rule, driven) {
-                    flow = Err(raised);
-                }
-            } else {
-                host.left_out(&rule, Some(driven));
+                self.host.ended(&rule, driven)
             }
+            Render::WhenTaken if matches!(driven.outcome, RuleOutcome::Done { .. }) => {
+                self.host.ended(&rule, driven)
+            }
+            Render::WhenTaken | Render::Never => {
+                self.host.left_out(&rule, Some(driven));
+                return Going::On;
+            }
+        };
+        self.going(said)
+    }
+
+    fn report(&mut self, at: usize, render: Render) -> Going {
+        let Some((rule, _)) = self.window.get_mut(at).and_then(Option::take) else {
+            return Going::On;
+        };
+        if render != Render::Always {
+            self.host.left_out(&rule, None);
+            return Going::On;
         }
-        if flow? == Flow::Stop || last {
-            return Ok(());
+        if at > 0 {
+            self.host.begin(&rule);
         }
+        let said = self.host.report(&rule);
+        self.going(said)
     }
 }
 

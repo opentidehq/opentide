@@ -27,6 +27,7 @@ pub(crate) mod names;
 pub mod objects;
 pub mod scope;
 pub mod states;
+mod verdict;
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -48,8 +49,10 @@ use crate::workspace::Workspace;
 use names::NameGroups;
 use objects::{Graph, ObjectChecks, Subject};
 pub use scope::{Scope, Selection};
+use vstd::prelude::*;
 
 /// One check `validate` can run (`ValidateCheck`).
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Check {
@@ -660,6 +663,8 @@ pub struct Stats {
 }
 
 /// The report: `validate --json`'s `report`.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct Report {
@@ -770,10 +775,7 @@ impl Validation {
     /// The process exit code: 1 when the run fails, 2 when it refused an
     /// option, as the command line's usage error.
     pub fn exit_code(&self) -> i32 {
-        if self.refused.is_some() {
-            return 2;
-        }
-        i32::from(self.failed)
+        verdict::exit_code(self.refused.as_ref(), self.failed)
     }
 
     /// A run that checked nothing: `refusal` says why.
@@ -2885,21 +2887,18 @@ fn validation(
     fs: &dyn FileSystem,
     report: Report,
 ) -> Validation {
-    let check_list: Vec<(Check, &'static str)> = match options.check {
+    let run: Vec<Check> = match options.check {
         Some(check) => vec![check],
         None => Check::DEFAULT
             .into_iter()
             .filter(|check| checks.contains(check))
             .collect(),
-    }
-    .into_iter()
-    .map(|check| (check, status(&report, check)))
-    .collect();
-    let warned = report
-        .warnings
-        .iter()
-        .any(|warning| !STRICT_EXEMPT_WARNINGS.contains(&warning.code.as_str()));
-    let failed = !report.ok || (options.strict && warned);
+    };
+    let verdict::Verdict {
+        failed,
+        warned,
+        checks: check_list,
+    } = verdict::verdict(&report, &run, options.strict, seen, counts);
     let files_with = |severity: Severity| {
         report
             .issues
@@ -3312,39 +3311,27 @@ fn file_not_found(target: &str) -> Diagnostic {
     .with("object_types", Vec::<String>::new())
 }
 
-/// Whether a check's own findings fail it (`_status_for_check`).
-fn status(report: &Report, check: Check) -> &'static str {
-    let failed = match check {
-        Check::Configuration => report.issues.iter().any(|issue| {
-            issue.object_type == "configuration" || issue.code == DRIFT_POLICY_INVALID
-        }),
-        Check::Queries => report.issues.iter().any(|issue| {
-            issue.context.get("source").and_then(ContextValue::as_str) == Some("engine")
-                || check.issue_codes().contains(&issue.code.as_str())
-        }),
-        _ => {
-            let codes = check.issue_codes();
-            report.issues.iter().any(|issue| {
-                (codes.contains(&issue.code.as_str()) && issue.object_type != "configuration")
-                    || (check == Check::Schema && is_model_constraint(issue))
-                    || (matches!(check, Check::UuidFormat | Check::Schema)
-                        && matches!(issue.code.as_str(), "scope_no_match" | "file_not_found"))
-            })
-        }
-    };
-    if failed { "failed" } else { "passed" }
+/// Whether `--strict` counts *warning*.
+fn counts(warning: &Diagnostic) -> bool {
+    !STRICT_EXEMPT_WARNINGS.contains(&warning.code.as_str())
 }
 
-/// Whether `issue` is a platform block's model finding under its own
-/// constraint code (`microsoft_defender_severity`, `graylog_schedule`, ...):
-/// the `schema` check runs the models, so it fails on one. The codes are the
-/// models' own ([`opentide_schema::objects::platform::constraint_codes`]),
-/// and a finding of the query engine (`source: engine`) under the same code
-/// stays the `queries` check's.
-fn is_model_constraint(issue: &Diagnostic) -> bool {
-    issue.object_type != "configuration"
-        && issue.context.get("source").and_then(ContextValue::as_str) != Some("engine")
-        && opentide_schema::objects::platform::constraint_codes().any(|code| code == issue.code)
+/// What the verdict reads of an error finding (`_status_for_check`), which
+/// decides whose check it fails ([`verdict::verdict`]). The constraint codes
+/// (`microsoft_defender_severity`, `graylog_schedule`, ...) are the platform
+/// models' own ([`opentide_schema::objects::platform::constraint_codes`]):
+/// the `schema` check runs the models, so it fails on one.
+fn seen(issue: &Diagnostic) -> verdict::Seen {
+    let code = issue.code.as_str();
+    verdict::Seen {
+        listed: Check::ALL.map(|check| check.issue_codes().contains(&code)),
+        // The drift policy's findings name no object type.
+        configuration: issue.object_type == "configuration" || code == DRIFT_POLICY_INVALID,
+        engine: issue.context.get("source").and_then(ContextValue::as_str) == Some("engine"),
+        constraint: opentide_schema::objects::platform::constraint_codes()
+            .any(|constraint| constraint == code),
+        scope: matches!(code, "scope_no_match" | "file_not_found"),
+    }
 }
 
 /// The `deployment_state_*` findings on the shards under
@@ -4471,17 +4458,27 @@ mod tests {
     /// `configuration` check's.
     #[test]
     fn a_constraint_code_is_the_schema_checks_on_a_model_finding_only() {
+        let model_constraint = |issue: &Diagnostic| verdict::model_constraint(&seen(issue));
         let model = Diagnostic::error("microsoft_defender_severity", "m").object("u", "rule");
-        assert!(is_model_constraint(&model));
+        assert!(model_constraint(&model));
         let engine = model.clone().with("source", "engine");
-        assert!(!is_model_constraint(&engine));
+        assert!(!model_constraint(&engine));
         let configuration =
             Diagnostic::error("microsoft_defender_severity", "m").object("", "configuration");
-        assert!(!is_model_constraint(&configuration));
-        assert!(!is_model_constraint(&Diagnostic::error(
+        assert!(!model_constraint(&configuration));
+        assert!(!model_constraint(&Diagnostic::error(
             "kql_parse_error",
             "m"
         )));
+    }
+
+    /// The verdict reads a code at its check's place in [`Check::ALL`].
+    #[test]
+    fn each_check_is_at_its_place() {
+        assert_eq!(
+            Check::ALL.map(verdict::place),
+            std::array::from_fn(|index| index)
+        );
     }
 
     #[test]

@@ -366,9 +366,24 @@ pub fn tags_of(candidates: &[String]) -> Vec<String> {
 /// The candidates `derive_tags` reads, in its order: `head` (the block's tags
 /// and the ATT&CK ids), `opentide`, `opentide:<uuid>`, then the tenant's tags,
 /// through [`tags_of`]. Besides what [`tags_of`] proves, `opentide` and
-/// `opentide:<uuid>` (as normalised and cut) are always among the tags.
+/// `opentide:<uuid>` (as normalised and cut) are always among the tags. None
+/// of the others is lost either: each of `identity_candidates` that makes a
+/// tag is among them, and every tag comes from one.
 #[verus_spec(tags =>
     ensures
+        forall|k: int|
+            0 <= k < identity_candidates(head@, uuid@, tenant_tags@).len() && tagged(
+                #[trigger] identity_candidates(head@, uuid@, tenant_tags@)[k],
+            ).len() >= TAG_MINIMUM ==> holds_tag(
+                tags@,
+                tagged(identity_candidates(head@, uuid@, tenant_tags@)[k]),
+            ),
+        forall|i: int|
+            0 <= i < tags@.len() ==> exists|k: int|
+                0 <= k < identity_candidates(head@, uuid@, tenant_tags@).len() && (
+                #[trigger] tags@[i])@ == tagged(
+                    #[trigger] identity_candidates(head@, uuid@, tenant_tags@)[k],
+                ),
         forall|i: int| 0 <= i < tags@.len() ==> tag_valid(#[trigger] tags@[i]@),
         forall|i: int, j: int|
             0 <= i < j < tags@.len() ==> (#[trigger] tags@[i])@ != (#[trigger] tags@[j])@,
@@ -376,6 +391,7 @@ pub fn tags_of(candidates: &[String]) -> Vec<String> {
         holds_tag(tags@, tagged("opentide:"@ + uuid@)),
 )]
 pub fn identity_tags_of(head: Vec<String>, uuid: &str, tenant_tags: &[String]) -> Vec<String> {
+    proof_decl! { let ghost first = head@; }
     let mut candidates = head;
     proof_decl! { let ghost at: int = candidates@.len() as int; }
     candidates.push("opentide".to_owned());
@@ -387,6 +403,7 @@ pub fn identity_tags_of(head: Vec<String>, uuid: &str, tenant_tags: &[String]) -
         reveal_strlit("opentide:");
         assert(candidates@[at]@ == "opentide"@);
         assert(candidates@[at + 1]@ == "opentide:"@ + uuid@);
+        assert(tag_texts(candidates@) =~= identity_candidates(first, uuid@, tenant_tags@.take(0)));
     }
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -395,10 +412,22 @@ pub fn identity_tags_of(head: Vec<String>, uuid: &str, tenant_tags: &[String]) -
             candidates@.len() >= at + 2,
             candidates@[at]@ == "opentide"@,
             candidates@[at + 1]@ == "opentide:"@ + uuid@,
+            tag_texts(candidates@) == identity_candidates(first, uuid@, tenant_tags@.take(i as int)),
         decreases tenant_tags.len() - i,
     ))]
     while i < tenant_tags.len() {
+        proof_decl! { let ghost before = candidates@; }
         candidates.push(tenant_tags[i].clone());
+        proof! {
+            let tag = tenant_tags@[i as int]@;
+            assert(candidates@.last()@ == tag);
+            assert(tag_texts(candidates@) =~= tag_texts(before).push(tag));
+            assert(tag_texts(tenant_tags@.take(i as int + 1)) =~= tag_texts(
+                tenant_tags@.take(i as int),
+            ).push(tag));
+            assert(identity_candidates(first, uuid@, tenant_tags@.take(i as int + 1))
+                =~= identity_candidates(first, uuid@, tenant_tags@.take(i as int)).push(tag));
+        }
         i += 1;
     }
     proof! {
@@ -409,6 +438,20 @@ pub fn identity_tags_of(head: Vec<String>, uuid: &str, tenant_tags: &[String]) -
     }
     let tags = tags_of(&candidates);
     proof! {
+        let all = identity_candidates(first, uuid@, tenant_tags@);
+        assert(tenant_tags@.take(i as int) =~= tenant_tags@);
+        assert(all.len() == candidates@.len());
+        assert forall|k: int| 0 <= k < all.len() && tagged(#[trigger] all[k]).len()
+            >= TAG_MINIMUM implies holds_tag(tags@, tagged(all[k])) by {
+            assert(all[k] == candidates@[k]@);
+        }
+        assert forall|t: int| 0 <= t < tags@.len() implies exists|k: int|
+            0 <= k < all.len() && (#[trigger] tags@[t])@ == tagged(#[trigger] all[k]) by {
+            assert(made_by(candidates@, tags@[t]@));
+            let k = choose|k: int|
+                0 <= k < candidates@.len() && tags@[t]@ == tagged((#[trigger] candidates@[k])@);
+            assert(all[k] == candidates@[k]@);
+        }
         assert(tagged(candidates@[at]@).len() >= TAG_MINIMUM);
         assert(tagged(candidates@[at + 1]@).len() >= TAG_MINIMUM);
     }
@@ -450,6 +493,21 @@ pub open spec fn tag_valid(tag: Seq<char>) -> bool {
     &&& TAG_MINIMUM <= tag.len() <= TAG_LIMIT
     &&& forall|i: int| 0 <= i < tag.len() ==> !refused(#[trigger] tag[i])
     &&& !is_white_space(tag[0])
+}
+
+/// The texts of `tags`, in order.
+pub open spec fn tag_texts(tags: Seq<String>) -> Seq<Seq<char>> {
+    Seq::new(tags.len(), |i: int| tags[i]@)
+}
+
+/// Every text a rule's tags are made of, in order: `head` (the block's tags
+/// and the ATT&CK ids), `opentide`, `opentide:<uuid>`, the tenant's tags.
+pub open spec fn identity_candidates(
+    head: Seq<String>,
+    uuid: Seq<char>,
+    tenant: Seq<String>,
+) -> Seq<Seq<char>> {
+    tag_texts(head) + seq!["opentide"@, "opentide:"@ + uuid] + tag_texts(tenant)
 }
 
 /// Whether `tags` holds a tag whose text is `text`.
