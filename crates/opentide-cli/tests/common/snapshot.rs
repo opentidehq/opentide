@@ -26,6 +26,9 @@
     reason = "a test: a slice off a char boundary panics, and a panic is a failed test"
 )]
 
+#[path = "../../../testdata/skip.rs"]
+mod skip;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -1248,8 +1251,12 @@ pub fn check(commands: &[&str], expected: usize) {
 /// The cases on one generated fixture (`fault`, `fault-lint` or
 /// `heavy-small`), when this run has them ([`generated_fixtures_present`]).
 pub fn check_generated(fixture: &str, expected: usize) {
-    if !generated_fixtures_present() {
-        eprintln!("skipped: OPENTIDE_REPLAY_FIXTURES does not name the generated fixtures");
+    // In CI `generated_fixtures_present` has failed already.
+    if !skip::run(
+        generated_fixtures_present(),
+        &[],
+        "OPENTIDE_REPLAY_FIXTURES",
+    ) {
         return;
     }
     let filter = std::env::var("OPENTIDE_SNAPSHOT_FILTER").unwrap_or_default();
@@ -1414,9 +1421,8 @@ pub fn package_uuids() -> &'static std::collections::BTreeSet<String> {
         std::sync::OnceLock::new();
     CELL.get_or_init(|| {
         fn walk(dir: &Path, out: &mut std::collections::BTreeSet<String>) {
-            let Ok(entries) = std::fs::read_dir(dir) else {
-                return;
-            };
+            let entries =
+                std::fs::read_dir(dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
             for entry in entries.flatten() {
                 let path = entry.path();
                 if path.is_dir() {

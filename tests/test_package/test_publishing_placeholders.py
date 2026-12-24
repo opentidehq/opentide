@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.gate import require
 
 ROOT = Path(__file__).resolve().parents[2]
 PLACEHOLDERS = ROOT / "publishing" / "placeholders"
@@ -113,8 +114,9 @@ def test_crate_lockfile_is_committed() -> None:
 def test_crate_build_output_stays_out_of_the_sdist() -> None:
     """The sdist build reads the root ``.gitignore``. Ignored by a ``.gitignore`` in the
     placeholder, the ``target/`` a local dry run leaves went into the next sdist."""
-    if shutil.which("git") is None or not (ROOT / ".git").exists():
-        pytest.skip("not a git checkout")
+    require(
+        shutil.which("git") and (ROOT / ".git").exists(), "a git checkout", jobs=("ci.yml:python",)
+    )
     built = CRATE.relative_to(ROOT) / "target" / "debug" / "libopentide.rlib"
     result = subprocess.run(
         ["git", "check-ignore", "--no-index", "--verbose", built.as_posix()],

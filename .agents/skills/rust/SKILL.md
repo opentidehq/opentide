@@ -211,6 +211,18 @@ worktrees and target pools", has the recipe and the reasons. The rules:
   asks for `CARGO_PROFILE_DEV_DEBUG=2`.
 - A warm pool is several GB. Check `df -h /` and delete a pool nothing uses any more.
 
+## Tests that must not reach a vendor
+
+A failing connector test can send the vendor what its mock should have received. When you break
+connector code on purpose, or run agents that do, start every test binary without a network (Linux):
+
+```bash
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="unshare -rn python3 -I $PWD/scripts/offline.py"
+```
+
+Loopback still works, so mock servers do. Two of the command line's tests that sign a git commit
+through a server fail under it.
+
 ## Do not
 
 - Lint with a toolchain other than the pinned one, or drop `-D warnings`.

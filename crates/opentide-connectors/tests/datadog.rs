@@ -1877,7 +1877,7 @@ async fn a_search_reads_one_event_past_the_shared_limit_and_says_it_is_cut() {
             .and(path(SEARCH))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "data": events,
-                "meta": {"page": {"after": "next"}},
+                "meta": {"page": {"after": "next"}, "status": "done"},
             })))
             .expect(1)
             .mount(&stand.server)
@@ -2068,6 +2068,17 @@ async fn a_block_s_rule_is_validated_whole() {
     stand.validation(204, 1).await;
     let check = check_rule(&stand.session(), &golden()).await.unwrap();
     assert!(check.errors.is_empty());
+    // Datadog answers 204: a 200 with a body is not its verdict.
+    for body in ["{}", r#"{"message":"slow down"}"#] {
+        let stand = Stand::start().await;
+        Mock::given(method("POST"))
+            .and(path(VALIDATION))
+            .respond_with(ResponseTemplate::new(200).set_body_string(body))
+            .mount(&stand.server)
+            .await;
+        let check = check_rule(&stand.session(), &golden()).await.unwrap();
+        assert!(!check.errors.is_empty(), "{body}");
+    }
     let stand = Stand::start().await;
     Mock::given(method("POST"))
         .and(path(VALIDATION))
@@ -4368,5 +4379,33 @@ async fn a_retired_rule_is_not_adopted_later_in_the_run() {
             "{read} {delete}"
         );
         assert_eq!(event_names(&after), ["datadog_rule_created"]);
+    }
+}
+
+/// A live check the key is refused for (401, or 403 without the permission)
+/// is the tenant's; a 400 is the query's (`the_live_check_of_a_search_reads_200_and_400`).
+#[tokio::test]
+async fn a_live_check_answered_401_or_403_is_the_keys_refusal() {
+    for status in [401_u16, 403] {
+        let stand = Stand::start().await;
+        Mock::given(method("POST"))
+            .and(path(SEARCH))
+            .respond_with(
+                ResponseTemplate::new(status)
+                    .set_body_json(serde_json::json!({"errors": ["Forbidden"]})),
+            )
+            .mount(&stand.server)
+            .await;
+        let request = QueryRequest::new("*:mimikatz", "datadog", window());
+        let error = Datadog::new()
+            .live_validator()
+            .unwrap()
+            .validate(stand.cx(), &request)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ConnectorError::Authentication { .. }),
+            "{status}: {error:?}"
+        );
     }
 }

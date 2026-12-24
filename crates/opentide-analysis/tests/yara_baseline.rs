@@ -93,10 +93,12 @@ fn exact_golden(dir: &str, name: &str, language: LanguageId, src: &str) {
         .join(dir)
         .join(format!("{name}.json"));
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    if std::env::var("UPDATE_GOLDENS").ok().as_deref() == Some("1") || !path.exists() {
+    if std::env::var("UPDATE_GOLDENS").ok().as_deref() == Some("1") {
         fs::write(&path, serde_json::to_string_pretty(&result).unwrap()).unwrap();
     }
-    let expected: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let text = fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{} (UPDATE_GOLDENS=1 writes it): {error}", path.display()));
+    let expected: Value = serde_json::from_str(&text).unwrap();
     let triples = |tokens: &[Value]| -> Vec<(u64, u64, String)> {
         tokens
             .iter()
