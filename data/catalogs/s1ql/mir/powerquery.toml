@@ -1,0 +1,467 @@
+# The profile of SentinelOne's PowerQuery as a hunt writes it: an initial
+# filter and `| command` stages. The filter's operators and the functions of one
+# row are operators.toml and functions.toml, which a rule body shares.
+#
+# Sources: the public PowerQuery page of Scalyr, now SentinelOne
+# (app.scalyr.com/help), and SentinelOne's own PowerQuery references and live
+# regression cases at one commit (facts only; no text is copied). The limits of
+# scheduled rules and alerts are not a hunt's and are not here.
+
+profile = "powerquery/1"
+language = "powerquery"
+
+[[answer]]
+to = "order"
+says = "sort orders the table, ascending unless a key has -, texts ignoring letter case. group without a sort after it gives its rows in the order of its by fields. limit reads the rows in the order of the table. A null is before the other keys of a group, as the page shows, and where it stands in a sort is open."
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#sort"
+
+[[answer]]
+to = "limits"
+says = "A query with no limit and no group clause gives its first 1,000 rows, and so does each query of a join or a union, but not a subquery of in. limit keeps 10 rows where it names no number. A group keeps at most 100,000 rows and then gives a partial answer. No query gives more than 100,000 rows. nolimit raises these."
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#memoryLimit"
+
+[[answer]]
+to = "time"
+says = "The run selects the events. timestamp is the event's own time, and querystart and queryend are the edges of the query's time range."
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#timestampfx"
+
+[[answer]]
+to = "empty input"
+says = "A group of no rows gives no row, also without by."
+status = "measured"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/tests/live/pq_live_cases.json"
+
+[[open]]
+name = "null-order"
+reason = "No page says whether a null stands before or after the values of a sort."
+
+[[open]]
+name = "same-command-name"
+reason = "No page says whether an assignment of a let reads the value another assignment of the same let gave the name, or the event's."
+
+[[open]]
+name = "placeholder"
+reason = "No page says what a $name$ of a parse format without a flag matches."
+
+[[open]]
+name = "identifier-pattern"
+reason = "No page says which characters $name=identifier$ takes."
+
+[[open]]
+name = "null-as-end"
+reason = "No page says whether a null is the first or the last value."
+
+[[open]]
+name = "percentile-method"
+reason = "No page says how a percentile that falls between two values is taken."
+
+[[open]]
+name = "one-value-stdev"
+reason = "No page says whether the standard deviation of one value is NaN or 0."
+
+[[open]]
+name = "no-match"
+reason = "The page says extract_matches gives null where nothing matches, and its example gives an empty array."
+
+[[open]]
+name = "lookup-key-type"
+reason = "A table of a CSV file holds texts, and no page says whether a number of an event matches the text of its digits."
+
+[[open]]
+name = "wildcard-key-case"
+reason = "No page says whether a =:wildcard key of a lookup ignores letter case."
+
+[[row]]
+of = "shortcut"
+names = ["cmdline", "dns", "filepath", "hash", "ip", "md5", "name", "sha1", "sha256", "storylineid", "uid", "username"]
+code = "in the initial filter, any of the catalogued fields of its kind and a box for the others the server searches; after a pipe a box"
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md"
+
+[[row]]
+of = "command"
+names = ["filter", "where"]
+code = "the rows its expression is true of"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#filter"
+
+[[row]]
+of = "command"
+names = ["columns"]
+code = "a map that keeps only the columns it names"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#columns"
+
+[[row]]
+of = "command"
+names = ["let"]
+code = "a map that adds its columns; an expand() at the top of one gives a row for each element"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#let"
+
+[[row]]
+of = "command"
+names = ["group"]
+code = "a group by its by fields, a null being a key, several values being one key, no row for no input, and at most 100,000 groups"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#group"
+
+[[row]]
+of = "command"
+names = ["sort"]
+code = "the order of the table, which limit and top read; texts in lower case; a direction after a key, which SentinelOne refuses, is a box"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#sort"
+
+[[row]]
+of = "command"
+names = ["limit"]
+code = "the first rows of the table's order, 10 where it names no number, and never more than 100,000"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#limit"
+
+[[row]]
+of = "command"
+names = ["nolimit"]
+code = "left out: it only raises the limits"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#powerqueryMemoryLimit"
+
+[[row]]
+of = "command"
+names = ["parse"]
+code = "a capture for each $name$ of one regular expression made of the format, which ignores letter case"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#parse"
+
+[[row]]
+of = "command"
+names = ["lookup"]
+code = "an apply over the table's rows: the first that matches every key, null where none does; =:anyof is a box"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#lookup"
+
+[[row]]
+of = "command"
+names = ["dataset"]
+code = "a reference to the table as the source, naming the columns the query reads"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#lookup"
+
+[[row]]
+of = "command"
+names = ["join"]
+code = "joins on the on keys, a null matching a null; without sql only the first match; a query that does not name its columns makes a box"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#join"
+
+[[row]]
+of = "command"
+names = ["union"]
+code = "the rows of every query; one that neither groups nor names columns hands on timestamp, message and what its stages defined"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#union"
+
+[[row]]
+of = "command"
+names = ["top"]
+code = "a group, the rows with the greatest score and their rank; count and sum are estimates"
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/commands-reference.md"
+
+[[row]]
+of = "command"
+names = ["savelookup"]
+box = { why = "closed" }
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/commands-reference.md"
+
+[[row]]
+of = "command"
+names = ["datasource"]
+box = { why = "closed" }
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/datasource-command.md"
+
+[[row]]
+of = "command"
+names = ["transpose"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#transpose"
+
+[[row]]
+of = "command"
+names = ["compare"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#compare"
+
+[[row]]
+of = "aggregate"
+names = ["count"]
+code = "the rows, or those its argument is true of"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#aggFx"
+
+[[row]]
+of = "aggregate"
+names = ["sum"]
+code = "the sum, 0 where there is no value and NaN where one is a text"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#aggFx"
+
+[[row]]
+of = "aggregate"
+names = ["avg", "mean", "average"]
+code = "the mean of the numbers, nulls left out, NaN where there is none and where one is a text"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#aggFx"
+
+[[row]]
+of = "aggregate"
+names = ["min", "max"]
+code = "the least or greatest, nulls left out, NaN where there is none and where one is a text; with two arguments it is the function of one row"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#aggFx"
+
+[[row]]
+of = "aggregate"
+names = ["median", "p10", "p50", "p90", "p95", "p99", "p999", "pct"]
+code = "a percentile, how it falls between two values being open, NaN where there is no value and where one is a text"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#aggFx"
+
+[[row]]
+of = "aggregate"
+names = ["stddev"]
+code = "the sample standard deviation, what one value gives being open, NaN where there is no value and where one is a text"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#aggFx"
+
+[[row]]
+of = "aggregate"
+names = ["estimate_distinct"]
+code = "an estimate of the different values, a null being one of them"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#aggFx"
+
+[[row]]
+of = "aggregate"
+names = ["array_agg"]
+code = "the list of the values, up to the most it names"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#aggFx"
+
+[[row]]
+of = "aggregate"
+names = ["array_agg_distinct"]
+code = "the values without repeats"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#aggFx"
+
+[[row]]
+of = "aggregate"
+names = ["any"]
+code = "a value the engine picks"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#aggFx"
+
+[[row]]
+of = "aggregate"
+names = ["any_true", "all_true"]
+code = "whether one or every row meets the condition"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#aggFx"
+
+[[row]]
+of = "aggregate"
+names = ["first", "last"]
+code = "the value of the first or last row in the order of a sort before; without one a box"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#aggFx"
+
+[[row]]
+of = "aggregate"
+names = ["newest", "oldest"]
+code = "the value of the newest or oldest event; after a group, sort or limit a box"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#aggFx"
+
+[[row]]
+of = "aggregate"
+names = ["min_by", "max_by"]
+code = "the value of the row with the least or greatest second argument, rows with a null of either left out"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#aggFx"
+
+[[row]]
+of = "aggregate"
+names = ["hacklist"]
+box = { why = "closed" }
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#aggFx"
+
+[[row]]
+of = "window"
+names = ["querystart", "queryend", "queryspan"]
+code = "an edge of the query's time range, or their difference, in the unit given, else in nanoseconds"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#timestampfx"
+
+[[row]]
+of = "window"
+names = ["running_sum", "running_count", "running_percent"]
+code = "a window from the first row to each, in the order of the table"
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/functions-reference.md"
+
+[[row]]
+of = "window"
+names = ["overall_sum", "overall_count", "overall_min", "overall_max", "overall_avg", "overall_mean", "overall_average", "percent_of_total"]
+code = "a window over the whole table"
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/functions-reference.md"
+
+[[row]]
+of = "window"
+names = ["now"]
+box = { why = "closed" }
+status = "open"
+source = "https://app.scalyr.com/help/power-queries#timestampfx"
+
+[[row]]
+of = "window"
+names = ["timeshift"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#compare"
+
+[[row]]
+of = "window"
+names = ["intersect_estimate_distinct"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/functions-reference.md"
+
+[[row]]
+of = "array"
+names = ["array"]
+code = "the list of its literal values, none of them null; else a box"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#arrayfx"
+
+[[row]]
+of = "array"
+names = ["array_from_json"]
+code = "parse_json"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#arrayfx"
+
+[[row]]
+of = "array"
+names = ["array_to_json"]
+code = "to_json"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#arrayfx"
+
+[[row]]
+of = "array"
+names = ["extract_matches", "extract_matches_matchcase", "array_extract_matches", "array_extract_matches_matchcase"]
+code = "every match of a constant pattern, its first group where it has one, null where none"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#arrayfx"
+
+[[row]]
+of = "array"
+names = ["split", "split_matchcase", "array_split", "array_split_matchcase"]
+code = "split at a delimiter with no character of a regular expression; else a box"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#arrayfx"
+
+[[row]]
+of = "array"
+names = ["len", "array_len"]
+code = "size, nulls counted"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#arrayfx"
+
+[[row]]
+of = "array"
+names = ["distinct", "array_distinct"]
+code = "list_distinct"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#arrayfx"
+
+[[row]]
+of = "array"
+names = ["sort", "array_sort"]
+code = "list_sort"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#arrayfx"
+
+[[row]]
+of = "array"
+names = ["sum", "mean", "min", "max", "array_sum", "array_mean", "array_min", "array_max"]
+code = "over the numbers of the list, NaN where one is no number"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#arrayfx"
+
+[[row]]
+of = "array"
+names = ["get", "array_get"]
+code = "the element at a place, from the end where negative"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#arrayfx"
+
+[[row]]
+of = "array"
+names = ["contains", "array_contains"]
+code = "whether an element is equal, letter case as written"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#arrayfx"
+
+[[row]]
+of = "array"
+names = ["concat", "intersect", "array_concat", "array_intersect"]
+code = "the lists put together, or the elements in both"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#arrayfx"
+
+[[row]]
+of = "array"
+names = ["to_string", "array_to_string"]
+code = "the elements joined, with , where no separator is given"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#arrayfx"
+
+[[row]]
+of = "array"
+names = ["slice", "array_slice"]
+code = "a part of the list"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#arrayfx"
+
+[[row]]
+of = "array"
+names = ["map", "filter", "match_any", "match_all", "array_map", "array_filter", "array_match_any", "array_match_all"]
+code = "the function of one element applied to each; one inside another is a box"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#arrayfx"
+
+[[row]]
+of = "array"
+names = ["expand", "array_expand"]
+code = "at the top of a let a row for each element, none for an empty list; elsewhere a box"
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#arrayfx"
+
+[[row]]
+of = "array"
+names = ["set", "zip", "reduce", "sort_desc", "median", "array_set", "array_zip", "array_reduce", "array_sort_desc", "array_median"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries#arrayfx"

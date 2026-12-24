@@ -199,9 +199,9 @@ pub fn write_crash_log(text: &str, directory: &Path, stamp: &str) -> std::io::Re
     }
     let mut file = options.open(&path)?;
     file.write_all(text.as_bytes())?;
-    let mut logs: Vec<PathBuf> = std::fs::read_dir(directory)?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
+    let mut logs: Vec<PathBuf> = opentide_workspace::fs::list(directory)?
+        .into_iter()
+        .map(opentide_workspace::fs::Listed::into_path)
         .filter(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())

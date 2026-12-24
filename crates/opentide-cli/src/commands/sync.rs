@@ -208,14 +208,14 @@ fn leftovers(folder: &Path) -> Vec<(String, PathBuf)> {
         return Vec::new();
     };
     let name = name.to_string_lossy();
-    let Ok(entries) = std::fs::read_dir(parent) else {
+    let Ok(entries) = opentide_workspace::fs::list(parent) else {
         return Vec::new();
     };
     let mut found: Vec<(String, PathBuf)> = entries
-        .filter_map(Result::ok)
+        .into_iter()
         .filter_map(|entry| {
             let entry_name = entry.file_name().to_string_lossy().into_owned();
-            leftover(&name, &entry_name).map(|kind| (kind.to_owned(), entry.path()))
+            leftover(&name, &entry_name).map(|kind| (kind.to_owned(), entry.into_path()))
         })
         .collect();
     found.sort_by(|a, b| a.1.cmp(&b.1));

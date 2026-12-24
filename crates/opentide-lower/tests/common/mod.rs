@@ -1,0 +1,444 @@
+//! What every language's lowering is held to: its profile against its
+//! catalogue ([`census`]), its rows against cases ([`cases`]), and its code
+//! against real queries ([`corpus`]).
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test helpers outside #[test] functions: a panic fails the test"
+)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use opentide_lower::form::Term;
+use opentide_lower::profile::{
+    Answer, Given, Lowers, Profile, QUESTIONS, around, asks, fill, unnamed_open,
+};
+use opentide_lower::session::{Lowered, Refused};
+use opentide_mir::Checked;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+/// The root of the repository.
+pub fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Where a case's rows come from.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Says {
+    /// The vendor's engine was asked.
+    Measured,
+    /// The vendor's documentation has this example, or states this result.
+    Documented,
+    /// Worked out by hand from what the profile's rows say.
+    Hand,
+}
+
+/// A query, a log, and the rows it gives.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Case {
+    /// Its name, one in its file.
+    pub name: String,
+    /// The query.
+    pub query: String,
+    /// What the language needs beside the query, in its own form.
+    #[serde(default)]
+    pub with: Value,
+    /// The rows of the profile that it is a case of: `function::lower`.
+    covers: Vec<String>,
+    says: Says,
+    /// The page, the measurement, or why it is so by hand.
+    source: String,
+    /// The time of the run; 2026-01-02T00:00:00Z by default.
+    now: Option<String>,
+    /// The log, as in a trace. `id` is `a`, `b`, `c` … by default, `source`
+    /// `events`, and `time` one second after the event before it, from
+    /// 2026-01-01T00:00:00Z.
+    events: Vec<BTreeMap<String, Value>>,
+    /// The answers of an environment: `references`, `boxes`, `open`, `pick`. An
+    /// open value without one has to give the same rows for each candidate.
+    #[serde(default)]
+    environment: BTreeMap<String, Value>,
+    /// The events whose rows it gives, when no row is made of several.
+    ids: Option<Vec<String>>,
+    /// Else the columns of the rows it gives.
+    rows: Option<Vec<Value>>,
+    /// Else that it fails the run.
+    #[serde(default)]
+    stops: bool,
+}
+
+/// The cases of a language, `tests/cases/<language>.json`.
+fn read_cases(language: &str) -> Vec<Case> {
+    let path = root().join(format!("crates/opentide-lower/tests/cases/{language}.json"));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let cases: Vec<Case> =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("{language}: {e}"));
+    let mut names = BTreeSet::new();
+    for case in &cases {
+        assert!(names.insert(&case.name), "two cases are `{}`", case.name);
+        let page = case.source.contains("https://");
+        assert!(
+            !case.source.is_empty() && (page || !matches!(case.says, Says::Documented)),
+            "{}: what is documented has its page, and every case a source",
+            case.name
+        );
+        let ends = [case.ids.is_some(), case.rows.is_some(), case.stops];
+        assert!(
+            ends.iter().filter(|end| **end).count() == 1,
+            "{}: a case has one of `ids`, `rows` and `stops`",
+            case.name
+        );
+    }
+    cases
+}
+
+/// A case's log as a trace.
+fn trace(case: &Case) -> Value {
+    let events: Vec<Value> = case
+        .events
+        .iter()
+        .enumerate()
+        .map(|(n, event)| {
+            for name in event.keys() {
+                assert!(
+                    ["id", "source", "time", "arrived", "fields"].contains(&name.as_str()),
+                    "{}: an event has no `{name}`",
+                    case.name
+                );
+            }
+            let id = char::from_u32(u32::from('a') + u32::try_from(n).unwrap()).unwrap();
+            let or = |name: &str, value: Value| event.get(name).cloned().unwrap_or(value);
+            let mut made = json!({
+                "id": or("id", json!(id.to_string())),
+                "source": or("source", json!("events")),
+                "time": or("time", json!(format!("2026-01-01T00:{:02}:{:02}Z", n / 60, n % 60))),
+                "fields": or("fields", json!({})),
+            });
+            if let Some(arrived) = event.get("arrived") {
+                made["arrived"] = arrived.clone();
+            }
+            made
+        })
+        .collect();
+    json!({
+        "now": case.now.as_deref().unwrap_or("2026-01-02T00:00:00Z"),
+        "events": events,
+    })
+}
+
+/// A module as a value, for a snapshot and for the evaluator.
+fn value(module: &Checked) -> Value {
+    serde_json::from_str(&module.write()).unwrap()
+}
+
+/// What the evaluator says is wrong with some cases.
+pub fn run(cases: &[(&Case, Value)]) -> Vec<String> {
+    let reference =
+        root().join("crates/testdata/conformance/specifications-mir/scripts/mir_reference.py");
+    let given: Vec<Value> = cases
+        .iter()
+        .map(|(case, module)| {
+            json!({
+                "name": case.name,
+                "module": module,
+                "trace": trace(case),
+                "environment": case.environment,
+                "ids": case.ids,
+                "rows": case.rows,
+                "stops": case.stops,
+            })
+        })
+        .collect();
+    let mut child = Command::new("python3")
+        .arg("-I")
+        .arg(root().join("crates/opentide-lower/tests/common/run_cases.py"))
+        .arg(reference)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let input = serde_json::to_vec(&given).unwrap();
+    child.stdin.take().unwrap().write_all(&input).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let mut lines: Vec<String> = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let last = lines.pop();
+    assert_eq!(
+        last,
+        Some(format!("ran {}", cases.len())),
+        "the evaluator stopped early"
+    );
+    lines
+}
+
+/// Every case gives its rows, and `tests/snapshots/` holds its module. The rows
+/// of the profile without a case are in the snapshot too: that list only
+/// shrinks.
+pub fn cases(profile: &Profile, lower: impl Fn(&Case) -> Result<Lowered, Refused>) {
+    let cases = read_cases(&profile.language);
+    let mut covered = BTreeSet::new();
+    let mut run_on = Vec::new();
+    let mut modules = String::new();
+    for case in &cases {
+        for name in &case.covers {
+            let known = name
+                .split_once("::")
+                .is_some_and(|(of, name)| profile.row(of, name).is_some());
+            assert!(known, "{}: the profile has no row `{name}`", case.name);
+            covered.insert(name.clone());
+        }
+        let lowered = lower(case).unwrap_or_else(|e| panic!("{}: {e}", case.name));
+        assert_eq!(lowered.gave_up, None, "{}: {}", case.name, case.query);
+        let module = value(&lowered.module);
+        writeln!(modules, "## {}\n{}\n{module}\n", case.name, case.query).unwrap();
+        run_on.push((case, module));
+    }
+    let wrong = run(&run_on);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let without: BTreeSet<String> = profile
+        .rows()
+        .filter(|(_, _, row)| !matches!(row.lowers, Lowers::Nothing(_) | Lowers::Box(_)))
+        .map(|(of, name, _)| format!("{of}::{name}"))
+        .filter(|name| !covered.contains(name))
+        .collect();
+    let without: Vec<String> = without.into_iter().collect();
+    snapshot(&profile.language, "modules", &modules);
+    snapshot(
+        &profile.language,
+        "rows_without_a_case",
+        &without.join("\n"),
+    );
+}
+
+fn snapshot(language: &str, what: &str, text: &str) {
+    insta::with_settings!({
+        snapshot_path => "../snapshots",
+        prepend_module_to_snapshot => false,
+        omit_expression => true,
+    }, {
+        insta::assert_snapshot!(format!("{language}__{what}"), text);
+    });
+}
+
+/// The profile answers the ten questions, has a row for every entry of the
+/// language's catalogue (`(kind, name)`), and each of its rows is a well-formed
+/// part of a module. `except` has the entries without a row, and why.
+pub fn census<'a>(
+    profile: &Profile,
+    catalogue: impl IntoIterator<Item = (&'a str, String)>,
+    except: &[(&str, &str, &str)],
+) {
+    let mut wrong = Vec::new();
+    let answered: Vec<&str> = profile
+        .answers
+        .iter()
+        .map(|a: &Answer| a.to.as_str())
+        .collect();
+    for question in QUESTIONS {
+        if !answered.contains(&question) {
+            wrong.push(format!("it does not answer `{question}`"));
+        }
+    }
+    for answer in &profile.answers {
+        if !QUESTIONS.contains(&answer.to.as_str()) {
+            wrong.push(format!("`{}` is no question", answer.to));
+        }
+        if answer.says.is_empty() || answer.source.is_empty() {
+            wrong.push(format!(
+                "the answer to `{}` has no text or source",
+                answer.to
+            ));
+        }
+    }
+    let catalogue: BTreeSet<(&str, String)> = catalogue.into_iter().collect();
+    assert!(!catalogue.is_empty(), "no catalogue");
+    for (of, name) in &catalogue {
+        let excused = except.iter().any(|(o, n, _)| o == of && n == name);
+        if profile.row(of, name).is_some() == excused {
+            let what = if excused {
+                "has a row, and is excused"
+            } else {
+                "has no row"
+            };
+            wrong.push(format!("{of} `{name}` {what}"));
+        }
+    }
+    for (of, name, why) in except {
+        if !catalogue.contains(&(*of, (*name).to_owned())) || why.is_empty() {
+            wrong.push(format!("{of} `{name}` is excused for nothing"));
+        }
+    }
+    for (of, name, row) in profile.rows() {
+        if row.source.is_empty() {
+            wrong.push(format!("{of} `{name}` has no source"));
+        }
+        match &row.lowers {
+            Lowers::Box(signature) => {
+                if let Some(key) = signature.unread() {
+                    wrong.push(format!("{of} `{name}`: `{key}` says what no box has"));
+                }
+            }
+            Lowers::Term(template) | Lowers::Test(template) => {
+                if let Some(id) = unnamed_open(profile, template) {
+                    wrong.push(format!("{of} `{name}`: no open value is `{id}`"));
+                }
+                if let Err(why) = holds(profile, &row.lowers) {
+                    wrong.push(format!("{of} `{name}`: {why}"));
+                }
+            }
+            Lowers::Code(says) | Lowers::Nothing(says) => {
+                if says.is_empty() {
+                    wrong.push(format!("{of} `{name}` does not say what is made of it"));
+                }
+            }
+        }
+    }
+    wrong.sort();
+    assert!(wrong.is_empty(), "{}:\n{}", profile.name, wrong.join("\n"));
+}
+
+/// Whether a row's expression is a well-formed part of a module, with a column
+/// or else a constant for each argument.
+fn holds(profile: &Profile, lowers: &Lowers) -> Result<(), String> {
+    let (Lowers::Term(template) | Lowers::Test(template)) = lowers else {
+        return Ok(());
+    };
+    let needs = asks(template);
+    let count = needs.least + usize::from(needs.rest);
+    let constants = ["x", "1m"].map(Term::text);
+    let number = Term::constant(opentide_lower::form::Constant::Int(1));
+    let ways = [
+        Term::field("x", None),
+        constants[0].again(),
+        constants[1].again(),
+        number,
+    ];
+    let mut last = "an argument it reads is not one of a column, a text and a number".to_owned();
+    for way in ways {
+        let given: Vec<Given> = (0..count)
+            .map(|n| Given {
+                term: way.again(),
+                test: needs
+                    .tests
+                    .contains(&n)
+                    .then(|| opentide_lower::form::Predicate::present(Term::field("x", None))),
+            })
+            .collect();
+        let Some(filled) = fill(template, &given) else {
+            continue;
+        };
+        match Checked::of(around(profile, lowers, filled)) {
+            Ok(_) => return Ok(()),
+            Err(problems) => {
+                last = problems.first().map_or_else(String::new, |p| {
+                    format!("{} {}", p.says, p.name.clone().unwrap_or_default())
+                });
+            }
+        }
+    }
+    Err(last)
+}
+
+/// Every query lowers and none gives up, and so does what is left when a query
+/// is cut short, if it parses. What the modules have of boxes and open values is
+/// in `tests/snapshots/`, by name.
+pub fn corpus(
+    profile: &Profile,
+    queries: &[(String, String)],
+    lower: impl Fn(&str) -> Result<Lowered, Refused>,
+) {
+    assert!(!queries.is_empty(), "no queries");
+    let mut wrong = Vec::new();
+    let mut parts: BTreeMap<String, usize> = BTreeMap::new();
+    let (mut boxed, mut open, mut whole) = (0, 0, 0);
+    for (name, query) in queries {
+        match lower(query) {
+            Err(refused) => wrong.push(format!("{name}: {refused}")),
+            Ok(Lowered {
+                gave_up: Some(why), ..
+            }) => wrong.push(format!("{name}: {why}")),
+            Ok(lowered) => {
+                let mut found = BTreeSet::new();
+                unknowns(&value(&lowered.module), &mut found);
+                boxed += usize::from(found.iter().any(|f| f.starts_with("box ")));
+                open += usize::from(found.iter().any(|f| f.starts_with("open ")));
+                whole += usize::from(found.is_empty());
+                for one in found {
+                    *parts.entry(one).or_default() += 1;
+                }
+            }
+        }
+        for cut in cuts(query) {
+            if let Ok(Lowered {
+                gave_up: Some(why), ..
+            }) = lower(cut)
+            {
+                wrong.push(format!("{name}, cut to {} bytes: {why}", cut.len()));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {}:\n{}",
+        wrong.len(),
+        queries.len(),
+        wrong
+            .iter()
+            .take(40)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    let mut table = format!(
+        "{} queries: {whole} with neither, {boxed} with a box, {open} with an open value\n",
+        queries.len()
+    );
+    let mut parts: Vec<(String, usize)> = parts.into_iter().collect();
+    parts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    for (name, count) in parts {
+        writeln!(table, "{count:>6}  {name}").unwrap();
+    }
+    snapshot(&profile.language, "corpus", &table);
+}
+
+/// Eight places to cut a query at, spread over it.
+fn cuts(query: &str) -> impl Iterator<Item = &str> {
+    (1..=8).filter_map(|n| query.get(..query.floor_char_boundary(query.len() * n / 9)))
+}
+
+/// The names of a module's boxes and open values.
+fn unknowns(of: &Value, into: &mut BTreeSet<String>) {
+    match of {
+        Value::Object(members) => {
+            if let (Some(Value::String(name)), Some(why)) = (members.get("box"), members.get("why"))
+            {
+                into.insert(format!("box {name} ({})", why.as_str().unwrap_or_default()));
+            }
+            if members.contains_key("open")
+                && let Some(Value::String(id)) = members.get("id")
+            {
+                // An open value of a field is counted with the row it is of.
+                let row: Vec<&str> = id.splitn(3, ':').take(2).collect();
+                into.insert(format!("open {}", row.join(":")));
+            }
+            for (name, item) in members {
+                if name != "const" {
+                    unknowns(item, into);
+                }
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| unknowns(item, into)),
+        _ => {}
+    }
+}
