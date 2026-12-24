@@ -1841,12 +1841,8 @@ impl Elastic {
                 status: Some(get.status),
             })
         })?;
-        if is_prebuilt_rule(&remote) {
-            return Ok(with(Deployed::Failed {
-                event: "refusing_to_modify_prebuilt_rule".into(),
-                status: None,
-                error: "refusing to modify prebuilt rule".into(),
-            }));
+        if let Some(refused) = refused_origin(&remote) {
+            return Ok(with(refused));
         }
         // The tenant holds the rule as a replace would write it: nothing to
         // send (#1711). `opentide drift` asks the same function.
@@ -2460,10 +2456,14 @@ impl Elastic {
                  proven opentide's"
             )));
         }
-        if is_prebuilt_rule(&remote) {
-            return Ok(Retired::Left(format!(
-                "Elastic rule {id} is an Elastic prebuilt rule: not proven opentide's"
-            )));
+        match origin_of(&remote) {
+            Origin::Own => {}
+            Origin::Prebuilt => {
+                return Ok(Retired::Left(format!(
+                    "Elastic rule {id} is an Elastic prebuilt rule: not proven opentide's"
+                )));
+            }
+            Origin::Unreadable(member) => return Err(failed(200, unreadable_origin(member))),
         }
         // The rule's own uuid, its marker tag read, and no prebuilt rule.
         let permit = match request.permit(&format!("Elastic rule {id}"), tenant) {
@@ -2805,30 +2805,62 @@ fn gateway(cx: TenantContext<'_>, answer: &Answer, status: u16, step: &str) -> E
     })
 }
 
-/// What marks a rule as one of Elastic's own.
-#[derive(Default, Deserialize)]
-struct Provenance {
-    #[serde(default, deserialize_with = "lenient")]
-    immutable: bool,
-    #[serde(default, deserialize_with = "object_or_none")]
-    rule_source: Option<RuleSource>,
+/// Why a rule whose origin does not read is left as it is.
+fn unreadable_origin(member: &str) -> String {
+    format!(
+        "Kibana answered the rule with a {member} that can't be read, so it may be an Elastic \
+         prebuilt rule: nothing was changed"
+    )
 }
 
-/// A rule's `rule_source`.
-#[derive(Default, Deserialize)]
-struct RuleSource {
-    #[serde(default, rename = "type", deserialize_with = "lenient")]
-    kind: Option<String>,
+/// Whose rule a rule of the tenant is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Origin {
+    /// Written by the tenant's users, opentide included.
+    Own,
+    /// One of Elastic's prebuilt rules, customised or not.
+    Prebuilt,
+    /// Kibana's answer says it in a form that does not read, in the member
+    /// named: the rule may be a prebuilt one, so nothing may change it.
+    Unreadable(&'static str),
 }
 
-/// Whether *remote* is an Elastic prebuilt rule: `immutable`, or a
-/// `rule_source.type` of `external`.
-fn is_prebuilt_rule(remote: &Json) -> bool {
-    let provenance: Provenance = read_json(remote);
-    provenance.immutable
-        || provenance
-            .rule_source
-            .is_some_and(|source| source.kind.as_deref() == Some("external"))
+/// Whose rule *remote* is: a prebuilt one when `immutable` is `true` or
+/// `rule_source.type` is `external`, whatever the other member holds. A member
+/// that is absent or `null` says nothing (`rule_source` is not in every
+/// version); one of another type is unreadable, never "not prebuilt" (#4803).
+fn origin_of(remote: &Json) -> Origin {
+    let given = |key| remote.get(key).filter(|value: &&Json| !value.is_null());
+    let immutable = given("immutable");
+    let source = given("rule_source");
+    let kind = source.and_then(|source| source.get("type"));
+    if immutable == Some(&Json::Bool(true)) || kind.and_then(Json::as_str) == Some("external") {
+        Origin::Prebuilt
+    } else if immutable.is_some_and(|value| value.as_bool().is_none()) {
+        Origin::Unreadable("immutable")
+    } else if source.is_some() && kind.and_then(Json::as_str).is_none() {
+        Origin::Unreadable("rule_source")
+    } else {
+        Origin::Own
+    }
+}
+
+/// Why a deploy leaves the tenant's rule *remote* as it is: Elastic made it, or
+/// may have. `None` when it is the tenant's own.
+fn refused_origin(remote: &Json) -> Option<Deployed> {
+    let (event, error) = match origin_of(remote) {
+        Origin::Own => return None,
+        Origin::Prebuilt => (
+            "refusing_to_modify_prebuilt_rule",
+            "refusing to modify prebuilt rule".to_owned(),
+        ),
+        Origin::Unreadable(member) => ("get_elastic_rule_failed", unreadable_origin(member)),
+    };
+    Some(Deployed::Failed {
+        event: event.into(),
+        status: None,
+        error,
+    })
 }
 
 /// What Kibana answers to a data view lookup.
@@ -5124,17 +5156,6 @@ mod tests {
         /// A log entry's warnings and errors.
         pub(in super::super) type Logged = (Vec<String>, Vec<String>);
 
-        pub(super) fn is_prebuilt_rule(remote: &Json) -> bool {
-            if matches!(remote.get("immutable"), Some(Json::Bool(true))) {
-                return true;
-            }
-            remote
-                .get("rule_source")
-                .and_then(|source| source.get("type"))
-                .and_then(Json::as_str)
-                == Some("external")
-        }
-
         pub(super) fn data_view_title(body: &Json) -> Option<String> {
             let view = body
                 .get("data_view")
@@ -5219,6 +5240,39 @@ mod tests {
         r#"{"title":null}"#,
     ];
 
+    /// Only `true` and `external` make a rule prebuilt, whatever the other
+    /// member holds. A member of another type is never "not prebuilt" (#4803).
+    #[test]
+    fn a_rule_whose_origin_does_not_read_is_not_the_tenants_own() {
+        for (text, origin) in [
+            ("{}", Origin::Own),
+            (r#"{"immutable":null,"rule_source":null}"#, Origin::Own),
+            (
+                r#"{"immutable":false,"rule_source":{"type":"internal"}}"#,
+                Origin::Own,
+            ),
+            (r#"{"immutable":true}"#, Origin::Prebuilt),
+            (r#"{"immutable":true,"rule_source":7}"#, Origin::Prebuilt),
+            (
+                r#"{"immutable":"no","rule_source":{"type":"external"}}"#,
+                Origin::Prebuilt,
+            ),
+            (r#"{"immutable":"true"}"#, Origin::Unreadable("immutable")),
+            (r#"{"immutable":1}"#, Origin::Unreadable("immutable")),
+            (
+                r#"{"immutable":false,"rule_source":"external"}"#,
+                Origin::Unreadable("rule_source"),
+            ),
+            (r#"{"rule_source":{}}"#, Origin::Unreadable("rule_source")),
+            (
+                r#"{"rule_source":{"type":["external"]}}"#,
+                Origin::Unreadable("rule_source"),
+            ),
+        ] {
+            assert_eq!(origin_of(&Json::parse(text).unwrap()), origin, "{text}");
+        }
+    }
+
     /// A seeded stream of odd answers: members at the keys the reads use,
     /// each a well-formed value or one of the odd ones.
     fn answers() -> impl Iterator<Item = String> {
@@ -5267,11 +5321,6 @@ mod tests {
         let mut checked = 0;
         for text in answers() {
             let json = Json::parse(&text).unwrap();
-            assert_eq!(
-                is_prebuilt_rule(&json),
-                before::is_prebuilt_rule(&json),
-                "{text}"
-            );
             let view: DataViewAnswer = read_json(&json);
             assert_eq!(view.title(), before::data_view_title(&json), "{text}");
             // The same value as one field's capabilities.
