@@ -1,6 +1,8 @@
 //! HarfangLab's Sigma rules, each checked by a dry run of its create (harfanglab-1.0 1.45,
 //! "Tenant check of a Sigma rule", #4608). A YARA file has no tenant check: a tenant would store
 //! it. A YARA rule is left out before anything is sent, and the result says so.
+//!
+//! Verus: out of scope (rule 3): which rules are sent is the block's one key, held by tests of each kind
 
 use std::collections::BTreeSet;
 

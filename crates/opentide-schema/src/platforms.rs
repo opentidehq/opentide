@@ -1348,6 +1348,7 @@ mod tests {
                 "microsoft_defender",
                 "splunk",
                 "sentinel_one",
+                "harfanglab",
                 "carbon_black_cloud",
                 "elastic",
                 "graylog",

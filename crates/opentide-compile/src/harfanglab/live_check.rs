@@ -5,6 +5,8 @@
 //! `PUT SigmaRule/{id}/` it changes the tenant for real. So the check is a type, [`SigmaCheck`],
 //! that holds a Sigma body with `dry_run: true` whatever built it, and the connector's one
 //! request that sends it is the `POST` to the Sigma endpoint.
+//!
+//! Verus: out of scope (rule 3): six constant members, held by tests against the specification's body
 
 use super::{
     DISPLAY, HarfangLabConfig, PLATFORM, StatusStrategy, document, hl_status, kind_source,

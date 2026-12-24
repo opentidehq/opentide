@@ -6,6 +6,8 @@
 //! neither is ever sent. A tenant of another version may ignore it there too and store the rule.
 //! So until a tenant has shown that it honours it, the check reads its id before and after the
 //! `POST` ([`SigmaChecks`]).
+//!
+//! Verus: out of scope (rule 3): a finite table of answers, tested row by row against the specification's
 
 use opentide_compile::harfanglab::Kind;
 use opentide_compile::harfanglab::live_check::SigmaCheck;

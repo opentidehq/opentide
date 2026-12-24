@@ -1771,7 +1771,7 @@ configurations:
     #[test]
     fn a_platform_that_cannot_check_live_says_so() {
         let lab = TenantConfig::new(
-            "harfanglab".into(),
+            "sysdig".into(),
             "lab".into(),
             setup(&[("url", "http://127.0.0.1:9"), ("api_token", "t")]),
         );
