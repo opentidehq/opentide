@@ -1,14 +1,14 @@
-name: Engine fuzz
+name: Fuzzing
 
-# The nightly's fuzzing on the Rust engine (ADR 0020, #2764), by target class
+# Every night's fuzzing on the Rust engine (ADR 0020, #2764), by target class
 # (xtask/fuzz.toml): `plan` packs every target into shards of at most 75
-# minutes, each shard runs its targets with `cargo xtask fuzz run --cores N
-# --minutes M --plateau-minutes P`, minimises the corpus (`cmin`) and triages
-# the crashes (`triage --json`); `merge` carries the corpus to the next night
-# and `report` opens one issue per new crash signature. nightly.yml's `fuzz` job
-# calls this workflow, so a failure here is the nightly's and its `report`
-# files it; Run workflow runs it alone (`minutes` for every target, `targets`
-# to choose them). Never on a pull request or a push: nothing here gates a merge.
+# minutes and `engine` builds the engine once, for all of them; each shard runs
+# its targets with `xtask fuzz run --cores N --minutes M --plateau-minutes P`,
+# minimises the corpus (`cmin`) and triages the crashes (`triage --json`);
+# `merge` carries the corpus to the next night and `report` opens one issue per
+# new fault. Run workflow takes `minutes` for every target and
+# `targets` to choose them. Never on a pull request or a push: nothing here
+# gates a merge.
 #
 # The grown corpus is never committed: git holds `seeds/` and `regressions/`
 # only. Each night's minimised corpus is the `fuzz-corpus` artifact (30 days);
@@ -18,58 +18,37 @@ name: Engine fuzz
 # signature in a hidden marker, so a known one is not filed twice), and its
 # minimised input goes from the issue into `crates/opentide-fuzz/regressions/`
 # with the fix. Only development's nights file issues; a Run workflow on
-# another branch prints what it would file. Jobs state their permissions: only
-# `report` writes (issues), only `plan`, `merge` and `reach` read other runs' artifacts.
+# another branch prints what it would file. Jobs state their permissions: no job that
+# runs an input writes, and only the reports do (issues).
 #
 # `throughput` writes each target's inputs a second against its class's floor
 # (xtask/fuzz.toml `floor_inputs`) to the step summary and warns for a target
-# below it; it never fails the night.
+# below it. It fails for a planned target that left no figures or never got to fuzz.
 #
 # `reach` replays the merged corpus under cargo llvm-cov on one runner
 # (`cargo xtask coverage fuzz`, #2763), holds each crate's reach to the floors and
 # the ratchet of xtask/coverage.toml's [fuzz] table against the last night's
 # `fuzz-reach` artifact, and uploads `reach.json` and `reach-by-target/` as
 # `fuzz-reach` (30 days). It runs the corpus's inputs, so it holds no write token
-# (`report` is the only job that has one). A fall below a floor fails the job, and
-# so the nightly; the artifact is uploaded all the same.
+# (only the reports have one). A fall below a floor fails the job;
+# the artifact is uploaded all the same.
 #
-# The weekly deep run and the bug-history benchmark (#2782) are fuzz-weekly.yml's
-# schedule (Sundays; a workflow nightly.yml calls has none of its own), or Run workflow
-# here with `mode` weekly. The plan then takes
-# six `deep` targets of this week's row of xtask/fuzz.toml's `[weekly] rotation`
-# (4 cores for 4 hours, never cut short) and `session`, `serve` and `mcp` (2
-# hours), a shard each, through the same shards, merge and report as the nights.
+# The weekly deep run and the bug-history benchmark (#2782) are the Sunday
+# schedule, or Run workflow with `mode` weekly. The plan then takes the six
+# `deep` targets of this week's row of xtask/fuzz.toml's `[weekly] rotation` (4
+# cores for 4 hours, never cut short) and `session`, `serve` and `mcp` (2 hours),
+# a shard each, through the same shards, merge and report as the nights.
 # The `history` jobs put each fixed bug of crates/opentide-fuzz/history/*.patch
 # back in a temporary worktree and time the engine to its first crash (30
 # minutes at most); `history-report` adds the times to `history.json`, carried
 # from week to week as the `fuzz-history` artifact (never committed), prints them
 # in the summary, and opens one capped, deduped issue per bug not found.
-#
-# Not yet here (#2764's follow-ups): the engine built once with the crates each class
-# reaches instrumented (#2892).
 on:
-  workflow_call:
-    inputs:
-      minutes:
-        description: "Minutes per target, in place of its class's (empty: the class's)"
-        type: string
-        default: ""
-      targets:
-        description: "Targets to fuzz, comma-separated (empty: all)"
-        type: string
-        default: ""
-      mode:
-        description: "nightly (every target by class) or weekly (the rotation's deep targets, the long ones and the bug history)"
-        type: string
-        default: "nightly"
-      week:
-        description: "Weekly: the rotation's row to fuzz, counted from 0 (empty: this week's)"
-        type: string
-        default: ""
-      history-minutes:
-        description: "Weekly: minutes each fixed bug may take to be found (empty: 30)"
-        type: string
-        default: ""
+  schedule:
+    # Apart from the nightly (01:11): four hours, eight shards at a time.
+    - cron: "11 23 * * *"
+    # Sundays, in mode weekly, once the night's own run has finished.
+    - cron: "23 6 * * 0"
   workflow_dispatch:
     inputs:
       minutes:
@@ -116,7 +95,7 @@ jobs:
       MINUTES: ${{ inputs.minutes }}
       TARGETS: ${{ inputs.targets }}
       WEEK: ${{ inputs.week }}
-      MODE: ${{ inputs.mode || 'nightly' }}
+      MODE: ${{ inputs.mode || (github.event.schedule == '23 6 * * 0' && 'weekly') || 'nightly' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -140,17 +119,43 @@ jobs:
           path: fuzz-plan/shards.json
           retention-days: 7
 
+  # `xtask` and the instrumented engine, built once (about 13 minutes) for every shard.
+  engine:
+    name: Fuzz engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+      - name: Build the engine
+        run: |
+          cargo xtask fuzz build
+          mkdir fuzz-bin
+          cp target/debug/xtask target/x86_64-unknown-linux-gnu/fuzz/opentide-fuzz-engine fuzz-bin/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-engine
+          path: fuzz-bin
+          if-no-files-found: error
+          retention-days: 7
+
   fuzz:
     name: Fuzz (${{ matrix.shard }})
-    needs: plan
+    needs: [plan, engine]
     runs-on: ubuntu-latest
-    # The shard's fuzzing, the engine's build, `cmin` and `triage` after each
+    # The shard's fuzzing, `cmin` and `triage` after each
     # target (the plan's `timeout`: 75 minutes of fuzzing plus 60 for the rest, more
     # for a longer `minutes` input): a hang past this is a failure too.
     timeout-minutes: ${{ matrix.timeout }}
-    # 17 shards, 8 at a time. The mutants shards run in the same window with 12 of
-    # their own: 20 jobs from these two, which the account's concurrent-job limit
-    # (not readable from a workflow) must hold; lower this if the nightly queues.
+    # 19 shards, 8 at a time: the rest of the account's runners stay free.
     strategy:
       fail-fast: false
       max-parallel: 8
@@ -159,23 +164,22 @@ jobs:
       contents: read
       actions: read # download-artifact of the last night's corpus
     env:
-      CARGO_INCREMENTAL: "0"
-      CARGO_TERM_COLOR: always
-      RUSTC_WRAPPER: sccache
-      SCCACHE_DIR: ${{ github.workspace }}/.sccache
-      SCCACHE_CACHE_SIZE: 2G
-      SCCACHE_IDLE_TIMEOUT: "0"
+      # What `engine` built: nothing compiles here.
+      OPENTIDE_XTASK: ${{ github.workspace }}/fuzz-bin/xtask
+      OPENTIDE_FUZZ_ENGINE: ${{ github.workspace }}/fuzz-bin/opentide-fuzz-engine
+      # xtask reads `cargo metadata` only: the runner's stable cargo.
+      RUSTUP_TOOLCHAIN: stable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The engine builds as `fuzz-smoke`'s does (ci.yml): its cache family is
-      # restored here and saved there.
-      - name: Set up Rust
-        uses: ./.github/actions/rust-setup
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          tools: sccache@0.19.0
-          cache: fuzz-smoke
+          name: fuzz-engine
+          path: fuzz-bin
+      # An artifact keeps no file mode.
+      - name: Make the binaries executable
+        run: chmod +x fuzz-bin/*
       - name: The last night's corpus
         if: needs.plan.outputs.corpus-run != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -274,7 +278,8 @@ jobs:
 
   # Inputs a second per target against its class's floor (xtask/fuzz.toml, #2890):
   # a table in the step summary and a warning annotation per target below its
-  # floor. A slow target is a finding, not a failure of the night.
+  # floor. A slow target is a finding, not a failure of the night; a planned one
+  # that fuzzed for 0 seconds or left no figures fails the job.
   throughput:
     name: Fuzz throughput
     needs: [plan, fuzz]
@@ -324,7 +329,7 @@ jobs:
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
         with:
-          tools: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.148
+          tools: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.154
       - name: LLVM tools
         run: rustup component add llvm-tools-preview
       - name: The merged corpus
@@ -357,7 +362,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  # One issue per new crash signature (scripts/ci/nightly_fuzz.py, `report`).
+  # One issue per new fault (scripts/ci/nightly_fuzz.py, `report`).
   report:
     name: Fuzz crashes
     needs: [plan, fuzz]
@@ -371,7 +376,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
-      issues: write # an issue per new crash signature
+      issues: write # an issue per new fault
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -385,7 +390,6 @@ jobs:
           merge-multiple: true
       - name: Open the issues
         run: |
-          mkdir -p fuzz-triage
           if [[ "${GITHUB_REF}" == "refs/heads/development" ]]; then
             python3 scripts/ci/nightly_fuzz.py report --triage fuzz-triage --file-issues
           else
@@ -397,7 +401,8 @@ jobs:
   # the time the engine takes to its first crash (30 minutes at most). A bug
   # per runner: the engine is built with the patch, so no two share a build.
   history:
-    name: History (#${{ matrix.issue }})
+    # GitHub adds the issue; an expression here would show as written on a night, which skips it.
+    name: History
     needs: plan
     if: needs.plan.outputs.mode == 'weekly'
     runs-on: ubuntu-latest
@@ -412,10 +417,6 @@ jobs:
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_TERM_COLOR: always
-      RUSTC_WRAPPER: sccache
-      SCCACHE_DIR: ${{ github.workspace }}/.sccache
-      SCCACHE_CACHE_SIZE: 2G
-      SCCACHE_IDLE_TIMEOUT: "0"
       MINUTES: ${{ inputs.history-minutes || '30' }}
       ISSUE: ${{ matrix.issue }}
     steps:
@@ -424,9 +425,6 @@ jobs:
           persist-credentials: false
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
-        with:
-          tools: sccache@0.19.0
-          cache: fuzz-smoke
       - name: Put the bug back and hunt it
         run: python3 scripts/ci/fuzz_history.py run --issue "${ISSUE}" --minutes "${MINUTES}" --out fuzz-history-result
       - name: Upload the result
@@ -492,3 +490,32 @@ jobs:
           path: fuzz-history/history.json
           if-no-files-found: error
           retention-days: 90
+
+  # A job that failed (a crash is `report`'s, and fails none): one issue, "Fuzzing CI
+  # failure". Run workflow may take one target of fifty, so its pass closes nothing. Sunday's
+  # run has jobs no night has, so it has an issue of its own, which no night's pass closes.
+  run-report:
+    name: Report
+    needs: [plan, engine, fuzz, merge, throughput, reach, report, history, history-report]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Two reports at once (the schedule and a Run workflow) would both look for the open
+    # issue before either files: one at a time.
+    concurrency:
+      group: ${{ github.workflow }}-run-report-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read # this run's jobs, and the last scheduled run's
+      issues: write # the workflow's one issue
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open, update or close the workflow's issue
+        env:
+          TITLE: ${{ (inputs.mode == 'weekly' || github.event.schedule == '23 6 * * 0') && 'Weekly fuzzing CI failure' || 'Fuzzing CI failure' }}
+        run: python3 scripts/ci/run_report.py --title "${TITLE}" --partial-by-hand

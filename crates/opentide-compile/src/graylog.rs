@@ -39,7 +39,7 @@ use vstd::std_specs::char::to_ascii_lowercase;
 use vstd::std_specs::cmp::{OrdSpecImpl, PartialOrdSpecImpl};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "graylog";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Graylog.as_str();
 
 /// The platform's display name, in a failure's message.
 pub const DISPLAY: &str = "Graylog";
@@ -652,11 +652,21 @@ fn holds(tags: &[String], tag: &String) -> bool {
         old(tags)@.len() <= MAX_TAGS ==> final(tags)@.len() <= MAX_TAGS,
         final(tags)@.len() == old(tags)@.len() + 1 ==> !lists(old(tags)@, tag@),
         final(tags)@ == old(tags)@ || final(tags)@ == old(tags)@.push(tag),
+        texts(final(tags)@) == keep(texts(old(tags)@), tag@),
 )]
 fn add_tag(tags: &mut Vec<String>, tag: String) {
     let room = tags.len() < MAX_TAGS;
     let nonempty = !tag.is_empty();
     let listed = holds(tags, &tag);
+    proof_decl! { let ghost before = tags@; }
+    proof! {
+        assert(texts(before).contains(tag@) == listed) by {
+            if listed {
+                let i = choose|i: int| 0 <= i < before.len() && (#[trigger] before[i])@ == tag@;
+                assert(texts(before)[i] == tag@);
+            }
+        }
+    }
     if room && nonempty && !listed {
         proof! {
             assert(tag_ok(tag@));
@@ -668,6 +678,9 @@ fn add_tag(tags: &mut Vec<String>, tag: String) {
             lemma_lists_push(tags@, tag, tag@);
         }
         tags.push(tag);
+        proof! {
+            assert(texts(tags@) =~= texts(before).push(tag@));
+        }
     } else {
         proof! {
             assert forall|x: Seq<char>| lists(tags@, x) == (lists(tags@, x) || (x == tag@ && tag@.len()
@@ -678,6 +691,65 @@ fn add_tag(tags: &mut Vec<String>, tag: String) {
                 }
             }
         }
+    }
+}
+
+/// Each of `more` added to `tags` as it is written, in order, as [`add_tag`]
+/// adds one.
+#[verus_spec(
+    requires
+        tags_ok(old(tags)@),
+        1 <= old(tags)@.len() <= MAX_TAGS,
+    ensures
+        tags_ok(final(tags)@),
+        1 <= final(tags)@.len() <= MAX_TAGS,
+        final(tags)@[0] == old(tags)@[0],
+        forall|read: Seq<Seq<char>>|
+            texts(old(tags)@) == #[trigger] kept(read) ==> texts(final(tags)@) == kept(
+                read + normalised(more@),
+            ),
+)]
+fn add_tags(tags: &mut Vec<String>, more: &[String]) {
+    proof_decl! { let ghost before = tags@; }
+    proof! {
+        assert forall|read: Seq<Seq<char>>| texts(before) == #[trigger] kept(read) implies texts(tags@)
+            == kept(read + normalised(more@.take(0))) by {
+            assert(read + normalised(more@.take(0)) =~= read);
+        }
+    }
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= k <= more@.len(),
+            tags_ok(tags@),
+            1 <= tags@.len() <= MAX_TAGS,
+            before.len() >= 1,
+            tags@[0] == before[0],
+            forall|read: Seq<Seq<char>>|
+                texts(before) == #[trigger] kept(read) ==> texts(tags@) == kept(
+                    read + normalised(more@.take(k as int)),
+                ),
+        decreases more.len() - k,
+    ))]
+    while k < more.len() {
+        let tag = normalise_tag(&more[k]);
+        proof_decl! { let ghost was = texts(tags@); }
+        proof_decl! { let ghost text = tag@; }
+        add_tag(tags, tag);
+        proof! {
+            assert forall|read: Seq<Seq<char>>| texts(before) == #[trigger] kept(read) implies texts(
+                tags@,
+            ) == kept(read + normalised(more@.take(k as int + 1))) by {
+                let there = read + normalised(more@.take(k as int));
+                assert(was == kept(there));
+                lemma_kept_push(there, text);
+                assert(there.push(text) =~= read + normalised(more@.take(k as int + 1)));
+            }
+        }
+        k += 1;
+    }
+    proof! {
+        assert(more@.take(k as int) =~= more@);
     }
 }
 
@@ -692,8 +764,18 @@ fn add_tag(tags: &mut Vec<String>, tag: String) {
 /// `normalise_tag` writes it). The bare `opentide` follows the block's tags
 /// when there is room, and is not promised: a block that lists 64 tags leaves
 /// no room for it.
+///
+/// Nothing else is dropped and nothing else is there: the list is `kept` of
+/// the marker, the block's tags, `opentide` and the tenant's (`asked`), in
+/// that order; one of them that is not listed is empty, or the list is full.
 #[verus_spec(tags =>
     ensures
+        texts(tags@) == kept(asked(uuid@, block_tags@, tenant_tags@)),
+        forall|i: int|
+            0 <= i < asked(uuid@, block_tags@, tenant_tags@).len() ==> {
+                let tag = #[trigger] asked(uuid@, block_tags@, tenant_tags@)[i];
+                tag.len() == 0 || lists(tags@, tag) || tags@.len() == MAX_TAGS
+            },
         tags@.len() <= MAX_TAGS,
         tags_ok(tags@),
         tags@.len() >= 1,
@@ -708,78 +790,30 @@ pub fn tags_kernel(uuid: &str, block_tags: &[String], tenant_tags: &[String]) ->
     proof! {
         reveal_strlit("opentide");
         reveal_strlit("opentide.");
-        assert("opentide"@.len() > 0);
         assert(dotted@ == "opentide."@ + uuid@);
-        assert(dotted@.len() > 0);
         assert(tag_ok(marker@));
-        assert(tag_ok(bare@));
     }
     let mut tags: Vec<String> = Vec::new();
+    proof_decl! { let ghost none = Seq::<Seq<char>>::empty(); }
+    proof_decl! { let ghost first = none.push(marker@); }
+    proof! {
+        assert(texts(tags@) =~= kept(none));
+        lemma_kept_push(none, marker@);
+    }
     add_tag(&mut tags, marker);
+    add_tags(&mut tags, block_tags);
+    proof_decl! { let ghost block = first + normalised(block_tags@); }
     proof! {
-        assert(tags@.len() == 1);
+        assert(texts(tags@) == kept(block));
+        lemma_kept_push(block, bare@);
     }
-    proof_decl! { let ghost head = tags@; }
-    let mut k = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            0 <= k <= block_tags@.len(),
-            tags_ok(tags@),
-            tags@.len() <= MAX_TAGS,
-            tags@.len() >= 1,
-            tags@[0] == head[0],
-        decreases block_tags.len() - k,
-    ))]
-    while k < block_tags.len() {
-        let tag = normalise_tag(&block_tags[k]);
-        proof_decl! { let ghost before = tags@; }
-        add_tag(&mut tags, tag);
-        proof! {
-            if tags@.len() == before.len() + 1 {
-                assert(tags@ == before.push(tag));
-            } else {
-                assert(tags@ == before);
-            }
-        }
-        k += 1;
-    }
-    proof_decl! { let ghost before = tags@; }
     add_tag(&mut tags, bare);
+    add_tags(&mut tags, tenant_tags);
     proof! {
-        if tags@.len() == before.len() + 1 {
-            assert(tags@ == before.push(bare));
-        } else {
-            assert(tags@ == before);
-        }
-    }
-    let mut i = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            0 <= i <= tenant_tags@.len(),
-            tags_ok(tags@),
-            tags@.len() <= MAX_TAGS,
-            tags@.len() >= 1,
-            tags@[0] == head[0],
-        decreases tenant_tags.len() - i,
-    ))]
-    while i < tenant_tags.len() {
-        let tag = normalise_tag(&tenant_tags[i]);
-        proof_decl! { let ghost before = tags@; }
-        add_tag(&mut tags, tag);
-        proof! {
-            if tags@.len() == before.len() + 1 {
-                assert(tags@ == before.push(tag));
-            } else {
-                assert(tags@ == before);
-            }
-        }
-        i += 1;
-    }
-    proof! {
+        let all = asked(uuid@, block_tags@, tenant_tags@);
+        assert(block.push(bare@) + normalised(tenant_tags@) =~= all);
         assert(tags@[0]@ == tag_norm("opentide."@ + uuid@));
-        assert(lists(tags@, tag_norm("opentide."@ + uuid@))) by {
-            assert(tags@[0]@ == tag_norm("opentide."@ + uuid@));
-        }
+        lemma_all_there(tags@, all);
     }
     tags
 }
@@ -1034,6 +1068,109 @@ pub open spec fn tags_ok(tags: Seq<String>) -> bool {
         0 <= i < j < tags.len() ==> (#[trigger] tags[i])@ != (#[trigger] tags[j])@
 }
 
+/// The texts of `tags`, in order.
+pub open spec fn texts(tags: Seq<String>) -> Seq<Seq<char>> {
+    Seq::new(tags.len(), |i: int| tags[i]@)
+}
+
+/// The tags `tags` are written as, in order.
+pub open spec fn normalised(tags: Seq<String>) -> Seq<Seq<char>> {
+    Seq::new(tags.len(), |i: int| tag_norm(tags[i]@))
+}
+
+/// Every tag a definition is to hold, as it is written, in order: the
+/// marker, the block's, `opentide`, the tenant's.
+pub open spec fn asked(uuid: Seq<char>, block: Seq<String>, tenant: Seq<String>) -> Seq<Seq<char>> {
+    seq![tag_norm("opentide."@ + uuid)] + normalised(block) + seq![tag_norm("opentide"@)]
+        + normalised(tenant)
+}
+
+/// `list` and `tag`, which joins it when it is not empty, not there yet, and
+/// there is room.
+pub open spec fn keep(list: Seq<Seq<char>>, tag: Seq<char>) -> Seq<Seq<char>> {
+    if tag.len() > 0 && !list.contains(tag) && list.len() < MAX_TAGS {
+        list.push(tag)
+    } else {
+        list
+    }
+}
+
+/// The first [`MAX_TAGS`] of `tags` that are not empty, each once, in order.
+pub open spec fn kept(tags: Seq<Seq<char>>) -> Seq<Seq<char>>
+    decreases tags.len(),
+{
+    if tags.len() == 0 {
+        Seq::empty()
+    } else {
+        keep(kept(tags.drop_last()), tags.last())
+    }
+}
+
+/// One tag more is kept, or not, after those before it.
+proof fn lemma_kept_push(tags: Seq<Seq<char>>, tag: Seq<char>)
+    ensures
+        kept(tags.push(tag)) == keep(kept(tags), tag),
+{
+    assert(tags.push(tag).drop_last() =~= tags);
+}
+
+/// Every tag of `read` is among `tags`, the ones kept of it, or is empty, or
+/// the list is full.
+proof fn lemma_all_there(tags: Seq<String>, read: Seq<Seq<char>>)
+    requires
+        texts(tags) == kept(read),
+    ensures
+        forall|j: int|
+            0 <= j < read.len() ==> {
+                let tag = #[trigger] read[j];
+                tag.len() == 0 || lists(tags, tag) || tags.len() == MAX_TAGS
+            },
+{
+    assert(texts(tags).len() == tags.len());
+    assert forall|j: int| 0 <= j < read.len() implies {
+        let tag = #[trigger] read[j];
+        tag.len() == 0 || lists(tags, tag) || tags.len() == MAX_TAGS
+    } by {
+        lemma_kept_holds(read, j);
+        if texts(tags).contains(read[j]) {
+            let at = choose|at: int| 0 <= at < texts(tags).len() && texts(tags)[at] == read[j];
+            assert(tags[at]@ == read[j]);
+        }
+    }
+}
+
+/// A tag that is not kept is empty, or the list is full.
+proof fn lemma_kept_holds(tags: Seq<Seq<char>>, i: int)
+    requires
+        0 <= i < tags.len(),
+    ensures
+        kept(tags).len() <= MAX_TAGS,
+        tags[i].len() == 0 || kept(tags).contains(tags[i]) || kept(tags).len() == MAX_TAGS,
+    decreases tags.len(),
+{
+    let before = kept(tags.drop_last());
+    if tags.len() == 1 {
+        assert(before =~= Seq::<Seq<char>>::empty());
+    } else {
+        lemma_kept_holds(
+            tags.drop_last(),
+            if i < tags.len() - 1 {
+                i
+            } else {
+                0
+            },
+        );
+    }
+    if kept(tags) != before {
+        assert(kept(tags) == before.push(tags.last()));
+        assert(kept(tags)[before.len() as int] == tags.last());
+        if before.contains(tags[i]) {
+            let at = choose|at: int| 0 <= at < before.len() && before[at] == tags[i];
+            assert(kept(tags)[at] == tags[i]);
+        }
+    }
+}
+
 /// Whether `tags` holds a tag whose text is `text`.
 pub open spec fn lists(tags: Seq<String>, text: Seq<char>) -> bool {
     exists|i: int| 0 <= i < tags.len() && (#[trigger] tags[i])@ == text
@@ -1237,9 +1374,6 @@ pub fn default_streams(own: Vec<String>, setup: Option<&Json>) -> Vec<String> {
     }
     setup_list(setup.and_then(|setup| setup.get("streams")))
 }
-
-/// The code of an alias a tenant does not define.
-pub const ALIAS_UNKNOWN: &str = CompileCode::GraylogAliasUnknown.as_str();
 
 /// What to do about an unknown alias.
 pub const ALIAS_HINT: &str = "add the alias to the tenant's stream_ids or notification_ids table, \

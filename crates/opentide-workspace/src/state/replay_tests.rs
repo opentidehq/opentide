@@ -17,7 +17,7 @@ use opentide_core::splunk_macros::Sharing;
 const UUID: &str = "00000000-0000-4000-8003-000000000041";
 const PATH: &str = ".opentide/inflight/deployment/00000000-0000-4000-8003-000000000041.json";
 const S1: &str = "sentinel_one";
-const SPLUNK: &str = "splunk";
+const SPLUNK: &str = opentide_schema::platforms::PlatformId::Splunk.as_str();
 const T: &str = "lab";
 
 fn at(number: u64, version: u64, minute: u32) -> Change {
@@ -300,6 +300,64 @@ fn a_sysdig_binding_keeps_its_object_and_its_duplicate_loses_the_replacement() {
     let path = Path::new("/ws").join(PATH);
     fs.write(&path, text);
     DeploymentRecord::from_file(&fs, &path, None).unwrap();
+}
+
+/// `joined` merges policy by policy: what this run added joins the tip's,
+/// what it took out goes, and an entry with none left goes with them (#4780).
+#[test]
+fn joined_policies_merge_one_by_one() {
+    let with = |entries: &[(&str, &[i64])]| {
+        let mut record = record();
+        let entry =
+            |(id, policies): &(&str, &[i64])| json!({"id": id, "name": "A", "policies": policies});
+        record
+            .set_joined(T, entries.iter().map(entry).collect())
+            .unwrap();
+        record
+    };
+    for (base, ours, tip, expected) in [
+        (
+            with(&[]),
+            with(&[("5", &[1])]),
+            with(&[]),
+            with(&[("5", &[1])]),
+        ),
+        (
+            with(&[]),
+            with(&[("5", &[1])]),
+            with(&[("5", &[2])]),
+            with(&[("5", &[1, 2])]),
+        ),
+        (
+            with(&[("5", &[1])]),
+            with(&[]),
+            with(&[("5", &[1, 2])]),
+            with(&[("5", &[2])]),
+        ),
+        (
+            with(&[("5", &[1])]),
+            with(&[]),
+            with(&[("5", &[1])]),
+            with(&[]),
+        ),
+        (
+            with(&[("5", &[1])]),
+            with(&[("5", &[1])]),
+            with(&[]),
+            with(&[]),
+        ),
+        (
+            with(&[]),
+            with(&[("6", &[1])]),
+            with(&[("5", &[1])]),
+            with(&[("5", &[1]), ("6", &[1])]),
+        ),
+    ] {
+        let case = format!("{:?} {:?} {:?}", base.joined, ours.joined, tip.joined);
+        let mut tip = tip;
+        replay_deployment(&base, &ours, &mut tip, PATH).unwrap();
+        assert_eq!(tip.joined, expected.joined, "{case}");
+    }
 }
 
 #[test]
@@ -784,6 +842,123 @@ fn a_change_the_run_removed_stays_removed_when_both_sides_rebound() {
     replay_deployment(&base, &ours, &mut tip, PATH).unwrap();
     assert_eq!(tip.get(S1, T), Some("300"));
     assert_eq!(numbers(tip.changes_of(S1, T)), [2]);
+}
+
+/// Every combination of a small slot on the three sides, whichever list or
+/// binding names a rule: what a side names, and neither side dropped, is named
+/// after the replay, and a second replay changes nothing (#4754).
+#[test]
+fn no_combination_of_two_rules_loses_one() {
+    use crate::state::sysdig::{Recorded, Replaced, SysdigBinding};
+    // 10, 20, or 10 replacing 20.
+    let slots = [
+        None,
+        Some(("10", None)),
+        Some(("20", None)),
+        Some(("10", Some("20"))),
+    ];
+    let recorded = |replaces: Option<&str>| {
+        let mut recorded = Recorded::new("rule", vec![1_i64]);
+        recorded.replaces = replaces.map(|old| Replaced::new(old, "former"));
+        recorded
+    };
+    let listed = |slot: Option<(&str, Option<&str>)>| -> Vec<Value> {
+        slot.iter()
+            .map(|(id, replaces)| sysdig::object(id, &recorded(*replaces)))
+            .collect()
+    };
+    let mut sides = Vec::new();
+    for binding in slots {
+        for displaced in slots {
+            for duplicate in slots {
+                let mut side = record();
+                if let Some((id, replaces)) = binding {
+                    let binding = SysdigBinding::new(id.to_owned(), recorded(replaces));
+                    side.bind_sysdig(T, &binding, change(1)).unwrap();
+                }
+                side.set_displaced(S1_SYSDIG, T, listed(displaced)).unwrap();
+                side.set_duplicates(S1_SYSDIG, T, listed(duplicate))
+                    .unwrap();
+                sides.push(side);
+            }
+        }
+    }
+    let named = |side: &DeploymentRecord| ["10", "20"].map(|id| tells_of(side, (S1_SYSDIG, T, id)));
+    let told: Vec<_> = sides.iter().map(named).collect();
+    // Every 13th of the 262,144 combinations: all of them passed when this was
+    // written, and take a minute.
+    let mut turn = 0_u32;
+    for (base, before) in sides.iter().zip(&told) {
+        for (ours, mine) in sides.iter().zip(&told) {
+            for (tip, theirs) in sides.iter().zip(&told) {
+                turn += 1;
+                if !turn.is_multiple_of(13) {
+                    continue;
+                }
+                let mut once = tip.clone();
+                replay_deployment(base, ours, &mut once, PATH).unwrap();
+                let after = named(&once);
+                for at in 0..2 {
+                    let kept = if before[at] {
+                        mine[at] && theirs[at]
+                    } else {
+                        mine[at] || theirs[at]
+                    };
+                    assert!(
+                        after[at] || !kept,
+                        "{at}: {base:?}\n{ours:?}\n{tip:?}\n{once:?}"
+                    );
+                }
+                let mut twice = once.clone();
+                replay_deployment(base, ours, &mut twice, PATH).unwrap();
+                assert_eq!(twice, once, "{base:?}\n{ours:?}\n{tip:?}");
+            }
+        }
+    }
+}
+
+/// 10 is listed twice, and each run takes out another entry: it goes back to
+/// `displaced`, where a side still holds it, on both kinds of record (#4754).
+#[test]
+fn an_id_listed_twice_stays_listed_when_each_run_takes_out_one_entry() {
+    let side = |displaced: bool, duplicate: bool| {
+        let list = |held: bool| if held { vec![json!("10")] } else { Vec::new() };
+        let mut side = record();
+        side.set_displaced(S1, T, list(displaced)).unwrap();
+        side.set_duplicates(S1, T, list(duplicate)).unwrap();
+        side
+    };
+    let falco_side = |displaced: bool, duplicate: bool| {
+        let list = |held: bool| {
+            if held {
+                vec![FalcoId::new(key("m"), "10")]
+            } else {
+                Vec::new()
+            }
+        };
+        let mut side = falco(&[]);
+        side.set_displaced(list(displaced)).unwrap();
+        side.set_duplicates(list(duplicate)).unwrap();
+        side
+    };
+    for ours in [true, false] {
+        let mut tip = side(!ours, ours);
+        replay_deployment(&side(true, true), &side(ours, !ours), &mut tip, PATH).unwrap();
+        assert_eq!(tip, side(true, false));
+        let mut tip = falco_side(!ours, ours);
+        replay_falco(
+            &falco_side(true, true),
+            &falco_side(ours, !ours),
+            &mut tip,
+            "f.json",
+        )
+        .unwrap();
+        assert_eq!(tip, falco_side(true, false));
+    }
+    // A run that took out both deleted it.
+    let mut tip = side(true, true);
+    replay_deployment(&side(true, true), &side(false, false), &mut tip, PATH).unwrap();
+    assert_eq!(tip, side(false, false));
 }
 
 // --- properties ---

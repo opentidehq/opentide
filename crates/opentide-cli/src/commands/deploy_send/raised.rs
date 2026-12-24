@@ -2,6 +2,7 @@
 //! what a failure stops (the rule, its tenant or the run), and a connector
 //! error read as a failure in words.
 
+use super::verdict::RowStatus;
 use opentide_connectors::ConnectorError;
 use opentide_connectors::connector::{DeployError, DeployFailure, DeployScope};
 
@@ -174,7 +175,7 @@ pub(super) fn failures(
     });
     let rules = results
         .iter()
-        .filter(|result| result.status == "failed")
+        .filter(|result| result.status == RowStatus::Failed)
         .map(|result| {
             let error = result.error.clone().unwrap_or_default();
             let mut fields = Object::from([("platform".to_owned(), Json::str(&result.platform))]);

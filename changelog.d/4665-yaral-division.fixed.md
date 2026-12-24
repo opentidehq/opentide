@@ -1,1 +1,0 @@
-- **A YARA-L division before a comment is no longer refused** ([#4665](https://github.com/opentidehq/opentide/issues/4665)): `$risk_score = 100 / 2 // half the score` in a Google SecOps rule failed `opentide validate`, because `/ 2 /` was read as a regular expression.

@@ -1814,6 +1814,64 @@ fn the_quick_fix_declares_a_table_reported_as_misspelt() {
     );
 }
 
+/// The quick fix declares the dataset the finding carries, not one read out
+/// of its message (#4704): the client's words may be anything. A client that
+/// drops `data` gets the fix from the document's own findings.
+#[test]
+fn the_declare_fix_reads_the_findings_data_not_its_words() {
+    let scratch = Scratch::new("declare-data");
+    let root = &scratch.0;
+    let uri = file_uri(&root.join("hunt.kql"));
+    let mut lsp = Lsp::spawn();
+    lsp.request(
+        "initialize",
+        json!({
+            "capabilities": { "workspace": { "workspaceEdit": {
+                "documentChanges": true, "resourceOperations": ["create"]
+            } } },
+            "rootUri": file_uri(root)
+        }),
+    );
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": {
+            "uri": uri, "languageId": "kql", "version": 1, "text": "MyCustom_CL | take 1"
+        } }),
+    );
+    let own = published_for(&mut lsp, &uri)[0].clone();
+    assert_eq!(
+        own["data"]["undeclared"],
+        json!({ "platform": "sentinel", "name": "MyCustom_CL" })
+    );
+    let mut titles = |diagnostic: &Value| -> Vec<String> {
+        let actions = lsp.request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": uri },
+                "range": diagnostic["range"],
+                "context": { "diagnostics": [diagnostic] }
+            }),
+        );
+        actions["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["title"].as_str().unwrap().to_owned())
+            .filter(|title| title.contains("[[logsources]]"))
+            .collect()
+    };
+    let title = "Add a [[logsources]] entry declaring 'MyCustom_CL' to visibility.toml";
+    let mut reworded = own.clone();
+    reworded["message"] = json!("no log source holds 'another name'");
+    assert_eq!(titles(&reworded), [title]);
+    let mut bare = own;
+    bare.as_object_mut().unwrap().remove("data");
+    assert_eq!(titles(&bare), [title]);
+    // Neither the data nor a finding of the document: nothing to declare.
+    reworded.as_object_mut().unwrap().remove("data");
+    assert_eq!(titles(&reworded), Vec::<String>::new());
+}
+
 /// visibility.toml applies as it is edited: in the editor, before it is
 /// saved, and on disk, through the file watcher.
 #[test]

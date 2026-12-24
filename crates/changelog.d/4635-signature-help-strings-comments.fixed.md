@@ -1,2 +1,0 @@
-#### Across crates
-- **Signature help in KQL, EQL and YARA reads no string and no comment** ([#4635](https://github.com/opentidehq/opentide/issues/4635)). A comma or a parenthesis in a string, a comment or a YARA regular expression no longer moves the highlighted argument or picks another function. In KQL and EQL, a string left open on a line above hides that line only. In KQL, an operator's help is the current step's: a `|` in a string starts no step.

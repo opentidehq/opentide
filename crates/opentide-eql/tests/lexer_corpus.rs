@@ -7,9 +7,12 @@
     reason = "a test: a slice off a char boundary panics, and a panic is a failed test"
 )]
 
+#[path = "../../testdata/corpus_files.rs"]
+mod corpus_files;
+
 use opentide_eql::{lexer, lexical, syntax};
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use syntax::SyntaxKind as K;
 
 /// The kind and text of every lexeme of `source`, whitespace left out.
@@ -46,26 +49,7 @@ fn kinds(source: &str) -> Vec<K> {
 
 /// Every `.eql` file under `crates/testdata`.
 fn eql_files() -> Vec<PathBuf> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|e| e == "eql") {
-                out.push(path);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
-        &mut out,
-    );
-    out.sort();
-    out
+    corpus_files::corpus("eql", 150)
 }
 
 /// The lexemes tile every EQL file of the corpora ([`all`] asserts it).

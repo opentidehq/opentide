@@ -156,8 +156,8 @@ pub fn command(program: &Path, args: &[OsString], run: &RunDir) -> Result<Comman
         .env("LC_ALL", "C.UTF-8")
         .env("TERM", "dumb")
         .env("NO_COLOR", "1")
-        // The bytecode the oracle's install compiled is what runs; a run
-        // must not write more for the next one.
+        // The bytecode the console script's warm-up runs wrote is what runs;
+        // a run must not write more for the next one.
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .env("PYTHONHASHSEED", "0");
     for proxy in [

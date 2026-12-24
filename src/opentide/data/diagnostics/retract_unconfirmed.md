@@ -6,7 +6,7 @@ Exit 1, as `failure.code` and `preflight`. Nothing was deleted.
 
 ## Example
 
-```text
+```bash
 opentide share retract --uuid 00000000-0000-4000-8003-000000000001
 ```
 

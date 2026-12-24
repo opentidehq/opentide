@@ -40,7 +40,11 @@ fn fixture(name: &str) -> serde_json::Value {
     whole["body"].clone()
 }
 
-fn workspace(url: &str, native_jobs: bool) -> (tempfile::TempDir, Env) {
+/// A workspace whose one tenant is `tenant`. Each test names its own: a
+/// process keeps one pace per tenant name, so under `cargo test`, which runs
+/// this file in one process, a shared name makes a test wait out the requests
+/// of the others.
+fn workspace(tenant: &str, url: &str, native_jobs: bool) -> (tempfile::TempDir, Env) {
     let dir = tempfile::tempdir().unwrap();
     let platforms = dir.path().join(".opentide/configurations/platforms");
     std::fs::create_dir_all(&platforms).unwrap();
@@ -52,7 +56,7 @@ fn workspace(url: &str, native_jobs: bool) -> (tempfile::TempDir, Env) {
     std::fs::write(
         platforms.join("datadog.toml"),
         format!(
-            "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\nstrategies = [\"RELEASE\"]\n\
+            "[platform]\nenabled = true\n\n[[tenants]]\nname = \"{tenant}\"\nstrategies = [\"RELEASE\"]\n\
              [tenants.setup]\nssl = true\nsite = \"datadoghq.eu\"\napi_key = \"$DD_API\"\n\
              app_key = \"$DD_APP\"\napi_url = \"{url}/\"\n{backtest}"
         ),
@@ -113,7 +117,6 @@ fn run_with_registry(
     run_with(
         &Args {
             all: true,
-            tenants: vec!["prod".into()],
             window: window.map(str::to_owned),
             ..Args::default()
         },
@@ -167,7 +170,7 @@ fn a_tenant_with_native_jobs_runs_its_job_on_the_command() {
         .await;
         mount(&server, "DELETE", JOB, ResponseTemplate::new(204)).await;
     });
-    let (ws, env) = workspace(&server.uri(), true);
+    let (ws, env) = workspace("native", &server.uri(), true);
     let report = run_in(ws.path(), &env, &|| false);
     let results = report.outcome.data["results"].as_array().unwrap();
     assert_eq!(results.len(), 1, "{:?}", report.outcome);
@@ -238,7 +241,7 @@ fn a_tenant_that_stops_opting_in_is_never_sent_a_job_again() {
             .count()
     };
 
-    let (opted_in, env) = workspace(&server.uri(), true);
+    let (opted_in, env) = workspace("opting-out", &server.uri(), true);
     let first = run_with_registry(opted_in.path(), &env, &|| false, &registry, Some("1d"));
     let results = first.outcome.data["results"].as_array().unwrap();
     assert_eq!(
@@ -280,7 +283,7 @@ fn a_tenant_that_stops_opting_in_is_never_sent_a_job_again() {
             stop.store(true, Ordering::SeqCst);
         })
     };
-    let (opted_out, env) = workspace(&uri, false);
+    let (opted_out, env) = workspace("opting-out", &uri, false);
     let _second = run_with_registry(
         opted_out.path(),
         &env,
@@ -338,7 +341,7 @@ fn ctrl_c_cancels_and_deletes_the_job_before_the_command_answers() {
         .await;
         mount(&server, "DELETE", JOB, ResponseTemplate::new(204)).await;
     });
-    let (ws, env) = workspace(&server.uri(), true);
+    let (ws, env) = workspace("interrupted", &server.uri(), true);
     // The press comes once the job is being polled.
     let server = std::sync::Arc::new(server);
     let pressed = std::sync::Arc::new(AtomicBool::new(false));

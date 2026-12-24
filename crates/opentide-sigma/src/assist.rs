@@ -18,7 +18,7 @@ use crate::logsource;
 use crate::model::{self, Shape, key_of, key_text};
 use crate::parser;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
-use opentide_core::CompletionItem;
+use opentide_core::{CompletionItem, CompletionKind};
 use opentide_parse::ast::AstNode as _;
 use rowan::{NodeOrToken, TextSize};
 
@@ -598,7 +598,11 @@ struct Site<'a> {
     top: &'a [Top],
 }
 
-fn item(label: impl Into<String>, kind: &str, documentation: Option<&str>) -> CompletionItem {
+fn item(
+    label: impl Into<String>,
+    kind: CompletionKind,
+    documentation: Option<&str>,
+) -> CompletionItem {
     let mut item = CompletionItem::new(label, kind);
     item.documentation = documentation.map(str::to_owned);
     item
@@ -657,7 +661,7 @@ impl Site<'_> {
             if prefix.is_empty() && present.contains(&label) {
                 continue;
             }
-            let mut completion = item(label, "property", Some(&a.summary));
+            let mut completion = item(label, CompletionKind::Property, Some(&a.summary));
             completion.detail = Some(format!(
                 "{} · {}",
                 if a.required { "required" } else { "optional" },
@@ -690,7 +694,7 @@ impl Site<'_> {
             .map(|f| {
                 let mut completion = item(
                     f.name.clone(),
-                    "variable",
+                    CompletionKind::Variable,
                     f.summary
                         .as_deref()
                         .or_else(|| self.ctx.catalog.field_summary(&f.name)),
@@ -711,7 +715,8 @@ impl Site<'_> {
             .accepted_modifiers()
             .filter(|m| !used.contains(&m.name.as_str()))
             .map(|m| {
-                let mut completion = item(m.name.clone(), "function", Some(&m.summary));
+                let mut completion =
+                    item(m.name.clone(), CompletionKind::Function, Some(&m.summary));
                 completion.detail = Some(format!("{} modifier", class_name(m.class)));
                 if let Some(note) = self.ctx.catalog.modifier_note(&m.name) {
                     completion.documentation = Some(format!("{}\n\nHarfangLab: {note}", m.summary));
@@ -724,7 +729,8 @@ impl Site<'_> {
                     .dialect_only_modifiers()
                     .filter(|m| !used.contains(&m.name.as_str()))
                     .map(|m| {
-                        let mut completion = item(m.name.clone(), "function", Some(&m.summary));
+                        let mut completion =
+                            item(m.name.clone(), CompletionKind::Function, Some(&m.summary));
                         completion.detail = Some("HarfangLab modifier".to_owned());
                         completion
                     }),
@@ -751,8 +757,8 @@ impl Site<'_> {
         {
             return if key.split('|').any(|m| m == "exists") {
                 vec![
-                    item("true", "keyword", None),
-                    item("false", "keyword", None),
+                    item("true", CompletionKind::Keyword, None),
+                    item("false", CompletionKind::Keyword, None),
                 ]
             } else {
                 Vec::new()
@@ -773,7 +779,7 @@ impl Site<'_> {
                 .spec
                 .correlation_types()
                 .iter()
-                .map(|t| item(t.name.clone(), "enum", None))
+                .map(|t| item(t.name.clone(), CompletionKind::Enum, None))
                 .collect(),
             _ => {
                 let mut items = self.enumeration(&full);
@@ -789,7 +795,7 @@ impl Site<'_> {
         self.ctx
             .spec
             .allowed_values(self.kind, path)
-            .map(|v| item(v.value.clone(), "enum", Some(&v.summary)))
+            .map(|v| item(v.value.clone(), CompletionKind::Enum, Some(&v.summary)))
             .collect()
     }
 
@@ -816,7 +822,7 @@ impl Site<'_> {
             .catalog
             .products()
             .iter()
-            .map(|p| item(p.name.clone(), "enum", Some(&p.summary)))
+            .map(|p| item(p.name.clone(), CompletionKind::Enum, Some(&p.summary)))
             .collect()
     }
 
@@ -845,7 +851,7 @@ impl Site<'_> {
                 if seen.insert(name) {
                     items.push(item(
                         name,
-                        "enum",
+                        CompletionKind::Enum,
                         self.ctx.catalog.category_summary(product.as_deref(), name),
                     ));
                 }
@@ -858,7 +864,7 @@ impl Site<'_> {
         if self.ctx.dialect == Dialect::HarfangLab {
             return logsource::HARFANGLAB_SERVICES
                 .iter()
-                .map(|s| item(*s, "enum", Some(HARFANGLAB_SERVICE)))
+                .map(|s| item(*s, CompletionKind::Enum, Some(HARFANGLAB_SERVICE)))
                 .collect();
         }
         let mut seen = foldhash::HashSet::default();
@@ -868,7 +874,7 @@ impl Site<'_> {
                 if seen.insert(name) {
                     items.push(item(
                         name,
-                        "enum",
+                        CompletionKind::Enum,
                         self.ctx.catalog.service_summary(product.as_deref(), name),
                     ));
                 }
@@ -888,18 +894,26 @@ impl Site<'_> {
         let head =
             written.trim_end_matches(|c: char| c.is_alphanumeric() || matches!(c, '_' | '*'));
         let last = head.split_whitespace().next_back().unwrap_or("");
-        let keyword = |word: &str, text: &str| item(word, "keyword", Some(text));
-        let identifier = |n: &String| item(n.clone(), "constant", Some("search identifier"));
+        let keyword = |word: &str, text: &str| item(word, CompletionKind::Keyword, Some(text));
+        let identifier = |n: &String| {
+            item(
+                n.clone(),
+                CompletionKind::Constant,
+                Some("search identifier"),
+            )
+        };
         if last == "of" {
             let mut items = vec![keyword(
                 "them",
                 "Every search identifier but the ones whose name starts with `_`.",
             )];
-            items.extend(
-                patterns(&names)
-                    .into_iter()
-                    .map(|p| item(p, "constant", Some("pattern over the search identifiers"))),
-            );
+            items.extend(patterns(&names).into_iter().map(|p| {
+                item(
+                    p,
+                    CompletionKind::Constant,
+                    Some("pattern over the search identifiers"),
+                )
+            }));
             items.extend(names.iter().map(identifier));
             return items;
         }

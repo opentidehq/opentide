@@ -25,9 +25,7 @@ mod outline;
 mod parts;
 mod placeholder;
 mod refs;
-mod repair;
 mod signals;
-mod span_map;
 pub mod splunk_macros;
 mod sysdig;
 pub mod sysdig_policies;
@@ -44,14 +42,14 @@ mod yaml;
 mod yaml_keys;
 mod yaml_path;
 mod yaml_scalar;
-mod yaml_write;
 mod yara;
 
+use opentide_core::node::{repair, span_map};
 use opentide_core::tree::{Node, NodeRef, Value};
 use opentide_core::{ByteSpan, Diagnostic, LanguageId, Range, span_to_range};
 use opentide_highlight::{
-    HighlightSpec, HighlightToken, Profile, Setting, TideField, highlight_markdown_line,
-    tide_field_at, tokens_from_spans,
+    HighlightSpec, HighlightToken, Profile, Setting, TideField, TideFieldRef,
+    highlight_markdown_line, tide_field_at, tokens_from_spans,
 };
 use opentide_schema::platforms::PlatformId;
 use regex::Regex;
@@ -184,11 +182,10 @@ pub fn platform_field_language(platform: PlatformId, field: &[&str]) -> Option<L
 #[derive(Debug, Clone)]
 pub struct InjectedQuery {
     pub language: LanguageId,
-    /// The platform the query runs on, as a `configurations` key
-    /// (`sentinel`, `microsoft_defender`, `elastic`): the block's key for a
-    /// rule query, the entry's `system` for a hunt. It picks the query's KQL,
-    /// Lucene or YARA dialect.
-    pub platform: String,
+    /// The platform the query runs on: the block's for a rule query, the
+    /// entry's `system` for a hunt. It picks the query's KQL, Lucene or YARA
+    /// dialect.
+    pub platform: PlatformId,
     /// YAML path of the query, list items by index:
     /// `["configurations", "sentinel", "query"]`,
     /// `["response", "procedure", "searches", "0", "query"]`.
@@ -527,7 +524,7 @@ impl InjectedQuery {
     /// editor hooks read it whole; the checks add the stack.
     pub(crate) fn editor_setting(&self) -> Setting<'_> {
         Setting {
-            platform: &self.platform,
+            platform: self.platform.as_str(),
             profile: if self.is_rule() {
                 Profile::Rule
             } else {
@@ -1030,19 +1027,30 @@ pub fn analyze(input: AnalyzeInput<'_>) -> TideAnalyzeResult {
     })
 }
 
-/// [`analyze`] on `document`, the host's parse of `input.source` after its
-/// byte-order mark ([`opentide_core::node::load`]): the object's tree is
-/// read from it, not parsed again (#1233).
-pub fn analyze_parsed(
-    input: AnalyzeInput<'_>,
+/// [`analyze`]'s diagnostics on `document`, the host's parse of `source`
+/// after its byte-order mark ([`opentide_core::node::load`]): the object's
+/// tree is read from it, not parsed again (#1233), and the tokens and
+/// symbols, which an editor shows and `lint` does not, are not made.
+pub fn diagnostics_parsed(
+    source: &str,
     document: &opentide_core::node::Document,
-) -> TideAnalyzeResult {
-    let input = AnalyzeInput {
-        source: opentide_core::strip_bom(input.source),
-        ..input
-    };
-    opentide_core::with_line_index(input.source, || {
-        analyze_lines(input, Some(yaml::root_of(document)))
+    elastic_tenants: &[ElasticTenant],
+) -> Vec<Diagnostic> {
+    let source = opentide_core::strip_bom(source);
+    let root = yaml::root_of(document);
+    let injections = injection::injections_of(source, Some(root.node()));
+    if injections.is_empty() {
+        return Vec::new();
+    }
+    opentide_core::with_line_index(source, || {
+        let Some(object) = TideObject::from_node(source, root.node()) else {
+            return Vec::new();
+        };
+        let configurations = object.configurations.as_ref();
+        query_analyses(source, configurations, elastic_tenants, injections)
+            .into_iter()
+            .flat_map(|query| query.diagnostics)
+            .collect()
     })
 }
 
@@ -1091,18 +1099,12 @@ fn analyze_lines(input: AnalyzeInput<'_>, root: Option<NodeRef>) -> TideAnalyzeR
         .flat_map(|field| field.spans.iter().copied())
         .collect();
     tokens.extend(tokens_from_spans(spec, input.source, &field_spans).unwrap_or_default());
-    let mut queries = analyze_injections(
+    for query in query_analyses(
         input.source,
-        object.configurations.as_ref().map(NodeRef::node),
+        object.configurations.as_ref(),
         input.elastic_tenants,
         injections,
-    );
-    attach_to_queries(
-        input.source,
-        object.configurations.as_ref().map(NodeRef::node),
-        &mut queries,
-    );
-    for query in queries {
+    ) {
         diagnostics.extend(query.diagnostics);
         tokens.extend(query.tokens);
     }
@@ -1114,6 +1116,20 @@ fn analyze_lines(input: AnalyzeInput<'_>, root: Option<NodeRef>) -> TideAnalyzeR
         tokens,
         symbols,
     }
+}
+
+/// The queries `injections` of the object whose blocks are `configurations`,
+/// each analyzed in its language, with the findings of its block it carries.
+fn query_analyses(
+    source: &str,
+    configurations: Option<&NodeRef>,
+    elastic_tenants: &[ElasticTenant],
+    injections: Vec<InjectedQuery>,
+) -> Vec<QueryAnalysis> {
+    let configurations = configurations.map(NodeRef::node);
+    let mut queries = analyze_injections(source, configurations, elastic_tenants, injections);
+    attach_to_queries(source, configurations, &mut queries);
+    queries
 }
 
 /// What a rule's platform blocks say that no query of theirs carries: the
@@ -1212,23 +1228,39 @@ pub struct QueryAnalysis {
 /// sections are one rule, and a stand-in in it does not parse.
 pub fn analyze_queries(source: &str, elastic_tenants: &[ElasticTenant]) -> Vec<QueryAnalysis> {
     let source = opentide_core::strip_bom(source);
-    opentide_core::with_line_index(source, || analyze_queries_lines(source, elastic_tenants))
+    let root = yaml::parse(source);
+    queries_of(source, root.as_ref().map(NodeRef::node), elastic_tenants)
 }
 
-fn analyze_queries_lines(source: &str, elastic_tenants: &[ElasticTenant]) -> Vec<QueryAnalysis> {
-    let root = yaml::parse(source);
-    let root = root.as_ref().map(NodeRef::node);
-    let configurations = root
-        .and_then(|root| TideObject::from_node(source, root))
-        .and_then(|object| object.configurations);
-    let mut out = analyze_injections(
-        source,
-        configurations.as_ref().map(NodeRef::node),
-        elastic_tenants,
-        injection::injections_of(source, root),
-    );
-    attach_to_queries(source, configurations.as_ref().map(NodeRef::node), &mut out);
-    out
+/// [`analyze_queries`] of the text `document` was read from, on its tree: the
+/// text is not parsed again (#4806).
+pub fn analyze_queries_parsed(
+    document: &opentide_core::node::Document,
+    elastic_tenants: &[ElasticTenant],
+) -> Vec<QueryAnalysis> {
+    let root = yaml::root_of(document);
+    queries_of(document.source(), Some(root.node()), elastic_tenants)
+}
+
+/// [`analyze_queries`] on the object whose tree is `root`: `None` for a text
+/// the loader refuses.
+fn queries_of(
+    source: &str,
+    root: Option<Node<'_>>,
+    elastic_tenants: &[ElasticTenant],
+) -> Vec<QueryAnalysis> {
+    // The object is read for its queries' blocks: most objects of a
+    // workspace (its threats, its objectives) carry no query.
+    let injections = injection::injections_of(source, root);
+    if injections.is_empty() {
+        return Vec::new();
+    }
+    opentide_core::with_line_index(source, || {
+        let configurations = root
+            .and_then(|root| TideObject::from_node(source, root))
+            .and_then(|object| object.configurations);
+        query_analyses(source, configurations.as_ref(), elastic_tenants, injections)
+    })
 }
 
 /// The block findings a query carries: the datasets the Elastic block
@@ -1405,7 +1437,7 @@ fn analyze_injections(
 fn stack_targeted(inj: &InjectedQuery) -> bool {
     match inj.language {
         LanguageId::Esql => true,
-        LanguageId::Kuery => inj.platform == "elastic",
+        LanguageId::Kuery => inj.platform == PlatformId::Elastic,
         _ => false,
     }
 }
@@ -1454,7 +1486,7 @@ struct SharedResults {
 struct SharedSetting {
     scalar: usize,
     language: LanguageId,
-    platform: String,
+    platform: PlatformId,
     rule: bool,
     sub_query: bool,
     stack: Option<String>,
@@ -1493,7 +1525,7 @@ impl SharedResults {
         let setting = SharedSetting {
             scalar: place.start,
             language: inj.language,
-            platform: inj.platform.clone(),
+            platform: inj.platform,
             rule: inj.is_rule(),
             sub_query: is_sub_query(inj),
             stack: stack.map(str::to_owned),
@@ -1582,7 +1614,7 @@ fn engine_findings(
             // Carbon Black's and Graylog's dialects by their block or
             // hunt `system`; Elastic's otherwise, the one that reads ECS.
             let mut r = checked();
-            let indices = (opentide_lucene::Dialect::for_platform(&inj.platform)
+            let indices = (opentide_lucene::Dialect::for_platform(inj.platform.as_str())
                 == opentide_lucene::Dialect::Elastic)
                 .then(|| elastic::ecs_indices(configurations, &inj.field_path))
                 .flatten();
@@ -1613,7 +1645,7 @@ fn engine_findings(
             let diagnostics = r
                 .diagnostics
                 .into_iter()
-                .filter_map(|d| yara::on_assembled(inj, &inner_lines, d))
+                .filter_map(|d| yara::on_assembled(inj, &inner_lines, configurations, d))
                 .collect();
             (diagnostics, r.tokens)
         }
@@ -1670,7 +1702,7 @@ fn add_splunk_macro_findings(
     rule: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    if rule && inj.language == LanguageId::Spl && inj.platform == "splunk" {
+    if rule && inj.language == LanguageId::Spl && inj.platform == PlatformId::Splunk {
         diagnostics.extend(splunk_macros::query_diagnostics(
             &inj.inner,
             configurations.and_then(|c| c.get("splunk")),
@@ -1890,7 +1922,7 @@ fn push_span(
     spans.insert(at, (ByteSpan::new(start, end), capture));
 }
 
-fn lookup_field(schema: &str, path: &str) -> Option<&'static TideField> {
+fn lookup_field(schema: &str, path: &str) -> Option<TideFieldRef> {
     if path.is_empty() {
         return None;
     }
@@ -1902,7 +1934,7 @@ fn lookup_field(schema: &str, path: &str) -> Option<&'static TideField> {
         .filter_map(|family| tide_field_at(family, path))
         .collect();
     match matches.as_slice() {
-        [field] => Some(*field),
+        [field] => Some(field.clone()),
         _ => None,
     }
 }
@@ -2100,7 +2132,7 @@ impl EntryScan<'_> {
             self.skip,
             key_start,
             colon_at,
-            tide_key_capture_at_or(field),
+            tide_key_capture_at_or(field.as_deref()),
         );
         push_span(
             self.spans,
@@ -2111,7 +2143,7 @@ impl EntryScan<'_> {
         );
         let value = self.value(byte, body, item_at + key.len() + 1, &path, item_at);
         if value == Opens::Block {
-            self.block.start(item_indent, field, &path, key);
+            self.block.start(item_indent, field.as_deref(), &path, key);
         }
         if value != Opens::Nothing {
             self.stack.push((item_indent, key.to_string(), true));
@@ -2234,7 +2266,7 @@ fn highlight_tide(spec: &HighlightSpec, source: &str, skip: &[ByteSpan]) -> Vec<
                 skip,
                 byte + key_start,
                 byte + key_end,
-                tide_key_capture_at_or(field),
+                tide_key_capture_at_or(field.as_deref()),
             );
             let colon_at = byte + key_end;
             push_span(
@@ -2246,7 +2278,7 @@ fn highlight_tide(spec: &HighlightSpec, source: &str, skip: &[ByteSpan]) -> Vec<
             );
             let value = scan.value(byte, body, key_end + 1, &path, key_start);
             if value == Opens::Block {
-                scan.block.start(indent, field, &path, key);
+                scan.block.start(indent, field.as_deref(), &path, key);
             }
             if value != Opens::Nothing {
                 scan.stack.push((indent, key.to_string(), false));
@@ -2757,6 +2789,7 @@ mod same_uuid_tests {
 
 #[cfg(test)]
 mod tests {
+    use super::PlatformId;
     use super::{
         ByteSpan, InjectedQuery, LanguageId, ScalarStyle, ShownStyles, add_splunk_macro_findings,
         merged, overlaps, push_span, stack_targeted, with_splunk_macros,
@@ -2768,7 +2801,7 @@ mod tests {
     fn injected(language: LanguageId, platform: &str, search: &str) -> InjectedQuery {
         InjectedQuery {
             language,
-            platform: platform.to_owned(),
+            platform: PlatformId::parse(platform).unwrap(),
             field_path: ["configurations", platform, "query"]
                 .map(str::to_owned)
                 .to_vec(),
@@ -3323,7 +3356,7 @@ threat:
             .find(|query| query.field_path == ["configurations", "google_secops", "export"])
             .unwrap_or_else(|| panic!("no export in {injected:?}"));
         assert_eq!(export.language, LanguageId::Yaral);
-        assert_eq!(export.platform, "google_secops");
+        assert_eq!(export.platform, PlatformId::GoogleSecops);
     }
 
     /// Every built-in platform's hunt language, and a key that is no

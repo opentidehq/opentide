@@ -13,6 +13,7 @@
 
 use super::yaml::Value;
 use crate::Json;
+use opentide_schema::platforms::PlatformId;
 
 /// How a held value becomes the block's text.
 #[derive(Clone, Copy, Debug)]
@@ -593,13 +594,13 @@ const HARFANGLAB_HL_STATUS: &[(&str, &str)] = &[
     ("testing", "Testing"),
     ("experimental", "Experimental"),
 ];
-/// `harfanglab::confidence`: the block's `confidence`.
+/// `document::confidence`: the block's `confidence`.
 const HARFANGLAB_CONFIDENCE: &[(&str, &str)] = &[
     ("weak", "Weak"),
     ("moderate", "Moderate"),
     ("strong", "Strong"),
 ];
-/// `harfanglab::level`: the rule's `response.alert_severity`.
+/// `document::level`: the rule's `response.alert_severity`.
 const HARFANGLAB_LEVEL: &[(&str, &str)] = &[
     ("informational", "Informational"),
     ("low", "Low"),
@@ -678,7 +679,7 @@ const HARFANGLAB: &[Field] = &[
         shape: Shape::Table(HARFANGLAB_CONFIDENCE),
         ..text_field(
             "confidence",
-            "harfanglab::confidence",
+            "document::confidence",
             &["rule_confidence_override"],
             harfanglab_member!("rule_confidence_override"),
             &["confidence"],
@@ -689,7 +690,7 @@ const HARFANGLAB: &[Field] = &[
         shape: Shape::Table(HARFANGLAB_LEVEL),
         ..text_field(
             "severity",
-            "harfanglab::level",
+            "document::level",
             &["rule_level_override"],
             harfanglab_member!("rule_level_override"),
             &[],
@@ -772,21 +773,25 @@ pub fn refused_entries() -> impl Iterator<Item = (&'static str, &'static str, &'
 
 /// The platform's fields that have a reverse mapping.
 pub fn fields(platform: &str) -> &'static [Field] {
+    let Some(platform) = PlatformId::parse(platform) else {
+        return &[];
+    };
     match platform {
-        "sentinel" => SENTINEL,
-        "splunk" => SPLUNK,
-        "elastic" => ELASTIC,
-        "microsoft_defender" => DEFENDER,
-        "crowdstrike" => CROWDSTRIKE,
-        "sentinel_one" => SENTINEL_ONE,
-        "carbon_black_cloud" => CARBON_BLACK,
-        "graylog" => GRAYLOG,
-        "exabeam" => EXABEAM,
-        "datadog" => DATADOG,
-        "bitdefender" => BITDEFENDER,
-        "harfanglab" => HARFANGLAB,
-        "sysdig" => SYSDIG,
-        _ => &[],
+        PlatformId::Sentinel => SENTINEL,
+        PlatformId::Splunk => SPLUNK,
+        PlatformId::Elastic => ELASTIC,
+        PlatformId::MicrosoftDefender => DEFENDER,
+        PlatformId::Crowdstrike => CROWDSTRIKE,
+        PlatformId::SentinelOne => SENTINEL_ONE,
+        PlatformId::CarbonBlackCloud => CARBON_BLACK,
+        PlatformId::Graylog => GRAYLOG,
+        PlatformId::Exabeam => EXABEAM,
+        PlatformId::Datadog => DATADOG,
+        PlatformId::Bitdefender => BITDEFENDER,
+        PlatformId::Harfanglab => HARFANGLAB,
+        PlatformId::Sysdig => SYSDIG,
+        // A rule is one text, compiled from the block's parts ([`REFUSED`]).
+        PlatformId::GoogleSecops => &[],
     }
 }
 
@@ -899,12 +904,12 @@ pub fn unwritable(platform: &str, path: &str) -> Option<(&'static str, String)> 
     // `status` is a rule's enabled state only as a member of the body itself:
     // Datadog's `cases[].status` is the case's severity.
     let top_status = segs.len() == 1 && last == "status";
-    let own = match (platform, last.as_str()) {
+    let own = match (PlatformId::parse(platform), last.as_str()) {
         (_, "autoDisabled") => Some((
             "platform_disabled",
             "the platform disabled the rule itself, which must not become `enabled: false`",
         )),
-        ("microsoft_defender", "status") if top_status => Some((
+        (Some(PlatformId::MicrosoftDefender), "status") if top_status => Some((
             "platform_disabled",
             "the platform disabled the rule itself, which must not become `enabled: false`",
         )),
@@ -916,7 +921,7 @@ pub fn unwritable(platform: &str, path: &str) -> Option<(&'static str, String)> 
             "enabled_state",
             "whether the rule is enabled on the tenant follows its status, which choosing is a person's decision",
         )),
-        ("sysdig", "condition") => Some((
+        (Some(PlatformId::Sysdig), "condition") => Some((
             "compiled_from_parts",
             "a Sysdig rule's condition is compiled from the block's parts and its expanded macros and lists",
         )),

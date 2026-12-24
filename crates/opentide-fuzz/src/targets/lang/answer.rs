@@ -203,7 +203,7 @@ fn positional(
             items: requests
                 .completions(text, place(offset))
                 .iter()
-                .map(|item| format!("{} ({})", item.label, item.kind))
+                .map(|item| format!("{} ({})", item.label, item.kind.as_str()))
                 .collect(),
         })
         .collect();

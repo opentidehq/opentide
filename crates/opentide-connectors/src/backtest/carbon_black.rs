@@ -100,6 +100,7 @@ use opentide_compile::Json;
 use opentide_core::LanguageId;
 use serde::Deserialize;
 
+use super::extent::{Extent, Parts};
 use super::kql::{chunk_length, chunks};
 use super::slots::{Pace, key_of};
 use super::{
@@ -430,7 +431,7 @@ impl CarbonBlackBacktest {
             .await?
         else {
             // No job is known: nothing to read, nothing to send again.
-            return Ok(Found::cut());
+            return Ok(Found::new(Extent::cut()));
         };
         let id = started
             .read::<Started>()
@@ -452,7 +453,7 @@ impl CarbonBlackBacktest {
             "{processes}/search_jobs/{}/results",
             seg(&cx.tenant.label, &id)?
         );
-        let mut found = Found::default();
+        let mut found = Found::new(Extent::whole());
         let polled = self.poll(cx, &org, &results, &mut found).await?;
         // A search cut by the server has nothing to read; one out of time has
         // what it found so far.
@@ -490,7 +491,7 @@ impl CarbonBlackBacktest {
                 )
                 .await?
             else {
-                found.truncated = true;
+                found.extent = found.extent.and(Extent::cut());
                 return Ok(Polled::Cut);
             };
             let Some(page) = answer.read::<Page>() else {
@@ -502,20 +503,25 @@ impl CarbonBlackBacktest {
                 count(page.contacted.as_ref()).unwrap_or(0),
                 count(page.completed.as_ref()).unwrap_or(0),
             );
-            if contacted != 0 && completed >= contacted {
+            let job = crate::completeness::carbon_black_job(
+                contacted,
+                completed,
+                says_no_data(page.message.as_ref()),
+            );
+            if job == crate::completeness::Job::Finished {
                 return Ok(Polled::Complete);
             }
             // An empty window answers no process contacted and says so: the
             // vendor's own "no data" signal (as the connector's `run` reads it),
             // used only here and only with nothing contacted or completed. It is
             // zero rows, not a search to poll until its time runs out.
-            if contacted == 0 && completed == 0 && says_no_data(page.message.as_ref()) {
+            if job == crate::completeness::Job::Empty {
                 found.matched = Some(0);
                 found.available = Some(0);
                 return Ok(Polled::Empty);
             }
             if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
-                found.truncated = true;
+                found.extent = found.extent.and(Extent::cut());
                 return Ok(Polled::Late);
             }
             tokio::select! {
@@ -538,8 +544,10 @@ impl CarbonBlackBacktest {
         found: &mut Found,
     ) -> Result<(), ConnectorError> {
         let read = self.read_all_pages(cx, org, results, found).await;
-        if read.is_ok() && (found.matched.is_none() || found.available.is_none()) {
-            found.partial = true;
+        if read.is_ok()
+            && !crate::completeness::carbon_black(found.matched, found.available).is_complete()
+        {
+            found.extent = found.extent.and(Extent::of(true, false));
         }
         read
     }
@@ -569,7 +577,7 @@ impl CarbonBlackBacktest {
                 )
                 .await?
             else {
-                found.truncated = true;
+                found.extent = found.extent.and(Extent::cut());
                 return Ok(());
             };
             let Some(page) = answer.read::<Page>() else {
@@ -592,7 +600,7 @@ impl CarbonBlackBacktest {
             }
             if found.items.len() > MAX_LEN {
                 found.items.truncate(MAX_LEN);
-                found.truncated = true;
+                found.extent = found.extent.and(Extent::cut());
                 return Ok(());
             }
             start = start.saturating_add(received);
@@ -604,7 +612,7 @@ impl CarbonBlackBacktest {
                     break;
                 }
                 if brought == 0 {
-                    found.partial = true;
+                    found.extent = found.extent.and(Extent::of(true, false));
                     break;
                 }
                 continue;
@@ -615,13 +623,13 @@ impl CarbonBlackBacktest {
             }
             if received == 0 {
                 // The vendor's total says more, and a page brought none.
-                found.partial = true;
+                found.extent = found.extent.and(Extent::of(true, false));
                 break;
             }
         }
         // The vendor holds fewer rows than matched: a cap on its side.
         if let (Some(matched), Some(held)) = (found.matched, found.available) {
-            found.truncated |= matched > held;
+            found.extent = found.extent.and(Extent::of(false, matched > held));
         }
         Ok(())
     }
@@ -643,12 +651,13 @@ impl CarbonBlackBacktest {
             ));
         }
         let chunk = chunk_length(request.chunk_hint, Duration::ZERO, MAX_SPAN);
-        let mut rows = Rows::default();
+        let mut observations = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
-        for part in chunks(request.span, chunk) {
+        let parts = chunks(request.span, chunk);
+        let mut read = Parts::new(parts.len());
+        for part in parts {
             let found = self.search(cx, &request.text, part, true).await?;
-            rows.partial |= found.partial;
-            rows.truncated |= found.truncated;
+            read.add(found.extent);
             for item in found.items {
                 let at = cell_time(item.get(TIME)).ok_or_else(|| unreadable(&tenant))?;
                 // Half-open `[start, end)`, after the chunk's completeness.
@@ -666,14 +675,19 @@ impl CarbonBlackBacktest {
                 if let Some(guid) = guid {
                     observation = observation.with_id(guid);
                 }
-                rows.observations.push(observation);
+                observations.push(observation);
             }
         }
-        if rows.observations.len() > MAX_LEN {
-            rows.observations.truncate(MAX_LEN);
-            rows.truncated = true;
+        let mut extent = read.extent();
+        if observations.len() > MAX_LEN {
+            observations.truncate(MAX_LEN);
+            extent = extent.and(Extent::cut());
         }
-        Ok(rows)
+        Ok(Rows {
+            observations,
+            truncated: extent.truncated(),
+            partial: extent.partial(),
+        })
     }
 }
 
@@ -730,22 +744,23 @@ enum Polled {
 }
 
 /// What a search found.
-#[derive(Default)]
 struct Found {
     /// The distinct processes read, in the order served.
     items: Vec<Json>,
     /// The vendor's `num_found` and `num_available`.
     matched: Option<u64>,
     available: Option<u64>,
-    partial: bool,
-    truncated: bool,
+    extent: Extent,
 }
 
 impl Found {
-    fn cut() -> Self {
+    /// A search with nothing read of it yet, of `extent`.
+    const fn new(extent: Extent) -> Self {
         Self {
-            truncated: true,
-            ..Self::default()
+            items: Vec::new(),
+            matched: None,
+            available: None,
+            extent,
         }
     }
 }
@@ -776,14 +791,14 @@ struct Page {
 
 /// Whether a poll's `message` is the vendor's "no data" signal for an empty
 /// window.
-fn says_no_data(message: Option<&Json>) -> bool {
+pub(crate) fn says_no_data(message: Option<&Json>) -> bool {
     message
         .and_then(Json::as_str)
         .is_some_and(|text| text.contains("No data available"))
 }
 
 /// A whole number: a number, or a string of digits.
-fn count(cell: Option<&Json>) -> Option<u64> {
+pub(crate) fn count(cell: Option<&Json>) -> Option<u64> {
     let cell = cell?;
     cell.as_u64().or_else(|| cell.as_str()?.trim().parse().ok())
 }
@@ -961,21 +976,25 @@ impl Backtester for CarbonBlackBacktest {
             // count query for Lucene today (06b gives none, so data presence is
             // "cannot say"), and this is reached only when it is given one.
             let mut events = 0_u64;
-            let mut partial = false;
-            for part in chunks(request.span, MAX_SPAN) {
+            let parts = chunks(request.span, MAX_SPAN);
+            let mut read = Parts::new(parts.len());
+            for part in parts {
                 let found = self
                     .search(cx, request.filter.count_query.trim(), part, false)
                     .await?;
                 // A search cut short or out of time counts what it matched: a
                 // lower bound.
-                partial |= found.partial || found.truncated;
-                if found.truncated && found.matched.is_none() {
+                read.add(found.extent);
+                if found.extent.truncated() && found.matched.is_none() {
                     continue;
                 }
                 let matched = found.matched.ok_or_else(|| not_a_result(&tenant, None))?;
                 events = events.saturating_add(matched);
             }
-            Ok(SourceEvents { events, partial })
+            Ok(SourceEvents {
+                events,
+                partial: read.extent().lower_bound(),
+            })
         })
     }
 

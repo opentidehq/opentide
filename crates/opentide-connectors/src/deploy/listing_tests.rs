@@ -327,8 +327,8 @@ async fn a_write_during_a_newer_load_is_kept_when_it_fails() {
 #[tokio::test]
 async fn a_write_before_a_load_does_not_change_its_answer() {
     let listings = Rules::default();
-    listings.record("t", "early", Rule("early", "created"));
-    assert_eq!(load(&listings, "t", &["a"]).await, ["a"]);
+    listings.forget("t", "early");
+    assert_eq!(load(&listings, "t", &["a", "early"]).await, ["a", "early"]);
     listings.forget("t", "a");
     let loaded: Result<_, String> = listings
         .after("t", listings.now(), || async { Ok(listed(&["a"])) })
@@ -535,4 +535,105 @@ async fn a_listing_begun_before_the_answer_does_not_settle_it() {
     assert!(begun_before.is_ok());
     assert_eq!(load(&listings, "t", &["b"]).await, ["b"]);
     assert_eq!(kept(&listings, "t").await, ["b"]);
+}
+
+/// A later answer about another rule is not settled by a listing begun
+/// before it, though that listing settles the first.
+#[tokio::test]
+async fn a_listing_settles_only_the_answers_before_it() {
+    let listings = Rules::default();
+    load(&listings, "t", &["a", "b"]).await;
+    listings.doubt("t", "a");
+    let read: Result<_, String> = listings
+        .get("t", || async {
+            listings.doubt("t", "b");
+            Ok(listed(&["b"]))
+        })
+        .await;
+    assert_eq!(ids(&read.unwrap()), ["b"]);
+    assert_eq!(load(&listings, "t", &[]).await, [""; 0]);
+}
+
+/// A listing *load* reads anew, whatever is kept.
+async fn anew(listings: &Rules, found: &[&'static str]) -> Vec<&'static str> {
+    let read: Result<_, String> = listings
+        .after("t", listings.now(), || async { Ok(listed(found)) })
+        .await;
+    ids(&read.unwrap())
+}
+
+/// A vendor's list may show a rule late. One this run created stays in the
+/// run's listing, so a second lookup of it does not create a second rule.
+#[tokio::test]
+async fn a_rule_the_run_created_outlives_a_listing_that_lacks_it() {
+    let listings = Rules::default();
+    load(&listings, "t", &["a"]).await;
+    listings.record("t", "new", Rule("new", "created"));
+    assert_eq!(anew(&listings, &["a"]).await, ["a", "new"]);
+    assert_eq!(kept(&listings, "t").await, ["a", "new"]);
+    // Again, and for the caller that settles another rule's answer.
+    assert_eq!(
+        proving(&listings, Some("a"), &[&[]]).await,
+        (Some(vec!["new"]), 1)
+    );
+    // Once the tenant lists it, the tenant's is the one held.
+    let read: Result<_, String> = listings
+        .after("t", listings.now(), || async { Ok(listed(&["new"])) })
+        .await;
+    assert_eq!(*read.unwrap(), [Rule("new", "listed")]);
+    // Until the run deletes it.
+    listings.forget("t", "new");
+    assert_eq!(anew(&listings, &["a"]).await, ["a"]);
+}
+
+/// A rule the run created is gone like any other: the tenant answers not
+/// found for it, and a listing begun after that lacks it.
+#[tokio::test]
+async fn a_rule_the_run_created_is_gone_on_an_answer_and_a_later_listing() {
+    for doubted in [true, false] {
+        let listings = Rules::default();
+        load(&listings, "t", &["a"]).await;
+        listings.record("t", "new", Rule("new", "created"));
+        if doubted {
+            // A load begun before the answer says nothing of it.
+            let read: Result<_, String> = listings
+                .after("t", listings.now(), || async {
+                    listings.doubt("t", "new");
+                    Ok(listed(&["a"]))
+                })
+                .await;
+            assert_eq!(ids(&read.unwrap()), ["a", "new"]);
+            assert_eq!(load(&listings, "t", &["a"]).await, ["a"]);
+        } else {
+            assert_eq!(
+                proving(&listings, Some("new"), &[&["a"]]).await,
+                (Some(vec!["a"]), 1)
+            );
+        }
+        assert_eq!(anew(&listings, &["a"]).await, ["a"]);
+        // Made again under the same id, it is there again.
+        listings.record("t", "new", Rule("new", "again"));
+        assert_eq!(anew(&listings, &["a"]).await, ["a", "new"]);
+    }
+}
+
+/// A rule created before the run listed the tenant is held as well.
+#[tokio::test]
+async fn a_rule_created_before_any_listing_is_in_the_first() {
+    let listings = Rules::default();
+    listings.record("t", "new", Rule("new", "created"));
+    assert_eq!(load(&listings, "t", &["a"]).await, ["a", "new"]);
+}
+
+/// Answered not found, then listed: the rule is there, so a listing that lacks
+/// it after that is late again, not proof that the rule is gone.
+#[tokio::test]
+async fn a_rule_the_run_created_that_is_listed_after_an_answer_stays() {
+    let listings = Rules::default();
+    listings.record("t", "new", Rule("new", "created"));
+    assert_eq!(
+        proving(&listings, Some("new"), &[&["new"]]).await,
+        (None, 1)
+    );
+    assert_eq!(anew(&listings, &["a"]).await, ["a", "new"]);
 }

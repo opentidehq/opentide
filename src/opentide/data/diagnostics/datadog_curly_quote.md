@@ -8,7 +8,7 @@ Only the straight double quote `"` delimits a phrase. Text pasted from a documen
 
 ## Example
 
-```text
+```datadog
 @evt.name:“Console Login”
 ```
 

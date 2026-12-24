@@ -77,6 +77,8 @@ jiff = { workspace = true }
 # Exabeam's rule names compare as `str.casefold()` does (`exabeam_name_duplicate`):
 # full Unicode case folding, the crate the Exabeam connector matches names with.
 caseless.workspace = true
+# A float in the HarfangLab Sigma document, as deploy's YAML writer spells it.
+ryu.workspace = true
 # The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
 vstd.workspace = true
 

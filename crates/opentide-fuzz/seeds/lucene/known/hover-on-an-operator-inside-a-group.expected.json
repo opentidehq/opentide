@@ -1,0 +1,50 @@
+{
+  "at": [
+    1,
+    7,
+    26,
+    24,
+    30
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "title:foo AND author:(bar OR baz)",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:5 property",
+      "0:5-0:6 operator",
+      "0:6-0:9 string",
+      "0:10-0:13 keyword",
+      "0:14-0:20 property",
+      "0:20-0:21 operator",
+      "0:21-0:22 punctuation.bracket",
+      "0:22-0:25 string",
+      "0:26-0:28 keyword",
+      "0:29-0:32 string",
+      "0:32-0:33 punctuation.bracket"
+    ],
+    "at": [
+      {
+        "offset": 1
+      },
+      {
+        "offset": 7
+      },
+      {
+        "offset": 26,
+        "hover": "**`OR`** (Lucene)\n\nEither clause matches. Also `||`. Upper case only.\n\n[Elastic docs](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query#query-string-syntax)"
+      },
+      {
+        "offset": 24
+      },
+      {
+        "offset": 30
+      }
+    ],
+    "complete": []
+  }
+}

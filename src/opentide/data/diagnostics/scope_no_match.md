@@ -6,7 +6,7 @@ Severity: error. Reported by `opentide validate`. `opentide share` also sets it 
 
 ## Example
 
-```text
+```bash
 opentide validate --file objects/rules/sentinel-kql-rul.yaml
 ```
 

@@ -168,7 +168,13 @@ pub struct Sources<'a> {
     looked_up: usize,
     by_path: HashMap<PathBuf, Option<Arc<Document>>>,
     texts: HashMap<PathBuf, Option<String>>,
+    /// The parse of a file the caller holds, whose text is not read again
+    /// ([`Self::held_by`]).
+    held: Option<Held<'a>>,
 }
+
+/// The parse a caller holds of the file at a path, if it holds one.
+type Held<'a> = &'a dyn Fn(&Path) -> Option<&'a Document>;
 
 /// The documents `index` holds for the files `keep` takes, by path: a
 /// duplicate's displaced file's over its object's, the last of each when
@@ -208,6 +214,7 @@ impl<'a> Sources<'a> {
             looked_up: 0,
             by_path: documents,
             texts: HashMap::new(),
+            held: None,
         }
     }
 
@@ -224,6 +231,7 @@ impl<'a> Sources<'a> {
             looked_up: 0,
             by_path: HashMap::new(),
             texts: HashMap::new(),
+            held: None,
         }
     }
 
@@ -236,6 +244,15 @@ impl<'a> Sources<'a> {
             looked_up: 0,
             by_path: HashMap::new(),
             texts: HashMap::new(),
+            held: None,
+        }
+    }
+
+    /// These, reading the text of a file `held` has a parse of from there.
+    pub(crate) fn held_by(self, held: Held<'a>) -> Self {
+        Self {
+            held: Some(held),
+            ..self
         }
     }
 
@@ -243,12 +260,15 @@ impl<'a> Sources<'a> {
     /// breaks them.
     pub(crate) fn line(&mut self, path: &Path, number: usize) -> Option<String> {
         let text = self.text(path)?;
-        crate::fix::split_keeping_breaks(&text)
+        crate::fix::split_keeping_breaks(text)
             .get(number.checked_sub(1)?)
             .map(|line| line.trim_end_matches(['\r', '\n']).to_owned())
     }
 
-    fn text(&mut self, path: &Path) -> Option<String> {
+    fn text(&mut self, path: &Path) -> Option<&str> {
+        if let Some(document) = self.held.and_then(|held| held(path)) {
+            return Some(document.source());
+        }
         self.texts
             .entry(path.to_path_buf())
             .or_insert_with(|| {
@@ -256,7 +276,7 @@ impl<'a> Sources<'a> {
                 let body = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
                 String::from_utf8(body.to_vec()).ok()
             })
-            .clone()
+            .as_deref()
     }
 
     /// How many files are looked for in the index one by one before every
@@ -327,11 +347,11 @@ impl<'a> Sources<'a> {
                 if toml {
                     // A configuration file: its keys keep their positions in
                     // the same node tree (#1659).
-                    opentide_schema::configuration::toml::parse(&text)
+                    opentide_schema::configuration::toml::parse(text)
                         .ok()
-                        .map(|root| Document::from_tree(&text, &root))
+                        .map(|root| Document::from_tree(text, &root))
                 } else {
-                    node::load(&text).ok()
+                    node::load(text).ok()
                 }
             })
             .map(Arc::new);
@@ -422,7 +442,7 @@ impl<'a> Sources<'a> {
     /// The problem of a file that does not parse, with its position.
     pub(crate) fn yaml_problem(&mut self, path: &Path) -> Option<Problem> {
         let text = self.text(path)?;
-        match node::load(&text) {
+        match node::load(text) {
             Err(error) => {
                 let mark = error.mark?;
                 Some((
@@ -449,7 +469,7 @@ impl<'a> Sources<'a> {
             }
             Ok(document) => {
                 let message = crate::load::root_mapping_problem(&document)?;
-                let (line, column, end_column) = first_content_span(&text)?;
+                let (line, column, end_column) = first_content_span(text)?;
                 Some((
                     message,
                     Span {

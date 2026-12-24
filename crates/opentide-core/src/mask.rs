@@ -693,34 +693,74 @@ pub fn scrub(text: &[u8], secrets: &[&[u8]], mask: &[u8]) -> Vec<u8> {
     }
 }
 
-/// `text` with each identifier that is a whole word replaced by `mask`: left
-/// to right, at each position the first identifier of the list that starts
-/// there, has no word char before it and none after it. `prod` does not eat
-/// `production`.
-#[expect(
-    clippy::too_many_lines,
-    clippy::len_zero,
-    reason = "one loop and its proof; Verus reasons about `len`, not `is_empty`"
+/// The end of the longest identifier that starts at byte `i` of `text` as a
+/// whole word, or `i` when none does.
+#[verus_spec(r =>
+    requires
+        i < text.len(),
+        word_before.len() == text.len() + 1,
+        word_at.len() == text.len() + 1,
+    ensures
+        word_reach(text@, sv(ids), word_before@, word_at@, i as nat, r as nat),
 )]
+fn word_end(text: &[u8], ids: &[&[u8]], word_before: &[bool], word_at: &[bool], i: usize) -> usize {
+    let mut end = i;
+    if i > 0 && word_before[i] {
+        return end;
+    }
+    let mut k: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= ids.len(),
+            i <= end <= text.len(),
+            i < text.len(),
+            word_before.len() == text.len() + 1,
+            word_at.len() == text.len() + 1,
+            !(i > 0 && word_before@[i as int]),
+            end > i ==> ident_run(text@, sv(ids), word_before@, word_at@, i as nat, end as nat),
+            forall|j: int|
+                0 <= j < k && #[trigger] occurs_at(text@, sv(ids)[j], i as nat) && whole_word(
+                    word_before@,
+                    word_at@,
+                    i as nat,
+                    i as nat + sv(ids)[j].len(),
+                    text@.len(),
+                ) ==> i + sv(ids)[j].len() <= end,
+        decreases ids.len() - k,
+    ))]
+    while k < ids.len() {
+        let id = ids[k];
+        proof! {
+            assert(sv(ids)[k as int] == id@);
+        }
+        if id.len() > end - i
+            && matches_here(text, id, i)
+            && !(id.len() < text.len() - i && word_at[i + id.len()])
+        {
+            end = i + id.len();
+            proof! {
+                assert(occurs_at(text@, sv(ids)[k as int], i as nat));
+            }
+        }
+        k += 1;
+    }
+    end
+}
+
+/// `text` with every byte of each identifier that is a whole word (no word
+/// char just before it, none just after) masked: each maximal cluster of
+/// identifiers that overlap one another is replaced, as a whole, by `mask`,
+/// and the rest is copied as it is. `prod` does not eat `production`; of
+/// `acme.corp` and `corp.internal`, `acme.corp.internal` leaves nothing.
+#[verus_verify(rlimit(100))]
+#[expect(clippy::too_many_lines, reason = "one loop and its proof")]
 #[verus_spec(out =>
     requires
         word_before.len() == text.len() + 1,
         word_at.len() == text.len() + 1,
     ensures
         exists|runs: Seq<(nat, nat)>|
-            {
-                &&& #[trigger] runs_ok(runs, text@.len())
-                &&& out@ == render(text@, runs, mask@, text@.len())
-                &&& forall|x: int|
-                    0 <= x < runs.len() ==> ident_run(
-                        text@,
-                        sv(ids),
-                        word_before@,
-                        word_at@,
-                        (#[trigger] runs[x]).0,
-                        runs[x].1,
-                    )
-            },
+            #[trigger] word_runs(text@, sv(ids), word_before@, word_at@, mask@, out@, runs),
 )]
 pub fn mask_words(
     text: &[u8],
@@ -739,136 +779,216 @@ pub fn mask_words(
             word_at.len() == text.len() + 1,
             runs_ok(runs, i as nat),
             out@ == render(text@, runs, mask@, i as nat),
-            forall|x: int|
-                0 <= x < runs.len() ==> ident_run(
+            forall|p: nat| #[trigger] in_run(runs, p) ==> covers_word(
+                text@,
+                sv(ids),
+                word_before@,
+                word_at@,
+                p,
+            ),
+            forall|p: nat|
+                p < i && !in_run(runs, p) ==> !#[trigger] covers_word(
                     text@,
                     sv(ids),
                     word_before@,
                     word_at@,
-                    (#[trigger] runs[x]).0,
-                    runs[x].1,
+                    p,
                 ),
+            forall|a: nat, e: nat|
+                a < i && #[trigger] ident_run(text@, sv(ids), word_before@, word_at@, a, e) ==> e
+                    <= i,
         decreases text.len() - i,
     ))]
     while i < text.len() {
-        let mut found: Option<usize> = None;
-        proof_decl! { let ghost mut which: int = 0; }
-        if !(i > 0 && word_before[i]) {
-            let mut k: usize = 0;
-            #[cfg_attr(verus_keep_ghost, verus_spec(
-                invariant
-                    k <= ids.len(),
-                    i < text.len(),
-                    word_at.len() == text.len() + 1,
-                    found is Some ==> (0 <= which < sv(ids).len() && occurs_at(
-                        text@,
-                        sv(ids)[which],
-                        i as nat,
-                    ) && found->Some_0 == sv(ids)[which].len() && i + found->Some_0 <= text.len()
-                        && !(i + found->Some_0 < text.len() && word_at@[i + found->Some_0])),
-                decreases ids.len() - k,
-            ))]
-            while k < ids.len() && found.is_none() {
-                let id = ids[k];
-                proof! {
-                    assert(sv(ids)[k as int] == id@);
-                }
-                if id.len() > 0
-                    && matches_here(text, id, i)
-                    && !(id.len() < text.len() - i && word_at[i + id.len()])
-                {
-                    found = Some(id.len());
-                    proof! {
-                        which = k as int;
-                        assert(occurs_at(text@, sv(ids)[k as int], i as nat));
-                    };
-                }
-                k += 1;
-            }
-        }
-        match found {
-            Some(len) => {
-                proof_decl! { let ghost old_runs = runs; }
-                proof_decl! { let ghost old_out = out@; }
-                out.extend_from_slice(mask);
-                proof! {
-                    runs = runs.push((i as nat, (i + len) as nat));
-                    assert(runs.drop_last() =~= old_runs);
-                    assert(runs.last() == (i as nat, (i + len) as nat));
-                    assert(text@.subrange((i + len) as int, (i + len) as int) =~= Seq::<u8>::empty());
-                    assert(render(text@, runs, mask@, (i + len) as nat) =~= render(
-                        text@,
-                        old_runs,
-                        mask@,
-                        i as nat,
-                    ) + mask@ + text@.subrange((i + len) as int, (i + len) as int));
-                    assert(out@ =~= old_out + mask@);
-                    assert(!(i > 0 && word_before@[i as int]));
-                    assert(whole_word(word_before@, word_at@, i as nat, (i + len) as nat, text@.len()));
-                    assert(runs_ok(runs, (i + len) as nat)) by {
-                        assert(runs_ok(old_runs, i as nat));
-                        assert(forall|z: int|
-                            0 <= z < old_runs.len() ==> #[trigger] old_runs[z].1 <= i as nat);
-                        assert forall|x: int, y: int| 0 <= x < y < runs.len() implies #[trigger] runs[x].1
-                            <= #[trigger] runs[y].0 by {
-                            assert(runs[x] == old_runs[x]);
-                            if y < old_runs.len() {
-                                assert(runs[y] == old_runs[y]);
-                            }
-                        }
-                        assert forall|x: int| 0 <= x < runs.len() implies #[trigger] runs[x].0 < runs[x].1 by {
-                            if x < old_runs.len() {
-                                assert(runs[x] == old_runs[x]);
-                            }
-                        }
-                        assert forall|x: int| 0 <= x < runs.len() implies #[trigger] runs[x].1 <= i + len by {
-                            if x < old_runs.len() {
-                                assert(runs[x] == old_runs[x]);
-                            }
-                        }
+        let first = word_end(text, ids, word_before, word_at, i);
+        if first == i {
+            out.push(text[i]);
+            proof! {
+                assert(render(text@, runs, mask@, i as nat + 1) =~= render(
+                    text@,
+                    runs,
+                    mask@,
+                    i as nat,
+                ).push(text@[i as int])) by {
+                    if runs.len() > 0 {
+                        assert(text@.subrange(runs.last().1 as int, i as int + 1) =~= text@.subrange(
+                            runs.last().1 as int,
+                            i as int,
+                        ).push(text@[i as int]));
+                    } else {
+                        assert(text@.take(i as int + 1) =~= text@.take(i as int).push(
+                            text@[i as int],
+                        ));
                     }
-                    assert forall|x: int| 0 <= x < runs.len() implies ident_run(
+                }
+                assert(!covers_word(text@, sv(ids), word_before@, word_at@, i as nat)) by {
+                    if covers_word(text@, sv(ids), word_before@, word_at@, i as nat) {
+                        let (a, e) = choose|a: nat, e: nat|
+                            #[trigger] ident_run(text@, sv(ids), word_before@, word_at@, a, e) && a
+                                <= i && i < e;
+                        lemma_word_reach(text@, sv(ids), word_before@, word_at@, a, e, first as nat);
+                    }
+                }
+                assert forall|a: nat, e: nat|
+                    a < i + 1 && #[trigger] ident_run(
                         text@,
                         sv(ids),
                         word_before@,
                         word_at@,
-                        (#[trigger] runs[x]).0,
-                        runs[x].1,
-                    ) by {
+                        a,
+                        e,
+                    ) implies e <= i + 1 by {
+                    if a == i {
+                        lemma_word_reach(text@, sv(ids), word_before@, word_at@, a, e, first as nat);
+                    }
+                }
+            }
+            i += 1;
+        } else {
+            let mut j = i + 1;
+            let mut end = first;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i < j <= end <= text.len(),
+                    word_before.len() == text.len() + 1,
+                    word_at.len() == text.len() + 1,
+                    forall|p: nat|
+                        i <= p < end ==> #[trigger] covers_word(
+                            text@,
+                            sv(ids),
+                            word_before@,
+                            word_at@,
+                            p,
+                        ),
+                    forall|a: nat, e: nat|
+                        a < j && #[trigger] ident_run(
+                            text@,
+                            sv(ids),
+                            word_before@,
+                            word_at@,
+                            a,
+                            e,
+                        ) ==> e <= end,
+                decreases text.len() - j,
+            ))]
+            while j < end {
+                let reach = word_end(text, ids, word_before, word_at, j);
+                proof! {
+                    assert forall|a: nat, e: nat|
+                        a < j + 1 && #[trigger] ident_run(
+                            text@,
+                            sv(ids),
+                            word_before@,
+                            word_at@,
+                            a,
+                            e,
+                        ) implies e <= end || e <= reach by {
+                        if a == j {
+                            lemma_word_reach(text@, sv(ids), word_before@, word_at@, a, e, reach as nat);
+                        }
+                    }
+                }
+                if reach > end {
+                    proof! {
+                        assert forall|p: nat| i <= p < reach implies #[trigger] covers_word(
+                            text@,
+                            sv(ids),
+                            word_before@,
+                            word_at@,
+                            p,
+                        ) by {
+                            if p >= end {
+                                assert(ident_run(
+                                    text@,
+                                    sv(ids),
+                                    word_before@,
+                                    word_at@,
+                                    j as nat,
+                                    reach as nat,
+                                ));
+                            }
+                        }
+                    }
+                    end = reach;
+                }
+                j += 1;
+            }
+            proof_decl! { let ghost old_runs = runs; }
+            proof_decl! { let ghost old_out = out@; }
+            out.extend_from_slice(mask);
+            proof! {
+                runs = runs.push((i as nat, end as nat));
+                assert(runs.drop_last() =~= old_runs);
+                assert(runs.last() == (i as nat, end as nat));
+                assert(text@.subrange(end as int, end as int) =~= Seq::<u8>::empty());
+                assert(render(text@, runs, mask@, end as nat) =~= render(
+                    text@,
+                    old_runs,
+                    mask@,
+                    i as nat,
+                ) + mask@ + text@.subrange(end as int, end as int));
+                assert(out@ =~= old_out + mask@);
+                assert(runs_ok(runs, end as nat)) by {
+                    assert(forall|z: int|
+                        0 <= z < old_runs.len() ==> #[trigger] old_runs[z].1 <= i as nat);
+                    assert forall|x: int, y: int| 0 <= x < y < runs.len() implies #[trigger] runs[x].1
+                        <= #[trigger] runs[y].0 by {
+                        assert(runs[x] == old_runs[x]);
+                        if y < old_runs.len() {
+                            assert(runs[y] == old_runs[y]);
+                        }
+                    }
+                    assert forall|x: int| 0 <= x < runs.len() implies #[trigger] runs[x].0 < runs[x].1 by {
                         if x < old_runs.len() {
                             assert(runs[x] == old_runs[x]);
-                        } else {
-                            assert(runs[x] == (i as nat, (i + len) as nat));
-                            assert(occurs_at(text@, sv(ids)[which], i as nat));
+                        }
+                    }
+                    assert forall|x: int| 0 <= x < runs.len() implies #[trigger] runs[x].1 <= end by {
+                        if x < old_runs.len() {
+                            assert(runs[x] == old_runs[x]);
                         }
                     }
                 }
-                i += len;
-            }
-            None => {
-                out.push(text[i]);
-                proof! {
-                    assert(render(text@, runs, mask@, i as nat + 1) =~= render(
-                        text@,
-                        runs,
-                        mask@,
-                        i as nat,
-                    ).push(text@[i as int])) by {
-                        if runs.len() > 0 {
-                            assert(text@.subrange(runs.last().1 as int, i as int + 1) =~= text@.subrange(
-                                runs.last().1 as int,
-                                i as int,
-                            ).push(text@[i as int]));
-                        } else {
-                            assert(text@.take(i as int + 1) =~= text@.take(i as int).push(
-                                text@[i as int],
-                            ));
-                        }
+                assert forall|p: nat| #[trigger] in_run(runs, p) implies covers_word(
+                    text@,
+                    sv(ids),
+                    word_before@,
+                    word_at@,
+                    p,
+                ) by {
+                    let x = choose|x: int|
+                        0 <= x < runs.len() && #[trigger] runs[x].0 <= p && p < runs[x].1;
+                    if x < old_runs.len() {
+                        assert(runs[x] == old_runs[x]);
+                        assert(in_run(old_runs, p));
                     }
                 }
-                i += 1;
+                assert forall|p: nat| p < end && !in_run(runs, p) implies !#[trigger] covers_word(
+                    text@,
+                    sv(ids),
+                    word_before@,
+                    word_at@,
+                    p,
+                ) by {
+                    if p < i {
+                        if in_run(old_runs, p) {
+                            let x = choose|x: int|
+                                0 <= x < old_runs.len() && #[trigger] old_runs[x].0 <= p && p
+                                    < old_runs[x].1;
+                            assert(runs[x] == old_runs[x]);
+                            assert(in_run(runs, p));
+                        }
+                    } else {
+                        assert(runs[runs.len() - 1].0 <= p && p < runs[runs.len() - 1].1);
+                        assert(in_run(runs, p));
+                    }
+                }
             }
+            i = end;
         }
+    }
+    proof! {
+        assert(word_runs(text@, sv(ids), word_before@, word_at@, mask@, out@, runs));
     }
     out
 }
@@ -1450,6 +1570,87 @@ pub open spec fn ident_run(
     &&& whole_word(word_before, word_at, start, end, text.len())
 }
 
+/// Whether an identifier of the list, a whole word, covers byte `p`.
+pub open spec fn covers_word(
+    text: Seq<u8>,
+    ids: Seq<Seq<u8>>,
+    word_before: Seq<bool>,
+    word_at: Seq<bool>,
+    p: nat,
+) -> bool {
+    exists|a: nat, e: nat| #[trigger]
+        ident_run(text, ids, word_before, word_at, a, e) && a <= p && p < e
+}
+
+/// `end` is the end of the longest identifier that starts at `i` as a whole
+/// word, or `i` when none does.
+pub open spec fn word_reach(
+    text: Seq<u8>,
+    ids: Seq<Seq<u8>>,
+    word_before: Seq<bool>,
+    word_at: Seq<bool>,
+    i: nat,
+    end: nat,
+) -> bool {
+    &&& i <= end <= text.len()
+    &&& end > i ==> ident_run(text, ids, word_before, word_at, i, end)
+    &&& forall|j: int|
+        0 <= j < ids.len() && #[trigger] occurs_at(text, ids[j], i) && whole_word(
+            word_before,
+            word_at,
+            i,
+            i + ids[j].len(),
+            text.len(),
+        ) ==> i + ids[j].len() <= end
+}
+
+/// `out` is `text` with `runs` masked, which hold exactly the bytes a listed
+/// identifier covers as a whole word: none of one is left, and nothing else
+/// is taken.
+pub open spec fn word_runs(
+    text: Seq<u8>,
+    ids: Seq<Seq<u8>>,
+    word_before: Seq<bool>,
+    word_at: Seq<bool>,
+    mask: Seq<u8>,
+    out: Seq<u8>,
+    runs: Seq<(nat, nat)>,
+) -> bool {
+    &&& runs_ok(runs, text.len())
+    &&& out == render(text, runs, mask, text.len())
+    &&& forall|p: nat| #[trigger]
+        in_run(runs, p) ==> covers_word(text, ids, word_before, word_at, p)
+    &&& forall|p: nat|
+        p < text.len() && !in_run(runs, p) ==> !#[trigger] covers_word(
+            text,
+            ids,
+            word_before,
+            word_at,
+            p,
+        )
+}
+
+/// Every identifier that starts at `a` as a whole word ends by its reach.
+proof fn lemma_word_reach(
+    text: Seq<u8>,
+    ids: Seq<Seq<u8>>,
+    word_before: Seq<bool>,
+    word_at: Seq<bool>,
+    a: nat,
+    e: nat,
+    end: nat,
+)
+    requires
+        ident_run(text, ids, word_before, word_at, a, e),
+        word_reach(text, ids, word_before, word_at, a, end),
+    ensures
+        e <= end,
+{
+    let k = choose|k: int|
+        0 <= k < ids.len() && #[trigger] occurs_at(text, ids[k], a) && a + ids[k].len() == e;
+    assert(occurs_at(text, ids[k], a));
+}
+
 /// An ASCII byte that makes a word: a letter, a digit, `_` or `-`.
 pub open spec fn ascii_word(b: u8) -> bool {
     (0x30u8 <= b <= 0x39u8) || (0x41u8 <= b <= 0x5au8) || (0x61u8 <= b <= 0x7au8) || b == 0x5fu8
@@ -1514,6 +1715,33 @@ mod tests {
             mask_secrets("a 12345678ABCDEFGH b ABCDEFGH", &secrets, "***"),
             "a *** b ***"
         );
+    }
+
+    #[test]
+    fn overlapping_identifiers_are_masked_whole() {
+        // Left to right, the second of two that overlap kept its tail (#4755).
+        let text = "host acme.corp.internal up";
+        for ids in [
+            ["corp.internal", "acme.corp"],
+            ["acme.corp", "corp.internal"],
+        ] {
+            assert_eq!(mask_identifiers(text, &ids, "***"), "host *** up");
+        }
+        // The longest that starts there, wherever the list has it.
+        for ids in [["acme", "acme.corp"], ["acme.corp", "acme"]] {
+            assert_eq!(mask_identifiers("acme.corp acme", &ids, "***"), "*** ***");
+        }
+        // One inside another, and one reached only through a third.
+        let ids = ["a.b.c", "b", "c.d", "d.e"];
+        assert_eq!(mask_identifiers("x a.b.c.d.e.f", &ids, "***"), "x ***.f");
+        // An overlap that is no whole word masks nothing more.
+        let ids = ["acme.corp", "corp.int"];
+        assert_eq!(
+            mask_identifiers("acme.corp.internal", &ids, "***"),
+            "***.internal"
+        );
+        // Two that only touch are two.
+        assert_eq!(mask_identifiers("(a)(b)", &["(a)", "(b)"], "***"), "******");
     }
 
     #[test]

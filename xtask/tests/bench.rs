@@ -5,7 +5,8 @@
 //!
 //! The command measured is `explain`, on a stand-in `opentide` (a shell
 //! script that prints what `opentide --json explain vocab_unknown` prints), so
-//! that the test needs neither the oracle nor the heavy workspace.
+//! that the test needs neither a release build nor the heavy workspace.
+//! `explain` runs through the console script, so the stand-in is `--launcher`.
 
 #![cfg(unix)]
 #![expect(
@@ -73,7 +74,7 @@ fn bench(opentide: &Path, out: &Path, inject_ms: Option<u64>) -> serde_json::Val
             "bench",
             "--only",
             "explain",
-            "--opentide",
+            "--launcher",
             opentide.to_str().unwrap(),
             "--runs",
             "3",
@@ -97,19 +98,16 @@ fn bench(opentide: &Path, out: &Path, inject_ms: Option<u64>) -> serde_json::Val
     written
 }
 
-/// Budgets whose only command is `explain`, with the given run as the
-/// oracle baseline.
+/// Budgets whose only command is `explain`, with the given run's median as
+/// its target.
 fn budgets_from(report: &serde_json::Value, path: &Path) {
     let explain = &report["results"][0];
     assert_eq!(explain["id"], "explain");
     assert_eq!(explain["status"], "measured");
     let median = explain["median_s"].as_f64().unwrap();
-    let oracle = report["oracle"].as_str().unwrap();
     let digest = report["workspace_digest"]
         .as_str()
         .expect("a workspace digest");
-    // Where the CPU model is unknown, the baseline's CPU is another one: the
-    // slowdown must still fail, against the cross-CPU ceiling.
     let cpu = report["host"]["cpu_model"]
         .as_str()
         .unwrap_or("an unknown CPU");
@@ -121,11 +119,11 @@ fn budgets_from(report: &serde_json::Value, path: &Path) {
         format!(
             "schema_version = 1\n\n\
              [policy]\nregression = 0.10\nnoise_floor_s = 0.03\nnoise_floor_rss_mib = 2.0\ncross_cpu_regression = 0.5\n\n\
-             [baseline]\nengine = \"python\"\noracle = \"{oracle}\"\nscale = 1\nseed = 20261107\n\
+             [baseline]\nengine = \"python\"\noracle = \"opentide 0.23.0\"\nscale = 1\nseed = 20261107\n\
              runs = 3\nwarmup = 0\ndigest = \"{digest}\"\nplatforms = {platforms:?}\n\
              runner = \"this machine\"\ncpu_model = \"{cpu}\"\nsource = \"tests/bench.rs\"\n\n\
-             [commands.explain]\nlabel = \"explain\"\nbaseline_s = {median}\n\
-             baseline_rss_mib = {rss_mib}\ntarget_s = 0.03\n"
+             [commands.explain]\nlabel = \"explain\"\ntarget_s = {median}\n\
+             target_rss_mib = {rss_mib}\n"
         ),
     )
     .unwrap();
@@ -138,7 +136,7 @@ fn an_injected_slowdown_fails_the_budget_check_and_the_same_run_without_it_passe
 
     let normal = dir.join("normal.json");
     let report = bench(&opentide, &normal, None);
-    assert_eq!(report["engine"], "python");
+    assert_eq!(report["engine"], "rust");
     assert_eq!(report["runs"], 3);
     assert_eq!(
         report["results"][0]["samples_s"].as_array().unwrap().len(),
@@ -165,20 +163,20 @@ fn an_injected_slowdown_fails_the_budget_check_and_the_same_run_without_it_passe
         String::from_utf8_lossy(&output.stderr)
     );
 
-    // The slowdown is a function of the baseline, not a constant: the
-    // baseline is this machine's own measurement, so on a loaded one it can
+    // The slowdown is a function of the target, not a constant: the
+    // target is this machine's own measurement, so on a loaded one it can
     // be seconds, and a fixed 300 ms on top of a run that happened to be
-    // fast would pass the check. Twice the baseline median plus 300 ms puts
-    // the slowed median over `baseline + max(10% of baseline, noise floor)`
-    // whatever the baseline was and however fast the slowed run's own work
-    // is, because the sleep alone is inside the timed window.
-    let baseline_median = report["results"][0]["median_s"].as_f64().unwrap();
+    // fast would pass the check. Twice the target plus 300 ms puts the
+    // slowed median over `target + 10%` whatever the target was and however
+    // fast the slowed run's own work is, because the sleep alone is inside
+    // the timed window.
+    let target = report["results"][0]["median_s"].as_f64().unwrap();
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "a test duration of seconds, in whole milliseconds"
     )]
-    let slowdown_ms = (baseline_median * 2000.0).ceil() as u64 + 300;
+    let slowdown_ms = (target * 2000.0).ceil() as u64 + 300;
     let slowed = dir.join("slowed.json");
     let report = bench(&opentide, &slowed, Some(slowdown_ms));
     let median = report["results"][0]["median_s"].as_f64().unwrap();
@@ -217,7 +215,7 @@ fn an_injected_slowdown_fails_the_budget_check_and_the_same_run_without_it_passe
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("explain: median"), "{stderr}");
-    assert!(stderr.contains("against the oracle baseline"), "{stderr}");
+    assert!(stderr.contains("is over the target"), "{stderr}");
     let summary = std::fs::read_to_string(summary).unwrap();
     // One previous result alone is advice: the table names it, stderr does not.
     assert!(
@@ -244,7 +242,7 @@ fn a_command_that_fails_is_not_measured() {
             "bench",
             "--only",
             "explain",
-            "--opentide",
+            "--launcher",
             opentide.to_str().unwrap(),
             "--runs",
             "1",
@@ -260,8 +258,8 @@ fn a_command_that_fails_is_not_measured() {
 }
 
 #[test]
-fn a_relative_opentide_path_is_resolved_against_the_working_directory() {
-    // The commands run in a copy of the workspace; `--opentide ./opentide`
+fn a_relative_launcher_path_is_resolved_against_the_working_directory() {
+    // The commands run in a copy of the workspace; `--launcher ./opentide`
     // must still name the file next to where xtask was started.
     let dir = scratch("relative");
     fake_opentide(&dir);
@@ -273,7 +271,7 @@ fn a_relative_opentide_path_is_resolved_against_the_working_directory() {
             "bench",
             "--only",
             "explain",
-            "--opentide",
+            "--launcher",
             "./opentide",
             "--runs",
             "1",
@@ -309,7 +307,7 @@ fn a_command_whose_peak_rss_cannot_be_told_from_xtasks_is_refused() {
         "bench",
         "--only",
         "explain",
-        "--opentide",
+        "--launcher",
         opentide.to_str().unwrap(),
         "--runs",
         "1",

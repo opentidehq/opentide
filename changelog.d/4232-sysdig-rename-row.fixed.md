@@ -1,1 +1,0 @@
-- **A renamed Sysdig rule reads `update`, not `recreated`** ([#4232](https://github.com/opentidehq/opentide/issues/4232)). `opentide deploy` reported a rename (the rule under its new name created, the old one retired) as `create` with `recreated: missing on tenant`, although nothing was missing. Only a recorded rule the tenant lost reads that way now.

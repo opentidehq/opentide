@@ -12,6 +12,7 @@
 
 #[path = "common/isolate.rs"]
 mod isolate;
+use isolate::git;
 
 use std::io::Write as _;
 use std::path::Path;
@@ -264,6 +265,41 @@ fn sentinel_one_checks_each_correlation_sub_query() {
         &value(&live, "queries_per_tenant"),
         &Json::object([("lab", Json::Int(1))])
     );
+}
+
+/// A token whose role may not run PowerQueries is the tenant's refusal, not
+/// the query's (#4777): `authentication_failed`, and no query rejected.
+#[test]
+fn a_tenant_answering_403_to_the_check_is_authentication_failed() {
+    let ws = workspace(
+        "sentinel_one",
+        "url = \"https://s1.invalid\"\napi_token = \"$S1_API_TOKEN\"\naccount_id = 4242\nsite_id \
+         = 77\n",
+        &[(
+            "a-process.yaml",
+            rule(
+                "SentinelOne process rule",
+                "00000000-0000-4000-8046-000000000103",
+                "  sentinel_one:\n    status: STAGING\n    condition:\n      type: Correlation\n      \
+                 correlation:\n        entity: host\n        match_in_order: true\n        \
+                 time_window: 1h\n        sub_queries:\n          - query: EventType = \"Process \
+                 Create\"\n            matches_required: 1\n",
+            ),
+        )],
+    );
+    let mut refused = cassette("sentinel_one/validate");
+    refused.interactions[0].response.status = 403;
+    let (live, _) = live_with(
+        ws.path(),
+        "sentinel_one",
+        refused,
+        "S1_API_TOKEN",
+        &opentide_connectors::builtin(),
+    );
+    assert_eq!(live.result.exit, ExitCode::Failure);
+    assert_eq!(failure_code(&live), Some("authentication_failed"));
+    assert_eq!(&value(&live, "tenant"), &Json::str("lab"));
+    assert!(!has(&live, "rejected"));
 }
 
 #[test]
@@ -577,6 +613,7 @@ fn keep_callsites_enabled() {
                 debug: false,
                 quiet: true,
                 json_lines: true,
+                colour: opentide_cli::render::text::Colour::None,
             },
             sink,
             Redactor::new(Vec::new(), Vec::new()),
@@ -732,6 +769,7 @@ fn the_check_events_name_the_rule_with_rule_name() {
             debug: true,
             quiet: false,
             json_lines: true,
+            colour: opentide_cli::render::text::Colour::None,
         },
         sink,
         Redactor::new(Vec::new(), Vec::new()),
@@ -1521,28 +1559,6 @@ fn copy_tree(from: &Path, to: &Path) {
             std::fs::copy(entry.path(), target).unwrap();
         }
     }
-}
-
-/// `git` in `dir`, with a fixed identity and no system or user config.
-fn git(dir: &Path, args: &[&str]) {
-    let output = isolate::command(&mut std::process::Command::new("git"))
-        .args([
-            "-c",
-            "init.defaultBranch=main",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .current_dir(dir)
-        .envs([
-            ("GIT_AUTHOR_NAME", "t"),
-            ("GIT_AUTHOR_EMAIL", "t@opentide.invalid"),
-            ("GIT_COMMITTER_NAME", "t"),
-            ("GIT_COMMITTER_EMAIL", "t@opentide.invalid"),
-        ])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
 }
 
 /// On a push the production deploy will promote, `--changed` checks the

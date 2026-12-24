@@ -689,57 +689,107 @@ fn crowdstrike_a_removed_stop_deletes_the_rule_and_creates_it_again() {
 
 /// Row 3c (#4606): a run that cannot persist state never deletes and creates
 /// again the rule the shard binds for production. The update is sent without
-/// the stop's removal, which the warning leaves to the production run. A
-/// rule the shard does not bind (another id there) is the change's own copy,
+/// the stop's removal, which the warning leaves to the production run. So is
+/// any rule while production's binding is not known (#4597). A rule the shard
+/// does not bind (another id there) is the change's own copy,
 /// and is created again.
 #[test]
 fn crowdstrike_a_removed_stop_leaves_productions_rule_in_place() {
     use opentide_connectors::connector::DeployWarning;
-    let kept = |bound: &'static str| {
+    let kept = |bound: Option<&'static str>| {
         move |request: DeployRequest| {
-            request
-                .keeping_bound(DeployWarning::new("deployment_state_shard_kept", "kept"))
-                .with_shard_bound(bound)
+            let request =
+                request.keeping_bound(DeployWarning::new("deployment_state_shard_kept", "kept"));
+            match bound {
+                Some(id) => request.with_shard_bound(id),
+                None => request,
+            }
         }
     };
     let full = cassette_support::cassette("crowdstrike/deploy");
-    let mut interactions = recreation_interactions(1, None);
-    interactions.truncate(2);
-    interactions.push(full.interactions[2].clone());
-    let (done, replay) = deploy_with(
-        Operation::Update,
-        update("cs-rule-1", "Encoded PowerShell (tuned)", "active"),
-        interactions,
-        kept("cs-rule-1"),
-    );
-    let done = done.unwrap();
-    // The sign-in, the `GET` and the `PATCH`: no `DELETE`, no `POST`.
-    assert_eq!(replay.proxy.verify(), Vec::new());
-    assert_eq!(done.remote_id.as_deref(), Some("cs-rule-1"));
-    assert!(done.events.is_empty(), "{:?}", done.events);
-    let [warning] = &done.warnings[..] else {
-        panic!("{:?}", done.warnings);
-    };
-    assert_eq!(warning.code, "deployment_state_shard_kept");
-    assert!(
-        warning
-            .message
-            .contains("rule cs-rule-1 on tenant \"falcon\" keeps its stop bound"),
-        "{}",
-        warning.message
-    );
+    for (bound, whose) in [
+        (Some("cs-rule-1"), "the deployment shard binds this id"),
+        (None, "no deployment shard says it is not production's"),
+    ] {
+        let mut interactions = recreation_interactions(1, None);
+        interactions.truncate(2);
+        interactions.push(full.interactions[2].clone());
+        let (done, replay) = deploy_with(
+            Operation::Update,
+            update("cs-rule-1", "Encoded PowerShell (tuned)", "active"),
+            interactions,
+            kept(bound),
+        );
+        let done = done.unwrap();
+        // The sign-in, the `GET` and the `PATCH`: no `DELETE`, no `POST`.
+        assert_eq!(replay.proxy.verify(), Vec::new());
+        assert_eq!(done.remote_id.as_deref(), Some("cs-rule-1"));
+        assert!(done.events.is_empty(), "{:?}", done.events);
+        let [warning] = &done.warnings[..] else {
+            panic!("{:?}", done.warnings);
+        };
+        assert_eq!(warning.code, "deployment_state_shard_kept");
+        assert!(
+            warning
+                .message
+                .contains("rule cs-rule-1 on tenant \"falcon\" keeps its stop bound"),
+            "{}",
+            warning.message
+        );
+        assert!(warning.message.contains(whose), "{}", warning.message);
+    }
 
     let created = r#"{"meta":{},"resources":[{"id":"cs-rule-2"}],"errors":[]}"#;
     let (done, replay) = deploy_with(
         Operation::Update,
         update("cs-rule-1", "Encoded PowerShell", "active"),
         recreation_interactions(1, Some(created)),
-        kept("cs-rule-7"),
+        kept(Some("cs-rule-7")),
     );
     let done = done.unwrap();
     assert_eq!(replay.proxy.verify(), Vec::new());
     assert_eq!(done.remote_id.as_deref(), Some("cs-rule-2"));
     assert!(done.warnings.is_empty());
+}
+
+/// A copy another change uses too is created again for both, disabled or not
+/// (#4756). While nobody can say whose the rule is, the update fails with
+/// nothing written rather than leave the stop bound in place unsaid.
+#[test]
+fn crowdstrike_a_removed_stop_of_a_shared_copy_creates_it_again() {
+    use opentide_workspace::state::delete::{Clearance, Reason};
+    let cleared = |others: Option<Vec<String>>| Clearance {
+        reason: Reason::Asked,
+        persists: false,
+        production: Vec::new(),
+        others,
+        shared: vec!["cs-rule-1".to_owned()],
+    };
+    let created = r#"{"meta":{},"resources":[{"id":"cs-rule-2"}],"errors":[]}"#;
+    let (done, replay) = deploy_with(
+        Operation::Disable,
+        update("cs-rule-1", "Encoded PowerShell", "active"),
+        recreation_interactions(1, Some(created)),
+        |request| request.with_clearance(cleared(Some(Vec::new()))),
+    );
+    assert_eq!(replay.proxy.verify(), Vec::new());
+    assert_eq!(done.unwrap().remote_id.as_deref(), Some("cs-rule-2"));
+
+    let mut read = recreation_interactions(1, None);
+    read.truncate(2);
+    let (done, replay) = deploy_with(
+        Operation::Update,
+        update("cs-rule-1", "Encoded PowerShell", "active"),
+        read,
+        |request| {
+            let request = request.with_clearance(cleared(None));
+            request.bound_unknown("a.json cannot be read")
+        },
+    );
+    assert_eq!(replay.proxy.verify(), Vec::new());
+    let failure = done.unwrap_err().failure;
+    assert_eq!(failure.code, "deployment_state_delete_undecided");
+    assert!(failure.message.contains("a.json"), "{}", failure.message);
 }
 
 /// A rule deleted to be created again whose create the tenant refuses is
@@ -1034,7 +1084,16 @@ fn a_search_is_polled_until_done_and_cut_to_its_limit(run: Run<'_>) {
         )
     );
     assert!(first.truncated);
-    assert_eq!(first.warnings, ["the search hit a limit", "plain warning"]);
+    // A job with messages is partial (`completeness::crowdstrike`).
+    assert_eq!(
+        first.warnings,
+        [
+            "the search hit a limit",
+            "plain warning",
+            "partial result: Next-Gen SIEM cancelled the search or reported messages on it"
+        ]
+    );
+    assert!(!first.completeness.is_complete());
     assert_eq!(first.vendor_query_id.as_deref(), Some("search-all-job-1"));
     assert_eq!(
         first.sent.as_deref(),
@@ -1095,12 +1154,18 @@ fn searches_that_cannot_run_are_refused_or_stopped(run: Run<'_>) {
         DEFAULT_QUERY_TIMEOUT,
     ))
     .unwrap_err();
+    let ConnectorError::Authentication {
+        message,
+        status: Some(403),
+        ..
+    } = &forbidden
+    else {
+        panic!("{forbidden:?}")
+    };
     assert_eq!(
-        refusal(&forbidden),
-        (
-            "Next-Gen SIEM could not start the search on falcon (HTTP 403)".to_owned(),
-            Some("the API client needs the NGSIEM: Read and Write scopes".to_owned())
-        )
+        message,
+        "Next-Gen SIEM could not start the search on falcon (HTTP 403): the API client needs \
+         the NGSIEM: Read and Write scopes"
     );
     // Two repositories: refused before any request.
     let two = run(query(

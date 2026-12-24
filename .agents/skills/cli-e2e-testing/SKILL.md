@@ -76,7 +76,8 @@ uv run pytest tests/ -m full_set --no-cov
   depends on changes.
 - **`python-matrix` job** (release pull requests and the nightly): the same run on 3.11, 3.12, 3.13
   and 3.15, one after another, then `tests/ -m full_set` on 3.14 — E2E tests too slow for every
-  pull request, such as a wheel built and installed per test (`test_wheel_plugin_platform.py`)
+  pull request, such as a wheel built and installed per test (`test_wheel_plugin_platform.py`), and
+  the one that reads the live skills catalogue from GitHub
 - **`cli-windows-smoke` job** (the nightly, on the release build's windows-x64 wheel):
   `test_console_script_smoke.py -m cli_smoke` — the only coverage of `spawn` platforms;
   `test_launcher_signals_e2e.py`, Ctrl-C (CTRL_BREAK_EVENT) through the console script
@@ -105,7 +106,7 @@ review` in the same pull request ([golden](../golden/SKILL.md)).
 
 ### Author-shaped YAML (do not sanitize timestamps)
 
-`metadata.created` / `modified` in **tutorial fences**, **tide_corpus objects**, and **documentation fixtures** must be unquoted `YYYY-MM-DD` (the format templates emit and authors write). Issue #178 shipped because every first-user simulation quoted dates.
+`metadata.created` / `modified` in **tutorial fences** and **tide_corpus objects** must be unquoted `YYYY-MM-DD` (the format templates emit and authors write). Issue #178 shipped because every first-user simulation quoted dates.
 
 Guard: `tests/test_cli/test_simulation_yaml_shape.py` (unit matrix). Do not re-quote dates to make a test pass.
 

@@ -166,8 +166,20 @@ pub struct Retirement {
     /// Whether the rule's file is still there, and no longer selects the
     /// tenant (#4719).
     pub deselected: bool,
+    /// The copy under another address that the delete leaves: an open pull or
+    /// merge request staged it on a tenant production deploys to (#4794).
+    pub spares: Option<Spared>,
     /// What is sent.
     pub request: Request,
+}
+
+/// The staged copy of an open pull or merge request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Spared {
+    /// The address the inflight id record binds.
+    pub address: String,
+    /// The change that holds it: its URL, or its number.
+    pub holder: String,
 }
 
 impl Retirement {
@@ -965,6 +977,7 @@ fn retire_orphan(
             status: status.clone(),
             unproven: false,
             deselected: orphan.kept.is_some(),
+            spares: None,
             request,
         };
         // HarfangLab keeps a YARA file's id alone: its recorded tenants go by
@@ -984,14 +997,7 @@ fn retire_orphan(
             continue;
         };
         let (own, unproven) = deployed_as(search.owned, &status, search.prune);
-        // A YARA file's id is the tenant's: state says where it went. A Carbon
-        // Black Cloud report is removed by hand, so a rule that likely never
-        // had one asks for nothing.
-        let unproven = unproven.filter(|_| match PlatformId::parse(&platform) {
-            Some(PlatformId::Harfanglab) => plan::keeps_no_id(&platform, Some(block)),
-            Some(PlatformId::CarbonBlackCloud) => own.is_some(),
-            _ => true,
-        });
+        let unproven = unproven.filter(|_| asks(&platform, block, own.is_some()));
         if orphan.stray {
             // An import nobody deployed has the UUID of the tenant's own rule.
             found.warnings.push(format!(
@@ -1042,13 +1048,117 @@ fn retire_orphan(
                 continue;
             }
             let table = tables.iter().find(|table| table.name == tenant.name);
-            let request = stateless_request(&platform, orphan, block, table);
+            let mut request = stateless_request(&platform, orphan, block, table);
+            let mut spares = None;
+            match staged_copy(search, (orphan, change), (&platform, tenant), &request) {
+                Ok(None) => {}
+                Ok(Some(Staged::Left(why))) => {
+                    found.warnings.push(why);
+                    continue;
+                }
+                Ok(Some(Staged::Beside(copy))) => spares = Some(copy),
+                Err(error) => request = Request::Refused(error),
+            }
             found.retirements.push(Retirement {
                 unproven: !proven,
+                spares,
                 ..row(&tenant.name, request)
             });
         }
     }
+}
+
+/// Whether a delete no state proves is worth asking *platform* for. A YARA
+/// file's id is the tenant's: state says where it went. A Carbon Black Cloud
+/// report is removed by hand, so a rule that likely never had one (*likely*)
+/// asks for nothing.
+fn asks(platform: &str, block: &CJson, likely: bool) -> bool {
+    match PlatformId::parse(platform) {
+        Some(PlatformId::Harfanglab) => plan::keeps_no_id(platform, Some(block)),
+        Some(PlatformId::CarbonBlackCloud) => likely,
+        _ => true,
+    }
+}
+
+/// What the staged copy of an open change makes of a delete.
+enum Staged {
+    /// The delete would take it: why nothing is sent.
+    Left(String),
+    /// The delete goes to production's rule, and leaves the copy.
+    Beside(Spared),
+}
+
+/// The staged copy that the delete *request* of *orphan* on *tenant* of
+/// *platform* must leave: that of an open pull or merge request other than
+/// the run's own *change*, which the inflight id record binds there (#4794).
+/// On a tenant that accepts `RELEASE` too, production's rule is another one
+/// unless the record names the address the delete does. `None` without one.
+///
+/// # Errors
+///
+/// The record does not read, so whose copy a tenant that takes only staging
+/// holds is not known.
+fn staged_copy(
+    search: &Search<'_>,
+    (orphan, change): (&Orphan, Option<ChangeId>),
+    (platform, tenant): (&str, &plan::Tenant),
+    request: &Request,
+) -> Result<Option<Staged>, StateError> {
+    use opentide_compile::backend::{Holds, staging_peers};
+    let Request::Delete { rule_id, .. } = request else {
+        return Ok(None);
+    };
+    let release = tenant.strategies.contains(&StatusStrategy::Release);
+    let fs = search.workspace.fs().as_ref();
+    let record = match DeploymentRecord::load(fs, search.workspace.root(), &orphan.uuid) {
+        Ok(record) => record,
+        // Production's own rule goes: staging makes its copy again.
+        Err(_) if release => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let holder = |tenant: &str| {
+        let mut changes = record.changes_of(platform, tenant).iter();
+        let held =
+            changes.find(|held| !held.merged && change != Some((held.forge, held.number)))?;
+        Some(if held.url.is_empty() {
+            format!("#{}", held.number)
+        } else {
+            held.url.clone()
+        })
+    };
+    // The copy under another address, on this tenant or on one of the same
+    // backend that pull requests deploy to.
+    let beside = |tenant: &str| {
+        let address = record.get(platform, tenant)?;
+        (address != rule_id).then_some(())?;
+        Some(Staged::Beside(Spared {
+            address: address.to_owned(),
+            holder: holder(tenant)?,
+        }))
+    };
+    if release && record.get(platform, &tenant.name) != Some(rule_id) {
+        let env = |name: &str| search.env.get(name).map(str::to_owned);
+        let peers = staging_peers(
+            &search.owned.config,
+            platform,
+            &tenant.name,
+            Holds::Rules,
+            &env,
+        );
+        return Ok(std::iter::once(&tenant.name)
+            .chain(&peers)
+            .find_map(|tenant| beside(tenant)));
+    }
+    Ok(holder(&tenant.name).map(|holder| {
+        let name = &tenant.name;
+        Staged::Left(format!(
+            "rule {} {} and the inflight id record binds it on {platform} tenant {name:?} for \
+             {holder}, which is open, so this run does not retire it there: opentide deploy \
+             retire-staging does once no open change lists it",
+            orphan.uuid,
+            lost(orphan.kept.is_some())
+        ))
+    }))
 }
 
 /// Whether the rule's file no longer selects *tenant* of *platform* (with its

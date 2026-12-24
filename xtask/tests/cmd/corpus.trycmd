@@ -32,38 +32,32 @@ error: invalid value 'flat' for '--layout <LAYOUT>': `flat` is not standard, exp
 
 For more information, try '--help'.
 
-$ xtask corpus faults --check
+$ xtask corpus faults
 ? 2
-xtask corpus: --engine is required: python (the oracle the expectations name) or rust
+xtask corpus: faults needs --check or --out
 
-```
-
-The Rust engine checks the object, platform, configuration and query kinds against the oracle;
-any other kind is checked against its expectations, with the oracle:
-
-```
-$ xtask corpus faults --check --engine rust --only uuid-invalid-rule
-? 2
-xtask corpus: --engine rust checks the object kinds (UC-1.3; --only objects lists them), the platform kinds (UC-1.4; --only platforms) and the configuration kinds (UC-1.5; --only configuration) and the query kinds (UC-2.5; --only queries): `uuid-invalid-rule` is checked with --engine python
-
-$ xtask corpus faults --check --engine rust --only no-such-kind
+$ xtask corpus faults --check --only no-such-kind
 ? 2
 xtask corpus: --only: no fault kind `no-such-kind`
 
+$ xtask corpus clean
+? 2
+xtask corpus: --repo is required
+
 ```
 
-`clean` runs either engine, named; `codes` lists the oracle's codes, and only the oracle's:
+`faults --check` prints a line per kind, and under it what is wrong, or why a known failure is one
+(`corpus.in/faults.toml`):
 
 ```
-$ xtask corpus clean --repo .
-? 2
-xtask corpus: --engine is required: python (the oracle the expectations name) or rust
-
-$ xtask corpus codes --engine rust
-? 2
-error: invalid value 'rust' for '--engine <ENGINE>'
-  [possible values: python]
-
-For more information, try '--help'.
+$ xtask corpus faults --check --catalogue faults.toml
+? 1
+FAIL  fails                                            invalid_uuidx5
+       - expected `duplicate_id`, not reported
+       - unexpected `invalid_uuid` (5x)
+known known                                            invalid_uuidx5
+       - a defect of the product
+ok    passes                                           invalid_uuidx5
+corpus faults: 3 kinds, 1 passed, 1 failed, 1 known to fail, 0 could not run, in [..] s
 
 ```

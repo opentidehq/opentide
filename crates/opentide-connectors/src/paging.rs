@@ -12,7 +12,8 @@
 //! Logs Search, `opentide extract`'s Elastic import) are drivers around the
 //! same steps: a page budget fixed before the first request ([`Pages`]),
 //! the ids already held ([`Seen`], [`Unique`]) and the rows still wanted
-//! ([`Rows`]).
+//! ([`Rows`]). [`Census`] is what ends the listings deploy looks a rule up in
+//! by its marker, on the six platforms that report a total.
 //!
 //! Proved with Verus (#2659, `.agents/skills/verus/SKILL.md`): a link
 //! [`Followed::follow`] takes is on the first page's origin (as the URLs
@@ -22,7 +23,8 @@
 //! once, a [`Unique`] list holds every item offered with a new id, once
 //! and in order, and a [`Rows`] listing never underflows its count and
 //! reads at most as many pages as the rows it wants, whatever the server
-//! answers (`cargo xtask verify`).
+//! answers. A [`Census`] calls a listing whole only when its items, each id
+//! once, reach the largest total a page gave (`cargo xtask verify`).
 //! Reading a link as a URL and its origin is `url`'s, at the edge. A
 //! normal build erases the specs and proofs.
 
@@ -310,6 +312,167 @@ impl<T> Unique<T> {
     }
 }
 
+/// What a paged listing counted: whether it read every item the tenant
+/// holds. The one count behind every listing deploy reads "no rule carries
+/// this marker" from (deployment-state, "Page caps and the end of a
+/// listing"): a listing that calls itself whole with a rule missing is a rule
+/// created twice.
+///
+/// An item is counted once by its id, however often a page repeats it, and
+/// the listing is whole only when the count reaches the largest total any
+/// page gave. Counting the rows instead, or trusting the last page's total,
+/// is wrong as soon as the tenant changes between two pages: a rule deleted
+/// there moves the ones after it up by one, so one is on no page read, while
+/// the rows still add up to the total that fell with it.
+///
+/// Proved: [`Census::whole`] answers exactly that count
+/// (`Census::counted`). From it, `lemma_whole_holds_every_item`: when every
+/// item has an id and each was on the tenant while the largest total held, a
+/// whole listing holds every item of it. That covers a tenant nobody
+/// changes, one that only loses rules while it is listed and one that only
+/// gains them. `lemma_a_swap_hides_an_item` is the case no count can tell: a
+/// rule deleted and another created between two pages.
+#[verus_verify]
+pub struct Census {
+    seen: Seen,
+    /// The items held, each id once and each item without an id on its own.
+    count: u64,
+    /// The largest total a page gave, 0 before one did.
+    largest: u64,
+    /// The items that named no id.
+    #[cfg(verus_keep_ghost_body)]
+    unnamed: Ghost<nat>,
+}
+
+#[verus_verify]
+impl Census {
+    /// Nothing read yet, and no total given.
+    #[verus_spec(r =>
+        ensures
+            r.ids() == Set::<Seq<char>>::empty(),
+            r.unnamed() == 0,
+            r.largest() == 0,
+    )]
+    pub fn new() -> Self {
+        proof_with! { unnamed: Ghost(0) }
+        Self {
+            seen: Seen::new(),
+            count: 0,
+            largest: 0,
+        }
+    }
+
+    /// Counts an item by its `id` (one that names none counts on its own):
+    /// whether it is new to the listing.
+    #[verus_spec(r =>
+        ensures
+            r.0.largest() == self.largest(),
+            id matches Some(id) ==> {
+                &&& r.1 == !self.ids().contains(id@)
+                &&& r.0.ids() == self.ids().insert(id@)
+                &&& r.0.unnamed() == self.unnamed()
+            },
+            id is None ==> r.1 && r.0.ids() == self.ids() && r.0.unnamed() == self.unnamed() + 1,
+    )]
+    pub fn item(self, id: Option<String>) -> (Self, bool) {
+        proof! {
+            use_type_invariant(&self);
+        }
+        proof_decl! {
+            let ghost before = self.seen.ids();
+            let ghost unnamed = self.unnamed@ + if id is None { 1nat } else { 0nat };
+        }
+        let (seen, fresh) = match id {
+            Some(id) => self.seen.first_time(id),
+            None => (self.seen, true),
+        };
+        // Saturating: 2^64 items are more than any run reads, and a count
+        // that stopped short only ever refuses the listing.
+        let count = if fresh {
+            self.count.saturating_add(1)
+        } else {
+            self.count
+        };
+        proof! {
+            if id is Some && !fresh {
+                assert(before.insert(id->Some_0@) =~= before);
+            }
+        }
+        proof_with! { unnamed: Ghost(unnamed) }
+        let r = Self {
+            seen,
+            count,
+            largest: self.largest,
+        };
+        (r, fresh)
+    }
+
+    /// A page's `total`: the listing is measured against the largest.
+    #[verus_spec(r =>
+        ensures
+            r.ids() == self.ids(),
+            r.unnamed() == self.unnamed(),
+            r.largest() >= self.largest(),
+            r.largest() >= total,
+            r.largest() == self.largest() || r.largest() == total,
+    )]
+    pub fn total(self, total: u64) -> Self {
+        proof! {
+            use_type_invariant(&self);
+        }
+        proof_decl! { let ghost unnamed = self.unnamed@; }
+        proof_with! { unnamed: Ghost(unnamed) }
+        Self {
+            seen: self.seen,
+            count: self.count,
+            largest: self.largest.max(total),
+        }
+    }
+
+    /// Whether the items held reach the largest total a page gave.
+    #[verus_spec(r =>
+        ensures
+            r ==> self.counted(),
+            self.ids().len() + self.unnamed() <= u64::MAX ==> r == self.counted(),
+    )]
+    pub fn whole(&self) -> bool {
+        proof! {
+            use_type_invariant(self);
+        }
+        self.count >= self.largest
+    }
+
+    /// The items held, for a message.
+    #[verus_spec(r => ensures r <= self.ids().len() + self.unnamed())]
+    pub fn held(&self) -> usize {
+        proof! {
+            use_type_invariant(self);
+        }
+        clamped(self.count)
+    }
+
+    /// The largest total a page gave, for a message.
+    #[verus_spec(r => ensures r <= self.largest())]
+    pub fn expected(&self) -> usize {
+        clamped(self.largest)
+    }
+}
+
+/// `count` as a `usize`: the most one holds when it does not fit.
+#[verus_spec(r => ensures r as nat == count as nat || (r == usize::MAX && r < count))]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::checked_conversions,
+    reason = "the proof reads the comparison: a count that does not fit is the most a usize holds"
+)]
+fn clamped(count: u64) -> usize {
+    if count <= usize::MAX as u64 {
+        count as usize
+    } else {
+        usize::MAX
+    }
+}
+
 /// How many more rows a listing that wants `wanted` asks for when it holds
 /// `held`: never below zero.
 #[verus_spec(r =>
@@ -517,6 +680,77 @@ impl<T> Unique<T> {
     }
 }
 
+impl Census {
+    /// The ids held.
+    pub closed spec fn ids(self) -> Set<Seq<char>> {
+        self.seen.ids()
+    }
+
+    /// The items held that name no id.
+    pub closed spec fn unnamed(self) -> nat {
+        self.unnamed@
+    }
+
+    /// The largest total a page gave.
+    pub closed spec fn largest(self) -> nat {
+        self.largest as nat
+    }
+
+    /// Whether the items held, each id once, reach the largest total.
+    pub open spec fn counted(self) -> bool {
+        self.ids().len() + self.unnamed() >= self.largest()
+    }
+
+    /// The count is the items held, or stopped at the most a `u64` holds.
+    #[verifier::type_invariant]
+    spec fn counts(self) -> bool {
+        &&& self.count as nat <= self.seen.ids().len() + self.unnamed@
+        &&& self.count < u64::MAX ==> self.count as nat == self.seen.ids().len() + self.unnamed@
+        &&& self.count == u64::MAX ==> self.seen.ids().len() + self.unnamed@ >= u64::MAX
+    }
+}
+
+/// What a whole listing means: when every item read has an id, each was among
+/// the items `tenant` held, and a page gave a total no smaller than their
+/// number, the listing holds every one of them. No rule is missing.
+///
+/// `tenant` is what the tenant held when the largest total was given: all of
+/// it for a tenant nobody changes; its first state for one that only loses
+/// rules while it is listed (later pages show a part of it); its last for one
+/// that only gains them.
+pub proof fn lemma_whole_holds_every_item(census: Census, tenant: Set<Seq<char>>)
+    requires
+        census.counted(),
+        census.unnamed() == 0,
+        census.ids().subset_of(tenant),
+        census.largest() >= tenant.len(),
+    ensures
+        census.ids() == tenant,
+{
+    vstd::set_lib::lemma_len_subset(census.ids(), tenant);
+    vstd::set_lib::lemma_subset_equality(census.ids(), tenant);
+}
+
+/// The limit of any count: the pages of a tenant that loses the item `gone`
+/// and gains `new` between two of them can hold as many items as every total
+/// says and still miss `hidden`, which was there throughout. No reader of
+/// totals can tell, so nothing here claims it.
+pub proof fn lemma_a_swap_hides_an_item(gone: Seq<char>, new: Seq<char>, hidden: Seq<char>)
+    requires
+        gone != new,
+        gone != hidden,
+        new != hidden,
+    ensures
+        ({
+            let first = Set::<Seq<char>>::empty().insert(gone).insert(hidden);
+            let last = Set::<Seq<char>>::empty().insert(hidden).insert(new);
+            let read = Set::<Seq<char>>::empty().insert(gone).insert(new);
+            read.len() == first.len() && read.len() == last.len() && first.contains(hidden)
+                && last.contains(hidden) && !read.contains(hidden)
+        }),
+{
+}
+
 impl Rows {
     /// The rows wanted.
     pub closed spec fn wanted(self) -> nat {
@@ -579,6 +813,21 @@ impl std::fmt::Debug for Pages {
             .field("taken", &self.taken)
             .field("limit", &self.limit)
             .finish()
+    }
+}
+
+impl Default for Census {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for Census {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Census")
+            .field("held", &self.count)
+            .field("expected", &self.largest)
+            .finish_non_exhaustive()
     }
 }
 

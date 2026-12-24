@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use opentide_compile::generate::Output;
-use opentide_compile::generate::docs::catalog::{Catalog, Scope};
+use opentide_compile::generate::docs::catalog::{Catalog, Record, Scope};
 use opentide_compile::generate::docs::facts::Environment as DeploymentFacts;
 use opentide_compile::generate::docs::render::Pages;
 use opentide_compile::generate::docs::vocab::Vocab;
@@ -593,6 +593,82 @@ fn padded(names: &'static [&'static str]) -> impl FnOnce(&Path) {
     }
 }
 
+/// An objective's overview counts the rules that implement one of its signals and those that
+/// implement it as a whole, which are all it has while it lists no signal.
+#[test]
+fn an_objective_counts_the_rules_that_name_it_or_one_of_its_signals() {
+    let counted = |workspace: &Workspace, name: &str| -> String {
+        let pages = render(workspace);
+        let mut lines = pages[&format!("docs/objectives/{name}.md")].lines();
+        let row = lines.find(|line| line.starts_with("| Detection rules"));
+        row.unwrap().to_owned()
+    };
+    let (_dir, workspace) = open();
+    let three = "| Detection rules | 3 rules |";
+    assert_eq!(counted(&workspace, "credential-access"), three);
+    let (_dir, workspace) = open_with(|ws| {
+        let edit = |name: &str, edited: &dyn Fn(&str) -> String| {
+            let file = ws.join("objects").join(name);
+            let text = std::fs::read_to_string(&file).unwrap();
+            std::fs::write(&file, edited(&text)).unwrap();
+        };
+        edit("objectives/exfiltration.yaml", &|text| {
+            let (body, _) = text.split_once("  signals:\n").unwrap();
+            format!("{body}  signals: []\n")
+        });
+        edit("rules/credential-access-rule.yaml", &|text| {
+            text.replace(CREDENTIAL, EXFILTRATION)
+        });
+    });
+    let one = "| Detection rules | 1 rule |";
+    assert_eq!(counted(&workspace, "exfiltration"), one);
+}
+
+/// The catalogue's lookups by technique and by objective list, in its order, the rules a scan of
+/// every rule finds: a technique in any case covers its sub-techniques, an unknown or empty one
+/// nothing, and an objective is named by the rules that implement it as a whole.
+#[test]
+fn the_catalogue_finds_rules_by_technique_and_objective_as_a_scan_does() {
+    let (_dir, workspace) = open();
+    let catalog = catalog_of(&workspace);
+    let uuids = |rules: Vec<&Record>| -> Vec<String> {
+        rules.iter().map(|rule| rule.uuid.clone()).collect()
+    };
+    let mut asked: Vec<String> = vec![String::new(), "T0000".to_owned()];
+    for rule in &catalog.rules {
+        for id in catalog.rule_techniques(&rule.uuid) {
+            asked.push(id.clone());
+            asked.push(format!(" {} ", id.to_lowercase()));
+            asked.push(id.split('.').next().unwrap().to_owned());
+        }
+    }
+    let mut covered = 0;
+    for technique in &asked {
+        let scanned: Vec<&Record> = catalog
+            .rules
+            .iter()
+            .filter(|rule| {
+                catalog
+                    .rule_techniques(&rule.uuid)
+                    .iter()
+                    .any(|id| opentide_schema::vocab::technique::covers(technique, id))
+            })
+            .collect();
+        covered += scanned.len();
+        assert_eq!(
+            uuids(catalog.rules_covering(technique)),
+            uuids(scanned),
+            "{technique:?}"
+        );
+    }
+    assert!(covered > 0, "no rule of the workspace covers a technique");
+    let naming = |objective: &str| uuids(catalog.rules_naming(objective).collect());
+    let whole = naming(CREDENTIAL);
+    assert_eq!(whole.len(), 1, "{whole:?}");
+    assert_eq!(naming(&CREDENTIAL.to_uppercase()), whole);
+    assert_eq!(naming(SHARED_SIGNAL), Vec::<String>::new());
+}
+
 const SHARED_SIGNAL: &str = "00000000-0000-4000-8099-000000000101";
 const CREDENTIAL: &str = "00000000-0000-4000-8002-000000000101";
 const EXFILTRATION: &str = "00000000-0000-4000-8002-000000000104";
@@ -639,7 +715,11 @@ fn a_padded_detection_model_is_no_coverage_in_the_catalogue() {
     let covered = indirect(&catalog, EXFILTRATION);
     assert!(!covered.contains(&credential), "{covered:?}");
     assert!(!covered.contains(&logon), "{covered:?}");
-    assert!(!catalog.names_objective(&credential, CREDENTIAL));
+    assert!(
+        !catalog
+            .rules_naming(CREDENTIAL)
+            .any(|rule| rule.uuid == credential)
+    );
     assert!(catalog.indirect_objectives(&credential).is_empty());
     assert!(catalog.indirect_objectives(&logon).is_empty());
     // A lookup is never trimmed either: the UUID with blanks around it is no signal, no

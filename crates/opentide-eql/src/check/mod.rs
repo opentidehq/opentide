@@ -134,8 +134,11 @@ fn parse_error_message(problem: &parsed::Problem, source: &str) -> String {
     }
     let near = source
         .get(problem.token.start..problem.token.end)
-        .unwrap_or("")
-        .trim();
+        .unwrap_or("");
+    if let Some(space) = opentide_core::text::foreign_space(near) {
+        return format!("EQL syntax error near {space}");
+    }
+    let near = near.trim();
     if near.starts_with('=') && !near.starts_with("==") {
         return "EQL syntax error: use `==` for equality; `=` is not a comparison".into();
     }

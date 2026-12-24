@@ -151,6 +151,7 @@ use opentide_core::LanguageId;
 use opentide_spl::{SyntaxKind as K, SyntaxNode};
 use tokio::sync::Semaphore;
 
+use super::extent::{Extent, Parts};
 use super::{
     Backtester, Bin, Bins, BinsRequest, Clock, Limits, NativeAlerts, NativeRequest, Observation,
     Rows, RowsRequest, SourceEvents, SourceRequest,
@@ -392,8 +393,8 @@ impl SplunkBacktest {
             .await?;
         Ok(Rows {
             observations: joined.observations(&tenant, &request.columns)?,
-            truncated: joined.truncated,
-            partial: joined.partial,
+            truncated: joined.extent.truncated(),
+            partial: joined.extent.partial(),
         })
     }
 
@@ -412,8 +413,8 @@ impl SplunkBacktest {
             .await?;
         Ok(Bins {
             bins: joined.bins(&tenant, &request.columns)?,
-            truncated: joined.truncated,
-            partial: joined.partial,
+            truncated: joined.extent.truncated(),
+            partial: joined.extent.partial(),
         })
     }
 
@@ -431,20 +432,24 @@ impl SplunkBacktest {
         if clock != Clock::Event {
             return Err(unplaceable(&tenant, &TextError::Clock));
         }
-        let mut joined = Results::default();
-        for part in chunks(span, chunk) {
+        let mut rows = Vec::new();
+        let parts = chunks(span, chunk);
+        let mut read = Parts::new(parts.len());
+        for part in parts {
             let text = build(part).map_err(|error| unplaceable(&tenant, &error))?;
             let mut results = self.search(cx, &text, part).await?;
-            joined.partial |= results.partial;
-            joined.truncated |= results.truncated;
-            joined.rows.append(&mut results.rows);
-            if joined.rows.len() > MAX_LEN {
-                joined.rows.truncate(MAX_LEN);
-                joined.truncated = true;
+            rows.append(&mut results.rows);
+            if rows.len() > MAX_LEN {
+                rows.truncate(MAX_LEN);
+                read.add(results.extent.and(Extent::cut()));
                 break;
             }
+            read.add(results.extent);
         }
-        Ok(joined)
+        Ok(Results {
+            rows,
+            extent: read.extent(),
+        })
     }
 
     /// One search job over `span`, to its last page.
@@ -560,9 +565,8 @@ impl SplunkBacktest {
     ) -> Result<Results, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
         let mut results = Results {
-            partial: progress.warned,
-            truncated: progress.finalized,
-            ..Results::default()
+            rows: Vec::new(),
+            extent: Extent::of(progress.warned, progress.finalized),
         };
         let total = progress.count.map_or(usize::MAX, |count| {
             usize::try_from(count).unwrap_or(usize::MAX)
@@ -582,20 +586,24 @@ impl SplunkBacktest {
                 )
                 .await?;
             let Called::Answer(page) = page else {
-                results.truncated = true;
+                results.extent = results.extent.and(Extent::cut());
                 break;
             };
             let body = json_of(&page, &[200], &tenant)?;
-            results.partial |= body.get("messages").is_some_and(warns);
-            let rows = match body.get("results") {
-                Some(Json::Array(rows)) => rows.clone(),
-                _ => Vec::new(),
+            let warned = body.get("messages").is_some_and(warns);
+            results.extent = results.extent.and(Extent::of(warned, false));
+            let Some(Json::Array(rows)) = body.get("results") else {
+                // Asked for rows and answered no list of them: what is left of
+                // the job is unknown, never none.
+                results.extent = results.extent.and(Extent::of(true, false));
+                break;
             };
+            let rows = rows.clone();
             let read = rows.len();
             results.rows.extend(rows);
             if results.rows.len() > MAX_LEN {
                 results.rows.truncate(MAX_LEN);
-                results.truncated = true;
+                results.extent = results.extent.and(Extent::cut());
                 break;
             }
             if read < count {
@@ -608,7 +616,7 @@ impl SplunkBacktest {
             .count
             .is_some_and(|reported| (results.rows.len() as u64) < reported)
         {
-            results.truncated = true;
+            results.extent = results.extent.and(Extent::cut());
         }
         Ok(results)
     }
@@ -849,7 +857,7 @@ impl SplunkBacktest {
         let results = self.search(cx, &text, span).await?;
         // A partial list holds the indexes of the servers that answered: a
         // shorter retention, and a silent clip. It is "cannot say" instead.
-        if results.partial || results.truncated {
+        if results.extent.lower_bound() {
             return Ok(None);
         }
         results
@@ -1423,26 +1431,7 @@ fn truthy(value: Option<&Json>) -> bool {
 /// or `FATAL`: an array of `{type, text}`, or an object keyed by the type. The
 /// type is read, never the text.
 fn warns(messages: &Json) -> bool {
-    const LEVELS: [&str; 3] = ["warn", "error", "fatal"];
-    match messages {
-        Json::Array(messages) => messages.iter().any(|message| {
-            message
-                .get("type")
-                .and_then(Json::as_str)
-                .is_some_and(|kind| LEVELS.contains(&kind.to_ascii_lowercase().as_str()))
-        }),
-        Json::Object(_) => LEVELS.iter().any(|level| {
-            messages
-                .get(level)
-                .or_else(|| messages.get(&level.to_ascii_uppercase()))
-                .is_some_and(|held| match held {
-                    Json::Array(held) => !held.is_empty(),
-                    Json::Null => false,
-                    _ => true,
-                })
-        }),
-        _ => false,
-    }
+    !crate::completeness::splunk(Some(messages)).is_complete()
 }
 
 /// What a job's entry says (`content`), by field name.
@@ -1500,19 +1489,18 @@ impl Progress {
 }
 
 /// The rows of a job (or of several, joined), as the objects Splunk answers.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Results {
     rows: Vec<Json>,
-    truncated: bool,
-    partial: bool,
+    extent: Extent,
 }
 
 impl Results {
     /// The result of a job a limit cut before any row was read.
     fn cut() -> Self {
         Self {
-            truncated: true,
-            ..Self::default()
+            rows: Vec::new(),
+            extent: Extent::cut(),
         }
     }
 
@@ -1649,7 +1637,7 @@ impl Backtester for SplunkBacktest {
             self.vet(cx, &request.filter.count_query).await?;
             let results = self.search(cx, &text, request.span).await?;
             // A search the limits cut counts a lower bound, which is partial.
-            let partial = results.partial || results.truncated;
+            let partial = results.extent.lower_bound();
             Ok(SourceEvents {
                 events: events_of(&results.rows, &tenant)?,
                 partial,

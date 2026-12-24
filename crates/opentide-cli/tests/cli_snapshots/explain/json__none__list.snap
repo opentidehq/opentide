@@ -605,6 +605,10 @@ exit: 0
       "meaning": "A Datadog third-party rule's query sets more than `query` and `group_by`, a case has no `query`, or a case of another method has one."
     },
     {
+      "code": "datadog_third_party_cases_kept",
+      "meaning": "A Datadog rule that is no longer `third_party` still holds its old third-party cases."
+    },
+    {
       "code": "datadog_unescaped_colon",
       "meaning": "A Datadog search value holds an unescaped `:`, which Datadog refuses: only a field's `:` stands unescaped; escape it (`\\:`)."
     },
@@ -1549,6 +1553,10 @@ exit: 0
       "meaning": "`opentide doctor --live` could not check a source a HarfangLab tenant setup names."
     },
     {
+      "code": "harfanglab_unknown_setting",
+      "meaning": "A HarfangLab `action`, `maturity` or `confidence` is not a word opentide knows, so the rule deploys with another one."
+    },
+    {
       "code": "harfanglab_write_unconfirmed",
       "meaning": "`opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files."
     },
@@ -2434,7 +2442,7 @@ exit: 0
     },
     {
       "code": "spl_unknown_command",
-      "meaning": "The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command."
+      "meaning": "The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command or a subsearch starts with search terms."
     },
     {
       "code": "spl_unknown_datamodel",
@@ -3145,13 +3153,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "783 diagnostic codes",
+  "message": "785 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 783
+    "codes": 785
   }
 }
 

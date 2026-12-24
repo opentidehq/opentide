@@ -13,7 +13,7 @@ description = "Security event log of the domain controllers."
 system = "splunk"
 ```
 
-```text
+```spl
 sourcetype=XmlWinEventLog:Security EventCode=4688   # not declared
 ```
 

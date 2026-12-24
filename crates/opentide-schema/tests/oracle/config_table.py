@@ -1,6 +1,6 @@
 """Write config_table.json: what the Pydantic models reports for each case of config_cases.toml.
 
-Run it with the Pydantic models' interpreter (tests/corpora/oracle.in, tests/corpora/README.md):
+Run it with the Pydantic models' interpreter (one with `opentide==0.28.1` installed):
 
     <oracle python> -I crates/opentide-schema/tests/oracle/config_table.py
 

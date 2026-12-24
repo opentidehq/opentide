@@ -11,7 +11,7 @@ CI-only checks that compare the opentide engine with the parser each query langu
 | Kibana KQL (`kuery`) | Kibana `grammar.peggy` at `ea2712af`, compiled with peggy 5.1.1 | `elastic/kuery.cjs` | `oracle.yml` → Elastic and Lucene |
 | Lucene | Lucene 10.5.2 `QueryParser` (the version Elasticsearch pins), leading wildcards on | `elastic/LuceneOracle.java` | `oracle.yml` → Elastic and Lucene |
 | Lucene, Graylog | Graylog 7.2.2 and 6.3.5 `POST /api/search/validate` (`status` OK, WARNING or ERROR) | `graylog/probes.py`, with `OPENTIDE_GRAYLOG_URLS` (comma-separated base URLs), `OPENTIDE_GRAYLOG_USER` and `OPENTIDE_GRAYLOG_PASSWORD`; it records `testdata/oracles/graylog/expected.tsv` (`--write`) or compares with it | locally; `crates/opentide-lucene/tests/graylog_verdicts.rs` holds the Graylog dialect to the recorded verdicts in `cargo test`, with its exceptions listed there |
-| Lucene, Carbon Black Cloud | A Carbon Black Cloud tenant's `processes/search_validation` (`valid`, `invalid_message`, `error_offset`), as cbc_sdk's `validate_process_query` calls it | `oracle.py carbon_black`, with `OPENTIDE_CBC_URL`, `OPENTIDE_CBC_ORG_KEY` and `OPENTIDE_CBC_TOKEN` (`<api secret>/<api id>`, `org.search.events` READ) | `oracle.yml` → Carbon Black Cloud, weekly and on demand; it skips without the secrets and never runs on a pull request |
+| Lucene, Carbon Black Cloud | A Carbon Black Cloud tenant's `processes/search_validation` (`valid`, `invalid_message`, `error_offset`), as cbc_sdk's `validate_process_query` calls it | `oracle.py carbon_black`, with `OPENTIDE_CBC_URL`, `OPENTIDE_CBC_ORG_KEY` and `OPENTIDE_CBC_TOKEN` (`<api secret>/<api id>`, `org.search.events` READ) | `oracle.yml` → Carbon Black Cloud, weekly and on demand; the job is skipped without the secrets and never runs on a pull request |
 | Falco | `falco --validate`: Falco 0.45.2 (libs 0.26.1), `falcosecurity/falco:0.45.2`, with the three default rules files of `falcosecurity/rules@e7b066bf` loaded | `falco/oracle.py`, one Falco process per case in one container | `oracle.yml` → Falco 0.45.2; see [Falco](#falco) |
 | CQL (CrowdStrike) | None in CI. CQL is closed source: there is no parser to port, LogScale self-hosted needs a licence key and Kafka, and Community Edition sign-up closed in 2024. A tenant is the only reference: LogScale's GraphQL `validateQuery` (diagnostics without positions), or a Next-Gen SIEM query job that fails with HTTP 400 | — | the engine follows CrowdStrike's published grammar and function reference, measured on 2,846 public queries; see [docs/engine/CQL.md](../../../docs/engine/CQL.md) |
 | Exabeam Query Language | None in CI. Exabeam's search language is closed source: Exabeam publishes no grammar and no parser, and the only reference is a tenant's Search API (`POST /search/v2/events`, which `opentide validate query --live` calls). The specification's reference checker (`scripts/engine/exabeam_language.py` in opentidehq/specifications) stands in: its verdicts on every conformance query are recorded in `crates/testdata/conformance/exabeam/reference.json` (`scripts/engine/sync_exabeam_conformance.py`) and held by `cargo test` | — | measured on Exabeam's 2,371 published correlation rules, which may not be redistributed; see [docs/engine/EXABEAM.md](../../../docs/engine/EXABEAM.md) |
@@ -26,6 +26,11 @@ CI-only checks that compare the opentide engine with the parser each query langu
 Tide YAML's oracle is the Pydantic models of `opentide-schema`'s table tests (the row above); configuration TOML's is `config_table.py` beside them. The Elastic references are fetched at CI time: the npm packages from `elastic/package-lock.json` (`npm ci --ignore-scripts`), and `EqlBase.g4`, `grammar.peggy`, and the Lucene jars by URL with a pinned SHA-256 (`FETCH` in `oracle.py`), cached in `elastic/.cache/`. None of them is committed. CQL and the Exabeam Query Language have none (their rows above say why). Later languages (Sigma) get an oracle when they get an engine; see `.agents/skills/add-language/SKILL.md`.
 
 ## What is compared
+
+Each check states how much it compared (`scripts/ci/compared.py`) and fails below its minimum in
+`scripts/ci/minimums.toml`: per language and source (the repository, `elastic/detection-rules`,
+SigmaHQ), so a source that vanishes fails. The repository is one source: a small folder of it can go
+unnoticed here, and is a deletion for the review of the change that makes it. The weekly feed is not held to them.
 
 `oracle.py` gathers every query in the corpus:
 
@@ -85,6 +90,28 @@ bash scripts/engine/ci-oracle.sh lucene eql esql
 `regexp` (`elastic/regexp.py`) writes 20,000 `/regexp/` bodies from a fixed seed and holds the
 engine's verdict on each (accepted, invalid, too complex) to Lucene 10.5.2's and 9.12.0's, the ones
 Elasticsearch 9.x and 8.19 ship.
+
+## Every short query
+
+`short.py` compares every short query a language can write, where the corpora and the fuzzers visit
+its grammar unevenly (`where not a` was refused through 1.4.1). `short.toml` holds one small
+alphabet per construct; the script writes out every sequence of up to `length` of its tokens, up to
+670,000 queries a language, and asks the vendor's parser and the engine about each. One process per
+side reads them line by line: `lines` for `kusto/`, `-` for the Elastic and Lucene runners, and
+`crates/opentide-analysis/examples/verdicts.rs` for ours. All five languages take about three
+minutes, on the nightly.
+
+```bash
+python3 scripts/engine/oracles/short.py kql                       # needs dotnet
+python3 scripts/engine/oracles/short.py kuery lucene esql eql     # needs node and java
+```
+
+A query fails when ours reports a syntax error and the vendor accepts it, or when the vendor refuses
+it and ours reports no error at all. Only the shortest are printed. A difference kept on purpose is
+a pattern under `short` in `exceptions.toml`, with the reason and `ours`; a pattern that matches a
+query both accept, or no difference, fails too. **Fix a difference before you list it**: the vendor's
+parser is the definition, unless a live engine says otherwise. When the engine learns a new form, add
+its words to an alphabet.
 
 ## The weekly feed
 
@@ -151,10 +178,11 @@ python scripts/engine/oracles/falco/oracle.py --rules ../falcosecurity-rules --d
 
 ## YARA
 
-`yara/oracle.py` makes two checks, with the pin `yara-x==1.23.0` (it refuses another version). YARA-X is the language (#1225); libyara (`yara-python`) is no oracle any more:
+`yara/oracle.py` makes three checks, with the pin `yara-x==1.23.0` (it refuses another version). YARA-X is the language (#1225); libyara (`yara-python`) is no oracle any more:
 
 1. Every YARA-X verdict recorded in `crates/testdata/conformance/yara/cases.json` (1,766 cases from YARA-X's `lib/src/tests/mod.rs` and compiler `errors`/`warnings` suites, libyara's `tests/test-rules.c` and opentide's own module cases, written by `scripts/engine/sync_yara_conformance.py`) is what the live wheel says. `crates/opentide-yara/tests/conformance.rs` holds the engine to those verdicts in every `cargo test`, so the oracle only keeps them honest. The `libyara` column is what the script recorded with `yara-python` 4.5.4; only the portability check's test reads it, and the oracle does not re-check it.
 2. Every YARA file of the repository (`crates/testdata/corpus/yara`, `crates/testdata/conformance/external/yara` with its `.broken.` twins, YARA-X's parser suite in `crates/testdata/conformance/yara-x/parser`) goes through `opentide-lsp analyze --language yara` and the wheel.
+3. Constant conditions generated from a seed (`--seed`, `yara/constants.py`): the engine reports an error exactly when YARA-X refuses one, and each expression it calls always true or always false is so in YARA-X. It must decide at least 80% of the plain comparisons, and an `analyze` that exits non-zero or prints no diagnostics fails the run.
 
 A file agrees when the engine reports an error exactly when YARA-X refuses it (`yara_empty_signature` aside: YARA-X compiles a file of private rules). A disagreement fails unless a `[[yara]]` entry of `crates/testdata/oracles/exceptions.toml` lists it with `check = "yara_x"`; `conformance.rs` reads the entries whose paths are `cases.json#<origin>`, and `check = "portable"` excuses a case its portability test (a refusing profile, on a case both engines compile) disagrees on. A listed path that agrees fails too.
 

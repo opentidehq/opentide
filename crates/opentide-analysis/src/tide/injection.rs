@@ -12,8 +12,9 @@
 //! | `response.procedure.searches.<n>.query` | the entry's `system`, in any key order | the `system` |
 //! | `configurations.sysdig.condition`, `configurations.sysdig.macros.<n>.condition` | Falco | `sysdig` |
 //! | `configurations.sysdig.output` | Falco output template (`%field` checks) | `sysdig` |
-//! | `configurations.{harfanglab,bitdefender}.yara.signature` | YARA, under the platform's profile | the block's key |
-//! | `configurations.harfanglab.yara.{strings,condition,imports}` | YARA: the one rule deploy assembles ([`crate::tide::yara`]) | `harfanglab` |
+//! | `configurations.{harfanglab,bitdefender}.yara.signature` (HarfangLab's not when `null`) | YARA, under the platform's profile | the block's key |
+//! | `configurations.harfanglab.yara` without `signature` | YARA: the one rule deploy assembles ([`crate::tide::yara`]) | `harfanglab` |
+//! | `configurations.harfanglab.sigma` | Sigma: the one document deploy assembles (`crate::tide::harfanglab_sigma`) | `harfanglab` |
 //! | `configurations.exabeam.sequences.<n>.query` | the Exabeam Query Language, profile `rule` | `exabeam` |
 //! | `configurations.datadog.queries.<n>.query` | the Datadog search syntax, profile `rule` | `datadog` |
 //! | `configurations.sentinel_one.condition.single_event.query` | S1QL 2.0, a STAR rule body | `sentinel_one` |
@@ -47,6 +48,11 @@ use opentide_core::LanguageId;
 use opentide_core::tree::Node;
 use opentide_schema::platforms::PlatformId;
 
+/// The path of `key`, as the lookups take it.
+fn key_steps(key: &YamlKey) -> Vec<&str> {
+    key.path.iter().map(String::as_str).collect()
+}
+
 /// Every query a Tide object carries, in source order: `source` loads as `root`, `None` when it
 /// does not load.
 pub(crate) fn injections_of(source: &str, root: Option<Node<'_>>) -> Vec<InjectedQuery> {
@@ -66,6 +72,15 @@ pub(crate) fn injections_of(source: &str, root: Option<Node<'_>>) -> Vec<Injecte
                     .path
                     .first()
                     .is_some_and(|step| step == "configurations")
+            {
+                return None;
+            }
+            // A HarfangLab `signature` of `null` is none: deploy assembles the rule
+            // (`yara::decomposed_injection`), so the word is no query.
+            if key.path_is(&["configurations", "harfanglab", "yara", "signature"])
+                && root
+                    .and_then(|root| crate::tide::yara::value_at(root, &key_steps(key)))
+                    .is_some_and(|node| matches!(node.value(), opentide_core::tree::Value::Null))
             {
                 return None;
             }
@@ -143,7 +158,7 @@ fn query_language(
     source: &str,
     first: &FirstKeys<'_>,
     key: &YamlKey,
-) -> Option<(LanguageId, String)> {
+) -> Option<(LanguageId, PlatformId)> {
     let value = |path: &[&str]| first.get(path).and_then(|k| scalar_text(source, k));
     let path: Vec<&str> = key.path.iter().map(String::as_str).collect();
     match path.as_slice() {
@@ -151,7 +166,7 @@ fn query_language(
             let rule_type = value(&["configurations", "elastic", "type"]);
             let language = value(&["configurations", "elastic", "language"]);
             elastic_query_language(rule_type.as_deref(), language.as_deref())
-                .map(|l| (l, "elastic".into()))
+                .map(|l| (l, PlatformId::Elastic))
         }
         ["configurations", "elastic", "threat", "query"] => {
             let rule_type = value(&["configurations", "elastic", "type"]);
@@ -160,26 +175,26 @@ fn query_language(
             }
             let language = value(&["configurations", "elastic", "threat", "language"]);
             elastic_query_language(Some("threat_match"), language.as_deref())
-                .map(|l| (l, "elastic".into()))
+                .map(|l| (l, PlatformId::Elastic))
         }
         ["configurations", "sysdig", "condition" | "output"] => {
-            Some((LanguageId::Falco, "sysdig".into()))
+            Some((LanguageId::Falco, PlatformId::Sysdig))
         }
         ["configurations", "sysdig", "macros", item, "condition"] if is_index(item) => {
-            Some((LanguageId::Falco, "sysdig".into()))
+            Some((LanguageId::Falco, PlatformId::Sysdig))
         }
         // Every other block field the platform table names
         // (`platform_field_language`): a `query`, Splunk's `search`, a YARA
         // `signature`, a Google SecOps section, an Exabeam sequence's `query`, a Datadog
         // query's `query`.
         ["configurations", platform, ..] => {
-            language_for_field_path(&path).map(|l| (l, (*platform).to_string()))
+            language_for_field_path(&path).zip(PlatformId::parse(platform))
         }
         ["response", "procedure", "searches", item, "query"] if is_index(item) => {
             let sibling = |name: &str| value(&["response", "procedure", "searches", item, name]);
             let system = sibling("system")?;
             let language = hunt_query_language(&system, sibling("language").as_deref())?;
-            Some((language, system.into_owned()))
+            Some((language, PlatformId::parse(&system)?))
         }
         _ => None,
     }
@@ -197,7 +212,7 @@ fn injected(
     key: &YamlKey,
     read: &mut HashMap<usize, InjectedQuery>,
     language: LanguageId,
-    platform: String,
+    platform: PlatformId,
 ) -> Option<InjectedQuery> {
     let at = key.scalar?;
     if let Some(query) = read.get(&at) {
@@ -262,7 +277,7 @@ mod tests {
                 (
                     q.field_path.join("."),
                     q.language,
-                    q.platform,
+                    q.platform.to_string(),
                     q.inner.to_string(),
                 )
             })

@@ -1,6 +1,7 @@
 //! Datadog Cloud SIEM's sender: the [`Sender`] methods that deploy the
 //! rules of `--platform datadog`.
 
+use super::verdict::RowStatus;
 use opentide_compile::datadog::{References, recorded_ids, reference_order, referenced_rules};
 use opentide_connectors::connector::{DeployError, DeployFailure, Deployer, TenantContext};
 use opentide_workspace::OsFs;
@@ -68,7 +69,7 @@ impl Sender<'_, '_> {
             log.unreached_on(
                 platform,
                 &tenant,
-                "not_attempted",
+                RowStatus::NotAttempted,
                 &format!("not attempted: tenant {tenant} failed"),
             );
             return Ok(());

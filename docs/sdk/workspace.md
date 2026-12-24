@@ -218,7 +218,7 @@ outcome.operation  # "delete"
 
 Cancelling the task that awaits an operation stops it, and a search it stops waiting for is stopped on the tenant where the API allows it (CrowdStrike). `connection.canceller()` returns a `Canceller` that stops the connection's operations from elsewhere, a signal handler or another thread: the running one, and every later one, raises `interrupted`.
 
-A platform that cannot do an operation raises `operation_unsupported`, never a faked result: CrowdStrike, HarfangLab and Sysdig cannot check a query live, and Sysdig runs no queries. A tenant that refuses a query raises `tenant_refused`, with the vendor's words in `detail`:
+A platform that cannot do an operation raises `operation_unsupported`, never a faked result: CrowdStrike, Sysdig and Bitdefender cannot check a query live, and Sysdig runs no queries. A tenant that refuses a query raises `tenant_refused`, with the vendor's words in `detail`:
 
 ```python
 from opentide import OpentideError

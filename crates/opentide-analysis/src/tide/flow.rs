@@ -6,7 +6,7 @@
 //! Verus: out of scope (rule 2): a token's colour; the quoted scan is `opentide-parse`'s, proved
 
 use super::{
-    ByteSpan, TideField, highlight_scalar, join_field_path, lookup_field, push_span,
+    ByteSpan, TideFieldRef, highlight_scalar, join_field_path, lookup_field, push_span,
     tide_key_capture_at_or,
 };
 use opentide_parse::{ByteSet, Escape, QuoteRule, quoted_body};
@@ -118,14 +118,20 @@ impl Line<'_> {
         );
     }
 
-    fn field(&self, path: Option<&str>) -> Option<&'static TideField> {
+    fn field(&self, path: Option<&str>) -> Option<TideFieldRef> {
         path.and_then(|path| lookup_field(self.schema, path))
     }
 
     pub(super) fn scalar(&mut self, start: usize, end: usize, path: Option<&str>) {
         let value = self.text.get(start..end).unwrap_or_default();
         let field = self.field(path);
-        highlight_scalar(self.spans, self.skip, self.byte + start, value, field);
+        highlight_scalar(
+            self.spans,
+            self.skip,
+            self.byte + start,
+            value,
+            field.as_deref(),
+        );
     }
 
     /// Colours the comment after the value at `from`, and gives the offset
@@ -257,7 +263,7 @@ impl Flow {
             let key = line.text.get(at..end).unwrap_or_default().trim_end();
             level.at_key(key.trim_matches(['"', '\'']));
             let field = line.field(level.value.as_deref());
-            line.push(at, at + key.len(), tide_key_capture_at_or(field));
+            line.push(at, at + key.len(), tide_key_capture_at_or(field.as_deref()));
             line.push(colon, colon + 1, "punctuation.delimiter");
             return colon + 1;
         }

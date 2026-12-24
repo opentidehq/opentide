@@ -1,4 +1,0 @@
-- **`opentide deploy retire-staging` deletes SentinelOne, CrowdStrike and Google SecOps staging copies** ([#4233](https://github.com/opentidehq/opentide/issues/4233)). Each reads the copy by its id and deletes it only when it carries the rule's marker, as on Bitdefender; until now their entries were kept as `ownership check not available`.
-  - SentinelOne: the description's last non-empty line `opentide: <uuid>`, on a rule of the tenant's site, else its account
-  - CrowdStrike: the correlation rule description's last non-empty line
-  - Google SecOps: the rule text's `meta:` entry `opentide_uuid = "<uuid>"`, and no other; a checked copy whose delete Google refuses is disabled and archived, and its entry kept (`staging_retire_failed`)

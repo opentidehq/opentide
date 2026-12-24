@@ -4,15 +4,15 @@
 //!
 //! - **`signature`**: `configurations.{harfanglab,bitdefender}.yara.signature`,
 //!   a whole YARA text, analysed as it is written under the platform's profile
-//!   (an ordinary one-scalar injection, [`crate::tide::injection`]);
-//! - **the decomposed HarfangLab form**: `yara.strings`, `yara.condition` and
-//!   `yara.imports` are assembled into the one rule HarfangLab's deploy
-//!   builds: the `import` lines, `rule <name> {`, the generated meta, and
-//!   each body, trimmed once at its start and end, with every one of its
-//!   lines then indented by eight spaces (an inner line keeps its own
-//!   leading blanks). The bodies keep a map
-//!   to their own scalar, so a finding lands where it is written; the text
-//!   deploy generates is marked synthetic.
+//!   (an ordinary one-scalar injection, [`crate::tide::injection`]). Deploy
+//!   sends the same text with `\n` line endings and a final line break; the
+//!   analysed text stays the author's, whose bytes every position is in;
+//! - **the decomposed HarfangLab form**: the one rule HarfangLab's deploy
+//!   builds from `yara.imports`, `yara.strings`, `yara.condition`, `yara.meta`
+//!   and the rule's own fields. Its text is deploy's, built by the one builder
+//!   ([`document::yara`]), and each run of it is mapped here to the field it
+//!   comes from: a body keeps a map to its own scalar, so a finding lands
+//!   where it is written; the text deploy generates is marked synthetic.
 //!
 //! The block's constraint codes (`harfanglab_rule_kind`, `_yara_form`,
 //! `_yara_section_header`, `_yara_import`, `_yara_rule_name`) are the
@@ -23,69 +23,19 @@
 //! What a YAML loader gives deploy is read with the workspace's one YAML
 //! reader ([`crate::tide::yaml`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 
 use crate::tide::parts;
-use crate::tide::repair::note_repair;
-use crate::tide::yaml::{YamlNode, number_text};
 use crate::tide::yaml_keys::YamlKey;
-use crate::tide::yaml_scalar::{Scalar, scalar_at};
+use crate::tide::yaml_scalar::scalar_at;
 use crate::tide::{InjectedQuery, ScalarStyle};
-use opentide_core::json::Json;
-use opentide_core::tree::{Node, Value};
-// A string inside a YARA `meta` value, as the compiler writes it.
-use opentide_core::yara::escape_string as escape;
+use opentide_core::platform::PlatformId;
+use opentide_core::tree::{self, Node, NodeRef, Value};
 use opentide_core::{ByteSpan, Diagnostic, LanguageId, codes};
-use opentide_schema::objects::platform::harfanglab::yara::{
-    derived_rule_name, file_context, os_systems, rule_name_problem,
+use opentide_schema::objects::platform::harfanglab::document::{
+    self, At, FieldText, Form, Origin, Sink,
 };
-
-/// harfanglab-1.0 `SCORE_OVERRIDE_MAP`.
-const SCORES: &[(&str, &str)] = &[
-    ("Informational", "10"),
-    ("Low", "30"),
-    ("Medium", "50"),
-    ("High", "70"),
-    ("Critical", "90"),
-];
-
-/// The assembled text and its map, built part by part: the proved
-/// [`parts::Builder`] (a byte of the map for each byte of the text; parts
-/// that are in order, disjoint and cover the text) and the source bytes of
-/// the sequence items written into it.
-pub(crate) struct Builder {
-    pub(crate) core: parts::Builder,
-    /// Where the sequence items written into the text start in the source,
-    /// for the escapes they decode ([`escapes_of`]).
-    pub(crate) items: Vec<usize>,
-}
-
-impl Builder {
-    pub(crate) fn synthetic(&mut self, s: &str, host: usize, path: &[String]) {
-        self.core = std::mem::take(&mut self.core).synthetic(s, host, path);
-    }
-
-    pub(crate) fn push(&mut self, s: &str, map: &[usize], path: &[String], synthetic: bool) {
-        debug_assert_eq!(s.len(), map.len(), "{s:?}");
-        self.core = std::mem::take(&mut self.core).push(s, map, path, synthetic);
-    }
-}
-
-/// The deployer's `SEVERITY_TO_SCORE` (and `SCORE_OVERRIDE_MAP`, the same
-/// table): `response.alert_severity` when `meta.score` names none.
-fn score_of(value: &str) -> Option<&'static str> {
-    SCORES.iter().find(|(k, _)| *k == value).map(|(_, v)| *v)
-}
-
-/// The HarfangLab confidence label of a confidence text: `Weak` and `Strong`
-/// map to `weak` and `strong`, anything else to `moderate`.
-fn confidence_of(value: &str) -> &'static str {
-    match value {
-        "Weak" => "weak",
-        "Strong" => "strong",
-        _ => "moderate",
-    }
-}
 
 pub(crate) fn path(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|p| p.to_string()).collect()
@@ -93,113 +43,6 @@ pub(crate) fn path(parts: &[&str]) -> Vec<String> {
 
 pub(crate) fn find<'a>(keys: &'a [YamlKey], p: &[&str]) -> Option<&'a YamlKey> {
     keys.iter().find(|k| k.path_is(p))
-}
-
-/// A scalar's value as a YAML loader gives it to deploy.
-fn deployed_text(source: &str, keys: &[YamlKey], p: &[&str]) -> Option<String> {
-    find(keys, p)?.deployed(source).map(|(text, _)| text)
-}
-
-/// The value of the scalar at `at`, which [`scalar_at`] read as `scalar`,
-/// with the final line breaks [`scalar_at`] leaves out of a block scalar:
-/// chomping decides them: clip (`|`) keeps one, strip (`|-`) none, keep
-/// (`|+`) every one, including the empty lines after the text.
-pub(crate) fn chomped(source: &str, at: usize, scalar: Scalar) -> String {
-    let last_mapped = scalar.map().last().copied();
-    let mut text = scalar.into_text();
-    // `scalar_at` read a scalar at `at`: a char boundary.
-    debug_assert!(source.is_char_boundary(at), "{at}");
-    let tail = source.get(at..).unwrap_or_default();
-    // The header token: `|` or `>`, then indicators up to a blank or comment.
-    let header: String = tail
-        .chars()
-        .take_while(|c| !c.is_whitespace() && *c != '#')
-        .collect();
-    let Some(indicators) = header.strip_prefix(['|', '>']) else {
-        return text;
-    };
-    if text.is_empty() || indicators.contains('-') {
-        return text;
-    }
-    text.push('\n');
-    if indicators.contains('+') {
-        // Every empty line after the last line of text, up to the next
-        // line with text (less indented: the scalar has ended) or the end.
-        // `last` is the source byte of the text's last byte: inside a
-        // multi-byte character when the text ends with one.
-        let last = last_mapped.unwrap_or(at);
-        // A line ends at `\n`, `\r\n` or a lone `\r` (YAML 1.2 5.4).
-        let mut offset = 0;
-        loop {
-            let start = at + offset;
-            let (end, next) = opentide_core::text::next_line(tail, offset);
-            let line = tail.get(offset..end).unwrap_or_default();
-            let last_line = end == next;
-            offset = next;
-            if start > last {
-                if !line.trim().is_empty() || last_line {
-                    break;
-                }
-                text.push('\n');
-            } else if last_line {
-                break;
-            }
-        }
-    }
-    text
-}
-
-/// [`chomped`] with its source map: the line breaks chomping keeps are at the
-/// last byte of the text.
-fn chomped_in_place(source: &str, at: usize, scalar: Scalar) -> (String, Vec<usize>) {
-    let mut map = scalar.map().to_vec();
-    let text = chomped(source, at, scalar);
-    let last = map.last().copied().unwrap_or(at);
-    map.resize(text.len(), last);
-    (text, map)
-}
-
-/// `text` as [`escape`] writes it, with the source byte of each byte of the
-/// result: an escape stands at the byte of the character it writes. The
-/// escape works on one character at a time, so the characters' escapes side
-/// by side are the text's.
-fn escaped_in_place(text: &str, map: &[usize]) -> (String, Vec<usize>) {
-    let mut out = String::with_capacity(text.len());
-    let mut places = Vec::with_capacity(text.len());
-    for (offset, c) in text.char_indices() {
-        let place = map_range(map, offset, c.len_utf8());
-        let written = escape(c.encode_utf8(&mut [0; 4]));
-        if written.len() == place.len() {
-            places.extend_from_slice(place);
-        } else {
-            let at = place.first().or(map.last()).copied().unwrap_or(0);
-            places.resize(places.len() + written.len(), at);
-        }
-        out.push_str(&written);
-    }
-    (out, places)
-}
-
-fn text_of(source: &str, keys: &[YamlKey], p: &[&str]) -> Option<String> {
-    find(keys, p)?.read(source).map(Scalar::into_text)
-}
-
-/// `p` as the `&str` path the lookups take.
-fn strs(p: &[String]) -> Vec<&str> {
-    p.iter().map(String::as_str).collect()
-}
-
-/// One item of a sequence deploy reads.
-pub(crate) struct Item {
-    /// The value as deploy's YAML loader gives it.
-    pub(crate) text: String,
-    /// The source byte of each byte of `text`: exact where the item reads
-    /// in place, else every byte at the item's start.
-    pub(crate) map: Vec<usize>,
-    /// `p.0`, `p.1`, ...
-    pub(crate) path: Vec<String>,
-    /// Where the item starts in the source.
-    pub(crate) start: usize,
 }
 
 /// The value at `p` in `doc`; a list index is a path component too.
@@ -211,81 +54,8 @@ pub(crate) fn value_at<'a>(doc: Node<'a>, p: &[&str]) -> Option<Node<'a>> {
     })
 }
 
-/// The scalar items of the sequence at `p`, as deploy reads them.
-///
-/// The values are the YAML loader's (`doc`, read as deploy reads it), so
-/// comments, folded lines, escapes and chomping decode as deploy decodes
-/// them, and an empty item stays an item. The source maps are the items'
-/// own ([`YamlKey::deployed`]); an item spelled otherwise maps to its start.
-/// In a file that does not load, the items are read in place, a block
-/// sequence (`- pe`) or a flow one (`[pe, "a,b"]`).
-pub(crate) fn items(
-    keys: &[YamlKey],
-    source: &str,
-    doc: Option<Node<'_>>,
-    p: &[&str],
-) -> Vec<Item> {
-    let raw = match doc {
-        Some(_) => loaded_items(keys, source, p),
-        None => raw_items(keys, source, p).into_iter().enumerate().collect(),
-    };
-    let item = |index: usize, text: String| {
-        let mut item_path = path(p);
-        item_path.push(index.to_string());
-        let at = raw.get(&index);
-        let map = match at {
-            Some(r) if r.0 == text => r.1.clone(),
-            Some(r) => vec![r.2; text.len()],
-            None => vec![find(keys, p).map_or(0, |k| k.key_start); text.len()],
-        };
-        let start = at.map_or_else(|| map.first().copied().unwrap_or(0), |r| r.2);
-        Item {
-            text,
-            map,
-            path: item_path,
-            start,
-        }
-    };
-    let Some(doc) = doc else {
-        // Not valid YAML, which deploy cannot load: the items as they read in place.
-        return raw
-            .iter()
-            .filter(|(_, raw)| raw.3)
-            .map(|(&i, raw)| item(i, raw.0.clone()))
-            .collect();
-    };
-    let Some(values) = value_at(doc, p).and_then(|v| v.as_sequence()) else {
-        return Vec::new();
-    };
-    values
-        .iter()
-        .enumerate()
-        .filter_map(|(i, v)| {
-            let text = match v.value() {
-                Value::Str(s) | Value::Datetime(s) => s.to_owned(),
-                value @ (Value::Int(_) | Value::Float(_)) => number_text(value)?,
-                Value::Bool(_) => raw.get(&i)?.0.clone(),
-                Value::Null | Value::Seq(_) | Value::Map(_) => return None,
-            };
-            Some(item(i, text))
-        })
-        .collect()
-}
-
 /// An item read in place: its text, source map, start, and whether it is a scalar.
 type RawItem = (String, Vec<usize>, usize, bool);
-
-/// The scalar items of the sequence at `p` of a file that loads, by index.
-fn loaded_items(keys: &[YamlKey], source: &str, p: &[&str]) -> BTreeMap<usize, RawItem> {
-    keys.iter()
-        .filter(|key| key.item_of(p))
-        .filter_map(|key| {
-            let index = key.path.last()?.parse().ok()?;
-            let (text, map) = key.deployed(source).unwrap_or_default();
-            Some((index, (text, map, key.key_start, true)))
-        })
-        .collect()
-}
 
 /// The sequence at `p` of a file that does not load, read in place.
 fn raw_items(keys: &[YamlKey], source: &str, p: &[&str]) -> Vec<RawItem> {
@@ -498,7 +268,7 @@ fn block_items(source: &str, from: usize, end: usize) -> Vec<(String, Vec<usize>
         // scalar, with its comment dropped.
         match scalar_at(source, item_at, column) {
             Some(s) => {
-                let (text, map) = chomped_in_place(source, item_at, s);
+                let (text, map) = s.into_deployed();
                 out.push((text, map, item_at, true));
             }
             None => out.push((String::new(), Vec::new(), item_at, false)),
@@ -520,26 +290,6 @@ pub(crate) fn escapes_of(source: &str, starts: impl Iterator<Item = usize>) -> V
     escapes.sort_by_key(|e| e.start);
     escapes.dedup();
     escapes
-}
-
-/// A body without its leading and trailing white space, with its map.
-fn stripped(text: &str, map: &[usize]) -> (String, Vec<usize>) {
-    let body = text.trim();
-    let start = text.len() - text.trim_start().len();
-    (body.to_string(), map_range(map, start, body.len()).to_vec())
-}
-
-/// The `len` entries of `map` from `offset`, or as many as it has there: a
-/// decoder's map has an entry per byte of its text, so a short one is a
-/// repair (counted), and the builder fills it up, never a panic.
-fn map_range(map: &[usize], offset: usize, len: usize) -> &[usize] {
-    match map.get(offset..offset.saturating_add(len)) {
-        Some(range) => range,
-        None => {
-            note_repair();
-            map.get(offset.min(map.len())..).unwrap_or_default()
-        }
-    }
 }
 
 /// A section header deploy writes itself, if a fragment has one: the byte
@@ -633,10 +383,264 @@ fn mask_comments_and_strings(text: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| text.to_string())
 }
 
-/// HarfangLab's decomposed `yara` block as the rule deploy assembles, or
-/// `None` when it is not one (a `signature`, a header in a fragment, no
-/// `strings` and `condition`).
-/// `source` loads as `root`, `None` when it does not load.
+/// The fields of the rule a file that does not load can be read for.
+const UNLOADED: [&[&str]; 11] = [
+    &["name"],
+    &["description"],
+    &["metadata", "uuid"],
+    &["metadata", "author"],
+    &["metadata", "organisation", "name"],
+    &["metadata", "created"],
+    &["metadata", "modified"],
+    &["response", "alert_severity"],
+    &["configurations", "harfanglab", "confidence"],
+    &["configurations", "harfanglab", "yara", "strings"],
+    &["configurations", "harfanglab", "yara", "condition"],
+];
+
+/// The other fields of the `meta` block read so.
+const UNLOADED_META: [&str; 4] = ["os", "arch", "classification", "score"];
+
+/// The lists read so, item by item.
+const UNLOADED_LISTS: [&[&str]; 5] = [
+    &["configurations", "harfanglab", "tags"],
+    &["configurations", "harfanglab", "yara", "imports"],
+    &["configurations", "harfanglab", "yara", "meta", "context"],
+    &["configurations", "harfanglab", "yara", "meta", "os"],
+    &["configurations", "harfanglab", "yara", "meta", "arch"],
+];
+
+/// A rule read line by line from a file that does not load.
+#[derive(Default)]
+struct Draft {
+    text: Option<String>,
+    /// The items of a list, `None` for one that is no scalar.
+    items: Option<Vec<Option<String>>>,
+    fields: Vec<(String, Draft)>,
+}
+
+impl Draft {
+    fn at(&mut self, path: &[String]) -> &mut Self {
+        let Some((step, rest)) = path.split_first() else {
+            return self;
+        };
+        let index = self
+            .fields
+            .iter()
+            .position(|(key, _)| key == step)
+            .unwrap_or_else(|| {
+                self.fields.push((step.clone(), Self::default()));
+                self.fields.len() - 1
+            });
+        self.fields[index].1.at(rest)
+    }
+
+    fn write(&self, builder: &mut tree::Builder) {
+        if let Some(items) = &self.items {
+            builder.seq();
+            for item in items {
+                builder.scalar(match item {
+                    Some(text) => tree::Scalar::Str(text),
+                    None => tree::Scalar::Null,
+                });
+            }
+            builder.end();
+        } else if let Some(text) = &self.text {
+            builder.scalar(tree::Scalar::Str(text));
+        } else {
+            builder.map();
+            for (key, field) in &self.fields {
+                builder.scalar(tree::Scalar::Str(key));
+                field.write(builder);
+            }
+            builder.end();
+        }
+    }
+}
+
+/// Where the text of a field of the rule is written.
+struct Places<'a> {
+    source: &'a str,
+    /// Each key by its path, the first of it.
+    index: HashMap<&'a [String], &'a YamlKey>,
+    keys: &'a [YamlKey],
+    /// The items of the lists of a file that does not load, which has no keys for them: each
+    /// with its read text and map, and where it starts.
+    items: BTreeMap<Vec<String>, RawItem>,
+}
+
+impl<'a> Places<'a> {
+    fn key(&self, p: &[String]) -> Option<&'a YamlKey> {
+        self.index.get(p).copied()
+    }
+
+    /// Where `p` is written: its value, or its key.
+    fn host(&self, p: &[String]) -> Option<usize> {
+        self.items
+            .get(p)
+            .map(|item| item.2)
+            .or_else(|| self.key(p).map(|k| k.scalar.unwrap_or(k.key_start)))
+    }
+
+    /// The value at `p` as a YAML loader gives it to deploy, read in place.
+    fn read(&self, p: &[String]) -> Option<(String, Vec<usize>)> {
+        match self.items.get(p) {
+            Some(item) => Some((item.0.clone(), item.1.clone())),
+            None => self.key(p)?.deployed(self.source),
+        }
+    }
+
+    /// The rule of a file that does not load, as far as its lines read; its list items are
+    /// held for their places.
+    fn unloaded(&mut self) -> Option<NodeRef> {
+        let mut draft = Draft::default();
+        let meta = |name: &str| path(&["configurations", "harfanglab", "yara", "meta", name]);
+        let references = self
+            .keys
+            .iter()
+            .filter(|k| k.path.len() == 3 && k.path[..2] == ["references", "public"])
+            .map(|k| k.path.clone());
+        let fields: Vec<Vec<String>> = UNLOADED
+            .iter()
+            .map(|p| path(p))
+            .chain(UNLOADED_META.iter().map(|name| meta(name)))
+            .chain(references)
+            .collect();
+        for p in fields {
+            if let Some((text, _)) = self.read(&p) {
+                draft.at(&p).text = Some(text);
+            }
+        }
+        for p in UNLOADED_LISTS {
+            let raw = raw_items(self.keys, self.source, p);
+            if raw.is_empty() {
+                continue;
+            }
+            let p = path(p);
+            let field = draft.at(&p);
+            field.text = None;
+            field.items = Some(
+                raw.iter()
+                    .map(|item| item.3.then(|| item.0.clone()))
+                    .collect(),
+            );
+            for (index, item) in raw.into_iter().enumerate() {
+                let mut at = p.clone();
+                at.push(index.to_string());
+                self.items.insert(at, item);
+            }
+        }
+        let mut builder = tree::Builder::new();
+        draft.write(&mut builder);
+        builder.finish().ok()
+    }
+}
+
+/// Each key by its path, the first of a path written twice.
+pub(crate) fn by_path(keys: &[YamlKey]) -> HashMap<&[String], &YamlKey> {
+    let mut index = HashMap::with_capacity(keys.len());
+    for key in keys {
+        index.entry(key.path.as_slice()).or_insert(key);
+    }
+    index
+}
+
+/// Whether `field` is text deploy takes into a rule's `meta` or header from elsewhere than
+/// the YARA block's own bodies and lists: it has no token and no cursor there.
+fn is_generated_field(field: &[String]) -> bool {
+    let names: Vec<&str> = field.iter().map(String::as_str).collect();
+    matches!(
+        names.as_slice(),
+        ["name" | "description"]
+            | ["metadata", "author"]
+            | ["metadata", "organisation", "name"]
+            | ["configurations", "harfanglab", "confidence"]
+            | [
+                "configurations",
+                "harfanglab",
+                "yara",
+                "meta",
+                "classification" | "score"
+            ]
+    )
+}
+
+/// The source map of the document, as the builder writes it.
+struct Mapping<'a> {
+    places: Places<'a>,
+    /// The `yara` key's byte: where text no field holds points.
+    host: usize,
+    /// The assembled text and its map (`parts::Builder`, proved).
+    b: parts::Builder,
+    maps: HashMap<Vec<String>, Rc<[usize]>>,
+}
+
+impl Mapping<'_> {
+    fn synthetic(&mut self, text: &str, host: usize, field: &[String]) {
+        self.b = std::mem::take(&mut self.b).synthetic(text, host, field);
+    }
+
+    fn push(&mut self, text: &str, map: &[usize], field: &[String], synthetic: bool) {
+        self.b = std::mem::take(&mut self.b).push(text, map, field, synthetic);
+    }
+
+    fn host_of(&self, field: &[String]) -> usize {
+        self.places.host(field).unwrap_or(self.host)
+    }
+
+    /// The source byte of each byte of what deploy writes for a field: exact where the value
+    /// reads in place as that text, else every byte at its start.
+    fn map(&mut self, value: FieldText<'_>) -> Rc<[usize]> {
+        // A field has one text in a rule, so its map is worked out once.
+        if let Some(map) = self.maps.get(value.field)
+            && map.len() == value.text.len()
+        {
+            return Rc::clone(map);
+        }
+        let own = value.form == Form::Own && !is_generated_field(value.field);
+        let read = own
+            .then(|| self.places.read(value.field))
+            .flatten()
+            .filter(|(text, map)| text == value.text && map.len() == text.len());
+        let map: Rc<[usize]> = match read {
+            Some((_, map)) => map.into(),
+            None => vec![self.host_of(value.field); value.text.len()].into(),
+        };
+        self.maps.insert(value.field.to_vec(), Rc::clone(&map));
+        map
+    }
+}
+
+impl Sink for Mapping<'_> {
+    fn run(&mut self, text: &str, origin: Origin<'_>) {
+        match origin {
+            Origin::Generated { field, at } => {
+                let at = match at {
+                    At::Field(p) => p,
+                    At::Byte(value, _) => value.field,
+                };
+                let host = self.host_of(at);
+                self.synthetic(text, host, field);
+            }
+            Origin::Copied { value, from } => {
+                let map = self.map(value);
+                let map = map.get(from..from + text.len()).unwrap_or_default();
+                let synthetic = is_generated_field(value.field);
+                self.push(text, map, value.field, synthetic);
+            }
+            Origin::Escape { value, at } => {
+                let host = self.map(value).get(at).copied().unwrap_or(self.host);
+                let synthetic = is_generated_field(value.field);
+                self.push(text, &vec![host; text.len()], value.field, synthetic);
+            }
+        }
+    }
+}
+
+/// HarfangLab's decomposed `yara` block as the rule deploy assembles, or `None` when it is
+/// not one: a `signature`, no `yara` mapping, or a section header in a body (which the model
+/// reports). `source` loads as `root`, `None` when it does not load; deploy cannot load such a
+/// file, and it is analysed as far as its lines read once it has a `condition`.
 pub(crate) fn decomposed_injection(
     source: &str,
     keys: &[YamlKey],
@@ -644,58 +648,59 @@ pub(crate) fn decomposed_injection(
 ) -> Option<InjectedQuery> {
     let block = ["configurations", "harfanglab", "yara"];
     let yara_key = find(keys, &block)?;
-    if find(keys, &["configurations", "harfanglab", "yara", "signature"]).is_some() {
-        return None;
-    }
-    let body = |name: &str| {
-        let key = find(keys, &["configurations", "harfanglab", "yara", name])?;
-        let s = key.read(source)?;
-        let (text, map, _) = s.into_parts();
-        Some((text, map))
-    };
-    let doc = root;
-    // `strings` is optional (harfanglab-1.0 1.14, #4222): absent or null, the rule has no
-    // section, as deploy writes it.
-    let strings_p = ["configurations", "harfanglab", "yara", "strings"];
-    let strings_value = doc
-        .and_then(|doc| value_at(doc, &strings_p))
-        .map(Node::value);
-    let strings = match strings_value {
-        Some(Value::Null) => None,
-        _ => body("strings"),
-    };
-    let (condition, condition_map) = body("condition")?;
-    if strings
-        .as_ref()
-        .is_some_and(|(text, _)| section_header(text).is_some())
-        || section_header(&condition).is_some()
-    {
-        return None;
-    }
-    let yara_path = path(&block);
-    let mut rule = Assembly {
+    let mut places = Places {
         source,
+        index: by_path(keys),
         keys,
-        doc,
-        host: yara_key.key_start,
-        b: Builder {
-            core: parts::Builder::new(),
-            items: Vec::new(),
-        },
+        items: BTreeMap::new(),
     };
-    rule.imports();
-    rule.rule_header();
-    rule.meta_identity();
-    rule.meta_lists();
-    rule.meta_scoring();
-    rule.bodies(
-        strings.as_ref().map(|(text, map)| (text, map)),
-        (&condition, &condition_map),
-    );
-    let Builder { core, items } = rule.b;
+    let unloaded;
+    let root = match root {
+        Some(root) => {
+            let yara = value_at(root, &block)?;
+            let Value::Map(_) = yara.value() else {
+                return None;
+            };
+            // A `signature` of `null` is none: deploy assembles the rule.
+            if yara
+                .get("signature")
+                .is_some_and(|signature| !matches!(signature.value(), Value::Null))
+            {
+                return None;
+            }
+            root
+        }
+        None => {
+            if find(keys, &["configurations", "harfanglab", "yara", "signature"]).is_some() {
+                return None;
+            }
+            find(keys, &["configurations", "harfanglab", "yara", "condition"])?.read(source)?;
+            unloaded = places.unloaded()?;
+            unloaded.node()
+        }
+    };
+    let header = |name: &str| {
+        value_at(root, &["configurations", "harfanglab", "yara", name])
+            .and_then(Node::as_str)
+            .is_some_and(|text| section_header(text).is_some())
+    };
+    if header("strings") || header("condition") {
+        return None;
+    }
+    let mut rule = Mapping {
+        places,
+        host: yara_key.key_start,
+        b: parts::Builder::new(),
+        maps: HashMap::new(),
+    };
+    document::yara::write(root, &mut rule);
+    let Mapping {
+        places, b: built, ..
+    } = rule;
+    let yara_path = path(&block);
     // `inner` and `host_map`: one map entry per byte of the text
     // (`parts::Builder::into_parts`, proved).
-    let (text, map, parts) = core.into_parts();
+    let (text, map, parts) = built.into_parts();
     // The assembled text covers the bodies' scalars and what lies between:
     // the block's own fields. The meta lines deploy writes from the object
     // (`id` is `metadata.uuid`) are not the query's place (B4: `validate
@@ -711,17 +716,22 @@ pub(crate) fn decomposed_injection(
     if real.is_empty() {
         real = written(false);
     }
-    let start = real.iter().copied().min()?;
-    let end = real.iter().copied().max()? + 1;
+    // A rule of which the file writes nothing stands on the block's key.
+    let start = real.iter().copied().min().unwrap_or(yara_key.key_start);
+    let end = real
+        .iter()
+        .copied()
+        .max()
+        .map_or(yara_key.key_start + "yara".len(), |at| at + 1);
     let decoded = escapes_of(
         source,
         keys.iter()
             .filter_map(|k| k.scalar)
-            .chain(items.iter().copied()),
+            .chain(places.items.values().map(|item| item.2)),
     );
     Some(InjectedQuery {
         language: LanguageId::Yara,
-        platform: "harfanglab".into(),
+        platform: PlatformId::Harfanglab,
         field_path: yara_path,
         inner: text.into(),
         host_map: map.into(),
@@ -733,389 +743,25 @@ pub(crate) fn decomposed_injection(
     })
 }
 
-/// The path of a field of the block's `meta`.
-fn meta_field(name: &str) -> Vec<String> {
-    let mut p = path(&["configurations", "harfanglab", "yara", "meta"]);
-    p.push(name.into());
-    p
-}
-
-/// The rule being assembled from a decomposed HarfangLab `yara` block, and
-/// what its text is read from.
-struct Assembly<'a> {
-    source: &'a str,
-    keys: &'a [YamlKey],
-    doc: Option<Node<'a>>,
-    /// The `yara` key's byte: where generated text points by default.
-    host: usize,
-    b: Builder,
-}
-
-impl Assembly<'_> {
-    /// Where a piece of generated text points: the value of the field it
-    /// stands for (its key, for a collection), else the `yara` key.
-    fn host_of(&self, p: &[&str]) -> usize {
-        find(self.keys, p).map_or(self.host, |k| k.scalar.unwrap_or(k.key_start))
-    }
-
-    /// The scalar at `p` as it reads in place, with its source map.
-    fn in_place(&self, p: &[&str]) -> Option<(String, Vec<usize>)> {
-        let key = find(self.keys, p)?;
-        key.deployed(self.source)
-    }
-
-    /// `text`, what deploy writes for the value at `p`, with its source map:
-    /// exact where the value reads in place, else every byte at its start.
-    fn placed(&self, p: &[&str], text: String) -> (String, Vec<usize>) {
-        match self.in_place(p) {
-            Some(read) if read.0 == text => read,
-            _ => {
-                let map = vec![self.host_of(p); text.len()];
-                (text, map)
-            }
-        }
-    }
-
-    /// The scalar at `p` as deploy reads it, as text ([`Json::to_text`]), with
-    /// its source map ([`Self::placed`]). `None` when it is absent, `null`,
-    /// empty or a collection.
-    fn scalar(&self, p: &[&str]) -> Option<(String, Vec<usize>)> {
-        let found = match self.doc {
-            Some(doc) => match value_at(doc, p)? {
-                node if matches!(node.value(), Value::Null | Value::Seq(_) | Value::Map(_)) => {
-                    return None;
-                }
-                node => self.placed(p, Json::from_node(node).to_text()),
-            },
-            // Not valid YAML, which deploy cannot load: the value as it reads in place.
-            None => self.in_place(p)?,
-        };
-        (!found.0.is_empty()).then_some(found)
-    }
-
-    /// The text of the string at `p` as deploy reads it: empty for a value
-    /// that is no string.
-    fn text(&self, p: &[&str]) -> String {
-        match self.doc {
-            Some(doc) => value_at(doc, p)
-                .and_then(|node| node.as_str())
-                .map(str::to_owned),
-            None => deployed_text(self.source, self.keys, p),
-        }
-        .unwrap_or_default()
-    }
-
-    /// `text` escaped as deploy escapes every `meta` text (#4721), on the bytes
-    /// the author wrote.
-    fn push_escaped(&mut self, text: &str, map: &[usize], field: &[String]) {
-        let (text, map) = escaped_in_place(text, map);
-        self.b.push(&text, &map, field, false);
-    }
-
-    /// `key = "value"` with the value as the author wrote it, escaped.
-    fn written(&mut self, key: &str, p: &[&str], value: Option<(String, Vec<usize>)>) {
-        let field = path(p);
-        let at = self.host_of(p);
-        self.b.synthetic(&format!("        {key} = \""), at, &field);
-        if let Some((text, map)) = value {
-            self.push_escaped(&text, &map, &field);
-        }
-        self.b.synthetic("\"\n", at, &field);
-    }
-
-    /// `key = "value"` with the value escaped, as generated text.
-    fn escaped(&mut self, key: &str, p: &[&str], value: &str) {
-        let at = self.host_of(p);
-        self.b.synthetic(
-            &format!("        {key} = \"{}\"\n", escape(value)),
-            at,
-            &path(p),
-        );
-    }
-
-    /// `key = "a<sep>b"`: the items as written, escaped and joined.
-    fn joined(&mut self, key: &str, p: &[&str], values: &[Item], sep: &str) {
-        let field = path(p);
-        let at = self.host_of(p);
-        self.b.synthetic(&format!("        {key} = \""), at, &field);
-        for (i, item) in values.iter().enumerate() {
-            self.b.items.push(item.start);
-            if i > 0 {
-                self.b.synthetic(sep, at, &field);
-            }
-            self.push_escaped(&item.text, &item.map, &item.path);
-        }
-        self.b.synthetic("\"\n", at, &field);
-    }
-
-    /// The items of the sequence at `p`.
-    fn items(&self, p: &[&str]) -> Vec<Item> {
-        items(self.keys, self.source, self.doc, p)
-    }
-
-    /// The `import` lines.
-    fn imports(&mut self) {
-        let imports = self.items(&["configurations", "harfanglab", "yara", "imports"]);
-        if imports.is_empty() {
-            return;
-        }
-        // The generated `import "…"` is the item's: a finding the engine
-        // reports in it (an empty module name) lands on the item.
-        for item in &imports {
-            self.b.items.push(item.start);
-            self.b.synthetic("import \"", item.start, &item.path);
-            self.push_escaped(&item.text, &item.map, &item.path);
-            self.b.synthetic("\"\n", item.start, &item.path);
-        }
-        let yara_path = path(&["configurations", "harfanglab", "yara"]);
-        self.b.synthetic("\n", self.host, &yara_path);
-    }
-
-    /// `rule <name> {` and the `meta:` line.
-    fn rule_header(&mut self) {
-        let name = text_of(self.source, self.keys, &["name"]).unwrap_or_default();
-        let mut rule_name = derived_rule_name(&name);
-        if rule_name_problem(&name).is_some() {
-            // `harfanglab_yara_rule_name` reports it; the bodies are still checked.
-            rule_name = "opentide_rule".into();
-        }
-        let name_path = path(&["name"]);
-        let at = self.host_of(&["name"]);
-        self.b
-            .synthetic(&format!("rule {rule_name} {{\n"), at, &name_path);
-        // The meta lines deploy writes (`opentide-compile`'s `assembled`), in its order, every
-        // text escaped as it escapes it. A field that is copied as it is (`id`, the dates,
-        // `references`, `tags`, `context`, `os`, `arch`) keeps its map; the others are generated.
-        let meta_path = path(&["configurations", "harfanglab", "yara", "meta"]);
-        let at = self.host_of(&strs(&meta_path));
-        self.b.synthetic("    meta:\n", at, &meta_path);
-    }
-
-    /// `id`, `title`, `description`, `author` and the dates.
-    fn meta_identity(&mut self) {
-        // Deploy writes a uuid in its canonical form.
-        let uuid =
-            self.scalar(&["metadata", "uuid"]).map(|read| {
-                match opentide_core::ids::canonical(&read.0) {
-                    Some(id) if id != read.0 => self.placed(&["metadata", "uuid"], id),
-                    _ => read,
-                }
-            });
-        self.written("id", &["metadata", "uuid"], uuid);
-        let title = self.text(&["name"]);
-        self.escaped("title", &["name"], &title);
-        let description = self.text(&["description"]);
-        self.escaped("description", &["description"], &description);
-        let author = [
-            vec!["metadata", "author"],
-            vec!["metadata", "organisation", "name"],
-        ]
-        .into_iter()
-        .map(|p| (self.text(&p), p))
-        .find(|(text, _)| !text.is_empty())
-        .unwrap_or_else(|| (String::new(), vec!["metadata", "author"]));
-        self.escaped("author", &author.1, &author.0);
-        for (key, field) in [("date", "created"), ("modified", "modified")] {
-            let p = ["metadata", field];
-            if let Some(value) = self.scalar(&p) {
-                self.written(key, &p, Some(value));
-            }
-        }
-    }
-
-    /// The values of `references.public`, as deploy reads each: its text
-    /// whole, the line break a block scalar ends in included.
-    fn public_references(&self) -> Vec<Item> {
-        let public = ["references", "public"];
-        let item = |key: &str, value: Option<String>| {
-            let p = [public[0], public[1], key];
-            let (text, map) = match value {
-                Some(text) => self.placed(&p, text),
-                None => self.in_place(&p)?,
-            };
-            Some(Item {
-                text,
-                map,
-                path: path(&p),
-                start: self.host_of(&p),
-            })
-        };
-        let Some(doc) = self.doc else {
-            // Not valid YAML, which deploy cannot load: the values as they read in place.
-            return self
-                .keys
-                .iter()
-                .filter(|k| k.path.len() == 3 && k.path[..2] == public)
-                .filter_map(|k| item(&k.path[2], None))
-                .collect();
-        };
-        let Some(Value::Map(entries)) = value_at(doc, &public).map(|node| node.value()) else {
-            return Vec::new();
-        };
-        let text = |node: Node<'_>| Json::from_node(node).to_text();
-        entries
-            .iter()
-            .filter_map(|entry| item(&text(entry.key), Some(text(entry.value))))
-            .collect()
-    }
-
-    /// `references`, `tags`, `context`, `os`, `arch` and `classification`.
-    fn meta_lists(&mut self) {
-        // `references.public` values, joined with `\n` (the two characters).
-        let refs = self.public_references();
-        if !refs.is_empty() {
-            self.joined("references", &["references", "public"], &refs, "\\n");
-        }
-        let tags = self.items(&["configurations", "harfanglab", "tags"]);
-        if !tags.is_empty() {
-            self.joined(
-                "tags",
-                &["configurations", "harfanglab", "tags"],
-                &tags,
-                ";",
-            );
-        }
-        // `meta.os`: one system, or a list of them (harfanglab-1.0 1.14, #4222), each value
-        // naming the systems it joins with commas (1.33, #4600).
-        let os_path = meta_field("os");
-        let os_items = self.items(&strs(&os_path));
-        let os = self.scalar(&strs(&os_path));
-        let os_names: Vec<&str> = if os_items.is_empty() {
-            os_systems(os.iter().map(|(text, _)| text.as_str()))
-        } else {
-            os_systems(os_items.iter().map(|item| item.text.as_str()))
-        };
-        let file = file_context(&os_names);
-        let context_path = meta_field("context");
-        let contexts: Vec<Item> = self
-            .items(&strs(&context_path))
-            .into_iter()
-            .map(|item| {
-                // Deploy writes `file` as each system's file context, in order.
-                if item.text == "file" && file != "file" {
-                    Item {
-                        text: file.clone(),
-                        map: vec![item.start; file.len()],
-                        ..item
-                    }
-                } else {
-                    item
-                }
-            })
-            .collect();
-        if !contexts.is_empty() {
-            self.joined("context", &strs(&context_path), &contexts, ",");
-        }
-        if os_items.is_empty() {
-            self.written("os", &strs(&os_path), os);
-        } else {
-            self.joined("os", &strs(&os_path), &os_items, ",");
-        }
-        let arch_path = meta_field("arch");
-        let arch_items = self.items(&strs(&arch_path));
-        if !arch_items.is_empty() {
-            self.joined("arch", &strs(&arch_path), &arch_items, ",");
-        } else if let Some(arch) = self.scalar(&strs(&arch_path)) {
-            self.written("arch", &strs(&arch_path), Some(arch));
-        }
-        let classification_path = meta_field("classification");
-        let classification = self.text(&strs(&classification_path));
-        if !classification.is_empty() {
-            self.escaped(
-                "classification",
-                &strs(&classification_path),
-                &classification,
-            );
-        }
-    }
-
-    /// `score` and `confidence`.
-    fn meta_scoring(&mut self) {
-        let (source, keys) = (self.source, self.keys);
-        let score_path = meta_field("score");
-        // A number is written as it is (harfanglab-1.0 1.14, #4222); a word by the table.
-        let number = self
-            .doc
-            .and_then(|doc| value_at(doc, &strs(&score_path)))
-            .and_then(|node| match node.value() {
-                Value::Int(number) => Some(number.to_string()),
-                _ => None,
-            });
-        let score = self
-            .scalar(&strs(&score_path))
-            .and_then(|(s, _)| score_of(&s))
-            .or_else(|| {
-                let severity = text_of(source, keys, &["response", "alert_severity"])
-                    .unwrap_or_else(|| "Informational".into());
-                Some(score_of(&severity).unwrap_or("50"))
-            })
-            .unwrap_or("50");
-        let at = self.host_of(&strs(&score_path));
-        let score = number.as_deref().unwrap_or(score);
-        self.b
-            .synthetic(&format!("        score = {score}\n"), at, &score_path);
-        let confidence_path = ["configurations", "harfanglab", "confidence"];
-        let confidence = text_of(source, keys, &confidence_path).unwrap_or_default();
-        let at = self.host_of(&confidence_path);
-        self.b.synthetic(
-            &format!("        confidence = \"{}\"\n", confidence_of(&confidence)),
-            at,
-            &path(&confidence_path),
-        );
-    }
-
-    /// The `strings:` section when the block has `strings`, the `condition:`
-    /// section, then the closing brace; each body is its text and source map.
-    fn bodies(
-        &mut self,
-        strings: Option<(&String, &Vec<usize>)>,
-        condition: (&String, &Vec<usize>),
-    ) {
-        let strings_p = ["configurations", "harfanglab", "yara", "strings"];
-        let condition_p = ["configurations", "harfanglab", "yara", "condition"];
-        let strings_path = path(&strings_p);
-        let condition_path = path(&condition_p);
-        let strings_at = self.host_of(&strings_p);
-        let condition_at = self.host_of(&condition_p);
-        if strings.is_some() {
-            self.b
-                .synthetic("    strings:\n", strings_at, &strings_path);
-        } else {
-            self.b
-                .synthetic("    condition:\n", condition_at, &condition_path);
-        }
-        // `condition:` closes the strings: an unclosed hex string is found there.
-        let sections = strings
-            .map(|body| (body, (&strings_path, strings_at, Some("    condition:\n"))))
-            .into_iter()
-            .chain([(condition, (&condition_path, condition_at, None))]);
-        for ((text, map), (field, at, header)) in sections {
-            let (text, map) = stripped(text, map);
-            let mut offset = 0;
-            for line in text.split('\n') {
-                self.b.synthetic("        ", at, field);
-                self.b
-                    .push(line, map_range(&map, offset, line.len()), field, false);
-                self.b.synthetic("\n", at, field);
-                offset += line.len() + 1;
-            }
-            if let Some(h) = header {
-                self.b.synthetic(h, at, field);
-            }
-        }
-        // The closing brace ends the condition: a condition cut short is found here.
-        self.b.synthetic("}", condition_at, &condition_path);
-    }
+/// Whether the block has no `condition`, which the model reports
+/// (`harfanglab_rule_shape`'s decomposed form): the engine's finding on the empty section
+/// deploy would write is that fault again.
+fn without_condition(configurations: Option<Node<'_>>, field: &[String]) -> bool {
+    matches!(field, [.., yara, condition] if yara == "yara" && condition == "condition")
+        && configurations
+            .and_then(|c| value_at(c, &["harfanglab", "yara", "condition"]))
+            .is_none_or(|node| matches!(node.value(), Value::Null))
 }
 
 /// A finding of the YARA engine on an assembled rule, as the block reports
 /// it, on the bytes the author wrote. A finding inside generated text (an
 /// unclosed condition found at the closing brace) moves to the nearest byte
 /// of the field it belongs to, or, when that field has none, onto its key.
-/// No error is lost.
+/// No error is lost: the one the model reports for a missing `condition` gives way.
 pub(crate) fn on_assembled(
     inj: &InjectedQuery,
     inner: &opentide_core::LineIndex,
+    configurations: Option<Node<'_>>,
     mut d: Diagnostic,
 ) -> Option<Diagnostic> {
     if inj.parts.is_empty() {
@@ -1145,6 +791,12 @@ pub(crate) fn on_assembled(
         }
         None => {
             let field = inj.part_at(start).map(|p| p.field_path.clone());
+            if field
+                .as_ref()
+                .is_some_and(|field| without_condition(configurations, field))
+            {
+                return None;
+            }
             // Text the field wrote, or one of its items (`tags.1` for `tags`).
             let same = |i: usize| {
                 inj.part_at(i).is_some_and(|p| {
@@ -1169,45 +821,9 @@ pub(crate) fn on_assembled(
 mod tests {
     use super::*;
 
-    /// A body's map shorter than its text (no decoder makes one) is cut where
-    /// it ends, never sliced past it (#2617, #2652: `stripped` and `bodies`
-    /// indexed `map[a..b]`), and the cut is a counted repair.
-    #[test]
-    fn a_short_map_is_cut_not_sliced_past() {
-        let count = crate::tide::repair::thread_repairs;
-        let before = count();
-        assert_eq!(map_range(&[1, 2, 3], 1, 2), [2, 3]);
-        assert_eq!(count(), before);
-        assert_eq!(map_range(&[1, 2, 3], 2, 5), [3]);
-        assert_eq!(map_range(&[1, 2, 3], 7, 1), [] as [usize; 0]);
-        assert_eq!(map_range(&[1, 2, 3], usize::MAX, 2), [] as [usize; 0]);
-        assert_eq!(count(), before + 3);
-        let (body, map) = stripped("  ab  ", &[0, 1, 2]);
-        assert_eq!((body.as_str(), map.as_slice()), ("ab", &[2][..]));
-        assert_eq!(count(), before + 4);
-        let (body, map) = stripped("  ab  ", &[0, 1, 2, 3, 4, 5]);
-        assert_eq!((body.as_str(), map.as_slice()), ("ab", &[2, 3][..]));
-        assert_eq!(count(), before + 4);
-    }
-
-    /// Each byte of an escape is at the character it writes, a character kept
-    /// as it is keeps its bytes, and a dropped `\r` leaves none (#4721).
-    #[test]
-    fn an_escape_is_placed_at_its_character() {
-        let text = "a\"é\r\n\u{1b}b";
-        let map: Vec<usize> = (10..10 + text.len()).collect();
-        let (out, places) = escaped_in_place(text, &map);
-        assert_eq!(out, "a\\\"é\\n\\x1bb");
-        assert_eq!(out, escape(text));
-        assert_eq!(
-            places,
-            [10, 11, 11, 12, 13, 15, 15, 16, 16, 16, 16, 17],
-            "a, the quote's two, é's two, the line break's two, the control's four, b"
-        );
-        // A map cut short stands at its last byte, never past it.
-        let (out, places) = escaped_in_place("a\"", &[7]);
-        assert_eq!((out.as_str(), places), ("a\\\"", vec![7, 7, 7]));
-        assert_eq!(escaped_in_place("", &[]), (String::new(), Vec::new()));
+    /// A scalar's value as a YAML loader gives it to deploy.
+    fn deployed_text(source: &str, keys: &[YamlKey], p: &[&str]) -> Option<String> {
+        find(keys, p)?.deployed(source).map(|(text, _)| text)
     }
 
     #[test]
@@ -1264,26 +880,6 @@ mod tests {
         assert_eq!(items, [(String::new(), Vec::new(), 1, false)]);
         let items = flow_items("[a\n  ]", 0, 1, 5);
         assert_eq!(items, [("a".to_owned(), vec![1], 1, true)]);
-    }
-
-    #[test]
-    fn rule_names_follow_deploy() {
-        assert_eq!(derived_rule_name("Cmd String-Exec"), "cmd_string_exec");
-        assert_eq!(derived_rule_name("2024 Loader"), "rule_2024_loader");
-        assert_eq!(derived_rule_name("a/b"), "a_b");
-        assert_eq!(derived_rule_name("Détection"), "détection");
-        assert!(rule_name_problem("Détection").is_some());
-        assert!(rule_name_problem("Condition").is_some());
-        assert!(rule_name_problem("Cmd String").is_none());
-        assert!(rule_name_problem(&"a".repeat(128)).is_none());
-        assert!(rule_name_problem(&"a".repeat(129)).is_some());
-    }
-
-    /// The assembled rule escapes a `meta` value as the compiler does: no
-    /// raw tab or control character (#1939).
-    #[test]
-    fn meta_values_escape_control_characters() {
-        assert_eq!(escape("é\t😀\u{1b}\r\n"), "é\\t😀\\x1b\\n");
     }
 
     /// The model's YARA lists (0.28.1's, copied so `opentide-schema` needs no
@@ -1372,11 +968,6 @@ mod tests {
         };
         assert_eq!(texts(&["tags"]), ["é😀", "é'😀"]);
         assert_eq!(texts(&["names"]), ["é😀", "éé", "", "é\n😀"]);
-        assert_eq!(
-            stripped(" é😀 \n", &[0, 1, 2, 3, 4, 5, 6, 7, 8]),
-            ("é😀".into(), (1..7).collect())
-        );
-        assert_eq!(stripped(" \n", &[0, 1]), (String::new(), Vec::new()));
         assert!(section_header("// é😀\ncondition: é").is_some());
         assert!(section_header("conditioné: x").is_none());
         assert_eq!(

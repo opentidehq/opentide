@@ -2,7 +2,7 @@
 //! opentide's vocabularies (`src/opentide/data/vocabulary/`) and catalogs.
 //! Copied rather than read at run time, so a vocabulary change in the
 //! working tree cannot change a seed's output; the clean workspace
-//! validating with zero findings in the oracle proves every value valid.
+//! validating with zero findings proves every value valid.
 
 /// The platforms, in the order the generator assigns them. Copied, as the
 /// values above are, so a seed's output does not move with the order of the

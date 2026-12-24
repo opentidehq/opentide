@@ -49,8 +49,6 @@ opentide-schema.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# Floats printed as opentide 0.23.0's YAML loader printed them (`tide::yaml::number_text`).
-ryu.workspace = true
 toml.workspace = true
 regex.workspace = true
 toml_edit.workspace = true

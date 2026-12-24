@@ -25,7 +25,7 @@ use crate::strategy::StatusStrategy;
 use crate::{Context, elastic, typed};
 
 /// The platform's key under `configurations`.
-pub const PLATFORM: &str = "google_secops";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::GoogleSecops.as_str();
 
 /// The platform's display name, in a failure's message.
 pub const DISPLAY: &str = "Google SecOps";

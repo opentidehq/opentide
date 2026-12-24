@@ -9,6 +9,8 @@ use crate::input::{lexeme_count, lexeme_texts};
 #[cfg(verus_keep_ghost)]
 use crate::record::{self, START_CAP, certified, diff, heads_le, taken, target, walked};
 #[cfg(verus_keep_ghost)]
+use crate::record::{error_of, errors_in, lemma_replayable, replayable};
+#[cfg(verus_keep_ghost)]
 use crate::record::{
     lemma_cert_basics, lemma_cert_ptr, lemma_chain_gap, lemma_diff_before, lemma_heads_before,
     lemma_heads_gap, lemma_replay_step,
@@ -102,17 +104,36 @@ pub const MAX_TREE_DEPTH: usize = 4_096;
 /// goes in one error node around the whole tree (which can so be one node
 /// deeper than [`MAX_TREE_DEPTH`]). [`repairs`] counts them,
 /// for the grammar tests and the fuzz targets to assert there were none.
+///
+/// The errors are those a [`Parser`](crate::Parser)'s events record, in
+/// order, and no other (proved).
+#[verus_spec(r =>
+    ensures
+        text(node_view(r.green)) == source_text(*input),
+        replayable(events@) ==> kinds_of(r.errors@) == errors_in(events@),
+)]
 pub fn build(input: &Input<'_>, events: Vec<Event>) -> Parse {
     build_with_limit(input, events, MAX_TREE_DEPTH)
 }
 
 /// [`build`], nesting at most `max_tree_depth` nodes.
+#[verus_spec(r =>
+    ensures
+        text(node_view(r.green)) == source_text(*input),
+        replayable(events@) && max_tree_depth > START_CAP + 1 ==> kinds_of(r.errors@) == errors_in(
+            events@,
+        ),
+)]
 pub(crate) fn build_with_limit(
     input: &Input<'_>,
     events: Vec<Event>,
     max_tree_depth: usize,
 ) -> Parse {
     let mut errors = Vec::new();
+    proof! {
+        lemma_replayable(events@);
+        assert(kinds_of(errors@) =~= Seq::<ErrorKind>::empty());
+    }
     let (green, depth, repaired, _flattened) = replay(input, events, &mut errors, max_tree_depth);
     if repaired {
         note_repair();
@@ -126,6 +147,7 @@ pub(crate) fn build_with_limit(
 
 /// Counts one repair: events [`build`] had to mend, or a grammar's misuse
 /// of the [`Parser`](crate::Parser) that it neutralised.
+#[verus_verify(external_body)]
 pub(crate) fn note_repair() {
     REPAIRS.fetch_add(1, Ordering::Relaxed);
     #[cfg(test)]
@@ -311,6 +333,7 @@ impl<'s> Replay<'s> {
                     0
                 } || final(self).deepest == final(self).depth
             },
+            !final(self).flattened ==> final(errors)@ == old(errors)@,
     )]
     fn start(&mut self, input: &Input<'s>, kind: SyntaxKind, errors: &mut Vec<SyntaxError>) {
         if self.open.is_empty() && !self.rooted {
@@ -550,7 +573,10 @@ impl<'s> Replay<'s> {
         text(node_view(r.0)) == source_text(*input),
         1 <= r.1 <= deepest_tree(max_tree_depth as int),
         (exists|eff: Seq<int>| certified(events@, eff, START_CAP as int)) && max_tree_depth
-            > START_CAP + 1 ==> r.1 <= START_CAP + 1 && !r.3,
+            > START_CAP + 1 ==> {
+            &&& r.1 <= START_CAP + 1 && !r.3
+            &&& kinds_of(final(errors)@) == kinds_of(old(errors)@) + errors_in(events@)
+        },
 )]
 fn replay(
     input: &Input<'_>,
@@ -559,6 +585,7 @@ fn replay(
     max_tree_depth: usize,
 ) -> (GreenNode, usize, bool, bool) {
     proof_decl! { let ghost orig = events@; }
+    proof_decl! { let ghost before = kinds_of(errors@); }
     proof_decl! {
         let ghost cert = (exists|eff: Seq<int>| certified(orig, eff, START_CAP as int))
             && max_tree_depth > START_CAP + 1;
@@ -580,6 +607,11 @@ fn replay(
             lemma_diff_before(orig, eff, orig.len());
             assert(events@ =~= taken(orig, eff, 0));
         }
+        assert(orig.take(0) =~= Seq::empty());
+        assert(before + errors_in(orig.take(0)) =~= before);
+        assert(orig.take(n as int) =~= orig);
+        if cert {
+        }
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -600,6 +632,7 @@ fn replay(
                 &&& state.depth == state.open_len()
                 &&& state.open_len() == diff(orig, eff, i - 1) + state.wraps()
                 &&& state.deepest <= START_CAP + state.wraps()
+                &&& kinds_of(errors@) == before + errors_in(orig.take(i as int))
             },
     ))]
     for i in 0..n {
@@ -608,7 +641,12 @@ fn replay(
                 lemma_cert_basics(orig, eff, START_CAP as int);
                 lemma_replay_step(orig, eff, START_CAP as int, i as int);
             }
+            assert(orig.take(i + 1).drop_last() =~= orig.take(i as int));
+            assert(orig.take(i + 1).last() == orig[i as int]);
+            assert(before + errors_in(orig.take(i as int)) + error_of(orig[i as int])
+                =~= before + errors_in(orig.take(i + 1)));
         }
+        proof_decl! { let ghost so_far = kinds_of(errors@); }
         match std::mem::replace(&mut events[i], Event::Tombstone) {
             // A start with no forwarded parent opens one node:
             // `collect_parents` would find it alone.
@@ -653,6 +691,7 @@ fn replay(
                             &&& state.open_len() == diff(orig, eff, i - 1) + (plen - j)
                                 + state.wraps()
                             &&& state.deepest <= START_CAP + state.wraps()
+                            &&& kinds_of(errors@) == so_far
                         },
                     decreases j,
                 ))]
@@ -908,7 +947,7 @@ fn empty_node(kind: SyntaxKind) -> GreenNode {
     clippy::too_many_arguments,
     reason = "an event's fields and where it sits"
 )]
-#[verus_spec(ensures final(errors)@.len() == old(errors)@.len() + 1)]
+#[verus_spec(ensures kinds_of(final(errors)@) == kinds_of(old(errors)@).push(kind))]
 fn push_error(
     errors: &mut Vec<SyntaxError>,
     kind: ErrorKind,
@@ -966,6 +1005,18 @@ pub struct ExErrorKind(ErrorKind);
 #[verifier::external_type_specification]
 #[verifier::external_body]
 pub struct ExSyntaxError(SyntaxError);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExParse(Parse);
+
+/// The kind of a syntax error: its `kind`. Trusted, with the error opaque.
+pub uninterp spec fn error_kind(e: SyntaxError) -> ErrorKind;
+
+/// The kinds of a parse's errors, in order.
+pub open spec fn kinds_of(errors: Seq<SyntaxError>) -> Seq<ErrorKind> {
+    errors.map_values(|e: SyntaxError| error_kind(e))
+}
 
 /// How many of `open` the builder opened: the depth of the tree built so far.
 pub open spec fn opened(open: Seq<bool>) -> nat

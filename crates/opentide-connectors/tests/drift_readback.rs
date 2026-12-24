@@ -6,6 +6,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "support/stand.rs"]
+mod shared;
+
 use std::path::Path;
 use std::time::Duration;
 
@@ -173,13 +176,7 @@ impl Stand {
 
     /// Every request the tenant took, as `METHOD path`.
     async fn received(&self) -> Vec<String> {
-        self.server
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .map(|request| format!("{} {}", request.method, request.url.path()))
-            .collect()
+        shared::received(&self.server).await
     }
 }
 

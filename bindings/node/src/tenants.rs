@@ -323,7 +323,7 @@ impl Connection {
     /// default a search for one row over the minute before now. Resolves for
     /// a query the tenant accepts; rejects with `tenant_refused` for one it
     /// refuses, and with `operation_unsupported` on a platform that cannot
-    /// check a query live (CrowdStrike, HarfangLab, Sysdig).
+    /// check a query live (CrowdStrike, Bitdefender, Sysdig).
     #[napi(catch_unwind, ts_return_type = "Promise<LiveCheck>")]
     pub fn validate_query<'env>(
         &self,
@@ -463,7 +463,7 @@ impl From<QueryOutcome> for QueryResult {
                 .collect(),
             rows: outcome.rows,
             truncated: outcome.truncated,
-            partial: outcome.partial,
+            partial: !outcome.completeness.is_complete(),
             warnings: outcome.warnings,
             vendor_query_id: outcome.vendor_query_id,
             sent: outcome.sent,
@@ -1406,7 +1406,10 @@ mod tests {
             rows: vec![row],
             truncated: true,
             vendor_query_id: Some("pq-1".into()),
-            ..QueryOutcome::default()
+            completeness: connectors::Completeness::Complete,
+            warnings: Vec::new(),
+            sent: None,
+            language: None,
         };
         assert_eq!(
             serde_json::to_string(&QueryResult::from(outcome.clone())).unwrap(),
@@ -1768,7 +1771,7 @@ configurations:
     #[test]
     fn a_platform_that_cannot_check_live_says_so() {
         let lab = TenantConfig::new(
-            "harfanglab".into(),
+            "sysdig".into(),
             "lab".into(),
             setup(&[("url", "http://127.0.0.1:9"), ("api_token", "t")]),
         );

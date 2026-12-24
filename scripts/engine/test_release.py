@@ -1057,6 +1057,8 @@ class ReleaseWorkflowTest(unittest.TestCase):
             [
                 "crates",
                 "native",
+                # The notices of publishing/retired/.
+                "retired-crates",
                 "smoke-registries",
                 # `cargo install` from the crate packages (smoke_release.sh cargo).
                 "smoke-sources",
@@ -1152,7 +1154,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         # soon as `sources` packed them. Each verify job exists once.
         builds = {"native", "wasm", "sources"}
         self.assertEqual(needs("assemble"), builds)
-        # vscode-extension's browser tests run on the assembled assets (#4099).
+        # vscode-extension's tests run on the assembled assets (#4099, #4885).
         for job in ("smoke", "vscode-extension", "av-scan", "av-defender"):
             self.assertEqual(needs(job), {"assemble"}, job)
         self.assertEqual(needs("smoke-sources"), {"sources"})
@@ -2073,6 +2075,93 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertLess(
             npm.index("- name: next never moves backwards"), npm.index("- name: publish")
         )
+
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("git"), "bash and git")
+    def test_a_release_branch_is_the_patch_of_the_tag_it_was_cut_from(self) -> None:
+        script = step_script("guard", "What this run releases")
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder) / "repo"
+            tools = Path(folder) / "bin"
+            tools.mkdir()
+            # The version the branch's notes name; every other call passes.
+            (tools / "python").write_text(
+                "#!/usr/bin/env bash\n"
+                '[[ "$*" == "scripts/build/release.py version" ]] && echo "${NOTES}"\n'
+                '[[ "$*" == "scripts/engine/release.py tag" ]] && echo "v${NOTES}"\n'
+                "exit 0\n"
+            )
+            (tools / "gh").write_text("#!/usr/bin/env bash\nexit 1\n")
+            for tool in tools.iterdir():
+                tool.chmod(0o755)
+
+            def git(*args: str) -> None:
+                identity = ["-c", "user.name=t", "-c", "user.email=t@example.test"]
+                subprocess.run(
+                    ["git", *identity, "-c", "commit.gpgsign=false", *args],
+                    cwd=repo,
+                    check=True,
+                    capture_output=True,
+                )
+
+            repo.mkdir()
+            git("init", "-q")
+            git("commit", "-q", "--allow-empty", "-m", "before")
+            git("branch", "before")
+            git("commit", "-q", "--allow-empty", "-m", "1.5.0")
+            git("tag", "v1.5.0")
+
+            def run(branch: str, **env: str) -> tuple[int, str, str]:
+                output = Path(folder) / "output"
+                output.write_text("")
+                done = subprocess.run(
+                    ["bash", "-c", script],
+                    cwd=repo,
+                    env={
+                        "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+                        "RELEASE_BRANCH": branch,
+                        "CHECKOUT_REF": "",
+                        "RELEASE_CANDIDATE": "",
+                        "INTERNAL_CANDIDATE": "",
+                        "DRY_RUN": "false",
+                        "NOTES": "1.5.1",
+                        "GITHUB_REF": "refs/heads/development",
+                        "GITHUB_REF_NAME": "development",
+                        "GITHUB_REPOSITORY": "opentidehq/opentide",
+                        "GITHUB_OUTPUT": str(output),
+                        "GITHUB_STEP_SUMMARY": os.devnull,
+                        **env,
+                    },
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                return done.returncode, done.stdout + done.stderr, output.read_text()
+
+            code, said, outputs = run("release/1.5.1")
+            self.assertEqual(code, 0, said)
+            self.assertIn("tag=v1.5.1\n", outputs)
+            self.assertIn("channel=release\n", outputs)
+            # A rehearsal, from any ref.
+            code, said, outputs = run("release/1.5.1", DRY_RUN="true", GITHUB_REF="refs/heads/x")
+            self.assertEqual(code, 0, said)
+            self.assertIn("channel=dry-run\n", outputs)
+            for branch, env, why in [
+                ("release/1.5.1", {"GITHUB_REF": "refs/heads/x"}, "from development"),
+                ("release/1.5.1", {"NOTES": "1.6.0"}, "names v1.6.0"),
+                ("release/1.5.2", {"NOTES": "1.5.2"}, "was not cut from v1.5.1"),
+                ("release/1.6.0", {"NOTES": "1.6.0"}, "a patch"),
+                ("feature", {}, "a patch"),
+                ("release/1.5.1", {"CHECKOUT_REF": "v1.5.0"}, "combines with dry_run only"),
+                ("release/1.5.1", {"RELEASE_CANDIDATE": "1"}, "combines with dry_run only"),
+                ("release/1.5.1", {"INTERNAL_CANDIDATE": "1"}, "combines with dry_run only"),
+            ]:
+                code, said, outputs = run(branch, **env)
+                self.assertEqual((code, outputs), (1, ""), (branch, env, said))
+                self.assertIn(why, said)
+            git("checkout", "-q", "before")
+            code, said, _ = run("release/1.5.1")
+            self.assertEqual(code, 1, said)
+            self.assertIn("was not cut from v1.5.0", said)
 
     def test_a_resume_of_a_candidate_before_the_first_npm_candidate_is_refused(self) -> None:
         guard = workflow_jobs()["guard"]

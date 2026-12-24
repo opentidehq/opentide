@@ -13,18 +13,17 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
+use cli::{Cli, Ran as Raw};
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use opentide_cli::app::Interrupt;
-use opentide_cli::env::Env;
-use opentide_cli::logging::Sink;
-use opentide_cli::{Host, run};
 use opentide_connectors::connector::BoxFuture;
 use opentide_connectors::transport::{
     self, HeaderMap, Request, Response, StatusCode, Transport, TransportFactory, TransportFailure,
@@ -269,20 +268,6 @@ impl TransportFactory for Wire {
     }
 }
 
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// What a run printed.
 struct Ran {
     code: i32,
@@ -330,14 +315,6 @@ fn workspace() -> (tempfile::TempDir, PathBuf) {
     (scratch, ws)
 }
 
-/// What a run printed, as it came.
-struct Raw {
-    code: i32,
-    stdout: String,
-    stderr: String,
-    took: Duration,
-}
-
 /// `opentide --json doctor <args>` in `ws` with `env` besides `HOME`, on
 /// `wire` when it is given, Ctrl-C being `interrupt`.
 fn run_doctor(
@@ -361,41 +338,13 @@ fn run_doctor_from(
 ) -> Raw {
     let _held: MutexGuard<'_, ()> = WIRE.lock().unwrap_or_else(|held| held.into_inner());
     let _installed = wire.map(|wire| transport::install(Arc::new(wire.clone())));
-    let stderr = Buffer::default();
-    let sink: Sink = Arc::new(Mutex::new(stderr.clone()));
-    let host = Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: sink,
-        cwd: Some(cwd.to_path_buf()),
-        width: None,
-        interrupt: interrupt.clone(),
-    };
-    let mut words: Vec<String> = vec!["--json".into(), "doctor".into()];
-    words.extend(args.iter().map(|word| (*word).to_owned()));
     let home = ws.with_file_name("home");
     std::fs::create_dir_all(&home).unwrap();
-    let env = Env::from_pairs(
-        isolate::env()
-            .into_iter()
-            .chain(
-                env.iter()
-                    .map(|(key, value)| ((*key).to_owned(), (*value).to_owned())),
-            )
-            .chain([("HOME".to_owned(), home.display().to_string())]),
-    );
-    let mut out = Vec::new();
-    let mut err = stderr.clone();
-    let started = std::time::Instant::now();
-    let code = run(&words, &env, &host, &mut out, &mut err);
-    let took = started.elapsed();
-    Raw {
-        code,
-        stdout: String::from_utf8(out).unwrap(),
-        stderr: String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap(),
-        took,
-    }
+    Cli::at(cwd)
+        .envs(env)
+        .env("HOME", home.display().to_string())
+        .interrupt(interrupt)
+        .run(&[&["--json", "doctor"], args].concat())
 }
 
 /// [`run_doctor`] for a run that prints its one JSON document.
@@ -581,26 +530,15 @@ fn without_live_connectivity_is_not_run() {
 #[test]
 fn live_and_offline_contradict_each_other() {
     let (_scratch, ws) = workspace();
-    let stderr = Buffer::default();
-    let sink: Sink = Arc::new(Mutex::new(stderr.clone()));
-    let host = Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: sink,
-        cwd: Some(ws.clone()),
-        width: None,
-        interrupt: Interrupt::default(),
-    };
-    let argv: Vec<String> = ["--json", "doctor", "--live", "--offline"]
-        .iter()
-        .map(|word| (*word).to_owned())
-        .collect();
-    let env = Env::from_pairs([("HOME".to_owned(), ws.display().to_string())]);
-    let (mut out, mut err) = (Vec::new(), stderr);
-    assert_eq!(run(&argv, &env, &host, &mut out, &mut err), 2);
+    let ran = Cli::at(&ws).env("HOME", ws.display().to_string()).run(&[
+        "--json",
+        "doctor",
+        "--live",
+        "--offline",
+    ]);
+    assert_eq!(ran.code, 2);
     // The usage error names the conflict, not an unknown flag.
-    let shown = String::from_utf8(out).unwrap();
+    let shown = ran.stdout;
     assert!(
         shown.contains("--live") && shown.contains("--offline") && !shown.contains("unexpected"),
         "{shown}"

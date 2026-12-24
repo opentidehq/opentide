@@ -10,7 +10,9 @@
 //! server builds from the models) give hover and completion: nothing here
 //! guesses what opentide would say.
 
-use opentide_core::{ByteSpan, CompletionItem, Diagnostic, Range, Severity, span_to_range};
+use opentide_core::{
+    ByteSpan, CompletionItem, CompletionKind, Diagnostic, Range, Severity, span_to_range,
+};
 use serde_json::Value;
 use std::collections::HashMap;
 use toml_edit::{Document, Item, Table};
@@ -108,6 +110,7 @@ fn place(
         suggestion: None,
         object_uuid: None,
         object_type: None,
+        undeclared: None,
     }
 }
 
@@ -841,7 +844,7 @@ pub fn configuration_completions(
 
 /// A property completion item: the name, its type label and its description.
 fn property_item(walker: &Walker<'_>, name: &str, node: &Value) -> CompletionItem {
-    let mut item = CompletionItem::new(name, "property");
+    let mut item = CompletionItem::new(name, CompletionKind::Property);
     if let Some(kind) = walker.type_label(node) {
         item = item.with_detail(kind);
     }
@@ -946,7 +949,7 @@ fn value_completions(
     values
         .into_iter()
         .map(|value| {
-            let mut item = CompletionItem::new(value, "enum");
+            let mut item = CompletionItem::new(value, CompletionKind::Enum);
             if let Some(detail) = &detail {
                 item = item.with_detail(detail.clone());
             }

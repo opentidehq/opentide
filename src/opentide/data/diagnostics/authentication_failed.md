@@ -8,7 +8,7 @@ Exit 1, as `failure.code` of `validate query --live`. The run goes on: that tena
 
 ## Example
 
-```text
+```bash
 opentide validate query --live --platform splunk
 ```
 

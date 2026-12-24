@@ -22,7 +22,7 @@
 //! Nothing here reads a file.
 
 use opentide_core::tree::{Node, Value};
-use opentide_core::{CompletionItem, Diagnostic, Position, Range, codes};
+use opentide_core::{CompletionItem, CompletionKind, Diagnostic, Position, Range, codes};
 
 use crate::tide::yaml_path::YamlCursor;
 
@@ -458,10 +458,13 @@ pub fn completions(
                 _ => policy.id.to_string(),
             };
             items.push(
-                CompletionItem::new(format!("{name} · {} · {}", policy.kind, policy.id), "value")
-                    .with_detail(detail)
-                    .with_filter_text(format!("{name} {}", policy.id))
-                    .with_insert_text(insert),
+                CompletionItem::new(
+                    format!("{name} · {} · {}", policy.kind, policy.id),
+                    CompletionKind::Value,
+                )
+                .with_detail(detail)
+                .with_filter_text(format!("{name} {}", policy.id))
+                .with_insert_text(insert),
             );
         }
     }

@@ -42,7 +42,7 @@ editors / @opentide/lsp-client / WASM worker
 | `configurations.elastic.threat.query` | `threat.language` (`kuery` default, or `lucene`) |
 | `configurations.elastic.query` with `type: machine_learning` | none |
 | `configurations.carbon_black_cloud.query` | Lucene (Carbon Black dialect) |
-| `configurations.graylog.query` | Lucene (Graylog dialect); the block's constraint codes, `aggregation.condition` grammar included, are `crates/opentide-analysis/src/tide/graylog.rs` |
+| `configurations.graylog.query` | Lucene (Graylog dialect); the block's constraint codes are `crates/opentide-schema/src/objects/platform/graylog.rs`, the `aggregation.condition` grammar `graylog/condition.rs` beside it |
 | `configurations.sysdig.condition` | Falco condition, with the block's `macros` and `lists` in scope and the fields of its `source` (`syscall` default); a fragment that starts with `and`/`or` when the block sets `append_to_rule` |
 | `configurations.sysdig.macros[].condition` | Falco condition, same scope |
 | `configurations.sysdig.output` | Falco output template, read as libsinsp's formatter reads it: `%field` and `%transformer(...)` tokens compiled for the `source` |
@@ -54,7 +54,7 @@ editors / @opentide/lsp-client / WASM worker
 | `configurations.sentinel_one.condition.correlation.sub_queries[].query` | S1QL 2.0, profile `rule`, with the two checks a correlation sub-query has (`s1ql_subquery_too_long`, `s1ql_subquery_leading_not`) |
 | `response.procedure.searches[].query` with `system: sentinel_one` | S1QL 2.0, profile `search`: a PowerQuery pipeline, whatever the order of the entry's keys ([S1QL.md](S1QL.md)) |
 | `configurations.crowdstrike.query` | CQL, with the Next-Gen SIEM correlation-rule checks ([CQL.md](CQL.md)) |
-| `configurations.exabeam.sequences[].query` | Exabeam Query Language, profile `rule` (the filter only); the block's constraint codes come from `crates/opentide-analysis/src/tide/exabeam.rs` ([EXABEAM.md](EXABEAM.md)) |
+| `configurations.exabeam.sequences[].query` | Exabeam Query Language, profile `rule` (the filter only); the block's constraint codes come from `crates/opentide-schema/src/objects/platform/exabeam.rs` ([EXABEAM.md](EXABEAM.md)) |
 | `response.procedure.searches[].query` with `system: exabeam` | Exabeam Query Language, profile `search` (the filter and the advanced operators), whatever the order of the entry's keys |
 | `configurations.harfanglab.yara.signature`, `configurations.bitdefender.yara.signature` | YARA, under that platform's profile ([YARA.md](YARA.md)); a YAML alias is `yara_signature_alias` and is not analysed |
 | `configurations.harfanglab.yara.strings` + `.condition` + `.imports` | YARA: one injection spanning several scalars. The text analysed is the rule deploy assembles (`compile_yara_deployment`): `import` lines, `rule <name> {`, generated meta, and each body's lines indented after `strip()`. The bodies and the module names map back byte for byte; the generated text is marked synthetic (`InjectionPart`), gets no token, and a finding there is reported by the block's constraint codes instead (`crates/opentide-analysis/src/tide/yara.rs`) |

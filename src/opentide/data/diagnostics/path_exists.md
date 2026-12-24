@@ -6,7 +6,7 @@ Exit 1, as `failure.code`. Raised when `--path` names an existing file, or when 
 
 ## Example
 
-```text
+```bash
 opentide new threat --name "Credential Dumping" --path objects/threats/credential-dumping.yaml
 ```
 

@@ -16,6 +16,7 @@
 //! wrote, made after the writes; the reads are drift's too
 //! ([`drift::read_tenant`]), on the tenant opened as the deploy opened it.
 
+use super::verdict::RowStatus;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -269,7 +270,7 @@ pub(super) struct Verifying<'a> {
 
 /// Whether the step reads *result* back: a rule row the run wrote.
 fn eligible(result: &RuleResult) -> bool {
-    result.status == "deployed"
+    result.status == RowStatus::Deployed
         && result.tenant.is_some()
         && result.definition.is_none()
         && result.splunk_macro.is_none()
@@ -998,10 +999,10 @@ fn lines_of(result: &RuleResult, verdict: &Verdict) -> Vec<Text> {
             }
             shown
         };
-        lines.push(Text::styled(
-            &format!("      differs: {detail}"),
-            &Style::new().dimmed(),
-        ));
+        let dim = Style::new().dimmed();
+        let mut line = Text::styled("      differs: ", &dim);
+        crate::render::code::append_message(&mut line, &detail, &dim, None);
+        lines.push(line);
     }
     lines
 }

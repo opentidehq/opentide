@@ -1,0 +1,40 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n  strings:\n    $a = \"text\"\n  condition:\n    @a[0xFFFFFFFFFFFFFFFF] == 1\n}\n",
+    "diagnostics": [
+      {
+        "code": "yara_number_out_of_range",
+        "severity": "error",
+        "range": "4:7-4:25",
+        "message": "a string's matches are numbered from 1; `-1` is no index"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:9 keyword",
+      "1:9-1:10 punctuation.delimiter",
+      "2:4-2:6 variable",
+      "2:7-2:8 operator",
+      "2:9-2:15 string",
+      "3:2-3:11 keyword",
+      "3:11-3:12 punctuation.delimiter",
+      "4:4-4:6 variable",
+      "4:6-4:7 punctuation.bracket",
+      "4:7-4:25 number",
+      "4:25-4:26 punctuation.bracket",
+      "4:27-4:29 operator",
+      "4:30-4:31 number",
+      "5:0-5:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

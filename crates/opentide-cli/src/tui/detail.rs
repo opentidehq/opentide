@@ -13,7 +13,7 @@ use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthChar;
 
 use super::model::Finding;
-use super::text::{WHITE, inside, slashed};
+use super::text::{WHITE, assemble, cells, inside, slashed};
 
 /// The frame's blue.
 const FRAME: Color = Color::Blue;
@@ -75,14 +75,11 @@ fn bold() -> Style {
 
 /// The style of a highlight capture, as the editor colours it.
 pub fn capture_style(capture: &str) -> Option<Style> {
-    if let Some(style) = crate::render::codeframe::query_style(capture) {
+    if let Some(style) = crate::render::code::capture_style(capture) {
         return Some(style.into());
     }
     Some(match capture {
-        "tide.keyword" => bold().fg(Color::Magenta),
-        "tide.property" | "markdown.heading" | "markdown.strong" => bold(),
-        "tide.schema" => Style::new().fg(Color::LightCyan),
-        "tide.uuid" => Style::new().fg(Color::Yellow),
+        "markdown.heading" | "markdown.strong" => bold(),
         "punctuation" | "punctuation.bracket" | "punctuation.delimiter" | "markdown.list" => dim(),
         "markdown.emphasis" => Style::new().add_modifier(Modifier::ITALIC),
         "markdown.code" => Style::new().fg(Color::Green),
@@ -140,42 +137,12 @@ fn fold(chars: &[(char, Style)], width: usize) -> Vec<Line<'static>> {
             row.push((*ch, *style));
         }
     }
-    rows.iter().map(|row| line_of(row)).collect()
-}
-
-fn line_of(chars: &[(char, Style)]) -> Line<'static> {
-    let mut spans: Vec<Span<'static>> = Vec::new();
-    let mut text = String::new();
-    let mut current: Option<Style> = None;
-    for (ch, style) in chars {
-        if current.is_some_and(|current| current != *style) {
-            spans.push(Span::styled(
-                std::mem::take(&mut text),
-                current.unwrap_or_default(),
-            ));
-        }
-        current = Some(*style);
-        text.push(*ch);
-    }
-    if let Some(style) = current {
-        spans.push(Span::styled(text, style));
-    }
-    Line::from(spans)
-}
-
-fn chars_of(line: &Line<'_>) -> Vec<(char, Style)> {
-    line.spans
-        .iter()
-        .flat_map(|span| {
-            let style = line.style.patch(span.style);
-            span.content.chars().map(move |ch| (ch, style))
-        })
-        .collect()
+    rows.iter().map(|row| assemble(row)).collect()
 }
 
 /// `line` folded to `width`, each row after the first behind `indent` cells.
 pub fn fold_line(line: &Line<'_>, width: usize) -> Vec<Line<'static>> {
-    let chars = chars_of(line);
+    let chars = cells(line);
     if chars.is_empty() {
         return vec![Line::default()];
     }
@@ -200,9 +167,9 @@ fn grid_row(
     if folded.is_empty() {
         folded.push(Line::default());
     }
-    let left_chars = chars_of(left);
+    let left_chars = cells(left);
     let left_text: Vec<(char, Style)> =
-        super::text::fit_label(&line_of(&left_chars), left_width, 0)
+        super::text::fit_label(&assemble(&left_chars), left_width, 0)
             .spans
             .iter()
             .flat_map(|span| {
@@ -215,7 +182,7 @@ fn grid_row(
     for (index, right) in folded.into_iter().enumerate() {
         let mut spans: Vec<Span<'static>> = Vec::new();
         let used = if index == 0 {
-            spans.extend(line_of(&left_text).spans);
+            spans.extend(assemble(&left_text).spans);
             left_text
                 .iter()
                 .map(|(ch, _)| ch.width().unwrap_or(0))
@@ -1019,5 +986,21 @@ mod tests {
                 .starts_with("▶ error[vocab_unknown]")
         );
         assert!(plain(&view.lines[1]).starts_with("2 ✗ description:"));
+    }
+
+    #[test]
+    fn a_grid_row_puts_the_label_beside_the_first_row_and_keeps_the_column() {
+        let left = Line::from(vec![Span::styled("tlp", bold()), Span::raw(":")]);
+        let right = [Line::from("abcdef"), Line::from(Span::styled("g", dim()))];
+        let rows = grid_row(&left, &right, 5, 2, 10);
+        assert_eq!(
+            rows.iter().map(plain).collect::<Vec<_>>(),
+            ["tlp:   abc", "       def", "       g"]
+        );
+        assert_eq!(rows[0].spans[0], Span::styled("tlp", bold()));
+        assert_eq!(rows[2].spans[1], Span::styled("g", dim()));
+        // Nothing on the right: the label alone, its column filled.
+        let rows = grid_row(&left, &[], 5, 2, 10);
+        assert_eq!(rows.iter().map(plain).collect::<Vec<_>>(), ["tlp:   "]);
     }
 }

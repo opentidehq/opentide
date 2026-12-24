@@ -135,6 +135,8 @@ pub struct Slot {
     pub displaced: Vec<Held>,
     /// What was found in conflict there.
     pub duplicates: Vec<Held>,
+    /// The policies a Sysdig rule was put in beside the shard, by its id.
+    pub joined: Vec<Held>,
 }
 
 /// A record: its places, by index.
@@ -278,7 +280,14 @@ fn listed(draw: &mut Draw<'_, '_>) -> Vec<Held> {
     list
 }
 
-fn slot(draw: &mut Draw<'_, '_>) -> Slot {
+/// Whether the place *at* of a record of *places* has `joined`: a tenant of
+/// Sysdig's.
+fn joins(at: usize, places: usize) -> bool {
+    places == PLACES && place(at).0 == SYSDIG
+}
+
+/// A place, with what its rule joined when it *joins* policies.
+fn slot(draw: &mut Draw<'_, '_>, joins: bool) -> Slot {
     Slot {
         binding: if draw.chance(5, 6) {
             Some((held(draw), changes(draw)))
@@ -287,6 +296,7 @@ fn slot(draw: &mut Draw<'_, '_>) -> Slot {
         },
         displaced: listed(draw),
         duplicates: listed(draw),
+        joined: if joins { listed(draw) } else { Vec::new() },
     }
 }
 
@@ -294,7 +304,10 @@ fn slot(draw: &mut Draw<'_, '_>) -> Slot {
 pub fn side(draw: &mut Draw<'_, '_>, places: usize) -> Side {
     let count = number(draw, 1, 4);
     (0..count)
-        .map(|_| (draw.below(places), slot(draw)))
+        .map(|_| {
+            let at = draw.below(places);
+            (at, slot(draw, joins(at, places)))
+        })
         .collect()
 }
 
@@ -355,13 +368,13 @@ pub fn related(draw: &mut Draw<'_, '_>, base: &Side, places: usize) -> Side {
             3 => rebound(draw, held),
             1 => set_aside(held),
             1 => emptied(draw, held),
-            else 1 => slot(draw),
+            else 1 => slot(draw, joins(*place, places)),
         );
         out.insert(*place, next);
     }
     if draw.chance(1, 3) {
         let place = draw.below(places);
-        let fresh = slot(draw);
+        let fresh = slot(draw, joins(place, places));
         out.entry(place).or_insert(fresh);
     }
     out
@@ -416,6 +429,18 @@ pub fn held_json(platform: usize, held: &Held) -> Value {
     object
 }
 
+/// `held` as `joined` keeps it: a Sysdig rule and one policy or more, of its
+/// own three.
+fn joined_json(held: &Held) -> Value {
+    let id = PLATFORMS[SYSDIG].1[held.id];
+    let policies = match held.beside {
+        0 => json!([3]),
+        1 => json!([2, 3]),
+        _ => json!([2]),
+    };
+    json!({"id": id, "name": format!("Rule {id}"), "policies": policies})
+}
+
 /// `value` under `platform` and `tenant` of `section`.
 fn put(section: &mut Map<String, Value>, platform: &str, tenant: &str, value: Value) {
     let tenants = section
@@ -435,11 +460,11 @@ pub const PLACES: usize = PLATFORMS.len() * TENANTS.len();
 
 /// `side` as a deployment record, or `None` when it holds nothing. A platform
 /// that keeps no id has no `displaced`, and does not list the address it
-/// binds.
+/// binds. Only Sysdig has `joined`, each entry with a policy.
 #[must_use]
 pub fn deployment_json(side: &Side) -> Option<Value> {
     let (mut platforms, mut changes) = (Map::new(), Map::new());
-    let (mut displaced, mut duplicates) = (Map::new(), Map::new());
+    let (mut displaced, mut duplicates, mut joined) = (Map::new(), Map::new(), Map::new());
     for (at, slot) in side {
         let (platform, tenant) = place(*at);
         let (name, tenant) = (PLATFORMS[platform].0, TENANTS[tenant]);
@@ -463,6 +488,10 @@ pub fn deployment_json(side: &Side) -> Option<Value> {
                 put(section, name, tenant, list.into());
             }
         }
+        if platform == SYSDIG && !slot.joined.is_empty() {
+            let list: Vec<Value> = slot.joined.iter().map(joined_json).collect();
+            put(&mut joined, name, tenant, list.into());
+        }
     }
     let mut out = json!({
         "schema": "inflight.deployment::1.0",
@@ -470,12 +499,17 @@ pub fn deployment_json(side: &Side) -> Option<Value> {
         "platforms": platforms,
         "changes": changes,
     });
-    for (name, section) in [("displaced", &displaced), ("duplicates", &duplicates)] {
+    for (name, section) in [
+        ("displaced", &displaced),
+        ("duplicates", &duplicates),
+        ("joined", &joined),
+    ] {
         if !section.is_empty() {
             out[name] = section.clone().into();
         }
     }
-    let holds = !(platforms.is_empty() && displaced.is_empty() && duplicates.is_empty());
+    let empty = [&platforms, &displaced, &duplicates, &joined];
+    let holds = !empty.iter().all(|section| section.is_empty());
     holds.then_some(out)
 }
 
@@ -646,6 +680,7 @@ pub fn broken(draw: &mut Draw<'_, '_>, value: &Value) -> String {
         1 => with(value, "object_uuid", 7.into()).replace("\"tenant\": \"", "\"tenant\": \" "),
         1 => with(value, "displaced", json!([])),
         1 => with(value, "duplicates", json!({})),
+        1 if value.get("platforms").is_some() => with(value, "joined", json!({})),
         else 1 => with(value, "entries", json!({})).replace("\"platforms\": {", "\"platforms\": [{"),
     )
 }
@@ -956,7 +991,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("inflight.rs"),
-            0xa4d3_1348_5524_66d2,
+            0xfe67_1340_496e_8ebf,
             |written| {
                 for seed in 0..900 {
                     written.add(&everything(&spread(seed)));
@@ -974,7 +1009,7 @@ mod tests {
     fn a_clean_file_reads_back_and_a_broken_one_is_refused() {
         type Reader = fn(&str) -> Result<String, String>;
         let mut seen = [[0; 3]; 3];
-        for seed in 0..1_500 {
+        for seed in 0..2_000 {
             with_draw(&spread(seed), |draw| {
                 let deployment = side(draw, PLACES);
                 let keyed = side(draw, FALCO_KEYS.len());
@@ -1118,11 +1153,13 @@ mod tests {
             binding: Some((id(1), Vec::new())),
             displaced: vec![id(3)],
             duplicates: vec![id(0), id(1), id(2)],
+            joined: vec![id(1)],
         };
         let aside = set_aside(&slot);
         assert_eq!(aside.binding, None);
         assert_eq!(aside.displaced, slot.displaced);
         assert_eq!(aside.duplicates, slot.duplicates);
+        assert_eq!(aside.joined, slot.joined);
         assert_eq!(set_aside(&aside), aside);
     }
 }

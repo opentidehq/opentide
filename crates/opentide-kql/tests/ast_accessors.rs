@@ -8,12 +8,14 @@
 //! [`ACCESSORS`] lists them; `the_list_names_every_accessor` checks it against
 //! the generated file, so a grammar change cannot leave one out.
 
+#[path = "../../testdata/corpus_files.rs"]
+mod corpus_files;
+
 use opentide_kql::ast::*;
 use opentide_kql::inspect::{accessor_visits, tree};
 use opentide_kql::{SyntaxNode, SyntaxToken};
 use opentide_parse::ast::{AstChildren, AstNode};
 use opentide_parse::conformance::{Visits, assert_accessors};
-use std::path::{Path, PathBuf};
 
 /// What an accessor returned: the elements it reached, with their parents.
 trait Reached {
@@ -196,7 +198,7 @@ accessors! {
         LookupOperator => [lookup_token, operator_options, tabular_source, on_token, exprs, comma_token],
         TakeOperator => [take_token, count],
         LimitOperator => [limit_token, count],
-        TopOperator => [top_token, hint_options, count, by_token, sort_items, comma_token],
+        TopOperator => [top_token, hint_options, count, by_token, sort_item],
         CountOperator => [count_token],
         MvExpandOperator => [name, mv_options, mv_expand_items, comma_token, limit_token, limit],
         MvApplyOperator => [keyword, mv_options, mv_expand_items, comma_token, limit_token, limit, on_token, l_paren_token, subquery, r_paren_token],
@@ -211,7 +213,7 @@ accessors! {
         FacetOperator => [facet_token, by_token, columns, comma_token, with_token, l_paren_token, subquery, r_paren_token, operator],
         PartitionOperator => [partition_token, hint_options, by_token, column, in_token, expr, l_paren_token, subquery, r_paren_token, l_curly_token, tabular_expression, r_curly_token],
         ScanOperator => [scan_token, operator_options, order_token, by_token, sort_items, comma_token, partition_token, exprs, declare_token, l_paren_token, parameters, r_paren_token, with_token, scan_steps],
-        SerializeOperator => [serialize_token, column_items, comma_token],
+        SerializeOperator => [serialize_token, operator_options, column_items, comma_token],
         AsOperator => [as_token, hint_options, name],
         TopHittersOperator => [keyword, count, of_token, value, top_hitters_by],
         ReduceOperator => [reduce_token, operator_options, by_token, value, with_token, comma_token],
@@ -266,7 +268,6 @@ accessors! {
         GraphToTableItem => [kind, as_token, alias, operator_options],
         OrExpr => [exprs, or_token],
         AndExpr => [exprs, and_token],
-        NotExpr => [not_token, operand],
         ComparisonExpr => [lhs, op, matches_token, regex_token, rhs],
         InExpr => [lhs, op, set],
         BetweenExpr => [lhs, op, range],
@@ -295,28 +296,12 @@ accessors! {
 /// Every `.kql` file under `crates/testdata`; a corpus file's tag line is a
 /// KQL comment, so the text is parsed whole.
 fn corpus() -> Vec<String> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|e| e == "kql") {
-                out.push(path);
-            }
-        }
-    }
-    let mut paths = Vec::new();
-    walk(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
-        &mut paths,
-    );
-    paths.sort();
-    paths
+    corpus_files::corpus("kql", 300)
         .iter()
-        .map(|path| std::fs::read_to_string(path).unwrap_or_default())
+        .map(|path| {
+            std::fs::read_to_string(path)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+        })
         .collect()
 }
 

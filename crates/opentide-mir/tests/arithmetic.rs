@@ -3,10 +3,9 @@
 //! Verus: out of scope (rule 1): tests
 
 use opentide_mir::{
-    Bits, Operation, Value, absolute, arithmetic, bin, bits, ceil, divide, floor, list_sum, modulo,
-    power, round, same_key,
+    Bits, Operation, Value, absolute, arithmetic, bits, ceil, divide, floor, power, round, same_key,
 };
-use opentide_semantics::words::{Half, Quotient, Whole};
+use opentide_semantics::words::{Half, Quotient};
 
 const SECOND: i64 = 1_000_000_000;
 
@@ -167,29 +166,6 @@ fn a_quotient_is_rounded_as_asked() {
 }
 
 #[test]
-fn a_remainder_is_what_the_processor_gives() {
-    let mut numbers = Numbers(0xdead_beef);
-    let mut last = 1.0;
-    for _ in 0..1500 {
-        let a = numbers.double(last);
-        let b = numbers.double(a);
-        last = b;
-        if b == 0.0 {
-            continue;
-        }
-        // The processor's remainder is exact, and the one towards zero.
-        let left = modulo(&real(a), &real(b), Whole::Truncate);
-        assert!(same(&left, a % b), "{a:e} % {b:e}");
-    }
-    let is = |a, b, how| whole(&modulo(&Value::Int(a), &Value::Int(b), how));
-    assert_eq!(is(-7, 2, Whole::Floor), Some(('i', 1)));
-    assert_eq!(is(-7, 2, Whole::Truncate), Some(('i', -1)));
-    assert_eq!(is(7, -2, Whole::Floor), Some(('i', -1)));
-    assert_eq!(is(i64::MIN, -1, Whole::Floor), Some(('i', 0)));
-    assert_eq!(is(1, 0, Whole::Floor), None);
-}
-
-#[test]
 fn a_number_is_rounded_from_its_exact_value() {
     let is = |v, digits, to, half| same(&round(&real(v), half, digits), to);
     assert!(is(1.115, 2, 1.11, Half::Away));
@@ -236,58 +212,10 @@ fn whole_numbers_around_a_value() {
 }
 
 #[test]
-fn a_bin_starts_at_its_origin() {
-    let is = |v, w, o| whole(&bin(&Value::Int(v), &Value::Int(w), &Value::Int(o)));
-    assert_eq!(is(-1, 5, 0), Some(('i', -5)));
-    assert_eq!(is(12, 5, 3), Some(('i', 8)));
-    assert_eq!(is(12, 0, 3), None);
-    assert_eq!(is(i64::MIN, 3, 0), None);
-    let (at, long) = (|n| Value::Time(n), |n| Value::Duration(n));
-    assert_eq!(whole(&bin(&at(65), &long(60), &at(0))), Some(('t', 60)));
-    assert_eq!(whole(&bin(&at(65), &long(60), &long(0))), None);
-    assert!(same(&bin(&real(0.7), &real(0.25), &Value::Int(0)), 0.5));
-    assert!(same(&bin(&real(-0.1), &real(0.25), &Value::Int(0)), -0.25));
-    assert!(same(&bin(&real(1e300), &real(1e300), &real(0.0)), 1e300));
-}
-
-#[test]
 fn bits_are_of_whole_numbers() {
     let is = |op, a: &Value, b| whole(&bits(op, a, &Value::Int(b)));
     assert_eq!(is(Bits::And, &real(6.0), 3), Some(('i', 2)));
     assert_eq!(is(Bits::Or, &Value::Str("6".to_owned()), 3), Some(('i', 7)));
     assert_eq!(is(Bits::Xor, &Value::Int(-1), 1), Some(('i', -2)));
     assert_eq!(is(Bits::And, &real(6.5), 3), None);
-}
-
-#[test]
-fn a_sum_does_not_depend_on_its_order() {
-    let of = |all: &[f64]| list_sum(&all.iter().map(|v| real(*v)).collect());
-    assert!(same(&of(&[0.1, 0.2, 0.3]), 0.6));
-    assert!(same(&of(&[1e16, 1.0, -1e16]), 1.0));
-    assert!(same(&of(&[1e308, 1e308, -1e308]), 1e308));
-    assert!(matches!(of(&[1e308, 1e308]), Value::Missing));
-    let mut numbers = Numbers(4242);
-    for _ in 0..200 {
-        let mut all: Vec<f64> = (0..12).map(|_| numbers.double(1.0) / 16.0).collect();
-        let one = of(&all);
-        all.reverse();
-        all.swap(2, 9);
-        assert!(same_key(&one, &of(&all)));
-    }
-    let mixed = |all: Vec<Value>| whole(&list_sum(&all));
-    assert_eq!(
-        mixed(vec![Value::Int(i64::MAX), Value::Int(1), Value::Int(-1)]),
-        Some(('i', i64::MAX))
-    );
-    assert_eq!(
-        mixed(vec![Value::Duration(2), Value::Duration(3)]),
-        Some(('d', 5))
-    );
-    assert_eq!(mixed(vec![Value::Time(2)]), None);
-    assert_eq!(mixed(vec![Value::Int(2), Value::Duration(3)]), None);
-    assert_eq!(
-        mixed(vec![Value::Str("2".to_owned()), Value::Int(3)]),
-        Some(('i', 5))
-    );
-    assert_eq!(mixed(vec![]), None);
 }

@@ -1207,3 +1207,63 @@ fn a_completion_is_never_listed_as_plain_text() {
         assert_eq!(item["kind"], kind, "{extension}: {item}");
     }
 }
+
+/// A YARA fault the HarfangLab model and the engine both find is shown once,
+/// under the engine's code, as `validate` shows it (#4772): on an open
+/// document and on an `opentide/analyze` of its text.
+#[test]
+fn a_harfanglab_yara_fault_is_shown_once() {
+    let rule = |signature: &str| {
+        format!(
+            "name: HarfangLab YARA rule
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000097
+  schema: rule::1.0
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+description: A HarfangLab rule.
+configurations:
+  harfanglab:
+    enabled: true
+    status: STAGING
+    yara:
+      signature: |
+{signature}"
+        )
+    };
+    let one = "        rule A { meta: context = \"file\" strings: $a = \"x1y2\" condition: $a }\n";
+    for (code, signature) in [
+        (
+            "yara_include",
+            format!("        include \"other.yar\"\n{one}"),
+        ),
+        (
+            "yara_empty_signature",
+            "        private rule A { condition: true }\n".to_owned(),
+        ),
+        ("yara_duplicate_rule", format!("{one}{one}")),
+    ] {
+        let mut session = start(Value::Null);
+        let uri = "objects/rules/harfanglab-yara.yaml";
+        let text = rule(&signature);
+        let faults = |diagnostics: &[Value]| -> Vec<String> {
+            codes(diagnostics)
+                .into_iter()
+                .filter(|c| c.starts_with("yara_") || *c == "schema_validation")
+                .map(str::to_owned)
+                .collect()
+        };
+        let opened = open(&mut session, uri, "opentide-yaml", &text);
+        assert_eq!(faults(&opened), [code], "{opened:#?}");
+        let analyzed = request(
+            &mut session,
+            2,
+            "opentide/analyze",
+            json!({ "uri": uri, "text": text }),
+        );
+        let analyzed = analyzed["diagnostics"].as_array().unwrap();
+        assert_eq!(faults(analyzed), [code], "{analyzed:#?}");
+    }
+}

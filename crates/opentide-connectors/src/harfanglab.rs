@@ -7,10 +7,10 @@
 //! ([`yara`]); a delete goes to the endpoint of the rule's kind ([`Client`]).
 //! Each rule's kind picks its endpoint: every tenant takes Sigma rules and
 //! YARA files (platform-harfanglab 1.6). A query reads one telemetry source filtered by
-//! `field=value` words ([`parse_telemetry_query`]). HarfangLab has no live
-//! validation (`supported: false`) and no query language for a rule:
-//! `opentide query` runs a telemetry search, never a rule's query (no
-//! `--rule`).
+//! `field=value` words ([`parse_telemetry_query`]). A Sigma rule is checked on
+//! the tenant by a dry run of its create, a YARA file never ([`live_check`]).
+//! No query language runs a rule: `opentide query` runs a telemetry search,
+//! never a rule's query (no `--rule`).
 //!
 //! The rule bodies are `opentide-compile`'s (`harfanglab::compile`), as
 //! bytes. Deployment state holds a YARA file's id; a Sigma rule keeps none.
@@ -25,6 +25,7 @@
 
 pub mod compare;
 pub mod leftover_yara;
+pub mod live_check;
 mod retire;
 pub mod yara;
 
@@ -32,13 +33,14 @@ use compare::Compared;
 
 use opentide_compile::Json;
 use opentide_compile::json::Object;
+use opentide_workspace::state::delete::{DeletePermit, Identity};
 use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
-    BoxFuture, DeployOutcome, DeployRequest, Deployer, Operation, Platform, Prober, QueryOutcome,
-    QueryRequest, QueryRunner, Retired, Row, SetupFinding, StagedDelete, TenantContext, TimeWindow,
-    columns_of, flatten, probe_verdict,
+    BoxFuture, Completeness, DeployOutcome, DeployRequest, Deployer, Operation, Platform, Prober,
+    QueryOutcome, QueryRequest, QueryRunner, Retired, Row, SetupFinding, StagedDelete,
+    TenantContext, TimeWindow, columns_of, flatten, kept_delete, probe_verdict,
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
@@ -47,7 +49,7 @@ use crate::retry::RetryPolicy;
 use vstd::prelude::*;
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "harfanglab";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Harfanglab.as_str();
 
 /// The Sigma rules endpoint, after the tenant's URL.
 const SIGMA: &str = "/api/data/threat_intelligence/SigmaRule/";
@@ -189,6 +191,24 @@ pub fn check_filters(given: &[(String, String)], listed: Option<&[String]>) -> F
     } else {
         FilterCheck::NotListed(missing)
     }
+}
+
+/// The warning of a search that found nothing with a `*` in a filter's value, naming each such
+/// filter: the tenant compares the value as it is, so a `*` meant as a wildcard matches nothing
+/// (`commandline=*a*` answered no row on a 6.3.25 tenant, #4216, #4671). `None` without one.
+fn starred(filters: &[(String, String)]) -> Option<String> {
+    let names: Vec<&str> = filters
+        .iter()
+        .filter(|(_, value)| value.contains('*'))
+        .map(|(field, _)| field.as_str())
+        .collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "no row matched, and the value of {} has a `*`: HarfangLab's telemetry API does not \
+             read it as a wildcard, so give the whole value",
+            names.join(", ")
+        )
+    })
 }
 
 /// How a HarfangLab tenant is reached when nothing else says: 120 s and
@@ -868,13 +888,26 @@ impl<'a> Client<'a> {
         )
     }
 
-    /// Deletes the rule *rule_id* of *kind*: `true` for a 200 or 204 (it was
+    /// The `DELETE` of the rule of *kind* *permit* is for.
+    async fn send_delete(
+        &self,
+        kind: Kind,
+        permit: DeletePermit,
+    ) -> Result<Answer, ConnectorError> {
+        let url = self.rule_url(kind, &permit.spend())?;
+        self.send(self.request(crate::transport::Method::DELETE, &url)?)
+            .await
+    }
+
+    /// Deletes the rule of *kind* *permit* is for: `true` for a 200 or 204 (it was
     /// deleted), `false` for the vendor's own 404 (the tenant does not hold it).
-    pub async fn delete_rule(&self, kind: Kind, rule_id: &str) -> Result<bool, ConnectorError> {
-        let url = self.rule_url(kind, rule_id)?;
-        let answer = self
-            .send(self.request(crate::transport::Method::DELETE, &url)?)
-            .await?;
+    pub async fn delete_rule(
+        &self,
+        kind: Kind,
+        permit: DeletePermit,
+    ) -> Result<bool, ConnectorError> {
+        let rule_id = permit.id().to_owned();
+        let answer = self.send_delete(kind, permit).await?;
         if matches!(answer.status, 200 | 204) {
             return Ok(true);
         }
@@ -997,6 +1030,37 @@ impl<'a> Client<'a> {
             .await
     }
 
+    /// A telemetry search answered with *answer*, not a `200`: a `401` or a
+    /// `403` is the token's ([`crate::error::refuses_credential`]), any other
+    /// a refusal of the search.
+    fn search_failure(&self, answer: &Answer) -> ConnectorError {
+        let tenant = &self.cx.tenant.label.tenant;
+        let status = answer.status;
+        let detail = answer
+            .not_json_detail()
+            .or_else(|| Some(answer.text_head(500)).filter(|text| !text.is_empty()));
+        if crate::error::refuses_credential(status) {
+            let said = detail
+                .map(|detail| format!(": {detail}"))
+                .unwrap_or_default();
+            return ConnectorError::authentication(
+                PLATFORM,
+                tenant,
+                Some(status),
+                format!(
+                    "HarfangLab tenant {tenant} refused the telemetry search (HTTP {status}): \
+                     check the API token and its permissions{said}"
+                ),
+            );
+        }
+        refused(
+            self.cx,
+            Some(status),
+            format!("HarfangLab refused the telemetry search on {tenant} (HTTP {status})"),
+            detail,
+        )
+    }
+
     /// A telemetry search: the source's filters, the window, newest first, one row past
     /// the limit.
     pub async fn telemetry(
@@ -1049,18 +1113,7 @@ impl<'a> Client<'a> {
             .await?;
         let tenant = &self.cx.tenant.label.tenant;
         if answer.status != 200 {
-            let detail = answer
-                .not_json_detail()
-                .or_else(|| Some(answer.text_head(500)).filter(|text| !text.is_empty()));
-            return Err(refused(
-                self.cx,
-                Some(answer.status),
-                format!(
-                    "HarfangLab refused the telemetry search on {tenant} (HTTP {})",
-                    answer.status
-                ),
-                detail,
-            ));
+            return Err(self.search_failure(&answer));
         }
         let Some(Found {
             rows,
@@ -1068,16 +1121,26 @@ impl<'a> Client<'a> {
             filters: listed,
         }) = search_of(&answer)
         else {
-            return Err(refused(
-                self.cx,
-                // The answer was a `200`: it is the client's finding that it
-                // is not the search's JSON.
-                None,
+            return Err(crate::completeness::not_understood(
+                PLATFORM,
+                tenant,
                 format!("HarfangLab did not answer the telemetry search on {tenant} with JSON"),
                 answer.not_json_detail(),
             ));
         };
-        let warnings = self.confirm_filters(source, filters, listed);
+        if crate::completeness::listing(&answer.body, "/results", serde_json::Value::is_object)
+            .is_none()
+        {
+            return Err(crate::completeness::unanswered(
+                PLATFORM,
+                tenant,
+                "HarfangLab",
+            ));
+        }
+        let mut warnings = self.confirm_filters(source, filters, listed);
+        if rows.is_empty() {
+            warnings.extend(starred(filters));
+        }
         let truncated =
             rows.len() > request.limit || count.is_some_and(|count| count > request.limit);
         let kept: Vec<Row> = rows.into_iter().take(request.limit).collect();
@@ -1086,8 +1149,12 @@ impl<'a> Client<'a> {
             rows: kept,
             truncated,
             warnings,
+            // A telemetry search has no signal of an incomplete answer
+            // opentide knows.
+            completeness: Completeness::Complete,
+            vendor_query_id: None,
+            sent: None,
             language: Some("telemetry".to_owned()),
-            ..QueryOutcome::default()
         })
     }
 
@@ -1513,7 +1580,16 @@ impl Deployer for HarfangLab {
             let mut warnings = Vec::new();
             let mut left = Vec::new();
             if request.operation == Operation::Delete {
-                gone = !client.delete_rule(kind, &request.rule_id).await?;
+                // A Sigma rule's id is the rule's uuid, the address opentide derives.
+                let id = request.rule_id.as_str();
+                let permit = match request.cleared().permit(id, Identity::Proven) {
+                    Ok(permit) => permit,
+                    Err(why) => {
+                        let tenant = &cx.tenant.label.tenant;
+                        return kept_delete("HarfangLab rule", id, (tenant, None), why);
+                    }
+                };
+                gone = !client.delete_rule(kind, permit).await?;
             } else {
                 client.put_sigma_rule(&request.rule_id, &rule).await?;
                 // A YARA file of this uuid in the run's listing (harfanglab-1.0 1.23, #4369).
@@ -1529,6 +1605,7 @@ impl Deployer for HarfangLab {
             Ok(DeployOutcome {
                 id_change: None,
                 sysdig: None,
+                sysdig_beside: None,
                 events,
                 remote_id: None,
                 operation: request.operation,
@@ -1625,6 +1702,10 @@ impl Platform for HarfangLab {
     }
 
     fn prober(&self) -> Option<&dyn Prober> {
+        Some(self)
+    }
+
+    fn live_validator(&self) -> Option<&dyn crate::connector::LiveValidator> {
         Some(self)
     }
 

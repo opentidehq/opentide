@@ -42,15 +42,11 @@ would be a hole in this one.
 | `as_text`, `numeral` | a value as text: `as_text`; the number a value is or its text writes |
 | `big`, `nearest`, `ratio` | whole numbers of any size; the double nearest to a fraction of them, computed and proved, not taken from the processor; numbers as exact fractions, and how those round |
 | `arithmetic` | `arithmetic` (add, subtract, multiply) and `divide`, of numbers, times and durations |
-| `leftover`, `remains` | what a division leaves, of numbers of any size; `modulo` and `bin` |
+| `leftover` | what a division leaves, of numbers of any size |
 | `cast` | a value as another type |
-| `dates`, `printed` | dates in UTC, and numbers in a base, a width and so many decimals |
-| `members` | a value's elements and names: `get`, `entries`, lists put together or side by side, the first, the least |
-| `sums`, `lists` | sums and means, exact in any order; order, repeats, extremes and slices of lists |
-| `texts`, `wording` | lengths, parts, joins, splits and replacements of characters, and the functions of values on them |
 | `sized` | whole numbers from others: `absolute`, `floor`, `ceil`, `round`, `power` of whole numbers, `bits` |
 | `matching` | texts that start with, end with or contain another, or match a pattern with wildcards, in time that grows with the text's length times the pattern's |
-| `compared`, `tested` | one value with one other: `compare`; a whole test, its options taken: `test`. `None` where the letter case needs Unicode's tables, which have no proved kernel yet |
+| `compared` | one value with one other: `compare`. `None` where the letter case needs Unicode's tables, which have no proved kernel yet |
 | `check` | all of it together: `check`, `Fault` (M3) |
 
 ## Invariants
@@ -66,7 +62,6 @@ would be a hole in this one.
   use its contract.
 - A default whose type is part of the recursion (`Reach`, a list of terms) comes from a function
   with a contract (`whole_run`, `no_terms`): written in place, its view is not unfolded.
-
 - A proof over the whole module goes by a lemma that `hide`s what it does not need, and a loop by a
   small function of its own: `check`'s functions run into the solver's limit otherwise.
 
