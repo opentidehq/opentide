@@ -1085,10 +1085,11 @@ fn check_literal_wildcard(
                 && bytes.get(i + 1) != Some(&b'\\')
         });
         if wild {
-            let suggestion = if operator.starts_with("in") {
-                ":"
-            } else {
-                "like"
+            // `like` under `!=` would drop the negation (#4681).
+            let suggestion = match operator.as_str() {
+                "!=" => "not … like",
+                "==" => "like",
+                _ => ":",
             };
             out.push(
                 Diagnostic::warning(
