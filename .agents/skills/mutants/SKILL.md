@@ -211,7 +211,7 @@ mutants` with `$CARGO` set to `scripts/ci/mutants-spec-cargo.sh`, which runs the
 mutated crate (`cargo run -p xtask-verus -- -p <crate>`) before the tests. A mutant that no
 longer verifies is caught, **one that verifies and passes the tests is missed: a spec gap**, in an
 issue titled "Spec gap: ..." labelled `mutants`, with its own key marker (`spec-gap-keys`). A
-mutant costs its crate's proving time (`tests/bench/verus.toml`) plus its tests, so the plan seeds
+mutant costs its crate's proving time (`[seconds]` in `tests/bench/verus.toml`) plus its tests, so the plan seeds
 each crate's cost from both. By hand: set `OPENTIDE_REAL_CARGO="$(command -v cargo)"` and
 `CARGO="$PWD/scripts/ci/mutants-spec-cargo.sh"`, with Verus on `PATH`
 (`scripts/verus-install.sh`), and run `cargo-mutants mutants --in-place -p <crate> -f <file>` (the
