@@ -1,6 +1,8 @@
 //! `list_exclusions` and `explain_exclusions`: what `opentide exclusions
 //! list` and `explain` answer ([`crate::commands::exclusions`]), from the
 //! workspace alone.
+//!
+//! Verus: out of scope (rule 4): reads the tool's arguments and hands the workspace to the commands' rows
 
 use opentide_compile::Owned;
 use opentide_workspace::Workspace;
