@@ -156,6 +156,22 @@ impl<R: Ruled> Run<'_, '_, '_, '_, '_, R> {
         })
     }
 
+    /// [`keep_bound`](Self::keep_bound) for the rule that the shard of *uuid*
+    /// binds on another tenant of the backend, by its id, where the record or
+    /// the shard binds another copy here: a copy that is gone is looked up by its
+    /// marker, and the lookup may find production's rule. Sysdig, which finds a
+    /// rule by its name, asks for itself.
+    fn keep_elsewhere(&self, uuid: &str) -> Option<(String, DeployWarning)> {
+        if !self.adopts || self.platform == opentide_workspace::state::sysdig::PLATFORM {
+            return None;
+        }
+        self.sender
+            .with_planning(|planning| {
+                planning.kept_elsewhere(&OsFs, uuid, self.platform, self.tenant)
+            })
+            .map(|(id, kept)| (id, DeployWarning::new(kept.code, kept.message)))
+    }
+
     /// [`keep_bound`](Self::keep_bound) while no shard binds the rule *uuid*
     /// and production may have deployed it
     /// ([`unwritten_production`](opentide_compile::state_plan::Settings::unwritten_production)):
@@ -280,7 +296,10 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
                     None => request.with_unwritten_bound(self.unwritten_bound(uuid)),
                 }
             }
-            None => out.request,
+            None => match self.keep_elsewhere(uuid).filter(|_| out.stored.is_some()) {
+                Some((id, warning)) => out.request.keeping_bound(warning).with_shard_bound(id),
+                None => out.request,
+            },
         };
         // deployment 1.20: on a tenant that accepts RELEASE, a run that
         // cannot persist state takes a gone binding for no binding, and does

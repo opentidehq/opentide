@@ -2185,6 +2185,36 @@ fn stop_kept(tenant: &str, id: &str, bound: bool) -> DeployWarning {
     )
 }
 
+/// Whether *request* must leave the rule *id* in place, and its stop bound with
+/// it. The rest of the update is sent.
+///
+/// Row 3c (deployment-state 1.45): the rule production's binding names keeps
+/// its id in a run that cannot persist state, as does any rule while
+/// production's binding is not written, and any found by its marker: the shard
+/// this run reads may be older than production's rule (#4895). For the same
+/// reason a rule recorded under another id than the shard's is the change's own
+/// only while the tenant holds the shard's.
+///
+/// # Errors
+///
+/// The shard's rule cannot be read: nothing was sent.
+async fn keeps_its_id(
+    session: &Session<'_>,
+    request: &DeployRequest,
+    id: &str,
+) -> Result<bool, DeployError> {
+    if request.keep_bound.is_none() {
+        return Ok(false);
+    }
+    let by_marker = request.adopt || id != request.rule_id;
+    match request.shard_bound.as_deref() {
+        Some(bound) if bound != id && !by_marker => {
+            Ok(session.read_before_update(bound).await?.is_none())
+        }
+        _ => Ok(true),
+    }
+}
+
 /// *request* sent to *target* (the rule found by its marker, or a create):
 /// what [`Deployer::deploy`] reports. A recorded rule the tenant does not
 /// hold is [`Sent::Gone`], nothing written: [`adopt::deploy`] looks it up by
@@ -2233,16 +2263,11 @@ async fn apply(
             }
             let body = update_body(&request.body, &id);
             let recreated = held.as_ref().and_then(|held| recreation(&body, held));
-            // Row 3c (deployment-state 1.45): the rule production's binding
-            // names keeps its id in a run that cannot persist state, as does
-            // any rule while production's binding is not written. The rest of
-            // the update is sent; the stop bound stays.
-            let kept = recreated.is_some()
-                && request.keep_bound.is_some()
-                && (request.shard_bound.as_deref()).is_none_or(|bound| bound == id);
+            let kept = recreated.is_some() && keeps_its_id(session, request, &id).await?;
             if kept {
                 let tenant = &session.cx.tenant.label.tenant;
-                warnings.push(stop_kept(tenant, &id, request.shard_bound.is_some()));
+                let is_bound = request.shard_bound.as_deref() == Some(id.as_str());
+                warnings.push(stop_kept(tenant, &id, is_bound));
             }
             if let Some(create) = recreated.filter(|_| !kept) {
                 // A stop bound the block no longer sets cannot be cleared by
