@@ -12,8 +12,10 @@ use std::sync::Arc;
 
 use opentide_compile::Json;
 use opentide_compile::write_back::{
-    Finding, GateOptions, Kind, Options, State, apply, apply_to_copy, expressible, plan,
+    Finding, GateOptions, Kind, Options, State, apply, apply_to_copy, compiles_exclusions,
+    expressible, plan,
 };
+use opentide_schema::platforms::PlatformId;
 use opentide_workspace::{FileSystem, MemoryFs, Options as WsOptions, RootOptions, Workspace};
 
 const SENTINEL: &str = "/ws/objects/rules/rule-0001-sentinel-kql.yaml";
@@ -2409,6 +2411,36 @@ fn a_defender_query_with_exclusions_is_compiled_from_parts() {
     let write_back = plan(&ws, &[finding], &options());
     assert_eq!(codes(&write_back), ["compiled_from_parts"]);
     assert!(write_back.files().is_empty());
+}
+
+/// Every platform whose exclusions compile into its query never writes a held
+/// query back over a rule that may have them: the compiled text would become
+/// the rule's.
+#[test]
+fn no_platform_writes_a_query_with_compiled_exclusions_back() {
+    let held = [
+        ("sentinel", "properties.query"),
+        ("microsoft_defender", "queryCondition.queryText"),
+        ("splunk", "search"),
+        ("carbon_black_cloud", "iocs_v2.default.values[0]"),
+        ("graylog", "config.query"),
+        ("datadog", "queries[0].query"),
+        ("elastic", "query"),
+    ];
+    for platform in PlatformId::ALL {
+        if !opentide_compile::exclusions::compiles(platform) {
+            continue;
+        }
+        let (_, path) = held
+            .iter()
+            .find(|(name, _)| *name == platform.as_str())
+            .unwrap_or_else(|| panic!("{}: its held query is not listed", platform.as_str()));
+        assert!(
+            compiles_exclusions(platform.as_str(), path),
+            "{}: {path}",
+            platform.as_str()
+        );
+    }
 }
 
 #[test]

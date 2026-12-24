@@ -1,0 +1,1 @@
+- **`drift --fix` toward the repository never writes compiled exclusions into a rule.** A Splunk, Graylog, Carbon Black Cloud or Datadog query that may hold compiled exclusions is now `compiled_from_parts`, as a Sentinel or Defender query is: writing it back would have made the exclusions part of the rule's own query ([#4459](https://github.com/opentidehq/opentide/issues/4459)).
