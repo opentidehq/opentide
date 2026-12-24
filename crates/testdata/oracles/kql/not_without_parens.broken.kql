@@ -1,0 +1,2 @@
+SecurityEvent
+| where not Account == "x"

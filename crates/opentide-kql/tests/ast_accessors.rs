@@ -268,7 +268,6 @@ accessors! {
         GraphToTableItem => [kind, as_token, alias, operator_options],
         OrExpr => [exprs, or_token],
         AndExpr => [exprs, and_token],
-        NotExpr => [not_token, operand],
         ComparisonExpr => [lhs, op, matches_token, regex_token, rhs],
         InExpr => [lhs, op, set],
         BetweenExpr => [lhs, op, range],

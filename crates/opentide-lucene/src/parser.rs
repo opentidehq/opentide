@@ -149,6 +149,8 @@ struct List {
     clauses: usize,
     /// Whether an operator was read and a clause must follow.
     pending: bool,
+    /// Whether nothing was read yet: a group that closes so is `()`.
+    empty: bool,
     group: Option<(Marker, Wrap)>,
 }
 
@@ -161,12 +163,18 @@ fn query(p: &mut Parser<'_>) {
         m: p.start(),
         clauses: 0,
         pending: false,
+        empty: true,
         group: None,
     }];
     while let Some(list) = stack.last_mut() {
         let in_group = list.group.is_some();
         if p.at_eof() || (in_group && at(p, K::RParen)) {
             let Some(list) = stack.pop() else { break };
+            // `( )`: Lucene wants a clause in a group (#4790). An unclosed
+            // one is reported by `close_group`.
+            if list.empty && !p.at_eof() {
+                p.error(MISSING_CLAUSE);
+            }
             end_list(p, list.m, list.clauses, list.pending);
             let Some((group, wrap)) = list.group else {
                 break;
@@ -179,6 +187,7 @@ fn query(p: &mut Parser<'_>) {
             }
             continue;
         }
+        list.empty = false;
         if list.clauses > 0 && !list.pending && (p.at_set(AND) || p.at_set(OR)) {
             conjunction(p);
             list.pending = true;
@@ -189,6 +198,7 @@ fn query(p: &mut Parser<'_>) {
                     m: p.start(),
                     clauses: 0,
                     pending: false,
+                    empty: true,
                     group: Some(group),
                 }),
                 None => {
@@ -299,7 +309,8 @@ fn body(p: &mut Parser<'_>, wrap: Wrap) -> Option<(Marker, Wrap)> {
     } else if current == K::Regexp.raw() {
         let m = p.start();
         p.bump();
-        p.eat(K::Boost.raw());
+        // Lucene reads a `~` here too, and ignores it.
+        suffix(p);
         m.complete(p, K::RegexpQuery.raw());
     } else if current == K::Phrase.raw() {
         let m = p.start();

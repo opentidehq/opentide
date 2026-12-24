@@ -1,0 +1,3 @@
+SecurityEvent
+| extend Failed = EventID == 4625
+| where not(Failed) == true

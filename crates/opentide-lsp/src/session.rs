@@ -1271,6 +1271,11 @@ pub(crate) struct Session {
     /// The Tide field catalogs the engine has installed: the ones the models
     /// generate for the root of the last request ([`Session::host`]).
     installed_catalog: RefCell<Option<Arc<opentide_analysis::Catalog>>>,
+    /// The fields of the catalog last installed for each root, by its place
+    /// among the roots, kept built until the root has another or the folders
+    /// change: requests that alternate between roots install each root's in
+    /// turn, and parse neither again.
+    held_fields: RefCell<HashMap<Option<usize>, opentide_highlight::TideFieldsHold>>,
     /// The catalog each root last had installed for it ([`install_field_catalog`](Self::install_field_catalog)).
     sightings: RefCell<CatalogSightings>,
 }
@@ -1830,6 +1835,11 @@ impl Session {
         let Some(catalog) = own.or_else(crate::models::default_catalog_if_ready) else {
             return;
         };
+        self.use_field_catalog(root, catalog);
+    }
+
+    /// Install `catalog`, which is `root`'s ([`install_field_catalog`](Self::install_field_catalog)).
+    fn use_field_catalog(&self, root: Option<usize>, catalog: Arc<opentide_analysis::Catalog>) {
         // What an analysis reads changes when a root's own catalog does, not
         // when the catalog installed is another root's.
         match self.sightings.borrow_mut().saw(
@@ -1844,10 +1854,12 @@ impl Session {
         let mut installed = self.installed_catalog.borrow_mut();
         if let Some(known) = installed.as_ref() {
             if Arc::ptr_eq(known, &catalog) {
+                self.hold_fields(root);
                 return;
             }
             if known.fields == catalog.fields {
                 *installed = Some(catalog);
+                self.hold_fields(root);
                 return;
             }
         }
@@ -1860,10 +1872,19 @@ impl Session {
                 // ready, after the declarations were installed.
                 self.active.set(None);
                 installed.replace(catalog);
+                self.hold_fields(root);
             }
             Err(err) => self.log_warning(&format!(
                 "opentide-lsp: the generated field catalog does not install: {err}"
             )),
+        }
+    }
+
+    /// Keep the fields installed now, which are `root`'s, in place of the ones
+    /// it had.
+    fn hold_fields(&self, root: Option<usize>) {
+        if let Some(fields) = opentide_highlight::installed_tide_fields() {
+            self.held_fields.borrow_mut().insert(root, fields);
         }
     }
 
@@ -3124,6 +3145,8 @@ impl Session {
                 .map(|(_, r)| r),
         );
         self.roots = roots;
+        // The roots' places changed.
+        self.held_fields.borrow_mut().clear();
         // A document of a folder that went is outside every folder now: its
         // root is found around it, as when it is opened there.
         let mut paths: Vec<String> = self.docs.keys().map(|uri| uri_to_path(uri)).collect();
@@ -4427,6 +4450,44 @@ mod tests {
         // As if they arrived only now, once the declarations were installed.
         session.installed_catalog.borrow_mut().take();
         assert_eq!(codes(&session), ["kql_table_not_declared"]);
+    }
+
+    /// #4795: a session keeps built the fields of each root's own catalog, so
+    /// roots that alternate parse neither again, and no other: not the one a
+    /// root had before, whichever root installed the new one first, nor those
+    /// of folders that went.
+    #[test]
+    fn a_session_holds_the_fields_of_each_roots_catalog_alone() {
+        let _turn = super::installation::turn();
+        let catalog = |version: &str| {
+            Arc::new(opentide_analysis::Catalog {
+                fields: Some(format!(
+                    r#"{{"opentide": "{version}", "fields": [{{"schema": "rule", "path": "é😀", "name": "é😀"}}]}}"#
+                )),
+                visibility: None,
+            })
+        };
+        let mut session = Session::default();
+        let held =
+            |session: &Session, root: usize| session.held_fields.borrow()[&Some(root)].clone();
+        let install = |session: &Session, root: usize, version: &str| {
+            session.use_field_catalog(Some(root), catalog(version));
+            let installed = opentide_highlight::installed_tide_fields().expect("installed");
+            assert!(held(session, root) == installed, "root {root}, {version}");
+            installed
+        };
+        let first = install(&session, 0, "a");
+        let second = install(&session, 1, "b");
+        assert!(first != second);
+        assert!(install(&session, 0, "a") == first, "not built again");
+        // Both move to one catalog, the second when it is installed already.
+        let third = install(&session, 0, "c");
+        assert!(install(&session, 1, "c") == third);
+        assert_eq!(session.held_fields.borrow().len(), 2);
+        session.set_folders(Vec::new());
+        assert!(session.held_fields.borrow().is_empty());
+        opentide_analysis::install_catalog(&opentide_analysis::Catalog::default())
+            .expect("the bundled catalog");
     }
 
     #[test]

@@ -12,4 +12,4 @@ QUERY@0..9
     WHITESPACE@3..4 " "
     LITERAL@4..9
       STRING@4..9 "'abc'"
-0..0: a character no S1QL token holds
+0..0: a token that cannot be read

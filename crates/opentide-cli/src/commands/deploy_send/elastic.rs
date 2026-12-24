@@ -87,7 +87,7 @@ impl Sender<'_, '_> {
             }
         };
         // The rule's id is the default branch's address too (deployment 1.20).
-        if strategy == StatusStrategy::Deletion
+        if request.operation == opentide_connectors::connector::Operation::Delete
             && self.derived_delete_kept(PLATFORM, batch, rule, &request.rule_id, log)
         {
             return Ok(Prep::Next);

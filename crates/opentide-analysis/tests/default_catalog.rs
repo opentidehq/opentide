@@ -27,7 +27,7 @@ fn house_is_a_tlp() -> bool {
 
 #[test]
 fn a_default_catalog_stands_in_for_the_bundled_one_under_workspace_catalogs() {
-    let bundled = catalog_version().to_string();
+    let bundled = catalog_version();
     assert!(!house_is_a_tlp());
 
     let host = Catalog {

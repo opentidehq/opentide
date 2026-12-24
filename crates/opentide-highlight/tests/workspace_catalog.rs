@@ -17,7 +17,7 @@ const WORKSPACE: &str = r#"{
 
 #[test]
 fn a_workspace_catalog_replaces_the_bundled_one_until_reset() {
-    let bundled = tide_catalog_version().to_string();
+    let bundled = tide_catalog_version();
     assert!(!tide_catalog_is_workspace());
     assert!(
         !tide_field_at("rule", "metadata.tlp")
@@ -41,8 +41,8 @@ fn a_workspace_catalog_replaces_the_bundled_one_until_reset() {
     // The same text again reuses the catalog it built.
     install_tide_fields(Some(WORKSPACE)).expect("reinstall");
     assert!(std::ptr::eq(
-        tlp,
-        tide_field_at("rule", "metadata.tlp").expect("tlp")
+        &raw const *tlp,
+        &raw const *tide_field_at("rule", "metadata.tlp").expect("tlp")
     ));
 
     // A catalog that does not parse, or lists nothing, is refused and keeps

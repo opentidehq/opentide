@@ -1967,7 +1967,7 @@ fn handle_completion(
             let resolvable = session.caps.resolve_completion_documentation
                 && field.is_some_and(|(schema, path)| {
                     opentide_highlight::tide_field_at(schema, path).is_some_and(|tide| {
-                        opentide_analysis::tide::vocab_value(tide, &c.label).is_some()
+                        opentide_analysis::tide::vocab_value(&tide, &c.label).is_some()
                             || own_documentation(schema, path, &c.label) == c.documentation
                     })
                 });
@@ -2191,7 +2191,7 @@ fn handle_resolve(session: &mut Session, mut item: lsp::CompletionItem) -> lsp::
     // to a client that shows no `labelDetails`.
     let resolved_detail = named.map(|(schema, path)| {
         opentide_highlight::tide_field_at(schema, path)
-            .and_then(|field| opentide_analysis::tide::vocab_value(field, &item.label))
+            .and_then(|field| opentide_analysis::tide::vocab_value(&field, &item.label))
             .map(|entry| entry.name)
             .filter(|name| !name.is_empty())
             .map_or_else(|| format!("{schema} {path}"), str::to_owned)
@@ -2216,7 +2216,7 @@ fn handle_resolve(session: &mut Session, mut item: lsp::CompletionItem) -> lsp::
 fn own_documentation(schema: &str, path: &str, label: &str) -> Option<String> {
     let field = opentide_highlight::tide_field_at(schema, path)?;
     // A vocabulary value: its entry's name, identifier and description.
-    if let Some(markdown) = opentide_analysis::tide::vocab_markdown(field, label) {
+    if let Some(markdown) = opentide_analysis::tide::vocab_markdown(&field, label) {
         return Some(markdown.to_owned());
     }
     let index = field.enum_values.iter().position(|value| value == label)?;

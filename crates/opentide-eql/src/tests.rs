@@ -1047,3 +1047,26 @@ fn the_cached_span_of_a_node_is_its_span() {
     assert_eq!(edges.span(&query).start, 2);
     assert_eq!(edges.span(&query).end, "  process where true".len());
 }
+
+/// #4808: Elasticsearch 9.5.5 answers "token recognition error" to each.
+#[test]
+fn a_form_feed_or_a_no_break_space_is_no_white_space() {
+    for (src, name) in [
+        ("any where\u{c}true", "a form feed (U+000C)"),
+        ("any where\u{b}true", "a vertical tab (U+000B)"),
+        ("any where\u{a0}true", "a no-break space (U+00A0)"),
+    ] {
+        assert!(
+            parse_error(src).contains(name),
+            "{src:?}: {}",
+            parse_error(src)
+        );
+    }
+    // `[` with a form feed after it is no index.
+    assert!(parse_error("any where a[\u{c}0] == 1").contains("near `[`"));
+    assert!(
+        analyze("any where \t\r\n process.name == \"a\u{a0}\"")
+            .diagnostics
+            .is_empty()
+    );
+}

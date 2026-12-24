@@ -104,7 +104,7 @@ impl Default for Memo {
 #[derive(Logos, Clone, Copy, Debug, PartialEq, Eq)]
 #[logos(extras = Memo)]
 enum Token {
-    #[regex(r"[ \t\n\x0b\x0c\r]+")]
+    #[regex(r"[ \t\n\r]+")]
     Whitespace,
     #[regex(r"[A-Za-z_@][A-Za-z0-9_]*")]
     Word,
@@ -429,7 +429,7 @@ fn quoted_name(lex: &mut Lexer<'_, Token>) -> K {
 
 // ---- Indexes and comments ------------------------------------------------------------------
 
-/// `[` (`\s*[0-9]+`)+ `\s*]` is an index token; else the bracket opens an event. The scan is
+/// `[` (`WS*[0-9]+`)+ `WS*]` is an index token; else the bracket opens an event. The scan is
 /// [`scans::bracket_end`].
 fn bracket(lex: &mut Lexer<'_, Token>) -> K {
     let start = lex.span().start;
