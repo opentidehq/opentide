@@ -244,7 +244,7 @@ fn dry_run_named(ws: &Path, name: &str) -> (i32, Value) {
 
 #[test]
 fn a_sigma_name_the_tenant_refuses_fails_the_dry_run_at_name() {
-    // harfanglab-1.0 1.14 (RFC 0043 §9): a rule a new code refuses has no body; it fails the dry
+    // harfanglab-1.0 1.42: a rule a new code refuses has no body; it fails the dry
     // run as it fails the deploy, with its code and its field. Over 100 characters is refused.
     let ws = workspace();
     let (code, plan) = dry_run_named(&ws, &"n".repeat(101));

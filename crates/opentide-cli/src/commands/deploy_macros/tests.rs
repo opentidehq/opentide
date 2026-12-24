@@ -748,3 +748,47 @@ fn a_snapshot_macro_of_another_app_does_not_call_an_app_shared_one() {
         ]
     );
 }
+
+/// A snapshot macro calls the one that left the file by its name and its
+/// argument count: `gone(1)` is another macro, and so is `other`.
+#[test]
+fn a_snapshot_macro_calls_a_macro_by_its_name_and_argument_count() {
+    let fs = fs_with("");
+    let dir = "/ws/.opentide/catalogs/splunk/prod";
+    fs.write(
+        format!("{dir}/meta.json"),
+        "{\n  \"taken\": \"2026-12-17T09:00:00Z\",\n  \"tenant\": \"prod\",\n  \"url\": \"https://prod.example:8089\"\n}\n",
+    );
+    let stanza = |name: &str, definition: &str| {
+        format!(
+            "{{\"app\": \"search\", \"args\": [], \"definition\": \"{definition}\", \"description\": \"\", \"disabled\": false, \"errormsg\": \"\", \"iseval\": false, \"name\": \"{name}\", \"owner\": \"nobody\", \"removable\": true, \"sharing\": \"app\", \"stanza\": \"{name}\", \"validation\": \"\"}}"
+        )
+    };
+    fs.write(
+        format!("{dir}/macros.json"),
+        format!(
+            "{{\"macros\": [{}, {}, {}]}}",
+            stanza("same", "`gone` x"),
+            stanza("one_argument", "`gone(1)` x"),
+            stanza("other_name", "`other` x"),
+        ),
+    );
+    fs.write("/ws/.opentide/states/splunk-macros/prod.json", GONE_STATE);
+    let (workspace, owned) = open(fs);
+    let run = plan_of(
+        &workspace,
+        &owned,
+        &[StatusStrategy::Release],
+        false,
+        &[],
+        true,
+    );
+    let gone = run
+        .of("prod")
+        .find(|item| item.identity.name == "gone")
+        .unwrap();
+    assert_eq!(
+        callers(gone, &run, &workspace),
+        ["macro 'same' (app search, snapshot)"]
+    );
+}

@@ -72,16 +72,17 @@ pub(super) fn collect(
 /// quotes, or `None` for any other operator or a value that is not a plain
 /// literal (a wildcard, a token, a macro, a list).
 fn literal_after(source: &str, at: usize, end: usize) -> Option<(usize, usize)> {
-    let bytes = source.as_bytes();
+    // Cut at the stage's end: nothing past it is read.
+    let bytes = source.as_bytes().get(..end)?;
     let mut i = skip_ws_and_comments(source, at, end);
     if bytes.get(i) == Some(&b'!') {
         i += 1;
     }
-    if i >= end || bytes[i] != b'=' || bytes.get(i + 1) == Some(&b'=') {
+    if bytes.get(i) != Some(&b'=') || bytes.get(i + 1) == Some(&b'=') {
         return None;
     }
     let i = skip_ws_and_comments(source, i + 1, end);
-    let first = *bytes.get(i).filter(|_| i < end)?;
+    let first = *bytes.get(i)?;
     let (from, to) = if first == b'"' || first == b'\'' {
         let close = crate::hidden::quote_end_at(source, i, end);
         // An unterminated quote has no closing quote to cut.

@@ -4676,6 +4676,10 @@ mod tests {
         let warning = nested_warning(&nested, "objects/rules");
         assert!(warning.starts_with("7 rule file(s) in subfolders of objects/rules"));
         assert!(warning.ends_with("objects/rules/x/4.yaml, +2 more"));
+        // Five are all named, with nothing left to count.
+        let warning = nested_warning(&nested[..5], "objects/rules");
+        assert!(warning.starts_with("5 rule file(s)"), "{warning}");
+        assert!(warning.ends_with("objects/rules/x/4.yaml"), "{warning}");
     }
 
     /// #2593: a linked folder under the rules folder is not read, so two

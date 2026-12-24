@@ -141,8 +141,10 @@ green.
   (2026-12-08) had weak tests, and the nightly filed 23 survivors in them the next day. No
   worker runs mutants or fuzzing for its pull request: both are the nightly's (2026-12-12), and
   a session that shards a mutants run across workers holds every merge behind it.
-- **Use the repository's own guide.** For opentidehq/specifications that is
-  `.agents/skills/publish-rfc/SKILL.md` and `rfcs/0000-template.md`; the brief points to them. A
+- **Use the repository's own guide.** For opentidehq/specifications that is its `AGENTS.md`, which
+  first decides between a spec update (the default: every correction, breaking or not) and an RFC (a
+  change that extends the framework); for an RFC, also `.agents/skills/publish-rfc/SKILL.md` and
+  `rfcs/0000-template.md`. The brief points to them and never asks for an RFC for a fix. A
   gap found in review goes back into that guide through an issue or PR on that repository, which
   the orchestrator decides on (section 6), not the worker on its own.
 

@@ -126,27 +126,18 @@ fn actors(body: &Json) -> Vec<Json> {
         .collect()
 }
 
-/// `len(value)` of what a section holds: a list's items, a string's
-/// characters, a mapping's keys.
-fn length(value: Option<&Json>) -> usize {
-    match value {
-        Some(Json::Array(items)) => items.len(),
-        Some(Json::Str(text)) => text.chars().count(),
-        Some(Json::Object(object)) => object.len(),
-        _ => 0,
-    }
-}
-
-/// Whether `list` holds the string `uuid`, in any case: a reference names its object without
-/// regard to case (RFC 0011). `uuid` is folded ([`fold_uuid`]).
-fn holds(list: Option<&Json>, uuid: &str) -> bool {
-    let is = |text: &str| fold_uuid(text) == uuid;
-    match list {
-        Some(Json::Array(items)) => items.iter().any(|item| item.as_str().is_some_and(is)),
-        Some(Json::Str(text)) => fold_uuid(text).contains(uuid),
-        Some(Json::Object(object)) => object.keys().any(|key| is(key)),
-        _ => false,
-    }
+/// The names a reference field writes: a list's strings, or the one string in its place. A
+/// mapping, a number or a blank names nothing.
+fn named(field: Option<&Json>) -> impl Iterator<Item = &str> {
+    let items = match field {
+        Some(Json::Array(items)) => items.as_slice(),
+        Some(one) => std::slice::from_ref(one),
+        None => &[],
+    };
+    items
+        .iter()
+        .filter_map(Json::as_str)
+        .filter(|name| !name.is_empty())
 }
 
 /// The relations signal reuse adds (RFC 0011, "Coverage"): between objectives, one for each
@@ -233,7 +224,7 @@ fn related_count(uuid: &str, flat: &Object, reuse: &Reuse) -> i64 {
     match infer_type(body).as_deref() {
         Some("objective") => {
             let threats = section(body, "objective").and_then(|o| o.get("threats"));
-            count += i64::try_from(length(threats.filter(|t| t.is_filled()))).unwrap_or(i64::MAX);
+            count += i64::try_from(named(threats).count()).unwrap_or(i64::MAX);
         }
         Some("signal" | "rule") => {
             let owner = body.get("owner").filter(|v| v.is_name());
@@ -247,18 +238,17 @@ fn related_count(uuid: &str, flat: &Object, reuse: &Reuse) -> i64 {
         _ => {}
     }
     for other in flat.values() {
-        let named = match infer_type(other).as_deref() {
-            Some("objective") => holds(
-                section(other, "objective").and_then(|o| o.get("threats")),
-                uuid,
-            ),
+        let links = match infer_type(other).as_deref() {
+            // A reference names its object without regard to case (RFC 0011).
+            Some("objective") => named(section(other, "objective").and_then(|o| o.get("threats")))
+                .any(|threat| fold_uuid(threat) == uuid),
             Some("signal" | "rule") => parent(other)
                 .iter()
                 .flatten()
                 .any(|parent| fold_uuid(parent) == uuid),
             _ => false,
         };
-        count += i64::from(named);
+        count += i64::from(links);
     }
     count + i64::try_from(reuse.count(uuid, infer_type(body).as_deref())).unwrap_or(i64::MAX)
 }
@@ -905,6 +895,44 @@ mod tests {
             content.unwrap().as_str().unwrap().chars().count(),
             CONTENT_LIMIT
         );
+    }
+
+    /// `generate explorer` reads files `validate` has not passed: `threats` written as one
+    /// string names one threat, not one per character, and a mapping or a blank names none, on
+    /// both sides of the link.
+    #[test]
+    fn an_objectives_threats_count_the_same_on_both_sides() {
+        let counts = |threats: &str| {
+            let index = index_of(&[
+                (
+                    "threat",
+                    "threat-1",
+                    "name: T\nmetadata: {uuid: threat-1, schema: 'threat::1.0'}\nthreat: {mitre_attack: [T1059]}\n",
+                ),
+                (
+                    "objective",
+                    "o1",
+                    &format!(
+                        "name: O\nmetadata: {{uuid: o1, schema: 'objective::1.0'}}\nobjective: {{threats: {threats}}}\n"
+                    ),
+                ),
+            ]);
+            let bundle = bundle(&index, "now").unwrap();
+            let Some(Json::Array(summaries)) = bundle.get("summaries") else {
+                panic!("no summaries");
+            };
+            let related: Vec<Json> = summaries
+                .iter()
+                .map(|summary| summary.get("relatedCount").unwrap().clone())
+                .collect();
+            related
+        };
+        let linked = [Json::Int(1), Json::Int(1)];
+        assert_eq!(counts("[threat-1]"), linked);
+        assert_eq!(counts("threat-1"), linked);
+        let unlinked = [Json::Int(0), Json::Int(0)];
+        assert_eq!(counts("{threat-1: seen}"), unlinked);
+        assert_eq!(counts("''"), unlinked);
     }
 
     #[test]

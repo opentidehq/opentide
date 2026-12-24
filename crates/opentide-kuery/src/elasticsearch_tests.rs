@@ -78,6 +78,8 @@ fn mixed_operators_warn_where_kibana_groups_otherwise() {
         "a:1 and (b:1 or c:1)",
         "a:(1 and 0 or 1)",
         "a:1 and b:1 and c:1",
+        // Elasticsearch refuses this one: there is no grouping to explain.
+        "a:1 and b:1 or c:1)",
     ] {
         assert!(
             found(query, codes::KUERY_MIXED_OPERATORS).is_empty(),
@@ -104,18 +106,107 @@ fn the_two_grammars_refuse_different_queries() {
 }
 
 /// A string that runs on past `\\\\"` is an error where the query then fails, and a warning where
-/// it parses all the same.
+/// it parses all the same. The finding is at the backslash pair.
 #[test]
 fn a_string_that_runs_on_is_an_error_when_the_query_fails() {
-    for (query, severity) in [
-        (r#"a:"x\\" and b:"1""#, Severity::Error),
-        (r#"a:"x\\" y\""#, Severity::Warning),
-        (r#"a:"\\"""#, Severity::Warning),
+    for (query, severity, at) in [
+        (r#"ab:"x\\" and b:"1""#, Severity::Error, 5),
+        (r#"ab:"x\\" y\""#, Severity::Warning, 5),
+        (r#"a:"\\"""#, Severity::Warning, 3),
     ] {
         let d = found(query, codes::KUERY_PARSE_ERROR);
         assert_eq!(d.len(), 1, "{query}: {d:?}");
         assert_eq!(d[0].severity, severity, "{query}");
+        assert_eq!(
+            (d[0].range.start.character, d[0].range.end.character),
+            (at, at + 2),
+            "{query}"
+        );
     }
+}
+
+/// A string that runs on replaces only the parser's error after it: an earlier syntax error and
+/// the findings that are no syntax error stay.
+#[test]
+fn a_string_that_runs_on_keeps_the_findings_before_it() {
+    let columns = |query: &str, code: &str| -> Vec<u32> {
+        found(query, code)
+            .iter()
+            .map(|d| d.range.start.character)
+            .collect()
+    };
+    // `1 "x…` has no `and`: the parser's error is at the string's opening quote.
+    let query = r#"a:1 "x\\" and b:"1""#;
+    assert_eq!(columns(query, codes::KUERY_PARSE_ERROR), [4, 6]);
+    let query = r#"powershell and a:"x\\" y\""#;
+    assert_eq!(columns(query, codes::KUERY_FREE_TEXT), [0]);
+}
+
+/// `"\\"` is one backslash and ends the string: only a later `"` makes Elasticsearch read on.
+#[test]
+fn a_string_of_one_backslash_with_no_later_quote_is_clean() {
+    let d = analyze(r#"a:"\\""#, |_| false).diagnostics;
+    assert!(d.is_empty(), "{d:?}");
+}
+
+/// A surrogate is refused, quoted or not, and the finding covers the whole escape. An escaped
+/// backslash before the `u`, and the code points on either side of the surrogates, are text.
+#[test]
+fn a_surrogate_escape_is_an_error_over_the_escape() {
+    for (query, at) in [
+        (r"a:\uD800", 2),
+        (r"a:x\uDFFF", 3),
+        (r#"a:"\uD800""#, 3),
+        (r#"a:"xy\udbff""#, 5),
+    ] {
+        let d = found(query, codes::KUERY_PARSE_ERROR);
+        assert_eq!(d.len(), 1, "{query}: {d:?}");
+        assert_eq!(
+            d[0].message,
+            "Elasticsearch rejects a surrogate in a `\\uXXXX` escape; write the character itself"
+        );
+        assert_eq!(
+            (d[0].range.start.character, d[0].range.end.character),
+            (at, at + 6),
+            "{query}"
+        );
+    }
+    for query in [r"a:\\uD800", r#"a:"\\uD800""#, r"a:\uD7FF", r"a:\uE000"] {
+        let d = found(query, codes::KUERY_PARSE_ERROR);
+        assert!(d.is_empty(), "{query}: {d:?}");
+    }
+}
+
+/// A `\u` needs four hex digits, quoted or not; in a quoted string the finding is at the `\u`.
+#[test]
+fn a_u_escape_needs_four_hex_digits() {
+    assert!(parses(r"a:\u00e9x"));
+    assert!(!parses(r"a:\uZZZZ"));
+    let d = found(r#"a:"xy\uZZZZ""#, codes::KUERY_PARSE_ERROR);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(
+        (d[0].range.start.character, d[0].range.end.character),
+        (5, 7)
+    );
+}
+
+/// The findings both readings share name the parser that reads the query.
+#[test]
+fn a_shared_finding_names_the_parser_that_reads_the_query() {
+    let escape = r#"a:"C:\temp""#;
+    assert_eq!(
+        found(escape, codes::KUERY_ESCAPE)[0].message,
+        "Elasticsearch turns `\\t` inside quotes into a control character; write `\\\\t` for a backslash"
+    );
+    assert_eq!(
+        found("powershell", codes::KUERY_FREE_TEXT)[0].message,
+        "`powershell` has no field, so Elasticsearch searches it in every field (`index.query.default_field`); name the field (`field:powershell`)"
+    );
+    let kibana = crate::analyze(escape, |_| false).diagnostics;
+    assert_eq!(
+        kibana[0].message,
+        "Kibana turns `\\t` inside quotes into a control character; write `\\\\t` for a backslash"
+    );
 }
 
 /// A long run of `and`s and `or`s, or of `not`s, is read in one pass and gives a tree.
