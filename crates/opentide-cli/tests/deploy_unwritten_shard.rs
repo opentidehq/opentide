@@ -448,6 +448,111 @@ fn a_sysdig_rename_keeps_productions_rule_while_its_shard_is_not_written() {
     }
 }
 
+/// The renames in the other order (#4883): the first push already has another
+/// name, so it makes the change's own rule 43. The second, under production's
+/// name, finds 42 by its marker, and nothing says which of the two is
+/// production's. No push after it deletes either, whatever the name, nor does
+/// a removal.
+#[test]
+fn a_sysdig_rename_from_a_rule_it_found_keeps_productions() {
+    for names in [
+        &["New", "Old"][..],
+        &["New", "Old", "New", "Old", "New"],
+        &["New", "Old", "Newer", "Old", "Newer"],
+    ] {
+        let sysdig = Sysdig::new(true);
+        let tip = sysdig_rule("Old", "PRODUCTION");
+        let ws = workspace("sysdig", &sysdig.setup(), Some(&tip));
+        let ws = ws.path();
+        for (at, name) in names.iter().enumerate() {
+            write_rule(ws, &sysdig_rule(name, "DEVELOPMENT"));
+            let sent = sysdig.push(ws);
+            let case = format!("{names:?} {at}: {:?}", sysdig.calls());
+            assert_eq!(sent.result.exit, ExitCode::Success, "{case}: {sent:?}");
+            let held = sysdig.held();
+            assert!(held.starts_with(&[42, 43]), "{case}: {held:?}");
+        }
+        for removal in [Removal::Status, Removal::Prune] {
+            removal.write(ws, &|status| sysdig_rule("Old", status));
+            let prune = removal == Removal::Prune;
+            let place = Place::PullRequest;
+            let sent = send(ws, "sysdig", &sysdig_env(), place, "RELEASE", prune);
+            let held = sysdig.held();
+            assert!(
+                held.contains(&42),
+                "{names:?} {removal:?}: {held:?} {sent:?}"
+            );
+        }
+    }
+}
+
+/// The change's own copy deleted by hand (#4883): the lookup after it finds
+/// production's 42 by its marker, to update or to disable, and the rule the
+/// lost copy replaced is no more known to be production's than 42 is.
+#[test]
+fn a_sysdig_rule_found_for_a_lost_copy_keeps_productions() {
+    for status in ["DEVELOPMENT", "DISABLED"] {
+        let sysdig = Sysdig::new(true);
+        let tip = sysdig_rule("Old", "PRODUCTION");
+        let ws = workspace("sysdig", &sysdig.setup(), Some(&tip));
+        let ws = ws.path();
+        let send = |name: &str, status: &str| {
+            write_rule(ws, &sysdig_rule(name, status));
+            let place = Place::PullRequest;
+            let strategy = if status == "DISABLED" {
+                "RELEASE"
+            } else {
+                "PREVIEW"
+            };
+            let sent = send(ws, "sysdig", &sysdig_env(), place, strategy, false);
+            assert_eq!(sent.result.exit, ExitCode::Success, "{status}: {sent:?}");
+        };
+        send("New", "DEVELOPMENT");
+        send("Newer", "DEVELOPMENT");
+        assert_eq!(sysdig.held(), [42, 43, 44], "{status}");
+        sysdig.rules.lock().unwrap().remove(&44);
+        send("Old", status);
+        let bound = record(ws)["platforms"]["sysdig"]["lab"].clone();
+        assert_eq!(bound["id"], "42", "{status}: {bound}");
+        assert_eq!(bound.get("replaces"), None, "{status}: {bound}");
+        send("New", "DEVELOPMENT");
+        assert_eq!(sysdig.held(), [42, 43], "{status}: {:?}", sysdig.calls());
+    }
+}
+
+/// A tuning found is the one the record lists, not one a marker names, so
+/// the rule the block was before is still the one that may be production's.
+#[test]
+fn a_sysdig_tuning_taken_again_still_replaces_productions_rule() {
+    let sysdig = Sysdig::new(true);
+    let tip = sysdig_rule("Old", "PRODUCTION");
+    let ws = workspace("sysdig", &sysdig.setup(), Some(&tip));
+    let ws = ws.path();
+    let tuning = |name: &str| {
+        rule(
+            name,
+            "sysdig",
+            "DEVELOPMENT",
+            &format!("    append_to_rule: {name}\n    condition: and not container\n"),
+        )
+    };
+    let blocks = [
+        sysdig_rule("Old", "DEVELOPMENT"),
+        tuning("Old"),
+        tuning("Other"),
+        tuning("Old"),
+    ];
+    for block in blocks {
+        write_rule(ws, &block);
+        let sent = sysdig.push(ws);
+        assert_eq!(sent.result.exit, ExitCode::Success, "{sent:?}");
+    }
+    let bound = record(ws)["platforms"]["sysdig"]["lab"].clone();
+    assert_eq!(bound["tuning"], true, "{bound}");
+    assert_eq!(bound["replaces"], "42", "{bound}");
+    assert!(sysdig.held().contains(&42));
+}
+
 /// What the tip cannot tell counts as production's: the branch is not
 /// fetched, or a file that names the rule does not load. A broken file that
 /// does not name it changes nothing.

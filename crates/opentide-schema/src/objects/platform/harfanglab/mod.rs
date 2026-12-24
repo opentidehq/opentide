@@ -16,6 +16,7 @@
 //! deploy sends and run the Sigma engine on it under the `harfanglab` dialect (harfanglab-1.0,
 //! "Sigma language and dialect", #1561).
 
+pub mod document;
 pub mod yara;
 
 #[cfg(test)]
@@ -559,15 +560,15 @@ fn garde_block(block: &HarfangLabConfig, _pins: &Pins) -> garde::Result {
 }
 
 /// The decomposed HarfangLab YARA form names its YARA rule after the Tide
-/// rule `name`, and libyara refuses a keyword, a non-ASCII letter or more than
+/// rule `name` (with `uuid`'s digits where the name alone would not do), and libyara refuses a keyword, a non-ASCII letter or more than
 /// 128 characters. `None` when the rule has no decomposed HarfangLab YARA block.
 #[must_use]
-pub fn rule_name(name: &str, block: Option<&HarfangLabConfig>) -> Option<String> {
+pub fn rule_name(name: &str, uuid: &str, block: Option<&HarfangLabConfig>) -> Option<String> {
     let yara = block?.yara.as_ref()?;
     if yara.signature.is_some() {
         return None;
     }
-    let problem = yara::rule_name_problem(name)?;
+    let problem = yara::rule_name_problem(name, uuid)?;
     Some(format!(
         "DetectionRule validation failed with code(s): {} (rule {}: {problem})",
         yara::codes::RULE_NAME,
@@ -603,8 +604,8 @@ pub fn sigma_name(name: &str, block: Option<&HarfangLabConfig>) -> Option<String
 /// The rule-level HarfangLab finding of a rule named `name`: [`rule_name`] for the decomposed
 /// YARA form, then [`sigma_name`]. `None` when neither applies.
 #[must_use]
-pub fn rule_problem(name: &str, block: Option<&HarfangLabConfig>) -> Option<String> {
-    rule_name(name, block).or_else(|| sigma_name(name, block))
+pub fn rule_problem(name: &str, uuid: &str, block: Option<&HarfangLabConfig>) -> Option<String> {
+    rule_name(name, uuid, block).or_else(|| sigma_name(name, block))
 }
 
 /// A block that blocks or quarantines without a stable rule.

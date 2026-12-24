@@ -105,7 +105,7 @@ fn garde_and_the_rule_name_check_hold_a_block_built_in_memory() {
         "condition": "$a",
     }));
     assert!(decomposed.validate_with(&Pins::default()).is_ok());
-    let found = super::rule_name("Condition", Some(&decomposed)).unwrap();
+    let found = super::rule_name("Condition", UUID, Some(&decomposed)).unwrap();
     assert!(
         found.starts_with(
             "DetectionRule validation failed with code(s): harfanglab_yara_rule_name (rule \
@@ -113,9 +113,9 @@ fn garde_and_the_rule_name_check_hold_a_block_built_in_memory() {
         ),
         "{found}"
     );
-    assert_eq!(super::rule_name("Loader", Some(&decomposed)), None);
-    assert_eq!(super::rule_name("Condition", Some(&both)), None);
-    assert_eq!(super::rule_name("Condition", None), None);
+    assert_eq!(super::rule_name("Loader", UUID, Some(&decomposed)), None);
+    assert_eq!(super::rule_name("Condition", UUID, Some(&both)), None);
+    assert_eq!(super::rule_name("Condition", UUID, None), None);
 }
 
 /// #4220: a selection's `value` takes `null` (a field that is empty or absent, however YAML
@@ -462,16 +462,16 @@ fn a_sigma_rule_name_is_at_most_100_characters() {
     // `rule_problem`: the YARA rule-name finding for a YARA block, the Sigma one for a Sigma
     // block, and nothing for a name that fits either.
     assert_eq!(
-        super::rule_problem(&long, Some(&sigma)),
+        super::rule_problem(&long, UUID, Some(&sigma)),
         super::sigma_name(&long, Some(&sigma))
     );
     assert_eq!(
-        super::rule_problem("Condition", Some(&decomposed)),
-        super::rule_name("Condition", Some(&decomposed))
+        super::rule_problem("Condition", UUID, Some(&decomposed)),
+        super::rule_name("Condition", UUID, Some(&decomposed))
     );
-    assert!(super::rule_problem("Condition", Some(&decomposed)).is_some());
-    assert_eq!(super::rule_problem(&long, Some(&decomposed)), None);
-    assert_eq!(super::rule_problem("Loader", Some(&sigma)), None);
+    assert!(super::rule_problem("Condition", UUID, Some(&decomposed)).is_some());
+    assert_eq!(super::rule_problem(&long, UUID, Some(&decomposed)), None);
+    assert_eq!(super::rule_problem("Loader", UUID, Some(&sigma)), None);
 }
 
 /// The `harfanglab_block_not_stable` advisories of a rule whose HarfangLab
@@ -800,5 +800,21 @@ fn the_message_names_the_kind_the_name_and_the_earlier_file() {
         found.message("rules/a.yaml"),
         "HarfangLab: the yara rule name \"Shell\" is already the name of rules/a.yaml's yara rule; \
          the tenant keeps both and nothing tells them apart"
+    );
+}
+
+const UUID: &str = "0a1b2c3d-0000-4000-8000-000000000001";
+
+/// The length is the deployed name's (#4757): a name of 126 characters outside ASCII is
+/// written as 126 `_` and eight digits of the uuid, past libyara's 128; one of 120 fits.
+#[test]
+fn a_yara_rule_name_is_measured_as_deploy_writes_it() {
+    let name = "\u{1f600}".repeat(126);
+    let problem = super::yara::rule_name_problem(&name, UUID).expect("too long");
+    assert_eq!(super::yara::yara_name(&name, UUID).chars().count(), 134);
+    assert!(problem.contains("is 134 characters long"), "{problem}");
+    assert_eq!(
+        super::yara::rule_name_problem(&"\u{1f600}".repeat(120), UUID),
+        None
     );
 }

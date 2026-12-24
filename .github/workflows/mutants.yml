@@ -189,7 +189,7 @@ jobs:
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
         with:
-          tools: cargo-nextest@0.9.148,cargo-mutants@27.1.0
+          tools: cargo-nextest@0.9.154,cargo-mutants@27.1.0
       # The spec-gap night proves each mutant: the pinned Verus (xtask/verus.toml), installed and
       # cached as ci.yml's `verify` job does.
       - name: The pinned Verus
