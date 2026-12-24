@@ -41,6 +41,10 @@ ROOT = Path(__file__).resolve().parents[2]
 #: are built on, so the cache seldom serves them anyway. And the anchor, which has no code.
 PER_HOST = ("opentide", "opentide-cli", changes.ANCHOR)
 
+#: The profile ci.yml's `rust-tests` builds with. With line tables, cargo gives a library that only
+#: build scripts use none, and one the target uses too its own: a crate alone would seem to drift.
+PROFILE = {"CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_PROFILE_DEV_STRIP": "debuginfo"}
+
 
 @dataclass(frozen=True)
 class Unit:
@@ -140,7 +144,7 @@ def unit_graph(arguments: Sequence[str]) -> dict[str, Any]:
     done = subprocess.run(
         [*command, *arguments],
         cwd=ROOT,
-        env={**os.environ, "RUSTC_BOOTSTRAP": "1"},
+        env={**os.environ, **PROFILE, "RUSTC_BOOTSTRAP": "1"},
         check=False,
         capture_output=True,
         text=True,
