@@ -15,6 +15,7 @@
 
 use opentide_workspace::discover::FolderProblem;
 use std::collections::{HashMap, HashSet};
+use std::path::Component;
 use std::sync::OnceLock;
 
 use opentide_compile::Rule;
@@ -65,8 +66,9 @@ impl Tip {
     ///
     /// # Errors
     ///
-    /// Why they cannot be read, a rules folder that is not there included:
-    /// that no rule was found then says nothing of what production deploys.
+    /// Why they cannot be read. A rules folder that the tip does not have
+    /// holds no rule, so production deploys none; one outside the workspace is
+    /// not read, which says nothing of what production deploys.
     fn files(&self, workspace: &Workspace, env: &Env) -> Result<&TipFiles, String> {
         let read = || {
             let env = |name: &str| env.get(name).map(str::to_owned);
@@ -74,8 +76,13 @@ impl Tip {
             let files = |folder: &str| opentide_compile::git::target_tip_files(root, &env, folder);
             let (owned, folder) = tip_owned(workspace, &files(CONFIGURATIONS)?)?;
             let held = files(&folder)?;
-            if held.is_empty() {
-                return Err(format!("the tip has no rules folder {folder}"));
+            let inside = std::path::Path::new(&folder)
+                .components()
+                .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
+            if held.is_empty() && !inside {
+                return Err(format!(
+                    "the tip's rules folder {folder} is outside the workspace"
+                ));
             }
             let (mut rules, mut unread) = (Vec::new(), Vec::new());
             for (relative, text) in held {

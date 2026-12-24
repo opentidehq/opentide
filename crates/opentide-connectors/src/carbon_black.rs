@@ -1692,7 +1692,9 @@ impl Deployer for CarbonBlack {
                 warnings: own
                     .into_iter()
                     .chain(others)
-                    .chain(name_shared(&plan, change, &namesakes))
+                    // One that kept what it found did not look for the
+                    // rule's own report to delete.
+                    .chain(name_shared(&plan, change, &namesakes).filter(|_| !nothing))
                     .chain(kept)
                     .collect(),
                 released: false,

@@ -3041,7 +3041,7 @@ fn the_target_tips_files_are_the_folders_at_any_depth() {
 
 /// On a push the pushed commit is the tip, whatever `origin/main` says; on a
 /// push known to be to another branch, or of a tag, the default branch's tip
-/// is. A run that names neither cannot tell.
+/// is. A run that does not name the default branch cannot tell.
 #[test]
 fn a_pushs_tip_is_its_own_commit_or_the_default_branchs() {
     let dir = tempfile::tempdir().unwrap();
@@ -3065,7 +3065,6 @@ fn a_pushs_tip_is_its_own_commit_or_the_default_branchs() {
     let default = ("OPENTIDE_DEFAULT_BRANCH", "main");
     let on = |reference| ("GITHUB_REF", reference);
     for (pairs, text) in [
-        (vec![github, push], "pushed\n"),
         (
             vec![github, push, on("refs/heads/main"), default],
             "pushed\n",
@@ -3079,6 +3078,11 @@ fn a_pushs_tip_is_its_own_commit_or_the_default_branchs() {
         assert_eq!(read(&pairs).as_deref(), Ok(text), "{pairs:?}");
     }
     for (pairs, why) in [
+        (vec![github, push], "no default branch"),
+        (
+            vec![github, push, on("refs/heads/main")],
+            "no default branch",
+        ),
         (vec![github, push, on("refs/tags/v1")], "no default branch"),
         (
             vec![github, ("GITHUB_EVENT_NAME", "pull_request")],

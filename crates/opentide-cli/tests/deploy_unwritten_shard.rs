@@ -641,7 +641,7 @@ fn a_sysdig_removal_after_a_rename_keeps_productions_rule() {
 
 /// The tip's rules are read from the folder its own configuration names: a
 /// pull request that moves the rules folder does not make production's rule
-/// its own. A folder the tip does not have cannot tell.
+/// its own. A tip that has no such folder deploys no rule.
 #[test]
 fn the_tips_rules_are_read_where_its_own_configuration_says() {
     for (rules_at_tip, status) in [(true, "PRODUCTION"), (false, "")] {
@@ -677,7 +677,10 @@ fn the_tips_rules_are_read_where_its_own_configuration_says() {
             let sent = sysdig.push(ws);
             assert_eq!(sent.result.exit, ExitCode::Success, "{folder}: {sent:?}");
         }
-        assert_eq!(sysdig.held().len(), 2, "{folder}: {:?}", sysdig.calls());
+        // A tip with no rules folder deploys no rule: the change's own copy
+        // goes with its rename.
+        let left = if rules_at_tip { 2 } else { 1 };
+        assert_eq!(sysdig.held().len(), left, "{folder}: {:?}", sysdig.calls());
     }
 }
 

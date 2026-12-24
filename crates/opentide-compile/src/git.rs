@@ -1868,19 +1868,20 @@ pub fn github_pull_request_merged(env: Env<'_>, number: u64) -> bool {
 
 /// The commit production deploys from now, as a revision: the tip of the
 /// branch a pull or merge request targets ([`request_target_branch`]),
-/// `refs/remotes/origin/<branch>`; on a push, the pushed commit (`HEAD`), or
-/// the default branch's tip when the push is known to be to another branch or
-/// a tag ([`default_branch_push`]).
+/// `refs/remotes/origin/<branch>`; on a push to the default branch, the pushed
+/// commit (`HEAD`); on one to another branch or a tag, the default branch's
+/// tip. A push that cannot be told to be one or the other is an error: its
+/// commit may not be what production deploys ([`default_branch_push`]).
 fn production_tip(env: Env<'_>) -> Result<String, String> {
     let ci = ci(env);
     let branch = if let Some(branch) = request_target_branch(env) {
         branch
     } else if ci == Ci::Local || is_change_request(ci, env) {
         return Err("the CI names no target branch".to_owned());
-    } else if default_branch_push(ci, env) == Some(false) {
-        default_branch(ci, env).ok_or("the CI names no default branch")?
-    } else {
+    } else if default_branch_push(ci, env) == Some(true) {
         return Ok("HEAD".to_owned());
+    } else {
+        default_branch(ci, env).ok_or("the CI names no default branch")?
     };
     Ok(format!("refs/remotes/origin/{branch}"))
 }
