@@ -40,7 +40,7 @@ use opentide_connectors::connector::{
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::elastic::{Elastic, ElasticError};
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Registry, Tenant};
-use opentide_schema::platforms::PlatformKey;
+use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem as _, OsFs, Workspace};
 use tokio_util::sync::CancellationToken;
@@ -1608,14 +1608,15 @@ fn timeout_text(reason: &str, timeout: f64) -> String {
 /// The address an unreachable tenant is reported at.
 fn tenant_host(platform: &str, tenant: &Configured) -> String {
     let text = |key: &str| tenant.setup.get(key).map(Json::to_text);
-    if platform == "splunk" {
+    let built_in = PlatformId::parse(platform);
+    if built_in == Some(PlatformId::Splunk) {
         let url = text("url").unwrap_or_default();
         return match text("port") {
             Some(port) => format!("{url}:{port}"),
             None => url,
         };
     }
-    if platform == "google_secops" {
+    if built_in == Some(PlatformId::GoogleSecops) {
         // The instance's endpoint, else its location's.
         return text("endpoint")
             .filter(|endpoint| !endpoint.is_empty())
@@ -1626,7 +1627,7 @@ fn tenant_host(platform: &str, tenant: &Configured) -> String {
             })
             .unwrap_or_default();
     }
-    if platform == "datadog" {
+    if built_in == Some(PlatformId::Datadog) {
         // `api_url`, else the site's API host.
         return opentide_schema::configuration::models::datadog_base_url(
             text("site").as_deref(),
@@ -1637,13 +1638,10 @@ fn tenant_host(platform: &str, tenant: &Configured) -> String {
     text("url")
         .filter(|url| !url.is_empty())
         .unwrap_or_else(|| {
-            let host = match PlatformKey::new(platform) {
-                PlatformKey::BuiltIn(platform) => {
-                    opentide_connectors::tenant::default_host(platform)
-                }
-                PlatformKey::Plugin(_) => None,
-            };
-            host.unwrap_or_default().to_owned()
+            built_in
+                .and_then(opentide_connectors::tenant::default_host)
+                .unwrap_or_default()
+                .to_owned()
         })
 }
 
@@ -1732,11 +1730,12 @@ fn check_batches(
     let ran = opentide_connectors::runtime::sync_call(|| {
         tracing::dispatcher::with_default(&dispatch, || {
             opentide_connectors::runtime::block_on(async {
-                if platform == "elastic" {
+                let built_in = PlatformId::parse(platform);
+                if built_in == Some(PlatformId::Elastic) {
                     elastic(batches, timeout, cx, compile, &refusals, &mut report).await
-                } else if platform == "google_secops" {
+                } else if built_in == Some(PlatformId::GoogleSecops) {
                     google_secops(batches, timeout, cx, compile, &refusals, &mut report).await
-                } else if platform == "datadog" {
+                } else if built_in == Some(PlatformId::Datadog) {
                     datadog(batches, timeout, cx, compile, root, &refusals, &mut report).await
                 } else if platform == harfanglab::PLATFORM {
                     harfanglab::check(batches, timeout, cx, &refusals, &mut report).await
@@ -2205,7 +2204,9 @@ fn answered(
     mut found: LiveCheck,
 ) -> RuleCheck {
     found.warnings = live_warnings(found.warnings, found.result.as_ref());
-    if platform == "microsoft_defender" && !found.errors.is_empty() {
+    if PlatformId::parse(platform) == Some(PlatformId::MicrosoftDefender)
+        && !found.errors.is_empty()
+    {
         let mut tables =
             opentide_connectors::microsoft_defender::defender_xdr_tables_in_query(text);
         tables.sort();

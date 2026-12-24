@@ -34,7 +34,7 @@ use crate::retry::RetryPolicy;
 use crate::{HttpSettings, Secret};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "sentinel_one";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::SentinelOne.as_str();
 
 /// The event of a rule found by its opentide marker and adopted (#4228): a
 /// rule with no recorded id, or a recorded rule the console lost. Its

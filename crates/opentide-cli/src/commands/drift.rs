@@ -716,6 +716,20 @@ pub struct Comparison {
     pub policy: Policy,
 }
 
+/// The rules' reads began the run for the platform they read; a run with no
+/// Sysdig rule begins it here, before any tenant is read for another kind.
+fn begin_sysdig_run(rules: &[Expected], registry: &Registry) {
+    if !rules
+        .iter()
+        .any(|rule| rule.platform == PlatformId::Sysdig.as_str())
+        && let Some(auditor) = registry
+            .get(PlatformId::Sysdig.as_str())
+            .and_then(|connector| connector.auditor())
+    {
+        auditor.begin_run();
+    }
+}
+
 /// The comparison `opentide drift` makes, without its report: every expected
 /// object read back from its tenant, one [`Finding`] each. An `Err` is the
 /// report of a run that kept the comparison from running (a usage error, a
@@ -827,15 +841,7 @@ pub fn compare(
         &expected,
     );
     if !others.is_empty() {
-        // The rules' reads began the run for the platform they read; a run
-        // with none begins it here, before any tenant is read.
-        if !rules.iter().any(|rule| rule.platform == "sysdig")
-            && let Some(auditor) = registry
-                .get("sysdig")
-                .and_then(|connector| connector.auditor())
-        {
-            auditor.begin_run();
-        }
+        begin_sysdig_run(&rules, registry);
         findings.extend(kinds::audit(&others, &owned, cx, registry));
     }
     note_exclusions(&mut findings, &workspace, &owned, &mut warnings);
@@ -1133,7 +1139,7 @@ fn unreadable_reference(
 }
 
 /// The platform whose body depends on the version the tenant runs.
-const GRAYLOG: &str = "graylog";
+const GRAYLOG: &str = opentide_schema::platforms::PlatformId::Graylog.as_str();
 
 /// The version each Graylog tenant runs, read once per run the way
 /// `opentide deploy` reads it before any write

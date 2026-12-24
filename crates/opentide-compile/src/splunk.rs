@@ -26,7 +26,7 @@ use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
 
 /// The platform's key under `configurations`.
-pub const PLATFORM: &str = "splunk";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Splunk.as_str();
 
 /// The platform's display name, in messages.
 pub const DISPLAY: &str = "Splunk";

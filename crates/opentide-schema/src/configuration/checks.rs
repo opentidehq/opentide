@@ -616,13 +616,14 @@ fn native_jobs_message(key: &str, path: &[String]) -> Option<String> {
     let [.., table, field] = path else {
         return None;
     };
-    (platform != "datadog" && table == "backtest" && field == super::models::NATIVE_JOBS_KEY).then(
-        || {
+    (platform != PlatformId::Datadog.as_str()
+        && table == "backtest"
+        && field == super::models::NATIVE_JOBS_KEY)
+        .then(|| {
             format!(
                 "native_jobs is Datadog-only: {platform} has no historical job a backtest could run"
             )
-        },
-    )
+        })
 }
 
 /// The model over `merged`, and its errors placed in it.

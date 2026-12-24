@@ -34,7 +34,7 @@ use opentide_core::text;
 pub const DISPLAY: &str = "Elastic";
 
 /// The platform's key in a rule's `configurations`.
-pub const PLATFORM: &str = "elastic";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Elastic.as_str();
 
 /// Fields the server owns: never sent.
 const SERVER_OWNED: [&str; 11] = [

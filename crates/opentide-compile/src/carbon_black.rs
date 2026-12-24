@@ -19,7 +19,7 @@ use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
 
 /// The platform's key under `configurations`.
-pub const PLATFORM: &str = "carbon_black_cloud";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::CarbonBlackCloud.as_str();
 
 /// The platform's display name, in messages.
 pub const DISPLAY: &str = "Carbon Black Cloud";

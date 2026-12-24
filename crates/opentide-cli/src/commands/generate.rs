@@ -6,6 +6,8 @@
 //! removed, as it records them ([`Changes`]); the result is
 //! `Generated 3 files in 0.1s · exports`, with the steps behind it.
 
+use opentide_core::datasets::Declares;
+use opentide_schema::platforms::PlatformId;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -926,23 +928,24 @@ impl ExplorerOptions {
 /// declare datasets, so the engines name every dataset a query reads
 /// (`dataset_reads`).
 const PROBE: &str = "__opentide_visibility_probe__";
-/// The systems whose log source names declare datasets to the query checks.
-const DATASET_SYSTEMS: [&str; 4] = ["sentinel", "microsoft_defender", "splunk", "elastic"];
-/// A table outside the engine's catalog: a read only when its message names
-/// `visibility.toml`, as the language server's quick fix takes it.
+/// A table outside the engine's catalog: a read when a declaration is a way
+/// out, as for the language server's quick fix.
 const UNKNOWN_TABLE_CODE: &str = "kql_unknown_table";
 
 /// The datasets each rule's queries read, as the query engines read them
 /// (`dataset_reads`): each rule file is analysed with a visibility that
 /// declares only the probe for every system, so the engines report every
-/// dataset a query reads as undeclared, and the name is the quoted one in the
-/// finding. The probe is used on this thread only: nothing is installed.
+/// dataset a query reads as undeclared, and the finding carries its name. The
+/// probe is used on this thread only: nothing is installed.
 fn dataset_reads(
     index: &opentide_workspace::Index,
     files: &opentide_workspace::Index,
 ) -> Vec<DatasetRead> {
     let mut probe = String::new();
-    for system in DATASET_SYSTEMS {
+    let declaring = PlatformId::ALL
+        .into_iter()
+        .filter(|&platform| matches!(Declares::of(platform), Declares::Datasets(_)));
+    for system in declaring {
         let _ = write!(
             probe,
             "[[logsources]]\nname = \"{PROBE}\"\ndescription = \"probe\"\nsystem = \"{system}\"\n\n"
@@ -951,7 +954,6 @@ fn dataset_reads(
     // Checked with the probe's declarations on this thread only (#1142).
     let datasets = opentide_analysis::Datasets::of_workspace(Some(&probe)).unwrap_or_default();
     let host = opentide_analysis::MemoryWorkspace { files: Vec::new() };
-    let quoted = regex::Regex::new(r"'([^']+)'|`([^`]+)`").ok();
     let mut reads: Vec<DatasetRead> = Vec::new();
     for rule in index.family("rule") {
         let Some(path) = files.file_paths.get(&rule.uuid) else {
@@ -972,17 +974,11 @@ fn dataset_reads(
             for finding in &report.diagnostics {
                 let is_read = crate::queries::DECLARED_DATASET_CODES
                     .contains(&finding.code.as_str())
-                    || (finding.code == UNKNOWN_TABLE_CODE
-                        && finding.message.contains("visibility.toml"));
-                if !is_read {
+                    || finding.code == UNKNOWN_TABLE_CODE;
+                let Some(undeclared) = finding.undeclared.as_ref().filter(|_| is_read) else {
                     continue;
-                }
-                let name = quoted
-                    .as_ref()
-                    .and_then(|quoted| quoted.captures(&finding.message))
-                    .and_then(|found| found.get(1).or_else(|| found.get(2)))
-                    .map(|found| found.as_str().to_owned())
-                    .unwrap_or_default();
+                };
+                let name = undeclared.name.clone();
                 if name.is_empty() || name == PROBE {
                     continue;
                 }

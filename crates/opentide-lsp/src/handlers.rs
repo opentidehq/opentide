@@ -1023,9 +1023,11 @@ fn did_close(session: &mut Session, params: lsp::DidCloseTextDocumentParams) {
     if closed.language == LanguageId::TideYaml {
         // The file on disk is the object again, as last saved.
         let path = uri_to_path(uri);
-        if let Some(root) = session.object_root(&path) {
+        let own = session.object_root(&path);
+        if let Some(root) = own {
             session.roots[root].refresh_object(&path);
         }
+        moved_objects_changed(session, &path, own);
         session.invalidate_index(closed.root);
         // Another document may reference the one closed.
         session.mark_open();
@@ -1131,6 +1133,12 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
         let uri = change.uri.as_str();
         let path = uri_to_path(uri);
         let normalized = path.replace('\\', "/");
+        let own = session
+            .object_root(&path)
+            .or_else(|| session.folder_root(&path));
+        // Whatever else the path is, and to every root that reads it: the
+        // `objects/` of one root can be a folder another one names.
+        everything |= moved_objects_changed(session, &path, own);
         if let Some(root) = session.object_root(&path) {
             if session.docs.contains_key(uri) {
                 // The open document's text is the buffer, but the disk
@@ -1187,8 +1195,7 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
             }
         } else if let Some(scoped) = session.scoped_roots(&path) {
             // A folder `paths.toml` moved the objects to, or one layered in
-            // from outside the root: the workspace reads it, the object index
-            // does not.
+            // from outside the root.
             let mut notified = Vec::new();
             for (root, kind) in scoped {
                 session.roots[root]
@@ -1292,6 +1299,25 @@ fn is_sysdig_snapshot(path: &str) -> bool {
     path.ends_with("/.opentide/catalogs")
         || path.ends_with("/.opentide/catalogs/sysdig")
         || path.contains("/.opentide/catalogs/sysdig/")
+}
+
+/// The roots other than `skip` that read the object file or folder at `path`
+/// in a folder their `paths.toml` names read it again. Whether there were any.
+fn moved_objects_changed(session: &Session, path: &str, skip: Option<usize>) -> bool {
+    let mut any = false;
+    for (index, root) in session.roots.iter().enumerate() {
+        if Some(index) != skip
+            && let Some(name) = root.moved_name(path)
+        {
+            root.checks.borrow_mut().changed([PathBuf::from(path)]);
+            root.refresh_moved(&name);
+            any = true;
+        }
+    }
+    if any {
+        session.touch_object();
+    }
+    any
 }
 
 /// The roots other than `skip` that layer the folder holding the file at
@@ -1921,11 +1947,17 @@ fn workspace_report(
     session: &Session,
     ready: &mut dyn FnMut(&[crate::session::ReportEntry]),
 ) -> Vec<crate::session::ReportEntry> {
-    let open: BTreeSet<String> = session
-        .docs
-        .keys()
-        .map(|uri| crate::session::path_key(&uri_to_path(uri)))
-        .collect();
+    let mut open = BTreeSet::new();
+    for uri in session.docs.keys() {
+        let path = uri_to_path(uri);
+        // A folder `paths.toml` names may hold the file by another name.
+        let names = session
+            .roots
+            .iter()
+            .filter_map(|root| root.moved_name(&path));
+        open.extend(names.map(|name| crate::session::path_key(&name)));
+        open.insert(crate::session::path_key(&path));
+    }
     let mut entries = Vec::new();
     for root in 0..session.roots.len() {
         if session.has_yielded() {

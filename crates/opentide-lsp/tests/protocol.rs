@@ -1638,10 +1638,9 @@ fn without_a_watcher_a_workspace_pull_follows_a_configuration_written_on_disk() 
     assert!(!codes.contains(&unknown), "{codes:?}");
 }
 
-/// An object folder `paths.toml` moved is read by `validate`, not by the
-/// object index: a file changed there changes what the workspace pull says of
-/// a rule that references it. The server asks the client to watch the folder,
-/// and the event it sends makes the pull follow the disk.
+/// A file changed in an object folder `paths.toml` moved changes what the
+/// workspace pull says of a rule that references it. The server asks the client
+/// to watch the folder, and the event it sends makes the pull follow the disk.
 #[test]
 fn a_moved_object_folders_file_changed_on_disk_is_followed_by_the_next_pull() {
     let scratch = workspace("workspace-pull-moved-folder", false);
@@ -1680,6 +1679,301 @@ fn a_moved_object_folders_file_changed_on_disk_is_followed_by_the_next_pull() {
         codes.contains(&invalid),
         "the pull did not follow the moved folder's file: {codes:?}"
     );
+}
+
+/// #4917: the object index reads the folders `validate` reads. A closed object
+/// in a folder `paths.toml` names is reported and found by name, a file that
+/// comes to it is too, and all of them go when `paths.toml` names another.
+#[test]
+fn the_closed_objects_of_a_moved_folder_are_reported() {
+    let scratch = workspace("workspace-moved-closed", false);
+    let root = &scratch.0;
+    let configurations = root.join(".opentide/configurations");
+    std::fs::create_dir_all(&configurations).unwrap();
+    let paths = configurations.join("paths.toml");
+    let name = |folder: &str| {
+        std::fs::write(
+            &paths,
+            format!("[paths.objects]\nobjective = \"{folder}/\"\n"),
+        )
+        .unwrap();
+    };
+    name("detections/objectives");
+    let moved = root.join("detections/objectives");
+    std::fs::create_dir_all(&moved).unwrap();
+    let text = fixture(OBJECTIVE);
+    let (first, second) = (moved.join("first.yaml"), moved.join("second.yaml"));
+    std::fs::write(&first, &text).unwrap();
+
+    let (mut lsp, _) =
+        start(json!({ "capabilities": pulling_and_watching(), "rootUri": file_uri(root) }));
+    let reported = |lsp: &mut Lsp| {
+        let answer = lsp.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
+        let ids = result_ids(&answer);
+        let ids = ids.as_array().unwrap();
+        ids.iter()
+            .map(|id| id["uri"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let symbols = |lsp: &mut Lsp| {
+        let found = lsp.request("workspace/symbol", json!({ "query": "objective" }));
+        let found = found["result"].as_array().unwrap().iter();
+        found
+            .map(|symbol| symbol["location"]["uri"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let changed = |lsp: &mut Lsp, path: &std::path::Path, kind: u8| {
+        let changes = json!({ "changes": [{ "uri": file_uri(path), "type": kind }] });
+        lsp.notify("workspace/didChangeWatchedFiles", changes);
+    };
+    assert!(reported(&mut lsp).contains(&file_uri(&first)));
+    assert!(symbols(&mut lsp).contains(&file_uri(&first)));
+
+    std::fs::write(&second, text.replacen("0000-4000", "0001-4000", 1)).unwrap();
+    changed(&mut lsp, &second, 1);
+    let now = reported(&mut lsp);
+    assert!(now.contains(&file_uri(&first)) && now.contains(&file_uri(&second)));
+
+    std::fs::remove_file(&second).unwrap();
+    changed(&mut lsp, &second, 3);
+    assert!(!reported(&mut lsp).contains(&file_uri(&second)));
+
+    // Its folder gone in one event, and back.
+    std::fs::rename(&moved, root.join("aside")).unwrap();
+    changed(&mut lsp, &moved, 3);
+    assert!(!reported(&mut lsp).contains(&file_uri(&first)));
+    std::fs::rename(root.join("aside"), &moved).unwrap();
+    changed(&mut lsp, &moved, 1);
+    assert!(reported(&mut lsp).contains(&file_uri(&first)));
+
+    name("elsewhere");
+    changed(&mut lsp, &paths, 2);
+    assert!(!reported(&mut lsp).contains(&file_uri(&first)));
+    assert!(!symbols(&mut lsp).contains(&file_uri(&first)));
+    name("detections/objectives");
+    changed(&mut lsp, &paths, 2);
+    assert!(reported(&mut lsp).contains(&file_uri(&first)));
+}
+
+/// `[paths.objects]` of the root at `root`: its objectives are in `folder`.
+fn objectives_in(root: &std::path::Path, folder: &str) -> std::path::PathBuf {
+    let configurations = root.join(".opentide/configurations");
+    std::fs::create_dir_all(&configurations).unwrap();
+    let paths = configurations.join("paths.toml");
+    let text = format!("[paths.objects]\nobjective = \"{folder}\"\n");
+    std::fs::write(&paths, text).unwrap();
+    paths
+}
+
+/// What each file's report says, by URI: its codes, sorted.
+fn reported_codes(lsp: &mut Lsp) -> std::collections::BTreeMap<String, Vec<String>> {
+    let answer = lsp.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
+    let items = answer["result"]["items"].as_array().unwrap().iter();
+    items
+        .map(|item| {
+            let codes = item["items"].as_array().unwrap().iter();
+            let mut codes: Vec<String> = codes
+                .map(|found| found["code"].as_str().unwrap().to_owned())
+                .collect();
+            codes.sort();
+            (item["uri"].as_str().unwrap().to_owned(), codes)
+        })
+        .collect()
+}
+
+/// A folder two roots name is read again for both when a watcher reports a
+/// file in it, whichever root is listed first, also when it is the `objects/`
+/// of one of them.
+#[test]
+fn a_folder_two_roots_read_is_followed_by_both() {
+    let scratch = Scratch::new("moved-shared");
+    for (case, roots, folders, objective) in [
+        ("beside", ["a", "b"], ["../shared/", "../shared/"], "shared"),
+        (
+            "nested",
+            [".", "team"],
+            ["team/objects/objectives/", "objects/objectives/"],
+            "team/objects/objectives",
+        ),
+    ] {
+        let base = scratch.0.join(case);
+        for (root, folder) in roots.iter().zip(folders) {
+            let root = base.join(root);
+            std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+            std::fs::write(root.join("objects/rules/rule-1.0.yaml"), fixture(RULE)).unwrap();
+            objectives_in(&root, folder);
+        }
+        let objective = base.join(objective).join("objective-1.0.yaml");
+        std::fs::create_dir_all(objective.parent().unwrap()).unwrap();
+        std::fs::write(&objective, fixture(OBJECTIVE)).unwrap();
+        let folders: Vec<Value> = roots
+            .iter()
+            .map(|root| json!({ "uri": file_uri(&base.join(root)), "name": root }))
+            .collect();
+        let params = json!({ "capabilities": pulling_and_watching(), "workspaceFolders": folders });
+        let (mut lsp, _) = start(params.clone());
+        let before = reported_codes(&mut lsp);
+        assert!(
+            before.contains_key(&file_uri(&objective)),
+            "{case}: {before:?}"
+        );
+
+        std::fs::remove_file(&objective).unwrap();
+        lsp.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [{ "uri": file_uri(&objective), "type": 3 }] }),
+        );
+        let after = reported_codes(&mut lsp);
+        assert_ne!(after, before, "{case}");
+        let (mut fresh, _) = start(params);
+        assert_eq!(after, reported_codes(&mut fresh), "{case}");
+    }
+}
+
+/// An object folder that holds `.opentide/` (the root itself) does not take
+/// the events of the configuration in it.
+#[test]
+fn a_configuration_file_in_a_moved_folder_is_still_configuration() {
+    let scratch = workspace("moved-root", true);
+    let root = &scratch.0;
+    let paths = objectives_in(root, ".");
+    let params = json!({ "capabilities": pulling_and_watching(), "rootUri": file_uri(root) });
+    let (mut lsp, _) = start(params.clone());
+    let before = reported_codes(&mut lsp);
+    objectives_in(root, "elsewhere/");
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({ "changes": [{ "uri": file_uri(&paths), "type": 2 }] }),
+    );
+    let after = reported_codes(&mut lsp);
+    assert_ne!(after, before);
+    let (mut fresh, _) = start(params);
+    assert_eq!(after, reported_codes(&mut fresh));
+}
+
+/// A moved folder that is a symbolic link holds each object once, by whichever
+/// name the editor opens or reports it.
+#[cfg(unix)]
+#[test]
+fn an_object_of_a_linked_moved_folder_is_one_object() {
+    let scratch = workspace("moved-linked", false);
+    let root = &scratch.0;
+    let real = root.join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, root.join("linked")).unwrap();
+    objectives_in(root, "linked/");
+    let text = fixture(OBJECTIVE);
+    std::fs::write(real.join("objective-1.0.yaml"), &text).unwrap();
+    let (mut lsp, _) =
+        start(json!({ "capabilities": pulling_and_watching(), "rootUri": file_uri(root) }));
+    let symbol_names = |lsp: &mut Lsp| {
+        let found = lsp.request("workspace/symbol", json!({ "query": "objective" }));
+        let found = found["result"].as_array().unwrap().iter();
+        found
+            .map(|symbol| symbol["name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(symbol_names(&mut lsp).len(), 1);
+
+    let linked = root.join("linked/objective-1.0.yaml");
+    let renamed = text.replacen("name: ", "name: Renamed ", 1);
+    std::fs::write(&linked, &renamed).unwrap();
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({ "changes": [{ "uri": file_uri(&linked), "type": 2 }] }),
+    );
+    let found = symbol_names(&mut lsp);
+    assert!(
+        found.len() == 1 && found[0].starts_with("Renamed"),
+        "{found:?}"
+    );
+
+    open(&mut lsp, &file_uri(&linked), "opentide-yaml", &renamed);
+    assert_eq!(symbol_names(&mut lsp).len(), 1);
+    let reports = reported_codes(&mut lsp);
+    assert!(
+        reports.keys().all(|uri| !uri.contains("objective")),
+        "{reports:?}"
+    );
+}
+
+/// A symbolic link at `objects/`, or at a family's folder in it, holds each
+/// object once: at start, and after it was opened, edited, closed and saved.
+#[cfg(unix)]
+#[test]
+fn an_object_behind_a_link_in_objects_is_one_object() {
+    let scratch = Scratch::new("linked-objects");
+    for (case, link, folder) in [
+        ("whole", "objects", "real/objectives"),
+        ("family", "objects/objectives", "real"),
+    ] {
+        let root = scratch.0.join(case).join("ws");
+        let real = scratch.0.join(case).join("real");
+        let folder = scratch.0.join(case).join(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(root.join(link).parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&real, root.join(link)).unwrap();
+        let text = fixture(OBJECTIVE);
+        std::fs::write(folder.join("objective-1.0.yaml"), &text).unwrap();
+        let (mut lsp, _) =
+            start(json!({ "capabilities": pulling_and_watching(), "rootUri": file_uri(&root) }));
+        let symbol_names = |lsp: &mut Lsp| {
+            let found = lsp.request("workspace/symbol", json!({ "query": "objective" }));
+            let found = found["result"].as_array().unwrap().iter();
+            found
+                .map(|symbol| symbol["name"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(symbol_names(&mut lsp).len(), 1, "{case}: at start");
+        assert_eq!(reported_codes(&mut lsp).len(), 1, "{case}: at start");
+
+        let linked = root.join("objects/objectives/objective-1.0.yaml");
+        let renamed = text.replacen("name: ", "name: Renamed ", 1);
+        open(&mut lsp, &file_uri(&linked), "opentide-yaml", &renamed);
+        assert_eq!(
+            symbol_names(&mut lsp),
+            ["Renamed Credential Access Objective"],
+            "{case}: the buffer"
+        );
+        std::fs::write(&linked, &renamed).unwrap();
+        lsp.notify(
+            "textDocument/didClose",
+            json!({ "textDocument": { "uri": file_uri(&linked) } }),
+        );
+        lsp.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [{ "uri": file_uri(&linked), "type": 2 }] }),
+        );
+        assert_eq!(
+            symbol_names(&mut lsp),
+            ["Renamed Credential Access Objective"],
+            "{case}: closed and saved"
+        );
+        assert_eq!(reported_codes(&mut lsp).len(), 1, "{case}: closed");
+    }
+}
+
+/// A client that watches no files is answered from the folders `paths.toml`
+/// names now, by the first request after it changed.
+#[test]
+fn a_moved_folder_is_followed_without_a_watcher() {
+    let scratch = workspace("moved-unwatched", false);
+    let root = &scratch.0;
+    objectives_in(root, "one/");
+    for folder in ["one", "two"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+        let file = root.join(folder).join("objective-1.0.yaml");
+        std::fs::write(file, fixture(OBJECTIVE)).unwrap();
+    }
+    let capabilities =
+        pulling(json!({ "workspace": { "diagnostics": { "refreshSupport": true } } }));
+    let (mut lsp, _) = start(json!({ "capabilities": capabilities, "rootUri": file_uri(root) }));
+    let uri = |folder: &str| file_uri(&root.join(folder).join("objective-1.0.yaml"));
+    let reports = reported_codes(&mut lsp);
+    assert!(reports.contains_key(&uri("one")) && !reports.contains_key(&uri("two")));
+    objectives_in(root, "two/");
+    let reports = reported_codes(&mut lsp);
+    assert!(reports.contains_key(&uri("two")) && !reports.contains_key(&uri("one")));
 }
 
 /// Every message the server sent the client since the last call (requests and

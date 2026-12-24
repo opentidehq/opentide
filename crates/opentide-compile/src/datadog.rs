@@ -45,7 +45,7 @@ use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "datadog";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Datadog.as_str();
 /// The platform's name in messages.
 pub const DISPLAY: &str = "Datadog Cloud SIEM";
 /// The detection rules endpoint, relative to the API base URL.
