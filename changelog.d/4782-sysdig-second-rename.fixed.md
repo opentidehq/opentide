@@ -1,0 +1,1 @@
+- **A second rename of a Sysdig rule is staged** ([#4782](https://github.com/opentidehq/opentide/issues/4782)). A pull request that had merged still counted as open, so the next pull request's rename was `skipped` with `sysdig_rule_shared`.

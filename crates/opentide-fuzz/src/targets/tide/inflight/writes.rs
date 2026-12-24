@@ -554,7 +554,7 @@ fn displaced_left(call: &Call<'_>, was: &State, now: &State) -> Verdict {
 /// The policies the record names beside the shard: those of the shard's rule
 /// that a pull request's run which went by it was given and the shard does
 /// not name; none once a production run recorded its binding; else as before
-/// (deployment-state 1.53).
+/// (deployment-state 1.52).
 fn joined_left(call: &Call<'_>, was: &State, now: &State) -> Verdict {
     for tenant in TENANTS {
         let mut expected = joined(&was.record, tenant).to_vec();

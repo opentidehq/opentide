@@ -1,0 +1,1 @@
+- **A pull request creates a Sysdig tuning once** ([#4784](https://github.com/opentidehq/opentide/issues/4784)). When production's rule was gone from the tenant, each run of the pull request added one more tuning.

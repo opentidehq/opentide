@@ -1061,9 +1061,10 @@ fn retire_orphan(
 
 /// Why the delete *request* of *orphan* on *tenant* of *platform* is not sent:
 /// it would take the staged copy of an open pull or merge request other than
-/// the run's own *change*, which the inflight id record binds there (#4794). On a tenant that accepts `RELEASE` too, production's rule is another
-/// one unless the record names the address the delete does. `None` when the
-/// delete may go.
+/// the run's own *change*, which the inflight id record binds there
+/// (#4794). On a tenant that accepts `RELEASE` too, production's rule is
+/// another one unless the record names the address the delete does. `None`
+/// when the delete may go.
 ///
 /// # Errors
 ///

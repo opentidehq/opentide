@@ -25,176 +25,7 @@ pub struct Known {
 
 /// The bugs the model knows. When one is fixed its history keeps the laws,
 /// `known_failures_still_fail` fails, and the entry moves to [`FIXED`].
-pub const KNOWN: [Known; 10] = [
-    Known {
-        bug: "The default branch deletes the file of a rule it had retired, and the production job \
-              sends the delete again on staging too: the copy of a pull request that is still \
-              open goes, and the record goes on naming it (#4794).",
-        platforms: &[&ELASTIC, &SPLUNK],
-        layout: Layout::Separate,
-        history: "push 1: new a
-                  merge 1
-                  push 2: edit a
-                  push 1: retire a
-                  merge 1
-                  push 1: delete file a
-                  merge 1",
-        takes: Some(&["retire", "delete file", "merge"]),
-        says: &[
-            "is not there as an open pull request has it",
-            "holds: nothing",
-        ],
-    },
-    Known {
-        bug: "A closed pull request's copy of a rule the default branch disabled runs on, named by \
-              no state, when production has no copy: the cleanup leaves it to production, which \
-              deploys none until the rule changes (#4773).",
-        platforms: &[&GRAYLOG, &SENTINEL_ONE],
-        layout: Layout::Shared,
-        history: "push 1: new a
-                  a person deletes a on tenant 0
-                  push 1: disable a
-                  merge 1
-                  push 1: edit a",
-        takes: None,
-        says: &[
-            "no deployment state names this copy",
-            "(left), id",
-            "deployed by the default branch",
-        ],
-    },
-    Known {
-        bug: "A pull request puts production's rule in other policies, and no state records them, \
-              so nothing takes the rule out again: disabled later, it runs on (#4780).",
-        platforms: &[&SYSDIG],
-        layout: Layout::Shared,
-        history: "push 1: new a
-                  merge 1
-                  push 1: edit a
-                  close 1
-                  push 1: disable a
-                  merge 1",
-        takes: Some(&["edit", "merge"]),
-        says: &["shared: ", "but also in policy ", "which no state recorded"],
-    },
-    Known {
-        bug: "The same, while the pull request is open: the report and the state say the rule \
-              is disabled, and it runs (#4780).",
-        platforms: &[&SYSDIG],
-        layout: Layout::Shared,
-        history: "push 1: new a
-                  merge 1
-                  push 2: edit a
-                  push 1: disable a
-                  merge 1",
-        takes: None,
-        says: &[
-            "shared: the report does not say what happened",
-            "disable (deployed)",
-            "\"policies\":[]",
-        ],
-    },
-    Known {
-        bug: "A pull request that finds its own rule by the marker, since production moved on \
-              without it, forgets the policies the record held for it, and the rule stays in them \
-              (#4781).",
-        platforms: &[&SYSDIG],
-        layout: Layout::Shared,
-        history: "push 1: new a
-                  merge 1
-                  push 2: rename 2 a
-                  push 1: rename 3 a
-                  merge 1
-                  push 2: edit a",
-        takes: None,
-        says: &[
-            "shared: ",
-            "but also in policy ",
-            "which the state recorded until a job let go of it",
-        ],
-    },
-    Known {
-        bug: "A policy took the rule, the tenant refused the read that confirms it, and the \
-              state does not name the policy: the rule stays in it when its file names others \
-              (#4783).",
-        platforms: &[&SYSDIG],
-        layout: Layout::Separate,
-        history: "next job: request 5 refused
-                  push 1: new a
-                  push 1: edit a",
-        takes: None,
-        says: &["but also in policy ", "which no state recorded"],
-    },
-    Known {
-        bug: "A rule is refused the name it had before the last merge until the cleanup deletes \
-              the rule that merge displaced (#4785).",
-        platforms: &[&SYSDIG],
-        layout: Layout::Shared,
-        history: "push 1: new a
-                  merge 1
-                  push 2: rename 2 a
-                  push 1: rename 3 a
-                  merge 1
-                  next job: request 0 killed
-                  push 2: edit a
-                  merge 2
-                  push 1: rename 3 a",
-        takes: Some(&["edit", "merge"]),
-        says: &[
-            "the job failed, though nothing went wrong",
-            "sysdig_rule_name_taken",
-            "the record says of shared, displaced",
-        ],
-    },
-    Known {
-        bug: "Each run of a pull request that makes a rule a tuning adds one more tuning, once \
-              the rule production's shard binds is gone from the tenant: the record's binding \
-              does not say what it replaces, and the next run goes by the shard (#4784).",
-        platforms: &[&SYSDIG],
-        layout: Layout::Shared,
-        history: "push 1: new a
-                  merge 1
-                  a person deletes a on tenant 0
-                  push 1: toggle field a
-                  run again",
-        takes: None,
-        says: &["the job run again changed it", "\"append\":true"],
-    },
-    Known {
-        bug: "Where the staging and production entries name one tenant, production takes the \
-              pull request's rule over but not the policies its record holds, and the rule runs \
-              on in those the merged file does not name (#4781).",
-        platforms: &[&SYSDIG],
-        layout: Layout::TwoNames,
-        history: "push 1: new a
-                  push 1: edit live a
-                  merge 1",
-        takes: Some(&["edit", "merge"]),
-        says: &[
-            "shared: ",
-            "but also in policy ",
-            "which the state records",
-            "the record says of staging, platforms",
-        ],
-    },
-    Known {
-        bug: "Where the staging and production entries name one tenant, a pull request that \
-              renames a rule twice is never staged under the second name once an earlier one \
-              staged the rule and merged: the warning says to wait until that one is merged \
-              (#4782, as #4694 on Splunk).",
-        platforms: &[&SYSDIG],
-        layout: Layout::TwoNames,
-        history: "push 1: new a
-                  merge 1
-                  push 1: rename 2 a
-                  push 1: rename 3 a",
-        takes: Some(&["edit", "merge"]),
-        says: &[
-            "was not deployed: the rule stands on this tenant as rule",
-            "the record says of staging, platforms",
-        ],
-    },
-];
+pub const KNOWN: [Known; 0] = [];
 
 impl Known {
     /// The kinds of step the bug takes. Every history adds a rule, and closes
@@ -249,7 +80,7 @@ pub struct Fixed {
 /// - take no tuning's copy (`copied_tunings`, `deploy_send/tenant.rs`);
 /// - join a tuning to the policies like a rule (`finish`, `sysdig.rs`);
 /// - list no unfinished rename (`list_unfinished`, `state/fold.rs`).
-pub const FIXED: [Fixed; 24] = [
+pub const FIXED: [Fixed; 34] = [
     Fixed {
         bug: "The daily cleanup deleted a merged rule whose production job had failed (#4643).",
         platforms: &[&ELASTIC, &SPLUNK],
@@ -483,5 +314,127 @@ pub const FIXED: [Fixed; 24] = [
                   a person creates a on tenant 1
                   push 1: retire a
                   merge 1",
+    },
+    Fixed {
+        bug: "The default branch deleted the file of a rule it had retired, and the \
+              production job sent the delete again on staging too: the copy of a pull \
+              request that was still open went, and the record went on naming it (#4794).",
+        platforms: &[&ELASTIC, &SPLUNK],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  merge 1
+                  push 2: edit a
+                  push 1: retire a
+                  merge 1
+                  push 1: delete file a
+                  merge 1",
+    },
+    Fixed {
+        bug: "A closed pull request's copy of a rule the default branch disabled ran on, \
+              named by no state, when production had no copy: the cleanup left it to \
+              production, which deployed none until the rule changed (#4773).",
+        platforms: &[&GRAYLOG, &SENTINEL_ONE],
+        layout: Layout::Shared,
+        history: "push 1: new a
+                  a person deletes a on tenant 0
+                  push 1: disable a
+                  merge 1
+                  push 1: edit a",
+    },
+    Fixed {
+        bug: "A pull request put production's rule in other policies, and no state recorded \
+              them, so nothing took the rule out again: disabled later, it ran on (#4780).",
+        platforms: &[&SYSDIG],
+        layout: Layout::Shared,
+        history: "push 1: new a
+                  merge 1
+                  push 1: edit a
+                  close 1
+                  push 1: disable a
+                  merge 1",
+    },
+    Fixed {
+        bug: "The same, while the pull request was open: the report and the state said the \
+              rule was disabled, and it ran (#4780).",
+        platforms: &[&SYSDIG],
+        layout: Layout::Shared,
+        history: "push 1: new a
+                  merge 1
+                  push 2: edit a
+                  push 1: disable a
+                  merge 1",
+    },
+    Fixed {
+        bug: "A pull request that found its own rule by the marker, since production had \
+              moved on without it, forgot the policies the record held for it, and the rule \
+              stayed in them (#4781).",
+        platforms: &[&SYSDIG],
+        layout: Layout::Shared,
+        history: "push 1: new a
+                  merge 1
+                  push 2: rename 2 a
+                  push 1: rename 3 a
+                  merge 1
+                  push 2: edit a",
+    },
+    Fixed {
+        bug: "A policy took the rule, the tenant refused the read that confirms it, and the \
+              state did not name the policy: the rule stayed in it when its file named \
+              others (#4783).",
+        platforms: &[&SYSDIG],
+        layout: Layout::Separate,
+        history: "next job: request 5 refused
+                  push 1: new a
+                  push 1: edit a",
+    },
+    Fixed {
+        bug: "A rule was refused the name it had before the last merge until the cleanup \
+              deleted the rule that merge displaced (#4785).",
+        platforms: &[&SYSDIG],
+        layout: Layout::Shared,
+        history: "push 1: new a
+                  merge 1
+                  push 2: rename 2 a
+                  push 1: rename 3 a
+                  merge 1
+                  next job: request 0 killed
+                  push 2: edit a
+                  merge 2
+                  push 1: rename 3 a",
+    },
+    Fixed {
+        bug: "Each run of a pull request that made a rule a tuning added one more tuning, \
+              once the rule production's shard bound was gone from the tenant: the record's \
+              binding did not say what it replaced, and the next run went by the shard \
+              (#4784).",
+        platforms: &[&SYSDIG],
+        layout: Layout::Shared,
+        history: "push 1: new a
+                  merge 1
+                  a person deletes a on tenant 0
+                  push 1: toggle field a
+                  run again",
+    },
+    Fixed {
+        bug: "Where the staging and production entries name one tenant, production took the \
+              pull request's rule over but not the policies its record held, and the rule \
+              ran on in those the merged file did not name (#4781).",
+        platforms: &[&SYSDIG],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  push 1: edit live a
+                  merge 1",
+    },
+    Fixed {
+        bug: "Where the staging and production entries name one tenant, a pull request that \
+              renamed a rule twice was never staged under the second name once an earlier \
+              one had staged the rule and merged: the warning said to wait until that one \
+              was merged (#4782, as #4694 on Splunk).",
+        platforms: &[&SYSDIG],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  merge 1
+                  push 1: rename 2 a
+                  push 1: rename 3 a",
     },
 ];

@@ -1,0 +1,1 @@
+- **The staging cleanup deletes a closed pull request's copy of a disabled rule** ([#4773](https://github.com/opentidehq/opentide/issues/4773)). When the default branch disables the rule and the shard binds nothing on the tenant, the copy was left enabled as production's, and no state named it.

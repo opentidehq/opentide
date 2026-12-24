@@ -1201,7 +1201,12 @@ fn a_retired_rules_delete_leaves_the_copy_an_open_change_staged() {
         let kept: Vec<&String> = (run.warnings.iter())
             .filter(|warning| warning.contains("https://github.com/o/r/pull/42, which is open"))
             .collect();
-        assert_eq!(kept.len(), usize::from(left.is_some()), "{case}: {:?}");
+        assert_eq!(
+            kept.len(),
+            usize::from(left.is_some()),
+            "{case}: {:?}",
+            run.warnings
+        );
         if let Some(tenant) = left {
             assert!(kept[0].contains(&format!("tenant {tenant:?}")), "{kept:?}");
         }
@@ -2004,7 +2009,12 @@ fn elastic_block(status: &str, tenants: &str) -> String {
 
 /// A push that changes the Elastic rule's configurations from *before* to
 /// *after*, on the tenants `lab` and `other` (*setup*, *extra* lines).
-fn edited((setup, extra): (&str, &str), before: &str, after: &str, prune: bool) -> Pruned {
+fn edited(
+    (setup, extra): (&str, &str),
+    before: &str,
+    after: &str,
+    prune: bool,
+) -> (Vec<String>, Vec<String>) {
     let file = |block: &str| rule("Edited rule", GONE, block);
     let ws = workspace("elastic", ELASTIC_SETUP, &[("rule.yaml", file(before))]);
     other_tenant(ws.path(), "elastic", setup, extra);
