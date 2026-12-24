@@ -70,11 +70,21 @@ struct Given {
 }
 
 fn planned(record: &DeploymentRecord, shard: &Shard, given: &Given) -> Plan {
+    planned_with(record, shard, given, &|_, _, _| Ok(given.tip_deploys))
+}
+
+/// The plan of *given* where the tip deploys what *deploys* answers.
+fn planned_with(
+    record: &DeploymentRecord,
+    shard: &Shard,
+    given: &Given,
+    deploys: &dyn Fn(&str, &str, TipCopy<'_>) -> Answer,
+) -> Plan {
     let facts = Facts {
         closed: &|change| change.number == 7,
         release_tenant: &|_, _| Ok(given.release),
         release_in_org: &|_, _| Ok(given.release || given.org),
-        tip_deploys: &|_, _, _| Ok(given.tip_deploys),
+        tip_deploys: deploys,
         tip_targets: &|_, _| Ok(!given.tip_misses),
         tip_has: &|_, _| Ok(!given.tip_misses),
         tip_derives: &|_, _, _| Ok(given.tip_derives),
@@ -707,26 +717,56 @@ fn a_chain_of_replacements_is_retired_deepest_first() {
 }
 
 /// A Sysdig binding that replaces the shard's own rule ({43, replaces 42}
-/// over 42) is not protected by the guard: production deploys the shard's
-/// id, so the record's new rule is deleted on abandon, and 42 is left.
+/// over 42) is deleted on abandon, and 42 left, unless the tip deploys a rule
+/// of its name and kind: a production run may have just taken it and not
+/// written the shard yet, so it is listed for production (deployment-state
+/// 1.49). Under the name and kind of 42 itself, production deploys 42.
 #[test]
 fn a_sysdig_replacement_of_the_shards_rule_is_deleted_on_a_release_tenant() {
-    let given = Given {
-        release: true,
-        tip_deploys: true,
-        ..Given::default()
-    };
     let mut on_42 = shard();
     on_42
         .set_sysdig(T, &sysdig_binding("42", None))
         .expect("sets");
     let mut record = record();
-    record
-        .bind_sysdig(T, &sysdig_binding("43", Some("42")), change(7))
-        .expect("binds");
-    let plan = planned(&record, &on_42, &given);
-    assert_eq!(actions(&plan), [(Held::Binding, "43", Action::Delete)]);
-    assert_eq!(plan.retirements[0].binding["id"], json!("43"));
+    for (name, tuning, tip, kept) in [
+        ("New", false, "Old", false),
+        ("New", false, "New", true),
+        ("New", true, "New", true),
+        ("Old", true, "Old", true),
+        // The tip's rule is 42 as much as 43.
+        ("Old", false, "Old", false),
+    ] {
+        let own = Recorded::new(name, [])
+            .with_tuning(tuning)
+            .replacing(Some(Replaced::new("42", "Old")));
+        record
+            .bind_sysdig(T, &SysdigBinding::new("43", own), change(7))
+            .expect("binds");
+        let deploys = move |_: &str, _: &str, copy: TipCopy<'_>| {
+            Ok(
+                matches!(copy, TipCopy::SysdigRule { name, tuning: kind } if (name, kind) == (tip, tuning)),
+            )
+        };
+        let given = Given {
+            release: true,
+            ..Given::default()
+        };
+        let plan = planned_with(&record, &on_42, &given, &deploys);
+        if kept {
+            assert_eq!(actions(&plan), [], "{name} {tuning}");
+            let listed = &plan.record.duplicates[sysdig::PLATFORM][T];
+            assert_eq!(id_of(&listed[0]), "43", "{name} {tuning}");
+            assert_eq!(listed[0].get("replaces"), None, "{name} {tuning}");
+        } else {
+            assert_eq!(actions(&plan), [(Held::Binding, "43", Action::Delete)]);
+            assert_eq!(plan.retirements[0].binding["id"], json!("43"));
+        }
+    }
+    let given = Given {
+        release: true,
+        tip_deploys: true,
+        ..Given::default()
+    };
     // One that replaces nothing, of the name the tip deploys, is listed for
     // production to take, not forgotten (deployment-state 1.39).
     record

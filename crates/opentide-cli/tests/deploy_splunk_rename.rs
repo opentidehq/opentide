@@ -511,6 +511,33 @@ fn a_pull_request_rename_leaves_another_changes_staging_copy_on_a_preview_tenant
     assert_eq!(record(ws.path()), before);
 }
 
+/// #4694: once the pull request that staged the rule has merged, its copy is
+/// the tenant's state. A later pull request that renames the rule moves it to
+/// the new name, which is then this change's own copy: the record lists it
+/// alone, so the staging cleanup deletes it if the change closes unmerged.
+#[test]
+fn a_pull_request_renames_the_copy_a_merged_change_left_on_a_preview_tenant() {
+    let ws = workspace("[\"PREVIEW\"]");
+    bound_in_record(ws.path(), &[7]);
+    let path = ws
+        .path()
+        .join(format!(".opentide/inflight/deployment/{UUID}.json"));
+    let merged = record(ws.path()).replace("{\"number\": 7", "{\"merged\": true, \"number\": 7");
+    assert!(merged.contains("merged"), "{merged}");
+    std::fs::write(&path, merged).unwrap();
+    let stand = Stand::holding(&[(OLD, marked())]);
+    let (code, document, err) = deploy(&stand, ws.path(), &["PREVIEW"], PR_41);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(row(&document), "deployed", "{}", document.to_compact());
+    assert_eq!(stand.deletes(), [OLD], "{:?}\n{err}", stand.seen());
+    assert_eq!(stand.names(), [NEW], "{err}");
+    let recorded: serde_json::Value = serde_json::from_str(&record(ws.path())).unwrap();
+    assert_eq!(recorded["platforms"]["splunk"]["lab"], NEW, "{recorded}");
+    let changes = recorded["changes"]["splunk"]["lab"].as_array().unwrap();
+    let numbers: Vec<_> = changes.iter().map(|change| &change["number"]).collect();
+    assert_eq!(numbers, [41], "{recorded}");
+}
+
 /// #4587 on a `PREVIEW`-only tenant: a saved search of the rule under an
 /// earlier name that no record holds (an orphan of a lost record) is not
 /// this change's to delete. The new name is staged and the orphan left with

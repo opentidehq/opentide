@@ -1104,6 +1104,43 @@ fn a_recorded_rule_that_is_gone_is_adopted_or_created_again_in_every_run() {
     }
 }
 
+/// Row 3b (#4695): the recorded rule to disable is gone. One found by its
+/// marker is disabled; with none, there is nothing to disable, and the rule
+/// is never created again: `external_id_missing`, the stale id forgotten.
+#[test]
+fn a_disablement_of_a_recorded_rule_that_is_gone_creates_nothing() {
+    for (place, env) in PLACES {
+        let gone = (
+            Target::Existing(GONE.into()),
+            (GONE.to_owned(), Operation::Disable, false),
+        );
+        let run = run_in(
+            env,
+            ("RELEASE", "DISABLED", Some(GONE)),
+            (true, vec![ids(&[])]),
+        );
+        assert_eq!(applied(&run.seen), std::slice::from_ref(&gone), "{place}");
+        let row = run.row();
+        assert_eq!(text(row, "status"), Some("skipped"), "{place}: {row:?}");
+        assert!(run.log.contains("external_id_missing"), "{place}");
+        assert_eq!(run.shard(), "", "{place}");
+        assert_exit(&run, Status::Completed, ExitCode::Success, place);
+
+        let run = run_in(
+            env,
+            ("RELEASE", "DISABLED", Some(GONE)),
+            (true, vec![ids(&[FOUND])]),
+        );
+        let found = (
+            Target::Existing(FOUND.into()),
+            (GONE.to_owned(), Operation::Disable, false),
+        );
+        assert_eq!(applied(&run.seen), [gone, found], "{place}");
+        assert_eq!(text(run.row(), "status"), Some("deployed"), "{place}");
+        assert_eq!(run.recorded().as_deref(), Some(FOUND), "{place}");
+    }
+}
+
 /// `opentide drift fix --to tenant --yes` in `ws`, over `registry`.
 fn drift_fix(ws: &Path, registry: &Registry) -> opentide_cli::commands::Report {
     use opentide_cli::commands::drift_fix::{Args, Context, Direction, NoPolicy, To, run_with};

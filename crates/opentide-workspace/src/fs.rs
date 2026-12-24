@@ -430,6 +430,11 @@ impl WriteFs for OsFs {
     }
 }
 
+/// The characters of a file's name its temporary file's name starts with.
+/// With four bytes a character at most, the name stays under the 255 bytes a
+/// file name has.
+const TEMPORARY_NAME_CHARS: usize = 50;
+
 /// Writes `bytes` to the file `path` names, whole or not at all: they go to
 /// a temporary file of a unique name in the same folder, flushed to disk,
 /// which is then renamed over `path`. A write that fails partway leaves the
@@ -467,13 +472,14 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .parent()
         .filter(|folder| !folder.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let prefix = format!(
-        ".{}.",
-        target
-            .file_name()
-            .map(|name| name.to_string_lossy())
-            .unwrap_or_default()
-    );
+    let name = target
+        .file_name()
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_default();
+    // Cut, so that the temporary name, longer than the file's, is one the
+    // file system takes whenever it takes the file's (#4686).
+    let shown: String = name.chars().take(TEMPORARY_NAME_CHARS).collect();
+    let prefix = format!(".{shown}.");
     let mut builder = tempfile::Builder::new();
     builder.prefix(&prefix).suffix(".tmp");
     // A new file as `std::fs::write` creates it: 0666 less the umask, where
@@ -1663,6 +1669,21 @@ mod tests {
         // A missing folder is an error, and nothing is written.
         assert!(write_atomically(&dir.path().join("none/x"), b"x").is_err());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// A file name as long as a file system takes is written, though its
+    /// temporary file's name adds to it (#4686).
+    #[cfg(unix)]
+    #[test]
+    fn an_atomic_write_takes_the_longest_file_name() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a".repeat(255), "é".repeat(127), "\u{1f600}".repeat(63)] {
+            let path = dir.path().join(name);
+            write_atomically(&path, b"one").unwrap();
+            write_atomically(&path, b"two").unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3);
     }
 
     #[test]
