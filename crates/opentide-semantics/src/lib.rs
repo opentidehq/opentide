@@ -44,9 +44,15 @@ pub mod ordered;
 pub mod part;
 pub mod records;
 pub mod same;
+#[cfg(verus_keep_ghost)]
 pub mod same_function;
+#[cfg(verus_keep_ghost)]
+pub mod same_module;
+#[cfg(verus_keep_ghost)]
 pub mod same_part;
+#[cfg(verus_keep_ghost)]
 pub mod same_plan;
+#[cfg(verus_keep_ghost)]
 pub mod same_term;
 pub mod sequence;
 pub mod still;

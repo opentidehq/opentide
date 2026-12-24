@@ -43,8 +43,7 @@ pub open spec fn agree(r: Readers, q: Readers, deep: nat) -> bool {
     &&& carries::<Plan>(r.plan, q.plan, deep)
     &&& carries::<Predicate>(r.predicate, q.predicate, deep)
     &&& carries::<Term>(r.term, q.term, deep)
-    &&& forall|v: Json|
-        fits_in(v, deep) && (#[trigger] (r.term)(v)) is Some ==> !is_whole_row(v)
+    &&& forall|v: Json| fits_in(v, deep) && (#[trigger] (r.term)(v)) is Some ==> !is_whole_row(v)
 }
 
 /// Whether a value says that it is the whole row, which only an argument of a
@@ -130,13 +129,15 @@ pub proof fn lemma_lists<T>(
     requires
         carries(read, again, deep),
     ensures
-        forall|j: Json| #![trigger all_of(canonical(j), again)]
+        forall|j: Json|
+            #![trigger all_of(canonical(j), again)]
             fits_in(j, deep) && all_of(j, read) is Some ==> all_of(canonical(j), again) == all_of(
                 j,
                 read,
             ),
 {
-    assert forall|j: Json| #![trigger all_of(canonical(j), again)]
+    assert forall|j: Json|
+        #![trigger all_of(canonical(j), again)]
         fits_in(j, deep) && all_of(j, read) is Some implies all_of(canonical(j), again) == all_of(
         j,
         read,
@@ -387,8 +388,9 @@ pub proof fn lemma_name_lists()
                 canonical(v),
             ) == one_or_more_names(v),
         forall|v: Json|
-            is_plain(v) && two_names(v) is Some ==> #[trigger] two_names(canonical(v))
-                == two_names(v),
+            is_plain(v) && two_names(v) is Some ==> #[trigger] two_names(canonical(v)) == two_names(
+                v,
+            ),
         forall|v: Json| is_plain(v) && days(v) is Some ==> #[trigger] days(canonical(v)) == days(v),
         forall|v: Json|
             is_plain(v) && reruns(v) is Some ==> #[trigger] reruns(canonical(v)) == reruns(v),
@@ -401,8 +403,10 @@ pub proof fn lemma_name_lists()
         == names(v) by {
         lemma_all(v, name, name, depth(canonical(v)));
     }
-    assert forall|v: Json| is_plain(v) && one_or_more_names(v) is Some implies #[trigger]
-        one_or_more_names(canonical(v)) == one_or_more_names(v) by {
+    assert forall|v: Json|
+        is_plain(v) && one_or_more_names(v) is Some implies #[trigger] one_or_more_names(
+        canonical(v),
+    ) == one_or_more_names(v) by {
         lemma_kind(v);
         if a_name(v) is None {
             assert(names(canonical(v)) == names(v));

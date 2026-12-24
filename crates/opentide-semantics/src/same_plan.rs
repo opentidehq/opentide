@@ -41,37 +41,53 @@ pub proof fn lemma_node_parts(r: Readers, q: Readers, deep: nat)
     requires
         agree(r, q, deep),
     ensures
-        forall|v: Json| #![trigger reach(q, canonical(v))]
+        forall|v: Json|
+            #![trigger reach(q, canonical(v))]
             fits_in(v, deep) && reach(r, v) is Some ==> reach(q, canonical(v)) == reach(r, v),
-        forall|v: Json| #![trigger resets(q, canonical(v))]
+        forall|v: Json|
+            #![trigger resets(q, canonical(v))]
             fits_in(v, deep) && resets(r, v) is Some ==> resets(q, canonical(v)) == resets(r, v),
-        forall|v: Json| #![trigger frame(q, canonical(v))]
+        forall|v: Json|
+            #![trigger frame(q, canonical(v))]
             fits_in(v, deep) && frame(r, v) is Some ==> frame(q, canonical(v)) == frame(r, v),
-        forall|v: Json| #![trigger until(q, canonical(v))]
+        forall|v: Json|
+            #![trigger until(q, canonical(v))]
             fits_in(v, deep) && until(r, v) is Some ==> until(q, canonical(v)) == until(r, v),
-        forall|v: Json| #![trigger aggregates(q, canonical(v))]
-            fits_in(v, deep) && aggregates(r, v) is Some ==> aggregates(q, canonical(v)) == aggregates(r, v),
-        forall|v: Json| #![trigger scan_steps(q, canonical(v))]
-            fits_in(v, deep) && scan_steps(r, v) is Some ==> scan_steps(q, canonical(v)) == scan_steps(r, v),
-        forall|v: Json| #![trigger steps(q, canonical(v))]
+        forall|v: Json|
+            #![trigger aggregates(q, canonical(v))]
+            fits_in(v, deep) && aggregates(r, v) is Some ==> aggregates(q, canonical(v))
+                == aggregates(r, v),
+        forall|v: Json|
+            #![trigger scan_steps(q, canonical(v))]
+            fits_in(v, deep) && scan_steps(r, v) is Some ==> scan_steps(q, canonical(v))
+                == scan_steps(r, v),
+        forall|v: Json|
+            #![trigger steps(q, canonical(v))]
             fits_in(v, deep) && steps(r, v) is Some ==> steps(q, canonical(v)) == steps(r, v),
 {
-    assert forall|v: Json| #![trigger reach(q, canonical(v))]
+    assert forall|v: Json|
+        #![trigger reach(q, canonical(v))]
         fits_in(v, deep) && reach(r, v) is Some implies reach(q, canonical(v)) == reach(r, v) by {
         lemma_agree_less(r, q, deep, v);
         lemma_reach(r, q, v);
     }
-    assert forall|v: Json| #![trigger resets(q, canonical(v))]
-        fits_in(v, deep) && resets(r, v) is Some implies resets(q, canonical(v)) == resets(r, v) by {
+    assert forall|v: Json|
+        #![trigger resets(q, canonical(v))]
+        fits_in(v, deep) && resets(r, v) is Some implies resets(q, canonical(v)) == resets(
+        r,
+        v,
+    ) by {
         lemma_agree_less(r, q, deep, v);
         lemma_resets(r, q, v);
     }
-    assert forall|v: Json| #![trigger frame(q, canonical(v))]
+    assert forall|v: Json|
+        #![trigger frame(q, canonical(v))]
         fits_in(v, deep) && frame(r, v) is Some implies frame(q, canonical(v)) == frame(r, v) by {
         lemma_agree_less(r, q, deep, v);
         lemma_frame(r, q, v);
     }
-    assert forall|v: Json| #![trigger until(q, canonical(v))]
+    assert forall|v: Json|
+        #![trigger until(q, canonical(v))]
         fits_in(v, deep) && until(r, v) is Some implies until(q, canonical(v)) == until(r, v) by {
         lemma_agree_less(r, q, deep, v);
         lemma_until(r, q, v);
@@ -79,43 +95,56 @@ pub proof fn lemma_node_parts(r: Readers, q: Readers, deep: nat)
     let aggregate_read = |a: Json| aggregate(r, a);
     let aggregate_again = |a: Json| aggregate(q, a);
     assert(carries(aggregate_read, aggregate_again, deep)) by {
-        assert forall|v: Json| fits_in(v, deep) && (#[trigger] aggregate_read(v)) is Some implies aggregate_again(canonical(v)) == aggregate_read(v) by {
+        assert forall|v: Json|
+            fits_in(v, deep) && (#[trigger] aggregate_read(v)) is Some implies aggregate_again(
+            canonical(v),
+        ) == aggregate_read(v) by {
             lemma_agree_less(r, q, deep, v);
             lemma_aggregate(r, q, v);
         }
     }
-    assert forall|v: Json| #![trigger aggregates(q, canonical(v))]
-        fits_in(v, deep) && aggregates(r, v) is Some implies aggregates(q, canonical(v)) == aggregates(r, v) by {
+    assert forall|v: Json|
+        #![trigger aggregates(q, canonical(v))]
+        fits_in(v, deep) && aggregates(r, v) is Some implies aggregates(q, canonical(v))
+        == aggregates(r, v) by {
         lemma_all(v, aggregate_read, aggregate_again, deep);
     }
     let scan_step_read = |s: Json| scan_step(r, s);
     let scan_step_again = |s: Json| scan_step(q, s);
     assert(carries(scan_step_read, scan_step_again, deep)) by {
-        assert forall|v: Json| fits_in(v, deep) && (#[trigger] scan_step_read(v)) is Some implies scan_step_again(canonical(v)) == scan_step_read(v) by {
+        assert forall|v: Json|
+            fits_in(v, deep) && (#[trigger] scan_step_read(v)) is Some implies scan_step_again(
+            canonical(v),
+        ) == scan_step_read(v) by {
             lemma_agree_less(r, q, deep, v);
             lemma_scan_step(r, q, v);
         }
     }
-    assert forall|v: Json| #![trigger scan_steps(q, canonical(v))]
-        fits_in(v, deep) && scan_steps(r, v) is Some implies scan_steps(q, canonical(v)) == scan_steps(r, v) by {
+    assert forall|v: Json|
+        #![trigger scan_steps(q, canonical(v))]
+        fits_in(v, deep) && scan_steps(r, v) is Some implies scan_steps(q, canonical(v))
+        == scan_steps(r, v) by {
         lemma_all(v, scan_step_read, scan_step_again, deep);
     }
     let step_read = |s: Json| step(r, s);
     let step_again = |s: Json| step(q, s);
     assert(carries(step_read, step_again, deep)) by {
-        assert forall|v: Json| fits_in(v, deep) && (#[trigger] step_read(v)) is Some implies step_again(canonical(v)) == step_read(v) by {
+        assert forall|v: Json|
+            fits_in(v, deep) && (#[trigger] step_read(v)) is Some implies step_again(canonical(v))
+            == step_read(v) by {
             lemma_agree_less(r, q, deep, v);
             lemma_step(r, q, v);
         }
     }
-    assert forall|v: Json| #![trigger steps(q, canonical(v))]
+    assert forall|v: Json|
+        #![trigger steps(q, canonical(v))]
         fits_in(v, deep) && steps(r, v) is Some implies steps(q, canonical(v)) == steps(r, v) by {
         lemma_all(v, step_read, step_again, deep);
     }
 }
 
 /// The list of nothing is read as nothing.
-proof fn lemma_nothing<T>(read: spec_fn(Json) -> Option<T>)
+pub proof fn lemma_nothing<T>(read: spec_fn(Json) -> Option<T>)
     ensures
         all_of(Json::List(Seq::empty()), read) == Some(Seq::<T>::empty()),
 {
@@ -123,7 +152,7 @@ proof fn lemma_nothing<T>(read: spec_fn(Json) -> Option<T>)
 }
 
 /// Only it has the canonical form of the list of nothing.
-proof fn lemma_from_nothing(j: Json)
+pub proof fn lemma_from_nothing(j: Json)
     ensures
         canonical(j) == Json::List(Seq::empty()) ==> j == Json::List(Seq::empty()),
 {

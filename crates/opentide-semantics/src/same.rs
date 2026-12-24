@@ -69,44 +69,55 @@ pub proof fn lemma_parts(r: Readers, q: Readers, deep: nat)
     requires
         agree(r, q, deep),
     ensures
-        forall|v: Json| #![trigger boxed(q.plan, canonical(v))]
+        forall|v: Json|
+            #![trigger boxed(q.plan, canonical(v))]
             fits_in(v, deep) && boxed(r.plan, v) is Some ==> boxed(q.plan, canonical(v)) == boxed(
                 r.plan,
                 v,
             ),
-        forall|v: Json| #![trigger boxed(q.term, canonical(v))]
+        forall|v: Json|
+            #![trigger boxed(q.term, canonical(v))]
             fits_in(v, deep) && boxed(r.term, v) is Some ==> boxed(q.term, canonical(v)) == boxed(
                 r.term,
                 v,
             ),
-        forall|v: Json| #![trigger boxed(q.predicate, canonical(v))]
+        forall|v: Json|
+            #![trigger boxed(q.predicate, canonical(v))]
             fits_in(v, deep) && boxed(r.predicate, v) is Some ==> boxed(q.predicate, canonical(v))
                 == boxed(r.predicate, v),
-        forall|v: Json| #![trigger all_of(canonical(v), q.plan)]
+        forall|v: Json|
+            #![trigger all_of(canonical(v), q.plan)]
             fits_in(v, deep) && all_of(v, r.plan) is Some ==> all_of(canonical(v), q.plan)
                 == all_of(v, r.plan),
-        forall|v: Json| #![trigger all_of(canonical(v), q.term)]
+        forall|v: Json|
+            #![trigger all_of(canonical(v), q.term)]
             fits_in(v, deep) && all_of(v, r.term) is Some ==> all_of(canonical(v), q.term)
                 == all_of(v, r.term),
-        forall|v: Json| #![trigger all_of(canonical(v), q.predicate)]
+        forall|v: Json|
+            #![trigger all_of(canonical(v), q.predicate)]
             fits_in(v, deep) && all_of(v, r.predicate) is Some ==> all_of(canonical(v), q.predicate)
                 == all_of(v, r.predicate),
-        forall|v: Json| #![trigger pairs(canonical(v), q.term)]
+        forall|v: Json|
+            #![trigger pairs(canonical(v), q.term)]
             fits_in(v, deep) && pairs(v, r.term) is Some ==> pairs(canonical(v), q.term) == pairs(
                 v,
                 r.term,
             ),
-        forall|v: Json| #![trigger cases(q, canonical(v))]
+        forall|v: Json|
+            #![trigger cases(q, canonical(v))]
             fits_in(v, deep) && cases(r, v) is Some ==> cases(q, canonical(v)) == cases(r, v),
-        forall|v: Json| #![trigger equals(q, canonical(v))]
+        forall|v: Json|
+            #![trigger equals(q, canonical(v))]
             fits_in(v, deep) && equals(r, v) is Some ==> equals(q, canonical(v)) == equals(r, v),
-        forall|v: Json| #![trigger rows(q, canonical(v))]
+        forall|v: Json|
+            #![trigger rows(q, canonical(v))]
             fits_in(v, deep) && rows(r, v) is Some ==> rows(q, canonical(v)) == rows(r, v),
 {
     lemma_lists(r.plan, q.plan, deep);
     lemma_lists(r.term, q.term, deep);
     lemma_lists(r.predicate, q.predicate, deep);
-    assert forall|v: Json| #![trigger pairs(canonical(v), q.term)]
+    assert forall|v: Json|
+        #![trigger pairs(canonical(v), q.term)]
         fits_in(v, deep) && pairs(v, r.term) is Some implies pairs(canonical(v), q.term) == pairs(
         v,
         r.term,
@@ -125,9 +136,9 @@ pub proof fn lemma_parts(r: Readers, q: Readers, deep: nat)
     let equal = |p: Json| two(p, r.term, r.term);
     let equal_again = |p: Json| two(p, q.term, q.term);
     assert(carries(equal, equal_again, deep)) by {
-        assert forall|v: Json| fits_in(v, deep) && (#[trigger] equal(v)) is Some implies equal_again(
-            canonical(v),
-        ) == equal(v) by {
+        assert forall|v: Json|
+            fits_in(v, deep) && (#[trigger] equal(v)) is Some implies equal_again(canonical(v))
+            == equal(v) by {
             lemma_two(v, r.term, q.term, r.term, q.term, deep);
         }
     }
@@ -140,15 +151,21 @@ pub proof fn lemma_parts(r: Readers, q: Readers, deep: nat)
             lemma_all(v, r.term, q.term, deep);
         }
     }
-    assert forall|v: Json| #![trigger cases(q, canonical(v))]
+    assert forall|v: Json|
+        #![trigger cases(q, canonical(v))]
         fits_in(v, deep) && cases(r, v) is Some implies cases(q, canonical(v)) == cases(r, v) by {
         lemma_all(v, case, case_again, deep);
     }
-    assert forall|v: Json| #![trigger equals(q, canonical(v))]
-        fits_in(v, deep) && equals(r, v) is Some implies equals(q, canonical(v)) == equals(r, v) by {
+    assert forall|v: Json|
+        #![trigger equals(q, canonical(v))]
+        fits_in(v, deep) && equals(r, v) is Some implies equals(q, canonical(v)) == equals(
+        r,
+        v,
+    ) by {
         lemma_all(v, equal, equal_again, deep);
     }
-    assert forall|v: Json| #![trigger rows(q, canonical(v))]
+    assert forall|v: Json|
+        #![trigger rows(q, canonical(v))]
         fits_in(v, deep) && rows(r, v) is Some implies rows(q, canonical(v)) == rows(r, v) by {
         lemma_all(v, row, row_again, deep);
     }

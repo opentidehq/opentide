@@ -136,9 +136,12 @@ proof fn lemma_arguments(r: Readers, q: Readers, deep: nat)
     requires
         agree(r, q, deep),
     ensures
-        forall|v: Json| #![trigger arguments(q, canonical(v))]
-            fits_in(v, deep) && arguments(r, v) is Some ==> arguments(q, canonical(v))
-                == arguments(r, v),
+        forall|v: Json|
+            #![trigger arguments(q, canonical(v))]
+            fits_in(v, deep) && arguments(r, v) is Some ==> arguments(q, canonical(v)) == arguments(
+                r,
+                v,
+            ),
 {
     let read = |a: Json| argument(r, a);
     let again = |a: Json| argument(q, a);
@@ -149,7 +152,8 @@ proof fn lemma_arguments(r: Readers, q: Readers, deep: nat)
             lemma_an_argument(r, q, v, deep);
         }
     }
-    assert forall|v: Json| #![trigger arguments(q, canonical(v))]
+    assert forall|v: Json|
+        #![trigger arguments(q, canonical(v))]
         fits_in(v, deep) && arguments(r, v) is Some implies arguments(q, canonical(v)) == arguments(
         r,
         v,

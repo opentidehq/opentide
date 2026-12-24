@@ -343,6 +343,24 @@ fn days_of(year: u32, month: u32) -> u32 {
     }
 }
 
+verus! {
+
+/// 400 years later, the same leap days and 97 more.
+proof fn lemma_cycle(y: int)
+    requires
+        -1 <= y <= 9999,
+    ensures
+        (y + 400) / 4 == y / 4 + 100,
+        (y + 400) / 100 == y / 100 + 4,
+        (y + 400) / 400 == y / 400 + 1,
+        -1 <= y / 4 <= 2499,
+        -1 <= y / 100 <= 99,
+        -1 <= y / 400 <= 24,
+{
+}
+
+} // verus!
+
 /// The day of the epoch a date is.
 #[verus_spec(r =>
     requires
@@ -357,6 +375,10 @@ fn day_of(year: u32, month: u32, day: u32) -> i64 {
     // 400 years more, so that no part is below 0: they are 146097 days.
     let y = i64::from(if month <= 2 { year + 399 } else { year + 400 });
     let since_march = i64::from((month + 9) % 12);
+    proof! {
+        lemma_cycle(y - 400);
+        assert(0 <= (153 * since_march + 2) / 5 <= 337);
+    }
     365 * y + y / 4 - y / 100 + y / 400 + (153 * since_march + 2) / 5 + i64::from(day)
         - 1
         - 719_468

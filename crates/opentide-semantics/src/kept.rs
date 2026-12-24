@@ -616,7 +616,8 @@ pub proof fn lemma_clock(j: Json)
         is_plain(j),
     ensures
         is_kept(j, "clock"@),
-        default_of(j, "clock"@) matches Some(v) ==> (is_node(j, "source"@) || is_node(j, "alerts"@)) && v == str("time"@),
+        default_of(j, "clock"@) matches Some(v) ==> (is_node(j, "source"@) || is_node(j, "alerts"@))
+            && v == str("time"@),
 {
     special_letters!();
     lemma_is_kept(j, "clock"@);
@@ -629,7 +630,10 @@ pub proof fn lemma_window(j: Json)
         is_plain(j),
     ensures
         is_kept(j, "window"@),
-        default_of(j, "window"@) matches Some(v) ==> (is_node(j, "source"@) || is_node(j, "alerts"@)) && v == str("run"@),
+        default_of(j, "window"@) matches Some(v) ==> (is_node(j, "source"@) || is_node(
+            j,
+            "alerts"@,
+        )) && v == str("run"@),
 {
     special_letters!();
     lemma_is_kept(j, "window"@);
@@ -707,7 +711,9 @@ pub proof fn lemma_per(j: Json)
         is_plain(j),
     ensures
         is_kept(j, "per"@),
-        default_of(j, "per"@) matches Some(v) ==> (is_node(j, "keep"@)) && v == Json::List(Seq::empty()),
+        default_of(j, "per"@) matches Some(v) ==> (is_node(j, "keep"@)) && v == Json::List(
+            Seq::empty(),
+        ),
 {
     special_letters!();
     lemma_is_kept(j, "per"@);
@@ -733,7 +739,9 @@ pub proof fn lemma_in_order(j: Json)
         is_plain(j),
     ensures
         is_kept(j, "in_order"@),
-        default_of(j, "in_order"@) matches Some(v) ==> (is_node(j, "sequence"@)) && v == Json::Bool(true),
+        default_of(j, "in_order"@) matches Some(v) ==> (is_node(j, "sequence"@)) && v == Json::Bool(
+            true,
+        ),
 {
     special_letters!();
     lemma_is_kept(j, "in_order"@);
@@ -746,7 +754,9 @@ pub proof fn lemma_reuse(j: Json)
         is_plain(j),
     ensures
         is_kept(j, "reuse"@),
-        default_of(j, "reuse"@) matches Some(v) ==> (is_node(j, "sequence"@)) && v == Json::Bool(false),
+        default_of(j, "reuse"@) matches Some(v) ==> (is_node(j, "sequence"@)) && v == Json::Bool(
+            false,
+        ),
 {
     special_letters!();
     lemma_is_kept(j, "reuse"@);
@@ -759,7 +769,9 @@ pub proof fn lemma_missing(j: Json)
         is_plain(j),
     ensures
         is_kept(j, "missing"@),
-        default_of(j, "missing"@) matches Some(v) ==> (is_call(j, "concat"@)) && v == str("spread"@),
+        default_of(j, "missing"@) matches Some(v) ==> (is_call(j, "concat"@)) && v == str(
+            "spread"@,
+        ),
 {
     special_letters!();
     lemma_is_kept(j, "missing"@);
@@ -772,7 +784,9 @@ pub proof fn lemma_no_match(j: Json)
         is_plain(j),
     ensures
         is_kept(j, "no_match"@),
-        default_of(j, "no_match"@) matches Some(v) ==> (is_call(j, "capture"@)) && v == str("missing"@),
+        default_of(j, "no_match"@) matches Some(v) ==> (is_call(j, "capture"@)) && v == str(
+            "missing"@,
+        ),
 {
     special_letters!();
     lemma_is_kept(j, "no_match"@);
@@ -811,7 +825,8 @@ pub proof fn lemma_empty_list(j: Json)
         is_plain(j),
     ensures
         is_kept(j, "empty_list"@),
-        default_of(j, "empty_list"@) matches Some(v) ==> (has_key(j, "present"@)) && v == Json::Bool(false),
+        default_of(j, "empty_list"@) matches Some(v) ==> (has_key(j, "present"@)) && v
+            == Json::Bool(false),
 {
     special_letters!();
     lemma_is_kept(j, "empty_list"@);
@@ -824,7 +839,9 @@ pub proof fn lemma_skip_missing(j: Json)
         is_plain(j),
     ensures
         is_kept(j, "skip_missing"@),
-        default_of(j, "skip_missing"@) matches Some(v) ==> (has_key(j, "agg"@)) && v == Json::Bool(true),
+        default_of(j, "skip_missing"@) matches Some(v) ==> (has_key(j, "agg"@)) && v == Json::Bool(
+            true,
+        ),
 {
     special_letters!();
     lemma_is_kept(j, "skip_missing"@);
@@ -863,7 +880,9 @@ pub proof fn lemma_same_answer(j: Json)
         is_plain(j),
     ensures
         is_kept(j, "same_answer"@),
-        default_of(j, "same_answer"@) matches Some(v) ==> (has_key(j, "box"@)) && v == str("never"@),
+        default_of(j, "same_answer"@) matches Some(v) ==> (has_key(j, "box"@)) && v == str(
+            "never"@,
+        ),
 {
     special_letters!();
     lemma_is_kept(j, "same_answer"@);
@@ -902,7 +921,8 @@ pub proof fn lemma_trigger(j: Json)
         is_plain(j),
     ensures
         is_kept(j, "trigger"@),
-        default_of(j, "trigger"@) matches Some(v) ==> (has_key(j, "schedule"@)) && v == Json::Object(seq![("count"@, Json::Int(0)), ("op"@, str("gt"@))]),
+        default_of(j, "trigger"@) matches Some(v) ==> (has_key(j, "schedule"@)) && v
+            == Json::Object(seq![("count"@, Json::Int(0)), ("op"@, str("gt"@))]),
 {
     special_letters!();
     lemma_is_kept(j, "trigger"@);
@@ -941,7 +961,9 @@ pub proof fn lemma_negated(j: Json)
         is_plain(j),
     ensures
         is_kept(j, "negated"@),
-        default_of(j, "negated"@) matches Some(v) ==> (has_key(j, "test"@)) && v == Json::Bool(false),
+        default_of(j, "negated"@) matches Some(v) ==> (has_key(j, "test"@)) && v == Json::Bool(
+            false,
+        ),
 {
     special_letters!();
     lemma_is_kept(j, "negated"@);
@@ -954,7 +976,8 @@ pub proof fn lemma_case(j: Json)
         is_plain(j),
     ensures
         is_kept(j, "case"@),
-        default_of(j, "case"@) matches Some(v) ==> (has_key(j, "test"@) && !needs_case(j)) && v == str("exact"@),
+        default_of(j, "case"@) matches Some(v) ==> (has_key(j, "test"@) && !needs_case(j)) && v
+            == str("exact"@),
 {
     special_letters!();
     lemma_is_kept(j, "case"@);

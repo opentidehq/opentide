@@ -14,9 +14,9 @@ use crate::json::{entries, value_of};
 use crate::ordered::lemma_by_name;
 #[cfg(verus_keep_ghost)]
 use crate::still::{lemma_plain_parts, lemma_sorted_has};
+use crate::value::{Order, Record, Text, Value};
 #[cfg(verus_keep_ghost)]
 use crate::value::{in_order, over, texts, with};
-use crate::value::{Order, Record, Text, Value};
 
 verus! {
 
@@ -53,8 +53,7 @@ pub proof fn lemma_texts_go_on(a: Text, b: Text, c: Text)
 
 /// Whether no name stands twice.
 pub open spec fn names_once(r: Record) -> bool {
-    forall|i: int, k: int|
-        0 <= i < k < r.len() ==> (#[trigger] r[i]).0 != (#[trigger] r[k]).0
+    forall|i: int, k: int| 0 <= i < k < r.len() ==> (#[trigger] r[i]).0 != (#[trigger] r[k]).0
 }
 
 /// Whether a record has a value under a name.
@@ -97,8 +96,8 @@ proof fn lemma_with(r: Record, name: Text, v: Value)
 {
     let out = with(r, name, v);
     if r.len() == 0 {
-        assert forall|n: Text, w: Value| #[trigger] has(out, n, w) <==> has(r, n, w) || (n == name
-            && w == v) by {
+        assert forall|n: Text, w: Value| #[trigger]
+            has(out, n, w) <==> has(r, n, w) || (n == name && w == v) by {
             assert(r.push((name, v)) =~= out);
             lemma_has_push(r, (name, v), n, w);
         }
@@ -118,8 +117,8 @@ proof fn lemma_with(r: Record, name: Text, v: Value)
                     lemma_texts_go_on(r[i].0, last.0, name);
                 }
             }
-            assert forall|n: Text, w: Value| #[trigger] has(out, n, w) <==> has(r, n, w) || (n
-                == name && w == v) by {
+            assert forall|n: Text, w: Value| #[trigger]
+                has(out, n, w) <==> has(r, n, w) || (n == name && w == v) by {
                 lemma_has_push(r, (name, v), n, w);
             }
         } else {
@@ -140,8 +139,8 @@ proof fn lemma_with(r: Record, name: Text, v: Value)
                     }
                 }
             }
-            assert forall|n: Text, w: Value| #[trigger] has(out, n, w) <==> has(r, n, w) || (n
-                == name && w == v) by {
+            assert forall|n: Text, w: Value| #[trigger]
+                has(out, n, w) <==> has(r, n, w) || (n == name && w == v) by {
                 lemma_has_push(before, last, n, w);
                 lemma_has_push(less, last, n, w);
             }

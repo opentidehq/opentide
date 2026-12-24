@@ -6,9 +6,11 @@ use std::cmp::Ordering;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::form::{self, depth};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::json::{entries, value_of as meant};
+use opentide_semantics::json::{Json as Form, entries, value_of as meant};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, Record, over, texts, with};
 
@@ -216,6 +218,36 @@ pub(crate) fn plain(j: &Json) -> Value {
     }
 }
 
+/// A text as the time, duration or address it writes.
+#[verus_spec(r =>
+    with Ghost(j): Ghost<Form>,
+    requires
+        get(j, "const"@) == Some(Form::Str(s@)),
+        get(j, "type"@) == Some(Form::Str(kind@)),
+    ensures
+        match r {
+            Some(v) => form::constant(j) == Some(value_of(v)),
+            None => form::constant(j) is None,
+        },
+)]
+fn typed(s: &str, kind: &str) -> Option<Value> {
+    proof! { reveal(form::constant); }
+    if kind == "time" {
+        return Some(Value::Time(moment::time(s)?));
+    }
+    if kind == "duration" {
+        return Some(Value::Duration(moment::duration(s)?));
+    }
+    if kind != "ip" {
+        return None;
+    }
+    let n = address::network(s)?;
+    if n.prefix.is_some() {
+        return None;
+    }
+    Some(Value::Ip(n.six, n.number))
+}
+
 /// The value of `{"const": v}`, with `"type"` for a time, a duration, an
 /// address and a double.
 #[verus_spec(r =>
@@ -240,29 +272,13 @@ pub(crate) fn constant(j: &Json) -> Result<Value, Problem> {
         return Err(wrong(kind, "a type is time, duration, ip or real"));
     };
     let kind_name = kind_name.as_str();
-    proof! {
-        reveal_strlit("time");
-        reveal_strlit("duration");
-        reveal_strlit("ip");
-        reveal_strlit("real");
-    }
+    proof! { assert(json(*kind) == Form::Str(kind_name@)); }
     match &v.kind {
         Kind::Str(s) => {
-            let s = s.as_str();
-            if kind_name == "time" {
-                if let Some(n) = moment::time(s) {
-                    return Ok(Value::Time(n));
-                }
-            } else if kind_name == "duration" {
-                if let Some(n) = moment::duration(s) {
-                    return Ok(Value::Duration(n));
-                }
-            } else if kind_name == "ip" {
-                if let Some(n) = address::network(s) {
-                    if n.prefix.is_none() {
-                        return Ok(Value::Ip(n.six, n.number));
-                    }
-                }
+            proof_with! { Ghost(json(*j)) }
+            let read = typed(s.as_str(), kind_name);
+            if let Some(v) = read {
+                return Ok(v);
             }
         }
         Kind::Real(bits) => {

@@ -512,7 +512,22 @@ pub proof fn lemma_call_is_no_row(r: Readers, j: Json)
         lemma_lacks(j, call_keys(seq!["dialect"@, "flags"@, "case"@, "first"@]), "row"@);
     } else if name == "capture"@ {
         reveal(capture_form);
-        lemma_lacks(j, call_keys(seq!["pattern"@, "dialect"@, "case"@, "flags"@, "group"@, "no_match"@, "all"@, "max"@]), "row"@);
+        lemma_lacks(
+            j,
+            call_keys(
+                seq![
+                    "pattern"@,
+                    "dialect"@,
+                    "case"@,
+                    "flags"@,
+                    "group"@,
+                    "no_match"@,
+                    "all"@,
+                    "max"@,
+                ],
+            ),
+            "row"@,
+        );
     } else if name == "truncate"@ {
         reveal(truncate_form);
         lemma_lacks(j, call_keys(seq!["max"@, "unit"@, "past"@]), "row"@);
@@ -551,7 +566,11 @@ pub proof fn lemma_call_is_no_row(r: Readers, j: Json)
         lemma_lacks(j, call_keys(seq!["format"@, "zone"@, "on_fail"@]), "row"@);
     } else if name == "format_number"@ {
         reveal(format_number_form);
-        lemma_lacks(j, call_keys(seq!["base"@, "width"@, "decimals"@, "case"@, "separator"@, "negative"@]), "row"@);
+        lemma_lacks(
+            j,
+            call_keys(seq!["base"@, "width"@, "decimals"@, "case"@, "separator"@, "negative"@]),
+            "row"@,
+        );
     } else if name == "parse_json"@ {
         reveal(parse_json_form);
         lemma_lacks(j, call_keys(seq!["on_fail"@]), "row"@);

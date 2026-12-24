@@ -104,7 +104,8 @@ pub proof fn lemma_orders(r: Readers, q: Readers, deep: nat)
     requires
         agree(r, q, deep),
     ensures
-        forall|v: Json| #![trigger order(q, canonical(v))]
+        forall|v: Json|
+            #![trigger order(q, canonical(v))]
             fits_in(v, deep) && order(r, v) is Some ==> order(q, canonical(v)) == order(r, v),
 {
     let key = |k: Json| order_key(r, k);
@@ -126,7 +127,8 @@ pub proof fn lemma_orders(r: Readers, q: Readers, deep: nat)
             lemma_all(v, key, key_again, deep);
         }
     }
-    assert forall|v: Json| #![trigger order(q, canonical(v))]
+    assert forall|v: Json|
+        #![trigger order(q, canonical(v))]
         fits_in(v, deep) && order(r, v) is Some implies order(q, canonical(v)) == order(r, v) by {
         lemma_choice(v, keys, keys_again, deep);
     }
@@ -141,7 +143,11 @@ proof fn lemma_estimates()
     assert forall|v: Json| is_plain(v) && estimate(v) is Some implies #[trigger] estimate(
         canonical(v),
     ) == estimate(v) by {
-        let none = Readers { plan: |j: Json| None, predicate: |j: Json| None, term: |j: Json| None };
+        let none = Readers {
+            plan: |j: Json| None,
+            predicate: |j: Json| None,
+            term: |j: Json| None,
+        };
         lemma_estimate(none, none, v);
     }
 }
@@ -353,4 +359,3 @@ same! {
         }
     }
 }
-

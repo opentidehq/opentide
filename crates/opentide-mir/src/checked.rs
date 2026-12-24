@@ -19,6 +19,8 @@ use opentide_semantics::json::{self as formal, json_text};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::same_module::theorem_same_module;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::still::lemma_canonical_still;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::written::{self, legible, lemma_read_is_finite, lemma_reads_back};
@@ -207,8 +209,8 @@ impl Checked {
         out
     }
 
-    /// The text of its canonical form: two modules are the same when theirs
-    /// are. It has no `reason`, so that of a module with an open value or a
+    /// The text of its canonical form, which means the same: two modules are
+    /// the same when theirs are. It has no `reason`, so that of a module with an open value or a
     /// bound is not for [`read`].
     #[must_use]
     #[verus_spec(r =>
@@ -216,12 +218,15 @@ impl Checked {
             r@ == canonical_text(self.form()),
             read_json(r@) == Some(canonical(self.form())),
             canonical(canonical(self.form())) == canonical(self.form()),
+            form::module_of(canonical(self.form())) == Some(self@),
     )]
     pub fn canonical_text(&self) -> String {
         proof! {
             use_type_invariant(self);
             crate::shape::lemma_sound(self.form);
             lemma_canonical_still(json(self.form));
+            reveal(is_form);
+            theorem_same_module(json(self.form));
             lemma_legible(canonical(json(self.form)));
             lemma_reads_back(canonical(json(self.form)));
         }
