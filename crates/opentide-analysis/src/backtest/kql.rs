@@ -31,6 +31,7 @@
 //! argument where it is more than one token (`ago(1h + 2h)`).
 
 use jiff::Timestamp;
+use opentide_kql::syntax::name_text;
 use opentide_kql::{SyntaxKind as K, SyntaxNode};
 
 use super::classify::{Operators, combine};
@@ -244,7 +245,7 @@ fn is_scalar_reference(source: &SyntaxNode, scalars: &[String]) -> bool {
             .first_child()
             .filter(|primary| primary.kind() == K::TABLE_REF)
             .and_then(|table| table.first_token())
-            .is_some_and(|name| scalars.iter().any(|scalar| scalar == name.text()))
+            .is_some_and(|name| scalars.iter().any(|scalar| scalar == name_text(&name)))
 }
 
 /// The names of the `let` statements that bind a constant: a value that is neither a function
@@ -260,8 +261,8 @@ fn scalar_let_names(root: &SyntaxNode) -> Vec<String> {
         .filter_map(|node| {
             node.children_with_tokens()
                 .filter_map(|element| element.into_token())
-                .find(|token| token.kind() == K::IDENT)
-                .map(|token| token.text().to_owned())
+                .find(|token| matches!(token.kind(), K::IDENT | K::QUOTED_IDENT))
+                .map(|token| name_text(&token).to_owned())
         })
         .collect()
 }
@@ -280,7 +281,7 @@ fn is_let_value(source: &SyntaxNode) -> bool {
 /// A table named by the query is rows, unless a `let` binds the name (then it is whatever the
 /// `let` says, which this classification does not follow).
 fn table_shape(table: &SyntaxNode, bound: &[String]) -> QueryShape {
-    let name = table.first_token().map(|t| t.text().to_owned());
+    let name = table.first_token().map(|t| name_text(&t).to_owned());
     match name {
         Some(name) if bound.contains(&name) => Unknown,
         Some(_) => RowWise,
@@ -335,11 +336,22 @@ fn hidden_body(call: &SyntaxNode, bound: &[String]) -> bool {
             .into_iter()
             .collect()
     });
-    function_name(call).is_some_and(|name| !known.contains(&name) && !bound.contains(&name))
+    stored_elsewhere(call)
+        || function_name(call).is_some_and(|name| !known.contains(&name) && !bound.contains(&name))
+}
+
+/// Whether `call` is of a function another scope stores, whatever its name:
+/// `f(1)` of `database("d").f(1)`, and `now()` of `database("d").now()`.
+fn stored_elsewhere(call: &SyntaxNode) -> bool {
+    call.parent()
+        .is_some_and(|parent| parent.kind() == K::QUALIFIED_TABLE)
+        && function_name(call).is_some_and(|name| {
+            !matches!(name.as_str(), "cluster" | "database" | "workspace" | "app")
+        })
 }
 
 fn function_name(call: &SyntaxNode) -> Option<String> {
-    call.first_token().map(|t| t.text().to_owned())
+    call.first_token().map(|t| name_text(&t).to_owned())
 }
 
 /// The names the query's `let` statements and function parameters bind.
@@ -349,8 +361,8 @@ fn let_names(root: &SyntaxNode) -> Vec<String> {
         .filter_map(|node| {
             node.children_with_tokens()
                 .filter_map(|element| element.into_token())
-                .find(|token| token.kind() == K::IDENT)
-                .map(|token| token.text().to_owned())
+                .find(|token| matches!(token.kind(), K::IDENT | K::QUOTED_IDENT))
+                .map(|token| name_text(&token).to_owned())
         })
         .collect()
 }
@@ -380,7 +392,7 @@ enum Clock {
 
 /// `node` as a call of a function that reads the clock.
 fn clock_call(node: &SyntaxNode) -> Option<Clock> {
-    if node.kind() != K::FUNCTION_CALL {
+    if node.kind() != K::FUNCTION_CALL || stored_elsewhere(node) {
         return None;
     }
     match function_name(node)?.as_str() {
@@ -1282,6 +1294,45 @@ mod tests {
             "T | where t > startofweek(datetime(2026-12-04T01:00:00Z), -1) \
              and t < endofday(datetime(2026-12-04T01:00:00Z))"
         );
+    }
+
+    #[test]
+    fn a_bracketed_name_is_the_name() {
+        let now = "datetime(2026-12-04T01:00:00Z)";
+        assert_eq!(
+            rebased("T | where t < ['now']()"),
+            format!("T | where t < {now}")
+        );
+        assert_eq!(
+            rebased("T | where t > ['ago'](1h)"),
+            rebased("T | where t > ago(1h)")
+        );
+        // A function that reads the clock, defined and called by a bracketed name.
+        assert!(time_relative(
+            "let ['my clock'] = () { now() }; T | where t < ['my clock']()"
+        ));
+        // One the query defines may hide the built-in one, however either is written.
+        for text in [
+            "let ['now'] = () { 1 }; T | where t < now()",
+            "let now = () { 1 }; T | where t < ['now']()",
+        ] {
+            assert_eq!(rebase(text, at(NOW)), Err(NotRebasable::Shadowed), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_function_stored_in_another_database_is_hidden_whatever_its_name() {
+        for text in [
+            "database(\"d\").now() | take 1",
+            "database(\"d\").['f'](1) | take 1",
+        ] {
+            assert!(time_relative(text), "{text}");
+            assert_eq!(
+                rebase(text, at(NOW)),
+                Err(NotRebasable::Unsupported),
+                "{text}"
+            );
+        }
     }
 
     #[test]

@@ -1,0 +1,264 @@
+# The filter's expressions, which S1QL (`s1ql/1`) and a hunt's PowerQuery
+# (`powerquery/1`) share: a rule body is PowerQuery's initial filter. The code
+# that reads these texts puts `profile` and `language` before them, and writes
+# the language for `$` in the id of an open value.
+#
+# Sources: the public query language pages of Scalyr, now SentinelOne
+# (app.scalyr.com/help), and SentinelOne's own PowerQuery references and live
+# regression cases at one commit (facts only; no text is copied).
+
+[[answer]]
+to = "letter case"
+says = "=, ==, != and in compare letter case as written, and so do the ordering operators. contains, matches, starts_with, ends_with, a search that names no field and an all-fields search ignore it unless :matchcase. in:anycase ignores it. Which case folding ignoring it means is open."
+status = "documented"
+source = "https://app.scalyr.com/help/query-language"
+
+[[answer]]
+to = "missing"
+says = "A field an event does not have is null. in does not match it, != is true of it, a text operator does not match it, field = * is its presence. The connectives are two-valued: every not is the not of settle."
+status = "documented"
+source = "https://app.scalyr.com/help/query-language"
+
+[[answer]]
+to = "missing"
+says = "That != is true of a field an event does not have, and that the negation of a test is, is what SentinelOne's live cases measured."
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/tests/live/pq_live_cases.json"
+
+[[answer]]
+to = "missing"
+says = "That an ordering operator is false of an absent field is read from what a filter is, an event without the field not being one with such a value. No page says it."
+status = "open"
+source = "https://app.scalyr.com/help/query-language"
+
+[[answer]]
+to = "lists"
+says = "A test of a field with several values is met when one value meets it, and [*] reads any element of an array. Each read of a list field is its own."
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md"
+
+[[answer]]
+to = "conversion"
+says = "The fields SentinelOne publishes have types. A quoted number against a numeric field is that number, contains does not match a number. A number orders no text, and whether it equals a text of its digits is open. A time is the number of nanoseconds since the epoch wherever it is computed with. Arithmetic gives NaN where an operand is no number, and so does number of a text that is none: the module writes the text NaN, which is there and is not true."
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md"
+
+[[answer]]
+to = "words"
+says = "No operator cuts text into words: contains is a substring."
+status = "documented"
+source = "https://app.scalyr.com/help/query-language"
+
+[[answer]]
+to = "fields"
+says = "A search that names no field reads message, and * searches every field. resources[*].name is resources.name. A backslash escapes a character of a name, and a $ before a name is no part of it. timestamp is the event's time."
+status = "documented"
+source = "https://app.scalyr.com/help/query-language"
+
+[[open]]
+name = "fold"
+reason = "The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."
+
+[[open]]
+name = "number-against-text"
+reason = "A number is compared with a field that is not known to be numeric. No page says whether a field that holds the number as a text equals it."
+
+[[open]]
+name = "case-mapping"
+reason = "The documentation says lower and upper change all letters, and does not say by which Unicode case mapping."
+
+[[open]]
+name = "remainder-sign"
+reason = "No page says whether the remainder of a negative number has its sign or that of the divisor."
+
+[[open]]
+name = "length-unit"
+reason = "The documentation says characters, and does not say whether one outside the basic plane counts once or twice."
+
+[[open]]
+name = "blank"
+reason = "The documentation says only whitespace, and does not say whether that is ASCII's or Unicode's."
+
+[[open]]
+name = "empty-text-truth"
+reason = "SentinelOne's references say an empty text is false, and the public documentation says that every text is true."
+
+[[open]]
+name = "least-missing"
+reason = "No page says what min and max of two values give when one is null."
+
+# ---- Connectives ------------------------------------------------------------
+
+[[row]]
+of = "operator"
+names = ["and", "or"]
+code = "all or any over its operands in the order written; a chain of one connective is one, whatever its parentheses, and terms written next to each other are and"
+status = "documented"
+source = "https://app.scalyr.com/help/query-language"
+
+[[row]]
+of = "operator"
+names = ["not"]
+code = "not of settle: the connectives are two-valued"
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/tests/live/pq_live_cases.json"
+
+[[row]]
+of = "operator"
+names = ["negated-field"]
+code = "! or not before a bare field or literal binds before the comparison: as a predicate it negates the search for the text, and as an operand it is the negation of the field's truth, so that a comparison of it matches nothing"
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/pitfalls.md"
+
+# ---- Comparisons ------------------------------------------------------------
+
+[[row]]
+of = "operator"
+names = ["=", "=="]
+code = "eq, exact; false on an absent field; a quoted number is also the number"
+status = "documented"
+source = "https://app.scalyr.com/help/query-language"
+
+[[row]]
+of = "operator"
+names = ["!="]
+code = "eq negated, true on an absent field"
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/tests/live/pq_live_cases.json"
+
+[[row]]
+of = "operator"
+names = ["<", "<=", ">", ">="]
+code = "numbers by value and texts by code point; a quoted number is also the number; a number orders no text; false on an absent field"
+status = "documented"
+source = "https://app.scalyr.com/help/query-language"
+
+[[row]]
+of = "operator"
+names = ["field-to-field"]
+code = "eq of two fields: two absent ones are equal"
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md"
+
+[[row]]
+of = "operator"
+names = ["present"]
+code = "field = *: the field is there and not null"
+status = "documented"
+source = "https://app.scalyr.com/help/query-language"
+
+[[row]]
+of = "operator"
+names = ["!= null"]
+code = "the same test as field = *"
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md"
+
+[[row]]
+of = "operator"
+names = ["= null"]
+box = { why = "closed" }
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/pitfalls.md"
+
+[[row]]
+of = "operator"
+names = ["!= *"]
+box = { why = "closed" }
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md"
+
+[[row]]
+of = "operator"
+names = ["=:anycase"]
+box = { why = "closed" }
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/pitfalls.md"
+
+[[row]]
+of = "operator"
+names = ["not in"]
+code = "with one value SentinelOne returns no row: false"
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/pitfalls.md"
+
+[[row]]
+of = "operator"
+names = ["legacy"]
+code = "a 1.0 operator is accepted and matches nothing: false"
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md"
+
+[[row]]
+of = "operator"
+names = ["in"]
+code = "eq with each item, exact; in:anycase ignores letter case; false on an absent field"
+status = "documented"
+source = "https://app.scalyr.com/help/query-language"
+
+[[row]]
+of = "operator"
+names = ["contains"]
+code = "contains, any item; ignores letter case unless :matchcase; a number is not matched"
+status = "documented"
+source = "https://app.scalyr.com/help/query-language"
+
+[[row]]
+of = "operator"
+names = ["matches"]
+code = "regex of java, part of the value; ignores letter case unless :matchcase; any item"
+status = "documented"
+source = "https://app.scalyr.com/help/regex"
+
+[[row]]
+of = "operator"
+names = ["starts_with", "ends_with"]
+code = "prefix or suffix, any item; ignores letter case unless :matchcase"
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md"
+
+# ---- Searches ---------------------------------------------------------------
+
+[[row]]
+of = "operator"
+names = ["text-search"]
+code = "a bare field, word or literal as a predicate: message contains it, ignoring letter case"
+status = "documented"
+source = "https://app.scalyr.com/help/query-language"
+
+[[row]]
+of = "operator"
+names = ["regex-shorthand"]
+code = "$\"…\": message matches the text as written, ignoring letter case"
+status = "documented"
+source = "https://app.scalyr.com/help/query-language"
+
+[[row]]
+of = "operator"
+names = ["all-fields"]
+code = "* contains or * matches: the test of every value of the row"
+status = "documented"
+source = "https://app.scalyr.com/help/query-language"
+
+[[row]]
+of = "operator"
+names = ["field-set"]
+code = "any(f, g) or all(f, g) before a comparison: any or all of the comparison of each"
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md"
+
+# ---- Values -----------------------------------------------------------------
+
+[[row]]
+of = "operator"
+names = ["+", "-", "*", "/", "%"]
+code = "arithmetic of two numbers, the text NaN where one is none; + with a text joins, which is tested where the types are not known; dividing by zero gives the text Infinity"
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md"
+
+[[row]]
+of = "operator"
+names = ["ternary"]
+code = "the first value where the condition is true: null, 0, false, NaN and an empty text are not"
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md"

@@ -161,10 +161,13 @@ fn table(of: &Plan) -> Verdict {
         Plan::Map {
             set, keep, drop, ..
         } => {
-            proof! { assert(names_of(*drop).len() == drop.len()); }
+            proof! {
+                assert(names_of(drop.names).len() == drop.names.len());
+                assert(names_of(drop.like).len() == drop.like.len());
+            }
             rules! {
                 columns_once(set), "a name is set twice";
-                (keep.is_none() || drop.is_empty()), "`keep` and `drop` are not for one `map`";
+                (keep.is_none() || (drop.names.is_empty() && drop.like.is_empty())), "what stays and what goes are not for one `map`";
             }
         }
         Plan::Expand { columns, .. } => {
@@ -238,7 +241,7 @@ fn rows_in_order(of: &Plan) -> Verdict {
             proof! { assert(aggregates_of(*aggs).len() == aggs.len() && keyed_of(*partition).terms == terms_of(partition.terms) && terms_of(partition.terms).len() == partition.terms.len()); }
             rules! {
                 keyed_well(partition), "a key without `missing_key`";
-                never_each(partition), "`each` is for a `group`, a `join` or a `sequence`";
+                never_each(partition), "`each` is for a `group`, a `join` or a `sequence`, and `every` for a `group`";
                 !aggs.is_empty(), "a `window` has no aggregate";
                 aggregates_well(aggs, true), "an aggregate lacks something, or has the name of another";
             }
@@ -253,7 +256,7 @@ fn rows_in_order(of: &Plan) -> Verdict {
             proof! { assert(keyed_of(*partition).terms == terms_of(partition.terms) && terms_of(partition.terms).len() == partition.terms.len()); }
             rules! {
                 keyed_well(partition), "a key without `missing_key`";
-                never_each(partition), "`each` is for a `group`, a `join` or a `sequence`";
+                never_each(partition), "`each` is for a `group`, a `join` or a `sequence`, and `every` for a `group`";
                 ((max_gap.is_none() && max_span.is_none()) || edge.is_some()), "a longest time without `edge`";
             }
         }
@@ -266,7 +269,7 @@ fn rows_in_order(of: &Plan) -> Verdict {
             proof! { assert(keyed_of(*partition).terms == terms_of(partition.terms) && terms_of(partition.terms).len() == partition.terms.len()); }
             rules! {
                 keyed_well(partition), "a key without `missing_key`";
-                never_each(partition), "`each` is for a `group`, a `join` or a `sequence`";
+                never_each(partition), "`each` is for a `group`, a `join` or a `sequence`, and `every` for a `group`";
                 columns_once(state), "a name is set twice";
                 updates_well(steps), "a name is set twice";
             }
@@ -275,7 +278,7 @@ fn rows_in_order(of: &Plan) -> Verdict {
             proof! { assert(keyed_of(*per).terms == terms_of(per.terms) && terms_of(per.terms).len() == per.terms.len()); }
             rules! {
                 keyed_well(per), "a key without `missing_key`";
-                never_each(per), "`each` is for a `group`, a `join` or a `sequence`";
+                never_each(per), "`each` is for a `group`, a `join` or a `sequence`, and `every` for a `group`";
             }
         }
         _ => {}
@@ -301,6 +304,7 @@ fn sequence(of: &Plan) -> Verdict {
             edge,
             pick,
             missing,
+            list,
             ..
         } => {
             rules! {
@@ -309,6 +313,7 @@ fn sequence(of: &Plan) -> Verdict {
                 is_ordered(order), "a `sequence` has no order";
                 (within.is_none() || edge.is_some()), "a longest time without `edge`";
                 (!some_keyed(steps) || missing.is_some()), "a key without `missing_key`";
+                never_every(list), "a `list_key` of `every` is for a `group`";
                 keys_agree(steps), "the keys of two steps differ in length";
                 (never_pending(pick) || (always_is(true, in_order) && always_is(false, reuse))), "`pending` needs `in_order` and no `reuse`";
             }
@@ -342,12 +347,17 @@ fn other(of: &Plan) -> Verdict {
             }
         }
         Plan::Join {
-            on, missing, names, ..
+            on,
+            missing,
+            list,
+            names,
+            ..
         } => {
             proof! { assert(ends_of(*on).len() == on.len()); }
             rules! {
                 renames_apart(names), "two columns of a `join` get one name";
                 (on.is_empty() || missing.is_some()), "a key without `missing_key`";
+                never_every(list), "a `list_key` of `every` is for a `group`";
             }
         }
         Plan::Apply {

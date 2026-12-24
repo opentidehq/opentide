@@ -37,6 +37,34 @@ tokens = [
 ]
 length = 4
 
+[[kql]]
+name = "calls"
+frames = ["print x = {}"]
+tokens = ["['f']", "f", "(", ")", "1", ".", "=", ",", "|", "take"]
+length = 5
+
+# A path on a table (`T.a`, `f().a`) is left out: Kusto parses it and then finds no table.
+[[kql]]
+name = "table functions"
+frames = [
+  "f {}", "['f'] {}", "T | join {} on a", "T | union {}", "database('d').{}",
+  "cluster('c').database('d').{}",
+]
+tokens = ["['f']", "f", "(", ")", "1", ",", "|", "take"]
+length = 4
+
+[[kql]]
+name = "plugin columns"
+frames = ["T | evaluate f(a) : ({})"]
+tokens = ["*", ",", "f", "['f']", ":", "int", "(", ")"]
+length = 6
+
+[[kql]]
+name = "types"
+frames = ["print x = typeof({})"]
+tokens = ["*", ",", "f", "['f']", ":", "int", "(", ")", "1"]
+length = 5
+
 # Every word of the grammar in every place a name can stand (#4812), but for `declare pattern`
 # and `alias database`: the engine refuses both statements whatever they name.
 [[kql]]
@@ -130,9 +158,23 @@ frames = [
   "T | partition hint.strategy=native by {} (take 1)",
   "T | extend x = a[{}]",
   "let x = materialize({}); x",
+  "print {}('a')",
+  "{}(1) | take 1",
+  "T | join {}() on a",
+  "T | union {}(), T",
+  "T | where a in ({}())",
+  "database('d').{}(1) | take 1",
+  "T | partition by a in {}(1) (take 1)",
+  "T | parse a with 's' {}",
+  "T | mv-expand kind=array {}",
+  "T | distinct hint.strategy=shuffle {}",
+  "T | summarize hint.strategy=shuffle {} = count()",
+  "T | evaluate f(a) : ({}: int)",
+  "T | make-graph a --> b with_node_id={}",
+  "T | graph-to-table nodes with_node_id={}",
 ]
 tokens = [
-  "FALSE", "False", "TRUE", "True", "__contextual_datatable", "__crossCluster", "__crossDB",
+  "['f']", "FALSE", "False", "TRUE", "True", "__contextual_datatable", "__crossCluster", "__crossDB",
   "__executeAndCache", "__id", "__isFuzzy", "__noWithSource", "__packedColumn", "__projectAway",
   "__sourceColumnIndex", "accumulate", "all", "and", "anomalychart", "areachart", "as", "asc",
   "bagexpansion", "barchart", "between", "bool", "boolean", "by", "byte", "cachingpolicy",

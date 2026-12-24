@@ -179,6 +179,27 @@ Counts agree with all 15 warnings of `compiler.json`.
 | `priority` (`EMERGENCY` ... `DEBUG`, case-insensitive, `INFO` for `INFORMATIONAL`) | opentide's model (`sysdig_priority`), matching `falco_common::parse_priority` | opentide |
 | `source` | every source a Sysdig custom rule may name has a field catalogue (`data/catalogs/sysdig/`); a source Sysdig does not run is the model's `sysdig_source_unknown`, so `falco_unknown_source` is reserved and no longer reported | `falco_rules.rs`, `sysdig_conformance.rs` |
 
+## Measured by replay
+
+What the lowering to the MIR takes from Falco itself, where the source and the general docs differ or say too little. Falco 0.45.2 (libs 0.26.1; `falco-0.45.2-x86_64.tar.gz`, sha256 `b2e9961e51601095765c6c644329673e6af2f06c02357d0e77da0f680e4910da`) replayed the captures of `traces-positive.zip` from `download.falco.org/fixtures/trace-files`, one rule for each condition. For the byte cases a capture had `/etc/ld-musl` changed to `/etc/é-musl`.
+
+| Condition | Alerts | So |
+|-----------|--------|----|
+| on a connection 172.17.0.2:43127 to 10.2.3.4:8192: `fd.net in (10.0.0.0/8, 1.0.0.0/8)` / `in (1.0.0.0/8, 10.0.0.0/8)` | 1 / 0 | `fd.net in` reads the first network only |
+| `fd.net != ::1/128`, `fd.ip != ::1` | 1, 1 | the other family is not equal |
+| `fd.ip = 10.2.3.4` / `fd.ip in (10.2.3.4)` | 1 / 0 | `fd.ip in` never holds, also in 0.41.3 and 0.44.1 |
+| `fd.port in (1, 8192)` / `= anyof (1, 8192)` / `= anyof (8192, 1)` | 1 / 0 / 1 | a modifier reads the first value only |
+| `proc.aname in (zz, systemd)` / `= anyof (zz, systemd)` / `= allof (systemd, zz)` | 5130 / 0 / 5130 | the same for ancestors |
+| `proc.apid = 1` / `proc.apid in (1)` / `intersects (1)` | 5130 / 0 / 0 | `proc.apid in` never holds |
+| `user.uid = -1`, `fd.port = 73728` | 1, 1 | a number wraps round to the bits of the field |
+| `fd.types exists` / `fd.types in (zzz)` / `len(fd.types) = 0` | 473 / 22 / 22 | an empty list exists, and is in every set |
+| `glob` with `?` / `??` / `[é]` / `[!a]` / `[!a][!a]` for the `é` | 0 / 6 / 0 / 0 / 6 | a wildcard is one byte |
+| `len()` of the path with the `é` | 24, its bytes | `len` counts bytes |
+| `regex` `sha1sum(x)+?`, `x{2}{0}`, `x**` at its end | 1 each | a quantifier after a quantifier is one more |
+| `regex` `(?i)…`, `\w`, `[\w]`, `\z`, `\pL` | refused | RE2's POSIX mode |
+| `proc.name in one_item` / `in two_items` / `in (two_items)` / `in unknown_name` | 1 / refused / 1 / 0 | a bare list has to have one item, and an unknown name is a text |
+| `evt.buffer contains root` / `bcontains 726f6f74` | 16 / 16 | the digits are the bytes |
+
 ## Known differences
 
 - The tree lexes `existsand` as one word, as the tree-sitter grammar it replaced did; libsinsp reads `exists` then `and`. Only highlighting differs; the verdict comes from the port.

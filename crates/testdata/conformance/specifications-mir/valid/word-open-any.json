@@ -1,0 +1,34 @@
+{
+  "about": "a tokenizer nobody states is any, and the environment says which",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {
+          "test": {"field": "u"},
+          "op": "word",
+          "values": [{"const": "#ext"}],
+          "case": "simple",
+          "tokenizer": {"open": "any", "id": "words", "reason": "nobody says where a word ends"},
+          "part": "whole",
+          "missing": false
+        }
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "bob#EXT#@corp"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "bob#EXTRA"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "next"}}
+    ]
+  },
+  "environment": {"open": {"words": {"value": "letters_digits"}}},
+  "expect": [{"rows": [{"events": ["a"]}]}]
+}

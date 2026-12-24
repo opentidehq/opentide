@@ -38,7 +38,7 @@ macro_rules! special_letters {
 
 verus! {
 
-/// Keys that have no default, whatever object they stand in (1 of 8).
+/// Keys that have no default, whatever object they stand in (1 of 9).
 #[verifier::opaque]
 pub open spec fn free_1(name: Text) -> bool {
     ||| name == "active"@
@@ -82,7 +82,7 @@ proof fn lemma_free_1(j: Json, name: Text)
     ];
 }
 
-/// Keys that have no default, whatever object they stand in (2 of 8).
+/// Keys that have no default, whatever object they stand in (2 of 9).
 #[verifier::opaque]
 pub open spec fn free_2(name: Text) -> bool {
     ||| name == "cap"@
@@ -126,7 +126,7 @@ proof fn lemma_free_2(j: Json, name: Text)
     ];
 }
 
-/// Keys that have no default, whatever object they stand in (3 of 8).
+/// Keys that have no default, whatever object they stand in (3 of 9).
 #[verifier::opaque]
 pub open spec fn free_3(name: Text) -> bool {
     ||| name == "element"@
@@ -170,7 +170,7 @@ proof fn lemma_free_3(j: Json, name: Text)
     ];
 }
 
-/// Keys that have no default, whatever object they stand in (4 of 8).
+/// Keys that have no default, whatever object they stand in (4 of 9).
 #[verifier::opaque]
 pub open spec fn free_4(name: Text) -> bool {
     ||| name == "id"@
@@ -214,7 +214,7 @@ proof fn lemma_free_4(j: Json, name: Text)
     ];
 }
 
-/// Keys that have no default, whatever object they stand in (5 of 8).
+/// Keys that have no default, whatever object they stand in (5 of 9).
 #[verifier::opaque]
 pub open spec fn free_5(name: Text) -> bool {
     ||| name == "mir"@
@@ -258,7 +258,7 @@ proof fn lemma_free_5(j: Json, name: Text)
     ];
 }
 
-/// Keys that have no default, whatever object they stand in (6 of 8).
+/// Keys that have no default, whatever object they stand in (6 of 9).
 #[verifier::opaque]
 pub open spec fn free_6(name: Text) -> bool {
     ||| name == "param"@
@@ -302,7 +302,7 @@ proof fn lemma_free_6(j: Json, name: Text)
     ];
 }
 
-/// Keys that have no default, whatever object they stand in (7 of 8).
+/// Keys that have no default, whatever object they stand in (7 of 9).
 #[verifier::opaque]
 pub open spec fn free_7(name: Text) -> bool {
     ||| name == "schedule"@
@@ -346,7 +346,7 @@ proof fn lemma_free_7(j: Json, name: Text)
     ];
 }
 
-/// Keys that have no default, whatever object they stand in (8 of 8).
+/// Keys that have no default, whatever object they stand in (8 of 9).
 #[verifier::opaque]
 pub open spec fn free_8(name: Text) -> bool {
     ||| name == "test"@
@@ -388,6 +388,33 @@ proof fn lemma_free_8(j: Json, name: Text)
     ];
 }
 
+/// Keys that have no default, whatever object they stand in (9 of 9).
+#[verifier::opaque]
+pub open spec fn free_9(name: Text) -> bool {
+    ||| name == "begins"@
+    ||| name == "dates"@
+    ||| name == "drop_like"@
+    ||| name == "in"@
+    ||| name == "keep_like"@
+    ||| name == "text"@
+}
+
+/// They stay.
+#[verifier::spinoff_prover]
+proof fn lemma_free_9(j: Json, name: Text)
+    requires
+        free_9(name),
+    ensures
+        default_of(j, name) is None,
+        !says_nothing(name),
+        !holds_names(name),
+        !holds_a_constant(j, name),
+{
+    reveal(free_9);
+    special_letters!();
+    letters!["begins" "dates" "drop_like" "in" "keep_like" "text"];
+}
+
 /// Keys that have no default in any object.
 pub open spec fn is_free(name: Text) -> bool {
     ||| free_1(name)
@@ -398,6 +425,7 @@ pub open spec fn is_free(name: Text) -> bool {
     ||| free_6(name)
     ||| free_7(name)
     ||| free_8(name)
+    ||| free_9(name)
 }
 
 /// How deep what a value holds itself nests, less than the value.
@@ -520,6 +548,9 @@ pub proof fn lemma_free(j: Json, name: Text)
     }
     if free_8(name) {
         lemma_free_8(j, name);
+    }
+    if free_9(name) {
+        lemma_free_9(j, name);
     }
     lemma_is_kept(j, name);
 }
@@ -908,7 +939,8 @@ pub proof fn lemma_times(j: Json)
         is_plain(j),
     ensures
         is_kept(j, "times"@),
-        default_of(j, "times"@) matches Some(v) ==> (!has_key(j, "within"@)) && v == Json::Int(1),
+        default_of(j, "times"@) matches Some(v) ==> !has_key(j, "within"@) && has_key(j, "name"@)
+            && v == Json::Int(1),
 {
     special_letters!();
     lemma_is_kept(j, "times"@);

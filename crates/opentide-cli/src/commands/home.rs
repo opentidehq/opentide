@@ -157,11 +157,11 @@ pub fn gather(version: &str, cwd: &Path, env: &crate::env::Env) -> Facts {
 /// The names of the files directly in `folder`, sorted; none when it cannot
 /// be read.
 fn files_in(folder: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(folder) else {
+    let Ok(entries) = opentide_workspace::fs::list(folder) else {
         return Vec::new();
     };
     let mut names: Vec<String> = entries
-        .filter_map(Result::ok)
+        .into_iter()
         .filter(|entry| entry.path().is_file())
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect();

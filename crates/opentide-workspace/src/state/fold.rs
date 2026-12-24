@@ -5,7 +5,6 @@
 //! loads the record and the shard, answers what the forge and the
 //! configuration say, and writes what changed.
 
-use opentide_schema::platforms::PlatformId;
 use std::path::Path;
 
 use indexmap::IndexMap;
@@ -528,8 +527,7 @@ fn into_shard(
     };
     // A HarfangLab binding that is the rule's own uuid is a Sigma rule's derived address, never
     // an id the tenant gave a YARA file (deployment-state 1.24).
-    let stored = stores_ids(platform)
-        && !(platform == PlatformId::Harfanglab.as_str() && id == record.object_uuid);
+    let stored = stores_ids(platform) && record.sigma_address(platform, tenant).is_none();
     let outcome = if stored {
         match shard.get(platform, tenant).map(str::to_owned) {
             // The change took the rule back before it merged, or merged after

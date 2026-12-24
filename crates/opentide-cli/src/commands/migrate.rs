@@ -308,11 +308,9 @@ fn migrate(root: &Path, fields: &[&ScopedField], apply: bool) -> Result<Migratio
 /// entered.
 fn collect_yaml(dir: &Path, out: &mut Vec<PathBuf>) {
     out.extend(
-        walkdir::WalkDir::new(dir)
-            .min_depth(1)
+        opentide_workspace::fs::walk(dir)
             .into_iter()
-            .filter_map(Result::ok)
-            .map(walkdir::DirEntry::into_path)
+            .map(opentide_workspace::fs::Listed::into_path)
             .filter(|path| path.extension().is_some_and(|ext| ext == "yaml") && path.is_file()),
     );
 }

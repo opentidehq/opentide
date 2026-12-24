@@ -1,0 +1,49 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/evaluate_schema__valid.kql
+---
+SOURCE_FILE@0..108
+  COMMENT@0..29 "// prod:evaluate_schema valid"
+  WHITESPACE@29..30 "\n"
+  QUERY@30..107
+    TABULAR_EXPRESSION@30..107
+      TABULAR_SOURCE@30..35
+        TABLE_REF@30..35
+          IDENT@30..35 "Event"
+      WHITESPACE@35..36 " "
+      PIPE@36..37 "|"
+      WHITESPACE@37..38 " "
+      EVALUATE_OPERATOR@38..107
+        EVALUATE_KW@38..46 "evaluate"
+        WHITESPACE@46..47 " "
+        FUNCTION_CALL@47..68
+          IDENT@47..57 "bag_unpack"
+          L_PAREN@57..58 "("
+          NAME_REF@58..67
+            IDENT@58..67 "EventData"
+          R_PAREN@67..68 ")"
+        WHITESPACE@68..69 " "
+        COLON@69..70 ":"
+        WHITESPACE@70..71 " "
+        EVALUATE_SCHEMA@71..107
+          L_PAREN@71..72 "("
+          STAR@72..73 "*"
+          COMMA@73..74 ","
+          WHITESPACE@74..75 " "
+          DATATABLE_COLUMN@75..95
+            QUOTED_IDENT@75..89 "['Logon Type']"
+            COLON@89..90 ":"
+            WHITESPACE@90..91 " "
+            TYPE@91..95
+              IDENT@91..95 "long"
+          COMMA@95..96 ","
+          WHITESPACE@96..97 " "
+          DATATABLE_COLUMN@97..106
+            IDENT@97..101 "Port"
+            COLON@101..102 ":"
+            WHITESPACE@102..103 " "
+            TYPE@103..106
+              IDENT@103..106 "int"
+          R_PAREN@106..107 ")"
+  WHITESPACE@107..108 "\n"

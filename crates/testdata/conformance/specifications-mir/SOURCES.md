@@ -1,7 +1,11 @@
 # specifications-mir
 
 The fixtures of `specs/mir.md` (contract `mir::1.0`, RFC 0045), copied from
-opentidehq/specifications `fixtures/mir/` at 42c0de0 (specifications#378). Each file
+opentidehq/specifications `fixtures/mir/` at febe7c0 (specifications#406). Each file
 of `valid/` holds a `module`, an environment and what the module means in it; each file of
 `invalid/` holds a `module` and, in `says`, what the reference check
 (`scripts/mir_reference.py`) says of it. `crates/opentide-mir/tests/fixtures.rs` runs them.
+
+`scripts/mir_reference.py` is the specification's own, copied from opentidehq/specifications at febe7c0.
+`crates/opentide-lower/tests/common/` runs lowered queries on its `evaluate` until `opentide-mir`
+has one. Its `check` is not called here, so its schema is not copied.

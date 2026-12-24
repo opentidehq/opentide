@@ -1321,7 +1321,7 @@ impl MakemvCommand {
     }
 }
 
-/// `MvexpandCommand = 'mvexpand' (CommandOption | Identifier | '(' | ')')*`
+/// `MvexpandCommand = 'mvexpand' (CommandOption | Identifier | Str | '(' | ')')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MvexpandCommand {
     syntax: SyntaxNode,
@@ -1357,6 +1357,7 @@ impl MvexpandCommand {
             self.identifiers(),
             &[SyntaxKind::IDENTIFIER as u16],
         );
+        probe.nodes("strs", self.strs(), &[SyntaxKind::STR as u16]);
         probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
         probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
     }
@@ -1370,6 +1371,10 @@ impl MvexpandCommand {
     }
     /// The `Identifier` children.
     pub fn identifiers(&self) -> AstChildren<Identifier> {
+        support::children(&self.syntax)
+    }
+    /// The `Str` children.
+    pub fn strs(&self) -> AstChildren<Str> {
         support::children(&self.syntax)
     }
     /// The token child.
@@ -6411,12 +6416,13 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::MVEXPAND_COMMAND as u16,
         name: "MvexpandCommand",
-        text: "'mvexpand' (CommandOption | Identifier | '(' | ')')*",
+        text: "'mvexpand' (CommandOption | Identifier | Str | '(' | ')')*",
         rule: Rule::Seq(&[
             Rule::Kind(T![mvexpand] as u16),
             Rule::Rep(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::COMMAND_OPTION as u16),
                 Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::STR as u16),
                 Rule::Kind(T!['('] as u16),
                 Rule::Kind(T![')'] as u16),
             ])),

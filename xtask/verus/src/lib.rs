@@ -17,9 +17,11 @@
 //! (`scripts/ci/changes.py`), and a push proves every one, so each proof is
 //! checked whenever its code or anything it reads changes.
 //!
-//! Cargo's timing report then gives each crate's proving time ([`timings`]),
-//! printed slowest first and, with `--budget`, held to its budget.
+//! Cargo's timing report then gives each crate's proving time ([`timings`]) and
+//! Verus's own the solver's work for it ([`work`]), printed slowest first and,
+//! with `--budget`, the work held to its budget ([`budgets`]).
 
+pub mod budgets;
 pub mod compare;
 pub mod doc;
 pub mod fmt;
@@ -27,6 +29,7 @@ pub mod pin;
 pub mod scope;
 pub mod timings;
 pub mod unsafe_gate;
+pub mod work;
 
 pub use doc::DocArgs;
 pub use fmt::FmtArgs;
@@ -52,12 +55,12 @@ pub struct VerifyArgs {
     /// runs no Verus
     #[arg(long)]
     pub check: bool,
-    /// Hold each crate's proving time to its budget in FILE
+    /// Hold the solver's work for each crate to its budget in FILE
     /// (tests/bench/verus.toml): a crate past it fails the run
     #[arg(long, value_name = "FILE")]
     pub budget: Option<PathBuf>,
-    /// Write the crates' proving times into FILE's `[budget]` table, keeping
-    /// the crates this run did not prove
+    /// Write the solver's work for each crate into FILE's `[budget]` table,
+    /// keeping the crates this run did not prove
     #[arg(long, value_name = "FILE", conflicts_with = "check")]
     pub record: Option<PathBuf>,
     /// Prove the crates at this git revision too, in a copy of its tree, and
@@ -93,7 +96,7 @@ pub fn run(args: &VerifyArgs) -> Result<bool> {
         .budget
         .as_deref()
         .map(|path| {
-            timings::Budgets::parse(&read(path)?).with_context(|| path.display().to_string())
+            budgets::Budgets::parse(&read(path)?).with_context(|| path.display().to_string())
         })
         .transpose()?;
     if args.check {
@@ -123,35 +126,48 @@ pub fn run(args: &VerifyArgs) -> Result<bool> {
     let started = std::time::Instant::now();
     let since = std::time::SystemTime::now();
     let (status, output) = cargo_verus(&root, &target, &pin, &crates)?;
+    let printed = work::split(&output.stdout);
+    eprint!("{}", printed.rest);
     let seconds = started.elapsed().as_secs_f64();
     let names = crates.join(", ");
     if !status.success() {
         // A run that ended for another reason proved nothing and refuted nothing.
-        if !refuses(&output, &crates) {
+        if !refuses(&output.all, &crates) {
             bail!("{names}: Verus could not finish ({status})");
         }
         println!("verify: {names}: FAILED in {seconds:.1} s ({status})");
         return Ok(false);
     }
     println!("verify: {names} proved in {seconds:.1} s");
-    let times = timings::read_report(&target, since)?;
-    let (table, within) = timings::report(&times, &crates, budgets.as_ref())?;
-    println!("verify: each crate's proving time, slowest first:\n{table}");
+    let measured = budgets::Measured {
+        times: timings::read_report(&target, since)?,
+        work: work::read(&printed.reports)?,
+        mixed: printed.mixed,
+    };
+    let (table, within) = budgets::report(&measured, &crates, budgets.as_ref())?;
+    println!(
+        "verify: each crate's proving time and the solver's work for it (millions of units), \
+         slowest first:\n{table}"
+    );
     if let Some(path) = &args.record {
         let text = read(path)?;
-        let recorded = timings::record(&text, &times, &crates)?;
+        let recorded = budgets::record(&text, &measured.work, &crates)?;
         std::fs::write(path, recorded).with_context(|| format!("write {}", path.display()))?;
         println!(
-            "verify: recorded {} crates' times in {}",
-            crates.len(),
+            "verify: recorded the solver's work for {} crates in {}",
+            crates
+                .iter()
+                .filter(|&&name| measured.work.contains_key(name))
+                .count(),
             path.display()
         );
     }
     if !within {
         println!(
-            "verify: a crate's proving time is past its budget's limit: profile it \
-             (`cargo xtask verify -p <crate>`, Verus's --time-expanded) or, if the growth is \
-             wanted, record it with --record and say why in the pull request"
+            "verify: the solver's work for a crate is past its budget's limit (the functions \
+             above cost the most): make its proof cheaper or, if the growth is wanted, record it \
+             with --record and say why in the pull request. The count is the same on every \
+             Linux x86_64 machine, so `cargo xtask verify -p <crate>` shows it too"
         );
     }
     Ok(within)
@@ -172,13 +188,14 @@ fn refuses(output: &str, crates: &[&str]) -> bool {
         })
 }
 
-/// One `cargo verus focus` over `crates`: its status and what it printed.
+/// One `cargo verus focus` over `crates`: its status and what it printed, which is echoed but for
+/// its standard output, the crates' reports ([`work::split`]).
 fn cargo_verus(
     root: &Path,
     target: &Path,
     pin: &Pin,
     crates: &[&str],
-) -> Result<(std::process::ExitStatus, String)> {
+) -> Result<(std::process::ExitStatus, compare::Printed)> {
     let mut command = Command::new("cargo");
     // rustup's `cargo`, not $CARGO (the workspace toolchain's own cargo, which
     // `cargo xtask` and `cargo run` run under): `cargo verus` must run on the
@@ -198,12 +215,14 @@ fn cargo_verus(
         .arg("--target-dir")
         .arg(target)
         // Forwarded to cargo: each unit's time, for the per-crate report.
-        .arg("--timings");
+        .arg("--timings")
+        .arg("--")
+        .args(work::REPORT_ARGS);
     // Its output is read through a pipe: keep a terminal's colours.
     if std::io::stderr().is_terminal() {
         command.env("CARGO_TERM_COLOR", "always");
     }
-    compare::tee(command).with_context(|| {
+    compare::tee(command, false).with_context(|| {
         format!(
             "run cargo verus (is Verus {} on PATH? scripts/verus-install.sh)",
             pin.verus.release

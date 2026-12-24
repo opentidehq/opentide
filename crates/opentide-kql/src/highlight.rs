@@ -205,7 +205,7 @@ pub(crate) fn capture(token: &SyntaxToken, parent: K) -> Option<&'static str> {
         (K::MEMBER_EXPR, K::IDENT) => return Some("property"),
         // `view() { ... }`: the one word of a function definition.
         (K::FUNCTION_DEFINITION, K::IDENT) => return Some("keyword"),
-        (K::FUNCTION_CALL, K::IDENT) => return Some("function"),
+        (K::FUNCTION_CALL, K::IDENT | K::QUOTED_IDENT) => return Some("function"),
         (K::TYPE | K::TABLE_COLUMN, K::IDENT) => return Some("type"),
         (K::TABLE_REF, K::IDENT) => {
             let in_union = token

@@ -1,0 +1,97 @@
+{
+  "about": "a run of a rule with a Quartz expression is a run like any other",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "source",
+        "name": "events"
+      }
+    },
+    "alert": {
+      "schedule": {
+        "times": [
+          {
+            "in": "quartz",
+            "text": "0 0/15 * * * ?",
+            "zone": "Europe/Paris"
+          }
+        ],
+        "lookback": "10m"
+      },
+      "unit": "run"
+    }
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:49:59Z",
+        "fields": {
+          "u": 1
+        }
+      },
+      {
+        "id": "b",
+        "source": "events",
+        "time": "2026-01-01T11:50:00Z",
+        "fields": {
+          "u": 1
+        }
+      },
+      {
+        "id": "c",
+        "source": "events",
+        "time": "2026-01-01T11:59:59Z",
+        "fields": {
+          "u": 1
+        }
+      },
+      {
+        "id": "d",
+        "source": "events",
+        "time": "2026-01-01T12:00:00Z",
+        "fields": {
+          "u": 2
+        }
+      },
+      {
+        "id": "late",
+        "source": "events",
+        "time": "2026-01-01T11:55:00Z",
+        "arrived": "2026-01-01T12:03:00Z",
+        "fields": {
+          "u": 2
+        }
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "b"
+          ]
+        },
+        {
+          "events": [
+            "c"
+          ]
+        }
+      ],
+      "alerts": [
+        {
+          "events": [
+            "b",
+            "c"
+          ]
+        }
+      ]
+    }
+  ]
+}

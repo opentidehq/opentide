@@ -17,6 +17,12 @@ cidr main[1]: goes
 cidr-of-one-address main[1]: goes
 compare-auto main[1]: goes
 empty-list-of-values main[1, 0]: stays
+exclusion-below-a-group main[0, 0, 1, 0, 0]: stays
+exclusion-below-a-group main[1]: goes
+exclusion-on-a-forbidden-step main[0, 0, 0, 0, 1, 0, 0]: stays
+exclusion-on-a-forbidden-step main[0, 0, 0, 1]: goes
+exclusion-on-a-forbidden-step main[0, 1, 0, 0, 1, 0, 0]: stays
+exclusion-on-a-forbidden-step main[0, 1, 0, 1]: goes
 failed-run-raises-nothing main[1]: goes
 fails-beside-false main[1, 1]: goes
 functions-lists main[4, 1]: of no filter
@@ -26,6 +32,7 @@ join-where main[0, 4]: of no filter
 list-among-the-values main[1]: goes
 list-among-the-values-whole main[1]: goes
 list-no-value main[1]: stays
+list-of-one-from-a-function main[0, 1]: goes
 list-single main[1]: goes
 list-some-value-is-not main[1]: goes
 lookup-all-matches main[1, 0, 1]: goes
@@ -103,6 +110,7 @@ window-lag main[1]: goes
 window-reset main[0, 2]: of no filter
 word-all main[1]: goes
 word-custom-tokenizer main[1]: goes
+word-open-any main[1]: goes
 word-pattern main[1]: goes
 word-prefix main[1]: goes
 word-whole main[1]: goes

@@ -144,9 +144,9 @@ pub ghost enum Plan {
         /// The columns it sets.
         set: Seq<(Text, Term)>,
         /// The only input columns that stay, where it says.
-        keep: Option<Seq<Text>>,
+        keep: Option<Naming>,
         /// The input columns that go.
-        drop: Seq<Text>,
+        drop: Naming,
     },
     /// "One row per element of a list column."
     Expand {
@@ -690,10 +690,34 @@ pub ghost struct Alert {
     pub payload: Seq<(Text, Term)>,
 }
 
+/// Input columns that a `map` names one by one, and by pattern.
+pub ghost struct Naming {
+    /// Their names.
+    pub names: Seq<Text>,
+    /// Patterns, in which "`*` is any run of characters, none included".
+    pub like: Seq<Text>,
+}
+
+/// A day of a month: "1 to 31 or `\"last\"`, for the last one".
+pub ghost enum MonthDay {
+    /// The one with this number.
+    Nth(nat),
+    /// The last.
+    Last,
+}
+
+/// The days on which hours start.
+pub ghost enum Days {
+    /// "Days of the week, 1 for Monday to 7 for Sunday."
+    OfWeek(Seq<nat>),
+    /// "Days of the month."
+    OfMonth(Seq<MonthDay>),
+}
+
 /// Hours in which runs alert.
 pub ghost struct Hours {
-    /// The days of the week, 1 for Monday.
-    pub days: Seq<nat>,
+    /// The days they start on.
+    pub days: Days,
     /// The first minute, `HH:MM`.
     pub from: Text,
     /// The minute they end before.
@@ -702,10 +726,37 @@ pub ghost struct Hours {
     pub zone: Text,
 }
 
+/// "The calendar a scheduled rule runs by": one of its expressions. Nothing
+/// that a module means reads it, since "the run times come from the trace".
+pub ghost struct Calendar {
+    /// The grammar of the expression.
+    pub grammar: Grammar,
+    /// "The expression as the platform receives it."
+    pub text: Text,
+    /// "The time zone its times are in."
+    pub zone: Choice<Text>,
+    /// "The first time an `rrule` may give", on the clock of its zone.
+    pub start: Option<int>,
+}
+
+/// What a rule runs at: "exactly one of `every`, `times` and `stream`".
+pub ghost enum Timing {
+    /// Times that are so far apart.
+    Every(Choice<int>),
+    /// "Every time that one of the list gives."
+    Times(Seq<Calendar>),
+    /// "The arrival of each event of its sources."
+    Stream,
+}
+
 /// When the plan runs.
 pub ghost struct Schedule {
-    /// How often; `None` for a run at each event's arrival.
-    pub every: Option<Choice<int>>,
+    /// At which times.
+    pub timing: Timing,
+    /// "The time before which the rule has no runs."
+    pub begins: Option<int>,
+    /// "The time after which the rule has no runs."
+    pub ends: Option<int>,
     /// How far back a run reads; `None` for all that came before.
     pub lookback: Option<Choice<int>>,
     /// How long after its window's end it runs.

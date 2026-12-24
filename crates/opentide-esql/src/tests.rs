@@ -1300,3 +1300,20 @@ fn a_no_break_space_is_no_white_space() {
         );
     }
 }
+
+/// A name pattern may start with `@*` or `_*`, as in Elasticsearch, though
+/// `@` alone is no name (#4951).
+#[test]
+fn a_name_pattern_starts_with_an_at_sign() {
+    let refused = |src: &str| codes_of(src).iter().any(|c| c == codes::ESQL_PARSE_ERROR);
+    for src in [
+        "FROM logs | KEEP @*",
+        "FROM logs | DROP @*, _*",
+        "FROM logs | KEEP @*, host.name | LIMIT 1",
+    ] {
+        assert!(!refused(src), "{src}: {:?}", codes_of(src));
+    }
+    for src in ["FROM logs | KEEP @", "FROM logs | EVAL a = @*"] {
+        assert!(refused(src), "{src}");
+    }
+}

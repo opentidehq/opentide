@@ -1,0 +1,44 @@
+---
+source: crates/opentide-lower/tests/common/mod.rs
+---
+## a rule of one table
+DeviceProcessEvents
+| where FileName =~ "powershell.exe" and ProcessCommandLine has_any ("-enc", "bypass")
+| where not(AccountName startswith "svc")
+{"alert":null,"language":"kql","mir":"1.0","plans":{"main":{"at":[109,148],"input":{"at":[22,106],"input":{"at":[0,19],"input":{"name":"DeviceProcessEvents","node":"source"},"node":"map","set":[["FileName",{"args":[{"field":"FileName"},{"const":""}],"call":"coalesce"}],["ProcessCommandLine",{"args":[{"field":"ProcessCommandLine"},{"const":""}],"call":"coalesce"}],["AccountName",{"args":[{"field":"AccountName"},{"const":""}],"call":"coalesce"}]]},"node":"filter","where":{"all":[{"at":[28,56],"case":"ascii","match":"any","missing":false,"op":"eq","test":{"at":[28,36],"field":"FileName"},"values":[{"at":[40,56],"const":"powershell.exe"}],"written":"=~"},{"at":[61,106],"case":"ascii","match":"any","missing":false,"op":"word","part":"whole","test":{"at":[61,79],"field":"ProcessCommandLine"},"tokenizer":"letters_digits","values":[{"at":[89,95],"const":"-enc"},{"at":[97,105],"const":"bypass"}],"written":"has_any"}],"at":[28,106]}},"node":"filter","where":{"at":[115,148],"not":{"at":[119,147],"case":"ascii","match":"any","missing":false,"op":"prefix","test":{"at":[119,130],"field":"AccountName"},"values":[{"at":[142,147],"const":"svc"}],"written":"startswith"}}}},"profile":"kql/1"}
+
+## a threshold of a group
+SecurityEvent
+| where EventID == 4625
+| summarize Failed = count(), Hosts = dcount(Computer) by TargetAccount, bin(TimeGenerated, 1h)
+| where Failed >= 2 and Hosts > 1
+{"alert":null,"language":"kql","mir":"1.0","plans":{"main":{"at":[136,167],"input":{"aggs":[{"agg":"count","at":[59,66],"name":"Failed"},{"agg":"distinct","at":[76,92],"estimate":{"typical":0.8},"name":"Hosts","of":{"at":[83,91],"field":"Computer"}}],"at":[40,133],"input":{"at":[16,37],"input":{"at":[0,13],"input":{"name":"SecurityEvent","node":"source"},"node":"map","set":[["TimeGenerated",{"field":"$time"}],["Computer",{"args":[{"field":"Computer"},{"const":""}],"call":"coalesce"}],["TargetAccount",{"args":[{"field":"TargetAccount"},{"const":""}],"call":"coalesce"}]]},"node":"filter","where":{"at":[22,37],"both_missing":"unknown","missing":false,"op":"eq","test":{"at":[22,29],"field":"EventID"},"values":[{"at":[33,37],"const":4625}],"written":"=="}},"keys":[["TargetAccount",{"at":[96,109],"field":"TargetAccount"}],["TimeGenerated",{"args":[{"at":[115,128],"field":"TimeGenerated"}],"at":[111,133],"call":"bin","origin":{"const":"1970-01-01T00:00:00Z","type":"time"},"width":"1h"}]],"missing_key":"same","node":"group"},"node":"filter","where":{"all":[{"at":[142,153],"missing":"unknown","op":"ge","test":{"at":[142,148],"field":"Failed"},"values":[{"at":[152,153],"const":2}],"written":">="},{"at":[158,167],"missing":"unknown","op":"gt","test":{"at":[158,163],"field":"Hosts"},"values":[{"at":[166,167],"const":1}],"written":">"}],"at":[142,167]}}},"profile":"kql/1"}
+
+## two tables joined
+let bad = DeviceNetworkEvents | where RemotePort == 4444 | project DeviceId, RemoteIP;
+DeviceProcessEvents
+| where FileName == "x.exe"
+| join kind=inner bad on DeviceId
+| project DeviceId, FileName, RemoteIP
+{"alert":null,"language":"kql","mir":"1.0","plans":{"let::bad":{"at":[59,85],"input":{"at":[32,56],"input":{"at":[10,29],"input":{"name":"DeviceNetworkEvents","node":"source"},"node":"map","set":[["DeviceId",{"args":[{"field":"DeviceId"},{"const":""}],"call":"coalesce"}],["RemoteIP",{"args":[{"field":"RemoteIP"},{"const":""}],"call":"coalesce"}]]},"node":"filter","where":{"at":[38,56],"both_missing":"unknown","missing":false,"op":"eq","test":{"at":[38,48],"field":"RemotePort"},"values":[{"at":[52,56],"const":4444}],"written":"=="}},"keep":["DeviceId","RemoteIP"],"node":"map","set":[]},"main":{"at":[171,207],"input":{"at":[137,168],"kind":"inner","left":{"at":[109,134],"input":{"at":[87,106],"input":{"name":"DeviceProcessEvents","node":"source"},"node":"map","set":[["DeviceId",{"args":[{"field":"DeviceId"},{"const":""}],"call":"coalesce"}],["FileName",{"args":[{"field":"FileName"},{"const":""}],"call":"coalesce"}]]},"node":"filter","where":{"at":[115,134],"missing":false,"op":"eq","test":{"at":[115,123],"field":"FileName"},"values":[{"at":[127,134],"const":"x.exe"}],"written":"=="}},"missing_key":"same","names":{"DeviceId":"DeviceId1"},"node":"join","on":[[{"field":"DeviceId"},{"field":"DeviceId"}]],"right":{"at":[153,156],"node":"ref","plan":"let::bad"}},"keep":["DeviceId","FileName","RemoteIP"],"node":"map","set":[]}},"profile":"kql/1"}
+
+## a table nobody declared
+Custom_CL
+| where a_d / 2 == 2.5 and isnotnull(b) and bin(a_d, 3) == 3
+{"alert":null,"context":["columns::Custom_CL"],"language":"kql","mir":"1.0","plans":{"main":{"at":[12,70],"input":{"at":[0,9],"name":"Custom_CL","node":"source"},"node":"filter","where":{"all":[{"at":[18,32],"both_missing":"unknown","missing":false,"op":"eq","test":{"args":[{"at":[18,21],"field":"a_d"},{"at":[24,25],"const":2}],"at":[18,25],"call":"divide","result":"real"},"values":[{"at":[29,32],"const":2.5,"type":"real"}],"written":"=="},{"at":[37,49],"not":{"id":"kql:column-type","open":[{"not":{"present":{"at":[47,48],"field":"b"}}},{"lit":false}],"reason":"The column's table is not known, and a string is never null where any other value can be."}},{"at":[54,70],"both_missing":"unknown","missing":false,"op":"eq","test":{"args":[{"at":[58,61],"field":"a_d"}],"at":[54,65],"call":"bin","width":3},"values":[{"at":[69,70],"const":3}],"written":"=="}],"at":[18,70]}}},"profile":"kql/1"}
+
+## a table of another workspace
+workspace("other").SecurityEvent | where EventID == 1
+{"alert":null,"language":"kql","mir":"1.0","plans":{"main":{"at":[35,53],"input":{"at":[0,32],"name":"workspace(\"other\").SecurityEvent","node":"source"},"node":"filter","where":{"at":[41,53],"both_missing":"unknown","missing":false,"op":"eq","test":{"at":[41,48],"field":"EventID"},"values":[{"at":[52,53],"const":1}],"written":"=="}}},"profile":"kql/1"}
+
+## the rows of a watchlist
+SecurityEvent | where Account in ((_GetWatchlist("vip") | project SearchKey))
+{"alert":null,"context":["columns::watchlist::vip"],"language":"kql","mir":"1.0","once":["set::1"],"plans":{"main":{"at":[16,77],"input":{"at":[0,13],"input":{"name":"SecurityEvent","node":"source"},"node":"map","set":[["Account",{"args":[{"field":"Account"},{"const":""}],"call":"coalesce"}]]},"node":"filter","where":{"at":[22,77],"missing":false,"op":"eq","test":{"at":[22,29],"field":"Account"},"values":[{"column":"SearchKey","scalar":{"node":"ref","plan":"set::1"}}],"written":"in"}},"set::1":{"aggs":[{"agg":"set","elements":"each","name":"SearchKey","of":{"field":"SearchKey"}}],"input":{"at":[58,75],"input":{"at":[35,55],"columns":["Account","SearchKey"],"name":"watchlist::vip","node":"reference"},"keep":["SearchKey"],"node":"map","set":[]},"keys":[],"node":"group","on_empty":"row"}},"profile":"kql/1"}
+
+## FileProfile keeps the rows past its limit
+DeviceFileEvents
+| project FileName, SHA1
+| invoke FileProfile("SHA1", 500)
+| where GlobalPrevalence < 15 or isempty(ProfileAvailability)
+| project FileName
+{"alert":null,"language":"kql","mir":"1.0","plans":{"main":{"at":[140,156],"input":{"at":[78,137],"input":{"at":[44,75],"input":{"args":[{"field":"SHA1"},{"at":[71,74],"const":500}],"box":"FileProfile","inputs":[{"at":[19,41],"input":{"at":[0,16],"input":{"name":"DeviceFileEvents","node":"source"},"node":"map","set":[["FileName",{"args":[{"field":"FileName"},{"const":""}],"call":"coalesce"}],["SHA1",{"args":[{"field":"SHA1"},{"const":""}],"call":"coalesce"}]]},"keep":["FileName","SHA1"],"node":"map","set":[]}],"node":"box","rows":"each","sets":["SHA1","SHA256","MD5","FileSize","GlobalPrevalence","GlobalFirstSeen","GlobalLastSeen","Signer","Issuer","SignerHash","IsCertificateValid","IsRootSignerMicrosoft","SignatureState","IsExecutable","ThreatName","Publisher","SoftwareName","ProfileAvailability"],"why":"closed"},"node":"map","set":[["FileName",{"args":[{"field":"FileName"},{"const":""}],"call":"coalesce"}],["SHA1",{"args":[{"field":"SHA1"},{"const":""}],"call":"coalesce"}],["ProfileAvailability",{"args":[{"field":"ProfileAvailability"},{"const":""}],"call":"coalesce"}]]},"node":"filter","where":{"any":[{"at":[84,105],"missing":"unknown","op":"lt","test":{"at":[84,100],"field":"GlobalPrevalence"},"values":[{"at":[103,105],"const":15}],"written":"<"},{"at":[109,137],"missing":true,"op":"eq","test":{"at":[117,136],"field":"ProfileAvailability"},"values":[{"const":""}]}],"at":[84,137]}},"keep":["FileName"],"node":"map","set":[]}},"profile":"kql/1"}

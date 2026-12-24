@@ -1178,10 +1178,11 @@ fn remembered(text: &str) -> &'static str {
 }
 
 /// Whether the next significant character of `rest` starts an operator
-/// (`=`, `<`, `>`, `!`): the word before it is a field, so the stage is a
-/// search, not a command.
+/// (`=`, `<`, `>`, `!=`, `!~`): the word before it is a field, so the stage is
+/// a search, not a command. Another `!` negates: `where !(a=1)`.
 fn operator_follows(rest: &str) -> bool {
-    rest.starts_with(['=', '<', '>', '!']) || rest.trim_start().starts_with(['=', '!'])
+    let equality = |of: &str| ["=", "!=", "!~"].iter().any(|op| of.starts_with(op));
+    rest.starts_with(['<', '>']) || equality(rest) || equality(rest.trim_start())
 }
 
 #[cfg(test)]

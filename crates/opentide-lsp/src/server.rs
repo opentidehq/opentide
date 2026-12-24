@@ -485,24 +485,16 @@ pub(crate) struct ObjectFile {
 /// `opentide-lsp analyze` command and the server share this walk.
 pub fn yaml_files(dir: &Path) -> Vec<(String, String)> {
     fn rec(dir: &Path, out: &mut Vec<(String, String)>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        let mut entries: Vec<_> = entries.flatten().collect();
-        entries.sort_by_key(|entry| entry.file_name());
-        for entry in entries {
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
+        for entry in opentide_workspace::fs::list(dir).unwrap_or_default() {
             let path = entry.path();
-            if kind.is_dir() {
-                rec(&path, out);
-            } else if (kind.is_file() || (kind.is_symlink() && path.is_file()))
+            if entry.is_dir() {
+                rec(path, out);
+            } else if (entry.is_file() || (entry.is_symlink() && path.is_file()))
                 && matches!(
                     path.extension().and_then(|s| s.to_str()),
                     Some("yaml" | "yml")
                 )
-                && let Ok(text) = crate::session::read_text(&path)
+                && let Ok(text) = crate::session::read_text(path)
             {
                 let text = opentide_core::strip_bom(&text).to_string();
                 out.push((path.display().to_string(), text));

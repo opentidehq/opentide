@@ -8,10 +8,11 @@ use vstd::prelude::*;
 use opentide_semantics::truth::Truth;
 use opentide_semantics::words::{
     Algorithm, As, BoxRows, Case, Clash, Clock, DateCount, DatePart, DateUnit, Depends, Dialect,
-    Dir, DropKeep, Edge, Edges, Elements, Fraction, Half, JoinKind, KeepTies, Kind, ListKey, Maps,
-    Method, MissingKey, Negative, NoMatch, OfOne, OnEmpty, OnFail, OnFailure, OnUrlFail, Over,
-    PastApply, PastCap, PastGroups, PastKeep, PastLength, PickKind, Place, Plus, Quantor, Quotient,
-    Repeats, Span, StepTies, TextSide, TextUnit, TriggerOp, Unit, Whole, Wildcards, WordPart,
+    Dir, DropKeep, Edge, Edges, Elements, Fraction, Grammar, Half, JoinKind, KeepTies, Kind,
+    ListKey, Maps, Method, MissingKey, Negative, NoMatch, OfOne, OnEmpty, OnFail, OnFailure,
+    OnUrlFail, Over, PastApply, PastCap, PastGroups, PastKeep, PastLength, PickKind, Place, Plus,
+    Quantor, Quotient, Repeats, Span, StepTies, TextSide, TextUnit, TriggerOp, Unit, Whole,
+    Wildcards, WordPart,
 };
 
 use crate::value::Value;
@@ -146,9 +147,9 @@ pub enum Plan {
         /// The columns it sets.
         set: Vec<(String, Term)>,
         /// The only input columns that stay, where it says.
-        keep: Option<Vec<String>>,
+        keep: Option<Naming>,
         /// The input columns that go.
-        drop: Vec<String>,
+        drop: Naming,
     },
     /// "One row per element of a list column."
     Expand {
@@ -704,11 +705,38 @@ pub struct Alert {
     pub payload: Vec<(String, Term)>,
 }
 
+/// Input columns that a `map` names one by one, and by pattern.
+#[verus_verify]
+pub struct Naming {
+    /// Their names.
+    pub names: Vec<String>,
+    /// Patterns, in which "`*` is any run of characters, none included".
+    pub like: Vec<String>,
+}
+
+/// A day of a month: "1 to 31 or `\"last\"`, for the last one".
+#[verus_verify]
+pub enum MonthDay {
+    /// The one with this number.
+    Nth(u64),
+    /// The last.
+    Last,
+}
+
+/// The days on which hours start.
+#[verus_verify]
+pub enum Days {
+    /// "Days of the week, 1 for Monday to 7 for Sunday."
+    OfWeek(Vec<u64>),
+    /// "Days of the month."
+    OfMonth(Vec<MonthDay>),
+}
+
 /// Hours in which runs alert.
 #[verus_verify]
 pub struct Hours {
-    /// The days of the week, 1 for Monday.
-    pub days: Vec<u64>,
+    /// The days they start on.
+    pub days: Days,
     /// The first minute, `HH:MM`.
     pub from: String,
     /// The minute they end before.
@@ -717,11 +745,42 @@ pub struct Hours {
     pub zone: String,
 }
 
+/// "The calendar a scheduled rule runs by": one of its expressions. Nothing
+/// here reads its text: "a well-formed module may hold an expression that its
+/// platform refuses".
+#[verus_verify]
+pub struct Calendar {
+    /// The grammar of the expression.
+    pub grammar: Grammar,
+    /// "The expression as the platform receives it."
+    pub text: String,
+    /// "The time zone its times are in."
+    pub zone: Choice<String>,
+    /// "The first time an `rrule` may give", on the clock of its zone: the
+    /// nanoseconds since the epoch at which UTC's clock shows it.
+    pub start: Option<i64>,
+}
+
+/// What a rule runs at: "exactly one of `every`, `times` and `stream`".
+#[verus_verify]
+pub enum Timing {
+    /// Times that are so far apart.
+    Every(Choice<i64>),
+    /// "Every time that one of the list gives."
+    Times(Vec<Calendar>),
+    /// "The arrival of each event of its sources."
+    Stream,
+}
+
 /// When the plan runs.
 #[verus_verify]
 pub struct Schedule {
-    /// How often; `None` for a run at each event's arrival.
-    pub every: Option<Choice<i64>>,
+    /// At which times.
+    pub timing: Timing,
+    /// "The time before which the rule has no runs."
+    pub begins: Option<i64>,
+    /// "The time after which the rule has no runs."
+    pub ends: Option<i64>,
     /// How far back a run reads; `None` for all that came before.
     pub lookback: Option<Choice<i64>>,
     /// How long after its window's end it runs.

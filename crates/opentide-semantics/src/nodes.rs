@@ -109,13 +109,26 @@ pub open spec fn filter(table: Table, says: Says, at: Scope) -> Fate<Table> {
     }
 }
 
+/// Whether a `map` names a column: "when `keep` lists it or a pattern of
+/// `keep_like` matches it". A pattern "is compared with the whole name of a
+/// column", and "never matches one of the module's own columns".
+pub open spec fn names_it(of: crate::module::Naming, column: Text) -> bool {
+    ||| of.names.contains(column)
+    ||| !own(column) && exists|i: int|
+        0 <= i < of.like.len() && fits_name(#[trigger] of.like[i], column)
+}
+
 /// The columns that stay: "`keep` lists the only input columns that stay,
 /// `drop` those that go".
-pub open spec fn staying(row: Record, keep: Option<Seq<Text>>, drop: Seq<Text>) -> Record {
+pub open spec fn staying(
+    row: Record,
+    keep: Option<crate::module::Naming>,
+    drop: crate::module::Naming,
+) -> Record {
     row.filter(
         |c: (Text, Value)|
-            !drop.contains(c.0) && match keep {
-                Some(names) => names.contains(c.0),
+            !names_it(drop, c.0) && match keep {
+                Some(of) => names_it(of, c.0),
                 None => true,
             },
     )
@@ -126,8 +139,8 @@ pub open spec fn staying(row: Record, keep: Option<Seq<Text>>, drop: Seq<Text>) 
 pub open spec fn map(
     table: Table,
     sets: Sets,
-    keep: Option<Seq<Text>>,
-    drop: Seq<Text>,
+    keep: Option<crate::module::Naming>,
+    drop: crate::module::Naming,
     at: Scope,
 ) -> Fate<Table> {
     each_row(

@@ -1936,7 +1936,7 @@ fn text_token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (K, usize) 
 
 /// The expression token at `pos` of `s` (`tok_at`), or a character no token
 /// takes; in a name pattern (`names`) a word or `*` goes on over letters,
-/// digits, `_` and `*`. It reads at most twice the token's bytes and four
+/// digits, `_` and `*`, and `@*` or `_*` starts one. It reads at most twice the token's bytes and four
 /// more (`reads`).
 #[verus_spec(r =>
     with
@@ -1956,8 +1956,15 @@ fn expression_token(s: &str, pos: usize, names: bool) -> (K, usize) {
     proof! {
         encode_utf8_valid_utf8(s@);
     }
-    proof_with! { Tracked(reads) }
-    let call_1 = tok_at(s, pos);
+    // `@*` and `_*` start a name pattern, though neither `@` nor `_` alone is
+    // a name (`UNQUOTED_ID_PATTERN` of Elasticsearch's lexer, #4951).
+    let marked = names && n - pos >= 2 && (b[pos] == b'@' || b[pos] == b'_') && b[pos + 1] == b'*';
+    let call_1 = if marked {
+        Some((K::WORD, true, false, 2))
+    } else {
+        proof_with! { Tracked(reads) }
+        tok_at(s, pos)
+    };
     match call_1 {
         Some((kind, word_or_star, star, len)) => {
             proof! {
@@ -2753,6 +2760,20 @@ mod tests {
         );
         // A name pattern may hold `*`; in an expression it is an operator.
         assert!(k.contains(&(K::WORD, "a*b")) && k.contains(&(K::WORD, "d*")));
+        // So may one that starts with `@` or `_`, right after it (#4951).
+        for name in ["@*", "_*", "@*stamp", "_*_*", "@t*", "@timestamp"] {
+            for command in ["KEEP", "DROP"] {
+                let query = format!("FROM a | {command} {name}");
+                assert_eq!(kinds(&query).last(), Some(&(K::WORD, name)), "{query}");
+            }
+        }
+        // Neither is a name alone, nor a pattern in an expression.
+        for query in ["FROM a | KEEP @", "FROM a | KEEP _", "FROM a | EVAL b = @*"] {
+            assert!(
+                kinds(query).iter().any(|k| k.0 == K::ERROR_TOKEN),
+                "{query}"
+            );
+        }
         assert_eq!(
             kinds("FROM a | EVAL a*b")[4..]
                 .iter()

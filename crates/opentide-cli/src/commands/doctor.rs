@@ -2135,25 +2135,30 @@ fn gitlab_row(answer: Result<gitlab::Outcome, String>, set_it: &str, group: &str
 /// that points back up ends. `.toml` is matched case-sensitively, on every
 /// system: `CONFIG.TOML` is not read.
 fn collect_toml(dir: &Path, out: &mut Vec<PathBuf>) {
-    let hidden = |entry: &walkdir::DirEntry| {
-        let name = entry.file_name().to_string_lossy();
-        entry.depth() > 0
-            && entry.file_type().is_dir()
-            && (name.starts_with('.') || name.starts_with("__"))
-    };
-    out.extend(
-        walkdir::WalkDir::new(dir)
-            .min_depth(1)
-            .follow_links(true)
-            .into_iter()
-            .filter_entry(|entry| !hidden(entry))
-            .filter_map(Result::ok)
-            .filter(|entry| {
-                entry.file_type().is_file()
-                    && entry.file_name().to_string_lossy().ends_with(".toml")
-            })
-            .map(walkdir::DirEntry::into_path),
-    );
+    /// `above`: the folders this one is in, their links resolved where the
+    /// host can (VS Code's WASI host resolves no path).
+    fn below(dir: &Path, above: &mut Vec<PathBuf>, out: &mut Vec<PathBuf>) {
+        above.push(dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
+        for entry in opentide_workspace::fs::list(dir).unwrap_or_default() {
+            let name = entry.file_name().to_string_lossy();
+            if entry.path().is_dir() {
+                // Only a link leads back up. One that can't be resolved is
+                // not entered: nothing would end the walk.
+                let again = entry.is_symlink()
+                    && entry
+                        .path()
+                        .canonicalize()
+                        .map_or(true, |real| above.contains(&real));
+                if !again && !name.starts_with('.') && !name.starts_with("__") {
+                    below(entry.path(), above, out);
+                }
+            } else if name.ends_with(".toml") && entry.path().is_file() {
+                out.push(entry.path().to_path_buf());
+            }
+        }
+        above.pop();
+    }
+    below(dir, &mut Vec::new(), out);
 }
 
 /// The line and reason `path` does not parse as TOML, or `None` when it
@@ -2507,6 +2512,29 @@ pub(crate) const DATADOG_KEYS_FIX: &str = "check the tenant's API key and applic
 
 #[cfg(test)]
 mod tests {
+    /// A link to a folder is entered, one back up the tree is not, and a
+    /// hidden folder is left out.
+    #[cfg(unix)]
+    #[test]
+    fn the_toml_files_below_a_folder_end_at_a_link_back_up() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for folder in ["platforms", ".hidden", "__cache"] {
+            std::fs::create_dir(root.join(folder)).unwrap();
+            std::fs::write(root.join(folder).join("a.toml"), "").unwrap();
+        }
+        std::fs::write(outside.path().join("b.toml"), "").unwrap();
+        std::fs::write(outside.path().join("B.TOML"), "").unwrap();
+        symlink(root, root.join("platforms/up")).unwrap();
+        symlink(outside.path(), root.join("shared")).unwrap();
+        let mut found = Vec::new();
+        super::collect_toml(root, &mut found);
+        let expected = ["platforms/a.toml", "shared/b.toml"].map(|path| root.join(path));
+        assert_eq!(found, expected);
+    }
+
     /// #4217: each HarfangLab finding names the permission it lacks; any other code, the
     /// tenant setup.
     #[test]

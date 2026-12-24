@@ -152,10 +152,10 @@ pub open spec fn plan_of(of: Plan) -> formal::Plan
             input: Box::new(plan_of(*input)),
             set: columns_of(set),
             keep: match keep {
-                Some(v) => Some(names_of(v)),
+                Some(v) => Some(naming_of(v)),
                 None => None,
             },
-            drop: names_of(drop),
+            drop: naming_of(drop),
         },
         Plan::Expand { input, columns, index, missing, empty, maps } => formal::Plan::Expand {
             input: Box::new(plan_of(*input)),
@@ -768,10 +768,68 @@ pub open spec fn alert_of(of: Alert) -> formal::Alert
 }
 
 /// What it is to the definition.
+pub open spec fn naming_of(of: Naming) -> formal::Naming {
+    formal::Naming { names: names_of(of.names), like: names_of(of.like) }
+}
+
+/// What it is to the definition.
+pub open spec fn date_of(of: MonthDay) -> formal::MonthDay {
+    match of {
+        MonthDay::Nth(n) => formal::MonthDay::Nth(n as nat),
+        MonthDay::Last => formal::MonthDay::Last,
+    }
+}
+
+/// What they are to the definition.
+pub open spec fn dates_of(of: Vec<MonthDay>) -> Seq<formal::MonthDay> {
+    of@.map_values(|d: MonthDay| date_of(d))
+}
+
+/// What they are to the definition.
+pub open spec fn days_of(of: Days) -> formal::Days {
+    match of {
+        Days::OfWeek(of) => formal::Days::OfWeek(counts_of(of)),
+        Days::OfMonth(of) => formal::Days::OfMonth(dates_of(of)),
+    }
+}
+
+/// A time that may be left out, to the definition.
+pub open spec fn instant_of(of: Option<i64>) -> Option<int> {
+    match of {
+        Some(at) => Some(at as int),
+        None => None,
+    }
+}
+
+/// What it is to the definition.
+pub open spec fn calendar_of(of: Calendar) -> formal::Calendar {
+    formal::Calendar {
+        grammar: of.grammar,
+        text: of.text@,
+        zone: option_of(of.zone),
+        start: instant_of(of.start),
+    }
+}
+
+/// What they are to the definition.
+pub open spec fn calendars_of(of: Vec<Calendar>) -> Seq<formal::Calendar> {
+    of@.map_values(|c: Calendar| calendar_of(c))
+}
+
+/// What it is to the definition.
+pub open spec fn timing_of(of: Timing) -> formal::Timing {
+    match of {
+        Timing::Every(every) => formal::Timing::Every(span_of(every)),
+        Timing::Times(times) => formal::Timing::Times(calendars_of(times)),
+        Timing::Stream => formal::Timing::Stream,
+    }
+}
+
+/// What it is to the definition.
 pub open spec fn hours_of(of: Hours) -> formal::Hours
     decreases of,
 {
-    formal::Hours { days: counts_of(of.days), from: of.from@, to: of.to@, zone: of.zone@ }
+    formal::Hours { days: days_of(of.days), from: of.from@, to: of.to@, zone: of.zone@ }
 }
 
 /// What it is to the definition.
@@ -779,10 +837,9 @@ pub open spec fn schedule_of(of: Schedule) -> formal::Schedule
     decreases of,
 {
     formal::Schedule {
-        every: match of.every {
-            Some(v) => Some(span_of(v)),
-            None => None,
-        },
+        timing: timing_of(of.timing),
+        begins: instant_of(of.begins),
+        ends: instant_of(of.ends),
         lookback: match of.lookback {
             Some(v) => Some(span_of(v)),
             None => None,
