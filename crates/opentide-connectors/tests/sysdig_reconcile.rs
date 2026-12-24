@@ -32,8 +32,8 @@ struct Held {
     policies: BTreeMap<i64, Value>,
     /// Policies the listing names that answer `404` by id (deleted since).
     gone: BTreeSet<i64>,
-    /// Policies whose `PUT` answers `500`.
-    broken: BTreeSet<i64>,
+    /// Policies whose `PUT` answers this status.
+    broken: BTreeMap<i64, u16>,
     /// `DELETE`s refused `400` whatever the policies hold (a policy joined
     /// the rule after it was listed).
     joined_meanwhile: u32,
@@ -150,8 +150,8 @@ impl wiremock::Respond for Stand {
             }
             return match verb {
                 "GET" => ResponseTemplate::new(200).set_body_json(&held.policies[&id]),
-                "PUT" if held.broken.contains(&id) => {
-                    ResponseTemplate::new(500).set_body_string(r#"{"message":"down"}"#)
+                "PUT" if held.broken.contains_key(&id) => {
+                    ResponseTemplate::new(held.broken[&id]).set_body_string(r#"{"message":"down"}"#)
                 }
                 "PUT" => {
                     let mut taken = body();
@@ -682,20 +682,23 @@ fn a_delete_refused_as_in_use_fails_with_its_code() {
     assert!(stand.has_rule(42));
 }
 
-/// A join that fails part-way records what landed: the created rule, in the
-/// policies it joined before the failure.
+/// A join that fails part-way records the created rule in the policies it
+/// joined before, and in the one whose write a `500` answered: it may have
+/// landed (#4783). One the tenant refused did not.
 #[test]
 fn a_failed_join_records_the_policies_that_landed() {
-    let stand = Stand::new(&[(101, &[]), (102, &[])]).with(|held| {
-        held.broken.insert(102);
-        // A create's name must be free (the preflight, #3451).
-        held.rules.remove(&42);
-    });
-    let (outcomes, _) = deploy(&stand, &[rule(Action::Create, &[101, 102], None)]);
-    let outcome = &outcomes[0];
-    assert_eq!(outcome.state, IdChange::Record("43".to_owned()));
-    assert_eq!(policies_of(outcome), Some(vec![101]));
-    assert_eq!(outcome.failure.as_ref().unwrap().status, Some(500));
+    for (status, policies) in [(500, &[101, 102][..]), (400, &[101]), (422, &[101])] {
+        let stand = Stand::new(&[(101, &[]), (102, &[])]).with(|held| {
+            held.broken.insert(102, status);
+            // A create's name must be free (the preflight, #3451).
+            held.rules.remove(&42);
+        });
+        let (outcomes, _) = deploy(&stand, &[rule(Action::Create, &[101, 102], None)]);
+        let outcome = &outcomes[0];
+        assert_eq!(outcome.state, IdChange::Record("43".to_owned()));
+        assert_eq!(policies_of(outcome), Some(policies.to_vec()), "{status}");
+        assert_eq!(outcome.failure.as_ref().unwrap().status, Some(status));
+    }
 }
 
 /// A create records the rule in no policy before it joins any, then the
@@ -1021,11 +1024,43 @@ fn the_deployer_hands_back_the_binding_to_record() {
     assert_eq!(stand.holding(NAME), [102]);
 }
 
-/// A failed deploy's partial carries the binding as far as it got.
+/// The policies any other entry of deployment state names for the rule count
+/// as recorded (#4780, #4781): it leaves those the block does not name. What
+/// is known of another rule, or of this one under another name, is not its.
+#[test]
+fn a_rule_leaves_every_policy_deployment_state_knows_it_in() {
+    let stand = Stand::new(&[
+        (101, &[NAME]),
+        (102, &[]),
+        (103, &[NAME]),
+        (104, &[NAME]),
+        (105, &[NAME]),
+    ]);
+    let named = |name: &str, policy: i64| {
+        opentide_workspace::state::sysdig::Recorded::new(name, vec![policy])
+    };
+    let request = DeployRequest::new(
+        "42",
+        Operation::Update,
+        serde_json::to_vec(&rule_body(NAME, false)).unwrap(),
+    )
+    .with_policies(Some(vec!["102".to_owned()]))
+    .with_recorded(recorded(&[101]))
+    .with_policies_known(vec![
+        ("42".to_owned(), named(NAME, 103)),
+        ("41".to_owned(), named(NAME, 104)),
+        ("42".to_owned(), named("Earlier", 105)),
+    ]);
+    let done = through_deployer(&stand, "", request).unwrap();
+    assert_eq!(done.sysdig().unwrap().recorded, recorded(&[102]).unwrap());
+    assert_eq!(stand.holding(NAME), [102, 104, 105]);
+}
+
+/// A failed deploy's partial carries the binding as far as it may have got.
 #[test]
 fn a_failed_deploy_hands_back_the_binding_it_reached() {
     let stand = Stand::new(&[(101, &[]), (102, &[])]).with(|held| {
-        held.broken.insert(102);
+        held.broken.insert(102, 500);
         // A create's name must be free (the preflight, #3451).
         held.rules.remove(&42);
     });
@@ -1040,15 +1075,15 @@ fn a_failed_deploy_hands_back_the_binding_it_reached() {
     assert_eq!(partial.remote_id.as_deref(), Some("43"));
     let binding = partial.sysdig().unwrap();
     assert_eq!(binding.id, "43");
-    assert_eq!(binding.recorded.policies, [101]);
+    assert_eq!(binding.recorded.policies, [101, 102]);
 }
 
 /// An update that fails at a join leaves no new id, warning or event: its
-/// partial still carries the binding, the policies joined before included.
+/// partial still carries the binding, with the policies it is or may be in.
 #[test]
 fn a_failed_update_hands_back_the_binding_alone() {
     let stand = Stand::new(&[(101, &[]), (102, &[])]).with(|held| {
-        held.broken.insert(102);
+        held.broken.insert(102, 500);
     });
     let request = DeployRequest::new(
         "42",
@@ -1063,7 +1098,7 @@ fn a_failed_update_hands_back_the_binding_alone() {
     assert_eq!(partial.warnings, []);
     let binding = partial.sysdig().unwrap();
     assert_eq!(binding.id, "42");
-    assert_eq!(binding.recorded.policies, [101]);
+    assert_eq!(binding.recorded.policies, [101, 102]);
 }
 
 /// A `400` on the delete for another reason keeps its own failure, not

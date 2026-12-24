@@ -448,6 +448,7 @@ fn sysdig_a_rename_creates_the_new_rule_joins_its_policies_then_retires_the_old_
             lost: false,
             ended: retired("42"),
             released: None,
+            beside: None,
         }
     );
     assert_eq!(sent, whole_sequence());
@@ -828,6 +829,7 @@ fn sysdig_the_next_deploy_finishes_a_pending_replacement() {
             lost: false,
             ended: retired("42"),
             released: None,
+            beside: None,
         }
     );
     let mut expected = vec![

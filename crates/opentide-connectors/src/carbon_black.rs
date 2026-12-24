@@ -1679,6 +1679,7 @@ impl Deployer for CarbonBlack {
             let outcome = DeployOutcome {
                 id_change: None,
                 sysdig: None,
+                sysdig_beside: None,
                 events: event
                     .map(|name| DeployEvent::new(name).with_field("report", plan.name.clone()))
                     .into_iter()

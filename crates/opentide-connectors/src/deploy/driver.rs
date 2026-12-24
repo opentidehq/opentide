@@ -18,8 +18,8 @@ use opentide_workspace::state::inflight::Change;
 use opentide_workspace::state::shard::{ExternalId, StateError};
 use opentide_workspace::state::sysdig::{OffTenant, SysdigBinding};
 use opentide_workspace::state::{
-    inflight_created, inflight_deleted, inflight_released, inflight_sysdig, inflight_sysdig_used,
-    inflight_used, record_created, record_deleted, record_sysdig,
+    inflight_created, inflight_deleted, inflight_joined, inflight_released, inflight_sysdig,
+    inflight_sysdig_used, inflight_used, record_created, record_deleted, record_sysdig,
 };
 
 use super::outcome::{Keeps, Plan, RemoteId, RuleOutcome, StateChange, settle};
@@ -234,20 +234,16 @@ pub fn apply_binding(
     }
 }
 
-/// The Sysdig binding *outcome* carries, with the rules the deploy ended: a
-/// deploy's, or a failed one's partial.
-fn binding_of(outcome: &RuleOutcome) -> Option<(&SysdigBinding, &OffTenant)> {
-    let done = match outcome {
+/// What the deploy of *outcome* did: a deploy's, or a failed one's partial.
+fn done_of(outcome: &RuleOutcome) -> Option<&DeployOutcome> {
+    Some(match outcome {
         RuleOutcome::Done { done, .. } => done,
         RuleOutcome::RuleFailed { error, .. }
         | RuleOutcome::Refused { error, .. }
         | RuleOutcome::TenantFailed { error, .. }
         | RuleOutcome::Interrupted { error, .. } => error.partial.as_deref()?,
         RuleOutcome::Absent(_) => return None,
-    };
-    done.sysdig
-        .as_ref()
-        .map(|(binding, ended)| (binding, ended))
+    })
 }
 
 /// Settles *deployed* under *plan* and writes the state change it makes.
@@ -258,9 +254,23 @@ pub fn drive(
     target: &StateTarget<'_>,
 ) -> Driven {
     let outcome = settle(deployed, plan);
-    let effect = match binding_of(&outcome) {
+    let done = done_of(&outcome);
+    // The Sysdig binding the deploy left, with the rules it ended.
+    let effect = match done.and_then(|done| done.sysdig.as_ref()) {
         Some((binding, ended)) => apply_binding(target, outcome.state(), binding, ended),
         None => apply_state(target, outcome.state()),
+    };
+    // The policies it put the shard's rule in, which it cannot record there.
+    let beside = (done.and_then(|done| done.sysdig_beside.as_ref()))
+        .filter(|_| target.change.is_some())
+        .and_then(|binding| {
+            inflight_joined(target.fs, target.root, target.uuid, target.tenant, binding).err()
+        });
+    let effect = match beside {
+        Some(error) if !matches!(effect, Some(StateEffect::Refused(_))) => {
+            Some(StateEffect::Refused(error))
+        }
+        _ => effect,
     };
     Driven { outcome, effect }
 }

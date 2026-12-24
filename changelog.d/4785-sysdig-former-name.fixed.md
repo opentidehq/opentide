@@ -1,0 +1,1 @@
+- **A pull request can give a Sysdig rule its former name again** ([#4785](https://github.com/opentidehq/opentide/issues/4785)). It failed with `sysdig_rule_name_taken` until the staging cleanup had run.
