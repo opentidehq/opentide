@@ -924,7 +924,6 @@ baseline = [
   "crates/opentide-workspace/src/sysdig_falco.rs",
   "crates/opentide-workspace/src/validate/annotate.rs",
   "crates/opentide-workspace/src/validate/backtest.rs",
-  "crates/opentide-workspace/src/validate/mod.rs",
   "crates/opentide-workspace/src/validate/modified.rs",
   "crates/opentide-workspace/src/validate/names.rs",
   "crates/opentide-workspace/src/validate/objects.rs",

@@ -43,7 +43,7 @@ use crate::node::repair::note_repair;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
-use vstd::utf8::{encode_utf8, encode_utf8_concat, encode_utf8_push};
+use vstd::utf8::{encode_utf8, encode_utf8_concat, encode_utf8_push, is_char_boundary};
 
 /// The largest position a map holds.
 #[verus_verify]
@@ -698,7 +698,7 @@ pub struct QueryMap {
 /// bytes at its end (the line breaks around it) are cut off: its map, its
 /// span (from its first byte, to the scalar's end or after its last byte)
 /// and the escapes that end inside that span, each from the span's start
-/// on. `None` when nothing is left.
+/// on. `None` exactly when nothing is left (`something_left`).
 ///
 /// Proved: the map is the scalar's from `lead` to `len - trail`, and map,
 /// escapes and span are well formed (`map_wf`), inside the scalar's limit.
@@ -712,6 +712,7 @@ pub struct QueryMap {
 )]
 #[verus_spec(r =>
     ensures
+        r is Some <==> something_left(buf.map_view().len(), lead, trail),
         r matches Some(q) ==> {
             &&& q.map@.len() > 0
             &&& lead < buf.map_view().len() && trail < buf.map_view().len() - lead
@@ -877,10 +878,14 @@ pub fn query_map(buf: &ScalarBuf, lead: usize, trail: usize) -> Option<QueryMap>
 /// `text`'s bytes from `from` to `to`, as a `String`: `None` when the range
 /// is not inside the text or does not fall on character boundaries.
 /// Trusted (docs/internal/proofs.md): `str::get` with a byte range returns
-/// exactly those bytes, as `str` documents.
+/// exactly those bytes, and `None` in those cases alone, as `str` documents.
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
+        r is Some <==> from <= to <= encode_utf8(text@).len() && is_char_boundary(
+            encode_utf8(text@),
+            from as int,
+        ) && is_char_boundary(encode_utf8(text@), to as int),
         r matches Some(s) ==> from <= to <= encode_utf8(text@).len() && encode_utf8(s@)
             == encode_utf8(text@).subrange(from as int, to as int),
 )]
@@ -895,9 +900,15 @@ fn byte_range(text: &str, from: usize, to: usize) -> Option<String> {
 ///
 /// Proved: the text is the scalar's bytes from `lead` to `len - trail`, the
 /// same range as the map, so it has one map entry per byte: an
-/// `InjectedQuery`'s `inner` and `host_map` are made here, together.
+/// `InjectedQuery`'s `inner` and `host_map` are made here, together. There is
+/// one whenever something is left between two character boundaries: a query
+/// is never passed over unsaid.
 #[verus_spec(r =>
     ensures
+        r is Some <==> something_left(buf.map_view().len(), lead, trail) && is_char_boundary(
+            encode_utf8(buf.text_view()),
+            lead as int,
+        ) && is_char_boundary(encode_utf8(buf.text_view()), buf.map_view().len() - trail),
         r matches Some(p) ==> {
             &&& encode_utf8(p.0@).len() == p.1.map@.len()
             &&& encode_utf8(p.0@) == encode_utf8(buf.text_view()).subrange(
@@ -1017,6 +1028,12 @@ pub fn remap(
 
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
+
+/// Whether a text of `len` bytes has any left once `lead` at its start and
+/// `trail` at its end are cut off.
+pub open spec fn something_left(len: nat, lead: usize, trail: usize) -> bool {
+    lead + trail < len
+}
 
 /// `map` is a scalar's map: for the scalar `[span.start, span.end)`, the
 /// text's byte `i` comes from the source byte `map[i]`, and the source text
