@@ -43,7 +43,7 @@ pub use checks::{
 };
 
 /// The platform's key under `configurations`.
-pub const PLATFORM: &str = "microsoft_defender";
+pub const PLATFORM: &str = crate::platforms::PlatformId::MicrosoftDefender.as_str();
 
 /// The schema identifier.
 pub const SCHEMA: &str = "platform::microsoft_defender::1.0";

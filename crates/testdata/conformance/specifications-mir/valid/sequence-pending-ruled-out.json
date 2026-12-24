@@ -1,0 +1,185 @@
+{
+  "about": "an occurrence that fills its last step is complete: ruled out, it no longer waits, so the second `b` has nothing to extend",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "sequence",
+          "steps": [
+            {
+              "name": "x",
+              "input": {
+                "node": "filter",
+                "input": {
+                  "node": "source",
+                  "name": "events"
+                },
+                "where": {
+                  "test": {
+                    "field": "k"
+                  },
+                  "op": "eq",
+                  "values": [
+                    {
+                      "const": "a"
+                    }
+                  ],
+                  "missing": false
+                }
+              },
+              "by": []
+            },
+            {
+              "name": "no",
+              "input": {
+                "node": "filter",
+                "input": {
+                  "node": "source",
+                  "name": "events"
+                },
+                "where": {
+                  "test": {
+                    "field": "k"
+                  },
+                  "op": "eq",
+                  "values": [
+                    {
+                      "const": "c"
+                    }
+                  ],
+                  "missing": false
+                }
+              },
+              "by": [],
+              "where": {
+                "test": {
+                  "field": "v"
+                },
+                "op": "eq",
+                "values": [
+                  {
+                    "field": "v",
+                    "of": "y"
+                  }
+                ],
+                "missing": false
+              },
+              "forbid": true
+            },
+            {
+              "name": "y",
+              "input": {
+                "node": "filter",
+                "input": {
+                  "node": "source",
+                  "name": "events"
+                },
+                "where": {
+                  "test": {
+                    "field": "k"
+                  },
+                  "op": "eq",
+                  "values": [
+                    {
+                      "const": "b"
+                    }
+                  ],
+                  "missing": false
+                }
+              },
+              "by": []
+            }
+          ],
+          "order": [
+            {
+              "by": {
+                "field": "$time"
+              },
+              "dir": "asc",
+              "missing": "first"
+            }
+          ],
+          "ties": "pick",
+          "within": null,
+          "pick": "pending"
+        },
+        "set": [],
+        "keep": []
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "k": "a"
+        }
+      },
+      {
+        "id": "c",
+        "source": "events",
+        "time": "2026-01-01T11:01:00Z",
+        "fields": {
+          "k": "c",
+          "v": 1
+        }
+      },
+      {
+        "id": "b",
+        "source": "events",
+        "time": "2026-01-01T11:02:00Z",
+        "fields": {
+          "k": "b",
+          "v": 1
+        }
+      },
+      {
+        "id": "b2",
+        "source": "events",
+        "time": "2026-01-01T11:03:00Z",
+        "fields": {
+          "k": "b",
+          "v": 2
+        }
+      },
+      {
+        "id": "a2",
+        "source": "events",
+        "time": "2026-01-01T11:04:00Z",
+        "fields": {
+          "k": "a"
+        }
+      },
+      {
+        "id": "b3",
+        "source": "events",
+        "time": "2026-01-01T11:05:00Z",
+        "fields": {
+          "k": "b",
+          "v": 1
+        }
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "a2",
+            "b3"
+          ]
+        }
+      ]
+    }
+  ]
+}

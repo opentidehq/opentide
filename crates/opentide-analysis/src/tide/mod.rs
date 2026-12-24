@@ -182,11 +182,10 @@ pub fn platform_field_language(platform: PlatformId, field: &[&str]) -> Option<L
 #[derive(Debug, Clone)]
 pub struct InjectedQuery {
     pub language: LanguageId,
-    /// The platform the query runs on, as a `configurations` key
-    /// (`sentinel`, `microsoft_defender`, `elastic`): the block's key for a
-    /// rule query, the entry's `system` for a hunt. It picks the query's KQL,
-    /// Lucene or YARA dialect.
-    pub platform: String,
+    /// The platform the query runs on: the block's for a rule query, the
+    /// entry's `system` for a hunt. It picks the query's KQL, Lucene or YARA
+    /// dialect.
+    pub platform: PlatformId,
     /// YAML path of the query, list items by index:
     /// `["configurations", "sentinel", "query"]`,
     /// `["response", "procedure", "searches", "0", "query"]`.
@@ -525,7 +524,7 @@ impl InjectedQuery {
     /// editor hooks read it whole; the checks add the stack.
     pub(crate) fn editor_setting(&self) -> Setting<'_> {
         Setting {
-            platform: &self.platform,
+            platform: self.platform.as_str(),
             profile: if self.is_rule() {
                 Profile::Rule
             } else {
@@ -1438,7 +1437,7 @@ fn analyze_injections(
 fn stack_targeted(inj: &InjectedQuery) -> bool {
     match inj.language {
         LanguageId::Esql => true,
-        LanguageId::Kuery => inj.platform == "elastic",
+        LanguageId::Kuery => inj.platform == PlatformId::Elastic,
         _ => false,
     }
 }
@@ -1487,7 +1486,7 @@ struct SharedResults {
 struct SharedSetting {
     scalar: usize,
     language: LanguageId,
-    platform: String,
+    platform: PlatformId,
     rule: bool,
     sub_query: bool,
     stack: Option<String>,
@@ -1526,7 +1525,7 @@ impl SharedResults {
         let setting = SharedSetting {
             scalar: place.start,
             language: inj.language,
-            platform: inj.platform.clone(),
+            platform: inj.platform,
             rule: inj.is_rule(),
             sub_query: is_sub_query(inj),
             stack: stack.map(str::to_owned),
@@ -1615,7 +1614,7 @@ fn engine_findings(
             // Carbon Black's and Graylog's dialects by their block or
             // hunt `system`; Elastic's otherwise, the one that reads ECS.
             let mut r = checked();
-            let indices = (opentide_lucene::Dialect::for_platform(&inj.platform)
+            let indices = (opentide_lucene::Dialect::for_platform(inj.platform.as_str())
                 == opentide_lucene::Dialect::Elastic)
                 .then(|| elastic::ecs_indices(configurations, &inj.field_path))
                 .flatten();
@@ -1703,7 +1702,7 @@ fn add_splunk_macro_findings(
     rule: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    if rule && inj.language == LanguageId::Spl && inj.platform == "splunk" {
+    if rule && inj.language == LanguageId::Spl && inj.platform == PlatformId::Splunk {
         diagnostics.extend(splunk_macros::query_diagnostics(
             &inj.inner,
             configurations.and_then(|c| c.get("splunk")),
@@ -2790,6 +2789,7 @@ mod same_uuid_tests {
 
 #[cfg(test)]
 mod tests {
+    use super::PlatformId;
     use super::{
         ByteSpan, InjectedQuery, LanguageId, ScalarStyle, ShownStyles, add_splunk_macro_findings,
         merged, overlaps, push_span, stack_targeted, with_splunk_macros,
@@ -2801,7 +2801,7 @@ mod tests {
     fn injected(language: LanguageId, platform: &str, search: &str) -> InjectedQuery {
         InjectedQuery {
             language,
-            platform: platform.to_owned(),
+            platform: PlatformId::parse(platform).unwrap(),
             field_path: ["configurations", platform, "query"]
                 .map(str::to_owned)
                 .to_vec(),
@@ -3356,7 +3356,7 @@ threat:
             .find(|query| query.field_path == ["configurations", "google_secops", "export"])
             .unwrap_or_else(|| panic!("no export in {injected:?}"));
         assert_eq!(export.language, LanguageId::Yaral);
-        assert_eq!(export.platform, "google_secops");
+        assert_eq!(export.platform, PlatformId::GoogleSecops);
     }
 
     /// Every built-in platform's hunt language, and a key that is no

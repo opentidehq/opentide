@@ -13,7 +13,7 @@
 //! Declarations are per `system`, so a Splunk sourcetype never makes a
 //! Sentinel table known.
 //!
-//! A few systems declare *fields only* ([`FIELDS_ONLY_SYSTEMS`]): `graylog`
+//! A few systems declare *fields only* ([`Declares::Fields`]): `graylog`
 //! log sources list `columns` (the fields a site's messages hold), but a
 //! Graylog Lucene query names no dataset, so nothing is checked against the
 //! log source's `name`. Those log sources have no [`DatasetKind`] and are not
@@ -47,11 +47,9 @@ impl DatasetKind {
     /// The kind a log source of `system` declares; `None` for a system
     /// whose log sources declare nothing to the query checks.
     pub fn of_system(system: &str) -> Option<Self> {
-        match system {
-            "sentinel" | "microsoft_defender" => Some(Self::Tables),
-            "splunk" => Some(Self::Sourcetypes),
-            "elastic" => Some(Self::Indices),
-            _ => None,
+        match Declares::of(PlatformId::parse(system)?) {
+            Declares::Datasets(kind) => Some(kind),
+            Declares::Fields | Declares::Nothing => None,
         }
     }
 
@@ -87,10 +85,48 @@ impl DatasetKind {
     }
 }
 
-/// The systems whose log sources declare fields only (`columns`): no dataset
-/// name is checked, so they have no [`DatasetKind`]
-/// ([`DeclaredDatasets::declared_fields`]).
-pub const FIELDS_ONLY_SYSTEMS: &[&str] = &["graylog"];
+/// What a platform's log sources declare to the query checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Declares {
+    /// Datasets, by `name`, and their fields.
+    Datasets(DatasetKind),
+    /// Fields only (`columns`): no dataset name is checked, so the platform
+    /// has no [`DatasetKind`] ([`DeclaredDatasets::declared_fields`]).
+    Fields,
+    /// Nothing.
+    Nothing,
+}
+
+impl Declares {
+    /// What the log sources of `platform` declare.
+    #[must_use]
+    pub const fn of(platform: PlatformId) -> Self {
+        match platform {
+            PlatformId::Sentinel | PlatformId::MicrosoftDefender => {
+                Self::Datasets(DatasetKind::Tables)
+            }
+            PlatformId::Splunk => Self::Datasets(DatasetKind::Sourcetypes),
+            PlatformId::Elastic => Self::Datasets(DatasetKind::Indices),
+            PlatformId::Graylog => Self::Fields,
+            PlatformId::SentinelOne
+            | PlatformId::Crowdstrike
+            | PlatformId::Harfanglab
+            | PlatformId::CarbonBlackCloud
+            | PlatformId::Sysdig
+            | PlatformId::Bitdefender
+            | PlatformId::Exabeam
+            | PlatformId::GoogleSecops
+            | PlatformId::Datadog => Self::Nothing,
+        }
+    }
+
+    /// What a log source of `system` declares: nothing where the system is
+    /// no platform of opentide's (`okta`).
+    #[must_use]
+    pub fn of_system(system: &str) -> Self {
+        PlatformId::parse(system).map_or(Self::Nothing, Self::of)
+    }
+}
 
 /// A dataset a query reads and the workspace does not declare: what a
 /// `[[logsources]]` entry of `visibility.toml` would name.
@@ -165,7 +201,7 @@ pub enum VisibilityError {
 pub struct DeclaredDatasets {
     platforms: BTreeMap<String, Vec<String>>,
     sources: Vec<DeclaredSource>,
-    /// The log sources of [`FIELDS_ONLY_SYSTEMS`], in file order: kept apart so
+    /// The log sources of fields-only systems ([`Declares::Fields`]), in file order: kept apart so
     /// that no dataset name of theirs is ever checked.
     field_sources: Vec<DeclaredSource>,
 }
@@ -205,8 +241,8 @@ impl DeclaredDatasets {
             let Some(system) = source.get("system").and_then(|v| v.as_str()) else {
                 continue;
             };
-            let fields_only = FIELDS_ONLY_SYSTEMS.contains(&system);
-            if DatasetKind::of_system(system).is_none() && !fields_only {
+            let declares = Declares::of_system(system);
+            if declares == Declares::Nothing {
                 continue;
             }
             let Some(name) = string(source, "name") else {
@@ -233,10 +269,10 @@ impl DeclaredDatasets {
                 description: string(source, "description"),
                 columns,
             };
-            if fields_only {
-                out.field_sources.push(source);
-            } else {
-                out.push(source);
+            match declares {
+                Declares::Datasets(_) => out.push(source),
+                Declares::Fields => out.field_sources.push(source),
+                Declares::Nothing => {}
             }
         }
         Ok(out)
@@ -271,13 +307,13 @@ impl DeclaredDatasets {
     }
 
     /// Nothing declared for any platform: no dataset, and no field of a
-    /// fields-only system ([`FIELDS_ONLY_SYSTEMS`]).
+    /// fields-only system ([`Declares::Fields`]).
     pub fn is_empty(&self) -> bool {
         self.platforms.is_empty() && self.field_sources.is_empty()
     }
 
     /// The columns the log sources of `system`, a fields-only system
-    /// ([`FIELDS_ONLY_SYSTEMS`], `graylog`), list: `(log source name, column)`,
+    /// ([`Declares::Fields`], `graylog`), list: `(log source name, column)`,
     /// the log sources in file order and each one's columns in key order.
     /// Nothing for any other system, whose columns are read
     /// through [`DeclaredDatasets::sources`].

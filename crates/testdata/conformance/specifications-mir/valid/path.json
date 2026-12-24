@@ -1,0 +1,38 @@
+{
+  "about": "a chain of parent and child processes, at most three long",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "path",
+          "link": {"node": "source", "name": "events"},
+          "from": {"field": "parent"},
+          "to": {"field": "pid"},
+          "min": 2,
+          "max": 3,
+          "time": {"field": "$time"},
+          "start": {"test": {"field": "name"}, "op": "eq", "values": [{"const": "winword"}], "missing": false},
+          "end": {"test": {"field": "name"}, "op": "eq", "values": [{"const": "cmd"}], "missing": false},
+          "as": ["first", "last", "hops"]
+        },
+        "set": [],
+        "keep": ["hops"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"parent": 1, "pid": 2, "name": "winword"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {"parent": 2, "pid": 3, "name": "sh"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:02:00Z", "fields": {"parent": 3, "pid": 4, "name": "cmd"}},
+      {"id": "d", "source": "events", "time": "2026-01-01T11:03:00Z", "fields": {"parent": 9, "pid": 8, "name": "cmd"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a", "b", "c"], "columns": {"hops": 3}}]}]
+}

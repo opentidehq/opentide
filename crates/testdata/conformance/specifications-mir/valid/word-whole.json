@@ -1,0 +1,33 @@
+{
+  "about": "KQL: has \"#EXT\" needs a word end, and its separator",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {
+          "test": {"field": "u"},
+          "op": "word",
+          "values": [{"const": "#ext"}],
+          "case": "simple",
+          "tokenizer": "letters_digits",
+          "part": "whole",
+          "missing": false
+        }
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "bob#EXT#@corp"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "bob#EXTRA"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "next"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"]}]}]
+}

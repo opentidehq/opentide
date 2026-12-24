@@ -1,0 +1,26 @@
+{
+  "about": "an open value without candidates may name an example, which is one answer and not the only one",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "keep",
+        "input": {"node": "source", "name": "events"},
+        "n": {"open": "any", "id": "cap", "reason": "only an example is documented", "example": 1},
+        "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"user": "x"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {"user": "y"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:02:00Z", "fields": {}}
+    ]
+  },
+  "expect": [{"open": {"cap": {"value": 2}}, "rows": [{"events": ["a"]}, {"events": ["b"]}]}]
+}

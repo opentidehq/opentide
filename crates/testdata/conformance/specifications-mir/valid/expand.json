@@ -1,0 +1,36 @@
+{
+  "about": "a missing value and an empty list are told apart",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "expand", "input": {"node": "source", "name": "events"}, "columns": [["l", "x"]], "missing": "keep", "empty": "drop"},
+        "set": [],
+        "keep": ["x"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"l": ["p", "q"]}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"l": []}},
+      {"id": "d", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"l": "r"}}
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {"events": ["a"], "columns": {"x": "p"}},
+        {"events": ["a"], "columns": {"x": "q"}},
+        {"events": ["b"], "columns": {}},
+        {"events": ["d"], "columns": {"x": "r"}}
+      ]
+    }
+  ]
+}

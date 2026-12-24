@@ -36,6 +36,7 @@ mod check;
 pub mod splunk;
 mod sysdig;
 
+use opentide_schema::platforms::PlatformId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -1111,9 +1112,11 @@ impl Planner<'_> {
                 "the comparison found the rule drifted and names no field",
             );
         }
-        let level_paths = match platform {
-            "elastic" => self.elastic_level(index, finding, (&file, &data, block)),
-            "harfanglab" => self.harfanglab_response(index, finding, (&file, &data, block)),
+        let level_paths = match PlatformId::parse(platform) {
+            Some(PlatformId::Elastic) => self.elastic_level(index, finding, (&file, &data, block)),
+            Some(PlatformId::Harfanglab) => {
+                self.harfanglab_response(index, finding, (&file, &data, block))
+            }
             _ => Vec::new(),
         };
         for path in finding
@@ -1864,7 +1867,6 @@ mod tests {
     const NOT_CODES: &[&str] = &[
         "alert_severity",
         "block_on_agent",
-        "carbon_black_cloud",
         "global_state",
         "google_secops",
         "hl_status",
@@ -1875,7 +1877,6 @@ mod tests {
         "risk_score",
         "rule_confidence_override",
         "rule_level_override",
-        "sentinel_one",
         "single_event",
         "splunk_search_macro",
         "sub_queries",

@@ -274,25 +274,25 @@ pub struct Registered {
 /// closed: a key not listed is not a platform (`RuleConfigurations` refuses it
 /// as an extra key).
 pub const PLATFORM_CONFIG_MODELS: [Registered; crate::platforms::COUNT] = [
-    registered::<SentinelConfig>("sentinel", "SentinelConfig"),
-    registered::<MicrosoftDefenderConfig>("microsoft_defender", "MicrosoftDefenderConfig"),
-    registered::<SplunkConfig>("splunk", "SplunkConfig"),
-    registered::<SentinelOneConfig>("sentinel_one", "SentinelOneConfig"),
-    registered::<CrowdstrikeConfig>("crowdstrike", "CrowdstrikeConfig"),
-    registered::<HarfangLabConfig>("harfanglab", "HarfangLabConfig"),
-    registered::<CarbonBlackConfig>("carbon_black_cloud", "CarbonBlackConfig"),
-    registered::<ElasticConfig>("elastic", "ElasticConfig"),
-    registered::<SysdigConfig>("sysdig", "SysdigConfig"),
-    registered::<BitdefenderConfig>("bitdefender", "BitdefenderConfig"),
-    registered::<GraylogConfig>("graylog", "GraylogConfig"),
-    registered::<ExabeamConfig>("exabeam", "ExabeamConfig"),
-    registered::<GoogleSecopsConfig>("google_secops", "GoogleSecopsConfig"),
-    registered::<DatadogConfig>("datadog", "DatadogConfig"),
+    registered::<SentinelConfig>(PlatformId::Sentinel, "SentinelConfig"),
+    registered::<MicrosoftDefenderConfig>(PlatformId::MicrosoftDefender, "MicrosoftDefenderConfig"),
+    registered::<SplunkConfig>(PlatformId::Splunk, "SplunkConfig"),
+    registered::<SentinelOneConfig>(PlatformId::SentinelOne, "SentinelOneConfig"),
+    registered::<CrowdstrikeConfig>(PlatformId::Crowdstrike, "CrowdstrikeConfig"),
+    registered::<HarfangLabConfig>(PlatformId::Harfanglab, "HarfangLabConfig"),
+    registered::<CarbonBlackConfig>(PlatformId::CarbonBlackCloud, "CarbonBlackConfig"),
+    registered::<ElasticConfig>(PlatformId::Elastic, "ElasticConfig"),
+    registered::<SysdigConfig>(PlatformId::Sysdig, "SysdigConfig"),
+    registered::<BitdefenderConfig>(PlatformId::Bitdefender, "BitdefenderConfig"),
+    registered::<GraylogConfig>(PlatformId::Graylog, "GraylogConfig"),
+    registered::<ExabeamConfig>(PlatformId::Exabeam, "ExabeamConfig"),
+    registered::<GoogleSecopsConfig>(PlatformId::GoogleSecops, "GoogleSecopsConfig"),
+    registered::<DatadogConfig>(PlatformId::Datadog, "DatadogConfig"),
 ];
 
-const fn registered<T: PlatformBlock>(key: &'static str, model: &'static str) -> Registered {
+const fn registered<T: PlatformBlock>(platform: PlatformId, model: &'static str) -> Registered {
     Registered {
-        key,
+        key: platform.as_str(),
         model,
         schema: T::SCHEMA_IDENTIFIER,
         earlier: T::EARLIER_IDENTIFIERS,
@@ -547,7 +547,7 @@ pub fn block_advisories(
 /// platform with a `YaraSignature` takes ([`bitdefender::checks::signature_aliases`]).
 #[must_use]
 pub fn aliased_yara_signature<'n>(rule: Node<'n>, platform: &str) -> Option<Node<'n>> {
-    if platform == "harfanglab" {
+    if platform == PlatformId::Harfanglab.as_str() {
         return harfanglab::yara::aliased_signature(rule);
     }
     bitdefender::checks::signature_aliases(rule)

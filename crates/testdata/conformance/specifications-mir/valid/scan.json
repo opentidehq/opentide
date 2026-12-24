@@ -1,0 +1,48 @@
+{
+  "about": "a state kept from row to row: three failures, then a success",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "scan",
+          "input": {"node": "source", "name": "events"},
+          "partition": [{"field": "u"}],
+          "missing_key": "drop",
+          "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+          "state": [["fails", {"const": 0}], ["hit", {"const": false}]],
+          "steps": [
+            {
+              "when": {"test": {"field": "r"}, "op": "eq", "values": [{"const": "fail"}], "missing": false},
+              "set": [["fails", {"call": "add", "args": [{"field": "fails"}, {"const": 1}]}], ["hit", {"const": false}]]
+            },
+            {
+              "when": {"lit": true},
+              "set": [["hit", {"bool": {"test": {"field": "fails"}, "op": "ge", "values": [{"const": 3}], "missing": false}}], ["fails", {"const": 0}]]
+            }
+          ],
+          "emit": {"truth": {"field": "hit"}}
+        },
+        "set": [],
+        "keep": ["u"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "f0", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "x", "r": "fail"}},
+      {"id": "f1", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {"u": "x", "r": "fail"}},
+      {"id": "f2", "source": "events", "time": "2026-01-01T11:02:00Z", "fields": {"u": "x", "r": "fail"}},
+      {"id": "s", "source": "events", "time": "2026-01-01T11:03:00Z", "fields": {"u": "x", "r": "ok"}},
+      {"id": "s2", "source": "events", "time": "2026-01-01T11:04:00Z", "fields": {"u": "x", "r": "ok"}},
+      {"id": "g", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "y", "r": "fail"}},
+      {"id": "h", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {"u": "y", "r": "ok"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["f0", "f1", "f2", "s"], "columns": {"u": "x"}}]}]
+}

@@ -1,0 +1,146 @@
+{
+  "about": "white space is no part of a number; a whole number past 64 bits is no value, and a text of one a real",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "source",
+          "name": "events"
+        },
+        "keep": [],
+        "set": [
+          [
+            "spaced",
+            {
+              "call": "cast",
+              "args": [
+                {
+                  "const": " 5"
+                }
+              ],
+              "to": "int"
+            }
+          ],
+          [
+            "plain",
+            {
+              "call": "cast",
+              "args": [
+                {
+                  "const": "5"
+                }
+              ],
+              "to": "int"
+            }
+          ],
+          [
+            "most",
+            {
+              "call": "cast",
+              "args": [
+                {
+                  "const": "9223372036854775807"
+                }
+              ],
+              "to": "int"
+            }
+          ],
+          [
+            "sum",
+            {
+              "call": "add",
+              "args": [
+                {
+                  "const": 9223372036854775807
+                },
+                {
+                  "const": 1
+                }
+              ]
+            }
+          ],
+          [
+            "product",
+            {
+              "call": "multiply",
+              "args": [
+                {
+                  "const": 4611686018427387904
+                },
+                {
+                  "const": 2
+                }
+              ]
+            }
+          ],
+          [
+            "least",
+            {
+              "call": "subtract",
+              "args": [
+                {
+                  "const": -9223372036854775807
+                },
+                {
+                  "const": 1
+                }
+              ]
+            }
+          ],
+          [
+            "type",
+            {
+              "call": "type_of",
+              "args": [
+                {
+                  "call": "multiply",
+                  "args": [
+                    {
+                      "const": "9223372036854775808"
+                    },
+                    {
+                      "const": 1
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {}
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "a"
+          ],
+          "columns": {
+            "plain": 5,
+            "most": 9223372036854775807,
+            "least": -9223372036854775808,
+            "type": "real"
+          }
+        }
+      ]
+    }
+  ]
+}

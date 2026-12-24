@@ -187,7 +187,7 @@ impl<R: Ruled> Run<'_, '_, '_, '_, '_, R> {
     /// ([`Sender::clearance`]).
     fn cleared(&self, rule: &opentide_compile::Rule, request: DeployRequest) -> DeployRequest {
         // A derived address has no shard that could bind it to another rule.
-        let derived = super::derived::DERIVED.contains(&self.platform)
+        let derived = PlatformId::parse(self.platform).is_some_and(super::derived::derives)
             && (self.keeps_no_id(rule) || self.platform != opentide_compile::harfanglab::PLATFORM);
         let others = if derived {
             Some(Vec::new())

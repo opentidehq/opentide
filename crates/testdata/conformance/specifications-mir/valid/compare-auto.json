@@ -1,0 +1,25 @@
+{
+  "about": "SPL: values that both read as numbers compare as numbers, others as text",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {"test": {"field": "n"}, "op": "gt", "values": [{"const": "9"}], "as": "auto", "missing": false}
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": "10"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": "9.0"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": "abc"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"]}, {"events": ["c"]}]}]
+}

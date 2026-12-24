@@ -1,0 +1,5 @@
+{
+  "about": "a reference to a plan the module does not have",
+  "module": {"mir": "1.0", "language": "test", "profile": "test/1", "plans": {"main": {"node": "ref", "plan": "base"}}, "alert": null},
+  "says": "no plan 'base'"
+}

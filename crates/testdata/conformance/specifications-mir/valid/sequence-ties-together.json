@@ -1,0 +1,52 @@
+{
+  "about": "events at the same time are in every order",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "sequence",
+          "steps": [
+            {
+              "name": "x",
+              "input": {
+                "node": "filter",
+                "input": {"node": "source", "name": "events"},
+                "where": {"test": {"field": "k"}, "op": "eq", "values": [{"const": "b"}], "missing": false}
+              },
+              "by": [{"field": "u"}]
+            },
+            {
+              "name": "y",
+              "input": {
+                "node": "filter",
+                "input": {"node": "source", "name": "events"},
+                "where": {"test": {"field": "k"}, "op": "eq", "values": [{"const": "a"}], "missing": false}
+              },
+              "by": [{"field": "u"}]
+            }
+          ],
+          "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+          "ties": "together",
+          "within": null,
+          "missing_key": "drop",
+          "pick": "every"
+        },
+        "set": [],
+        "keep": []
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": 1, "k": "a"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": 1, "k": "b"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a", "b"]}]}]
+}

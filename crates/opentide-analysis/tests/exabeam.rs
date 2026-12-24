@@ -44,7 +44,7 @@ fn each_sequence_filter_and_the_hunt_are_exabeam_queries_and_the_spec_rule_is_cl
     let sequences: Vec<(String, String)> = queries
         .iter()
         .filter(|q| q.query.language == LanguageId::Exabeam)
-        .map(|q| (q.query.field_path.join("."), q.query.platform.clone()))
+        .map(|q| (q.query.field_path.join("."), q.query.platform.to_string()))
         .collect();
     assert_eq!(
         sequences,
@@ -103,7 +103,7 @@ fn a_hunt_is_a_search() {
     let queries = analyze_queries(&source, &[]);
     assert_eq!(queries.len(), 1);
     assert_eq!(queries[0].query.language, LanguageId::Exabeam);
-    assert_eq!(queries[0].query.platform, "exabeam");
+    assert_eq!(queries[0].query.platform.as_str(), "exabeam");
     // Search takes what a correlation rule refuses.
     assert!(
         queries[0].diagnostics.is_empty(),

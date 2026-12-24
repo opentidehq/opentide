@@ -31,6 +31,7 @@ use std::path::Path;
 use crate::{LineStarts, MemoryWorkspace, Severity as EngineSeverity};
 use indexmap::IndexMap;
 use opentide_schema::objects::platform::graylog::{self, ConfiguredTenant};
+use opentide_schema::platforms::PlatformId;
 use opentide_workspace::diagnostic::ContextValue;
 use opentide_workspace::validate::annotate::relative_path;
 use opentide_workspace::validate::{QueryCheck, QueryFindings, QueryObject};
@@ -38,7 +39,7 @@ use opentide_workspace::{Diagnostic, FileSystem, Severity, Workspace};
 use rayon::prelude::*;
 
 /// Graylog's `configurations` key, and the platform of its queries.
-const GRAYLOG: &str = "graylog";
+const GRAYLOG: &str = PlatformId::Graylog.as_str();
 
 /// The engine's code for a leading `*` or `?` in a Graylog query.
 const LEADING_WILDCARD: &str = "graylog_leading_wildcard";

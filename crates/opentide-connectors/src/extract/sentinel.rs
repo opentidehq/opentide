@@ -13,7 +13,7 @@ use opentide_core::text::fill;
 use super::{FieldError, block_text, sanitize_filename};
 
 /// The platform's name in a rule's `configurations`.
-pub const PLATFORM: &str = "sentinel";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Sentinel.as_str();
 
 /// A line that is only this is left out of a file (`OPENTIDE::REMOVE`).
 /// The control characters around it are ones no value can bring in: a

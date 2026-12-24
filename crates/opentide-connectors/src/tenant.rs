@@ -92,7 +92,7 @@ impl Tenant {
         // A setup key a platform removed (HarfangLab's `type`,
         // platform-harfanglab 1.6) fails the tenant before anything is
         // resolved, with the message `validate` reports at the key.
-        if platform == "harfanglab"
+        if platform == PlatformId::Harfanglab.as_str()
             && let Some((key, message)) =
                 opentide_schema::configuration::models::REMOVED_HARFANGLAB_KEYS
                     .iter()

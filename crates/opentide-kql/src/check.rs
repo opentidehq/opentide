@@ -370,10 +370,28 @@ fn pipelines(nodes: &[SyntaxNode], clean: bool) -> Vec<perf::Pipeline> {
                 ordered: ordered.get(next).is_some_and(|call| call.start < at.end),
             });
         }
+        // Read only for a filter that is late: most queries have none.
+        let late = ops
+            .iter()
+            .position(|op| perf::is_filter(op.kind))
+            .filter(|at| *at > 0 && place.of_source())
+            .and_then(|at| {
+                let mut again =
+                    opentide_parse::ast::support::children::<ast::TabularOperator>(node);
+                Some(perf::Late {
+                    passes: again
+                        .by_ref()
+                        .take(at)
+                        .map(|op| perf::Passes::of(&op))
+                        .collect(),
+                    reads: perf::Reads::of(again.next()?.syntax()),
+                })
+            });
         out.push(perf::Pipeline {
             span: span(node),
             place,
             ops,
+            late,
         });
     }
     out
