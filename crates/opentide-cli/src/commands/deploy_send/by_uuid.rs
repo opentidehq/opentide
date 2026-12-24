@@ -169,7 +169,9 @@ impl Sender<'_, '_> {
             }
             // A derived address the default branch may deploy (deployment
             // 1.20): a run that cannot persist state does not delete it.
-            Ok(Some((request, _, true)))
+            // Decided by what is sent, not by the strategy: Carbon Black
+            // Cloud has no disabled state, so its disable is a delete too.
+            Ok(Some((request, _, _)))
                 if request.operation == opentide_connectors::connector::Operation::Delete
                     && self.derived_delete_kept(platform, batch, rule, &request.rule_id, log) =>
             {

@@ -747,7 +747,29 @@ fn kept_disable(
     runs: &[opentide_compile::strategy::StatusStrategy],
     payloads: Option<&Json>,
 ) -> Option<String> {
-    if change.action != "disable" || change.platform != opentide_connectors::sysdig::PLATFORM {
+    if change.action != "disable" {
+        return None;
+    }
+    // Carbon Black Cloud has no disabled state: the run sends a delete, kept
+    // as a `DELETION`'s is.
+    if change.platform == opentide_connectors::carbon_black::PLATFORM {
+        let delete = opentide_compile::plan::Change {
+            action: "delete",
+            ..change.clone()
+        };
+        return super::deploy_send::kept_delete(
+            workspace.fs().as_ref(),
+            &delete,
+            workspace.root(),
+            (runs, args.persist_state_externally),
+            cx.env,
+            &owned.config,
+            &opentide_schema::platforms::adopts_by_marker,
+            workspace.index(),
+        )
+        .map(|kept| kept.message);
+    }
+    if change.platform != opentide_connectors::sysdig::PLATFORM {
         return None;
     }
     super::deploy_send::kept_binding(
