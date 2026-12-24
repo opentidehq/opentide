@@ -3,6 +3,7 @@
 //! `ArgMatches` is asked only where an option came from (`app/setup.rs`).
 
 use clap::ValueEnum;
+use opentide_schema::platforms::PlatformId;
 
 use super::DriftFlags;
 use super::files::RepoOptions;
@@ -134,26 +135,26 @@ impl SetupPlatformsArgs {
     /// The ids of the platforms the flags enable, in the platform table's
     /// order.
     pub fn enabled(&self) -> Vec<String> {
-        let flags = [
-            ("sentinel", self.sentinel),
-            ("microsoft_defender", self.microsoft_defender),
-            ("splunk", self.splunk),
-            ("sentinel_one", self.sentinel_one),
-            ("crowdstrike", self.crowdstrike),
-            ("harfanglab", self.harfanglab),
-            ("carbon_black_cloud", self.carbon_black_cloud),
-            ("elastic", self.elastic),
-            ("sysdig", self.sysdig),
-            ("bitdefender", self.bitdefender),
-            ("graylog", self.graylog),
-            ("exabeam", self.exabeam),
-            ("google_secops", self.google_secops),
-            ("datadog", self.datadog),
-        ];
-        opentide_schema::platforms::IDS
+        let on = |platform: &PlatformId| match platform {
+            PlatformId::Sentinel => self.sentinel,
+            PlatformId::MicrosoftDefender => self.microsoft_defender,
+            PlatformId::Splunk => self.splunk,
+            PlatformId::SentinelOne => self.sentinel_one,
+            PlatformId::Crowdstrike => self.crowdstrike,
+            PlatformId::Harfanglab => self.harfanglab,
+            PlatformId::CarbonBlackCloud => self.carbon_black_cloud,
+            PlatformId::Elastic => self.elastic,
+            PlatformId::Sysdig => self.sysdig,
+            PlatformId::Bitdefender => self.bitdefender,
+            PlatformId::Graylog => self.graylog,
+            PlatformId::Exabeam => self.exabeam,
+            PlatformId::GoogleSecops => self.google_secops,
+            PlatformId::Datadog => self.datadog,
+        };
+        PlatformId::ALL
             .into_iter()
-            .filter(|id| flags.iter().any(|(flag, on)| flag == id && *on))
-            .map(str::to_owned)
+            .filter(on)
+            .map(|platform| platform.as_str().to_owned())
             .collect()
     }
 }

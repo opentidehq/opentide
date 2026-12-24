@@ -7,7 +7,7 @@ use opentide_compile::json::{Json, Object};
 use super::sanitize_filename;
 
 /// The platform's name in a rule's `configurations`.
-pub const PLATFORM: &str = "elastic";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Elastic.as_str();
 
 /// The field types RFC 0007's `FieldType` takes.
 const VALID_FIELD_TYPES: [&str; 25] = [

@@ -76,7 +76,7 @@ use crate::reply::{Lenient, Member, Obj, lenient, object, object_or_none};
 use crate::retry::{Ended, RetryPolicy, Step};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "datadog";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Datadog.as_str();
 
 /// The longest `X-RateLimit-Reset` waited for.
 pub const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(120);

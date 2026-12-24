@@ -31,7 +31,7 @@ use crate::token::TokenCache;
 use crate::{HttpSettings, Secret};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "sentinel";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Sentinel.as_str();
 
 /// The tenant setup's names for the app registration.
 pub const CREDENTIALS: CredentialNames = CredentialNames {

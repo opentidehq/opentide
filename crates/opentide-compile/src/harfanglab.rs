@@ -26,7 +26,7 @@ use crate::typed;
 use opentide_schema::configuration::models::{SigmaSourceId, YaraSourceId};
 
 /// The platform's key under `configurations`.
-pub const PLATFORM: &str = "harfanglab";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Harfanglab.as_str();
 
 /// The platform's display name, in messages.
 pub const DISPLAY: &str = "HarfangLab";

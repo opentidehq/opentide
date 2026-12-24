@@ -23,7 +23,7 @@ use super::{Batch, Sender};
 use crate::commands::deploy_retire::{ChangeId, held_by, this_change};
 use crate::commands::deploy_state::StateError;
 
-const PLATFORM: &str = "splunk";
+const PLATFORM: &str = opentide_schema::platforms::PlatformId::Splunk.as_str();
 
 /// What a Splunk rule's write does with its earlier names on a tenant.
 #[derive(Debug, PartialEq, Eq)]
