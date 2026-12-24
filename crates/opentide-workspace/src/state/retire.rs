@@ -128,12 +128,14 @@ pub struct Retirement {
     pub closed: Vec<Change>,
     /// What to do with it.
     pub action: Action,
-    /// The rule a Sysdig binding or entry replaces: retired before it, as a
-    /// [`Held::Replaced`] retirement, or as the record's own `displaced` or
-    /// `duplicates` entry when it lists that id, unless a shard or another
-    /// record holds it. While that retire is kept for the next run, so is
-    /// this entry ([`settle`]).
-    pub replaces: Option<String>,
+    /// The rules the record's Sysdig entries of this id replace: one at most
+    /// for each place that holds the id (its binding, `displaced`,
+    /// `duplicates`). Each is retired before it, as a [`Held::Replaced`]
+    /// retirement, or as the record's own `displaced` or `duplicates` entry
+    /// when it lists that id, unless a shard or another record holds it.
+    /// While one of those retires is kept for the next run, so is this
+    /// entry ([`settle`]).
+    pub replaces: Vec<String>,
 }
 
 /// What became of a retirement the caller acted on.
@@ -260,7 +262,7 @@ fn id_of(binding: &Value) -> &str {
 type Section = indexmap::IndexMap<String, indexmap::IndexMap<String, Vec<Value>>>;
 
 /// The keys of a Sysdig binding that name the rule it replaces.
-const REPLACES: [&str; 3] = ["replaces", "replaces_name", "replaces_tuning"];
+pub(super) const REPLACES: [&str; 3] = ["replaces", "replaces_name", "replaces_tuning"];
 
 /// *binding* without the keys that name the rule it replaces.
 pub(super) fn without_replaces(mut binding: Value) -> Value {
@@ -270,6 +272,21 @@ pub(super) fn without_replaces(mut binding: Value) -> Value {
         }
     }
     binding
+}
+
+/// Whether the record's `displaced` or `duplicates` on *tenant* names the
+/// rule *id*: an entry of its own, or the rule a Sysdig entry replaces.
+pub(super) fn lists_name(
+    record: &DeploymentRecord,
+    (platform, tenant, id): (&str, &str, &str),
+) -> bool {
+    [&record.displaced, &record.duplicates]
+        .into_iter()
+        .filter_map(|section| section.get(platform)?.get(tenant))
+        .flatten()
+        .any(|entry| {
+            id_of(entry) == id || entry.get("replaces").and_then(Value::as_str) == Some(id)
+        })
 }
 
 /// The rule a Sysdig binding *binding* replaces, as a binding of its own
@@ -509,6 +526,24 @@ fn pruned(facts: &Facts<'_>, shard: &Shard, platform: &str, tenant: &str) -> Ans
     Ok(!(facts.tip_targets)(platform, tenant)?)
 }
 
+/// Adds *retirement* to *retirements*. An id the record holds twice is retired
+/// once, for the first place, and waits for the rule each place says it
+/// replaces (#4753).
+fn add(retirements: &mut Vec<Retirement>, retirement: Retirement) {
+    let Some(first) = retirements
+        .iter_mut()
+        .find(|first| at(first) == at(&retirement))
+    else {
+        retirements.push(retirement);
+        return;
+    };
+    for replaces in retirement.replaces {
+        if !first.replaces.contains(&replaces) {
+            first.replaces.push(replaces);
+        }
+    }
+}
+
 /// Plans the retire of *record*, the inflight id record of the rule whose
 /// shard is *shard*, as *facts* say. *shard* is the rule's shard at the
 /// fetched default-branch tip, as every fact is.
@@ -539,17 +574,6 @@ pub fn plan(
     let mut next = record.clone();
     let mut retirements = Vec::new();
     let mut merged = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut add = |retirement: Retirement, retirements: &mut Vec<Retirement>| {
-        let key = (
-            retirement.platform.clone(),
-            retirement.tenant.clone(),
-            retirement.id.clone(),
-        );
-        if seen.insert(key) {
-            retirements.push(retirement);
-        }
-    };
     for (platform, tenants) in &record.changes {
         for (tenant, list) in tenants {
             let (closed, kept): (Vec<Change>, Vec<Change>) = list
@@ -592,10 +616,12 @@ pub fn plan(
             let place = (platform.as_str(), tenant.as_str());
             replaced_retirement(facts, shard, record, place, &binding, Held::Binding)?
                 .into_iter()
-                .for_each(|retirement| add(retirement, &mut retirements));
+                .for_each(|retirement| add(&mut retirements, retirement));
             let action = action(facts, shard, record, (platform, tenant, &id), Held::Binding)?;
             let replaces = replaced(&binding).map(|(replaces, _)| replaces);
+            let replaces = replaces.into_iter().collect();
             add(
+                &mut retirements,
                 Retirement {
                     platform: platform.clone(),
                     tenant: tenant.clone(),
@@ -607,12 +633,11 @@ pub fn plan(
                     action,
                     replaces,
                 },
-                &mut retirements,
             );
         }
     }
     let lists = listed(facts, shard, record)?.into_iter();
-    lists.for_each(|retirement| add(retirement, &mut retirements));
+    lists.for_each(|retirement| add(&mut retirements, retirement));
     let mut retirements = without_staying(facts, shard, record, retirements)?;
     list_guarded(shard, &mut next, &mut retirements)?;
     Ok(Plan {
@@ -700,7 +725,7 @@ fn list_guarded(
         let pending = rest.iter().filter(|other| {
             other.held == Held::Replaced
                 && (other.platform.as_str(), other.tenant.as_str()) == (platform, tenant)
-                && retirement.replaces.as_deref() == Some(other.id.as_str())
+                && retirement.replaces.contains(&other.id)
         });
         for entry in std::iter::once(retirement).chain(pending) {
             if let Err(at) = list.binary_search_by(|item| id_of(item).cmp(&entry.id)) {
@@ -726,14 +751,14 @@ fn replaced_first(retirements: Vec<Retirement>) -> Vec<Retirement> {
         }
         state[at] = 1;
         let retirement = &retirements[at];
-        if let Some(first) = retirement.replaces.as_deref().and_then(|replaces| {
-            retirements.iter().position(|other| {
+        for replaces in &retirement.replaces {
+            if let Some(first) = retirements.iter().position(|other| {
                 other.platform == retirement.platform
                     && other.tenant == retirement.tenant
-                    && other.id == replaces
-            })
-        }) {
-            visit(first, retirements, state, order);
+                    && other.id == *replaces
+            }) {
+                visit(first, retirements, state, order);
+            }
         }
         state[at] = 2;
         order.push(at);
@@ -792,7 +817,10 @@ fn listed(
                         marker_required,
                         closed: Vec::new(),
                         action,
-                        replaces: replaced(binding).map(|(replaces, _)| replaces),
+                        replaces: replaced(binding)
+                            .map(|(replaces, _)| replaces)
+                            .into_iter()
+                            .collect(),
                     });
                 }
             }
@@ -874,7 +902,7 @@ fn replaced_retirement(
         marker_required: source != Held::Displaced,
         closed: Vec::new(),
         action,
-        replaces: None,
+        replaces: Vec::new(),
     }))
 }
 
@@ -958,8 +986,8 @@ pub fn settle(plan: &Plan, outcomes: &[Outcome]) -> Result<DeploymentRecord, Sta
         let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
         let replacement_kept = retirement
             .replaces
-            .as_deref()
-            .is_some_and(|replaces| kept_ids.contains(&(platform, tenant, replaces)));
+            .iter()
+            .any(|replaces| kept_ids.contains(&(platform, tenant, replaces.as_str())));
         if kept(outcome_of(at, retirement)) || replacement_kept {
             kept_ids.insert((platform, tenant, retirement.id.as_str()));
             continue;
