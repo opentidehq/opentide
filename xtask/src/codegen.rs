@@ -26,7 +26,7 @@
 //!   `opentide_schema::generate::catalog`: the committed copy in
 //!   `data/catalogs/tide/generated/` (`--check`).
 //!
-//! Engine lint runs `codegen --check`.
+//! CI's `rust-tests` job runs `codegen --check`.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -57,7 +57,7 @@ use crate::corpus::cli::repo_root;
 #[derive(Args)]
 pub struct CodegenArgs {
     /// Compare them instead of writing, and the language server's catalogs with
-    /// data/catalogs/tide/generated; exit 1 on a difference (CI's Engine lint)
+    /// data/catalogs/tide/generated; exit 1 on a difference (CI's `rust-tests` job)
     #[arg(long)]
     pub check: bool,
 }
@@ -888,6 +888,10 @@ mod tests {
         let status = std::process::Command::new("git")
             .args(args)
             .current_dir(dir)
+            // A git hook running the tests exports these.
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .envs([

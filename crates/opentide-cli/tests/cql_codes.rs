@@ -13,17 +13,16 @@
     reason = "a test helper: a broken fixture is a failure"
 )]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
 #[path = "common/replay.rs"]
 mod replay;
+use cli::{Cli, Ran};
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
-use opentide_cli::env::Env;
-use opentide_cli::logging::Sink;
-use opentide_cli::{Host, run};
 use serde_json::Value;
 
 /// A copy of the tide corpus; the directory that holds it and the workspace.
@@ -34,52 +33,9 @@ fn corpus() -> (tempfile::TempDir, PathBuf) {
     (scratch, ws)
 }
 
-/// What a run printed: exit code, stdout and stderr (log lines included).
-struct Ran {
-    code: i32,
-    stdout: String,
-    stderr: String,
-}
-
-impl Ran {
-    fn json(&self) -> Value {
-        serde_json::from_str(&self.stdout).unwrap_or_else(|_| panic!("{}", self.stdout))
-    }
-}
-
 /// Runs `opentide <words>` from `cwd` with `extra` variables.
 fn opentide(cwd: &Path, words: &[&str], extra: &[(&str, &str)]) -> Ran {
-    let log = replay::Buffer::default();
-    let sink: Sink = Arc::new(Mutex::new(log.clone()));
-    let host = Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: sink,
-        cwd: Some(cwd.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
-    let home = cwd.with_file_name("home");
-    std::fs::create_dir_all(&home).unwrap();
-    let mut pairs = isolate::env().to_vec();
-    pairs.push(("HOME".to_owned(), home.display().to_string()));
-    pairs.extend(
-        extra
-            .iter()
-            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned())),
-    );
-    let env = Env::from_pairs(pairs);
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    let code = run(&argv, &env, &host, &mut out, &mut err);
-    let mut stderr = String::from_utf8(err).unwrap();
-    stderr.push_str(&String::from_utf8(log.0.lock().unwrap().clone()).unwrap());
-    Ran {
-        code,
-        stdout: String::from_utf8(out).unwrap(),
-        stderr,
-    }
+    Cli::at(cwd).home().envs(extra).run(words)
 }
 
 /// Each error code a `.cql` file can carry, and a query that has it alone

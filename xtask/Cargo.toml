@@ -29,13 +29,11 @@ dunce.workspace = true
 jiff.workspace = true
 # `cargo xtask cassettes` (UC-4.1, #831): the recording proxy and the cassettes.
 opentide-cassette.workspace = true
-# The object models' oracle comparisons (`corpus faults --engine rust`), the
-# rules' platform blocks included (UC-1.4), and `codegen`.
+# `codegen`, and the object models `lsp parity` and `conformance` read.
 opentide-schema = { workspace = true, features = ["reflect"] }
 # The `load` benchmark (UC-2.1, #816) and `lsp parity`.
 opentide-workspace.workspace = true
-# `corpus faults --only queries` (UC-2.5): the queries check on the query
-# engines, `opentide_analysis::queries` (as `opentide_cli::queries`).
+# `corpus faults --check` and `corpus clean`: the command line, in process.
 opentide-cli.workspace = true
 # `lsp parity` (UC-2.6): the language server in this process, and the
 # engine's own analysis it adds to validate's findings.

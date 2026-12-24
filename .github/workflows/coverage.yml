@@ -1,11 +1,11 @@
 # Rust line coverage per crate, against the gates of xtask/coverage.toml (plan
 # §5.4 "Strength", UC-X.2 #844): 90% for opentide-schema, -workspace, -compile
 # and -cli once they exist, 80% for every other workspace member. Python's gate
-# (85%) stays in ci.yml's `test` job.
+# (85%) stays in ci.yml's `python` job.
 #
 # A workflow of its own, not a job of ci.yml: an instrumented build of the whole
 # workspace takes a target directory of its own (target/llvm-cov-target) and a
-# cache of its own, and ci.yml is being restructured by UC-0.3 (#801).
+# cache of its own.
 #
 # In the nightly set (ci.yml's header): nightly and on Run workflow only. Not
 # a required check: it runs on no pull request.
@@ -75,7 +75,7 @@ jobs:
           enable-cache: true
 
       # The tests that compare the engine with the Pydantic models run .venv's
-      # interpreter (crates/AGENTS.md, "Tests"), as in ci.yml's `engine` job.
+      # interpreter (crates/AGENTS.md, "Tests"), as in ci.yml's `rust-tests` job.
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -138,7 +138,7 @@ jobs:
       #
       # - Every Rust test of the workspace, as nextest's `ci` profile runs them.
       #   Doctests are not measured (cargo-llvm-cov needs nightly for them);
-      #   ci.yml's `engine` job runs them.
+      #   ci.yml's `rust-tests` job runs them.
       # - The whole Python suite, unit and end-to-end: the binding's functions
       #   are wrappers that only Python calls (directly, or through
       #   opentide.analysis and the CLI), so Rust tests alone measure a

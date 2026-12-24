@@ -4,18 +4,10 @@
 #
 # The cache (ci.yml's header lists the families): sccache's directory
 # (SCCACHE_DIR, which the job sets with RUSTC_WRAPPER), saved under
-# `sccache-<family>-<hash of rust-toolchain.toml>-<ISO week>-<run>` and restored
-# by prefix, newest first: this week's newest copy, else the family's newest.
-# The restore never names an exact key, so a copy saved mid-week (below) is the
-# one the next run takes. Give the step the id `sccache`:
-# `steps.sccache.outputs.cache-matched-key` reads as actions/cache/restore's.
-#
-# Saving is ./.github/actions/sccache-save's, behind the policy the job states
-# (`save`, this action's output, with the job's success): a push, Run workflow or
-# the nightly saves when no copy of this week was found, or when the build's
-# Rust hit rate shows the copy went stale (a Cargo.lock change recompiles every
-# crate above the one it bumped; the week's first copy then served a third of a
-# push's compiles in 2026-12); any run saves when no copy of the family was found.
+# `sccache-<family>-<hash of rust-toolchain.toml>-<ISO week>-<time>-<run>` and
+# restored by prefix, newest first: this week's newest copy, else the family's
+# newest. Give the step the id `sccache`, for ./.github/actions/sccache-save, which
+# decides whether a run that may save does.
 name: Rust setup
 description: The pinned toolchain, targets, tools and the restored compiler cache.
 
@@ -41,18 +33,16 @@ outputs:
   key:
     description: The key a save of this run uses (this week's prefix and the run); empty without a cache.
     value: ${{ steps.key.outputs.key }}
-  cache-hit:
-    description: actions/cache/restore's `cache-hit`.
-    value: ${{ steps.restore.outputs.cache-hit }}
   cache-matched-key:
     description: actions/cache/restore's `cache-matched-key`.
     value: ${{ steps.restore.outputs.cache-matched-key }}
   save:
     description: >-
       Whether this run may save the family (sccache-save then decides whether
-      it does): a push, Run workflow or the nightly, or any run that found no
-      copy of the family.
-    value: ${{ inputs.cache != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.restore.outputs.cache-matched-key == '') }}
+      it does): a push, Run workflow or the nightly. A pull request never: only
+      its own later runs could read the copy, and the store is full, so each
+      copy costs the base branch one that every pull request reads.
+    value: ${{ inputs.cache != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') }}
 
 runs:
   using: composite
@@ -87,7 +77,7 @@ runs:
         {
           echo "prefix=${PREFIX}"
           echo "week=${week}"
-          echo "key=${week}${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "key=${week}$(date +%s)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
         } >> "$GITHUB_OUTPUT"
         # For sccache-save: which copy this run restored, and this week's prefix.
         echo "SCCACHE_WEEK_PREFIX=${week}" >> "$GITHUB_ENV"

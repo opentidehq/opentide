@@ -19,8 +19,7 @@ host is `bindings/python/src/plugins.rs`, the plugin API `src/opentide/plugins.p
 | `error.rs` | `ConnectorError` and its `failure.code`; messages name `scheme://host[:port]` only, never a path, query or credential |
 | `plugin.rs` | Platform plugins (UC-4.5, #835): `PluginHost` (the Python binding is the one host), `with_plugins` (the built-in platforms, then the plugins; a plugin never replaces a built-in), `unavailable` (what a host-less command line says) |
 | `connector.rs` | `Deployer`, `LiveValidator`, `QueryRunner`, `ConfigurationCheck` (a plugin's own check of its rule block), `Platform` and the `Registry`; the query types every runner shares: `QueryRequest`, `QueryOutcome`, `QueryColumn`, `TimeWindow`, `LiveCheck`, `flatten`, `columns_of`, `kql_with_limit`; `lib.rs`'s `builtin()` registers the fourteen built-in platforms and `http_settings(platform, timeout)` picks each one's client settings |
-| `runtime.rs` | `block_on` (a runtime per call, for the synchronous CLI), `fan_out` over tenants (bounded, ordered, cancellable), `cancel_when` (Ctrl-C) |
-| `progress.rs` | `tenant` progress events (`OPENTIDE_PROGRESS=json`) |
+| `runtime.rs` | `block_on` on the process's one runtime, for the synchronous CLI; `block_on_anywhere` for a caller inside another runtime |
 | `answer.rs` | `Answer`: a tenant's answer read whole (status, type, bytes, time to headers), `exchange`; `describe_answer` for one that is not the API's JSON (a gateway's page), quoting its title or body with Rust's `{:?}` |
 | `reply.rs` | The typed read of an answer (#1951): `Answer::read` reads a body as one object type (its default for JSON of another shape, `None` when it is not JSON), `lenient`/`object`/`object_or_none` are the `deserialize_with` of a member whose wrong type is a member that is not there, and `Member` keeps one as the JSON it holds (`null` apart from absent), so a platform's `Deserialize` types decode the answers its `.get("key")` chains did |
 | `text.rs` | `json_text`: a JSON value from an answer as text, where a client puts it into a message or a text field (a string as it is, anything else as its compact JSON) |
@@ -91,7 +90,7 @@ cover fails that check and opens an issue there (the root `AGENTS.md`, definitio
 
 `cargo nextest run -p opentide-connectors framework harness crowdstrike harfanglab sysdig`: `tests/framework.rs` (TLS, CA,
 proxy, `no_proxy`, `--proxy`, timeouts and retries with tenants of different settings in one
-run; credentials; redaction; fan-out, cancellation, progress; bodies) and `tests/harness.rs` (the
+run; credentials; redaction; cancellation; bodies) and `tests/harness.rs` (the
 sample connector against `tests/cassettes/mock-platform/deploy.json`; a changed value fails; no
 credential in any cassette).
 

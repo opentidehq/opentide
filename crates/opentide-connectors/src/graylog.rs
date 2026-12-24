@@ -2076,8 +2076,6 @@ impl Graylog {
     }
 }
 
-/// The event a created definition's id is logged with.
-pub const DEFINITION_CREATED: &str = "graylog_definition_created";
 /// A version opentide cannot deploy to, or no version (a tenant's failure).
 pub const VERSION_UNSUPPORTED: &str = "graylog_version_unsupported";
 /// Notifications a definition names that deploy could not read (a warning).
@@ -2179,7 +2177,7 @@ impl Deployer for Graylog {
     /// `entity`). A version that does not revoke access tokens reliably is
     /// the outcome's `graylog_version_vulnerable` warning, as `opentide
     /// deploy` warns of it. What was done is the outcome's event
-    /// ([`DEFINITION_CREATED`], `graylog_definition_updated`,
+    /// (`graylog_definition_created`, `graylog_definition_updated`,
     /// `graylog_definition_deleted`, each with its `definition_id`).
     ///
     /// A rule Graylog refuses fails with its own code (`graylog_query_invalid`,

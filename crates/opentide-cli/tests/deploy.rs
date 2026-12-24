@@ -12,31 +12,17 @@
     reason = "test helpers: every workspace here is written to a fresh folder"
 )]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
 #[path = "common/output_schema.rs"]
 mod output_schema;
+use cli::Cli;
 
-use opentide_cli::env::Env;
 use opentide_cli::json::Json;
-use opentide_cli::logging::Sink;
-use opentide_cli::{Host, run};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
 
 struct Ran {
     exit_code: i32,
@@ -91,32 +77,11 @@ fn workspace() -> PathBuf {
 }
 
 fn deploy(ws: &Path, args: &[&str], env: &[(&str, String)]) -> Ran {
-    let words: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-    let env = Env::from_pairs(
-        isolate::env().into_iter().chain(
-            env.iter()
-                .map(|(key, value)| ((*key).to_owned(), value.clone())),
-        ),
-    );
-    let stderr = Buffer::default();
-    let sink: Sink = Arc::new(Mutex::new(stderr.clone()));
-    let host = Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: sink,
-        cwd: Some(ws.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let mut out = Vec::new();
-    let mut err = stderr.clone();
-    let exit_code = run(&words, &env, &host, &mut out, &mut err);
-    let stderr = String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap();
+    let ran = Cli::at(ws).envs(env).run(args);
     Ran {
-        exit_code,
-        stdout: output_schema::checked_stdout(String::from_utf8(out).unwrap()),
-        stderr,
+        exit_code: ran.code,
+        stdout: output_schema::checked_stdout(ran.stdout),
+        stderr: ran.stderr,
     }
 }
 

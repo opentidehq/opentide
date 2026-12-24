@@ -6,9 +6,10 @@
 //! and the nested `properties` of a field whose value is a mapping, in the
 //! object's order (a schemars schema without `preserve_order` does not keep
 //! the models' field order). A `$ref` to the schema's `$defs`, as schemars
-//! writes nested models, is followed to its definition. No field of the rule
-//! models is deprecated today (a test checks it), so no object gets the
-//! warning; the walk is ready for the first marker.
+//! writes nested models, is followed to its definition. No field of the
+//! bundled models is deprecated today (a test checks it), so no object gets
+//! the warning, and [`marks_a_field`] spares each object the walk; it is ready
+//! for the first marker.
 
 use std::borrow::Cow;
 
@@ -29,6 +30,18 @@ pub struct Deprecated {
     pub message: String,
     /// The schema's deprecation message (the warning's `context.deprecation`).
     pub deprecation: String,
+}
+
+/// Whether `schema` marks any field deprecated: without one, no object has a
+/// [`deprecated_fields`] warning, and a caller need not walk its fields.
+pub fn marks_a_field(schema: &Value) -> bool {
+    match schema {
+        Value::Object(map) => {
+            map.contains_key(keys::META_DEPRECATION) || map.values().any(marks_a_field)
+        }
+        Value::Array(items) => items.iter().any(marks_a_field),
+        _ => false,
+    }
 }
 
 /// Every deprecated field `object` sets, by `schema` (a model's JSON Schema).
@@ -206,15 +219,23 @@ mod tests {
     }
 
     #[test]
-    fn no_field_of_the_rule_models_is_deprecated() {
-        for schema in [
-            schemars::schema_for!(crate::objects::RuleV1_0).to_value(),
-            schemars::schema_for!(crate::objects::RuleV1_1).to_value(),
-        ] {
-            assert!(
-                !schema.to_string().contains(keys::META_DEPRECATION),
-                "no field of the rule models is deprecated"
-            );
+    fn a_marker_is_found_at_any_depth() {
+        let marked = json!({"tide.meta.deprecation": "gone"});
+        assert!(marks_a_field(&marked));
+        assert!(marks_a_field(
+            &json!({"$defs": {"Block": {"properties": {"old": marked}}}})
+        ));
+        assert!(marks_a_field(&json!({"anyOf": [{"type": "null"}, marked]})));
+        assert!(!marks_a_field(
+            &json!({"anyOf": [{"type": "null"}, {"title": "tide.meta.deprecation"}]})
+        ));
+    }
+
+    #[test]
+    fn no_field_of_the_bundled_models_is_deprecated() {
+        for identifier in crate::objects::fields::OBJECT_REVISIONS {
+            let schema = crate::objects::fields::model_schema(identifier).unwrap();
+            assert!(!marks_a_field(schema), "{identifier}");
         }
     }
 }
