@@ -29,7 +29,6 @@ vstd.workspace = true
 # The distance `src/distance.rs` answers about, to compare with.
 strsim.workspace = true
 toml.workspace = true
-serde_json.workspace = true
 insta.workspace = true
 
 [build-dependencies]

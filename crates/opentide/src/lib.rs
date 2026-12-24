@@ -135,6 +135,7 @@
 // CI's facade job document every feature, with broken links denied. An
 // `allow`, not an `expect`: rustc does not run rustdoc's lints, so an
 // expectation would be unfulfilled in every build but rustdoc's.
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 #![cfg_attr(
     not(all(feature = "cli", feature = "connectors")),
     allow(

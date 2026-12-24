@@ -152,26 +152,6 @@ pub fn accessor_visits(source: &str) -> opentide_parse::conformance::Visits {
     crate::ast::exercise(&root, crate::parser::GRAMMAR)
 }
 
-/// The pipelines of `source` as text: each one's source and its operators,
-/// for the differential's generated queries.
-#[must_use]
-pub fn pipeline_parts(source: &str) -> Vec<(String, Vec<String>)> {
-    use crate::syntax_util::text;
-    use opentide_parse::ast::AstNode;
-    let root = SyntaxNode::new_root(parse(source).green);
-    root.descendants()
-        .filter_map(crate::ast::TabularExpression::cast)
-        .filter_map(|expr| {
-            let head = expr.tabular_source()?;
-            let ops = expr
-                .tabular_operators()
-                .map(|op| text(source, op.syntax()).to_owned())
-                .collect();
-            Some((text(source, head.syntax()).to_owned(), ops))
-        })
-        .collect()
-}
-
 /// The names of the tree's node kinds, lower-case (`where_operator`,
 /// `let_statement`): the productions of `opentide-analysis`'s corpus gate.
 #[must_use]

@@ -1030,19 +1030,30 @@ pub fn analyze(input: AnalyzeInput<'_>) -> TideAnalyzeResult {
     })
 }
 
-/// [`analyze`] on `document`, the host's parse of `input.source` after its
-/// byte-order mark ([`opentide_core::node::load`]): the object's tree is
-/// read from it, not parsed again (#1233).
-pub fn analyze_parsed(
-    input: AnalyzeInput<'_>,
+/// [`analyze`]'s diagnostics on `document`, the host's parse of `source`
+/// after its byte-order mark ([`opentide_core::node::load`]): the object's
+/// tree is read from it, not parsed again (#1233), and the tokens and
+/// symbols, which an editor shows and `lint` does not, are not made.
+pub fn diagnostics_parsed(
+    source: &str,
     document: &opentide_core::node::Document,
-) -> TideAnalyzeResult {
-    let input = AnalyzeInput {
-        source: opentide_core::strip_bom(input.source),
-        ..input
-    };
-    opentide_core::with_line_index(input.source, || {
-        analyze_lines(input, Some(yaml::root_of(document)))
+    elastic_tenants: &[ElasticTenant],
+) -> Vec<Diagnostic> {
+    let source = opentide_core::strip_bom(source);
+    let root = yaml::root_of(document);
+    let injections = injection::injections_of(source, Some(root.node()));
+    if injections.is_empty() {
+        return Vec::new();
+    }
+    opentide_core::with_line_index(source, || {
+        let Some(object) = TideObject::from_node(source, root.node()) else {
+            return Vec::new();
+        };
+        let configurations = object.configurations.as_ref();
+        query_analyses(source, configurations, elastic_tenants, injections)
+            .into_iter()
+            .flat_map(|query| query.diagnostics)
+            .collect()
     })
 }
 
@@ -1091,18 +1102,12 @@ fn analyze_lines(input: AnalyzeInput<'_>, root: Option<NodeRef>) -> TideAnalyzeR
         .flat_map(|field| field.spans.iter().copied())
         .collect();
     tokens.extend(tokens_from_spans(spec, input.source, &field_spans).unwrap_or_default());
-    let mut queries = analyze_injections(
+    for query in query_analyses(
         input.source,
-        object.configurations.as_ref().map(NodeRef::node),
+        object.configurations.as_ref(),
         input.elastic_tenants,
         injections,
-    );
-    attach_to_queries(
-        input.source,
-        object.configurations.as_ref().map(NodeRef::node),
-        &mut queries,
-    );
-    for query in queries {
+    ) {
         diagnostics.extend(query.diagnostics);
         tokens.extend(query.tokens);
     }
@@ -1114,6 +1119,20 @@ fn analyze_lines(input: AnalyzeInput<'_>, root: Option<NodeRef>) -> TideAnalyzeR
         tokens,
         symbols,
     }
+}
+
+/// The queries `injections` of the object whose blocks are `configurations`,
+/// each analyzed in its language, with the findings of its block it carries.
+fn query_analyses(
+    source: &str,
+    configurations: Option<&NodeRef>,
+    elastic_tenants: &[ElasticTenant],
+    injections: Vec<InjectedQuery>,
+) -> Vec<QueryAnalysis> {
+    let configurations = configurations.map(NodeRef::node);
+    let mut queries = analyze_injections(source, configurations, elastic_tenants, injections);
+    attach_to_queries(source, configurations, &mut queries);
+    queries
 }
 
 /// What a rule's platform blocks say that no query of theirs carries: the
@@ -1212,23 +1231,20 @@ pub struct QueryAnalysis {
 /// sections are one rule, and a stand-in in it does not parse.
 pub fn analyze_queries(source: &str, elastic_tenants: &[ElasticTenant]) -> Vec<QueryAnalysis> {
     let source = opentide_core::strip_bom(source);
-    opentide_core::with_line_index(source, || analyze_queries_lines(source, elastic_tenants))
-}
-
-fn analyze_queries_lines(source: &str, elastic_tenants: &[ElasticTenant]) -> Vec<QueryAnalysis> {
     let root = yaml::parse(source);
     let root = root.as_ref().map(NodeRef::node);
-    let configurations = root
-        .and_then(|root| TideObject::from_node(source, root))
-        .and_then(|object| object.configurations);
-    let mut out = analyze_injections(
-        source,
-        configurations.as_ref().map(NodeRef::node),
-        elastic_tenants,
-        injection::injections_of(source, root),
-    );
-    attach_to_queries(source, configurations.as_ref().map(NodeRef::node), &mut out);
-    out
+    // The object is read for its queries' blocks: most objects of a
+    // workspace (its threats, its objectives) carry no query.
+    let injections = injection::injections_of(source, root);
+    if injections.is_empty() {
+        return Vec::new();
+    }
+    opentide_core::with_line_index(source, || {
+        let configurations = root
+            .and_then(|root| TideObject::from_node(source, root))
+            .and_then(|object| object.configurations);
+        query_analyses(source, configurations.as_ref(), elastic_tenants, injections)
+    })
 }
 
 /// The block findings a query carries: the datasets the Elastic block

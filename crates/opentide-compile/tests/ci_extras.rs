@@ -6,6 +6,9 @@
     reason = "a test helper: a broken case is a failure"
 )]
 
+#[path = "../../testdata/git.rs"]
+mod git;
+
 use indexmap::IndexMap;
 use opentide_compile::Json;
 use opentide_compile::ci::{
@@ -371,9 +374,9 @@ fn azure_finds_the_push_base_before_opentide_runs() {
 
 #[cfg(unix)]
 mod push_base_script {
-    use std::path::Path;
     use std::process::Command;
 
+    use super::git::git;
     use super::*;
 
     fn script() -> String {
@@ -395,17 +398,6 @@ mod push_base_script {
             .and_then(Json::as_str)
             .unwrap()
             .to_owned()
-    }
-
-    fn git(dir: &Path, args: &[&str]) -> String {
-        let done = Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .unwrap();
-        assert!(done.status.success(), "{args:?}: {done:?}");
-        String::from_utf8(done.stdout).unwrap().trim().to_owned()
     }
 
     /// Runs the step in a checkout whose HEAD descends from `first`, with a
@@ -442,7 +434,7 @@ mod push_base_script {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
         let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-        let done = Command::new("bash")
+        let done = super::git::command(&mut Command::new("bash"))
             .args(["-e", "-c", &script()])
             .current_dir(&repo)
             .env("PATH", path)
@@ -573,6 +565,7 @@ mod push_url_script {
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
+    use super::git::git;
     use super::*;
 
     /// The `opentide_push` function the production write-back step defines.
@@ -593,17 +586,6 @@ mod push_url_script {
         let (_, after) = script.split_once("opentide_push() {").unwrap();
         let (body, _) = after.split_once("\n}\n").unwrap();
         format!("opentide_push() {{{body}\n}}\n")
-    }
-
-    fn git(dir: &Path, args: &[&str]) -> String {
-        let done = Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .unwrap();
-        assert!(done.status.success(), "{args:?}: {done:?}");
-        String::from_utf8(done.stdout).unwrap().trim().to_owned()
     }
 
     struct Scene {
@@ -674,7 +656,7 @@ mod push_url_script {
     fn push(scene: &Scene, url: Option<&str>) -> String {
         let script = format!("{}\nopentide_push HEAD:main\n", function());
         let mut command = Command::new("bash");
-        command
+        super::git::command(&mut command)
             .args(["-e", "-c", &script])
             .current_dir(&scene.work)
             .env(

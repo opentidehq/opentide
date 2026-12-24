@@ -119,8 +119,7 @@ warmup = 1
 # the medians stand until a CI run re-records them, in a change of its own.
 digest = "14bddbc9df085d65"
 # The platforms the heavy workspace holds: the ones opentide 0.23.0 knows, in the connector
-# order (xtask's bench::oracle::ORACLE_PLATFORMS). Bitdefender, Graylog, Exabeam and Google
-# SecOps join when the oracle pin moves past 0.28.
+# order (xtask's bench::oracle::ORACLE_PLATFORMS).
 platforms = ["sentinel", "microsoft_defender", "splunk", "sentinel_one", "carbon_black_cloud", "crowdstrike", "harfanglab", "elastic", "sysdig"]
 runner = "ubuntu-24.04 (GitHub-hosted, 4 vCPU, image 20261101.360.1)"
 # GitHub's runners of this class come on several CPUs (seen: AMD EPYC 9V45, 9V74 and 7763,

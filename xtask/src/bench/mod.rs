@@ -1,10 +1,11 @@
 //! `cargo xtask bench`: the plan section 11 benchmarks (UC-0.8, #806).
 //!
 //! ```text
-//! cargo xtask bench [--engine python|rust] [--scale 1|10] [--json] [--out FILE]
-//!                   [--runs N] [--warmup N] [--only ID,...] [--workspace DIR]
+//! cargo xtask bench [--scale 1|10] [--json] [--out FILE] [--runs N]
+//!                   [--warmup N] [--only ID,...] [--workspace DIR]
 //!                   [--opentide PATH] [--lsp PATH] [--launcher PATH]
 //! cargo xtask bench --check BUDGETS BENCH.json [--previous LAST.json] [--summary FILE]
+//! cargo xtask bench --growth SMALL.json LARGE.json
 //! ```
 //!
 //! The run builds the heavy workspace (seed 20261107), runs every command of
@@ -14,12 +15,15 @@
 //! `--check` holds such a report to `tests/bench/budgets.toml` and the last
 //! results of the base branch ([`check`]): the median of the last three on
 //! its CPU model gates; with fewer, the last one alone is shown and advisory.
+//! `--growth` compares a scale 1 and a scale 10 report of one run ([`growth`]):
+//! a command that grows faster than its workspace fails, on any machine.
 //!
-//! The modules split computing from running: [`report`] and [`check`] are
+//! The modules split computing from running: [`report`], [`check`] and [`growth`] are
 //! pure and tested without a process; [`measure`], [`lsp`], [`oracle`] and
 //! [`workspace`] spawn processes and touch files.
 
 pub mod check;
+pub mod growth;
 pub mod lsp;
 pub mod measure;
 pub mod oracle;
@@ -53,6 +57,11 @@ const INTERNAL_GENERATE: &str = "--internal-generate";
 /// alone is compared with as advice (reported, never failed), since one sample
 /// cannot tell a runner from a regression. It prints a Markdown table per command
 /// (median, RSS, budget, deltas), and appends it to FILE with --summary.
+///
+/// --growth compares two reports of one binary on one machine, at --scale 1 and
+/// at --scale 10: a command of LARGE.json that takes much more time than the
+/// workspaces' ratio (12 to 15 times the time for 10 times the objects, and 40
+/// for `generate docs`) fails. It needs no budget, and prints a Markdown table.
 #[derive(clap::Args, Debug)]
 #[command(
     after_help = "Exit status: 0 done or passed, 1 a budget or regression check \
@@ -62,6 +71,17 @@ pub struct BenchArgs {
     /// Hold BENCH.json to BUDGETS instead of running the benchmarks
     #[arg(long, num_args = 2, value_names = ["BUDGETS", "BENCH.json"])]
     check: Option<Vec<PathBuf>>,
+    /// Compare a run at --scale 1 and one at --scale 10 instead of running the benchmarks
+    #[arg(
+        long,
+        num_args = 2,
+        value_names = ["SMALL.json", "LARGE.json"],
+        conflicts_with_all = [
+            "check", "engine", "scale", "json", "out", "runs", "warmup", "only", "workspace",
+            "opentide", "lsp", "launcher",
+        ]
+    )]
+    growth: Option<Vec<PathBuf>>,
     /// With --check: also hold the report to the base branch's last results
     /// (one report, or a JSON array of them)
     #[arg(long, value_name = "LAST.json", requires = "check")]
@@ -72,13 +92,10 @@ pub struct BenchArgs {
     /// With --check: fail every measured command no reference applies to (CI)
     #[arg(long, requires = "check")]
     require_reference: bool,
-    /// The implementation to run: the oracle, opentide 0.23.0 from its PyPI
-    /// wheel (tests/bench/oracle-requirements.txt, hashes verified), installed
-    /// with uv under the target directory (python, the default); or the Rust
-    /// implementations, built --release: the Rust CLI's opentide binary for
-    /// every command, the language server, and `load`, with startup and explain
-    /// through the console script, opentide._cli:main
-    #[arg(long, value_enum, default_value = "python", conflicts_with = "check")]
+    /// The implementation to run: this workspace's, built --release: the
+    /// opentide binary for every command, the language server, and `load`,
+    /// with startup and explain through the console script, opentide._cli:main
+    #[arg(long, value_enum, default_value = "rust", conflicts_with = "check")]
     engine: EngineArg,
     /// The heavy workspace's size
     #[arg(long, value_enum, default_value = "1", conflicts_with = "check")]
@@ -113,25 +130,21 @@ pub struct BenchArgs {
     /// Benchmark this workspace instead of generating one
     #[arg(long, value_name = "DIR", value_parser = absolute, conflicts_with = "check")]
     workspace: Option<PathBuf>,
-    /// Run this opentide: under --engine python instead of installing the
-    /// oracle, under --engine rust instead of building this checkout's
-    /// release binary
+    /// Run this opentide instead of building this checkout's release binary
     #[arg(long, value_name = "PATH", value_parser = absolute, conflicts_with = "check")]
     opentide: Option<PathBuf>,
-    /// Run this language server for --engine rust
+    /// Run this language server instead of building this checkout's
     #[arg(long, value_name = "PATH", value_parser = absolute, conflicts_with = "check")]
     lsp: Option<PathBuf>,
-    /// Run this console script for --engine rust's startup and explain
+    /// Run this console script for startup and explain
     /// (default: .venv/bin/opentide, from uv sync)
     #[arg(long, value_name = "PATH", value_parser = absolute, conflicts_with = "check")]
     launcher: Option<PathBuf>,
 }
 
-/// `--engine`.
+/// `--engine`: one value, which bench.yml passes and the report records.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
 enum EngineArg {
-    /// The oracle
-    Python,
     /// The Rust implementations of this workspace
     Rust,
 }
@@ -161,10 +174,14 @@ impl BenchArgs {
                 require_reference: self.require_reference,
             });
         }
+        if let Some(files) = self.growth
+            && let [small, large] = files.as_slice()
+        {
+            return Mode::Growth(small.clone(), large.clone());
+        }
         Mode::Run(Options {
             engine: match self.engine {
-                EngineArg::Python => Engine::Python,
-                EngineArg::Rust => Engine::Rust,
+                EngineArg::Rust => ENGINE,
             },
             scale: match self.scale {
                 Scale::One => 1,
@@ -183,23 +200,8 @@ impl BenchArgs {
     }
 }
 
-/// Which implementation runs the commands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Engine {
-    /// The oracle: the Python CLI at the frozen tag.
-    Python,
-    /// The Rust implementations of this workspace.
-    Rust,
-}
-
-impl Engine {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Python => "python",
-            Self::Rust => "rust",
-        }
-    }
-}
+/// The implementation a run measures, as its report and the budgets name it.
+const ENGINE: &str = "rust";
 
 /// Which workspace a command runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -244,20 +246,10 @@ pub enum Kind {
     /// prints `opentide <version>` and nothing else (UC-3.8b, #960).
     Version,
     /// Loading and indexing the workspace, as the SDK does: one process,
-    /// spawn to exit, printing what the index holds as JSON. The oracle runs
-    /// `Opentide.initialise()` ([`ORACLE_LOAD`]); the Rust engine
+    /// spawn to exit, printing what the index holds as JSON:
     /// opentide-workspace's `load` example (UC-2.1, #816).
     Load,
 }
-
-/// What the oracle runs for [`Kind::Load`]: the SDK's registry load
-/// (`Opentide.initialise()`), with the index's counts as JSON.
-pub const ORACLE_LOAD: &str = "import json\n\
-from opentide.core.registry import Opentide\n\
-Opentide.initialise()\n\
-index = Opentide.Index\n\
-objects = sum(len(v) for k, v in index['objects'].items() if k != 'signal')\n\
-print(json.dumps({'ok': True, 'objects': objects, 'load_errors': len(index['parse_errors'])}))\n";
 
 /// One benchmarked command.
 #[derive(Clone, Copy, Debug)]
@@ -511,8 +503,8 @@ pub const SCENARIOS: &[Scenario] = &[
 /// The options of a run.
 #[derive(Clone, Debug)]
 pub struct Options {
-    /// The engine.
-    pub engine: Engine,
+    /// The engine, as the report names it.
+    pub engine: &'static str,
     /// The heavy workspace's scale.
     pub scale: u32,
     /// Print the report as JSON on stdout.
@@ -527,12 +519,11 @@ pub struct Options {
     pub only: Option<Vec<String>>,
     /// A workspace to benchmark instead of the generated one.
     pub workspace: Option<PathBuf>,
-    /// An opentide to run instead of the oracle (`python`) or of this
-    /// checkout's release binary (`rust`).
+    /// An opentide to run instead of this checkout's release binary.
     pub opentide: Option<PathBuf>,
-    /// A language server to run for `rust`.
+    /// A language server to run instead of this checkout's.
     pub lsp: Option<PathBuf>,
-    /// The console script to run for `rust`'s `startup` and `explain` scenarios
+    /// The console script to run for the `startup` and `explain` scenarios
     /// (`LAUNCHER`).
     pub launcher: Option<PathBuf>,
 }
@@ -559,6 +550,8 @@ pub enum Mode {
     Run(Options),
     /// Check a report.
     Check(CheckOptions),
+    /// Compare a report of a small workspace with one of a large workspace.
+    Growth(PathBuf, PathBuf),
 }
 
 /// A path argument made absolute against the working directory: the
@@ -601,6 +594,14 @@ pub fn main(args: BenchArgs) -> ExitCode {
             Ok(false) => ExitCode::FAILURE,
             Err(err) => {
                 eprintln!("xtask bench --check: {err:#}");
+                ExitCode::from(2)
+            }
+        },
+        Mode::Growth(small, large) => match run_growth(&small, &large) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(err) => {
+                eprintln!("xtask bench --growth: {err:#}");
                 ExitCode::from(2)
             }
         },
@@ -647,6 +648,25 @@ fn run_check(options: &CheckOptions) -> Result<bool> {
     Ok(outcome.passed())
 }
 
+fn run_growth(small: &Path, large: &Path) -> Result<bool> {
+    let read = |path: &Path| {
+        std::fs::read_to_string(path)
+            .context("read it")
+            .and_then(|text| check::parse_report(&text))
+            .with_context(|| path.display().to_string())
+    };
+    let growths = growth::growth(&read(small)?, &read(large)?)?;
+    print!("{}", growth::table(&growths));
+    let failed: Vec<&growth::Growth> = growths.iter().filter(|growth| !growth.passed()).collect();
+    for growth in &failed {
+        eprintln!(
+            "error: {} took {:.3} s on the large workspace, over {:.3} s: it grows faster than the workspace",
+            growth.id, growth.large_s, growth.limit_s
+        );
+    }
+    Ok(failed.is_empty())
+}
+
 /// The workspace root and the target directory, from `cargo metadata`, found
 /// at run time (as `check-layers` does: never a path compiled in).
 fn cargo_paths() -> Result<(PathBuf, PathBuf)> {
@@ -674,7 +694,7 @@ fn cargo_paths() -> Result<(PathBuf, PathBuf)> {
     Ok((PathBuf::from(root), PathBuf::from(target)))
 }
 
-/// The engine's program and arguments for a scenario, or why it has none.
+/// The program and arguments for a scenario, or why it has none.
 enum Program {
     Run(PathBuf, Vec<OsString>),
     /// The console script ([`LAUNCHER`]).
@@ -682,8 +702,10 @@ enum Program {
     Missing(String),
 }
 
-/// The scenarios the oracle does not run: `startup` measures the console
-/// script of this repository, `opentide._cli:main`, not the oracle's start.
+/// The scenarios the oracle's recorded report has no numbers for: `startup`
+/// measures the console script of this repository, `opentide._cli:main`, not
+/// the oracle's start, and the editor's steady state is the Rust server's
+/// budget.
 pub const ORACLE_UNMEASURED: &[&str] = &[
     "startup",
     "lsp_editor_latency",
@@ -693,20 +715,20 @@ pub const ORACLE_UNMEASURED: &[&str] = &[
     "lsp_tokens_during_first_pull",
 ];
 
-/// The scenarios `--engine rust` measures through the console script,
+/// The scenarios measured through the console script,
 /// `opentide._cli:main` (UC-3.8b, #960; UC-6.2, #841): the plan's startup budgets,
 /// `opentide --version` in 20 ms and `explain` in 30 ms (section 11; #830),
 /// are what `pip install opentide` gives a person, launcher included.
 const LAUNCHER: &[&str] = &["startup", "explain"];
 
-/// Whether `--engine rust` measures a scenario on the Rust CLI's `opentide`
+/// Whether a scenario is measured on the Rust CLI's `opentide`
 /// binary (opentide-cli, built `--release`): every command-line scenario but
 /// the [`LAUNCHER`] ones. Since UC-6.2 (#841) the Rust CLI runs every command.
 fn rust_cli(scenario: &Scenario) -> bool {
     scenario.kind == Kind::Cli && !LAUNCHER.contains(&scenario.id)
 }
 
-/// What `--engine rust` runs for its command-line scenarios.
+/// What a run uses for its command-line scenarios.
 #[derive(Debug, PartialEq, Eq)]
 enum RustCli {
     /// `--opentide`, which the report records as its `oracle`.
@@ -717,12 +739,11 @@ enum RustCli {
     Neither,
 }
 
-/// The Rust CLI `--engine rust` runs for `selected`. `--opentide` was
-/// ignored under `--engine rust`, so two binaries compared from one checkout
-/// measured that checkout's code twice. With it given, a selected scenario
-/// that would still run this checkout's build is refused: the language
-/// server without `--lsp`, `startup` and `explain` without `--launcher`, and
-/// `load`, which has no override.
+/// The Rust CLI a run uses for `selected`. With `--opentide` given, a selected
+/// scenario that would still run this checkout's build is refused, or two
+/// binaries compared from one checkout would measure that checkout's code
+/// twice: the language server without `--lsp`, `startup` and `explain`
+/// without `--launcher`, and `load`, which has no override.
 ///
 /// # Errors
 ///
@@ -766,23 +787,22 @@ fn rust_cli_plan(selected: &[&Scenario], options: &Options) -> Result<RustCli, S
     Ok(RustCli::Given(given.clone()))
 }
 
-/// The programs a run has: what it built or installed, or was given.
+/// The programs a run has: what it built, or was given.
 #[derive(Clone, Copy, Debug, Default)]
 struct Programs<'a> {
-    /// The oracle's `opentide`, or for `--engine rust` the Rust CLI's binary.
+    /// The Rust CLI's binary.
     opentide: Option<&'a Path>,
-    /// The language server (`rust`).
+    /// The language server.
     lsp: Option<&'a Path>,
-    /// opentide-workspace's `load` example (`rust`).
+    /// opentide-workspace's `load` example.
     load: Option<&'a Path>,
-    /// The console script, `opentide._cli:main` (`rust`, [`LAUNCHER`]).
+    /// The console script, `opentide._cli:main` ([`LAUNCHER`]).
     launcher: Option<&'a Path>,
 }
 
 /// The program a scenario runs.
 fn program(
     scenario: &Scenario,
-    engine: Engine,
     programs: &Programs<'_>,
     ws: Option<&workspace::Workspaces>,
 ) -> Program {
@@ -806,24 +826,8 @@ fn program(
             }))
             .collect()
     };
-    match (engine, scenario.kind) {
-        (
-            Engine::Python,
-            Kind::LspEditor
-            | Kind::LspEditorTyping
-            | Kind::LspEditorRangeTyping
-            | Kind::LspTokensDuringPull,
-        ) => Program::Missing(
-            "not held to a budget for the oracle: the editor's steady state \
-             (workspace pulls beside completions) is the Rust server's budget"
-                .into(),
-        ),
-        (Engine::Python, Kind::Version) => Program::Missing(
-            "not held to a budget for the oracle: startup measures the launcher, \
-             opentide._cli:main (UC-3.8b), under --engine rust"
-                .into(),
-        ),
-        (Engine::Rust, _) if LAUNCHER.contains(&scenario.id) => match launcher {
+    match scenario.kind {
+        _ if LAUNCHER.contains(&scenario.id) => match launcher {
             Some(launcher) => Program::Launcher(
                 launcher.to_owned(),
                 args(if scenario.kind == Kind::Version {
@@ -838,43 +842,20 @@ fn program(
                     .into(),
             ),
         },
-        (Engine::Rust, Kind::Version) => {
-            Program::Missing("startup runs through the launcher".into())
-        }
-        (Engine::Python, Kind::Cli) => match opentide {
-            Some(opentide) => Program::Run(opentide.to_owned(), args(&["--json"])),
-            None => Program::Missing("no opentide".into()),
-        },
-        (Engine::Python, Kind::Lsp) => match opentide {
-            Some(opentide) => Program::Run(
-                opentide.to_owned(),
-                vec![OsString::from("lsp"), OsString::from("start")],
-            ),
-            None => Program::Missing("no opentide".into()),
-        },
-        (
-            Engine::Rust,
-            Kind::Lsp
-            | Kind::LspEditor
-            | Kind::LspEditorTyping
-            | Kind::LspEditorRangeTyping
-            | Kind::LspTokensDuringPull,
-        ) => match lsp {
+        Kind::Version => Program::Missing("startup runs through the launcher".into()),
+        Kind::Lsp
+        | Kind::LspEditor
+        | Kind::LspEditorTyping
+        | Kind::LspEditorRangeTyping
+        | Kind::LspTokensDuringPull => match lsp {
             Some(lsp) => Program::Run(lsp.to_owned(), vec![OsString::from("--stdio")]),
             None => Program::Missing("no language server".into()),
         },
-        (Engine::Python, Kind::Load) => match opentide {
-            Some(opentide) => Program::Run(
-                opentide.with_file_name("python"),
-                vec![OsString::from("-c"), OsString::from(ORACLE_LOAD)],
-            ),
-            None => Program::Missing("no opentide".into()),
-        },
-        (Engine::Rust, Kind::Load) => match load_bin {
+        Kind::Load => match load_bin {
             Some(bin) => Program::Run(bin.to_owned(), Vec::new()),
             None => Program::Missing("no load example".into()),
         },
-        (Engine::Rust, Kind::Cli) => match opentide {
+        Kind::Cli => match opentide {
             Some(cli) => Program::Run(cli.to_owned(), args(&["--json"])),
             None => Program::Missing("no Rust CLI built".into()),
         },
@@ -910,14 +891,10 @@ fn run(options: &Options) -> Result<()> {
     // One work directory per run: two runs at once never share a copy.
     std::fs::create_dir_all(&base).with_context(|| format!("create {}", base.display()))?;
     let work = tempfile::Builder::new()
-        .prefix(&format!(
-            "work-{}-{}-",
-            options.engine.name(),
-            options.scale
-        ))
+        .prefix(&format!("work-{}-{}-", options.engine, options.scale))
         .tempdir_in(&base)
         .with_context(|| format!("create a work directory in {}", base.display()))?;
-    let outcome = run_in(options, &root, &base, work.path());
+    let outcome = run_in(options, &root, work.path());
     drop(ballast);
     let path = work.path().to_path_buf();
     if let Err(err) = work.close() {
@@ -926,17 +903,18 @@ fn run(options: &Options) -> Result<()> {
     outcome
 }
 
-/// The programs a run built, installed or was given, owned.
+/// The programs a run built or was given, owned.
 struct Built {
     opentide: Option<PathBuf>,
     lsp: Option<PathBuf>,
     load: Option<PathBuf>,
     launcher: Option<PathBuf>,
-    /// What the report records as the oracle.
+    /// What the report records as its `oracle`: the path given with
+    /// `--opentide`, so that it is not compared with this checkout's results.
     oracle: Option<String>,
 }
 
-fn run_in(options: &Options, root: &Path, base: &Path, work: &Path) -> Result<()> {
+fn run_in(options: &Options, root: &Path, work: &Path) -> Result<()> {
     let inject = measure::injected_sleep()?;
     if let Some(sleep) = inject {
         eprintln!(
@@ -960,7 +938,7 @@ fn run_in(options: &Options, root: &Path, base: &Path, work: &Path) -> Result<()
         .any(|s| matches!(s.input, Input::Clean | Input::Warnings));
     let needs_large = selected.iter().any(|s| s.input == Input::Large);
 
-    let built = build_programs(options, root, base, &selected, &Builders::CARGO)?;
+    let built = build_programs(options, root, &selected, &Builders::CARGO)?;
     let (workspaces, digest) = prepare_workspaces(options, &selected, work, needs_workspace)?;
     let large = prepare_large(options, work, needs_large, workspaces.as_ref())?;
 
@@ -986,7 +964,7 @@ fn run_in(options: &Options, root: &Path, base: &Path, work: &Path) -> Result<()
 
     let report = Report {
         schema_version: SCHEMA_VERSION,
-        engine: options.engine.name().to_owned(),
+        engine: options.engine.to_owned(),
         scale: options.scale,
         seed: options.workspace.is_none().then_some(workspace::SEED),
         workspace_digest: match (&options.workspace, digest) {
@@ -1066,51 +1044,36 @@ impl Builders {
     };
 }
 
-/// Builds, installs or takes from the options the programs the selected
-/// scenarios run.
+/// Builds or takes from the options the programs the selected scenarios run.
 fn build_programs(
     options: &Options,
     root: &Path,
-    base: &Path,
     selected: &[&Scenario],
     builders: &Builders,
 ) -> Result<Built> {
-    let (opentide, oracle) = match (options.engine, &options.opentide) {
-        (Engine::Python, Some(path)) => (Some(path.clone()), Some(path.display().to_string())),
-        (Engine::Python, None) => {
-            let (path, version) = oracle::ensure_oracle(root, &base.join("oracle"))?;
-            (Some(path), Some(version))
+    let (opentide, oracle) = match rust_cli_plan(selected, options).map_err(anyhow::Error::msg)? {
+        RustCli::Given(path) => {
+            let shown = path.display().to_string();
+            (Some(path), Some(shown))
         }
-        (Engine::Rust, _) => match rust_cli_plan(selected, options).map_err(anyhow::Error::msg)? {
-            RustCli::Given(path) => {
-                let shown = path.display().to_string();
-                (Some(path), Some(shown))
-            }
-            RustCli::Build => (Some((builders.cli)(root)?), None),
-            RustCli::Neither => (None, None),
-        },
+        RustCli::Build => (Some((builders.cli)(root)?), None),
+        RustCli::Neither => (None, None),
     };
-    let load = match options.engine {
-        Engine::Rust if selected.iter().any(|s| s.kind == Kind::Load) => {
-            Some((builders.load)(root)?)
-        }
-        _ => None,
-    };
+    let load = selected
+        .iter()
+        .any(|s| s.kind == Kind::Load)
+        .then(|| (builders.load)(root))
+        .transpose()?;
     // The console script of this repository's environment (`uv sync`): its
     // `opentide._native` is the develop profile's build (release without LTO).
-    let launcher = match (options.engine, &options.launcher) {
-        (Engine::Rust, Some(path)) => Some(path.clone()),
-        (Engine::Rust, None) => {
-            Some(root.join(".venv").join("bin").join("opentide")).filter(|path| path.is_file())
-        }
-        _ => None,
-    };
-    let lsp = match (options.engine, &options.lsp) {
-        (Engine::Rust, Some(path)) => Some(path.clone()),
-        (Engine::Rust, None) => needs_lsp(selected)
+    let launcher = options.launcher.clone().or_else(|| {
+        Some(root.join(".venv").join("bin").join("opentide")).filter(|path| path.is_file())
+    });
+    let lsp = match &options.lsp {
+        Some(path) => Some(path.clone()),
+        None => needs_lsp(selected)
             .then(|| (builders.lsp)(root))
             .transpose()?,
-        _ => None,
     };
     Ok(Built {
         opentide,
@@ -1205,7 +1168,7 @@ fn measure_selected(
         load: built.load.as_deref(),
         launcher: built.launcher.as_deref(),
     };
-    let (program, args, launch) = match program(scenario, options.engine, &programs, workspaces) {
+    let (program, args, launch) = match program(scenario, &programs, workspaces) {
         Program::Missing(why) => {
             let command = format!("opentide --json {}", scenario.args.join(" "));
             eprintln!("bench: {}: {why}", scenario.id);
@@ -1685,17 +1648,17 @@ mod tests {
     }
 
     #[test]
-    fn the_defaults_are_the_python_engine_at_scale_one_with_five_runs() {
+    fn the_defaults_are_the_rust_engine_at_scale_one_with_five_runs() {
         let Mode::Run(options) = parse_args(&[]).unwrap() else {
             panic!("not a run");
         };
-        assert_eq!(options.engine, Engine::Python);
+        assert_eq!(options.engine, "rust");
         assert_eq!((options.scale, options.runs, options.warmup), (1, 5, 1));
     }
 
     #[test]
     fn the_verification_command_lines_parse() {
-        let Mode::Run(options) = parse_args(&args("--engine python --scale 1 --json")).unwrap()
+        let Mode::Run(options) = parse_args(&args("--engine rust --scale 1 --json")).unwrap()
         else {
             panic!("not a run");
         };
@@ -1706,17 +1669,29 @@ mod tests {
             panic!("not a check");
         };
         assert_eq!(check.report, PathBuf::from("bench.json"));
+        let Mode::Growth(small, large) =
+            parse_args(&args("--growth bench.json bench-10.json")).unwrap()
+        else {
+            panic!("not a comparison");
+        };
+        assert_eq!(
+            (small, large),
+            (PathBuf::from("bench.json"), PathBuf::from("bench-10.json"))
+        );
     }
 
     #[test]
     fn bad_arguments_are_refused() {
         for bad in [
-            "--engine go",
+            "--engine python",
             "--scale 2",
             "--runs 0",
             "--only nonesuch",
             "--check budgets.toml",
             "--check a b --engine rust",
+            "--growth a",
+            "--growth a b --check a b",
+            "--growth a b --scale 10",
             "--previous x",
             "--frobnicate",
         ] {
@@ -1815,7 +1790,7 @@ mod tests {
                 load: Some(Path::new("load")),
                 ..Programs::default()
             };
-            let program = program(scenario, Engine::Rust, &programs, None);
+            let program = program(scenario, &programs, None);
             match (scenario.kind, program) {
                 (_, Program::Missing(why)) if LAUNCHER.contains(&scenario.id) => {
                     assert!(why.starts_with("no launcher"), "{why}");
@@ -1845,17 +1820,15 @@ mod tests {
 
     #[test]
     fn the_budgets_baseline_matches_what_a_default_run_reports() {
-        // A default `cargo xtask bench` must be held to the recorded baseline:
-        // an oracle pin, seed, run count or scale that drifts from it would
-        // silently turn the baseline check off.
+        // A default `cargo xtask bench` measures what the recorded oracle
+        // medians were measured on: a seed, run count or scale that drifts
+        // from theirs would hold it to numbers of another workspace.
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let budgets = check::Budgets::parse(
             &std::fs::read_to_string(root.join("tests/bench/budgets.toml")).unwrap(),
         )
         .unwrap();
-        let requirements = std::fs::read_to_string(root.join(oracle::ORACLE_REQUIREMENTS)).unwrap();
-        let version = oracle::pinned_version(&requirements).unwrap();
-        assert_eq!(budgets.baseline.oracle, format!("opentide {version}"));
+        assert_eq!(budgets.baseline.oracle, "opentide 0.23.0");
         assert_eq!(budgets.baseline.engine, "python");
         assert_eq!(budgets.baseline.seed, workspace::SEED);
         let Mode::Run(defaults) = parse_args(&[]).unwrap() else {
@@ -1938,8 +1911,8 @@ mod tests {
             opentide: Some(Path::new("opentide")),
             ..Programs::default()
         };
-        let Program::Run(_, args) = program(scenario, Engine::Python, &programs, Some(&ws)) else {
-            panic!("python runs it");
+        let Program::Run(_, args) = program(scenario, &programs, Some(&ws)) else {
+            panic!("the opentide binary runs it");
         };
         assert_eq!(
             args,
@@ -1949,33 +1922,27 @@ mod tests {
 
     #[test]
     fn rust_measures_startup_and_explain_through_the_launcher() {
-        let run = |id: &str, engine: Engine| {
+        let run = |id: &str| {
             let scenario = SCENARIOS.iter().find(|s| s.id == id).unwrap();
             let programs = Programs {
                 opentide: Some(Path::new("opentide")),
                 launcher: Some(Path::new("launcher")),
                 ..Programs::default()
             };
-            program(scenario, engine, &programs, None)
+            program(scenario, &programs, None)
         };
-        let Program::Launcher(bin, args) = run("startup", Engine::Rust) else {
+        let Program::Launcher(bin, args) = run("startup") else {
             panic!("startup runs the launcher");
         };
         assert_eq!(
             (bin.as_path(), args.as_slice()),
             (Path::new("launcher"), &["--version".into()][..])
         );
-        let Program::Launcher(bin, args) = run("explain", Engine::Rust) else {
+        let Program::Launcher(bin, args) = run("explain") else {
             panic!("explain runs the launcher");
         };
         assert_eq!(bin, Path::new("launcher"));
         assert_eq!(args, ["--json", "explain", "vocab_unknown"]);
-        // The oracle's explain is the oracle's, and its start is not budgeted.
-        assert!(matches!(run("explain", Engine::Python), Program::Run(..)));
-        assert!(matches!(
-            run("startup", Engine::Python),
-            Program::Missing(_)
-        ));
         let Mode::Run(options) =
             parse_args(&args_of("--engine rust --launcher /x/opentide")).unwrap()
         else {
@@ -2057,15 +2024,8 @@ mod tests {
         .unwrap() else {
             panic!("not a run");
         };
-        // No `root` is needed: nothing is built, installed or looked up.
-        let built = build_programs(
-            &options,
-            Path::new("/none"),
-            Path::new("/none"),
-            &[cli],
-            &Builders::CARGO,
-        )
-        .unwrap();
+        // No `root` is needed: nothing is built or looked up.
+        let built = build_programs(&options, Path::new("/none"), &[cli], &Builders::CARGO).unwrap();
         // Given paths are made absolute: `/given` gains a drive on Windows.
         let given = |path: &str| std::path::absolute(path).unwrap();
         assert_eq!(built.opentide, Some(given("/given/opentide")));
@@ -2076,30 +2036,6 @@ mod tests {
         assert_eq!(built.lsp, Some(given("/given/lsp")));
         assert_eq!(built.launcher, Some(given("/given/launcher")));
         assert_eq!(built.load, None);
-    }
-
-    #[test]
-    fn a_python_run_given_its_opentide_takes_no_rust_program() {
-        let cli = SCENARIOS.iter().find(|s| s.kind == Kind::Cli).unwrap();
-        let Mode::Run(options) = parse_args(&args(
-            "--engine python --opentide /given/opentide --lsp /given/lsp --launcher /given/launcher",
-        ))
-        .unwrap() else {
-            panic!("not a run");
-        };
-        let built = build_programs(
-            &options,
-            Path::new("/none"),
-            Path::new("/none"),
-            &[cli],
-            &Builders::CARGO,
-        )
-        .unwrap();
-        assert_eq!(
-            built.opentide,
-            Some(std::path::absolute("/given/opentide").unwrap())
-        );
-        assert_eq!((built.lsp, built.launcher, built.load), (None, None, None));
     }
 
     #[test]
@@ -2132,14 +2068,12 @@ mod tests {
             panic!("not a run");
         };
         let root = tempfile::tempdir().unwrap();
-        let none =
-            build_programs(&options, root.path(), root.path(), &[cli], &Builders::CARGO).unwrap();
+        let none = build_programs(&options, root.path(), &[cli], &Builders::CARGO).unwrap();
         assert_eq!(none.launcher, None);
         let script = root.path().join(".venv").join("bin").join("opentide");
         std::fs::create_dir_all(script.parent().unwrap()).unwrap();
         std::fs::write(&script, "").unwrap();
-        let found =
-            build_programs(&options, root.path(), root.path(), &[cli], &Builders::CARGO).unwrap();
+        let found = build_programs(&options, root.path(), &[cli], &Builders::CARGO).unwrap();
         assert_eq!(found.launcher, Some(script));
     }
 
@@ -2175,11 +2109,9 @@ mod tests {
     fn the_load_program_is_built_only_for_a_run_that_selects_the_load_scenario() {
         let options = rust_options("");
         let none = Path::new("/none");
-        let with =
-            build_programs(&options, none, none, &[first_of(Kind::Load)], &recorders()).unwrap();
+        let with = build_programs(&options, none, &[first_of(Kind::Load)], &recorders()).unwrap();
         assert_eq!(with.load, Some(PathBuf::from("/built/load")));
-        let without =
-            build_programs(&options, none, none, &[first_of(Kind::Lsp)], &recorders()).unwrap();
+        let without = build_programs(&options, none, &[first_of(Kind::Lsp)], &recorders()).unwrap();
         assert_eq!(without.load, None);
     }
 
@@ -2187,12 +2119,11 @@ mod tests {
     fn the_language_server_is_built_for_an_lsp_scenario_when_none_is_given() {
         let options = rust_options("");
         let none = Path::new("/none");
-        let built =
-            build_programs(&options, none, none, &[first_of(Kind::Lsp)], &recorders()).unwrap();
+        let built = build_programs(&options, none, &[first_of(Kind::Lsp)], &recorders()).unwrap();
         assert_eq!(built.lsp, Some(PathBuf::from("/built/lsp")));
         // No LSP scenario selected: nothing to build.
         let cli = first_of(Kind::Cli);
-        let built = build_programs(&options, none, none, &[cli], &recorders()).unwrap();
+        let built = build_programs(&options, none, &[cli], &recorders()).unwrap();
         assert_eq!(built.lsp, None);
     }
 

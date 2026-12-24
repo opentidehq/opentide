@@ -1,12 +1,10 @@
 //! The engine does not speak Pydantic (#2486).
 //!
-//! The Python SDK keeps a Pydantic-compatible surface, and whatever that
-//! needs lives in the Python layer: `crates/opentide-schema/src/python.rs`
-//! (the one table from the engine's error codes to pydantic-core's `type`
-//! names) and `crates/opentide-schema/src/python/`. No other Rust source of a
-//! crate (`crates/*/src`) names Pydantic, in code or in a comment: a comment
-//! that says "as Pydantic does" says the engine copies it. Say "the retired
-//! Python models" for what the recorded comparison tables hold.
+//! The Python SDK keeps a Pydantic-compatible surface, and what that needs
+//! lives in the Python package. No Rust source of a crate (`crates/*/src`)
+//! names Pydantic, in code or in a comment: a comment that says "as Pydantic
+//! does" says the engine copies it. Say "the retired Python models" for what
+//! the recorded comparison tables hold.
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -29,14 +27,8 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> TestResult {
     Ok(())
 }
 
-/// The Python layer of the model crate, relative to the workspace root.
-fn is_python_layer(relative: &str) -> bool {
-    relative == "crates/opentide-schema/src/python.rs"
-        || relative.starts_with("crates/opentide-schema/src/python/")
-}
-
 #[test]
-fn only_the_python_layer_names_pydantic() -> TestResult {
+fn no_crate_names_pydantic() -> TestResult {
     let root = root();
     let mut found = Vec::new();
     for entry in std::fs::read_dir(root.join("crates"))? {
@@ -51,9 +43,6 @@ fn only_the_python_layer_names_pydantic() -> TestResult {
                 .strip_prefix(&root)?
                 .to_string_lossy()
                 .replace('\\', "/");
-            if is_python_layer(&relative) {
-                continue;
-            }
             let text = std::fs::read_to_string(&file)?;
             for (number, line) in text.lines().enumerate() {
                 if line.to_ascii_lowercase().contains("pydantic") {
@@ -64,8 +53,8 @@ fn only_the_python_layer_names_pydantic() -> TestResult {
     }
     assert!(
         found.is_empty(),
-        "Pydantic is the Python layer's vocabulary (crates/opentide-schema/src/python.rs); the \
-         engine has its own codes and words. Found outside it:\n{}",
+        "Pydantic is the Python package's vocabulary; the engine has its own codes and words. \
+         Found:\n{}",
         found.join("\n")
     );
     Ok(())

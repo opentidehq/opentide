@@ -235,6 +235,7 @@ verified = [
 # it fails (out of scope), `pending = N` the issue that plans its proofs.
 # `cargo xtask verify-scope` fails for a crate in neither list (#4115).
 unverified = [
+  { crate = "opentide-ci-anchor", rule = 1, reason = "no code: a manifest whose dependencies turn on the features CI's test shards build with" },
   { crate = "opentide", rule = 1, reason = "the SDK facade: re-exports and thin wrappers over crates that carry the proofs, no logic of its own to specify" },
   { crate = "opentide-fuzz", rule = 2, reason = "the fuzz targets' generators and oracles: a flaw is a missed finding in testing, never a wrong answer for a user" },
   { crate = "opentide-fuzz-engine", rule = 4, reason = "LibAFL's core and SanitizerCoverage hooks: the logic is an outside fuzzing library and process control" },
@@ -636,7 +637,6 @@ baseline = [
   "crates/opentide-connectors/src/misp.rs",
   "crates/opentide-connectors/src/plugin.rs",
   "crates/opentide-connectors/src/plugin/host.rs",
-  "crates/opentide-connectors/src/progress.rs",
   "crates/opentide-connectors/src/proxy.rs",
   "crates/opentide-connectors/src/reply.rs",
   "crates/opentide-connectors/src/runtime.rs",
