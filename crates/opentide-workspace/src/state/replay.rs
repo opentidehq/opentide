@@ -29,7 +29,10 @@
 //!   cleanup, unless this run took it out of its own record (it deleted it):
 //!   no id is forgotten;
 //! - an id this run added to `displaced` or `duplicates` is added there, one
-//!   it took out is taken out, and neither list holds the id its slot binds.
+//!   it took out is taken out, and neither list holds the id its slot binds;
+//! - an id, or a rule a Sysdig entry replaces, that this run's record or the
+//!   tip names and the merge above names nowhere is listed again, unless one
+//!   of the two dropped what *base* named (#4754).
 //!
 //! Every function here does no I/O: the caller reads the three sides and
 //! writes the tip.
@@ -42,7 +45,7 @@ use serde_json::Value;
 use super::inflight::{
     Change, DeploymentRecord, FalcoEntry, FalcoId, FalcoRecord, MacroEntry, MacrosRecord, union,
 };
-use super::retire::replaced;
+use super::retire::{lists_name, replaced};
 use super::shard::StateError;
 use super::sysdig;
 use crate::sysdig_falco::Key;
@@ -399,6 +402,72 @@ fn names(record: &DeploymentRecord, platform: &str, tenant: &str, id: &str) -> b
             .any(|item| id_of(item) == id)
 }
 
+/// Whether *record* says that *id* is on the tenant: it binds or lists it, or
+/// a Sysdig binding or entry of the record replaces it.
+fn tells_of(record: &DeploymentRecord, (platform, tenant, id): (&str, &str, &str)) -> bool {
+    bound(record, platform, tenant).is_some_and(|(value, _)| value.holds(id))
+        || lists_name(record, (platform, tenant, id))
+}
+
+/// Lists in *merged* each id that *ours* or *tip* tells of and *merged* does
+/// not, unless one of them dropped what *base* told of: a retire deleted it,
+/// or the fold moved it into the shard. One a side holds under `displaced`
+/// goes back there, any other under `duplicates` (#4754):
+///
+/// - the binding that replaced it lost its last change;
+/// - the id was listed twice, and each run took out another entry;
+/// - its replacement is told of by an entry the merge did not keep.
+fn list_lost(
+    base: &DeploymentRecord,
+    ours: &DeploymentRecord,
+    tip: &DeploymentRecord,
+    merged: &mut DeploymentRecord,
+    (platform, tenant): (&str, &str),
+) -> Result<(), StateError> {
+    let mut entries: Vec<(bool, Value)> = Vec::new();
+    for (displaced, side) in [(true, tip), (true, ours), (false, tip), (false, ours)] {
+        let section = if displaced {
+            &side.displaced
+        } else {
+            &side.duplicates
+        };
+        let list = ids(section, platform, tenant).iter().cloned();
+        entries.extend(list.map(|entry| (displaced, entry)));
+    }
+    for side in [tip, ours] {
+        if let Some((value, _)) = bound(side, platform, tenant) {
+            entries.push((false, value.duplicate()));
+            entries.extend((value.object.as_ref().and_then(replaced)).map(|(_, old)| (false, old)));
+        }
+    }
+    let olds: Vec<_> = entries
+        .iter()
+        .filter_map(|(displaced, entry)| Some((*displaced, replaced(entry)?.1)))
+        .collect();
+    entries.extend(olds);
+    for (displaced, entry) in entries {
+        let at = (platform, tenant, id_of(&entry));
+        let dropped = tells_of(base, at) && !(tells_of(ours, at) && tells_of(tip, at));
+        if dropped || tells_of(merged, at) {
+            continue;
+        }
+        let section = if displaced {
+            &merged.displaced
+        } else {
+            &merged.duplicates
+        };
+        let mut list = ids(section, platform, tenant).to_vec();
+        list.push(entry);
+        list.sort_by(|a, b| id_of(a).cmp(id_of(b)));
+        if displaced {
+            merged.set_displaced(platform, tenant, list)?;
+        } else {
+            merged.set_duplicates(platform, tenant, list)?;
+        }
+    }
+    Ok(())
+}
+
 /// The rule only the tip says the *kept* Sysdig rule replaces: this run bound
 /// the same rule before the rename's record was published, and neither its
 /// base nor its own binding names the other. The kept binding takes the
@@ -432,6 +501,7 @@ pub fn replay_deployment(
     path: &str,
 ) -> Result<Vec<String>, StateError> {
     let mut conflicts = Vec::new();
+    let before = tip.clone();
     let all: BTreeSet<_> = slots(base).into_iter().chain(slots(ours)).collect();
     for (platform, tenant) in &all {
         let sides = [base, ours, &*tip].map(|record| bound(record, platform, tenant));
@@ -483,8 +553,13 @@ pub fn replay_deployment(
                         &aside.id,
                     ));
                 }
-                // A displaced id stays under `displaced`.
-                if !listed(&duplicates, &aside.id) {
+                // A displaced id stays under `displaced`: one that a side
+                // holds there goes back below.
+                let displaced = [ours, &*tip]
+                    .iter()
+                    .flat_map(|side| ids(&side.displaced, platform, tenant))
+                    .any(|item| id_of(item) == aside.id);
+                if !displaced && !listed(&duplicates, &aside.id) {
                     duplicates.push(aside.duplicate());
                 }
             }
@@ -531,6 +606,7 @@ pub fn replay_deployment(
         if duplicates != ids(&tip.duplicates, platform, tenant) {
             tip.set_duplicates(platform, tenant, duplicates)?;
         }
+        list_lost(base, ours, &before, tip, (platform, tenant))?;
         replay_joined(base, ours, tip, (platform, tenant))?;
     }
     for (key, value) in &ours.extra {
@@ -617,7 +693,7 @@ pub fn replay_falco(
     tip.entries.sort_by(|a, b| a.key.cmp(&b.key));
     let bound: BTreeSet<String> = tip.entries.iter().map(|entry| entry.id.clone()).collect();
     let falco_key = |item: &FalcoId| item.clone();
-    let displaced: Vec<FalcoId> =
+    let mut displaced: Vec<FalcoId> =
         merge_ids(&base.displaced, &ours.displaced, &tip.displaced, falco_key)
             .into_iter()
             .filter(|item| !bound.contains(&item.id))
@@ -634,6 +710,19 @@ pub fn replay_falco(
         }
     }
     duplicates.retain(|item| !bound.contains(&item.id));
+    // An id listed twice, of which each run took out another entry (#4754).
+    let twice = |item: &&FalcoId| {
+        let lists = |record: &FalcoRecord| {
+            record.displaced.contains(item) || record.duplicates.contains(item)
+        };
+        lists(ours) && lists(tip) && !bound.contains(&item.id)
+    };
+    for item in tip.displaced.iter().chain(&ours.displaced).filter(twice) {
+        if !displaced.contains(item) && !duplicates.contains(item) {
+            displaced.push(item.clone());
+        }
+    }
+    displaced.sort();
     duplicates.sort();
     tip.set_displaced(displaced)?;
     tip.set_duplicates(duplicates)?;

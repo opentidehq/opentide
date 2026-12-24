@@ -263,29 +263,35 @@ fn word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '-'
 }
 
-/// `mask_identifiers`, read by hand: left to right, at each position the
-/// first identifier of the list that starts there with no word character
-/// before it and none after it is replaced.
+/// `mask_identifiers`, read by hand: each identifier found on its own, where
+/// no word character comes before it and none after it; what two that overlap
+/// cover is replaced as one.
 fn masked_by_hand(text: &str, identifiers: &[&str], mask: &str) -> String {
-    let mut out = String::new();
-    let mut at = 0;
-    while at < text.len() {
-        let before = text[..at].chars().next_back();
-        let found = identifiers.iter().find(|id| {
-            !id.is_empty()
-                && text[at..].starts_with(**id)
-                && !before.is_some_and(word_char)
-                && !text[at + id.len()..].chars().next().is_some_and(word_char)
-        });
-        if let Some(id) = found {
-            out.push_str(mask);
-            at += id.len();
-        } else {
-            let c = text[at..].chars().next().expect("a character");
-            out.push(c);
-            at += c.len_utf8();
+    let mut found: Vec<(usize, usize)> = Vec::new();
+    for id in identifiers.iter().filter(|id| !id.is_empty()) {
+        for (at, _) in text.char_indices() {
+            let end = at + id.len();
+            if text[at..].starts_with(id)
+                && !text[..at].chars().next_back().is_some_and(word_char)
+                && !text[end..].chars().next().is_some_and(word_char)
+            {
+                found.push((at, end));
+            }
         }
     }
+    found.sort_unstable();
+    let mut out = String::new();
+    let mut done = 0;
+    let mut runs = found.into_iter().peekable();
+    while let Some((start, mut end)) = runs.next() {
+        while let Some((_, further)) = runs.next_if(|(next, _)| *next < end) {
+            end = end.max(further);
+        }
+        out.push_str(&text[done..start]);
+        out.push_str(mask);
+        done = end;
+    }
+    out.push_str(&text[done..]);
     out
 }
 
