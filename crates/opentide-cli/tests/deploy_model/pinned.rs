@@ -25,36 +25,24 @@ pub struct Known {
 
 /// The bugs the model knows. When one is fixed its history keeps the laws,
 /// `known_failures_still_fail` fails, and the entry moves to [`FIXED`].
-pub const KNOWN: [Known; 2] = [
-    Known {
-        bug: "A deploy replaces a saved search a person made under the rule's name, and says it \
-          updated it (#4653): Splunk is written by name, whoever's the search is \
-          (docs/cli/deploy.md, \"The other platforms write a rule whether it exists or not\"). \
-          A macro of a taken name is refused (`splunk_macro_name_taken`).",
-        platforms: &[&SPLUNK],
-        layout: Layout::Separate,
-        history: "a person creates a on tenant 0
-              push 1: new a",
-        takes: None,
-        // What is there now is opentide's, not gone.
-        says: &[
-            "the rule a person made changed",
-            "\"description\":\"Finds a process.",
-        ],
-    },
-    Known {
-        bug: "Whatever deletes a rule deletes the saved search a person made under its name \
-              (#4653, as above): retiring it, deleting its file, a production job run again.",
-        platforms: &[&SPLUNK],
-        layout: Layout::Separate,
-        history: "push 1: new a
-                  a person creates a on tenant 1
-                  push 1: retire a
-                  merge 1",
-        takes: Some(&["a person creates"]),
-        says: &["the rule a person made changed", "now:  gone"],
-    },
-];
+pub const KNOWN: [Known; 1] = [Known {
+    bug: "A closed pull request's copy of a rule the default branch disabled runs on, named by no \
+          state, when production has no copy: the cleanup leaves it to production, which deploys \
+          none until the rule changes (#4773).",
+    platforms: &[&GRAYLOG, &SENTINEL_ONE],
+    layout: Layout::Shared,
+    history: "push 1: new a
+              a person deletes a on tenant 0
+              push 1: disable a
+              merge 1
+              push 1: edit a",
+    takes: None,
+    says: &[
+        "no deployment state names this copy",
+        "(left), id",
+        "deployed by the default branch",
+    ],
+}];
 
 impl Known {
     /// The kinds of step the bug takes. Every history adds a rule, and closes
@@ -100,7 +88,7 @@ pub struct Fixed {
 /// - revert #4631;
 /// - answer SentinelOne's lookup by marker with an empty listing (`find` in
 ///   its `Deployer::deploy`).
-pub const FIXED: [Fixed; 14] = [
+pub const FIXED: [Fixed; 16] = [
     Fixed {
         bug: "The daily cleanup deleted a merged rule whose production job had failed (#4643).",
         platforms: &[&ELASTIC, &SPLUNK],
@@ -228,6 +216,24 @@ pub const FIXED: [Fixed; 14] = [
         platforms: &[&SENTINEL_ONE],
         layout: Layout::TwoNames,
         history: "push 1: new a
+                  merge 1",
+    },
+    Fixed {
+        bug: "A deploy replaced a saved search a person made under the rule's name, and said it \
+              updated it (#4653).",
+        platforms: &[&SPLUNK],
+        layout: Layout::Separate,
+        history: "a person creates a on tenant 0
+                  push 1: new a",
+    },
+    Fixed {
+        bug: "Whatever deleted a rule deleted the saved search a person made under its name: \
+              retiring it, deleting its file, a production job run again (#4653).",
+        platforms: &[&SPLUNK],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  a person creates a on tenant 1
+                  push 1: retire a
                   merge 1",
     },
 ];

@@ -22,9 +22,10 @@ type AfterAJob = fn(&World, &Ran) -> Verdict;
 
 /// The laws that speak of one job, by the name a failure gives them.
 const AFTER_A_JOB: [(&str, AfterAJob); 9] = [
-    ("a job without trouble succeeds", |_, ran| {
-        a_job_without_trouble_succeeds(ran)
-    }),
+    (
+        "a job without trouble succeeds",
+        a_job_without_trouble_succeeds,
+    ),
     ("1, a rule a person made is left alone", |world, _| {
         a_rule_made_by_hand_is_left_alone(world)
     }),
@@ -83,10 +84,26 @@ macro_rules! require {
     };
 }
 
-/// A job whose every request the tenants answered succeeds.
-fn a_job_without_trouble_succeeds(ran: &Ran) -> Verdict {
+/// A job whose every request the tenants answered succeeds, unless a person's
+/// rule has the name of one of its rules: Splunk writes by name, so that rule
+/// fails and nothing is written (docs/cli/deploy.md, "A saved search a person
+/// made is never replaced or deleted").
+fn a_job_without_trouble_succeeds(world: &World, ran: &Ran) -> Verdict {
+    let in_the_way = |row: &Row| {
+        let tenants = world.pipeline.tenants;
+        let named = |tenant: &&Tenant| tenant.names().any(|name| name == row.tenant);
+        let tenant = tenants.iter().find(named);
+        let mut made = world.made_by_hand.iter();
+        row.why.starts_with("splunk_saved_search_name_taken")
+            && made.any(|(host, made)| {
+                tenant.is_some_and(|tenant| tenant.host == *host)
+                    && row.why.contains(&format!("{:?}", made.name))
+            })
+    };
+    let mut failed = ran.rows.iter().filter(|row| row.status == "failed");
+    let taken = failed.clone().next().is_some() && failed.all(in_the_way);
     require!(
-        ran.succeeded || ran.met.is_some(),
+        ran.succeeded || ran.met.is_some() || taken,
         "the job failed, though nothing went wrong on its way"
     );
     Ok(())
