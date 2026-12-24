@@ -1000,6 +1000,15 @@ mod tests {
             cols("FROM a | KEEP ab, ac, b | KEEP a*, b"),
             v(&["ab", "ac", "b"])
         );
+        // A pattern may start with `@*` or `_*` (#4951).
+        assert_eq!(
+            cols("ROW @timestamp = 1, _id = 2, b = 3 | KEEP @*"),
+            cols("ROW @timestamp = 1")
+        );
+        assert_eq!(
+            cols("ROW @timestamp = 1, _id = 2, b = 3 | DROP @*, _*"),
+            cols("ROW b = 3")
+        );
         assert_eq!(cols("FROM a | KEEP a, b | KEEP z"), None, "unknown column");
     }
 
