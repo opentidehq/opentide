@@ -1715,6 +1715,10 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
                 .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
                 .args(args)
                 .current_dir(dir.path())
+                // A git hook running the tests exports these.
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
                 .output()
                 .unwrap();
             assert!(done.status.success(), "{args:?}: {done:?}");
@@ -2407,6 +2411,10 @@ cli = { class = "deep", crates = ["opentide-cli"], deep = true }
         let init = Command::new("git")
             .args(["init", "-q"])
             .current_dir(dir.path())
+            // A git hook running the tests exports these.
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
             .status()
             .unwrap();
         assert!(init.success());

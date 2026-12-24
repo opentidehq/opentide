@@ -14,6 +14,7 @@
 mod isolate;
 #[path = "common/replay.rs"]
 mod replay;
+use isolate::git;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -1333,17 +1334,6 @@ fn options_typed_before_query_are_its_own_or_refused() {
             .unwrap()
             .contains("Pass --strict once, before or after `query`, not both")
     );
-}
-
-/// Runs git in `dir`, without the host's configuration.
-fn git(dir: &Path, args: &[&str]) {
-    let status = isolate::command(&mut std::process::Command::new("git"))
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
-        .args(args)
-        .current_dir(dir)
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?}");
 }
 
 #[test]
