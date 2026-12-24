@@ -1,1 +1,1 @@
-- **`opentide validate` is faster** ([#4806](https://github.com/opentidehq/opentide/issues/4806)). It reads each object file once instead of twice, and takes about 15% less time. The findings are the same.
+- **`opentide validate` is faster** ([#4806](https://github.com/opentidehq/opentide/issues/4806)). It no longer reads each object file's YAML a second time to check its queries, and takes about 13% less time. The findings are the same.

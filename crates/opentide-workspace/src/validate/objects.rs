@@ -316,7 +316,7 @@ fn vocabulary_fields(schema: &Json) -> BTreeSet<String> {
 }
 
 /// The JSON Schema of an object revision, with its `tide.*` keys and its
-/// vocabulary pins applied: what the vocabulary walk reads
+/// vocabulary pins applied: what the vocabulary walk's table is made of
 /// (`index["metaschemas"]`, `build_schema_source_for_identifier`).
 pub fn revision_schema(identifier: &str) -> Option<&'static Json> {
     bundled_revision(identifier).map(|revision| &revision.schema)

@@ -3327,7 +3327,7 @@ impl Workspace {
     /// the parsed files are released before the queries check, where the
     /// run's memory peaks (#1071). What is left is each object's document,
     /// which the check reads and drops: parsing its text again took a fifth
-    /// of the run (#4806). The findings are the same as
+    /// of the run's instructions (#4806). The findings are the same as
     /// [`Workspace::validate`]'s; afterwards the workspace holds no objects
     /// (its configuration and file system stay), so it is reloaded before
     /// it is read again. It runs to the end: [`Options::memo`] and

@@ -1,6 +1,7 @@
 //! The table answers as the JSON it was made of: [`read_as_json`], which looks
-//! every keyword up in the schema for each object, is what the table replaced
-//! (#4806). Both are asked about every field of every bundled revision, and
+//! every keyword up in the schema for each object, walks as the check did before
+//! the table (#4806). How one node's keywords are read is the same code for
+//! both, and has tests of its own here and in `objects.rs`. Both are asked about every field of every bundled revision, and
 //! about random schemas and objects.
 
 use std::collections::BTreeSet;

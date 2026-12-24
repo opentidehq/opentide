@@ -7,6 +7,9 @@
 //! to one. Read as JSON, every object asked for each keyword of each field by
 //! name and followed each `$ref` again (#4806). [`Table::of`] asks once and
 //! keeps the answers; a field that leads to no check is not in the table.
+//!
+//! Verus: out of scope (rule 3): a finite set of bundled schemas, each held to its JSON field by
+//! field by `tests`.
 
 use std::collections::HashMap;
 
