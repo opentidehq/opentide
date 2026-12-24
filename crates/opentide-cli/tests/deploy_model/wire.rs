@@ -13,6 +13,7 @@ use opentide_connectors::transport::{
 };
 use tokio_util::sync::CancellationToken;
 
+use super::vendors::microsoft_defender::directory;
 use super::vendors::{Asked, Remote, Reply, Vendor};
 
 /// What happens to one request of a job.
@@ -131,6 +132,9 @@ impl Wire {
         if self.stopped() {
             return Err(TransportFailure::Cancelled);
         }
+        if let Some(token) = sign_in(request) {
+            return Ok(token);
+        }
         let mut state = self.state();
         let number = state.exchanges.len();
         let trouble = state
@@ -139,11 +143,18 @@ impl Wire {
             .map(|(_, trouble)| trouble);
         state.met = state.met.or(trouble);
         let asked = asked(request);
-        let name = request.url().host_str().unwrap_or_default();
+        let mut name = request.url().host_str().unwrap_or_default();
+        if name == "graph.microsoft.com" || name == "management.azure.com" {
+            let bearer = request.headers().get("authorization");
+            let bearer = bearer.and_then(|value| value.to_str().ok());
+            name = bearer
+                .and_then(|value| value.strip_prefix("Bearer token-of-"))
+                .unwrap_or_default();
+        }
         let host = state
             .hosts
             .iter_mut()
-            .find(|host| name.split('.').next() == Some(host.name))
+            .find(|host| tenant_at(name) == Some(host.name) || name == directory(host.name))
             .unwrap_or_else(|| panic!("no tenant at {name}: {asked}"));
         let name = host.name;
         let reply = match trouble {
@@ -173,6 +184,37 @@ impl Wire {
         }
         Ok(reply)
     }
+}
+
+/// The tenant a request's host name is of: its first label. A CrowdStrike
+/// tenant has no address of its own, only a cloud, so each takes one.
+fn tenant_at(name: &str) -> Option<&str> {
+    match name {
+        "api.crowdstrike.com" => Some("production"),
+        "api.us-2.crowdstrike.com" => Some("staging"),
+        "api.eu-1.crowdstrike.com" => Some("shared"),
+        _ => name.split('.').next(),
+    }
+}
+
+/// A token for a connector that signs in somewhere else than at its tenant.
+/// It is no request of the tenant's: no trouble meets it, and no law sees it.
+fn sign_in(request: &Request) -> Option<Reply> {
+    let url = request.url();
+    let token = match (url.host_str()?, url.path()) {
+        ("metadata.google.internal", path) if path.ends_with("/token") => "a-token".to_owned(),
+        // The token says which directory it is for: Graph and ARM have one
+        // address each.
+        ("login.microsoftonline.com", path) => {
+            format!("token-of-{}", path.split('/').nth(1)?)
+        }
+        _ => return None,
+    };
+    Some({
+        let token = serde_json::json!({"access_token": token, "token_type": "Bearer",
+            "expires_in": 3600});
+        Reply::json(200, &token)
+    })
 }
 
 /// The request as a vendor reads it.
@@ -238,6 +280,9 @@ impl Transport for Line {
                 "application/json"
             };
             headers.insert("content-type", kind.parse().unwrap());
+            if request.url().host_str() == Some("metadata.google.internal") {
+                headers.insert("metadata-flavor", "Google".parse().unwrap());
+            }
             Ok(Response::new(
                 StatusCode::from_u16(reply.status).unwrap(),
                 headers,
