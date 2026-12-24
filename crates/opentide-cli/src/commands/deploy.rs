@@ -120,19 +120,26 @@ impl Args {
 /// The changes the bulk guard counts. `--allow-bulk`, or `OPENTIDE_ALLOW_BULK`
 /// read as a boolean, lets the run change as many as it plans. `--all` asks
 /// for every rule file by itself, so it exempts the rules it reads but not the
-/// retirements of `--prune`: a rule whose file is gone was never asked for.
+/// retirements of `--prune`: a rule whose file is gone was never asked for. A
+/// rule its own status already deleted was: its retirement only sends that
+/// delete again, in case it failed (#4719).
 pub fn bulk_counted(
-    allow_bulk: bool,
-    all: bool,
+    (allow_bulk, all): (bool, bool),
+    owned: &Owned,
     env: &Env,
     changes: &[opentide_compile::plan::Change],
 ) -> Vec<opentide_compile::plan::Change> {
     if allow_bulk || env.boolean(opentide_compile::plan::ALLOW_BULK_ENV) == Some(true) {
         return Vec::new();
     }
+    let sent_again = |change: &opentide_compile::plan::Change| {
+        change.retired
+            && owned.statuses.strategy(&change.status)
+                == Ok(opentide_compile::strategy::StatusStrategy::Deletion)
+    };
     changes
         .iter()
-        .filter(|change| !all || change.retired)
+        .filter(|change| (!all || change.retired) && !sent_again(change))
         .cloned()
         .collect()
 }
@@ -847,7 +854,7 @@ fn with_bulk(dry: &mut DryRun, args: &Args, cx: &Context<'_>, owned: &Owned) {
             .collect(),
         _ => return,
     };
-    let counted = bulk_counted(args.allow_bulk, args.all, cx.env, &planned);
+    let counted = bulk_counted((args.allow_bulk, args.all), owned, cx.env, &planned);
     let limit = opentide_compile::plan::max_changed_rules(&owned.config);
     let over = opentide_compile::plan::bulk(&counted, limit);
     if over.is_empty() {
@@ -1351,6 +1358,7 @@ fn change_of(row: &Json) -> Option<opentide_compile::plan::Change> {
         action,
         fails: row.get("fails") == Some(&Json::Bool(true)),
         retired: row.get("retired") == Some(&Json::Bool(true)),
+        deselected: row.get("deselected") == Some(&Json::Bool(true)),
     })
 }
 
@@ -1762,6 +1770,10 @@ fn plan_row(row: &Json, payloads: Option<&Json>, names: &Names) -> Vec<Text> {
         _ if row.get("retired") == Some(&Json::Bool(true)) && row.get("kind").is_some() => {
             "definition file deleted".to_owned()
         }
+        // One whose file no longer selects the tenant (#4719).
+        _ if row.get("deselected") == Some(&Json::Bool(true)) => {
+            "tenant removed from the rule file".to_owned()
+        }
         _ if row.get("retired") == Some(&Json::Bool(true)) => "rule file deleted".to_owned(),
         Some(Json::Str(status)) if !status.is_empty() => {
             format!("status {status}")
@@ -2104,6 +2116,12 @@ mod tests {
         assert!(
             rule.contains("rule file deleted") && !rule.contains("definition"),
             "{rule}"
+        );
+        let deselected = r#"{"platform":"sysdig","action":"delete","retired":true,"deselected":true,"name":"x"}"#;
+        let dropped = cells(deselected);
+        assert!(
+            dropped.contains("tenant removed from the rule file") && !dropped.contains("deleted"),
+            "{dropped}"
         );
         let kept = cells(
             r#"{"platform":"sysdig","action":"update","kind":"list","name":"x","status":"PRODUCTION"}"#,

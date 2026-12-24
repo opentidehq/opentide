@@ -58,9 +58,14 @@ pub(super) fn strays(workspace: &Workspace) -> Strays {
     let fs = workspace.fs().as_ref();
     let index = workspace.index();
     let mut strays = Strays::default();
-    // An object of another family's folder. One that is a rule deploy reads
-    // is never looked up here.
+    // An object of another family's folder.
+    let read: HashSet<&Path> = (index.rules())
+        .map(|object| object.path.as_path())
+        .collect();
     for (uuid, path) in &index.file_paths {
+        if read.contains(path.as_path()) {
+            continue;
+        }
         if let Some(uuid) = deploy_state::canonical(uuid) {
             strays.rules.entry(uuid).or_insert_with(|| path.clone());
         }

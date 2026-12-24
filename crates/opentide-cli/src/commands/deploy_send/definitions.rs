@@ -235,7 +235,7 @@ impl Sender<'_, '_> {
                 outcome.action,
                 Some(DefinitionAction::Delete | DefinitionAction::Retire)
             ) {
-                result.retired = true;
+                result.retired = Some(super::log::Retired::Gone);
             }
             log.finished(result);
         }

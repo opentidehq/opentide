@@ -1755,6 +1755,9 @@ pub struct Change {
     /// A rule whose file is gone, retired by `deploy --prune` (#1713): its
     /// `action` is `delete` and its `status` the one its file last had.
     pub retired: bool,
+    /// A retired rule whose file is still there, and no longer selects the
+    /// tenant (#4719).
+    pub deselected: bool,
 }
 
 /// The actions, in tally order, with their words in a plan. `adopt` (#4228):
@@ -1791,6 +1794,9 @@ impl Change {
         }
         if self.retired {
             row.insert("retired".into(), Json::Bool(true));
+        }
+        if self.deselected {
+            row.insert("deselected".into(), Json::Bool(true));
         }
         Json::Object(row)
     }
@@ -4030,6 +4036,7 @@ mod tests {
             action: "upsert",
             fails,
             retired: false,
+            deselected: false,
         }
     }
 
@@ -4410,6 +4417,7 @@ mod tests {
             action,
             fails,
             retired: false,
+            deselected: false,
         };
         let changes = [
             change("create", false),
@@ -4794,6 +4802,7 @@ mod tests {
             action,
             fails,
             retired: false,
+            deselected: false,
         };
         let without = [change("create", false)];
         assert_eq!(
