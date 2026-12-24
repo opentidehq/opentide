@@ -676,6 +676,7 @@ fn a_saved_search_that_is_not_the_rules_is_skipped_with_why() {
         registry.register(Box::new(Leaves)).unwrap();
         let mut args = release("splunk", true);
         args.all = !deleted;
+        args.keep_deprecated = Some(true);
         let (sent, _) = deploy(ws.path(), &args, &registry);
         let Some(Json::Array(results)) = get(&sent, "results") else {
             panic!("{status}: no results")
