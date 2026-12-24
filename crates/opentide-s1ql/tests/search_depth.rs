@@ -10,27 +10,28 @@ use opentide_s1ql::{Context, Engine, analyze_with, debug_errors_as, debug_roundt
 /// The nesting floor.
 const FLOOR: usize = 1_000;
 
-/// The stacks the floor must fit in: the browser module's, and on Linux three quarters of it, the
-/// room a debug build's larger frames take on Windows (#4123).
-#[cfg(target_os = "linux")]
-const STACKS: [usize; 2] = [1 << 20, 768 << 10];
-#[cfg(not(target_os = "linux"))]
-const STACKS: [usize; 1] = [1 << 20];
+/// The stack the floor must fit in: the browser module's 1 MB, and on Linux three quarters of it, the
+/// room a debug build's larger frames take on Windows (#4123). One size for the whole file: glibc
+/// gives a thread the stack of one that has ended if it is large enough, so a run on 1 MB first
+/// would leave the next, smaller one 1 MB too, and hold nothing.
+const STACK: usize = if cfg!(target_os = "linux") {
+    768 << 10
+} else {
+    1 << 20
+};
 
-/// Runs `f` on a thread with each of [`STACKS`].
+/// Runs `f` on a thread with [`STACK`].
 #[expect(
     clippy::expect_used,
     reason = "a test helper outside #[test] functions: a panic fails the test"
 )]
-fn on_small_stacks(f: fn()) {
-    for bytes in STACKS {
-        std::thread::Builder::new()
-            .stack_size(bytes)
-            .spawn(f)
-            .expect("a thread")
-            .join()
-            .expect("no stack overflow, no panic");
-    }
+fn on_small_stack(f: fn()) {
+    std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(f)
+        .expect("a thread")
+        .join()
+        .expect("no stack overflow, no panic");
 }
 
 /// The error findings of the hunt `source`, whose tree is its text.
@@ -91,7 +92,7 @@ fn nest((open, close): (&str, &str), n: usize) -> String {
 
 #[test]
 fn every_level_of_a_hunt_parses_at_the_floor() {
-    on_small_stacks(|| {
+    on_small_stack(|| {
         for level in LEVELS {
             let source = nest(level, FLOOR / cost(level.0));
             let found = debug_errors_as(&source, true);
@@ -107,7 +108,7 @@ fn every_level_of_a_hunt_parses_at_the_floor() {
 
 #[test]
 fn past_the_limit_a_hunt_has_one_error() {
-    on_small_stacks(|| {
+    on_small_stack(|| {
         for level in LEVELS {
             for n in [FLOOR + 1, 20_000] {
                 assert_eq!(errors(&nest(level, n)), 1, "{level:?} x{n}");
@@ -119,7 +120,7 @@ fn past_the_limit_a_hunt_has_one_error() {
 /// Never closed: recovery comes back up through every level.
 #[test]
 fn levels_that_never_close_have_one_error() {
-    on_small_stacks(|| {
+    on_small_stack(|| {
         for (open, _) in LEVELS {
             for n in [FLOOR, 20_000] {
                 assert_eq!(errors(&open.repeat(n)), 1, "{open:?} x{n}");
@@ -130,7 +131,7 @@ fn levels_that_never_close_have_one_error() {
 
 #[test]
 fn a_run_of_stages_is_flat() {
-    on_small_stacks(|| {
+    on_small_stack(|| {
         for stage in [
             "| filter a = 1 ",
             "| let b = 1 ",
@@ -168,7 +169,7 @@ fn a_run_of_stages_is_flat() {
 /// The assists scan the tokens: no depth of a text being typed is a depth of the stack.
 #[test]
 fn the_assists_do_not_recurse() {
-    on_small_stacks(|| {
+    on_small_stack(|| {
         let setting = Setting {
             platform: "sentinel_one",
             profile: Profile::Search,

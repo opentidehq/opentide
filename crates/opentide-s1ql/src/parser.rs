@@ -387,6 +387,8 @@ enum Next {
 /// deeper than `(`).
 struct Stack {
     levels: Vec<Level>,
+    /// The calls whose arguments are being parsed, innermost last.
+    chains: Vec<Chain>,
     /// Where the expression being parsed stands: a rule that changes it puts it back.
     ctx: Ctx,
 }
@@ -396,6 +398,7 @@ impl Stack {
         Self {
             // The calls of one binary level hold six at most: room for them, in one allocation.
             levels: Vec::with_capacity(8),
+            chains: Vec::new(),
             ctx: Ctx::initial(search),
         }
     }
@@ -850,62 +853,167 @@ fn field_set(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
 
 /// `name ( [ expr { , expr } ] )`, and the method calls chained after it (`s.substr(1).len()`).
 fn call(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
-    if !p.enter() {
+    if !Chain::call(p, stack) {
         return None;
     }
-    let m = p.start();
-    p.bump();
-    arguments(p, stack);
-    p.exit();
-    let done = m.complete(p, K::CALL.raw());
-    Some(method_chain(p, stack, done))
-}
-
-/// The method calls chained after the call `done`. Out of line, so that `call`, on the machine's
-/// stack at every level of a nested call, keeps a small frame (#4123).
-#[inline(never)]
-fn method_chain(
-    p: &mut Parser<'_>,
-    stack: &mut Stack,
-    mut done: CompletedMarker,
-) -> CompletedMarker {
-    // Each link of a chain is a level: a chain past the limit is one error, not a deep tree.
-    let mut links = 0u32;
-    while kind(p, 0) == K::IDENT
-        && p.current_text().starts_with('.')
-        && touches_previous(p)
-        && touches(p, 0)
-        && kind(p, 1) == K::L_PAREN
-    {
-        if !p.enter() {
-            break;
-        }
-        links += 1;
-        let m = done.precede(p);
-        p.bump();
-        arguments(p, stack);
-        done = m.complete(p, K::CALL.raw());
-    }
-    for _ in 0..links {
-        p.exit();
-    }
-    done
-}
-
-/// `( [ expr { , expr } ] )`, at the `(`. In a hunt the words that end an argument are not those of
-/// the stage, which `pipeline::primary` puts back. What stands between two expressions is
-/// [`next_argument`]'s, out of line: this frame waits at every level of a nested call.
-fn arguments(p: &mut Parser<'_>, stack: &mut Stack) {
-    let m = p.start();
-    p.bump();
-    stack.ctx.stops = pipeline::argument_stops(stack.ctx);
-    let mut first = true;
-    let mut clause = None;
-    while next_argument(p, stack, &mut first, &mut clause) {
+    while Chain::step(p, stack) {
         expr(p, stack);
     }
-    close_paren(p, stack.ctx);
-    m.complete(p, K::ARG_LIST.raw());
+    Chain::finish(stack)
+}
+
+/// A call or an operand and the calls chained after it, between two of their arguments. It waits in
+/// [`Stack::chains`], as a binary call waits in [`Stack::levels`], and [`Chain::step`] reads all that
+/// stands between two arguments and has returned before the next one is parsed: a call costs the
+/// machine's stack one small frame a level, wherever in a chain it stands (#4123: with a frame for
+/// the chain and one for the arguments, `f(a).g(` nested a thousand times overflowed 1 MB in a
+/// debug build on Windows).
+struct Chain {
+    /// The node of the last finished call, or the operand.
+    done: Option<CompletedMarker>,
+    /// The call whose arguments are being parsed.
+    open: Option<Arguments>,
+    /// How many links have entered a level: each link of a chain is one, so that a chain past the
+    /// limit is one error, not a deep tree.
+    links: u32,
+    /// Whether the chain follows any operand of a hunt, where a link can be a path
+    /// (`METHOD_CALL`), and not a call.
+    postfix: bool,
+}
+
+/// A call whose `(` is read.
+struct Arguments {
+    /// The call's node, and its list's.
+    call: Marker,
+    list: Marker,
+    /// Whether no argument has been read.
+    first: bool,
+    /// The open clause of an aggregate's `where`.
+    clause: Option<Marker>,
+}
+
+impl Arguments {
+    /// The arguments of the call `call`, at their `(`. In a hunt the words that end an argument are
+    /// not those of the stage, which `pipeline::primary` puts back.
+    fn open(p: &mut Parser<'_>, stack: &mut Stack, call: Marker) -> Self {
+        let list = p.start();
+        p.bump();
+        stack.ctx.stops = pipeline::argument_stops(stack.ctx);
+        Self {
+            call,
+            list,
+            first: true,
+            clause: None,
+        }
+    }
+}
+
+impl Chain {
+    /// Opens the call the parser is at. Whether the limit has room for it.
+    #[inline(never)]
+    fn call(p: &mut Parser<'_>, stack: &mut Stack) -> bool {
+        if !p.enter() {
+            return false;
+        }
+        let call = p.start();
+        p.bump();
+        let open = Arguments::open(p, stack, call);
+        stack.chains.push(Self {
+            done: None,
+            open: Some(open),
+            links: 0,
+            postfix: false,
+        });
+        true
+    }
+
+    /// Opens the chain of what follows the operand `done` of a hunt.
+    #[inline(never)]
+    fn postfix(stack: &mut Stack, done: CompletedMarker) {
+        stack.chains.push(Self {
+            done: Some(done),
+            open: None,
+            links: 0,
+            postfix: true,
+        });
+    }
+
+    /// The node of the innermost chain, which is over.
+    #[inline(never)]
+    fn finish(stack: &mut Stack) -> Option<CompletedMarker> {
+        stack.chains.pop().and_then(|chain| chain.done)
+    }
+
+    /// Reads the innermost chain up to its next argument, over the ends of calls and the links after
+    /// them. Whether an expression stands next; where none does, the chain is over.
+    #[inline(never)]
+    fn step(p: &mut Parser<'_>, stack: &mut Stack) -> bool {
+        let Some(mut chain) = stack.chains.pop() else {
+            return false;
+        };
+        let found = chain.advance(p, stack);
+        stack.chains.push(chain);
+        found
+    }
+
+    /// [`Chain::step`], on the chain itself.
+    fn advance(&mut self, p: &mut Parser<'_>, stack: &mut Stack) -> bool {
+        loop {
+            if let Some(open) = &mut self.open
+                && next_argument(p, stack, &mut open.first, &mut open.clause)
+            {
+                return true;
+            }
+            if let Some(open) = self.open.take() {
+                close_paren(p, stack.ctx);
+                open.list.complete(p, K::ARG_LIST.raw());
+                // The first call's level ends with it; a link's, with the chain.
+                if self.links == 0 {
+                    p.exit();
+                }
+                self.done = Some(open.call.complete(p, self.node().raw()));
+            }
+            if !self.link(p, stack) {
+                for _ in 0..self.links {
+                    p.exit();
+                }
+                return false;
+            }
+        }
+    }
+
+    /// The node of a link.
+    fn node(&self) -> K {
+        if self.postfix {
+            K::METHOD_CALL
+        } else {
+            K::CALL
+        }
+    }
+
+    /// Opens the next link: `.name(`, or in a postfix chain a path too (`.name`), which is done at
+    /// once. Each touches what it follows. Whether there was one, within the limit.
+    fn link(&mut self, p: &mut Parser<'_>, stack: &mut Stack) -> bool {
+        let Some(done) = self.done.take_if(|_| {
+            kind(p, 0) == K::IDENT && p.current_text().starts_with('.') && touches_previous(p)
+        }) else {
+            return false;
+        };
+        let method = kind(p, 1) == K::L_PAREN && touches(p, 0);
+        if !(method || self.postfix) || !p.enter() {
+            self.done = Some(done);
+            return false;
+        }
+        self.links += 1;
+        let call = done.precede(p);
+        p.bump();
+        if method {
+            self.open = Some(Arguments::open(p, stack, call));
+        } else {
+            self.done = Some(call.complete(p, self.node().raw()));
+        }
+        true
+    }
 }
 
 /// Whether an expression stands next in a call's arguments: the `first`, after a `,`, or, in a
