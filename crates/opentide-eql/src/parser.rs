@@ -8,8 +8,8 @@
 //! one flat node, so a 20,000-term `or` chain is two levels deep, not 20,000.
 //!
 //! Every keyword is reserved, in lower case only: a word whose text is one is re-kinded before
-//! parsing, wherever it stands. `in~`, `like~` and `regex~` are operators only after an
-//! operand; elsewhere they are names.
+//! parsing, wherever it stands. `in~`, `like~` and `regex~` are operators, never the name of a
+//! function, as other words that end in `~` are.
 //!
 //! Proved (docs/internal/proofs.md): the parser reports no error exactly on the queries that
 //! `crate::grammar`, the grammar as a specification, accepts, but for a parse that hits a limit
@@ -238,38 +238,25 @@ fn keywords(source: &str, lexemes: Vec<Lexeme>) -> Vec<Lexeme> {
     lexemes
 }
 
-/// The parser's input: `source`'s lexemes, keywords re-kinded, which tile it.
+/// `source`'s lexemes, keywords re-kinded. Trusted to be a function of the text (`lexemes_of`);
+/// that they tile it is what `keywords` proves.
+#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
-        eof_of(r) == grammar.eof,
-        exists|lexemes: Seq<Lexeme>| #[trigger]
-            tiled(lexemes, source.spec_bytes()) && tokens_of(r) == tokens_in(
-                source@,
-                lexemes,
-                unread(grammar),
-            ),
+        r@ == lexemes_of(source@),
+        tiled(r@, source.spec_bytes()),
 )]
-fn input(source: &str, grammar: Grammar) -> Input<'_> {
-    Input::new(source, keywords(source, lex(source)), grammar)
+fn lexemes(source: &str) -> Vec<Lexeme> {
+    keywords(source, lex(source))
 }
 
-/// Parses `source`.
-#[verus_spec(r =>
-    ensures
-        exists|lexemes: Seq<Lexeme>| #[trigger]
-            tiled(lexemes, source.spec_bytes()) && verdict(r, g::tokens(source@, lexemes)),
-)]
+/// Parses `source`: its errors say whether the grammar accepts the tokens of its lexemes.
+#[verus_spec(r => ensures verdict(r, g::tokens(source@, lexemes_of(source@))))]
 pub fn parse(source: &str) -> Parse {
     let grammar = GRAMMAR;
-    let input = input(source, grammar);
+    let input = Input::new(source, lexemes(source), grammar);
     proof! {
-        let lexemes = choose|lexemes: Seq<Lexeme>| #[trigger]
-            tiled(lexemes, source.spec_bytes()) && tokens_of(input) == tokens_in(
-                source@,
-                lexemes,
-                unread(grammar),
-            );
-        lemma_tokens_in(source@, lexemes, g::unread());
+        lemma_tokens_in(source@, lexemes_of(source@), g::unread());
     }
     source_file(&input)
 }
@@ -1183,25 +1170,36 @@ fn tilde_operator(p: &mut Parser<'_>, n: usize) -> Option<K> {
     let kind = K::from_raw(p.nth(n));
     proof! {
         lemma_kinds();
+    }
+    match kind {
+        K::IN_KW | K::COLON | K::LIKE_KW | K::REGEX_KW => Some(kind),
+        K::TILDE_WORD => tilde_kind(p.nth_text(n)),
+        _ => None,
+    }
+}
+
+/// The operator a word that ends in `~` is, as the kind it takes; the others name functions.
+#[verus_spec(r =>
+    ensures
+        text@ == "in~"@ <==> r == Some(K::IN_TILDE),
+        text@ == "like~"@ <==> r == Some(K::LIKE_TILDE),
+        text@ == "regex~"@ <==> r == Some(K::REGEX_TILDE),
+        r matches Some(op) ==> op is IN_TILDE || op is LIKE_TILDE || op is REGEX_TILDE,
+)]
+fn tilde_kind(text: &str) -> Option<K> {
+    proof! {
         reveal_strlit("in~");
         reveal_strlit("like~");
         reveal_strlit("regex~");
     }
-    match kind {
-        K::IN_KW | K::COLON | K::LIKE_KW | K::REGEX_KW => Some(kind),
-        K::TILDE_WORD => {
-            let text = p.nth_text(n);
-            if text == "in~" {
-                Some(K::IN_TILDE)
-            } else if text == "like~" {
-                Some(K::LIKE_TILDE)
-            } else if text == "regex~" {
-                Some(K::REGEX_TILDE)
-            } else {
-                None
-            }
-        }
-        _ => None,
+    if text == "in~" {
+        Some(K::IN_TILDE)
+    } else if text == "like~" {
+        Some(K::LIKE_TILDE)
+    } else if text == "regex~" {
+        Some(K::REGEX_TILDE)
+    } else {
+        None
     }
 }
 
@@ -1363,14 +1361,35 @@ fn primary(p: &mut Parser<'_>, min: u8) -> Option<CompletedMarker> {
             p.exit();
             Some(m.complete(p, K::PARENTHESIZED_EXPRESSION.raw()))
         }
-        K::WORD if next_is(p, K::L_PAREN) => function_call(p),
-        K::TILDE_WORD if next_is(p, K::L_PAREN) => function_call(p),
+        K::WORD if at_call(p) => function_call(p),
+        K::TILDE_WORD if at_call(p) => function_call(p),
         K::WORD | K::QUOTED_IDENT_TOKEN | K::QUESTION => Some(field(p)),
         _ => {
             missing_expression(p, min);
             None
         }
     }
+}
+
+/// Whether a call starts here: a function's name, then `(`.
+#[inline(never)]
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> live(*p) && g::on(p@.toks, p@.pos + 1, K::L_PAREN),
+        p@.cut() || r == (g::callee(p@.toks, p@.pos) && g::on(p@.toks, p@.pos + 1, K::L_PAREN)),
+)]
+fn at_call(p: &Parser<'_>) -> bool {
+    proof! {
+        lemma_kinds();
+    }
+    let callee = match current(p) {
+        K::WORD => true,
+        K::TILDE_WORD => tilde_kind(p.nth_text(0)).is_none(),
+        _ => false,
+    };
+    callee && next_is(p, K::L_PAREN)
 }
 
 /// "an expression is missing", expecting what may start one at level `min`.
@@ -1389,11 +1408,7 @@ fn missing_expression(p: &mut Parser<'_>, min: u8) {
     requires
         ready(*old(p)),
         live(*old(p)),
-        g::on(old(p)@.toks, old(p)@.pos, K::WORD) || g::on(
-            old(p)@.toks,
-            old(p)@.pos,
-            K::TILDE_WORD,
-        ),
+        old(p)@.cut() || g::callee(old(p)@.toks, old(p)@.pos),
         g::on(old(p)@.toks, old(p)@.pos + 1, K::L_PAREN),
     ensures
         ready(*final(p)),
@@ -1508,6 +1523,9 @@ fn name_part(p: &mut Parser<'_>) {
 verus! {
 
 broadcast use group_follows;
+
+/// The lexemes of `source`, its keywords told apart: what `lexemes` returns.
+pub uninterp spec fn lexemes_of(source: Seq<char>) -> Seq<Lexeme>;
 
 /// What the errors of `parse` say of the tokens `t`.
 pub open spec fn verdict(parse: Parse, t: Seq<Tok>) -> bool {

@@ -2,7 +2,8 @@
 //! [`kinds!`](crate::kinds) declares the enum of kinds and the list of them,
 //! [`kind_plumbing!`](crate::kind_plumbing) the conversions and the rowan language.
 //!
-//! Verus: out of scope (rule 4): rowan kinds and language glue
+//! Proved in part (docs/internal/proofs.md): `raw`; `from_raw` and `set` have contracts a grammar's
+//! proof trusts. The rest is out of Verus's scope (rule 4): rowan kinds and language glue
 
 /// Declares a language's enum of kinds, and the list of its kinds in declaration order that
 /// [`kind_plumbing!`](crate::kind_plumbing) turns a raw kind back into a variant with. The enum

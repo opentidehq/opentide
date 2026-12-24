@@ -4,9 +4,10 @@
 //! its precedence written out, one level per operator (`expr`).
 //!
 //! It is read by a proof run alone. The rules read significant tokens, their
-//! keywords told apart: what `crate::parser::parse` gives its parser. A rule
-//! never ends where it starts, which the guards `ahead` say to Verus, so that
-//! the rules terminate.
+//! keywords told apart: `tokens` of the source's `lexemes_of`. A rule goes on
+//! after another only where that one read a token, which the guards `ahead`
+//! say to Verus, so that the rules terminate. They refuse nothing: only a rule
+//! that may be empty ends where it starts, and no guard follows one.
 
 use crate::parser::{ADDITIVE, AND, COMPARISON, MULTIPLICATIVE, OR, UNARY};
 use crate::syntax::SyntaxKind as K;
@@ -21,7 +22,7 @@ pub open spec fn on(t: Seq<Tok>, i: int, kind: K) -> bool {
 }
 
 /// Whether token `i` is the word `word`, which ends in `~`: the lexer keeps
-/// it a `TILDE_WORD`, and it is an operator only after an operand.
+/// it a `TILDE_WORD`, whether it is an operator or a function's name.
 pub open spec fn is_tilde(t: Seq<Tok>, i: int, word: Seq<char>) -> bool {
     on(t, i, K::TILDE_WORD) && t[i].text == word
 }
@@ -411,7 +412,13 @@ pub open spec fn constants(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// `primary: constant | "(" expr ")" | (WORD | TILDE_WORD) "(" list? ")" | field`.
+/// Whether token `i` is a function's name: a word, or one that ends in `~`
+/// and is none of the operators `in~`, `like~` and `regex~`.
+pub open spec fn callee(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::WORD) || on(t, i, K::TILDE_WORD) && !within(t, i) && !patterned(t, i)
+}
+
+/// `primary: constant | "(" expr ")" | callee "(" list? ")" | field`.
 pub open spec fn primary(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 1nat,
 {
@@ -419,7 +426,7 @@ pub open spec fn primary(t: Seq<Tok>, i: int) -> Option<int>
         Some(i + 1)
     } else if on(t, i, K::L_PAREN) {
         then(t, expr(t, i + 1, OR as int), K::R_PAREN)
-    } else if (on(t, i, K::WORD) || on(t, i, K::TILDE_WORD)) && on(t, i + 1, K::L_PAREN) {
+    } else if callee(t, i) && on(t, i + 1, K::L_PAREN) {
         if on(t, i + 2, K::R_PAREN) {
             Some(i + 3)
         } else {
