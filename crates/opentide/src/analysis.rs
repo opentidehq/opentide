@@ -12,9 +12,9 @@
 //! the same text converts them to whatever a host reports.
 
 pub use opentide_analysis::{
-    Diagnostic, HighlightResult, HighlightToken, LanguageId, LineStarts, QueryPosition,
-    QueryRequest, QueryRequestError, Range, Severity, TextTooLarge, check_text_len, codes,
-    validate_position,
+    Diagnostic, HighlightResult, HighlightToken, LanguageId, LineStarts, PlatformId, QueryPosition,
+    QueryRequest, QueryRequestError, Range, Severity, TextTooLarge, UndeclaredDataset,
+    check_text_len, codes, validate_position,
 };
 
 /// The analysis engine's version: the lockstep version every `opentide-*` crate

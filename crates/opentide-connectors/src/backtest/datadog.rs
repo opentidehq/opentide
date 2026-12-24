@@ -122,6 +122,7 @@ use opentide_core::LanguageId;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
+use super::extent::{Extent, Parts};
 use super::{
     Backtester, Bin, Bins, BinsRequest, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
     SourceEvents, SourceRequest,
@@ -766,26 +767,21 @@ struct Reply {
 }
 
 /// The reply in `answer`'s `200`, by the fields the API documents; `None`
-/// when it is not an object with `data`.
+/// when it is not an object with `data`, or its cursor can't be read.
 fn reply_of(answer: &Answer) -> Option<Reply> {
     let value: Value = answer.read()?;
     let data = value.get("data")?.as_object()?;
     // An answer with no `buckets` is not "no data": it cannot be read.
     let buckets = data.get("buckets")?.as_array()?.clone();
     let status = value.pointer("/meta/status").and_then(Value::as_str);
-    let warned = value
-        .pointer("/meta/warnings")
-        .and_then(Value::as_array)
-        .is_some_and(|warnings| !warnings.is_empty());
+    // A count needs more than a query does: an answer that does not say it is
+    // done is not counted as whole.
+    let partial = status != Some("done") || !crate::completeness::datadog(&value).is_complete();
     Some(Reply {
         buckets,
         timed_out: status == Some("timeout"),
-        partial: status != Some("done") || warned,
-        after: value
-            .pointer("/meta/page/after")
-            .and_then(Value::as_str)
-            .filter(|after| !after.is_empty())
-            .map(str::to_owned),
+        partial,
+        after: crate::completeness::datadog_cursor(&value)?,
     })
 }
 
@@ -837,8 +833,7 @@ struct Point {
 /// One chunk of a query, read.
 struct ChunkRead {
     points: Vec<Point>,
-    partial: bool,
-    truncated: bool,
+    extent: Extent,
     /// More points than the room left were there: no chunk after it is read.
     capped: bool,
 }
@@ -925,10 +920,12 @@ impl DatadogBacktest {
         let tenant = cx.tenant.label.tenant.clone();
         let mut read = ChunkRead {
             points: Vec::new(),
-            partial: false,
-            truncated: false,
+            extent: Extent::whole(),
             capped: false,
         };
+        // One part, read to its end by the page that names no next: a stop
+        // before it (a cut page, the cap, the last page allowed) is a cut.
+        let mut pages = Parts::new(1);
         let mut seen = vec![BTreeSet::new(); facets.len()];
         let mut cursor: Option<String> = None;
         for page in 0..MAX_PAGES {
@@ -954,10 +951,7 @@ impl DatadogBacktest {
             let answer = match fetched {
                 Fetched::Cut(status) if page == 0 => return Ok(Chunk::Cut(status)),
                 // A later page cut: the earlier pages are kept, and say so.
-                Fetched::Cut(_) => {
-                    read.truncated = true;
-                    break;
-                }
+                Fetched::Cut(_) => break,
                 Fetched::Answer(answer) => answer,
             };
             if answer.status != 200 {
@@ -965,27 +959,23 @@ impl DatadogBacktest {
             }
             let reply = reply_of(&answer).ok_or_else(|| unreadable(&tenant, "count query"))?;
             let (mut points, before) = points_of(&reply, facets, window, &tenant, &mut seen)?;
-            read.partial |= reply.partial || before;
-            read.truncated |= reply.timed_out;
             read.points.append(&mut points);
-            if read.points.len() > room {
-                read.points.truncate(room);
-                read.truncated = true;
-                read.capped = true;
+            read.capped = read.points.len() > room;
+            read.points.truncate(room);
+            pages.page(
+                Extent::of(reply.partial || before, reply.timed_out || read.capped),
+                reply.after.is_some(),
+            );
+            if read.capped || reply.after.is_none() {
                 break;
             }
-            match reply.after {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
-            if page + 1 == MAX_PAGES {
-                read.truncated = true;
-            }
+            cursor = reply.after;
         }
+        read.extent = pages.extent();
         // A facet that came back full may have lost its rarest values.
         let limit = usize::try_from(facet_limit(facets.len())).unwrap_or(usize::MAX);
         if seen.iter().any(|values| values.len() >= limit) {
-            read.truncated = true;
+            read.extent = read.extent.and(Extent::cut());
         }
         Ok(Chunk::Read(read))
     }
@@ -999,31 +989,32 @@ impl DatadogBacktest {
         chunk: Duration,
         interval: &str,
         facets: &[String],
-    ) -> Result<(Vec<Point>, bool, bool), ConnectorError> {
+    ) -> Result<(Vec<Point>, Extent), ConnectorError> {
         let keys = Keys::of(cx)?;
         // A span with no width holds no event: nothing to ask, and Datadog
         // would answer a window of `from == to` with a refusal.
         if span.end <= span.start {
-            return Ok((Vec::new(), false, false));
+            return Ok((Vec::new(), Extent::whole()));
         }
         let tenant = cx.tenant.label.tenant.clone();
-        let (mut points, mut partial, mut truncated) = (Vec::<Point>::new(), false, false);
+        let mut points = Vec::<Point>::new();
         let (mut answered, mut cut) = (false, 504);
         let cap = self.cap;
-        for part in chunks(span, chunk) {
+        let parts = chunks(span, chunk);
+        let mut held = Parts::new(parts.len());
+        for part in parts {
             let room = cap.saturating_sub(points.len());
             match self
                 .series_chunk(cx, &keys, query, part, interval, facets, room)
                 .await?
             {
                 Chunk::Cut(status) => {
-                    truncated = true;
+                    held.add(Extent::cut());
                     cut = status;
                 }
                 Chunk::Read(mut read) => {
                     answered = true;
-                    partial |= read.partial;
-                    truncated |= read.truncated;
+                    held.add(read.extent);
                     points.append(&mut read.points);
                     if read.capped {
                         break;
@@ -1035,7 +1026,7 @@ impl DatadogBacktest {
             return Err(no_counts(&tenant, cut, "count query"));
         }
         points.sort_by_key(|point| point.at);
-        Ok((points, partial, truncated))
+        Ok((points, held.extent()))
     }
 
     async fn bins_of(
@@ -1052,7 +1043,7 @@ impl DatadogBacktest {
             )
         })?;
         let chunk = chunk_length(request.chunk_hint, request.bin);
-        let (points, partial, truncated) = self
+        let (points, extent) = self
             .series(
                 cx,
                 &request.text,
@@ -1071,8 +1062,8 @@ impl DatadogBacktest {
                     group: point.group,
                 })
                 .collect(),
-            truncated,
-            partial,
+            truncated: extent.truncated(),
+            partial: extent.partial(),
         })
     }
 
@@ -1085,7 +1076,7 @@ impl DatadogBacktest {
         refuse_ingest(&tenant, request.clock)?;
         let interval = interval_text(ROW_INTERVAL).unwrap_or_default();
         let chunk = chunk_length(request.chunk_hint, ROW_INTERVAL);
-        let (points, partial, truncated) = self
+        let (points, extent) = self
             .series(
                 cx,
                 &request.text,
@@ -1100,8 +1091,8 @@ impl DatadogBacktest {
                 .into_iter()
                 .map(|point| Observation::new(point.at).with_group(point.group))
                 .collect(),
-            truncated,
-            partial,
+            truncated: extent.truncated(),
+            partial: extent.partial(),
         })
     }
 
@@ -1124,9 +1115,11 @@ impl DatadogBacktest {
                 partial: false,
             });
         }
-        let (mut events, mut partial) = (0_u64, false);
+        let mut events = 0_u64;
         let (mut answered, mut cut) = (false, 504);
-        for part in chunks(request.span, MAX_SPAN) {
+        let parts = chunks(request.span, MAX_SPAN);
+        let mut read = Parts::new(parts.len());
+        for part in parts {
             let body = aggregate_body(&request.filter.count_query, part, Compute::Total, &[], None);
             let bytes =
                 serde_json::to_vec(&body).map_err(|_| unreadable(&tenant, "source count"))?;
@@ -1142,7 +1135,7 @@ impl DatadogBacktest {
                 .await?;
             let answer = match fetched {
                 Fetched::Cut(status) => {
-                    partial = true;
+                    read.add(Extent::cut());
                     cut = status;
                     continue;
                 }
@@ -1153,7 +1146,8 @@ impl DatadogBacktest {
             }
             let reply = reply_of(&answer).ok_or_else(|| unreadable(&tenant, "source count"))?;
             answered = true;
-            partial |= reply.partial;
+            // One count, whatever its pages: a cursor is more than was asked.
+            read.add(Extent::of(reply.partial, reply.timed_out));
             for bucket in &reply.buckets {
                 let count = bucket
                     .pointer(&format!("/computes/{COUNT}"))
@@ -1165,7 +1159,10 @@ impl DatadogBacktest {
         if !answered {
             return Err(no_counts(&tenant, cut, "source count"));
         }
-        Ok(SourceEvents { events, partial })
+        Ok(SourceEvents {
+            events,
+            partial: read.extent().lower_bound(),
+        })
     }
 
     async fn retention_of(

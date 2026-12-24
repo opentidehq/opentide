@@ -116,7 +116,7 @@ A failure the finished tutorial cannot produce names the repository edit it
 needs, e.g. `state=dangling-reference`; the edits are `REPO_STATES` in the
 golden test — add one there rather than leave the sample unchecked.
 
-Write samples as plain text, the `--no-color` view: the website colours CLI output fences itself (`lib/mdx/cli-output.mjs` in opentidehq/website), so never paste ANSI codes. When the CLI's styles change (`crates/opentide-cli/src/render/`), update that file too.
+Write samples as plain text, the `--no-color` view: the website colours CLI output fences itself (`lib/mdx/cli-output.mjs` in opentidehq/website), so never paste ANSI codes. When the CLI's styles change (`crates/opentide-cli/src/render/`), update that file too. A command goes in a `bash` fence and a query in its language's (`kql`, `datadog`, …), never in `text`.
 
 Tagging is not optional for CLI output: an untagged fence that reads like CLI
 output fails the unchecked-samples gate. Mark a fence `illustrative` only when
@@ -125,9 +125,9 @@ pages (`docs/mcp/`) are exempt.
 
 ## Platform capability rule
 
-All fourteen platforms deploy; ten validate queries on a tenant (`--live`), all fourteen offline, and
-twelve run `opentide query`. CrowdStrike, HarfangLab, Sysdig and Bitdefender are **`supported: false`**
-for `--live`. The matrix, from the registry
+All fourteen platforms deploy; eleven validate queries on a tenant (`--live`), all fourteen offline, and
+twelve run `opentide query`. CrowdStrike, Sysdig and Bitdefender are **`supported: false`**
+for `--live`, and so is a HarfangLab run of YARA rules alone. The matrix, from the registry
 (`crates/opentide-schema/src/platforms.rs`), is in the root [`AGENTS.md`](../../../AGENTS.md#platforms):
 document it the same way in Usage, CLI, MCP and SDK pages, and check a claim against the registry
 before writing it (`opentide info --json` prints only `can_deploy`, `can_validate` and `can_query`).

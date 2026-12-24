@@ -16,9 +16,7 @@ use opentide_analysis::{
     AnalyzeRequest, Catalog, DatasetDeclaration, LanguageId, MemoryWorkspace, analyze,
     catalog_is_workspace, check_visibility, declare_dataset, enter_catalog, install_catalog,
 };
-use opentide_core::datasets::{
-    DatasetKind, Declaration, DeclaredDatasets, FIELDS_ONLY_SYSTEMS, glob_matches,
-};
+use opentide_core::datasets::{DatasetKind, Declaration, DeclaredDatasets, Declares, glob_matches};
 use opentide_core::json::{Json, TomlTable};
 use opentide_core::{Range, position_to_offset};
 
@@ -278,7 +276,7 @@ fn expected(sources: &[Source], system: &str) -> Vec<Expected> {
         .filter(|s| {
             s.system == system
                 && (DatasetKind::of_system(&s.system).is_some()
-                    || FIELDS_ONLY_SYSTEMS.contains(&s.system.as_str()))
+                    || Declares::of_system(&s.system) == Declares::Fields)
         })
         .filter_map(|s| {
             let name = trimmed(s.name.as_deref()?)?;
@@ -412,7 +410,7 @@ fn visibility(u: &mut Unstructured<'_>) -> Result<()> {
             })
             .collect();
         let mut modelled: Vec<(String, Column)> = Vec::new();
-        if FIELDS_ONLY_SYSTEMS.contains(system) {
+        if Declares::of_system(system) == Declares::Fields {
             for (name, _, columns) in expected(&sources, system) {
                 modelled.extend(columns.into_iter().map(|c| (name.clone(), c)));
             }

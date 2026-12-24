@@ -3,7 +3,8 @@
 Unit tests copy bundled data and compile it in-process. This job builds a real
 wheel, installs it into a fresh venv (so pip/compileall write ``__pycache__``
 under site-packages), then runs the same commands users hit: ``validate``,
-``generate``, and ``setup skills discover`` against the live catalogue.
+``generate``, ``info`` and ``deploy --dry-run``. ``setup skills`` reads the live
+catalogue, so its test is the nightly's.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from tests.gate import require
 from tests.test_cli.e2e.helpers import EVERY_RULE
 
 pytestmark = pytest.mark.cli_e2e
@@ -47,17 +49,15 @@ def _run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_pip_installed_wheel_validate_generate_and_skills(
+def test_pip_installed_wheel_validates_and_generates(
     tmp_path: Path, tide_corpus_repo: Path, wheel_cache: Path
 ) -> None:
     uv = shutil.which("uv")
-    if uv is None:
-        pytest.skip("uv is required to build and install the wheel")
+    require(uv, "uv", jobs=("ci.yml:python", "coverage.yml:rust"))
+    assert uv
 
     dist = tmp_path / "dist"
     env_dir = tmp_path / "wheel-venv"
-    skills_dest = tmp_path / "skills-repo"
-    skills_dest.mkdir()
 
     wheel = _build_wheel(uv, dist, wheel_cache)
 
@@ -107,38 +107,6 @@ def test_pip_installed_wheel_validate_generate_and_skills(
     _assert_json_ok(generate)
     assert (tide_corpus_repo / ".opentide" / "schemas" / "rule.1.0.schema.json").is_file()
 
-    discover = _run(
-        [str(opentide), "--json", "setup", "skills", "discover", "--path", str(skills_dest)],
-        env=env,
-        timeout=60,
-    )
-    _assert_json_ok(discover)
-    discover_payload = json.loads(discover.stdout)
-    slugs = {item["slug"] for item in discover_payload["skills"]}
-    assert "opentide-detection-rule" in slugs
-    assert "detection-engineering" in slugs
-    assert discover_payload["manifest_source"] == "remote"
-    assert "DEPRECATED" not in discover.stdout + discover.stderr
-
-    install_skills = _run(
-        [
-            str(opentide),
-            "--json",
-            "setup",
-            "skills",
-            "--generic",
-            "--yes",
-            "--path",
-            str(skills_dest),
-        ],
-        env=env,
-        timeout=60,
-    )
-    _assert_json_ok(install_skills)
-    assert (skills_dest / "AGENTS.md").is_file()
-    assert (skills_dest / ".agents" / "skills" / "opentide-detection-rule" / "SKILL.md").is_file()
-    assert (skills_dest / ".agents" / "skills" / "detection-engineering" / "SKILL.md").is_file()
-
     info = _run(
         [str(opentide), "--json", "info"],
         cwd=str(tide_corpus_repo),
@@ -153,7 +121,7 @@ def test_pip_installed_wheel_validate_generate_and_skills(
     assert platforms["splunk"]["can_deploy"] is True
     assert platforms["crowdstrike"]["can_deploy"] is True
     assert platforms["crowdstrike"]["can_validate"] is False
-    assert platforms["harfanglab"]["can_validate"] is False
+    assert platforms["harfanglab"]["can_validate"] is True
 
     coverage = _run(
         [str(opentide), "--json", "info", "--technique", "T1059", "coverage"],
@@ -299,8 +267,8 @@ def test_bare_wheel_mcp_start_answers_a_stdio_initialize(
     bare install still serves.
     """
     uv = shutil.which("uv")
-    if uv is None:
-        pytest.skip("uv is required to build and install the wheel")
+    require(uv, "uv", jobs=("ci.yml:python", "coverage.yml:rust"))
+    assert uv
 
     wheel = _build_wheel(uv, tmp_path / "dist", wheel_cache)
     env_dir = tmp_path / "bare-venv"
@@ -345,8 +313,8 @@ def test_wheel_installed_with_a_retired_extra_still_answers_a_stdio_initialize(
     working without a change.
     """
     uv = shutil.which("uv")
-    if uv is None:
-        pytest.skip("uv is required to build and install the wheel")
+    require(uv, "uv", jobs=("ci.yml:python", "coverage.yml:rust"))
+    assert uv
 
     wheel = _build_wheel(uv, tmp_path / "dist", wheel_cache)
     env_dir = tmp_path / "mcp-venv"
@@ -409,8 +377,8 @@ def test_bare_wheel_has_only_the_plugins_extra_and_no_vendor_sdks(
     pydantic included, are installed (UC-6.2, #1180).
     """
     uv = shutil.which("uv")
-    if uv is None:
-        pytest.skip("uv is required to build and install the wheel")
+    require(uv, "uv", jobs=("ci.yml:python", "coverage.yml:rust"))
+    assert uv
 
     wheel = _build_wheel(uv, tmp_path / "dist", wheel_cache)
     python = _install(uv, tmp_path / "sdk-venv", str(wheel))
@@ -430,11 +398,44 @@ def test_bare_wheel_has_only_the_plugins_extra_and_no_vendor_sdks(
         assert f"'{gone}'" not in installed.stdout, installed.stdout + installed.stderr
 
 
+@pytest.mark.full_set
+def test_pip_installed_wheel_installs_the_live_skills(tmp_path: Path, wheel_cache: Path) -> None:
+    """The installed binary reads opentidehq/skills from GitHub.
+
+    Not on a pull request, where GitHub not answering failed the required check. The
+    ``setup skills`` cases of ``tests/golden/cases.toml`` replay the catalogue there.
+    """
+    uv = shutil.which("uv")
+    require(uv, "uv", jobs=("release-check.yml:python-matrix",))
+    assert uv
+
+    env_dir = tmp_path / "skills-venv"
+    _install(uv, env_dir, str(_build_wheel(uv, tmp_path / "dist", wheel_cache)))
+    skills = [str(_venv_bin(env_dir, "opentide")), "--json", "setup", "skills"]
+    dest = tmp_path / "skills-repo"
+    dest.mkdir()
+
+    discover = _run([*skills, "discover", "--path", str(dest)], cwd=str(dest), timeout=60)
+    _assert_json_ok(discover)
+    found = json.loads(discover.stdout)
+    assert found["manifest_source"] == "remote"
+    assert {"opentide-detection-rule", "detection-engineering"} <= {
+        item["slug"] for item in found["skills"]
+    }
+    assert "DEPRECATED" not in discover.stdout + discover.stderr
+
+    install = _run([*skills, "--generic", "--yes", "--path", str(dest)], cwd=str(dest), timeout=60)
+    _assert_json_ok(install)
+    assert (dest / "AGENTS.md").is_file()
+    for slug in ("opentide-detection-rule", "detection-engineering"):
+        assert (dest / ".agents" / "skills" / slug / "SKILL.md").is_file()
+
+
 def test_bare_wheel_installs_the_engine_with_no_extra(tmp_path: Path, wheel_cache: Path) -> None:
     """``pip install opentide`` brings the analysis engine: offline queries and the LSP (#332)."""
     uv = shutil.which("uv")
-    if uv is None:
-        pytest.skip("uv is required to build and install the wheel")
+    require(uv, "uv", jobs=("ci.yml:python", "coverage.yml:rust"))
+    assert uv
 
     wheel = _build_wheel(uv, tmp_path / "dist", wheel_cache)
     # One wheel carries the engine, for every CPython from 3.11 on.
@@ -516,7 +517,7 @@ def test_concurrent_wheel_builds_share_one_build(
 def test_a_wheelhouse_wheel_is_used_without_building(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """CI builds opentide's wheel once (the gate's `build` job): the tests install that one."""
+    """CI builds opentide's wheel once (the gate's `native` job): the tests install that one."""
 
     def no_build(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         raise AssertionError(f"built a wheel: {cmd}")

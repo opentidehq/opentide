@@ -27,7 +27,7 @@ skill is the working loop.
 **Score** = (caught + timeout) / (caught + timeout + missed). The workspace's record so far: 80.8% to
 83.8% on #844's first whole-crate run, 93.9% to 100% after the tests #1614 added.
 
-What it mutates (cargo-mutants 27.1.0, pinned in `nightly.yml`):
+What it mutates (cargo-mutants 27.1.0, pinned in `mutants.yml`):
 
 - **Return values.** A whole body replaced by a value of its type: `()`, `0`/`1`/`-1`, `true`/`false`,
   `String::new()`/`"xyzzy".into()`, `None`/`Some(..)`, `Ok(..)`, `vec![]`, `Default::default()`.
@@ -51,22 +51,20 @@ code is excluded in [`.cargo/mutants.toml`](../../../.cargo/mutants.toml).
   reported missed. Hold behaviour in a unit or integration test.
 - `additional_cargo_args = ["--locked"]`.
 - `cap_lints = true`: a mutant that only trips a lint (an unused variable) still builds and is tested.
-- `exclude_globs`: each grammar's `src/generated/` and the binding's generated models, and the
-  fuzz targets' oracles (`opentide-fuzz`'s `src/targets/**` and `src/oracles.rs`; "What is not
-  mutated" below). The nightly's plan reads this list too: a night whose diff touches only
-  excluded Rust tests nothing.
+- `exclude_globs`: each grammar's `src/generated/` and the binding's generated models, the fuzz
+  crates and `xtask`'s tools ("What is not mutated" below). The nightly's plan reads this list too: a night
+  whose diff touches only excluded Rust tests nothing.
 - `exclude_re`: mutants no Linux test can observe, each with its reason (`paths::prefix_of`, see
   "Platform-only" below).
 
-**What is not mutated, and why.** A fuzz target's oracle is a test: it states what the engine
-under test must do. A mutant that weakens it (a check replaced by `()`, a comparison loosened)
-changes nothing while the engine is right, so only a planted bug in the engine could kill it; the
-tests written to answer such rows fed each check one made-up observation and found nothing. They
-were about 150 of the 460 rows the nightly filed in `opentide-fuzz` in its first six weeks. An
-oracle is held by its review (what bug does each check catch?) and by the faults the fuzzer finds.
-The rest of the harness stays mutated: the generators (their census pins what they write: habit
-6), `known.rs`, `saved.rs`, `random.rs` and the engine crate `opentide-fuzz-engine`. Exclude
-nothing else this way without the same argument, in review.
+**What is not mutated, and why.** The fuzz crates (`opentide-fuzz`, `opentide-fuzz-engine`) and
+`xtask` never ship: a survivor there says only that a tool's tests are weak, and 36% of December
+2026's rows were theirs. `xtask`'s gates stay in (`unsafe_gate.rs`, `fuzz_floors.rs`, `layers.rs`):
+a weak gate passes, and nobody sees it. The settings name each file of `xtask` left out, so a new one
+is mutated. `opentide-cassette` does not ship either, but it keeps secrets out of
+recordings, so it stays. A fuzz oracle is a test, held by its review (what bug does each check
+catch?) and by the faults the fuzzer finds; a generator's choices are held by its census (habit 6).
+Exclude nothing else this way without the same argument, in review.
 
 **Only the mutated package's tests run.** A mutant in `opentide-schema` is tested by
 `opentide-schema`'s own tests, not by the command line's snapshots and not by the Python suite. A test that
@@ -95,9 +93,9 @@ cargo mutants --list -p opentide-schema -f crates/opentide-schema/src/configurat
 # One file, narrowed to functions by name (a regex on the mutant's full name)
 cargo mutants --in-place --cap-lints false -p opentide-schema \
   -f crates/opentide-schema/src/configuration/merge.rs -F 'merge_values|run_of_tables'
-# What a branch changed
-git diff origin/development... > /tmp/change.diff
-cargo mutants --in-place --cap-lints false -p opentide-workspace --in-diff /tmp/change.diff
+# What a branch changed, less what the nightly leaves out (proved functions)
+scripts/mutants-check.sh --list
+scripts/mutants-check.sh -p opentide-workspace
 ```
 
 - `--in-place` mutates the checkout itself and builds in `CARGO_TARGET_DIR`. With `--cap-lints false`
@@ -134,16 +132,17 @@ cargo mutants --in-place --cap-lints false -p opentide-workspace --in-diff /tmp/
 
 ## 4. The nightly
 
-`nightly.yml`'s `mutants-plan`, `mutants` and `mutants-report` jobs, through
-[`scripts/ci/nightly_mutants.py`](../../../scripts/ci/nightly_mutants.py), run cargo-mutants each
-night on the Rust lines that changed since the commit the last night tested (`mutants-state`), never
+`mutants.yml` (one plan, one matrix of shards, one report, every night at 21:41 UTC), through
+[`scripts/ci/nightly_mutants.py`](../../../scripts/ci/nightly_mutants.py), runs cargo-mutants on the Rust lines that changed since the commit the last night tested (`mutants-state`), never
 on the whole workspace and never on a pull request. Section "Every night" of `test-strength.md` is
 the full contract. In short:
 
-1. **Plan.** `git diff -M <base> <head> -- '*.rs'`, then `cargo mutants --list --in-diff`, cut into
-   shards by time: each package's seconds per mutant (measured by the last report, kept in
+1. **Plan.** `git diff -M <base> <head> -- '*.rs'`, then `cargo mutants --list --in-diff`. The night takes whole files, as many as fit:
+   those carried for over four days first (in half the shards), then those that changed since the last night, the cheapest
+   first, then the other carried ones. They are cut
+   into shards by time: each package's seconds per mutant (measured by the last report, kept in
    `mutants-state`'s `costs`) times its mutants, at most 72 minutes a shard. A slow package gets
-   shards of its own (`--package P --shard k/n`), fast ones share (at most 16 shards, 12 at once).
+   shards of its own (`--package P --shard k/n`), fast ones share (at most 16 shards a kind).
    The plan's summary lists each shard's packages and estimate; `shard-args` turns `shards.json`
    into a shard's arguments.
 2. **Shards.** Each runs `cargo mutants --in-place --in-diff ... <packages, part> --shuffle
@@ -155,12 +154,15 @@ the full contract. In short:
    (file, function and description, not the line) and is grouped by the pull request that wrote its
    line (`git blame`). The report files one issue labelled `mutants` per PR, at most ten a night,
    plus one "N more changes" issue. A key that any issue already holds, open or closed, is never
-   filed again.
-4. **The base moves only when every shard reported.** A shard that failed (a build error, or a
-   runner that died) leaves the base where it was, so the next night tests the whole window again.
-   Files the box did not reach are carried for 7 days.
+   filed again. An issue holds the keys of the rows it lists (about 200 fit): the next night tests
+   the files of the others again.
+4. **A file is carried until a night finishes it**: one that did not fit, one the box did
+   not finish, or one whose shard failed (a build error, or a runner that died). After 7 days one issue
+   names it ("Mutation testing: files no night has finished"), which the nights keep and close. The
+   base moves on, unless no shard reported or an issue was refused: then the next night tests the whole
+   window again.
 
-Only `development`'s nights file issues and move the base: a Run workflow of nightly.yml on another branch
+Only `development`'s nights file issues and move the base: a Run workflow of mutants.yml on another branch
 files nothing. A night with more than 300 new survivors files them as one issue.
 
 **A shard that dies is not a time-box problem.** `The runner has received a shutdown signal` well
@@ -176,7 +178,7 @@ is capped as well (`MUTANTS_RUSTC_AS_MB`, 6144, `scripts/ci/mutants-rustc-wrappe
 `const fn` can loop in the compiler, and its failed build makes it unviable. By hand, pass
 `--cap-lints false`, under which rustc's `long_running_const_eval` lint stops such a mutant. The shard
 log names every outcome (`--caught --unviable`) and prints memory and disk every five minutes, so a
-lost shard still shows how far it got. The report recovers either way, because the base stays put.
+lost shard still shows how far it got. The report recovers either way: the shard's files are carried.
 
 **A shard is red only for its own error, and the step is a script.** The step is
 `scripts/ci/mutants-shard.sh`, whose every exit `tests/test_ci/test_mutants_shard.py` runs against a
@@ -202,9 +204,8 @@ If one keeps overrunning, check its seed or measured cost, not the box.
 
 ### Spec gaps: the proved functions' night
 
-The nightly's `mutants` jobs leave out the functions Verus proves (`exclude-args`). A second set
-of jobs, `spec-gaps-plan`, `spec-gaps` and `spec-gaps-report`, mutates exactly those (`plan --kind
-spec`, `exclude-args --select`, `report --kind spec`) on its own base (`spec-gaps-state`), shards
+The tests' shards leave out the functions Verus proves (`exclude-args`). The matrix's kind `spec`
+mutates exactly those (`plan --kind spec`, `exclude-args --select`, `report --kind spec`) on its own base (`spec-gaps-state`), shards
 and time box (#4122). Its oracle is not the tests alone: cargo-mutants runs as `cargo-mutants
 mutants` with `$CARGO` set to `scripts/ci/mutants-spec-cargo.sh`, which runs the proof of the
 mutated crate (`cargo run -p xtask-verus -- -p <crate>`) before the tests. A mutant that no
@@ -350,14 +351,17 @@ pull requests back for hours, and the nightly (section 4) mutates every night's 
 files what survives. The bar for the tests does not move: write them to kill mutants in the first
 place (the habits below), so the nightly files nothing.
 
-An author may still run it by hand on one function they doubt (section 3, minutes with `-F`):
+An author may still run it by hand before the merge, on the whole change or on one function they
+doubt:
 
 ```bash
-git diff origin/development... -- '*.rs' > /tmp/change.diff
-cargo mutants --in-place --cap-lints false --in-diff /tmp/change.diff -p <crate> -F '<fn>'
+scripts/mutants-check.sh --list                   # the mutants the nightly would run: builds nothing
+scripts/mutants-check.sh -p <crate> -F '<fn>'     # minutes; without arguments, all of them
 ```
 
-Optional, and never a reason to hold a merge: what it misses, the nightly files.
+[`scripts/mutants-check.sh`](../../../scripts/mutants-check.sh) is cargo-mutants on the committed
+diff against development with the nightly's own exclusions. Expect about one mutant per ten new
+production lines. Optional, and never a reason to hold a merge: what it misses, the nightly files.
 
 ### Write the tests to kill mutants in the first place
 
@@ -385,8 +389,8 @@ So, while writing the code, for each function you add or change:
    bytes, and zero where an underflow would panic.
 5. **A checker must be seen to fail.** Validators, lints and every check a user runs: a test
    with a known-bad input that asserts it is **reported**, beside the known-good one. A check that
-   can become `Ok(())` unnoticed finds nothing. The fuzz harness's oracles are not mutated
-   (section 2, "What is not mutated"); their review asks the same question: name the bug each
+   can become `Ok(())` unnoticed finds nothing. The fuzz crates are not mutated
+   (section 2, "What is not mutated"); an oracle's review asks the same question: name the bug each
    check catches.
 6. **Generators make their choices with `choose!` and `dispatch!`, and a census holds them.**
    A choice written as `match d.below(4) { 0 => …, _ => … }` gives one mutant per arm that no
@@ -399,7 +403,7 @@ So, while writing the code, for each function you add or change:
    holding and failing (a guard mutated to `true` still takes its arm; only its never failing
    shows it), or any site never reached, naming its line. A test of the crate
    (`every_file_that_chooses_has_a_census`) fails a file of `generate/` that chooses without a
-   census. A guard the seeds never make fail (a depth limit) needs draws that drive it: buffers
+   census. The nightly no longer mutates the crate (section 2): the census is what is left to hold it. A guard the seeds never make fail (a depth limit) needs draws that drive it: buffers
    of one repeated byte take the same alternative again and again. Keep the census near a third
    of a second: a few thousand buffers, never a slow test. So:
    - A choice between alternatives is `choose!(self.d; 12 => …, 2 if guard => …, else 1 => …)`,
@@ -475,7 +479,7 @@ So, while writing the code, for each function you add or change:
   in progress because a hook reported uncommitted changes.
 - Reading `Found 0 mutants` (a filter that matched nothing) as a clean run.
 - Expecting mutants in proved code: cargo-mutants does not mutate inside `verus!` (a macro), and
-  the functions that moved out of it as `#[verus_spec]` (`cargo xtask verus-migrate`, #4116) are
+  the functions that moved out of it as `#[verus_spec]` (#4116) are
   excluded by name: the nightly's plan and shards pass `scripts/ci/nightly_mutants.py
   exclude-args`, one `--exclude-re` per file, generated from the `#[verus_spec]` and
   `#[verus_verify]` functions of the crates `xtask/verus.toml` lists (an `external_body` one is
@@ -492,4 +496,4 @@ So, while writing the code, for each function you add or change:
 - A census that hands nothing (or a summary, a count) to `written.add`: the digest pins only what
   it is given.
 - Re-pinning a census's digest in a pull request that means to keep what the generator writes.
-- A test written to a row in the fuzz targets' oracles: they are not mutated (section 2).
+- A test written to a row in `xtask` or a fuzz crate: they are not mutated (section 2).

@@ -9,6 +9,7 @@
 //! back every saved search that calls it on that tenant, directly or through
 //! another macro, for the run (`splunk_macro_failed`).
 
+use super::verdict::RowStatus;
 use opentide_connectors::splunk::Splunk;
 use opentide_connectors::splunk::macros::{
     self as wire, MacroAction, MacroDeploy, MacroFinish, MacroOutcome, Retire, StateChange,
@@ -334,7 +335,7 @@ fn search_failed_on(results: &[RuleResult], tenant: &str) -> bool {
         result.platform == PLATFORM
             && result.tenant.as_deref() == Some(tenant)
             && result.splunk_macro.is_none()
-            && result.status == "failed"
+            && result.status == RowStatus::Failed
     })
 }
 
@@ -427,9 +428,10 @@ fn owned_change(item: &Item, outcome: &MacroOutcome) -> Option<StateChange> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::verdict::RowStatus;
     use super::{MacroRow, PLATFORM, RuleResult, search_failed_on};
 
-    fn result(platform: &str, tenant: &str, status: &'static str, macro_row: bool) -> RuleResult {
+    fn result(platform: &str, tenant: &str, status: RowStatus, macro_row: bool) -> RuleResult {
         let mut result = RuleResult::new(platform, Some(tenant), "id", "name");
         result.status = status;
         if macro_row {
@@ -445,23 +447,23 @@ mod tests {
     #[test]
     fn only_a_failed_saved_search_of_the_tenant_counts() {
         assert!(search_failed_on(
-            &[result(PLATFORM, "a", "failed", false)],
+            &[result(PLATFORM, "a", RowStatus::Failed, false)],
             "a"
         ));
         assert!(!search_failed_on(
-            &[result(PLATFORM, "a", "failed", true)],
+            &[result(PLATFORM, "a", RowStatus::Failed, true)],
             "a"
         ));
         assert!(!search_failed_on(
-            &[result("elastic", "a", "failed", false)],
+            &[result("elastic", "a", RowStatus::Failed, false)],
             "a"
         ));
         assert!(!search_failed_on(
-            &[result(PLATFORM, "b", "failed", false)],
+            &[result(PLATFORM, "b", RowStatus::Failed, false)],
             "a"
         ));
         assert!(!search_failed_on(
-            &[result(PLATFORM, "a", "deployed", false)],
+            &[result(PLATFORM, "a", RowStatus::Deployed, false)],
             "a"
         ));
         assert!(!search_failed_on(&[], "a"));

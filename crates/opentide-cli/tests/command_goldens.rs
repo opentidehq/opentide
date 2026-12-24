@@ -9,10 +9,13 @@
     reason = "a test helper: a broken recording is a failure"
 )]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
 #[path = "common/replay.rs"]
 mod replay;
+use cli::Cli;
 
 /// A case's root is named and placed as the retired `cargo xtask golden
 /// check` placed it (`/tmp/golden-XXXXXX`): a frame wraps a message by the
@@ -48,37 +51,17 @@ fn a_case_root_is_as_long_as_the_golden_checks() {
 /// stderr.
 #[test]
 fn a_watch_shows_a_pass_and_ctrl_c_exits_0() {
-    use opentide_cli::env::Env;
-    use opentide_cli::logging::Sink;
-    use opentide_cli::{Host, run};
-    use std::sync::{Arc, Mutex};
     let scratch = tempfile::tempdir().unwrap();
     let ws = std::fs::canonicalize(scratch.path()).unwrap().join("ws");
     replay::fixture("tide-corpus-typo", &ws);
     let interrupt = opentide_cli::app::Interrupt::default();
     interrupt.request();
-    let sink: Sink = Arc::new(Mutex::new(replay::Buffer::default()));
-    let host = Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: sink,
-        cwd: Some(ws.clone()),
-        width: None,
-        interrupt,
-    };
-    let argv: Vec<String> = ["validate", "--watch"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    let env = Env::from_pairs(
-        isolate::env()
-            .into_iter()
-            .chain([("HOME".to_owned(), ws.display().to_string())]),
-    );
-    let (mut out, mut err) = (Vec::new(), replay::Buffer::default());
-    let code = run(&argv, &env, &host, &mut out, &mut err);
-    let stdout = String::from_utf8(out).unwrap();
+    let ran = Cli::at(&ws)
+        .env("HOME", ws.display().to_string())
+        .interrupt(&interrupt)
+        .without_log()
+        .run(&["validate", "--watch"]);
+    let (code, stdout) = (ran.code, ran.stdout);
     assert_eq!(code, 0, "{stdout}");
     assert!(
         stdout.starts_with("error[vocab_unknown]: \"high\" is not an alert severity value\n"),
@@ -88,37 +71,14 @@ fn a_watch_shows_a_pass_and_ctrl_c_exits_0() {
         stdout.contains("\n✗ 1 error in 1 file · 1 fixable with --fix · 12 objects checked · "),
         "{stdout}"
     );
-    assert!(err.0.lock().unwrap().is_empty());
+    assert_eq!(ran.stderr, "");
 }
 
 /// Runs `words` in-process at `ws` (not a terminal); the exit code and
 /// stdout.
 fn run_at(ws: &std::path::Path, words: &[&str]) -> (i32, String) {
-    use opentide_cli::env::Env;
-    use opentide_cli::logging::Sink;
-    use opentide_cli::{Host, run};
-    use std::sync::{Arc, Mutex};
-    let sink: Sink = Arc::new(Mutex::new(replay::Buffer::default()));
-    let host = Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: sink,
-        cwd: Some(ws.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
-    let home = ws.with_file_name("home");
-    std::fs::create_dir_all(&home).unwrap();
-    let env = Env::from_pairs(
-        isolate::env()
-            .into_iter()
-            .chain([("HOME".to_owned(), home.display().to_string())]),
-    );
-    let (mut out, mut err) = (Vec::new(), replay::Buffer::default());
-    let code = run(&argv, &env, &host, &mut out, &mut err);
-    (code, String::from_utf8(out).unwrap())
+    let ran = Cli::at(ws).home().run(words);
+    (ran.code, ran.stdout)
 }
 
 /// The tide corpus with one rule's `response` on one line, where the

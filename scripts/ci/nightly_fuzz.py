@@ -24,9 +24,11 @@ workflow adds around it. Nothing here runs on a pull request.
             With `--weekly` it plans the weekly deep run instead (#2782): the
             six `deep` targets of this week's row of `xtask/fuzz.toml`'s
             `[weekly] rotation` and the `weekly.long` targets, one shard each.
-    report  Reads the shards' triage files and opens one issue per crash
-            signature no open issue holds (a hidden marker in the body), with the
-            signature, the target, the reproducer and the input as base64,
+    report  Reads the shards' triage files and opens one issue per fault
+            no open issue holds (a hidden marker in the body): the crashes of a
+            target that fail the same check, or panic at the same place, are one.
+            It has the signature, the target, the reproducer and the input as
+            base64, and the same of the fault's other crashes,
             labelled `area:fuzzing` and `bug`. `--dry-run` prints the issues it
             would file and files nothing; `--file-issues` files them.
     reach   Replays the merged corpus under `cargo llvm-cov` (`cargo xtask
@@ -100,6 +102,14 @@ INLINE_BYTES = 12_000
 SIGNATURE_CHARS = 500
 MESSAGE_CHARS = 2_000
 LOCATION_CHARS = 200
+#: The most other crashes of a fault an issue or a comment shows, and the most of the
+#: message and the input (base64) of each.
+OTHERS = 10
+OTHER_MESSAGE_CHARS = 500
+OTHER_INPUT_CHARS = 1_000
+#: The check a crash's message names first: the harness's `[check] …`, or, for a
+#: rewritten query, `[rewrite/finding's code] …`.
+CHECK = re.compile(r"\[([a-z0-9_]+)(?:/[a-z0-9_]+)?\] ")
 #: The title's longest message.
 TITLE_MESSAGE = 90
 
@@ -402,7 +412,7 @@ def plan(args: argparse.Namespace, run_gh: Run = gh) -> int:
 
 
 #: A built xtask to run in place of `cargo xtask`, which compiles xtask first (about 200 s on a
-#: runner, every command): the PR tier restores the binary and sets this (#2978).
+#: runner, every command; #2978).
 XTASK_BINARY_VAR = "OPENTIDE_XTASK"
 
 
@@ -443,6 +453,10 @@ def shard(args: argparse.Namespace, call: Callable[..., int] | None = None) -> i
     chosen = next(s for s in shards if s["name"] == args.shard)
     carried = args.carried if args.carried and args.carried.is_dir() else None
     runner = call or _call
+    # Uploaded with the triage, so that the report finds a folder when a shard ran, crash
+    # or not: without one, the triage was lost (`report`).
+    (args.work / "triage").mkdir(parents=True, exist_ok=True)
+    (args.work / "triage" / f"{args.shard}.ran").write_text("", encoding="utf-8")
     failed: list[str] = []
     for target in chosen["targets"]:
         commands = shard_commands(chosen, target, args.work, carried)
@@ -458,10 +472,7 @@ def shard(args: argparse.Namespace, call: Callable[..., int] | None = None) -> i
             failed.append(f"{target}: run exited {code}")
         keep_stats(chosen, target, out, args.work)
         corpus = out / "corpus"
-        # A plan may skip the minimising (`"cmin": false`): the PR tier keeps no corpus, and `cmin`
-        # on the carried one took 140-280 s of a 120 s run (#2978).
-        minimise = chosen.get("cmin", True)
-        if minimise and corpus.is_dir() and any(corpus.iterdir()) and runner(commands["cmin"]) != 0:
+        if corpus.is_dir() and any(corpus.iterdir()) and runner(commands["cmin"]) != 0:
             # The unminimised corpus is better than none.
             failed.append(f"{target}: cmin failed")
             shutil.copytree(corpus, args.work / "corpus" / target, dirs_exist_ok=True)
@@ -662,17 +673,21 @@ def _planned_targets(plan: Path | None) -> set[str]:
 
 
 def throughput(args: argparse.Namespace) -> int:
-    """Write the table and warn for each target below its floor, without one, or unjudged.
+    """Write the table and warn for each target below its floor or mostly loading.
 
-    Never a failure: whatever the figures hold, the exit code is 0.
+    Exit 1 when a target was not fuzzed: a planned one without figures, one that fuzzed for
+    0 seconds, no figures at all, or a plan that cannot be read. A slow target only warns.
     """
     problems: list[str] = []
     rows = read_throughput(args.stats, problems)
+    failed: list[str] = []
     try:
         planned = _planned_targets(args.plan)
     except (OSError, ValueError, KeyError, TypeError) as error:
         problems.append(f"the plan: {type(error).__name__}: {error}")
         planned = set()
+    if args.plan is not None and not planned:
+        failed.append("the plan names no target that can be read")
     seen = {row.target for row in rows}
     # An unreadable `<target>.json` is already in `problems`: not also missing.
     broken = {p.split(".json:", 1)[0] for p in problems if ".json:" in p}
@@ -691,14 +706,23 @@ def throughput(args: argparse.Namespace) -> int:
                 f"{row.fuzz_seconds:,.0f} s of {row.run_seconds:,.0f} s: the rest went to "
                 "loading the corpus, so its rate rests on little fuzzing\n"
             )
-    for target in missing:
-        sys.stdout.write(
-            f"::warning title=Fuzz target without figures::{target} left no figures: "
-            "its run did not finish\n"
-        )
     for problem in problems:
         sys.stdout.write(f"::warning title=Unreadable fuzz figures::{problem}\n")
-    return 0
+    failed += [
+        f"{target} left no figures: its run did not finish" for target in sorted(planned - seen)
+    ]
+    failed += [
+        f"{row.target} fuzzed for 0 seconds"
+        for row in rows
+        if (row.seconds if row.fuzz_seconds is None else row.fuzz_seconds) <= 0
+        # A crash while loading uses the restarts up: `report` files that crash.
+        and row.ended != "restarts"
+    ]
+    if not rows and not planned:
+        failed.append("no figures from any target")
+    for line in failed:
+        sys.stdout.write(f"::error title=Fuzz target not fuzzed::{line}\n")
+    return 1 if failed else 0
 
 
 # --- Crash issues --------------------------------------------------------------
@@ -726,37 +750,60 @@ class Crash:
         )  # fmt: skip
 
     @property
+    def fault(self) -> str:
+        """What failed, whatever the input was: the check the message names, else the
+        place of the panic, else the signature.
+
+        A signature holds the text around the failure, so one fault has as many as it
+        has inputs: 14 of the 17 issues of 2026-12-24 were four faults.
+        """
+        if check := CHECK.match(self.message):
+            return f"check {check[1]}"
+        if self.kind == "panic" and self.location:
+            return f"panic {self.location}"
+        return self.signature
+
+    @property
     def key(self) -> str:
-        """The marker's value: 16 hex digits of the signature and the target."""
-        return hashlib.sha256(f"{self.target}\0{self.signature}".encode()).hexdigest()[:16]
+        """The marker's value: 16 hex digits of the fault and the target."""
+        return hashlib.sha256(f"{self.target}\0{self.fault}".encode()).hexdigest()[:16]
 
 
-def read_triage(folder: Path) -> list[Crash]:
-    """The crashes of every `triage/<target>.json` under `folder`, one per (target, signature).
+def read_triage(folder: Path, problems: list[str] | None = None) -> list[Crash]:
+    """The crashes of every `triage/<target>.json` under `folder`, one per (target, signature):
+    several can be one fault (`Crash.key`).
 
     A report that cannot be read (a shard stopped while writing it) or an entry without
-    the fields of one is skipped with an `::error::`, so one bad file hides no other crash.
+    the fields of one is skipped with an `::error::` and named in `problems`, so one bad
+    file hides no other crash and the caller can still fail.
     """
-    found: dict[str, Crash] = {}
+
+    def bad(what: str) -> None:
+        sys.stdout.write(f"::error::{what}\n")
+        if problems is not None:
+            problems.append(what)
+
+    found: dict[tuple[str, str], Crash] = {}
     for report in sorted(folder.glob("**/*.json")):
-        text = report.read_text(encoding="utf-8").strip()
-        if not text:
-            continue
         try:
-            data = json.loads(text)
-        except json.JSONDecodeError as error:
-            sys.stdout.write(f"::error::{report}: not JSON ({error})\n")
+            text = report.read_text(encoding="utf-8").strip()
+            data = json.loads(text) if text else None
+        except (OSError, ValueError) as error:
+            bad(f"{report}: not JSON ({error})")
             continue
         if not isinstance(data, list):
-            continue  # a crash's own `<name>.json` sidecar, not a report
+            # Below a target's folder: a crash's own `<name>.json` sidecar, not a report.
+            if report.parent == folder:
+                bad(f"{report}: not a triage report (empty, or not a list)")
+            continue
         for entry in data:
             try:
                 # The minimised input is written under `triage/<target>/` beside the report.
                 crash = Crash.from_json(entry, report.parent / report.stem)
             except (KeyError, TypeError) as error:
-                sys.stdout.write(f"::error::{report}: an entry without {error}\n")
+                bad(f"{report}: an entry without {error}")
                 continue
-            found.setdefault(crash.key, crash)
+            found.setdefault((crash.target, crash.signature), crash)
     return list(found.values())
 
 
@@ -782,7 +829,7 @@ def known_issues(run_gh: Run, repo: str, pattern: re.Pattern[str] = MARKER) -> d
 
 
 def known_keys(run_gh: Run, repo: str) -> set[str]:
-    """The signatures of every open issue labelled `area:fuzzing`."""
+    """The fault keys of every open issue labelled `area:fuzzing`."""
     return set(known_issues(run_gh, repo))
 
 
@@ -812,8 +859,35 @@ def _fence(text: str, language: str = "") -> str:
     return f"{ticks}{language}\n{text}\n{ticks}"
 
 
-def render_issue(crash: Crash, run_url: str) -> tuple[str, str]:
-    """The title and the body of a crash's issue."""
+def by_fault(crashes: Sequence[Crash]) -> list[list[Crash]]:
+    """`crashes` with those of one fault together, those that reproduce first."""
+    faults: dict[str, list[Crash]] = {}
+    for crash in crashes:
+        faults.setdefault(crash.key, []).append(crash)
+    return [sorted(fault, key=lambda crash: not crash.reproduces) for fault in faults.values()]
+
+
+def render_others(crashes: Sequence[Crash]) -> str:
+    """The message and the input of each of `crashes`, the first `OTHERS` of them."""
+    parts = []
+    for crash in crashes[:OTHERS]:
+        parts.append(_fence(capped(crash.message, OTHER_MESSAGE_CHARS)))
+        data = crash.minimised.read_bytes() if crash.minimised.is_file() else b""
+        encoded = base64.b64encode(data).decode()
+        if data and len(encoded) <= OTHER_INPUT_CHARS:
+            parts.append(f"Input, base64: `{encoded}`")
+        else:
+            name = crash.minimised.name.replace("`", "'")
+            parts.append(f"The input is `{name}` in the run's `fuzz-triage-*` artifact.")
+        if not crash.reproduces:
+            parts.append("It passed on a second run: flaky or timing.")
+    if len(crashes) > OTHERS:
+        parts.append(f"{len(crashes) - OTHERS} more are in the run's `fuzz-triage-*` artifact.")
+    return "\n\n".join(parts)
+
+
+def render_issue(crash: Crash, run_url: str, others: Sequence[Crash] = ()) -> tuple[str, str]:
+    """The title and the body of a fault's issue: its first crash, then the `others`."""
     data = crash.minimised.read_bytes() if crash.minimised.is_file() else None
     encoded = base64.b64encode(data).decode() if data is not None else ""
     wrapped = "\n".join(encoded[i : i + 76] for i in range(0, len(encoded), 76))
@@ -841,6 +915,12 @@ def render_issue(crash: Crash, run_url: str) -> tuple[str, str]:
             f"cargo xtask fuzz replay {crash.target} --dir repro"
         )
     )
+    also = (
+        f"The same check or place failed on {len(others)} more inputs. They can still have "
+        f"another cause, so replay each one:\n\n{render_others(others)}\n\n"
+        if others
+        else ""
+    )
     body = f"""The nightly fuzzing found a failure no open issue holds.
 
 | | |
@@ -864,7 +944,7 @@ Reproduce (Linux, from a checkout):
 
 {_fence(reproduce, "sh")}
 
-Fix it as the epic's findings rule says: a unit test that names the fault, the input moved to
+{also}Fix it as the epic's findings rule says: a unit test that names the fault, the input moved to
 `crates/opentide-fuzz/regressions/{crash.target}/`, and no entry for it left in `known.toml`.
 
 Part of {EPIC}.
@@ -898,15 +978,22 @@ def report(args: argparse.Namespace, run_gh: Run = gh) -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     run_url = f"{server}/{repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
-    crashes = read_triage(args.triage)
+    problems: list[str] = []
+    crashes = read_triage(args.triage, problems)
+    if not args.triage.is_dir():
+        problems.append(f"{args.triage}: no triage folder, though the shards ran")
+        sys.stdout.write(f"::error::{problems[-1]}\n")
     # A dry run never writes, whatever else is asked.
     filing = bool(args.file_issues) and not args.dry_run
     known = known_issues(run_gh, repo) if filing or args.known else {}
-    new = [c for c in crashes if c.key not in known]
-    lines = [f"### Fuzz crashes: {len(crashes)} signatures, {len(new)} new\n\n"]
+    faults = by_fault(crashes)
+    new = [fault for fault in faults if fault[0].key not in known]
+    lines = [
+        f"### Fuzz crashes: {len(crashes)} signatures of {len(faults)} faults, {len(new)} new\n\n"
+    ]
     failures = 0
-    for crash in new:
-        title, body = render_issue(crash, run_url)
+    for first, *others in new:
+        title, body = render_issue(first, run_url, others)
         if filing:
             try:
                 ensure_labels(run_gh, repo)
@@ -920,18 +1007,25 @@ def report(args: argparse.Namespace, run_gh: Run = gh) -> int:
             lines.append(f"- would file: {title}\n")
             if args.dry_run:
                 sys.stdout.write(f"\n===== {title}\n{body}\n")
-    for crash in crashes:
+    for fault in faults:
+        crash = fault[0]
         if crash.key in known:
             number = known[crash.key]
             if filing:
+                seen = f"Seen again in {run_url}, on:\n\n{render_others(fault)}"
                 try:
-                    comment_on(run_gh, repo, number, f"Seen again in {run_url}.")
+                    comment_on(run_gh, repo, number, seen)
                 except subprocess.CalledProcessError as error:
                     failures += 1
                     sys.stdout.write(f"::error::commenting on #{number}: {error}\n")
             lines.append(f"- known (#{number}): {title_of(crash)}\n")
+    if problems:
+        lines.append(
+            "\n**Crashes may be lost, from triage that could not be read:**\n\n"
+            + "".join(f"- {p}\n" for p in problems)
+        )
     summarise("".join(lines))
-    return 1 if failures else 0
+    return 1 if failures or problems else 0
 
 
 # --- Reach over the merged corpus ----------------------------------------------
@@ -1055,7 +1149,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     rating = commands.add_parser("throughput", help="inputs a second per target against its floor")
     rating.add_argument("--stats", type=Path, required=True, help="the shards' stats artifacts")
     rating.add_argument("--plan", type=Path, help="the plan, to name targets with no figures")
-    reporting = commands.add_parser("report", help="open an issue per new crash signature")
+    reporting = commands.add_parser("report", help="open an issue per new fault")
     reporting.add_argument("--triage", type=Path, required=True)
     reporting.add_argument("--file-issues", action="store_true")
     reporting.add_argument("--dry-run", action="store_true", help="print the issues, file none")

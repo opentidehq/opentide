@@ -141,6 +141,19 @@ pub enum Style {
     /// `limit=` asks for, Falcon's own page size, whatever `size` says) with
     /// `meta.pagination.total`, then each batch read by `ids=`.
     FalconOffset,
+    /// Datadog's rules: the page `page[number]=` (from 0) of `page[size]=`
+    /// rules, whatever `size` says, with `meta.page.total_count`.
+    DatadogRules,
+    /// Graylog's event definitions: the page `page=` (from 1) of `per_page=`
+    /// definitions, whatever `size` says, with `pagination.total`; any other
+    /// path is a definition the server does not have.
+    GraylogDefinitions,
+    /// GravityZone's `getCustomRulesList`: a JSON-RPC call with
+    /// `params.page` (from 1), answered with `pagesCount` and `total`.
+    GravityZoneRules,
+    /// HarfangLab's YARA files: Django REST Framework's `count`, `next`
+    /// (`page=<k>`, from 1) and `results`.
+    HarfangLabFiles,
 }
 
 /// What the link after the second page is.
@@ -361,6 +374,10 @@ fn page(paged: &Paged, request: &Request) -> Response {
         Style::Offset => offset_page(paged, request),
         Style::StarCursor => (200, star_page(paged, request.url())),
         Style::FalconOffset => (200, falcon_page(paged, request.url())),
+        Style::DatadogRules => (200, datadog_rules_page(paged, url)),
+        Style::GraylogDefinitions => graylog_page(paged, url),
+        Style::GravityZoneRules => (200, gravityzone_page(paged, request)),
+        Style::HarfangLabFiles => (200, harfanglab_page(paged, url)),
     };
     response(
         status,
@@ -470,6 +487,110 @@ fn falcon_page(paged: &Paged, url: &url::Url) -> Vec<u8> {
     let to = from.saturating_add(ask("limit")).min(total);
     let ids = paged.ids.get(from..to).unwrap_or_default();
     serde_json::json!({"resources": ids, "meta": {"pagination": {"total": total}}})
+        .to_string()
+        .into_bytes()
+}
+
+/// The number under *key* in the query of *url*, or *otherwise*.
+fn asked(url: &url::Url, key: &str, otherwise: usize) -> usize {
+    url.query_pairs()
+        .find(|(name, _)| name == key)
+        .and_then(|(_, value)| value.parse().ok())
+        .unwrap_or(otherwise)
+}
+
+/// The ids of page *number* (from 0) of *size* ids.
+fn slice(paged: &Paged, number: usize, size: usize) -> &[String] {
+    let from = number.saturating_mul(size).min(paged.ids.len());
+    let to = from.saturating_add(size).min(paged.ids.len());
+    paged.ids.get(from..to).unwrap_or_default()
+}
+
+/// Datadog's page of rules: each a custom one with its id, and the total.
+fn datadog_rules_page(paged: &Paged, url: &url::Url) -> Vec<u8> {
+    let ids = slice(
+        paged,
+        asked(url, "page[number]", 0),
+        asked(url, "page[size]", 10),
+    );
+    let data: Vec<Value> = ids
+        .iter()
+        .map(|id| serde_json::json!({"id": id, "isDefault": false, "tags": [id]}))
+        .collect();
+    serde_json::json!({
+        "data": data, "meta": {"page": {"total_count": paged.ids.len()}},
+    })
+    .to_string()
+    .into_bytes()
+}
+
+/// Graylog's page of event definitions, or its answer for a definition it
+/// does not have (what shows that the token reads every one).
+fn graylog_page(paged: &Paged, url: &url::Url) -> (u16, Vec<u8>) {
+    let last = url.path().rsplit('/').next().unwrap_or_default();
+    if last != "paginated" {
+        let message = format!("Event definition <{last}> doesn't exist");
+        let body = serde_json::json!({"type": "ApiError", "message": message});
+        return (404, body.to_string().into_bytes());
+    }
+    let ids = slice(
+        paged,
+        asked(url, "page", 1).saturating_sub(1),
+        asked(url, "per_page", 15),
+    );
+    let elements: Vec<Value> = ids
+        .iter()
+        .map(|id| serde_json::json!({"id": id, "description": id}))
+        .collect();
+    // The `total` at the top is 0 on Graylog 6.3.5, whatever it holds.
+    let body = serde_json::json!({
+        "total": 0, "elements": elements, "pagination": {"total": paged.ids.len()},
+    });
+    (200, body.to_string().into_bytes())
+}
+
+/// GravityZone's answer to `getCustomRulesList`.
+fn gravityzone_page(paged: &Paged, request: &Request) -> Vec<u8> {
+    let call: Value = request
+        .body()
+        .and_then(|body| serde_json::from_slice(body).ok())
+        .unwrap_or(Value::Null);
+    let page = call
+        .pointer("/params/page")
+        .and_then(Value::as_u64)
+        .and_then(|page| usize::try_from(page).ok())
+        .unwrap_or(1);
+    let size = paged.size.max(1);
+    let items: Vec<Value> = slice(paged, page.saturating_sub(1), size)
+        .iter()
+        .map(|id| serde_json::json!({"id": id, "name": id}))
+        .collect();
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": call.get("id"),
+        "result": {
+            "total": paged.ids.len(), "page": page, "perPage": size,
+            "pagesCount": paged.ids.len().div_ceil(size), "items": items,
+        },
+    })
+    .to_string()
+    .into_bytes()
+}
+
+/// HarfangLab's page of YARA files, naming the next by URL.
+fn harfanglab_page(paged: &Paged, url: &url::Url) -> Vec<u8> {
+    let page = asked(url, "page", 1).max(1);
+    let size = paged.size.max(1);
+    let results: Vec<Value> = slice(paged, page - 1, size)
+        .iter()
+        .map(|id| serde_json::json!({"id": id, "content": "", "source_id": null}))
+        .collect();
+    let next = (page.saturating_mul(size) < paged.ids.len()).then(|| {
+        let mut next = url.clone();
+        next.set_query(Some(&format!("page={}", page + 1)));
+        next.to_string()
+    });
+    serde_json::json!({"count": paged.ids.len(), "next": next, "results": results})
         .to_string()
         .into_bytes()
 }
@@ -1025,6 +1146,51 @@ mod tests {
             sign_in_status(&url("https://crowdstrike.com.invalid/oauth2/token")),
             200
         );
+    }
+
+    #[test]
+    fn a_page_by_number_holds_the_rules_asked_for_and_the_total() {
+        let paged = |style| Paged {
+            ids: (0..5).map(|n| format!("item-{n:03}")).collect(),
+            size: 2,
+            style,
+            link: Link::Honest,
+        };
+        let url = |text: &str| url::Url::parse(text).expect("url");
+
+        let datadog = json_bytes(&datadog_rules_page(
+            &paged(Style::DatadogRules),
+            &url("https://api.invalid/rules?page%5Bsize%5D=3&page%5Bnumber%5D=1"),
+        ));
+        assert_eq!(datadog["data"].as_array().map(Vec::len), Some(2));
+        assert_eq!(datadog["data"][0]["id"], "item-003");
+        assert_eq!(datadog["meta"]["page"]["total_count"], 5);
+
+        let graylog = |text: &str| {
+            let (status, body) = graylog_page(&paged(Style::GraylogDefinitions), &url(text));
+            (status, json_bytes(&body))
+        };
+        let (status, page) = graylog("https://g.invalid/definitions/paginated?page=2&per_page=3");
+        assert_eq!(
+            (status, &page["elements"][0]["id"]),
+            (200, &"item-003".into())
+        );
+        assert_eq!(page["elements"].as_array().map(Vec::len), Some(2));
+        assert_eq!(page["pagination"]["total"], 5);
+        let (status, missing) = graylog("https://g.invalid/definitions/0a");
+        assert_eq!(
+            (status, &missing["message"]),
+            (404, &"Event definition <0a> doesn't exist".into())
+        );
+
+        let files =
+            |text: &str| json_bytes(&harfanglab_page(&paged(Style::HarfangLabFiles), &url(text)));
+        let first = files("https://hl.invalid/yara/");
+        assert_eq!(first["results"][0]["id"], "item-000");
+        assert_eq!(first["next"], "https://hl.invalid/yara/?page=2");
+        let last = files("https://hl.invalid/yara/?page=3");
+        assert_eq!(last["results"].as_array().map(Vec::len), Some(1));
+        assert_eq!((&last["next"], &last["count"]), (&Value::Null, &5.into()));
     }
 
     #[test]

@@ -8,7 +8,7 @@ A value is compared as text: `@network.client.ip:192.168.0.0/16` matches only th
 
 ## Example
 
-```text
+```datadog
 @network.client.ip:192.168.0.0/16
 ```
 

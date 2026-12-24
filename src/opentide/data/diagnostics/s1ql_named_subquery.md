@@ -8,7 +8,7 @@ A query in parentheses stands on the right of `in` (`src.process.user in (event.
 
 ## Example
 
-```text
+```s1ql
 event.type = 'Login'
 | let admins = (event.type = 'Group Creation' | columns src.process.user)
 ```

@@ -25,20 +25,23 @@ use crate::segment::seg;
 use opentide_compile::deploy::texts;
 use opentide_compile::duration::DurationError;
 use opentide_compile::json::{Json, Object};
+use opentide_workspace::state::delete::{self, Clearance, DeletePermit, Identity, Reason};
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
 use crate::answer::Answer;
+use crate::backtest::elastic::is_max_alerts_warning;
 use crate::connector::{
     BoxFuture, LiveCheck, LiveValidator, Platform, Prober, QueryRunner, TenantContext,
     probe_verdict,
 };
 use crate::connector::{
-    DeployError, DeployEvent, DeployFailure, DeployOutcome as ConnectorOutcome, DeployRequest,
-    DeployWarning, Deployer, Operation,
+    Completeness, QueryColumn, QueryOutcome, QueryRequest, Row, TimeWindow, columns_of, flatten,
+    utc_z,
 };
 use crate::connector::{
-    QueryColumn, QueryOutcome, QueryRequest, Row, TimeWindow, columns_of, flatten, utc_z,
+    DeployError, DeployEvent, DeployFailure, DeployOutcome as ConnectorOutcome, DeployRequest,
+    DeployWarning, Deployer, Operation, kept_undeleted,
 };
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient, object_or_none, read_json};
@@ -50,9 +53,6 @@ pub const PLATFORM: &str = "elastic";
 
 /// The Kibana API version every call names.
 pub const API_VERSION: &str = "2023-10-31";
-
-/// `ElasticClient`'s timeout when the caller names none, in seconds.
-pub const DEFAULT_CLIENT_TIMEOUT: u64 = 30;
 
 /// Kibana caps the alerts one rule execution writes.
 pub const MAX_PREVIEW_ALERTS: usize = 1000;
@@ -133,6 +133,7 @@ pub fn update_body(remote: &Json, compiled: &Json, block: &Json) -> Json {
     let mut body = compiled.as_object().cloned().unwrap_or_default();
     let actions = block.get("actions").and_then(Json::as_object).is_some();
     let exceptions = block.get("exceptions").and_then(Json::as_object).is_some();
+    let mut held = Vec::new();
     for key in PRESERVED_FIELDS {
         if body.contains_key(key) {
             continue;
@@ -146,9 +147,10 @@ pub fn update_body(remote: &Json, compiled: &Json, block: &Json) -> Json {
             _ => false,
         };
         if !managed {
-            body.insert(key.into(), value.clone());
+            held.push((key.to_owned(), value.clone()));
         }
     }
+    crate::deploy::body::complete(&mut body, held);
     Json::Object(body)
 }
 
@@ -502,6 +504,9 @@ pub enum Deployed {
     /// A delete found the rule gone already: Kibana's own "rule not found"
     /// (`RULE_GONE`).
     Gone,
+    /// Nothing was sent: it had to be deleted, to go or to change its type,
+    /// and must stay (#4756).
+    Kept(delete::Refusal),
     /// It failed; the rest of the batch goes on.
     Failed {
         /// The log event (`create_elastic_rule_failed`).
@@ -744,16 +749,16 @@ impl Client {
             .await
     }
 
-    /// `delete_rule`: `DELETE` the rule by its `rule_id`.
+    /// `delete_rule`: `DELETE` the rule *permit* is for, by its `rule_id`.
     async fn delete_rule(
         &self,
         cx: TenantContext<'_>,
-        rule_id: &str,
+        permit: DeletePermit,
     ) -> Result<Answer, ConnectorError> {
         self.call(
             cx,
             crate::transport::Method::DELETE,
-            &self.rule_query(rule_id),
+            &self.rule_query(&permit.spend()),
             None,
             true,
         )
@@ -1672,11 +1677,29 @@ impl Elastic {
     /// 503 or 504 in front of Kibana on the lookup or a delete
     /// ([`ConnectorError::Gateway`]): the other rules would only wait on the
     /// same failure. Any other refusal fails the rule ([`Deployed::Failed`]).
+    ///
+    /// The caller answers for the rule deleted, asked for or to change its
+    /// type ([`Clearance::by_caller`]); [`Deployer::deploy`] decides it on
+    /// the request's clearance.
     pub async fn deploy_rule(
         &self,
         cx: TenantContext<'_>,
         rule: &ElasticRule,
         setup_index: &[String],
+    ) -> Result<DeployOutcome, ElasticError> {
+        self.deploy_cleared(cx, rule, setup_index, &Clearance::by_caller())
+            .await
+    }
+
+    /// [`deploy_rule`](Self::deploy_rule), its deletes decided on
+    /// *clearance*: without a permit nothing is sent ([`Deployed::Kept`]).
+    /// The rule's `rule_id` is its uuid, the address opentide derives.
+    async fn deploy_cleared(
+        &self,
+        cx: TenantContext<'_>,
+        rule: &ElasticRule,
+        setup_index: &[String],
+        clearance: &Clearance,
     ) -> Result<DeployOutcome, ElasticError> {
         let client = client(cx)?;
         let rule_id = rule.rule_id.as_str();
@@ -1689,7 +1712,16 @@ impl Elastic {
             warnings: Vec::new(),
         };
         if rule.strategy == Strategy::Deletion {
-            let answer = match client.delete_rule(cx, rule_id).await {
+            let permit = match clearance.permit(rule_id, Identity::Proven) {
+                Ok(permit) => permit,
+                Err(why) => {
+                    return Ok(DeployOutcome {
+                        deployed: Deployed::Kept(why),
+                        warnings: Vec::new(),
+                    });
+                }
+            };
+            let answer = match client.delete_rule(cx, permit).await {
                 Ok(answer) => answer,
                 Err(error @ (ConnectorError::Cancelled | ConnectorError::Unreachable { .. })) => {
                     return Err(error.into());
@@ -1739,16 +1771,17 @@ impl Elastic {
             }
             Err(other) => return Err(other),
         };
-        self.write_rule(cx, &client, rule, warnings).await
+        self.write_rule(cx, &client, (rule, clearance), warnings)
+            .await
     }
 
     /// Creates, replaces or recreates `rule` after its checks raised
-    /// `warnings`.
+    /// `warnings`; one it may not delete (*clearance*) is not recreated.
     async fn write_rule(
         &self,
         cx: TenantContext<'_>,
         client: &Client,
-        rule: &ElasticRule,
+        (rule, clearance): (&ElasticRule, &Clearance),
         warnings: Vec<String>,
     ) -> Result<DeployOutcome, ElasticError> {
         let tenant = cx.tenant.label.tenant.clone();
@@ -1823,7 +1856,13 @@ impl Elastic {
         // What a replace sends: the compiled body completed from the tenant.
         let compiled = update_body(&remote, &compiled, &rule.block);
         if remote.get("type") != compiled.get("type") {
-            let deleted = client.delete_rule(cx, rule_id).await?;
+            // Made again for every change that uses it, disabled or not.
+            let replacing = clearance.clone().on_account_of(Reason::Replaced);
+            let permit = match replacing.permit(rule_id, Identity::Proven) {
+                Ok(permit) => permit,
+                Err(why) => return Ok(with(Deployed::Kept(why))),
+            };
+            let deleted = client.delete_rule(cx, permit).await?;
             if deleted.status != 404
                 && let Some(failed) =
                     write_failed(&deleted, "recreate_elastic_rule_delete_failed", &tenant)?
@@ -2212,16 +2251,9 @@ impl Deployer for Elastic {
                 block: block.clone().unwrap_or(Json::Null),
                 payload,
             };
-            let deployed = match &block {
-                Some(_) => self.deploy_rule(cx, &rule, cx.tenant.list("index")).await,
-                None if rule.strategy == Strategy::Deletion => {
-                    self.deploy_rule(cx, &rule, &[]).await
-                }
-                None => match client(cx) {
-                    Ok(client) => self.write_rule(cx, &client, &rule, Vec::new()).await,
-                    Err(error) => Err(error.into()),
-                },
-            };
+            let deployed = self
+                .sent(cx, &rule, block.is_some(), &request.cleared())
+                .await;
             let outcome = deployed.map_err(|error| elastic_tenant_failure(error, tenant))?;
             let mut warnings: Vec<DeployWarning> = Vec::new();
             if block.is_none() && rule.strategy != Strategy::Deletion {
@@ -2247,6 +2279,10 @@ impl Deployer for Elastic {
                 Deployed::Recreated => "elastic_rule_recreated",
                 Deployed::Deleted => "elastic_rule_deleted",
                 Deployed::Gone => crate::connector::RULE_GONE,
+                Deployed::Kept(why) => {
+                    warnings.push(kept_rule(request, tenant, *why));
+                    crate::connector::RULE_KEPT
+                }
                 Deployed::Failed {
                     event,
                     status,
@@ -2272,12 +2308,11 @@ impl Deployer for Elastic {
                     return Err(DeployError::rule(failure).with_partial(partial));
                 }
             };
-            let mut done = ConnectorOutcome::new(
-                (request.operation != Operation::Delete && outcome.deployed != Deployed::Deleted)
-                    .then(|| request.rule_id.clone()),
-                request.operation,
-            )
-            .with_warnings(warnings);
+            let written = request.operation != Operation::Delete
+                && !matches!(outcome.deployed, Deployed::Deleted | Deployed::Kept(_));
+            let mut done =
+                ConnectorOutcome::new(written.then(|| request.rule_id.clone()), request.operation)
+                    .with_warnings(warnings);
             done.events =
                 vec![DeployEvent::new(event).with_field("rule_id", request.rule_id.as_str())];
             Ok(done)
@@ -2311,7 +2346,55 @@ impl Deployer for Elastic {
 /// The marker tag deploy writes first in every rule's `tags`, exactly.
 const RETIRE_MARKER_TAG: &str = "opentide";
 
+/// The warning of the rule of *request* that stays on *tenant* as it is, for
+/// *why* ([`Deployed::Kept`]): a type change held for production's run says so
+/// (platform-elastic 1.11).
+fn kept_rule(request: &DeployRequest, tenant: &str, why: delete::Refusal) -> DeployWarning {
+    let id = request.rule_id.as_str();
+    if request.operation == Operation::Delete {
+        return kept_undeleted(&format!("nothing was sent: rule {id}"), tenant, why);
+    }
+    if why == delete::Refusal::Production {
+        return DeployWarning::new(
+            opentide_compile::state_plan::SHARD_KEPT,
+            format!(
+                "the type change of rule {id} on tenant {:?} is held until the merge: Kibana \
+                 changes a rule's type only by deleting the rule and creating it again, the rule \
+                 is production's, or may be, and this run cannot persist state, so nothing was \
+                 sent. The production run (--strategy RELEASE on the default branch) makes the \
+                 change after the merge.",
+                tenant.trim()
+            ),
+        );
+    }
+    let what = format!(
+        "nothing was sent: Kibana changes a rule's type only by deleting the rule and creating it \
+         again, and rule {id}"
+    );
+    kept_undeleted(&what, tenant, why)
+}
+
 impl Elastic {
+    /// What sending *rule* came to: with its Elasticsearch checks when its
+    /// body has the *block* they read.
+    async fn sent(
+        &self,
+        cx: TenantContext<'_>,
+        rule: &ElasticRule,
+        block: bool,
+        clearance: &Clearance,
+    ) -> Result<DeployOutcome, ElasticError> {
+        if block {
+            let index = cx.tenant.list("index");
+            return self.deploy_cleared(cx, rule, index, clearance).await;
+        }
+        if rule.strategy == Strategy::Deletion {
+            return self.deploy_cleared(cx, rule, &[], clearance).await;
+        }
+        self.write_rule(cx, &client(cx)?, (rule, clearance), Vec::new())
+            .await
+    }
+
     /// [`Deployer::retire_staged`].
     async fn retire(
         &self,
@@ -2382,8 +2465,13 @@ impl Elastic {
                 "Elastic rule {id} is an Elastic prebuilt rule: not proven opentide's"
             )));
         }
+        // The rule's own uuid, its marker tag read, and no prebuilt rule.
+        let permit = match request.permit(&format!("Elastic rule {id}"), tenant) {
+            Ok(permit) => permit,
+            Err(left) => return Ok(left),
+        };
         let deleted = client
-            .delete_rule(cx, id)
+            .delete_rule(cx, permit)
             .await
             .map_err(DeployError::from)?;
         match deleted.status {
@@ -2482,7 +2570,7 @@ pub fn unchanged(remote: &Json, payload: &Json, disabled: bool, block: &Json) ->
 /// ([`update_body`]).
 pub fn replaced(payload: &Json, disabled: bool) -> Json {
     let mut compiled = payload.as_object().cloned().unwrap_or_default();
-    compiled.insert("enabled".into(), Json::Bool(!disabled));
+    crate::deploy::body::set(&mut compiled, "enabled", Json::Bool(!disabled));
     Json::Object(compiled)
 }
 
@@ -2919,7 +3007,31 @@ fn body<T>(answer: &Answer, tenant: &str, what: &str) -> Result<T, ConnectorErro
 where
     T: DeserializeOwned + Default,
 {
+    if crate::error::refuses_credential(answer.status) {
+        let reason = answer
+            .read::<Refusal>()
+            .and_then(|refusal| refusal.reason(answer))
+            .unwrap_or_else(|| answer.text().chars().take(500).collect());
+        return Err(ConnectorError::authentication(
+            PLATFORM,
+            tenant,
+            Some(answer.status),
+            format!(
+                "Elastic refused the credential for the {what} query on {tenant} (HTTP {}): \
+                 {reason}",
+                answer.status
+            ),
+        ));
+    }
     let Some(read) = answer.read::<T>() else {
+        if answer.status == 200 {
+            return Err(crate::completeness::not_understood(
+                PLATFORM,
+                tenant,
+                format!("Elastic did not answer the {what} query on {tenant} with JSON"),
+                answer.not_json_detail(),
+            ));
+        }
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
@@ -2947,13 +3059,11 @@ where
     Ok(read)
 }
 
-/// What a search answer holds: its `hits`, and whether it `timed_out`.
+/// What a search answer holds: its `hits`.
 #[derive(Default, Deserialize)]
 struct SearchAnswer {
     #[serde(default, deserialize_with = "crate::reply::object")]
     hits: Hits,
-    #[serde(default)]
-    timed_out: Member,
 }
 
 /// The `hits` of a [`SearchAnswer`]: an EQL search's `events` and
@@ -2978,15 +3088,13 @@ struct Sequence {
 }
 
 /// What an ES|QL answer holds: its `columns` that are objects, the lists of
-/// `values` (anything else is no row), and whether it `is_partial`.
+/// `values` (anything else is no row).
 #[derive(Default, Deserialize)]
 struct EsqlAnswer {
     #[serde(default, deserialize_with = "lenient")]
     columns: Vec<Lenient<Option<Obj<EsqlColumn>>>>,
     #[serde(default, deserialize_with = "lenient")]
     values: Vec<Lenient<Option<Vec<Json>>>>,
-    #[serde(default)]
-    is_partial: Member,
 }
 
 /// One column of an ES|QL answer.
@@ -3056,6 +3164,17 @@ fn total(hits: &Hits) -> i64 {
         Some(Json::Int(value)) => *value,
         _ => 0,
     }
+}
+
+/// The answer of a search, which holds the list *member*.
+fn searched(
+    answer: &Answer,
+    tenant: &str,
+    member: &str,
+    row: fn(&serde_json::Value) -> bool,
+) -> Result<serde_json::Value, ConnectorError> {
+    crate::completeness::listing(&answer.body, member, row)
+        .ok_or_else(|| crate::completeness::unanswered(PLATFORM, tenant, "Elastic"))
 }
 
 /// What Elasticsearch answers to a call that names a missing index: an
@@ -3212,15 +3331,18 @@ async fn esql(
             false,
         )
         .await?;
+    // `body` first: a refusal keeps the vendor's reason.
     let body: EsqlAnswer = body(&answer, tenant, "ES|QL")?;
+    let said = searched(&answer, tenant, "/values", serde_json::Value::is_array)?;
     let (columns, rows) = esql_answer(&body);
     let truncated = rows.len() > request.limit;
+    let mut warnings = Vec::new();
     Ok(QueryOutcome {
         columns,
         rows: objects(&rows, request.limit),
         truncated,
-        partial: body.is_partial.get().is_some_and(Json::is_true),
-        warnings: Vec::new(),
+        completeness: crate::completeness::elastic(&said).warn(&mut warnings),
+        warnings,
         vendor_query_id: None,
         sent: (sent != request.text.trim()).then_some(sent),
         language: Some("esql".into()),
@@ -3249,15 +3371,30 @@ async fn eql(
             false,
         )
         .await?;
-    let SearchAnswer { hits, timed_out } = body(&answer, tenant, "EQL")?;
+    let SearchAnswer { hits } = body(&answer, tenant, "EQL")?;
+    let said = searched(
+        &answer,
+        tenant,
+        "/hits/events",
+        serde_json::Value::is_object,
+    )
+    .or_else(|_| {
+        searched(
+            &answer,
+            tenant,
+            "/hits/sequences",
+            serde_json::Value::is_object,
+        )
+    })?;
     let rows = eql_rows(&hits);
+    let mut warnings = Vec::new();
     let kept = objects(&rows, request.limit);
     Ok(QueryOutcome {
         columns: columns_of(&kept),
         truncated: rows.len() > request.limit || exceeds(total(&hits), request.limit),
         rows: kept,
-        partial: timed_out.get().is_some_and(Json::is_true),
-        warnings: Vec::new(),
+        completeness: crate::completeness::elastic(&said).warn(&mut warnings),
+        warnings,
         vendor_query_id: None,
         sent: None,
         language: Some("eql".into()),
@@ -3320,15 +3457,17 @@ async fn lucene(
             false,
         )
         .await?;
-    let SearchAnswer { hits, timed_out } = body(&answer, tenant, "Lucene")?;
+    let SearchAnswer { hits } = body(&answer, tenant, "Lucene")?;
+    let said = searched(&answer, tenant, "/hits/hits", serde_json::Value::is_object)?;
     let rows = hit_rows(&hits);
+    let mut warnings = Vec::new();
     let kept = objects(&rows, request.limit);
     Ok(QueryOutcome {
         columns: columns_of(&kept),
         truncated: rows.len() > request.limit || exceeds(total(&hits), request.limit),
         rows: kept,
-        partial: timed_out.get().is_some_and(Json::is_true),
-        warnings: Vec::new(),
+        completeness: crate::completeness::elastic(&said).warn(&mut warnings),
+        warnings,
         vendor_query_id: None,
         sent: None,
         language: Some("lucene".into()),
@@ -3406,6 +3545,35 @@ fn preview_rows(raised: &Hits) -> Vec<Json> {
         .collect()
 }
 
+/// Whether a preview's alerts, searched as *searched*, may miss matches, and
+/// whether Kibana stopped it at the alert cap, which is `truncated`. Any other
+/// warning in its log makes the answer partial, as the backtest refuses it.
+fn preview_completeness(preview: &Preview, searched: Completeness) -> (Completeness, bool) {
+    let (capped, other): (Vec<String>, Vec<String>) = preview
+        .logs()
+        .flat_map(PreviewLog::warnings)
+        .partition(|said| is_max_alerts_warning(said));
+    let mut why = Vec::new();
+    if preview.is_aborted() {
+        why.push("Kibana aborted the preview before it finished".to_owned());
+    }
+    if !other.is_empty() {
+        why.push(format!(
+            "the rule preview reported warnings: {}",
+            other.join("; ")
+        ));
+    }
+    let completeness = if why.is_empty() {
+        searched
+    } else {
+        if let Completeness::Partial(said) = searched {
+            why.push(said);
+        }
+        Completeness::Partial(why.join("; "))
+    };
+    (completeness, !capped.is_empty())
+}
+
 async fn kuery_preview(
     client: &Client,
     cx: TenantContext<'_>,
@@ -3437,10 +3605,9 @@ async fn kuery_preview(
         ));
     }
     if preview_id.is_empty() {
-        return Err(ConnectorError::refused(
+        return Err(crate::completeness::not_understood(
             PLATFORM,
             tenant,
-            Some(answer.status),
             format!("Kibana returned no preview id on {tenant}"),
             None,
         ));
@@ -3479,10 +3646,12 @@ async fn kuery_preview(
     // that points at another cluster never holds the index: it reads as 0 rows
     // too.
     let alerts_index = format!(".preview.alerts-security.alerts-{}", client.space);
-    let raised = if is_index_not_found(&found, &alerts_index) {
-        Hits::default()
+    let (raised, completeness) = if is_index_not_found(&found, &alerts_index) {
+        (Hits::default(), Completeness::Complete)
     } else {
-        body::<SearchAnswer>(&found, tenant, "preview alerts")?.hits
+        let hits = body::<SearchAnswer>(&found, tenant, "preview alerts")?.hits;
+        let said = searched(&found, tenant, "/hits/hits", serde_json::Value::is_object)?;
+        (hits, crate::completeness::elastic(&said))
     };
     let rows = preview_rows(&raised);
     let mut warnings = vec![
@@ -3494,16 +3663,16 @@ async fn kuery_preview(
             "a preview raises at most {MAX_PREVIEW_ALERTS} alerts"
         ));
     }
-    let aborted = preview.is_aborted.get().is_some_and(Json::is_true);
-    if aborted {
-        warnings.push("Kibana aborted the preview before it finished".into());
-    }
+    let (completeness, capped) = preview_completeness(&preview, completeness);
+    let completeness = completeness.warn(&mut warnings);
     let kept = objects(&rows, request.limit);
     Ok(QueryOutcome {
         columns: columns_of(&kept),
-        truncated: rows.len() > request.limit || (rows.len() >= alerts && alerts <= request.limit),
+        truncated: capped
+            || rows.len() > request.limit
+            || (rows.len() >= alerts && alerts <= request.limit),
         rows: kept,
-        partial: aborted,
+        completeness,
         warnings,
         vendor_query_id: Some(preview_id),
         sent: None,
@@ -4570,9 +4739,14 @@ mod tests {
         answer.status = status;
         match body::<Object>(&answer, "t", "ES|QL") {
             Ok(body) => Ok(Json::Object(body).to_compact()),
-            Err(ConnectorError::Refused {
-                message, detail, ..
-            }) => Err(format!("{message} | {}", detail.unwrap_or_default())),
+            Err(
+                ConnectorError::Refused {
+                    message, detail, ..
+                }
+                | ConnectorError::Inconclusive {
+                    message, detail, ..
+                },
+            ) => Err(format!("{message} | {}", detail.unwrap_or_default())),
             Err(other) => panic!("{other:?}"),
         }
     }

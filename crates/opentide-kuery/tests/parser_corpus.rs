@@ -4,33 +4,17 @@
 //! by the grammar, or by the rules Kibana adds to it (`and(` needs a space),
 //! which the analysis checks, as the corpus gate reads them.
 
+#[path = "../../testdata/corpus_files.rs"]
+mod corpus_files;
+
 use opentide_core::Severity;
 use opentide_kuery::{analyze, debug_roundtrip, parses};
 use opentide_parse::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Every `.kuery` file under `crates/testdata`.
 fn corpus() -> Vec<PathBuf> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|e| e == "kuery") {
-                out.push(path);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
-        &mut out,
-    );
-    out.sort();
-    out
+    corpus_files::corpus("kuery", 30)
 }
 
 /// The query of a corpus file: the `# prod:<rule>` tag on its first line is

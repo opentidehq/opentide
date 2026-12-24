@@ -74,6 +74,7 @@ pub(crate) fn diagnostics(text: &str) -> Vec<Diagnostic> {
                 suggestion: None,
                 object_uuid: None,
                 object_type: None,
+                undeclared: None,
             }
         })
         .collect()

@@ -1,6 +1,7 @@
 //! The repository `docs/usage/tutorial.md` builds (one threat, objective
 //! and rule), made by the Rust `opentide setup` and the tutorial's own YAML:
 //! what the Python UI's tests drove it against.
+//! A test file that includes it includes `common/cli.rs` as `mod cli` too.
 #![allow(dead_code, reason = "each test file uses part of the helpers")]
 #![expect(
     clippy::string_slice,
@@ -8,7 +9,8 @@
 )]
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+
+use crate::cli::Cli;
 
 pub const THREAT: &str = "00000000-0000-4000-8001-000000000001";
 pub const OBJECTIVE: &str = "00000000-0000-4000-8002-000000000001";
@@ -27,19 +29,6 @@ const FILES: [(&str, &str); 3] = [
     (RULE_FILE, "Create `objects/rules/sentinel-kql-rule.yaml`:"),
 ];
 
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// The YAML fence after `heading`, every line ending a `\n`: a checkout
 /// with `core.autocrlf` (Windows) has the tutorial with `\r\n`.
 fn yaml_after(markdown: &str, heading: &str) -> String {
@@ -55,47 +44,21 @@ fn yaml_after(markdown: &str, heading: &str) -> String {
 pub fn tutorial() -> (tempfile::TempDir, PathBuf) {
     let base = tempfile::tempdir().unwrap();
     let repo = base.path().join("tutorial-detections");
-    let argv: Vec<String> = [
-        "setup",
-        "--yes",
-        "--name",
-        "Tutorial Detections",
-        "--org",
-        "Example Corp",
-        "--platform",
-        "sentinel",
-        "--path",
-    ]
-    .iter()
-    .map(|word| (*word).to_owned())
-    .chain(std::iter::once(repo.display().to_string()))
-    .collect();
-    let err = Buffer::default();
-    let host = opentide_cli::Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: Arc::new(Mutex::new(err.clone())),
-        cwd: Some(base.path().to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    // `crate::isolate`: each test binary that lays the tutorial out includes
-    // `common/isolate.rs` too.
-    let env = opentide_cli::env::Env::from_pairs(
-        crate::isolate::env()
-            .into_iter()
-            .chain([("HOME".to_owned(), base.path().display().to_string())]),
-    );
-    let mut out = Vec::new();
-    let code = opentide_cli::run(&argv, &env, &host, &mut out, &mut err.clone());
-    assert_eq!(
-        code,
-        0,
-        "{}{}",
-        String::from_utf8_lossy(&out),
-        String::from_utf8_lossy(&err.0.lock().unwrap())
-    );
+    let ran = Cli::at(base.path())
+        .env("HOME", base.path().display().to_string())
+        .run(&[
+            "setup",
+            "--yes",
+            "--name",
+            "Tutorial Detections",
+            "--org",
+            "Example Corp",
+            "--platform",
+            "sentinel",
+            "--path",
+            &repo.display().to_string(),
+        ]);
+    assert_eq!(ran.code, 0, "{}{}", ran.stdout, ran.stderr);
     write_objects(&repo);
     (base, repo)
 }

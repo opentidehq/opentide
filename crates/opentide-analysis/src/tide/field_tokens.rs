@@ -67,6 +67,25 @@ pub fn platform_field_syntax(platform: PlatformId, field: &[&str]) -> Option<Fie
     }
 }
 
+/// Whether [`platform_field_syntax`] names a field of `platform`'s block.
+const fn has_field_syntax(platform: PlatformId) -> bool {
+    match platform {
+        PlatformId::Graylog | PlatformId::Datadog => true,
+        PlatformId::Sentinel
+        | PlatformId::MicrosoftDefender
+        | PlatformId::Splunk
+        | PlatformId::SentinelOne
+        | PlatformId::Crowdstrike
+        | PlatformId::Harfanglab
+        | PlatformId::CarbonBlackCloud
+        | PlatformId::Elastic
+        | PlatformId::Sysdig
+        | PlatformId::Bitdefender
+        | PlatformId::Exabeam
+        | PlatformId::GoogleSecops => false,
+    }
+}
+
 /// One field's value in the document: the source span it occupies, and the semantic-token spans
 /// inside it.
 #[derive(Debug, Clone)]
@@ -80,8 +99,12 @@ pub(crate) struct FieldTokens {
 /// The tokens of every field of `source`, which loads as `root`, that [`platform_field_syntax`]
 /// names, in source order. A value whose place is not known has none.
 pub(crate) fn field_spans(source: &str, root: Node<'_>) -> Vec<FieldTokens> {
-    // Only these platforms' blocks hold such a field: any other document skips the key pass.
-    if !source.contains("datadog") && !source.contains("graylog") {
+    // Only some platforms' blocks hold such a field: a document that names none of them skips the
+    // key pass.
+    if !PlatformId::ALL
+        .iter()
+        .any(|&platform| has_field_syntax(platform) && source.contains(platform.as_str()))
+    {
         return Vec::new();
     }
     keys_of(source, Some(root))

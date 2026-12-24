@@ -29,6 +29,7 @@ use opentide_connectors::elastic::{esql_with_limit, mask_query};
 use opentide_connectors::harfanglab::{TELEMETRY_SOURCES, parse_telemetry_query};
 use opentide_connectors::sentinel_one::powerquery_with_limit;
 use opentide_connectors::splunk::spl_search;
+use opentide_core::text::foreign_space;
 use opentide_kql::{Exclusion, LetValue, compile_kql_query};
 
 use crate::input::text;
@@ -466,7 +467,14 @@ fn limited_ran(query: &str, limit: usize, kind: Kind) -> Option<Ran> {
         .all(|quote| query.matches(*quote).count() % 2 == 0)
         && query.matches("/*").count() == query.matches("*/").count();
     let well_formed = match language {
-        Some(language) => balanced && oracles::syntax_errors(language, query).is_empty(),
+        // Elasticsearch refuses a form feed and the like. At the start of a
+        // text the engine reads one as a command's name, not as a syntax
+        // error, and the rewriter trims it.
+        Some(language) => {
+            balanced
+                && oracles::syntax_errors(language, query).is_empty()
+                && (language != LanguageId::Esql || foreign_space(query).is_none())
+        }
         None => {
             !query.contains(['\'', '"', '`', '/', '#'])
                 && query
@@ -1426,6 +1434,9 @@ mod tests {
             }
         );
         assert_eq!(ran("FROM t | where a == \"/**/\"", Kind::Esql), all);
+        for query in ["\u{c}]\u{10}", "\u{c}FROM t"] {
+            assert_eq!(ran(query, Kind::Esql), none, "{query:?}");
+        }
         // A control command is kept as written, in KQL alone.
         let control = Ran {
             expected: false,

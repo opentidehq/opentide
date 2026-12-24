@@ -22,6 +22,9 @@ mod isolate;
 #[path = "common/output_schema.rs"]
 mod output_schema;
 
+#[path = "../../testdata/skip.rs"]
+mod skip;
+
 use std::io::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -1513,6 +1516,7 @@ fn a_sentinel_technique_warning_reaches_the_run_once_per_rule() {
             debug: false,
             quiet: false,
             json_lines: true,
+            colour: opentide_cli::render::text::Colour::None,
         },
         sink,
         Redactor::new(Vec::new(), Vec::new()),
@@ -1969,6 +1973,7 @@ fn a_deploy_waits_while_another_holds_the_deployment_state() {
             debug: false,
             quiet: false,
             json_lines: true,
+            colour: opentide_cli::render::text::Colour::None,
         },
         sink,
         Redactor::new(Vec::new(), Vec::new()),
@@ -5089,6 +5094,81 @@ fn a_datadog_rule_that_fails_before_it_is_sent_is_reported_in_its_turn() {
     );
 }
 
+/// #4597: four Datadog rules sent at once, of which the first fails the tenant
+/// (its key is refused), the second is refused and the third fails before it is
+/// sent. The fourth, which the tenant took, is the row that says deployed, with
+/// its own id: none of the rules left out takes its place.
+#[test]
+fn a_datadog_rule_taken_beside_a_tenant_failure_is_reported_under_its_own_name() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, env) = datadog_stand(&server);
+    let broken = DATADOG_BLOCK.replace("notify: [soc]", "notify: [nobody]");
+    let uuid = |at: usize| format!("00000000-0000-4000-8099-0000000000d{at}");
+    let file = |at: usize, name: &str, block: &str| rule(name, &uuid(at), "D.", block);
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[
+            ("a.yaml", file(1, "Unauthorized", DATADOG_BLOCK)),
+            ("b.yaml", file(2, "Refused", DATADOG_BLOCK)),
+            ("c.yaml", file(3, "Broken", &broken)),
+            ("d.yaml", file(4, "Taken", DATADOG_BLOCK)),
+        ],
+    );
+    rt.block_on(async {
+        datadog_listing(&server, serde_json::json!([]), 1).await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules"))
+            .respond_with(|request: &wiremock::Request| {
+                let mut stored: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                let status = match stored["name"].as_str().unwrap() {
+                    "Unauthorized" => 401,
+                    "Refused" => 400,
+                    _ => 200,
+                };
+                stored["id"] = "id-taken".into();
+                stored["version"] = 1.into();
+                wiremock::ResponseTemplate::new(status).set_body_json(if status == 200 {
+                    stored
+                } else {
+                    serde_json::json!({"errors": ["no"]})
+                })
+            })
+            .expect(3)
+            .mount(&server)
+            .await;
+    });
+    let registry = opentide_connectors::builtin();
+    let (sent, _) = deploy(ws.path(), "datadog", &env, &registry, 0);
+    rt.block_on(server.verify());
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    let text = |row: &Json, key: &str| row.get(key).and_then(Json::as_str).map(str::to_owned);
+    let deployed: Vec<_> = results
+        .iter()
+        .filter(|row| text(row, "status").as_deref() == Some("deployed"))
+        .map(|row| (text(row, "name"), text(row, "external_id")))
+        .collect();
+    assert_eq!(
+        deployed,
+        [(Some("Taken".to_owned()), Some("id-taken".to_owned()))],
+        "{results:?}"
+    );
+    assert_eq!(
+        datadog_recorded(ws.path(), &uuid(4)).as_deref(),
+        Some("id-taken")
+    );
+}
+
 /// The id the deployment state records for *uuid* on the Datadog tenant
 /// `eu`, if any.
 fn datadog_recorded(ws: &Path, uuid: &str) -> Option<String> {
@@ -6841,6 +6921,7 @@ async fn graylog_empty_listing(server: &wiremock::MockServer) {
 const GRAYLOG_CREATED: &str = "65f1c0de2a3b4c5d6e7f8091";
 const GRAYLOG_LOST: &str = "65f1c0de2a3b4c5d6e7f0000";
 const GRAYLOG_KEPT: &str = "65f1c0de2a3b4c5d6e7f1111";
+const GRAYLOG_REMOVED: &str = "65f1c0de2a3b4c5d6e7f2222";
 const GRAYLOG_BROKEN: &str = "65f1c0de2a3b4c5d6e7f5000";
 const GRAYLOG_GONE: &str = "65f1c0de2a3b4c5d6e7f6000";
 
@@ -6917,7 +6998,7 @@ fn graylog_logs_records_and_forgets_as_it_deploys() {
                 "e.yaml",
                 removed,
                 graylog_block("REMOVED", "EventID:1"),
-                GRAYLOG_KEPT,
+                GRAYLOG_REMOVED,
             ),
             (
                 "f.yaml",
@@ -9625,8 +9706,11 @@ fn a_promotion_the_run_cannot_undo_fails_the_run() {
     mode(0o555).unwrap();
     let privileged = std::fs::write(rules.join("probe"), "").is_ok();
     mode(0o755).unwrap();
-    if privileged {
-        eprintln!("skipped: this user writes a read-only folder");
+    if !skip::run(
+        !privileged,
+        &["ci.yml:rust-tests"],
+        "a user a read-only folder refuses (not root)",
+    ) {
         return;
     }
     let shut = rules.clone();
@@ -13794,6 +13878,7 @@ fn sysdig_a_pull_request_rename_keeps_the_rule_the_shard_binds() {
             debug: false,
             quiet: false,
             json_lines: true,
+            colour: opentide_cli::render::text::Colour::None,
         },
         sink,
         Redactor::new(Vec::new(), Vec::new()),
@@ -13881,6 +13966,7 @@ fn sysdig_a_pull_request_disable_of_a_renamed_rule_creates_nothing() {
                 debug: false,
                 quiet: false,
                 json_lines: true,
+                colour: opentide_cli::render::text::Colour::None,
             },
             sink,
             Redactor::new(Vec::new(), Vec::new()),
@@ -14081,6 +14167,7 @@ fn sysdig_a_pull_request_rename_taken_back_leaves_a_rule_another_change_holds() 
             debug: false,
             quiet: false,
             json_lines: true,
+            colour: opentide_cli::render::text::Colour::None,
         },
         sink,
         Redactor::new(Vec::new(), Vec::new()),
@@ -14671,6 +14758,7 @@ fn finish_the_merged_rename(
             debug: true,
             quiet: false,
             json_lines: true,
+            colour: opentide_cli::render::text::Colour::None,
         },
         sink,
         Redactor::new(Vec::new(), Vec::new()),
@@ -15093,7 +15181,9 @@ fn sysdig_a_pull_request_rerun_leaves_the_policy_its_record_records() {
 }
 
 /// A pull request rerun finishes the replacement its record holds pending:
-/// rule 42, which the earlier run's rename could not delete, goes.
+/// rule 42, which the earlier run's rename could not delete, goes. The tenant
+/// takes `PREVIEW` alone: on production's, `deploy_unwritten_shard.rs` holds
+/// when a rule no shard binds goes.
 #[test]
 fn sysdig_a_pull_request_rerun_finishes_the_replacement_its_record_holds() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -15105,6 +15195,11 @@ fn sysdig_a_pull_request_rerun_finishes_the_replacement_its_record_holds() {
         uuid,
         r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
     );
+    let config = (ws.path()).join(".opentide/configurations/platforms/sysdig.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let preview = text.replace("[\"PREVIEW\", \"RELEASE\"]", "[\"PREVIEW\"]");
+    assert_ne!(preview, text);
+    std::fs::write(&config, preview).unwrap();
     let events = tempfile::tempdir().unwrap();
     let env = pull_request_env(events.path(), SYSDIG_TOKEN);
     // The first run renames: rule 43 replaces 42, whose delete fails.
@@ -17357,6 +17452,19 @@ impl Default for DerivedRun<'_> {
     }
 }
 
+/// A rule every tip holds: one with no rules folder tells nothing.
+fn bystander() -> (&'static str, String) {
+    (
+        "objects/rules/bystander.yaml",
+        rule(
+            "Bystander",
+            "00000000-0000-4000-8099-0000000004fe",
+            "Another rule.",
+            "  splunk: null\n",
+        ),
+    )
+}
+
 /// [`derived_on_a_release_tenant`], as *run* varies it. A tip file the
 /// pull request's work tree also has (its configuration) is committed at
 /// the tip's text and put back after.
@@ -17407,7 +17515,8 @@ fn derived_run(run: &DerivedRun<'_>) -> (String, String) {
     };
     git(&["init", "-q"]);
     let mut kept = Vec::new();
-    for (file, text) in run.tip {
+    let bystander = bystander();
+    for (file, text) in std::iter::once(&bystander).chain(run.tip) {
         let path = root.join(file);
         kept.push((path.clone(), std::fs::read(&path).ok()));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -17468,6 +17577,7 @@ fn deploy_logged(ws: &Path, args: &Args, env: &Env, registry: &Registry) -> (Sen
             debug: false,
             quiet: false,
             json_lines: true,
+            colour: opentide_cli::render::text::Colour::None,
         },
         Arc::new(Mutex::new(captured.clone())),
         opentide_cli::redact::Redactor::new(Vec::new(), Vec::new()),

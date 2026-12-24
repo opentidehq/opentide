@@ -3429,7 +3429,7 @@ kql_where_not_first warning 6:2-6:108 `where` is not the first operator after th
 197..198 punctuation.bracket
 199..200 operator.pipe
 201..206 keyword
-207..210 operator
+207..210 function.builtin
 210..211 punctuation.bracket
 211..220 function.builtin
 220..221 punctuation.bracket
@@ -3578,7 +3578,7 @@ kql_where_not_first warning 6:2-6:108 `where` is not the first operator after th
 192..193 punctuation.bracket
 194..195 operator.pipe
 196..201 keyword
-202..205 operator
+202..205 function.builtin
 205..206 punctuation.bracket
 206..215 function.builtin
 215..216 punctuation.bracket
@@ -12795,7 +12795,7 @@ kql_render_not_valid warning 0:62-0:125 `render` is not valid in detection queri
 96..103 property
 103..104 punctuation.bracket
 == corpus/kql/sort_operator__invalid.kql
-kql_parse_error error 0:16-0:20 KQL syntax error: expected an expression
+kql_parse_error error 0:16-0:20 KQL syntax error: expected `by`
 0..13 type
 14..15 operator.pipe
 16..20 keyword
@@ -14113,6 +14113,16 @@ kql_parse_error error 0:79-0:91 KQL syntax error: unexpected input after the que
 79..91 variable
 91..92 operator
 92..94 variable
+== oracles/kql/has_any_empty.broken.kql
+kql_parse_error error 0:21-0:22 KQL syntax error: expected an expression
+kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..1 type
+2..3 operator.pipe
+4..9 keyword
+10..11 variable
+12..19 operator
+20..21 punctuation.bracket
+21..22 punctuation.bracket
 == oracles/kql/has_any_list.kql
 0..13 type
 14..15 operator.pipe
@@ -14194,6 +14204,16 @@ kql_parse_error error 0:79-0:91 KQL syntax error: unexpected input after the que
 42..43 punctuation.delimiter
 44..59 string
 59..60 punctuation.bracket
+== oracles/kql/in_empty.broken.kql
+kql_parse_error error 0:16-0:17 KQL syntax error: expected an expression
+kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..1 type
+2..3 operator.pipe
+4..9 keyword
+10..11 variable
+12..14 operator
+15..16 punctuation.bracket
+16..17 punctuation.bracket
 == oracles/kql/in_list.kql
 0..13 type
 14..15 operator.pipe
@@ -14234,6 +14254,123 @@ kql_parse_error error 0:79-0:91 KQL syntax error: unexpected input after the que
 82..83 punctuation.bracket
 84..86 keyword
 87..95 property
+== oracles/kql/keyword_assigned.broken.kql
+kql_parse_error error 0:11-0:18 KQL syntax error: `project` is a keyword; to use it as a name, bracket it as ['project']
+kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..1 type
+2..3 operator.pipe
+4..10 keyword
+11..18 keyword
+19..20 operator
+21..22 number
+== oracles/kql/keyword_assigned.kql
+kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..1 type
+2..3 operator.pipe
+4..10 keyword
+11..16 variable
+17..18 operator
+19..20 number
+20..21 punctuation.delimiter
+22..27 keyword
+28..29 operator
+30..31 number
+31..32 punctuation.delimiter
+33..41 function.builtin
+42..43 operator
+44..45 number
+== oracles/kql/keyword_assigned_option.broken.kql
+kql_parse_error error 0:14-0:18 KQL syntax error: `kind` is a keyword; to use it as a name, bracket it as ['kind']
+kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..1 type
+2..3 operator.pipe
+4..13 keyword
+14..18 variable
+19..20 operator
+21..26 function.builtin
+26..27 punctuation.bracket
+27..28 punctuation.bracket
+== oracles/kql/keyword_called.broken.kql
+kql_parse_error error 1:8-1:13 KQL syntax error: `where` is a keyword of KQL and no function
+0..13 type
+14..15 operator.pipe
+16..21 keyword
+22..27 function
+27..28 punctuation.bracket
+28..35 property
+35..36 punctuation.bracket
+== oracles/kql/keyword_column_declared.broken.kql
+kql_parse_error error 0:10-0:14 KQL syntax error: `long` is a keyword; to use it as a name, bracket it as ['long']
+0..9 keyword
+9..10 punctuation.bracket
+10..14 variable
+16..19 type
+19..20 punctuation.bracket
+20..21 punctuation.bracket
+21..22 number
+22..23 punctuation.bracket
+== oracles/kql/keyword_evaluate.broken.kql
+kql_parse_error error 0:13-0:18 KQL syntax error: `where` is a keyword; to use it as a name, bracket it as ['where']
+kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..1 type
+2..3 operator.pipe
+4..12 keyword
+13..18 function
+18..19 punctuation.bracket
+19..20 variable
+20..21 punctuation.bracket
+== oracles/kql/keyword_let.broken.kql
+kql_parse_error error 0:4-0:9 KQL syntax error: `where` is a keyword; to use it as a name, bracket it as ['where']
+0..3 keyword
+4..9 keyword
+10..11 operator
+12..13 number
+13..14 punctuation.delimiter
+15..16 type
+== oracles/kql/keyword_member.broken.kql
+kql_parse_error error 0:17-0:22 KQL syntax error: `where` is a keyword; to use it as a name, bracket it as ['where']
+kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..1 type
+2..3 operator.pipe
+4..10 keyword
+11..12 variable
+13..14 operator
+15..16 variable
+17..22 property
+== oracles/kql/keyword_member.kql
+kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..1 type
+2..3 operator.pipe
+4..10 keyword
+11..12 variable
+13..14 operator
+15..16 variable
+17..21 property
+== oracles/kql/keyword_project_away.broken.kql
+kql_parse_error error 0:17-0:21 KQL syntax error: `kind` is a keyword; to use it as a name, bracket it as ['kind']
+kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..1 type
+2..3 operator.pipe
+4..16 keyword
+17..21 variable
+== oracles/kql/keyword_project_away_pattern.kql
+kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..1 type
+2..3 operator.pipe
+4..16 keyword
+17..23 variable
+== oracles/kql/keyword_table.kql
+0..5 type
+6..7 operator.pipe
+8..12 keyword
+13..14 number
+== oracles/kql/keyword_union.broken.kql
+kql_parse_error error 0:10-0:15 KQL syntax error: `where` is a keyword; to use it as a name, bracket it as ['where']
+kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..1 type
+2..3 operator.pipe
+4..9 keyword
+10..15 keyword
 == oracles/kql/let_names_as_sources.kql
 0..3 keyword
 4..10 variable
@@ -14486,6 +14623,19 @@ kql_parse_error error 0:54-0:55 KQL syntax error: unexpected input after the que
 22..36 variable
 37..38 operator
 39..54 property
+== oracles/kql/mv_expand_kind_column.kql
+kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..1 type
+2..3 operator.pipe
+4..13 keyword
+14..18 variable
+== oracles/kql/mv_expand_limit_column.broken.kql
+kql_parse_error error 0:14-0:19 KQL syntax error: `limit` is a keyword; to use it as a name, bracket it as ['limit']
+kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..1 type
+2..3 operator.pipe
+4..13 keyword
+14..19 keyword
 == oracles/kql/named_argument.kql
 0..18 function
 18..19 punctuation.bracket
@@ -14516,6 +14666,70 @@ kql_parse_error error 0:54-0:55 KQL syntax error: unexpected input after the que
 38..39 operator
 39..56 property
 56..57 punctuation.bracket
+== oracles/kql/not_as_name.kql
+0..13 type
+14..15 operator.pipe
+16..22 keyword
+23..26 function.builtin
+27..28 operator
+29..36 property
+37..38 operator.pipe
+39..44 keyword
+45..48 function.builtin
+49..51 operator
+52..53 number
+54..55 operator.pipe
+56..60 keyword
+61..63 keyword
+64..67 function.builtin
+== oracles/kql/not_before_call.broken.kql
+kql_parse_error error 1:25-1:28 KQL syntax error: `not` is a function: put what it negates in parentheses, as in `not(Account == "x")`
+0..13 type
+14..15 operator.pipe
+16..21 keyword
+22..29 property
+30..32 operator
+33..34 number
+35..38 keyword
+39..42 operator
+43..50 function.builtin
+50..51 punctuation.bracket
+51..58 property
+58..59 punctuation.bracket
+== oracles/kql/not_call.kql
+0..13 type
+14..15 operator.pipe
+16..21 keyword
+22..25 function.builtin
+25..26 punctuation.bracket
+26..33 property
+34..36 operator
+37..40 string
+40..41 punctuation.bracket
+42..45 keyword
+46..49 function.builtin
+50..51 punctuation.bracket
+51..58 property
+59..61 operator
+62..63 number
+63..64 punctuation.bracket
+== oracles/kql/not_call_compared.kql
+0..13 type
+14..15 operator.pipe
+16..22 keyword
+23..29 variable
+30..31 operator
+32..39 property
+40..42 operator
+43..47 number
+48..49 operator.pipe
+50..55 keyword
+56..59 function.builtin
+59..60 punctuation.bracket
+60..66 variable
+66..67 punctuation.bracket
+68..70 operator
+71..75 boolean
 == oracles/kql/not_in_list.kql
 0..13 type
 14..15 operator.pipe
@@ -14525,6 +14739,15 @@ kql_parse_error error 0:54-0:55 KQL syntax error: unexpected input after the que
 34..35 punctuation.bracket
 35..43 string
 43..44 punctuation.bracket
+== oracles/kql/not_without_parens.broken.kql
+kql_parse_error error 1:8-1:11 KQL syntax error: `not` is a function: put what it negates in parentheses, as in `not(Account == "x")`
+0..13 type
+14..15 operator.pipe
+16..21 keyword
+22..25 operator
+26..33 property
+34..36 operator
+37..40 string
 == oracles/kql/notcontainscs_legacy.kql
 kql_deprecated_operator warning 0:30-0:43 'notcontainscs' is a legacy spelling; use !contains_cs
 kql_deprecated_operator warning 0:54-0:65 'notcontains' is a legacy spelling; use !contains
@@ -15282,6 +15505,14 @@ kql_parse_error error 0:26-0:27 KQL syntax error: expected an expression
 13..22 keyword
 23..25 variable
 26..27 operator
+== oracles/kql/serialize_option.kql
+kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..1 type
+2..3 operator.pipe
+4..13 keyword
+14..18 keyword
+19..20 operator
+21..22 number
 == oracles/kql/several_queries.kql
 0..10 type
 11..12 operator.pipe
@@ -15311,6 +15542,13 @@ kql_parse_error error 0:11-0:12 KQL syntax error: expected a name
 48..52 keyword
 53..54 variable
 54..55 punctuation.delimiter
+== oracles/kql/sort_no_by.broken.kql
+kql_parse_error error 0:9-0:10 KQL syntax error: expected `by`
+kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..1 type
+2..3 operator.pipe
+4..8 keyword
+9..10 variable
 == oracles/kql/summarize_by_bin.kql
 0..13 type
 14..15 operator.pipe
@@ -15529,6 +15767,17 @@ kql_parse_error error 0:28-0:30 KQL syntax error: expected `of`
 50..55 function.builtin
 55..56 punctuation.bracket
 56..57 punctuation.bracket
+== oracles/kql/top_two_keys.broken.kql
+kql_parse_error error 0:14-0:15 KQL syntax error: unexpected input after the query; expected `|`, `+`, `-`, `*`, `/`, `%`, `nulls`, `and`, or `or`
+kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..1 type
+2..3 operator.pipe
+4..7 keyword
+8..9 number
+10..12 keyword
+13..14 variable
+14..15 punctuation.delimiter
+16..17 variable
 == oracles/kql/top_without_by.broken.kql
 kql_parse_error error 0:17-0:19 KQL syntax error: expected `by`
 0..10 type

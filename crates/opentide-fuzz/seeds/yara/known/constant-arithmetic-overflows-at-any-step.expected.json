@@ -1,0 +1,48 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n  condition:\n    9223372036854775807 + 1 - 1 == 0 or 0xFFFFFFFFFFFFFFFF * 2 == 0\n}\n",
+    "diagnostics": [
+      {
+        "code": "yara_number_out_of_range",
+        "severity": "error",
+        "range": "2:4-2:27",
+        "message": "integer overflow in `9223372036854775807 + 1`"
+      },
+      {
+        "code": "yara_number_out_of_range",
+        "severity": "error",
+        "range": "2:40-2:62",
+        "message": "integer overflow in `0xFFFFFFFFFFFFFFFF * 2`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:11 keyword",
+      "1:11-1:12 punctuation.delimiter",
+      "2:4-2:23 number",
+      "2:24-2:25 operator",
+      "2:26-2:27 number",
+      "2:28-2:29 operator",
+      "2:30-2:31 number",
+      "2:32-2:34 operator",
+      "2:35-2:36 number",
+      "2:37-2:39 keyword",
+      "2:40-2:58 number",
+      "2:59-2:60 operator",
+      "2:61-2:62 number",
+      "2:63-2:65 operator",
+      "2:66-2:67 number",
+      "3:0-3:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

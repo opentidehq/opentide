@@ -6,8 +6,11 @@
     reason = "test helpers outside #[test] functions: crates/AGENTS.md, Lints"
 )]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
+use cli::Cli;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -46,17 +49,22 @@ fn rule(configurations: &str) -> String {
     )
 }
 
+/// The document of the object file `text`, as a workspace reads it.
+fn document(text: &str) -> Arc<opentide_core::node::Document> {
+    Arc::new(opentide_core::node::load(text).unwrap())
+}
+
 /// What the check finds in `text`, as a rule file of a workspace.
 fn check(text: &str, as_warnings: bool) -> (Vec<Diagnostic>, Vec<Diagnostic>, usize) {
     let ws = workspace(&[(FILE, text)]);
     let path = PathBuf::from(FILE);
-    let objects = [QueryObject {
-        path: &path,
-        uuid: UUID,
-        family: "rule",
-        source: text,
+    let objects = vec![QueryObject {
+        path: path.clone(),
+        uuid: UUID.to_owned(),
+        family: "rule".to_owned(),
+        document: document(text),
     }];
-    let found = EngineQueries.check(&ws, &objects, as_warnings);
+    let found = EngineQueries.check(&ws, objects, as_warnings);
     (found.errors, found.warnings, found.queries)
 }
 
@@ -360,14 +368,14 @@ fn declared_datasets_come_from_the_workspace_s_visibility_toml() {
     let unknown = |files: &[(&str, &str)]| {
         let ws = workspace(files);
         let path = PathBuf::from(FILE);
-        let objects = [QueryObject {
-            path: &path,
-            uuid: UUID,
-            family: "rule",
-            source: &text,
+        let objects = vec![QueryObject {
+            path: path.clone(),
+            uuid: UUID.to_owned(),
+            family: "rule".to_owned(),
+            document: document(&text),
         }];
         EngineQueries
-            .check(&ws, &objects, false)
+            .check(&ws, objects, false)
             .errors
             .iter()
             .filter(|error| error.code == "kql_unknown_table")
@@ -468,17 +476,17 @@ fn queries_checks_spawned_on_a_thread_pool_each_use_their_workspace_s_datasets()
         let paths: Vec<PathBuf> = (0..OBJECTS)
             .map(|i| PathBuf::from(format!("/ws/objects/rules/r{i}.yaml")))
             .collect();
-        let objects: Vec<QueryObject<'_>> = paths
+        let objects: Vec<QueryObject> = paths
             .iter()
             .map(|path| QueryObject {
-                path,
-                uuid: UUID,
-                family: "rule",
-                source: &text,
+                path: path.clone(),
+                uuid: UUID.to_owned(),
+                family: "rule".to_owned(),
+                document: document(&text),
             })
             .collect();
         EngineQueries
-            .check(&ws, &objects, false)
+            .check(&ws, objects, false)
             .errors
             .iter()
             .filter(|error| error.code == "kql_unknown_table")
@@ -842,13 +850,13 @@ fn checked_codes(text: &str, files: &[(&str, &str)]) -> (Vec<String>, Vec<String
     all.extend_from_slice(files);
     let ws = workspace(&all);
     let path = PathBuf::from(FILE);
-    let objects = [QueryObject {
-        path: &path,
-        uuid: UUID,
-        family: "rule",
-        source: text,
+    let objects = vec![QueryObject {
+        path: path.clone(),
+        uuid: UUID.to_owned(),
+        family: "rule".to_owned(),
+        document: document(text),
     }];
-    let found = EngineQueries.check(&ws, &objects, false);
+    let found = EngineQueries.check(&ws, objects, false);
     let codes = |items: Vec<Diagnostic>| items.into_iter().map(|d| d.code).collect();
     (codes(found.errors), codes(found.warnings))
 }
@@ -872,13 +880,13 @@ fn a_macro_the_workspace_does_not_define_is_a_warning_of_the_queries_check() {
         let text = rule(&splunk_block("index=e2e `known` `nodef`"));
         let ws = workspace(&[(FILE, &text), (SPLUNK_FILE, SPLUNK_MACROS)]);
         let path = PathBuf::from(FILE);
-        let objects = [QueryObject {
-            path: &path,
-            uuid: UUID,
-            family: "rule",
-            source: &text,
+        let objects = vec![QueryObject {
+            path: path.clone(),
+            uuid: UUID.to_owned(),
+            family: "rule".to_owned(),
+            document: document(&text),
         }];
-        let found = EngineQueries.check(&ws, &objects, as_warnings);
+        let found = EngineQueries.check(&ws, objects, as_warnings);
         assert!(found.errors.is_empty(), "{:#?}", found.errors);
         assert_eq!(found.warnings.len(), 1, "{:#?}", found.warnings);
         let warning = &found.warnings[0];
@@ -1303,18 +1311,6 @@ fn lint_run(text: &str, words: &[&str]) -> Value {
 /// [`lint_run`] with `lint_toml`, when given, as the workspace's
 /// `.opentide/configurations/lint.toml`.
 fn lint_run_with(text: &str, lint_toml: Option<&str>, words: &[&str]) -> Value {
-    use std::sync::Mutex;
-    #[derive(Clone, Default)]
-    struct Sink(Arc<Mutex<Vec<u8>>>);
-    impl std::io::Write for Sink {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
     let scratch = tempfile::tempdir().unwrap();
     let ws = std::fs::canonicalize(scratch.path()).unwrap().join("ws");
     std::fs::create_dir_all(ws.join(".opentide/configurations")).unwrap();
@@ -1323,30 +1319,10 @@ fn lint_run_with(text: &str, lint_toml: Option<&str>, words: &[&str]) -> Value {
     if let Some(lint_toml) = lint_toml {
         std::fs::write(ws.join(".opentide/configurations/lint.toml"), lint_toml).unwrap();
     }
-    let home = scratch.path().join("home");
-    std::fs::create_dir_all(&home).unwrap();
-    let host = opentide_cli::Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: Arc::new(Mutex::new(Sink::default())),
-        cwd: Some(ws),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let argv: Vec<String> = ["--json", "lint"]
-        .iter()
-        .chain(words)
-        .map(|word| (*word).to_owned())
-        .collect();
-    let env = opentide_cli::env::Env::from_pairs(
-        isolate::env()
-            .into_iter()
-            .chain([("HOME".to_owned(), home.display().to_string())]),
-    );
-    let (mut out, mut err) = (Vec::new(), Sink::default());
-    opentide_cli::run(&argv, &env, &host, &mut out, &mut err);
-    serde_json::from_slice(&out).unwrap()
+    Cli::at(&ws)
+        .home()
+        .run(&[&["--json", "lint"], words].concat())
+        .json()
 }
 
 #[test]

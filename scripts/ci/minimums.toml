@@ -1,0 +1,73 @@
+# The least each scheduled check must compare; fewer fails the job (#4762,
+# scripts/ci/compared.py). About 80% of what it compared when the entry was
+# written (the number in each comment): raise one as its corpus grows, and
+# lower one only in the change that removes what it counted. The weekly fuzz
+# feed is not held to these.
+
+# Differential oracles (scripts/engine/oracles/oracle.py): the repository's own
+# queries of the language that the reference gave a verdict on.
+"oracle.kql" = 275 # 346
+"oracle.spl" = 245 # 306
+"oracle.esql" = 112 # 140
+"oracle.eql" = 48 # 60
+"oracle.kuery" = 76 # 95
+"oracle.lucene" = 325 # 406
+"oracle.carbon_black" = 70 # 88, counted from the corpus: no tenant has run it
+
+# The same oracles' queries from the rules of elastic/detection-rules
+# (OPENTIDE_DETECTION_RULES), held when that variable names a checkout.
+"oracle.esql.detection-rules" = 370 # 465
+"oracle.eql.detection-rules" = 900 # 1121
+"oracle.kuery.detection-rules" = 710 # 893
+"oracle.lucene.detection-rules" = 1 # 1
+
+# The same oracles' queries pySigma writes from SigmaHQ's rules
+# (OPENTIDE_SIGMA_RULES), held when that variable names a checkout.
+"oracle.esql.sigma" = 2900 # 3667
+"oracle.eql.sigma" = 2900 # 3661
+"oracle.lucene.sigma" = 3000 # 3768
+
+# Kusto.Language semantics: the column and type errors the engine reports that
+# are checked against it.
+"oracle.kql.semantic" = 7 # 9
+
+# Every short query (scripts/engine/oracles/short.py): the queries short.toml writes out.
+"oracle.kql.short" = 272000 # 340750
+"oracle.kuery.short" = 537000 # 671801
+"oracle.lucene.short" = 198000 # 248368
+"oracle.esql.short" = 253000 # 316753
+"oracle.eql.short" = 361000 # 452142
+
+# Lucene regexps (elastic/regexp.py): bodies given a verdict, per Lucene.
+"oracle.regexp" = 16000 # 20061
+
+# YARA-X (yara/oracle.py): recorded verdicts, and files.
+"oracle.yara.cases" = 1400 # 1766
+"oracle.yara.files" = 215 # 269
+
+# pySigma (sigma/oracle.py): SigmaHQ rules, and the specification's fixtures.
+"oracle.sigma.sigmahq" = 3000 # 3807
+"oracle.sigma.fixtures" = 32 # 41
+
+# Falco (falco/oracle.py): cases of cases.yaml, and default rule conditions.
+"oracle.falco.cases" = 135 # 172
+"oracle.falco.default-conditions" = 150 # 192
+
+# VRL (datadog/oracle.py): Datadog's published queries, and the corpus.
+"oracle.datadog.published" = 2300 # 2895
+"oracle.datadog.corpus" = 35 # 44
+
+# pq_lint.py (s1ql/oracle.py): rule bodies compared (the unparsed ones left
+# out), hunts (probes and corpus), and queries SentinelOne ran on a tenant.
+"oracle.s1ql.rules" = 55 # 69
+"oracle.s1ql.hunts" = 115 # 147
+"oracle.s1ql.live" = 140 # 179
+
+# Live Elasticsearch (elasticsearch/): probes run, names of the ES|QL catalog
+# asked for, and the KQL() queries of kql-verdicts.tsv.
+"oracle.elasticsearch.probes" = 305 # 382
+"oracle.elasticsearch.esql-catalog" = 260 # 328
+"oracle.elasticsearch.kql-verdicts" = 645 # 810
+
+# Graylog (graylog/probes.py, run by hand): probes validated.
+"oracle.graylog" = 47 # 59

@@ -3842,13 +3842,84 @@ pub struct Diagnostic {
     pub object_uuid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object_type: Option<String>,
+    /// The dataset the finding says the workspace does not declare, when
+    /// declaring it in `visibility.toml` is a way out: what the quick fix
+    /// declares, whatever the message's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undeclared: Option<datasets::UndeclaredDataset>,
+}
+
+/// What a completion names, which decides the icon an editor shows beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletionKind {
+    /// A word of the language's grammar.
+    Keyword,
+    /// An operator, or a modifier written like one.
+    Operator,
+    /// A command of a pipeline.
+    Command,
+    /// A function, a rule method or a value modifier.
+    Function,
+    /// A KQL plugin, called with `evaluate`.
+    Plugin,
+    /// A table.
+    Table,
+    /// A data type, a data model or an event category.
+    Type,
+    /// A column of a table or a data model.
+    Column,
+    /// A key of an object, or a field addressed by its path.
+    Property,
+    /// A field of an event.
+    Field,
+    /// A variable the query declares.
+    Variable,
+    /// A named constant.
+    Constant,
+    /// A macro.
+    Macro,
+    /// One of a closed set of values.
+    Enum,
+    /// A name declared elsewhere: another object, a string of the rule.
+    Reference,
+    /// A namespace holding other names.
+    Module,
+    /// A value of an open set, read from the workspace or a tenant.
+    Value,
+}
+
+impl CompletionKind {
+    /// The kind's name, as it is serialised.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Keyword => "keyword",
+            Self::Operator => "operator",
+            Self::Command => "command",
+            Self::Function => "function",
+            Self::Plugin => "plugin",
+            Self::Table => "table",
+            Self::Type => "type",
+            Self::Column => "column",
+            Self::Property => "property",
+            Self::Field => "field",
+            Self::Variable => "variable",
+            Self::Constant => "constant",
+            Self::Macro => "macro",
+            Self::Enum => "enum",
+            Self::Reference => "reference",
+            Self::Module => "module",
+            Self::Value => "value",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompletionItem {
     pub label: String,
     pub detail: Option<String>,
-    pub kind: String,
+    pub kind: CompletionKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub documentation: Option<String>,
     /// What an editor shows beside the label, in the list (LSP
@@ -3866,11 +3937,11 @@ pub struct CompletionItem {
 }
 
 impl CompletionItem {
-    pub fn new(label: impl Into<String>, kind: impl Into<String>) -> Self {
+    pub fn new(label: impl Into<String>, kind: CompletionKind) -> Self {
         Self {
             label: label.into(),
             detail: None,
-            kind: kind.into(),
+            kind,
             documentation: None,
             label_detail: None,
             filter_text: None,
@@ -3940,6 +4011,7 @@ impl Diagnostic {
             suggestion: None,
             object_uuid: None,
             object_type: None,
+            undeclared: None,
         }
     }
 
@@ -3953,6 +4025,7 @@ impl Diagnostic {
             suggestion: None,
             object_uuid: None,
             object_type: None,
+            undeclared: None,
         }
     }
 
@@ -3975,6 +4048,16 @@ impl Diagnostic {
         self
     }
 
+    /// The finding with the dataset it says the workspace does not declare.
+    #[must_use]
+    pub fn with_undeclared(mut self, platform: platform::PlatformId, name: &str) -> Self {
+        self.undeclared = Some(datasets::UndeclaredDataset {
+            platform,
+            name: name.to_owned(),
+        });
+        self
+    }
+
     pub fn with_suggestion(mut self, suggestion: impl Into<String>) -> Self {
         self.suggestion = Some(suggestion.into());
         self
@@ -3992,6 +4075,7 @@ pub mod json;
 pub mod markdown;
 pub mod mask;
 pub mod node;
+pub mod platform;
 pub mod re2;
 pub mod splunk_macros;
 pub mod suggest;
@@ -4256,7 +4340,7 @@ pub mod codes {
 
         // --- SPL (Splunk).
         SPL_UNKNOWN_COMMAND = "spl_unknown_command" suggests Replacement
-            => "The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command.";
+            => "The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command or a subsearch starts with search terms.";
         SPL_PARSE_ERROR = "spl_parse_error" => "The SPL search does not parse.";
         SPL_WILDCARD = "spl_wildcard"
             => "A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event.";
@@ -5235,8 +5319,8 @@ pub enum EngineError {
 #[cfg(test)]
 mod tests {
     use super::{
-        CharLines, CompletionItem, char_offset, clamp_finding_range, end_on_last_line,
-        nonempty_range, utf16_prefix, utf16_to_points,
+        CharLines, CompletionItem, CompletionKind, char_offset, clamp_finding_range,
+        end_on_last_line, nonempty_range, utf16_prefix, utf16_to_points,
     };
 
     /// A finding's 1-based end column is exclusive and clamped to its line, and on the start's
@@ -5270,18 +5354,48 @@ mod tests {
     /// text is serialised only when it has one (#3453).
     #[test]
     fn an_item_inserts_its_own_text_when_it_has_one() {
-        let plain = CompletionItem::new("101", "value");
+        let plain = CompletionItem::new("101", CompletionKind::Value);
         assert_eq!(plain.insert_text, None);
         assert!(
             !serde_json::to_string(&plain)
                 .unwrap()
                 .contains("insert_text")
         );
-        let policy = CompletionItem::new("Runtime · falco · 101", "value")
+        let policy = CompletionItem::new("Runtime · falco · 101", CompletionKind::Value)
             .with_insert_text("101  # Runtime");
         assert_eq!(policy.insert_text.as_deref(), Some("101  # Runtime"));
         let json = serde_json::to_value(&policy).unwrap();
         assert_eq!(json["insert_text"], "101  # Runtime");
+    }
+
+    /// A kind reads as the word it always had in JSON, and back.
+    #[test]
+    fn a_completion_kind_is_serialised_as_its_name() {
+        for (kind, name) in [
+            (CompletionKind::Keyword, "keyword"),
+            (CompletionKind::Operator, "operator"),
+            (CompletionKind::Command, "command"),
+            (CompletionKind::Function, "function"),
+            (CompletionKind::Plugin, "plugin"),
+            (CompletionKind::Table, "table"),
+            (CompletionKind::Type, "type"),
+            (CompletionKind::Column, "column"),
+            (CompletionKind::Property, "property"),
+            (CompletionKind::Field, "field"),
+            (CompletionKind::Variable, "variable"),
+            (CompletionKind::Constant, "constant"),
+            (CompletionKind::Macro, "macro"),
+            (CompletionKind::Enum, "enum"),
+            (CompletionKind::Reference, "reference"),
+            (CompletionKind::Module, "module"),
+            (CompletionKind::Value, "value"),
+        ] {
+            assert_eq!(kind.as_str(), name);
+            assert_eq!(serde_json::to_value(kind).unwrap(), name);
+            let read: CompletionKind = serde_json::from_value(name.into()).unwrap();
+            assert_eq!(read, kind);
+        }
+        assert!(serde_json::from_value::<CompletionKind>("propery".into()).is_err());
     }
 
     const TEXTS: [&str; 6] = ["", "a", "é😀b", "a\r\nb\n", "😀😀\n\né", "x\ny😀z\n"];

@@ -13,13 +13,14 @@ use std::time::{Duration, Instant};
 
 use opentide_compile::json::{Json, Object};
 use opentide_compile::marker::{self, Marked};
+use opentide_workspace::state::delete::DeletePermit;
 use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
-    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DELETE_PASSES, DeployError,
-    DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope, Deployer, LiveCheck,
-    LiveValidator, Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest,
+    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, Completeness, DELETE_PASSES,
+    DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope, Deployer,
+    LiveCheck, LiveValidator, Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest,
     QueryRunner, Retired, Row, StagedDelete, TenantContext, TimeWindow, probe_verdict, quoted_code,
     utc_z,
 };
@@ -270,7 +271,10 @@ impl Lookup<'_> {
     fn created(&self, id: &str) {
         let marked = Marked {
             id: id.to_owned(),
-            uuids: vec![self.uuid.to_owned()],
+            uuids: marker::is_uuid(self.uuid)
+                .then(|| self.uuid.to_owned())
+                .into_iter()
+                .collect(),
         };
         self.marked.record(self.tenant, id, marked);
     }
@@ -387,14 +391,29 @@ impl SentinelOne {
             .await
     }
 
-    /// Deletes rule *rule_id* (`delete_detection_rule`).
+    /// The `DELETE` of the rule *permit* is for.
+    async fn send_delete(
+        cx: TenantContext<'_>,
+        setup: &Setup,
+        permit: DeletePermit,
+    ) -> Result<Answer, SentinelOneError> {
+        let rule_id = rule_id(&permit.spend())?;
+        Self::send_filter(cx, setup, crate::transport::Method::DELETE, rule_id).await
+    }
+
+    /// Deletes the rule *permit* is for (`delete_detection_rule`): one
+    /// `DELETE`, its answer not confirmed
+    /// ([`delete_unless_gone`](Self::delete_unless_gone) reads the rule back).
     pub async fn delete_rule(
         &self,
         cx: TenantContext<'_>,
-        rule_id: i64,
+        permit: DeletePermit,
     ) -> Result<(), SentinelOneError> {
-        self.by_filter(cx, crate::transport::Method::DELETE, rule_id)
-            .await
+        let answer = Self::send_delete(cx, &setup(cx)?, permit).await?;
+        if answer.status == 200 {
+            return Ok(());
+        }
+        Err(http_error(&answer))
     }
 
     async fn by_filter(
@@ -427,7 +446,7 @@ impl SentinelOne {
         Ok(Self::call(cx, setup, method, &url, Some(bytes)).await?)
     }
 
-    /// Deletes rule *rule_id* as a deploy does (#3849); `Ok(true)` when the
+    /// Deletes the rule *permit* is for (#3849); `Ok(true)` when the
     /// console held it no longer, so nothing was deleted. The delete is a
     /// filter: SentinelOne answers `200` with `data.affected`, the count of
     /// the rules it matched, and a filter that names an id it does not hold
@@ -457,10 +476,10 @@ impl SentinelOne {
     pub async fn delete_unless_gone(
         &self,
         cx: TenantContext<'_>,
-        rule_id: i64,
+        permit: DeletePermit,
     ) -> Result<bool, SentinelOneError> {
+        let id = rule_id(permit.id())?.to_string();
         let setup = setup(cx)?;
-        let id = rule_id.to_string();
         let query = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("ids", &id)
             .finish();
@@ -468,8 +487,7 @@ impl SentinelOne {
         let mut deleted = false;
         let mut pass = 1;
         loop {
-            let answer =
-                Self::send_filter(cx, &setup, crate::transport::Method::DELETE, rule_id).await?;
+            let answer = Self::send_delete(cx, &setup, permit.clone()).await?;
             let refusal = match answer.status {
                 200 if affected(&answer) != Some(0) => {
                     deleted = true;
@@ -538,7 +556,9 @@ impl SentinelOne {
         )
         .await?;
         match answer.status {
-            200 => Ok(QueryValidation::Ran),
+            200 if crate::completeness::answered(&answer.body, "/data/status") => {
+                Ok(QueryValidation::Ran)
+            }
             400 => Ok(QueryValidation::Refused(refusal_detail(&answer))),
             status => Err(SentinelOneError::Unforeseen {
                 status,
@@ -587,16 +607,16 @@ impl SentinelOne {
             Some(bytes),
         )
         .await?;
+        let mut answer = answer;
         let mut data = data(&answer, &tenant)?;
         let query_id = query_id_of(&data);
         let ping = format!("{}{PING_PATH}", setup.url);
         let mut delay = FIRST_POLL_DELAY;
         while !finished(&data, &tenant)? {
             let Some(id) = &query_id else {
-                return Err(ConnectorError::refused(
+                return Err(crate::completeness::not_understood(
                     PLATFORM,
                     &tenant,
-                    Some(answer.status),
                     format!("SentinelOne returned no query id on {tenant}"),
                     None,
                 ));
@@ -625,8 +645,17 @@ impl SentinelOne {
                     .extend_pairs([("queryId", id.as_str())])
                     .finish()
             );
-            let answer = Self::call(cx, &setup, crate::transport::Method::GET, &url, None).await?;
+            answer = Self::call(cx, &setup, crate::transport::Method::GET, &url, None).await?;
             data = self::data(&answer, &tenant)?;
+        }
+        if crate::completeness::listing(&answer.body, "/data/data", serde_json::Value::is_array)
+            .is_none()
+        {
+            return Err(crate::completeness::unanswered(
+                PLATFORM,
+                &tenant,
+                "SentinelOne",
+            ));
         }
         let names = names_of(&data);
         let rows = rows_of(&data, &names);
@@ -636,7 +665,8 @@ impl SentinelOne {
             columns: names.into_iter().map(QueryColumn::named).collect(),
             rows: rows.into_iter().take(request.limit).collect(),
             truncated,
-            partial: false,
+            // PowerQuery has no signal of an incomplete answer opentide knows.
+            completeness: Completeness::Complete,
             warnings,
             vendor_query_id: query_id,
             sent: (sent != request.text.trim()).then_some(sent),
@@ -922,6 +952,14 @@ fn finished(data: &Data, tenant: &str) -> Result<bool, ConnectorError> {
 /// The `data` of a PowerQuery answer, or the refusal it is.
 fn data(answer: &Answer, tenant: &str) -> Result<Data, ConnectorError> {
     let Some(reply) = answer.read::<Reply>() else {
+        if answer.status == 200 {
+            return Err(crate::completeness::not_understood(
+                PLATFORM,
+                tenant,
+                format!("SentinelOne did not answer the PowerQuery on {tenant} with JSON"),
+                answer.not_json_detail(),
+            ));
+        }
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
@@ -945,8 +983,8 @@ fn data(answer: &Answer, tenant: &str) -> Result<Data, ConnectorError> {
             .filter(|text| !text.is_empty());
         let text: String = answer.text().chars().take(500).collect();
         let detail = detail.or((!text.is_empty()).then_some(text));
-        if answer.status == 401 {
-            // The API token, not the query: the tenant's failure (#1658, E8).
+        if crate::error::refuses_credential(answer.status) {
+            // The API token or its role, not the query: the tenant's failure (#1658, E8).
             let reason = detail
                 .map(|detail| format!(": {detail}"))
                 .unwrap_or_default();
@@ -954,7 +992,10 @@ fn data(answer: &Answer, tenant: &str) -> Result<Data, ConnectorError> {
                 PLATFORM,
                 tenant,
                 Some(answer.status),
-                format!("SentinelOne refused the API token on {tenant} (HTTP 401){reason}"),
+                format!(
+                    "SentinelOne refused the API token on {tenant} (HTTP {}){reason}",
+                    answer.status
+                ),
             ));
         }
         return Err(ConnectorError::refused(
@@ -1585,35 +1626,42 @@ fn list_url(setup: &Setup, cursor: Option<&str>) -> String {
 /// `siteId`, else its `accountId`. `None` for a rule in a group, which carries
 /// its site's and its account's ids too ([`SCOPES`]): a tenant is a site or an
 /// account, so a group's rule is never one deploy wrote (sentinel-one-1.0,
-/// "Pull-request staging", #4375).
-fn item_scope(item: &Object) -> Option<String> {
-    let held = |key: &str| item.get(key).filter(|value| !value.is_null());
+/// "Pull-request staging", #4375). `Err` for an id that is there but can't be
+/// read: the rule could be in any scope (#4825).
+fn item_scope(item: &Object) -> Result<Option<String>, ()> {
+    let held = |key: &str| {
+        item.get(key)
+            .filter(|value| !value.is_null())
+            .map(|value| id_text(value).ok_or(()))
+            .transpose()
+    };
     // An empty id names no group.
-    if held("groupId").is_some_and(Json::is_filled) {
-        return None;
+    if held("groupId")?.is_some_and(|group| !group.is_empty()) {
+        return Ok(None);
     }
-    held("siteId")
-        .or_else(|| held("accountId"))
-        .and_then(id_text)
+    match held("siteId")? {
+        Some(site) => Ok(Some(site)),
+        None => held("accountId"),
+    }
 }
 
 /// A rule of a listing as a [`Marked`]: its id (text, never through `f64`)
 /// and the marker UUID its description ends with, as held. `Err` for an item
-/// that is not an object or has no readable id. A rule that sits in another
+/// that is not an object, has no readable id, or whose scope or description
+/// is there in another type: it could be the rule deploy looks for. A rule that sits in another
 /// scope than `scope_id` is never a match, so it is read as carrying no
 /// marker: its id alone says the tenant still lists it.
 fn marked_item(item: &Json, scope_id: &str) -> Result<Marked, ()> {
     let object = item.as_object().ok_or(())?;
     let id = object.get("id").and_then(id_text).ok_or(())?;
-    if item_scope(object).as_deref() != Some(scope_id) {
+    if item_scope(object)?.as_deref() != Some(scope_id) {
         return Ok(Marked {
             id,
             uuids: Vec::new(),
         });
     }
-    let uuids = object
-        .get("description")
-        .and_then(Json::as_str)
+    let uuids = crate::reply::text_or_none(object.get("description"))
+        .map_err(|_| ())?
         .and_then(opentide_compile::marker::description_uuid)
         .map(str::to_owned)
         .into_iter()
@@ -1639,7 +1687,7 @@ struct ListedPage {
 /// last: a `null` or missing `nextCursor`) and the total the console counts.
 /// `None` when the body is not `{"data": [...]}` with no `errors`, no
 /// `pagination` object, a cursor that is neither non-empty text nor `null`,
-/// or an item without a readable id.
+/// or an item [`marked_item`] can't read.
 fn listed_page(body: &Json, scope_id: &str) -> Option<ListedPage> {
     let body = body.as_object()?;
     let items = body.get("data")?.as_array()?;
@@ -1719,8 +1767,7 @@ impl SentinelOne {
             ))
         };
         let mut marked = Vec::new();
-        let mut listed = std::collections::BTreeSet::new();
-        let mut total = 0;
+        let mut census = crate::paging::Census::new();
         let mut cursor: Option<String> = None;
         let mut pages = crate::paging::Pages::new(LIST_PAGE_CAP);
         let mut seen = crate::paging::Seen::new();
@@ -1756,20 +1803,23 @@ impl SentinelOne {
                     answer.not_json_detail(),
                 ));
             };
-            listed.extend(page.ids);
-            total = total.max(page.total.unwrap_or(0));
+            for id in page.ids {
+                census = census.item(Some(id)).0;
+            }
             marked.extend(page.marked);
+            census = census.total(page.total.unwrap_or(0));
             let Some(next) = page.next else {
                 // A listing that ends short of the total the console counts
                 // is not the whole scope: a rule it left out could carry the
                 // marker (deployment-state, the end of a listing).
-                if total > listed.len() as u64 {
+                if !census.whole() {
                     return Err(failed(
                         Some(answer.status),
                         format!(
                             "the listing of the STAR rules on {tenant} ended after {} rules of \
-                             the {total} SentinelOne counts",
-                            listed.len()
+                             the {} SentinelOne counts",
+                            census.held(),
+                            census.expected()
                         ),
                         None,
                     ));
@@ -1880,26 +1930,28 @@ impl Deployer for SentinelOne {
             };
             let tenant = cx.tenant.label.tenant.as_str();
             let forget = |id: &str| self.marked.forget(tenant, id);
-            let lookup = marker::is_uuid(&uuid).then(|| Lookup {
-                marked: &self.marked,
-                tenant,
-                uuid: &uuid,
-                bound: &request.bound_elsewhere,
-            });
+            // A recorded rule's marker that is not a UUID names no rule, but the
+            // listing still says whether the recorded id is gone.
+            let lookup =
+                (marker::is_uuid(&uuid) || !request.adopt && request.uuid.is_some()).then(|| {
+                    Lookup {
+                        marked: &self.marked,
+                        tenant,
+                        uuid: &uuid,
+                        bound: &request.bound_elsewhere,
+                    }
+                });
             let find = |gone: Option<String>| {
                 let lookup = &lookup;
                 async move {
                     match lookup {
                         Some(lookup) => lookup.listing(self, cx, gone.as_deref()).await,
-                        None => unmarked(request, tenant),
+                        None => Err(unmarked(request, tenant)),
                     }
                 }
             };
             let apply = |target: Target| async {
-                let addressed = match &target {
-                    Target::Existing(id) => Some(id.clone()),
-                    Target::Create => None,
-                };
+                let addressed = target.id().map(str::to_owned);
                 let sent = self.apply(cx, request, target).await;
                 match (&addressed, &sent) {
                     // The rule this run created is found by its marker for
@@ -1924,7 +1976,7 @@ impl Deployer for SentinelOne {
                 }
                 sent
             };
-            adopt::deploy(&CODES, request, find, apply).await
+            adopt::deploy(&CODES, (tenant, request), find, apply).await
         })
     }
 
@@ -1977,11 +2029,11 @@ impl SentinelOne {
             .parse::<i64>()
             .ok()
             .filter(|id| *id > 0 && id.to_string() == text);
-        let Some(id) = id else {
+        if id.is_none() {
             return Ok(Retired::Left(format!(
                 "{text:?} is not a SentinelOne rule id (a whole number, as recorded)"
             )));
-        };
+        }
         if request.marker_required() {
             let Some(rule) = read_staged(cx, text).await? else {
                 self.marked.doubt(tenant, text);
@@ -1991,7 +2043,10 @@ impl SentinelOne {
             // as adoption reads it).
             let scope = setup(cx).map_err(DeployError::from)?;
             let (_, scope) = scope_of(&scope);
-            if rule.as_object().and_then(item_scope).as_deref() != Some(scope) {
+            let held = rule
+                .as_object()
+                .and_then(|rule| item_scope(rule).ok().flatten());
+            if held.as_deref() != Some(scope) {
                 return Ok(Retired::Left(format!(
                     "SentinelOne rule {text} is not in the tenant's scope {scope}"
                 )));
@@ -2005,8 +2060,12 @@ impl SentinelOne {
                 )));
             }
         }
+        let permit = match request.permit(&format!("SentinelOne rule {text}"), tenant) {
+            Ok(permit) => permit,
+            Err(left) => return Ok(left),
+        };
         let gone = self
-            .delete_unless_gone(cx, id)
+            .delete_unless_gone(cx, permit)
             .await
             .map_err(|error| retire_error(error, tenant))?;
         if gone {
@@ -2080,24 +2139,22 @@ fn retire_error(error: SentinelOneError, tenant: &str) -> DeployError {
     .into_deploy(tenant)
 }
 
-/// The listing of a request whose UUID names no marker: an adoption must be
-/// looked up, so it fails [`RULE_LOOKUP_FAILED`] and nothing is written; any
-/// other request has nothing to find.
-fn unmarked(request: &DeployRequest, tenant: &str) -> Result<Listing, DeployError> {
-    if request.adopt {
-        return Err(DeployError::rule(
-            DeployFailure::new(
-                RULE_LOOKUP_FAILED,
-                format!(
-                    "{:?} is not a UUID, so no marker can name it",
-                    request.rule_id
-                ),
-            )
-            .with_field("platform", PLATFORM)
-            .with_field("tenant", tenant),
-        ));
-    }
-    Ok(Listing::Complete(Vec::new()))
+/// Why a request whose UUID names no marker is not looked up: an adoption is
+/// decided by its marker alone, so it fails [`RULE_LOOKUP_FAILED`] and
+/// nothing is written. Never an empty listing, which would say the tenant was
+/// read (a recorded rule answered not found is looked for by its id instead).
+fn unmarked(request: &DeployRequest, tenant: &str) -> DeployError {
+    DeployError::rule(
+        DeployFailure::new(
+            RULE_LOOKUP_FAILED,
+            format!(
+                "{:?} is not a UUID, so no marker can name it",
+                request.rule_id
+            ),
+        )
+        .with_field("platform", PLATFORM)
+        .with_field("tenant", tenant),
+    )
 }
 
 impl SentinelOne {
@@ -2124,22 +2181,23 @@ impl SentinelOne {
             })
         };
         let mut events = Vec::new();
-        let remote_id = match (target, request.operation) {
-            (Target::Create, _) => Some(
+        let remote_id = match target {
+            Target::Create => Some(
                 self.create_update_rule(cx, &body()?, None)
                     .await
                     .map_err(answer)?
                     .to_string(),
             ),
-            (Target::Existing(rule), Operation::Delete) => {
-                let id = rule_id(&rule).map_err(answer)?;
-                if self.delete_unless_gone(cx, id).await.map_err(answer)? {
+            Target::Delete(permit) => {
+                let rule = permit.id().to_owned();
+                if self.delete_unless_gone(cx, permit).await.map_err(answer)? {
                     events.push(
                         DeployEvent::new(crate::connector::RULE_GONE).with_field("rule_id", rule),
                     );
                     return Ok(Sent::Gone(DeployOutcome {
                         id_change: None,
                         sysdig: None,
+                        sysdig_beside: None,
                         events,
                         remote_id: None,
                         operation: request.operation,
@@ -2150,7 +2208,7 @@ impl SentinelOne {
                 None
             }
             // A disabled rule is the rule with `status` "Disabled".
-            (Target::Existing(rule), _) => {
+            Target::Existing(rule) => {
                 let id = rule_id(&rule).map_err(answer)?;
                 match self.create_update_rule(cx, &body()?, Some(id)).await {
                     Ok(done) => Some(done.to_string()),
@@ -2175,6 +2233,7 @@ impl SentinelOne {
         Ok(Sent::Done(DeployOutcome {
             id_change: None,
             sysdig: None,
+            sysdig_beside: None,
             events,
             remote_id,
             operation: request.operation,
@@ -3005,7 +3064,7 @@ mod tests {
                 "{body}"
             );
         }
-        assert!(summary(200, "<html>").starts_with("refused: SentinelOne did not answer"));
+        assert!(summary(200, "<html>").starts_with("other: SentinelOne did not answer"));
     }
 
     #[test]
@@ -3318,7 +3377,6 @@ mod tests {
         for no_description in [
             r#"{"id":"5","siteId":"77"}"#,
             r#"{"id":"5","siteId":"77","description":null}"#,
-            r#"{"id":"5","siteId":"77","description":7}"#,
             r#"{"id":"5","siteId":"77","description":""}"#,
         ] {
             assert_eq!(
@@ -3326,6 +3384,15 @@ mod tests {
                 Ok(marked("5", &[])),
                 "{no_description}"
             );
+        }
+        // There in another type: it could be the rule looked for (#4825).
+        for unread in [
+            r#"{"id":"5","siteId":"77","description":7}"#,
+            r#"{"id":"5","siteId":["77"],"description":"d"}"#,
+            r#"{"id":"5","siteId":null,"accountId":{},"description":"d"}"#,
+            r#"{"id":"5","siteId":"77","groupId":[],"description":"d"}"#,
+        ] {
+            assert_eq!(marked_item(&json(unread), "77"), Err(()), "{unread}");
         }
         for no_id in [
             r#"{"siteId":"77","description":"d"}"#,

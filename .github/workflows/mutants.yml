@@ -1,0 +1,361 @@
+name: Mutants
+
+# Mutation testing of the night's new code (scripts/ci/nightly_mutants.py;
+# docs/internal/test-strength.md, "Every night"; the `mutants` skill): cargo-mutants on the
+# Rust lines that changed since the commit the last night tested, never on the whole
+# workspace, never on a pull request or a push. Two kinds, planned, sharded and reported
+# alike, each with a base of its own:
+#
+# - `tests`: the code no proof covers. A mutant the package's tests do not notice survives.
+# - `spec` (#4122, "The proved code: spec gaps"): the functions Verus proves. A mutant that
+#   still verifies and still passes the tests is a gap in the contract.
+#
+# `plan` lists the mutants of the whole files that fit the night and splits them into shards by
+# each package's measured cost; `shards` runs them, time-boxed; `survivors` files one issue
+# (label `mutants`) per pull request whose new code has a survivor no issue holds. Survivors
+# never fail the workflow: a shard's or the report's own error does, and `run-report` keeps the
+# workflow's one issue for it (scripts/ci/run_report.py). Only development's runs
+# file issues and move the bases (the artifacts `mutants-state` and `spec-gaps-state`).
+on:
+  schedule:
+    # Apart from the nightly (01:11): up to 32 shards run at once, for two hours, when
+    # few pull requests do.
+    - cron: "41 21 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read # the last night's bases (gh api, gh run download)
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      tests-base: ${{ steps.tests.outputs.base }}
+      tests-head: ${{ steps.tests.outputs.head }}
+      tests-shards: ${{ steps.tests.outputs.shard-count }}
+      spec-base: ${{ steps.spec.outputs.base }}
+      spec-head: ${{ steps.spec.outputs.head }}
+      spec-shards: ${{ steps.spec.outputs.shard-count }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE_BRANCH: development
+      # `cargo mutants --list` reads the manifests only (`cargo metadata`):
+      # the runner's stable cargo, not the pinned toolchain.
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-mutants@27.1.0
+          fallback: cargo-binstall
+      # A kind whose plan fails (a base it cannot read) leaves the other's to run.
+      - name: The tests' base, diff and shards
+        id: tests
+        run: python3 scripts/ci/nightly_mutants.py plan --out mutants-plan
+      - name: The spec gaps' base, diff and shards
+        id: spec
+        if: ${{ !cancelled() }}
+        run: python3 scripts/ci/nightly_mutants.py plan --kind spec --out spec-plan
+      - name: One matrix
+        id: matrix
+        if: ${{ !cancelled() }}
+        env:
+          TESTS: ${{ steps.tests.outputs.shards || '[]' }}
+          SPEC: ${{ steps.spec.outputs.shards || '[]' }}
+        run: |
+          jq -cn --argjson tests "${TESTS}" --argjson spec "${SPEC}" \
+            '"matrix=" + ({include: ([$tests[] | {kind: "tests", shard: .}] + [$spec[] | {kind: "spec", shard: .}])} | tojson)' \
+            --raw-output >> "${GITHUB_OUTPUT}"
+      # The diff of the files the night takes, the base each carried file was diffed from, the
+      # mutants planned, the files left to the next night (the report's), the shards (each
+      # one's packages and part) and the costs per mutant they assumed.
+      - name: Upload the tests plan
+        if: ${{ !cancelled() && steps.tests.outputs.shard-count > 0 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-plan
+          path: |
+            mutants-plan/mutants.diff
+            mutants-plan/bases.json
+            mutants-plan/planned.json
+            mutants-plan/deferred.json
+            mutants-plan/shards.json
+            mutants-plan/costs.json
+          retention-days: 14
+      - name: Upload the spec-gap plan
+        if: ${{ !cancelled() && steps.spec.outputs.shard-count > 0 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spec-plan
+          path: |
+            spec-plan/mutants.diff
+            spec-plan/bases.json
+            spec-plan/planned.json
+            spec-plan/deferred.json
+            spec-plan/shards.json
+            spec-plan/costs.json
+          retention-days: 14
+
+  # One shard of either kind's mutants, in a time box: `timeout` interrupts
+  # cargo-mutants after MUTANTS_MINUTES, which keeps what it tested; the
+  # report carries the files of the rest to the next night. `--shuffle` makes
+  # the tested ones a sample, not the start of the list. A mutant can loop
+  # while allocating (run 47460346599: `run_of_tables -> Some(0)` in
+  # opentide-schema grows its test process by 200 MB a second, and eight tests
+  # at once pass the runner's 16 GB in seconds): the runner then dies ("The
+  # runner has received a shutdown signal"), the upload step never runs and the
+  # shard's outcomes are lost. So each test process runs under an address-space
+  # cap (nextest's `mutants` profile, scripts/ci/mutants-test-wrapper.sh): the
+  # runaway mutant's allocation fails, its test fails, the mutant is caught.
+  # A mutated `const fn` can loop in the compiler instead (run 50943077015,
+  # shard 7), so each rustc has a cap too (RUSTC_WRAPPER, set by the shard's
+  # script: scripts/ci/mutants-rustc-wrapper.sh): its build fails, the mutant is
+  # unviable. cargo-mutants and cargo run uncapped. The log names every mutant's
+  # outcome (`--caught --unviable`) and carries a memory and disk line every five
+  # minutes, so a lost shard still shows what it had done. No compiler cache:
+  # `cap_lints` (.cargo/mutants.toml)
+  # changes RUSTFLAGS, so no family's copy would serve, and a family of its own
+  # would crowd the gate's out of the 10 GB; incremental builds, the default,
+  # make each mutant's rebuild small. No `-Dwarnings` either: a mutant that
+  # leaves a variable unused is not unviable.
+  shards:
+    # GitHub adds the kind and the shard; an expression here would show as written when none is planned.
+    name: Mutants
+    needs: plan
+    if: ${{ !cancelled() && contains(needs.plan.outputs.matrix, 'shard') }}
+    runs-on: ubuntu-latest
+    # The time box, the build and the baseline before it, the upload after.
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      RUSTFLAGS: "-Clink-arg=-fuse-ld=mold"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: always
+      INSTA_UPDATE: "no"
+      OPENTIDE_PYTHON: python
+      # The binding's PyO3 configuration, as the gate's `build` sets it.
+      PYO3_PYTHON: /usr/bin/python3
+      # Twice the cores: many tests wait on the processes they start (`build`'s).
+      NEXTEST_TEST_THREADS: "8"
+      MUTANTS_MINUTES: "100"
+      # The cap on each test process's address space, in MiB (the `mutants`
+      # profile of .config/nextest.toml): above any normal test of the
+      # workspace's crates, so that eight of them running into it at once stay
+      # inside the runner's 16 GB.
+      MUTANTS_TEST_AS_MB: "2048"
+      # The cap on each rustc's address space, in MiB, the linker it starts included: the
+      # largest ordinary one, opentide-cli's unit tests, takes about 4.5 GiB. A runaway
+      # mutant is two at once, the crate and its unit tests.
+      MUTANTS_RUSTC_AS_MB: "6144"
+      # What a mutant is judged by: the tests, or the proof and then the tests
+      # (scripts/ci/mutants-spec-cargo.sh).
+      MUTANTS_KIND: ${{ matrix.kind }}
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # The run's own commit (github.sha), the plan's head: no job output is
+        # checked out.
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # The images' toolchains this job never uses, as coverage.yml's: a shard
+      # builds in place for two hours, and the log shows the free space.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+            /usr/share/swift /usr/local/julia* /opt/az
+          df -h /
+      - name: Install mold
+        run: sudo apt-get install -y -q --no-install-recommends mold || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold; }
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: cargo-nextest@0.9.154,cargo-mutants@27.1.0
+      # The spec-gap night proves each mutant: the pinned Verus (xtask/verus.toml), installed and
+      # cached as ci.yml's `verify` job does.
+      - name: The pinned Verus
+        if: matrix.kind == 'spec'
+        id: pin
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import tomllib
+          verus = tomllib.load(open("xtask/verus.toml", "rb"))["verus"]
+          print(f"key=verus-{verus['release']}-{verus['sha256'][:16]}")
+          PY
+      - name: Restore Verus
+        if: matrix.kind == 'spec'
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/verus
+          key: ${{ steps.pin.outputs.key }}
+      - name: Install Verus
+        if: matrix.kind == 'spec'
+        run: scripts/verus-install.sh "${RUNNER_TEMP}/verus" >> "$GITHUB_PATH"
+      - name: Keep Verus
+        if: matrix.kind == 'spec' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/verus
+          key: ${{ steps.pin.outputs.key }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.kind == 'spec' && 'spec-plan' || 'mutants-plan' }}
+          path: mutants-plan
+      # 0: all caught; 2: some missed; 3: some timed out; 124: the time box
+      # interrupted it; 137: it was killed ten minutes after that. Anything
+      # else (a build or baseline failure, a usage error) fails the shard.
+      - name: The shard's mutants, time-boxed
+        run: scripts/ci/mutants-shard.sh
+      - name: Upload the outcomes
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.kind == 'spec' && 'spec-shard' || 'mutants-shard' }}-${{ matrix.shard }}
+          path: |
+            mutants-shard/status
+            mutants-shard/flaky
+            mutants-shard/mutants.out/*.txt
+            mutants-shard/mutants.out/*.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Each kind's shards merged. On development, one issue per pull request whose new code has
+  # survivors that no issue labelled `mutants` holds (open or closed: closing one as
+  # equivalent keeps it closed), and the kind's next base: the head, and the files the night
+  # did not finish, a failed shard's included (none when no shard reported, so the next night
+  # tests the window again).
+  survivors:
+    name: Survivors
+    needs: [plan, shards]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Two reports at once (the schedule and a Run workflow) would both read the
+    # known keys before either files: one at a time.
+    concurrency:
+      group: mutants-report-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write # an issue per pull request with new survivors
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # Only development's nights file issues: a Run workflow on another branch tests and
+      # summarises.
+      FILE_ISSUES: ${{ github.ref == 'refs/heads/development' && '--file-issues' || '' }}
+      # `cargo metadata --no-deps` (the packages' default features) and `cargo
+      # mutants --list`: the manifests only.
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # git blame: the pull request that wrote each survivor's line. The
+          # run's own commit, the plan's head.
+          fetch-depth: 0
+      # The survivors' keys count every mutant of their files (`--list -f`).
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-mutants@27.1.0
+          fallback: cargo-binstall
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ always() && needs.plan.outputs.tests-shards > 0 }}
+        with:
+          name: mutants-plan
+          path: mutants-plan
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ always() && needs.plan.outputs.tests-shards > 0 }}
+        with:
+          pattern: mutants-shard-*
+          path: shards/tests
+      - name: The tests' new survivors
+        id: tests
+        if: ${{ always() && needs.plan.outputs.tests-head != '' }}
+        env:
+          BASE: ${{ needs.plan.outputs.tests-base }}
+          HEAD_SHA: ${{ needs.plan.outputs.tests-head }}
+          SHARDS: ${{ needs.plan.outputs.tests-shards }}
+        run: |
+          python3 scripts/ci/nightly_mutants.py report --shards shards/tests --shard-count "${SHARDS}" \
+            --base "${BASE}" --head "${HEAD_SHA}" --plan mutants-plan --state-dir mutants-state ${FILE_ISSUES:+"${FILE_ISSUES}"}
+      # Only from a report that succeeded: a base moved past issues that were not filed would
+      # lose their survivors. The next night tests the window again.
+      - name: Upload the next night's base
+        if: ${{ always() && steps.tests.outcome == 'success' && github.ref == 'refs/heads/development' && hashFiles('mutants-state/state.json') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-state
+          path: mutants-state/state.json
+          retention-days: 90
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ always() && needs.plan.outputs.spec-shards > 0 }}
+        with:
+          name: spec-plan
+          path: spec-plan
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ always() && needs.plan.outputs.spec-shards > 0 }}
+        with:
+          pattern: spec-shard-*
+          path: shards/spec
+      - name: The new spec gaps
+        id: spec
+        if: ${{ always() && needs.plan.outputs.spec-head != '' }}
+        env:
+          BASE: ${{ needs.plan.outputs.spec-base }}
+          HEAD_SHA: ${{ needs.plan.outputs.spec-head }}
+          SHARDS: ${{ needs.plan.outputs.spec-shards }}
+        run: |
+          python3 scripts/ci/nightly_mutants.py report --kind spec --shards shards/spec --shard-count "${SHARDS}" \
+            --base "${BASE}" --head "${HEAD_SHA}" --plan spec-plan --state-dir spec-state ${FILE_ISSUES:+"${FILE_ISSUES}"}
+      - name: Upload the next spec-gap night's base
+        if: ${{ always() && steps.spec.outcome == 'success' && github.ref == 'refs/heads/development' && hashFiles('spec-state/state.json') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spec-gaps-state
+          path: spec-state/state.json
+          retention-days: 90
+
+  # A failure of the machinery, not a survivor: one issue, "Mutants CI failure".
+  run-report:
+    name: Report
+    needs: [plan, shards, survivors]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Two reports at once (the schedule and a Run workflow) would both look for the open
+    # issue before either files: one at a time.
+    concurrency:
+      group: ${{ github.workflow }}-run-report-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read # this run's jobs, and the last scheduled run's
+      issues: write # the workflow's one issue
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open, update or close the workflow's issue
+        run: python3 scripts/ci/run_report.py --title "Mutants CI failure"

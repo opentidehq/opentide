@@ -6,7 +6,8 @@
 //! finding to the text it covers, in the direction a working check never
 //! breaks, on any input:
 //!
-//! - `trimmed`: a finding's range neither starts nor ends with whitespace. The
+//! - `trimmed`: a finding's range neither starts nor ends with whitespace between
+//!   tokens (an escaped blank is the token's, as the lexer reads it). The
 //!   checks place every finding on a node's range, which starts and ends at a
 //!   significant token (the toolkit puts the whitespace before a node in its
 //!   parent), or on a token, or on an empty range. A syntax error is the
@@ -17,7 +18,8 @@
 //! - `lowercase`: a `datadog_lowercase_operator` finding covers `and`, `or` or
 //!   `not` in a spelling that is not upper case, the word its message names.
 
-use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
+use opentide_analysis::LanguageId;
+use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes, text::cut};
 use opentide_datadog::{Context, Profile};
 
 use super::super::Setting;
@@ -26,6 +28,17 @@ use crate::known;
 /// The blanks Datadog's lexer reads as whitespace between tokens.
 fn is_blank(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\r' | '\n')
+}
+
+/// Whether `start..end` starts or ends with a blank of `text` that is not the
+/// end of a token there. A token can end with one: the escaped blank of `first\ `
+/// and the last of a phrase that closes nowhere (#4862). A blank between tokens,
+/// or one a range cuts a token at, is a fault.
+fn takes_blanks(text: &str, lexemes: &[ByteSpan], start: usize, end: usize) -> bool {
+    let covered = cut(text, start, end);
+    let token = |l: &ByteSpan| !cut(text, l.start, l.end).chars().all(is_blank);
+    (covered.starts_with(is_blank) && !lexemes.iter().any(|l| l.start == start && token(l)))
+        || (covered.ends_with(is_blank) && !lexemes.iter().any(|l| l.end == end && token(l)))
 }
 
 /// The checks of the module's header on the findings of `text` in the default
@@ -44,15 +57,16 @@ pub fn exercise(text: &str, diagnostics: &[Diagnostic], setting: &Setting) {
             return;
         }
     }
-    let drawn = opentide_analysis::engines::engine(opentide_analysis::LanguageId::Datadog)
+    let drawn = opentide_analysis::engines::engine(LanguageId::Datadog)
         .map(|engine| engine.analyze_for(text, &setting.engine()).diagnostics)
         .unwrap_or_default();
+    let lexemes = super::super::lexeme_spans(LanguageId::Datadog, text).unwrap_or_default();
     for d in diagnostics.iter().chain(&drawn) {
         let (start, end) = (lines.offset(d.range.start), lines.offset(d.range.end));
         let Some(covered) = text.get(start..end) else {
             continue;
         };
-        if let Some(fault) = fault(d, covered) {
+        if let Some(fault) = fault(d, covered, takes_blanks(text, &lexemes, start, end)) {
             known::fail(
                 fault.0,
                 &format!(
@@ -98,13 +112,12 @@ fn listed_fault(text: &str, profile: Profile, lines: &LineIndex) -> Option<Strin
 }
 
 /// What a finding `d` that covers `covered` says wrong of it, if it does: the
-/// check's name and why.
-fn fault(d: &Diagnostic, covered: &str) -> Option<(&'static str, &'static str)> {
+/// check's name and why. `blank_end` is whether it takes whitespace between
+/// tokens at an end ([`takes_blanks`]).
+fn fault(d: &Diagnostic, covered: &str, blank_end: bool) -> Option<(&'static str, &'static str)> {
     // A syntax error is the parser's, placed on what it read: an unclosed
     // phrase runs to the end of the text, its line break included.
-    if d.code != codes::DATADOG_PARSE_ERROR
-        && (covered.starts_with(is_blank) || covered.ends_with(is_blank))
-    {
+    if d.code != codes::DATADOG_PARSE_ERROR && blank_end {
         return Some(("datadog_trimmed", "the range takes whitespace at an end"));
     }
     if d.code == codes::DATADOG_LOWERCASE_OPERATOR {
@@ -144,17 +157,14 @@ mod tests {
     #[test]
     fn each_check_fails_on_a_finding_that_breaks_it() {
         let other = finding("datadog_mixed_boolean", "x");
-        assert_eq!(fault(&other, "a OR b"), None);
-        assert_eq!(fault(&other, ""), None);
+        assert_eq!(fault(&other, "a OR b", false), None);
+        assert_eq!(fault(&other, "", false), None);
         let syntax = finding(codes::DATADOG_PARSE_ERROR, "x");
-        assert_eq!(fault(&syntax, "\"a b\n"), None);
-        for covered in ["a ", " a", "a\n", "\ta"] {
-            assert_eq!(
-                fault(&other, covered).map(|f| f.0),
-                Some("datadog_trimmed"),
-                "{covered:?}"
-            );
-        }
+        assert_eq!(fault(&syntax, "\"a b\n", true), None);
+        assert_eq!(
+            fault(&other, "a ", true).map(|f| f.0),
+            Some("datadog_trimmed")
+        );
         let lower = |word: &str| {
             finding(
                 codes::DATADOG_LOWERCASE_OPERATOR,
@@ -162,7 +172,7 @@ mod tests {
             )
         };
         for word in ["and", "Or", "nOT"] {
-            assert_eq!(fault(&lower(word), word), None, "{word}");
+            assert_eq!(fault(&lower(word), word, false), None, "{word}");
         }
         for (d, covered) in [
             (lower("AND"), "AND"),
@@ -171,10 +181,36 @@ mod tests {
             (lower("or"), "and"),
         ] {
             assert_eq!(
-                fault(&d, covered).map(|f| f.0),
+                fault(&d, covered, false).map(|f| f.0),
                 Some("datadog_lowercase"),
                 "{covered:?}: {}",
                 d.message
+            );
+        }
+    }
+
+    /// Whitespace between tokens is a fault at an end of a range, and a blank that
+    /// is part of a token is not (#4862 to #4867).
+    #[test]
+    fn a_blank_at_an_end_is_judged_as_the_lexer_reads_it() {
+        for (text, start, end, taken) in [
+            ("a b", 0, 1, false),
+            ("a b", 0, 2, true),
+            ("a b", 1, 3, true),
+            ("a b", 1, 1, false),
+            ("a\nb", 0, 2, true),
+            ("\ta", 0, 2, true),
+            ("a\\ ", 0, 3, false),
+            ("a\\  b", 0, 4, true),
+            ("\"a ", 0, 3, false),
+            ("\"a b\"", 0, 3, true),
+            ("\"a b\"", 2, 4, true),
+        ] {
+            let lexemes = super::super::super::lexeme_spans(LanguageId::Datadog, text).unwrap();
+            assert_eq!(
+                takes_blanks(text, &lexemes, start, end),
+                taken,
+                "{text:?} {start}..{end}"
             );
         }
     }

@@ -1,0 +1,36 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file",
+      "stack": "9.5"
+    },
+    "text": "FROM a [METADATA _id, _index] | LIMIT 1",
+    "diagnostics": [
+      {
+        "code": "esql_unavailable",
+        "severity": "warning",
+        "range": "0:7-0:29",
+        "message": "`[METADATA …]` in brackets: Elasticsearch 9.5 rejects it (it works on 8.19); drop the brackets",
+        "suggestion": "METADATA _id, _index"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "0:8-0:16 keyword",
+      "0:17-0:20 constant",
+      "0:20-0:21 punctuation.delimiter",
+      "0:22-0:28 constant",
+      "0:28-0:29 punctuation.bracket",
+      "0:30-0:31 operator.pipe",
+      "0:32-0:37 keyword",
+      "0:38-0:39 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

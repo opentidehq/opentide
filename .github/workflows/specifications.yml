@@ -1,0 +1,70 @@
+# A change merged in opentidehq/specifications comes to opentide by itself: one pull request
+# that syncs the bundled vocabularies, pins and lockfile, and says which models are left to
+# change (scripts/ci/specifications_sync.py). It never merges.
+#
+# No schedule. The specifications' CI starts it (its job `opentide`) once a merge there is
+# tagged; so does a sync merged here, which leaves the open pull request nothing to do.
+# ci.yml compares with the commit data/specifications.lock.json records, so a merge there never
+# fails a run here.
+name: Specifications
+
+on:
+  repository_dispatch:
+    types: [specifications-changed]
+  push:
+    branches: [development]
+    paths: [data/specifications.lock.json]
+  workflow_dispatch:
+
+# One at a time. A second start waits, and a third takes the second's place: the last one
+# reads the newest state.
+concurrency:
+  group: specifications
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    name: Take the specifications' changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: development
+          fetch-depth: 0 # tells this job's commits on the branch from someone else's
+          persist-credentials: false
+
+      # The whole history, which brings the tags: the lockfile names the one on this commit.
+      - name: Checkout specifications
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: opentidehq/specifications
+          ref: main
+          path: specifications
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build xtask
+        run: |
+          rustup toolchain install --profile minimal --no-self-update
+          cargo build --locked --package xtask
+
+      # After the build, which never sees it. The App's, not github.token: a pull request that
+      # one opens starts no CI.
+      - name: Generate GitHub App token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.GH_APP_ID }}
+          private-key: ${{ secrets.GH_APP_KEY }}
+
+      - name: Open, update or close the pull request
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          OPENTIDE_SPECIFICATIONS_ROOT: ${{ github.workspace }}/specifications
+        run: |
+          gh auth setup-git
+          python3 scripts/ci/specifications_sync.py --specifications specifications --xtask target/debug/xtask

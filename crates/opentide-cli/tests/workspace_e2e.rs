@@ -11,10 +11,13 @@
     reason = "a test: a folder, a git command or a run that fails is a failure"
 )]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
 #[path = "common/tutorial.rs"]
 mod tutorial;
+use isolate::git;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -82,19 +85,6 @@ fn opentide(cwd: &Path, args: &[&str], env: &[(&str, &Path)]) -> Run {
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     }
-}
-
-/// `git <args>` in `dir`, which must succeed.
-fn git(dir: &Path, args: &[&str]) {
-    let mut command = Command::new("git");
-    command
-        .args(["-c", "user.email=e2e@opentide.test", "-c", "user.name=e2e"])
-        .args(["-c", "commit.gpgsign=false"])
-        .args(args)
-        .current_dir(dir);
-    isolate::command(&mut command);
-    let output = command.output().unwrap();
-    assert!(output.status.success(), "git {args:?}: {output:?}");
 }
 
 /// A fresh folder, its path canonical (macOS's `/var` is `/private/var`)

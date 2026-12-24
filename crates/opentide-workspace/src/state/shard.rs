@@ -11,6 +11,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
+use opentide_core::duration::decimal_of;
 use opentide_schema::platforms::{ExternalId as IdKind, IdShape};
 #[cfg(verus_keep_ghost)]
 use opentide_spec::std_specs::{trim_end, trim_start, trimmed};
@@ -19,6 +20,8 @@ use vstd::prelude::*;
 use vstd::std_specs::char::is_white_space;
 
 // opentide-core's proved UUID specs (#2681), ghost code a normal build erases.
+#[cfg(verus_keep_ghost)]
+use opentide_core::duration::{decimal_text, is_digits, lemma_decimal_text};
 #[cfg(verus_keep_ghost)]
 use opentide_core::ids::{canonical_of, lemma_canonical_idempotent};
 
@@ -252,23 +255,28 @@ fn shape_problem(kind: IdKind, text: &str) -> Option<IdShape> {
     kind.shape_problem(text)
 }
 
-/// The decimal text of `number` (`i64::to_string`): ASCII digits, of the
-/// shape of a kind that takes numbers. Such a kind is `Int`, whose shape is
-/// a canonical decimal, or text without a pattern, which takes any text.
-#[verus_verify(external_body)]
+/// The decimal text of `number`, which has the shape of a kind that takes
+/// numbers ([`axiom_decimal_shaped`]).
+#[expect(clippy::cast_sign_loss, reason = "the number is not negative")]
 #[verus_spec(r =>
     requires
         takes_numbers(kind),
         number >= 0,
     ensures
-        r@.len() > 0,
-        forall|i: int| 0 <= i < r@.len() ==> 48 <= (#[trigger] r@[i] as u32) <= 57,
+        r@ == decimal_text(number as nat),
+        trimmed(r@).len() > 0,
         shaped(kind, r@),
 )]
 fn decimal(kind: IdKind, number: i64) -> String {
     // `kind` is the contract's: the text is the same for every kind.
     let _ = kind;
-    number.to_string()
+    let text = decimal_of(number as u64);
+    proof! {
+        lemma_decimal_text(number as nat);
+        lemma_digits_trimmed(text@);
+        axiom_decimal_shaped(kind, number as nat);
+    }
+    text
 }
 
 // The errors' messages (`format!`): no contract says anything of them.
@@ -342,7 +350,7 @@ pub fn tenant_key(name: &str) -> &str {
 /// *value* as the shard stores it, or `external_id_shape`
 /// (`normalise_external_id`): text that is not blank and has the
 /// platform's shape, as it is; a number the platform takes as a number, not
-/// negative, as its decimal text.
+/// negative, as its decimal text. The id kept is the id given (`id_text`).
 ///
 /// # Errors
 ///
@@ -351,7 +359,7 @@ pub fn tenant_key(name: &str) -> &str {
     ensures
         (r is Ok) == normalises(platform@, *value),
         r is Ok ==> id_ok(platform@, r->Ok_0@),
-        r is Ok && id_text(*value) is Some ==> Some(r->Ok_0@) == id_text(*value),
+        r is Ok ==> r->Ok_0@ == id_text(*value),
 )]
 pub fn normalise_external_id(platform: &str, value: &ExternalId) -> Result<String, StateError> {
     let kind = kind_of(platform);
@@ -363,11 +371,7 @@ pub fn normalise_external_id(platform: &str, value: &ExternalId) -> Result<Strin
             if *number < 0 {
                 return Err(number_negative(platform, *number));
             }
-            let text = decimal(kind, *number);
-            proof! {
-                lemma_digits_trimmed(text@);
-            }
-            Ok(text)
+            Ok(decimal(kind, *number))
         }
         ExternalId::Text(text) => {
             if text.as_str().trim().is_empty() {
@@ -837,7 +841,7 @@ impl Shard {
             )),
             r is Err ==> *final(self) == *old(self),
             r is Ok ==> id_ok(platform@, r->Ok_0@),
-            r is Ok && id_text(*external_id) is Some ==> Some(r->Ok_0@) == id_text(*external_id),
+            r is Ok ==> r->Ok_0@ == id_text(*external_id),
             r is Ok ==> stored(view_of(final(self).platforms), platform@, trimmed(tenant@)) == Some(
                 r->Ok_0@,
             ),
@@ -1168,11 +1172,12 @@ pub open spec fn loadable(m: Model) -> bool {
         ) && id_ok(m[i].0, m[i].1[j].1)
 }
 
-/// The text of an id given as text.
-pub open spec fn id_text(value: ExternalId) -> Option<Seq<char>> {
+/// The text of an id given: a number's decimal text (one that is negative is
+/// refused, so what this says of it is never read), a text as it is.
+pub open spec fn id_text(value: ExternalId) -> Seq<char> {
     match value {
-        ExternalId::Int(_) => None,
-        ExternalId::Text(text) => Some(text@),
+        ExternalId::Int(n) => decimal_text(n as nat),
+        ExternalId::Text(text) => text@,
     }
 }
 
@@ -1606,11 +1611,23 @@ proof fn lemma_trim_idempotent(s: Seq<char>)
     lemma_trim_plain(b);
 }
 
+/// A number's decimal text has the shape of a kind that takes numbers. Such a
+/// kind is `Int`, whose shape is a canonical decimal, or text without a
+/// pattern, which takes any text. Trusted: docs/internal/proofs.md.
+#[verifier::external_body]
+proof fn axiom_decimal_shaped(kind: IdKind, number: nat)
+    requires
+        takes_numbers(kind),
+        number <= i64::MAX,
+    ensures
+        shaped(kind, decimal_text(number)),
+{
+}
+
 /// Digits are their own trim, and not blank.
 proof fn lemma_digits_trimmed(s: Seq<char>)
     requires
-        s.len() > 0,
-        forall|i: int| 0 <= i < s.len() ==> 48 <= (#[trigger] s[i] as u32) <= 57,
+        is_digits(s),
     ensures
         trimmed(s) == s,
 {
@@ -2906,7 +2923,7 @@ mod tests {
         assert!(!shard.platforms.contains_key("sentinel_one"));
     }
 
-    /// The trusted contract of `decimal`: a number a platform takes as a
+    /// The trusted `axiom_decimal_shaped`: a number a platform takes as a
     /// number is stored as text it takes as an id (#2628).
     #[test]
     fn a_number_a_platform_takes_is_stored_as_an_id_it_reads_back() {

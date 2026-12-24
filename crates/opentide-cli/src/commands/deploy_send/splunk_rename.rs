@@ -201,7 +201,16 @@ impl Sender<'_, '_> {
             return request;
         }
         match self.splunk_rename(batch, &retirement.uuid, &request.rule_id, true) {
-            Rename::Send(cleanup) => request.with_rename_cleanup(cleanup),
+            Rename::Send(cleanup) => {
+                let cleanup = match (cleanup, retirement.spares.clone()) {
+                    (RenameCleanup::All, Some(copy)) => RenameCleanup::Except {
+                        name: copy.address,
+                        holder: copy.holder,
+                    },
+                    (cleanup, _) => cleanup,
+                };
+                request.with_rename_cleanup(cleanup)
+            }
             Rename::Shared(_) => request,
         }
     }
@@ -227,23 +236,8 @@ impl Sender<'_, '_> {
         // The record write moves a name this change held to `duplicates`
         // only when the tip says what production deploys, and not that name
         // (`derived_effect`).
-        let staged = |held: &str| {
-            !deleting
-                && self.tenant_table(PLATFORM, tenant).is_some_and(|table| {
-                    self.production_deploys(PLATFORM, table, address).is_some()
-                        && self.production_deploys(PLATFORM, table, held) == Some(false)
-                })
-                // Nor one production deploys through another tenant of the
-                // instance and app.
-                && super::release_peers(self.compile.config, PLATFORM, tenant, self.cx.env)
-                    .iter()
-                    .all(|peer| {
-                        self.tenant_table(PLATFORM, &peer.tenant)
-                            .is_some_and(|table| {
-                                self.production_deploys(PLATFORM, table, held) == Some(false)
-                            })
-                    })
-        };
+        let staged =
+            |held: &str| !deleting && self.not_productions(PLATFORM, tenant, (uuid, address, held));
         let mut rename = decide(
             leaves_production,
             record.as_ref().map(Result::as_ref),

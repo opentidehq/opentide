@@ -21,6 +21,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::node::Mark;
+use crate::node::scalar::Form;
 
 mod arena;
 
@@ -44,6 +45,9 @@ pub(crate) struct Tree {
     /// ([`Node::expansion_bound`]): the loader's cap for a loaded document; for a tree built by
     /// hand, its records plus the bounds of the subtrees grafted into it.
     pub(crate) expansion: u64,
+    /// The block scalars, in the order of their nodes, each with the column of the block
+    /// collection that holds it (`None` for the root): what an indentation indicator counts from.
+    pub(crate) blocks: Vec<(NodeId, Option<u32>)>,
 }
 
 impl Tree {
@@ -70,6 +74,7 @@ impl Tree {
             nodes: self.nodes.duplicate(),
             root: Some(root),
             expansion: self.expansion,
+            blocks: self.blocks.clone(),
             ..Self::default()
         }
     }
@@ -355,6 +360,17 @@ impl<'a> Node<'a> {
     #[must_use]
     pub fn end(self) -> Mark {
         self.rec().end
+    }
+
+    /// How the scalar is written, for [`crate::node::scalar::read`] to read it in place as the
+    /// loader did, also when the node is an alias's. [`Form::Flow`] for a node no YAML text wrote.
+    #[must_use]
+    pub fn form(self) -> Form {
+        let blocks = &self.tree.blocks;
+        match blocks.binary_search_by_key(&self.id, |(id, _)| *id) {
+            Ok(at) => Form::Block(blocks[at].1.map(|column| column as usize)),
+            Err(_) => Form::Flow,
+        }
     }
 
     /// A plain scalar that YAML resolves to null, a boolean or a number, as written (`1.50`,

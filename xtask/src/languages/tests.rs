@@ -47,7 +47,7 @@ const PIECES: &[Piece] = &[
     ("scripts/ci/changes.py", None, "PARSER_CRATES = (\n"),
     ("scripts/ci/changes.py", Some(Artefact::ParserCrates), "    \"opentide-demo\",\n"),
     ("scripts/ci/changes.py", None, ")\n"),
-    ("scripts/engine/check-io-free.sh", Some(Artefact::IoFree), "for crate in opentide-demo; do\n"),
+    ("scripts/engine/check-io-free.sh", Some(Artefact::IoFree), "io_crates=\"opentide-cli\n  opentide-lsp\"\n"),
     ("crates/opentide-demo/src/demo.ungram", Some(Artefact::Ungram), "Query = 'x'\n"),
     // Generated code, a comment, the hooks and the toolkit's `ast` do not count.
     ("crates/opentide-demo/src/generated/ast.rs", Some(Artefact::GeneratedAst), "use crate::ast::Query;\n"),
@@ -327,6 +327,23 @@ fn a_layout_exception_waives_its_role_and_goes_stale_with_it() {
         ),
         "{:?}",
         report.violations
+    );
+}
+
+/// The script measures every crate but those it excuses: a language crate among them is not held.
+#[test]
+fn a_language_the_io_script_excuses_fails() {
+    let root = tempfile::tempdir().unwrap();
+    write(root.path(), None, &[]);
+    let script = root.path().join("scripts/engine/check-io-free.sh");
+    fs::write(script, "io_crates=\"opentide-cli\n  opentide-demo\"\n").unwrap();
+    let report = check(root.path(), &demo(), &registry(None), &[], name);
+    assert_eq!(
+        report.violations,
+        [Violation::Missing {
+            language: "demo",
+            artefact: Artefact::IoFree
+        }]
     );
 }
 

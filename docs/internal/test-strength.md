@@ -29,7 +29,7 @@ coverage.yml sets `ARBTEST_BUDGET_MS=0`: coverage does not move with random inpu
 | Workflow | [`.github/workflows/coverage.yml`](https://github.com/opentidehq/opentide/blob/development/.github/workflows/coverage.yml), job **Rust coverage gates**, in CI's nightly set: nightly and on demand |
 | Policy | [`xtask/coverage.toml`](https://github.com/opentidehq/opentide/blob/development/xtask/coverage.toml) |
 | Check | `cargo xtask coverage gate --report target/coverage.json` |
-| Python | unchanged: 85% (`fail_under` in `pyproject.toml`), ci.yml's `test` job on Python 3.14 |
+| Python | unchanged: 85% (`fail_under` in `pyproject.toml`), ci.yml's `python` job on Python 3.14 |
 
 One instrumented build ([cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov)) is measured by
 two suites: every Rust test of the workspace (`cargo nextest run --workspace --profile ci`), and the
@@ -105,8 +105,8 @@ are (epic [#2759](https://github.com/opentidehq/opentide/issues/2759), #2763). T
   for a crate is that command's. The ranges come from the same run's `--lcov`, which counts
   lines a little differently (a file's ranges need not hold exactly its `reached` lines).
 - **`reach-by-target/<target>.json`**: `{"version": 1, "target": "kql", "files": {"crates/opentide-kql/src/lib.rs": [[3, 4], [9, 9]]}}`:
-  the lines that target's inputs run, by path from the workspace root. Used by the pull request
-  tier (#2766) to choose the targets whose reach touches a diff.
+  the lines that target's inputs run, by path from the workspace root. The nightly's summary
+  counts each target's files, lines and crates from it.
 - **The gate**: `[fuzz] ratchet = 2` lets a crate's reach fall at most 2 points (of its share of
   lines, compared exactly) below the previous `reach.json`; `[fuzz.floor]` gives each crate a floor
   in percent that starts at the first measured value, rounded down, and only rises: raise it in
@@ -367,18 +367,27 @@ A pull request runs no mutation testing (since 2026-12-12): the nightly mutates 
 
 ### Every night
 
-The nightly (`nightly.yml`'s `mutants-plan`, `mutants` and `mutants-report`, through
-[`scripts/ci/nightly_mutants.py`](../../scripts/ci/nightly_mutants.py)) runs cargo-mutants on the
+[`mutants.yml`](../../.github/workflows/mutants.yml), on a schedule of its own (21:41 UTC) and through
+[`scripts/ci/nightly_mutants.py`](../../scripts/ci/nightly_mutants.py), runs cargo-mutants on the
 Rust lines that changed since the commit the last night tested, never on the whole workspace, and
 never on a pull request or a push: mutation testing costs runner-hours (1 to 120 s a mutant), and a
 day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
 
 - **The window.** The report leaves the commit it tested as the `mutants-state` artifact (kept
   90 days); the next night's plan diffs from it (`git diff -M <base> <head> -- '*.rs'`, then
-  `cargo mutants --list --in-diff`). A night whose run failed leaves no gap: the base stays where
-  it was, and the next window covers both nights. A state that exists but cannot be read fails the
+  `cargo mutants --list --in-diff`). A night that did not run, or none of whose shards reported, or
+  whose issues GitHub refused, leaves no gap: the base stays where it was, and the next window covers
+  both nights. A state that exists but cannot be read fails the
   plan rather than falling back. Without any state (the first night, or 90 days without a run),
   the base is the last commit a day before the head.
+- **Whole files, the newest code first, and none forgotten.** A night has room for about 1,000 minutes
+  of mutants, and a busy day brings five times that. So the plan takes the files that fit, each
+  whole: those that changed since the last night first, the cheapest first, then the carried ones, the
+  oldest first. After four days a carried file goes ahead of all of these, the largest first, in half
+  the shards: behind the night's small files it would never fit, and with every shard a busy week's
+  files would keep the nights from all new code. A file's mutants are then all tested at once, while its author remembers it. Before 2026-12-23 every
+  file got a random part of its mutants, and most files came back night after night: 14% of
+  December's new mutants were tested.
 - **Sharded by cost, time-boxed, in parallel.** A mutant's cost depends on its package: about
   5 s in `opentide-core`, 35 s in the analysis or the connectors, 77 s in `opentide-cli` (run
   47460346599, whose shard 1 drew `opentide-cli` mutants by count and reached a sixth of them).
@@ -388,8 +397,8 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   less 15 for the build and the baseline, less 15% for the estimate's error. A package over that
   gets shards of its own (`--package P --shard k/n`); the others share shards, largest first
   (`--package A --package B`, which also keeps a slow package's build out of their baseline). At
-  most 16 shards, 12 at once (runners stay free for the rest of the nightly); past 16 the shards
-  grow evenly, and the plan's summary names the packages that need more. `shards.json` in the
+  most 16 shards, all at once; only a single file
+  that needs more than all of them makes them longer, and the plan's summary names it. `shards.json` in the
   plan's artifact holds each shard's packages and estimate; the report's summary sets each
   estimate against the time the shard took, and the report folds the night's seconds per mutant
   into `costs` (a package's earlier cost weighing as at most 100 mutants, so a change shows within
@@ -397,11 +406,14 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   under `timeout --signal=INT` for 100 minutes, which keeps what it tested; `--shuffle` makes that
   a random sample, not the start of the list. Generated code (each grammar's `src/generated/`, the
   binding's models) is excluded in `.cargo/mutants.toml`.
-- **What the box did not reach is carried.** The state lists each file with a mutant the time
-  box did not reach (a shard the build and baseline filled reaches none), with the base it was
-  diffed from; the next night diffs that file from that base again, so its mutants come back. A
-  file is dropped, and the plan's summary says so, after 7 days or when it is gone: on a day of
-  big merges (thousands of mutants) the nights sample, they do not keep up.
+- **What a night did not finish is carried.** The state lists each file that did not fit
+  (`deferred.json`) and each with a planned mutant no shard tested (`planned.json`: the box ended,
+  or its shard was lost), with the base it was diffed from; the next night diffs that file from
+  that base again, under its new name if it was renamed. One lost shard costs its own files only.
+  A file is dropped only when it is gone. After 7 days it is late: it gives way to the others, takes
+  the room a quiet night leaves, and one issue names every late file ("Mutation testing: files no
+  night has finished"; the spec gaps have their own). The report edits that issue each night and
+  closes it when no file is late.
 - **Issues for new survivors only.** A survivor in code the Linux test build leaves out (under a
   `cfg` for another platform, `not(test)` or a feature off by default, or a module declared under
   one; code under `cfg(test)` is compiled by the unit tests, so it counts) is listed in the run's
@@ -413,11 +425,12 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   issue as equivalent keeps it closed. The new ones are grouped by the pull request that wrote
   their line (`git blame`, the squash merge's `(#N)`) into one issue per pull request, at most ten
   a night; more than 300 new survivors in a night become one issue, as a broken run is likelier
-  than that many gaps. One report runs at a time.
+  than that many gaps. An issue has room for about 200 rows and holds the keys of those alone: the
+  files of the others are carried, and the next night files them. One report runs at a time.
 - **A runner shutdown is a memory or disk loss, not the time box.** "The runner has received a
   shutdown signal" in a shard's log, with cargo-mutants' `ERROR interrupted`, is the runner's agent
   dying (out of memory, out of disk), and the upload step never runs, so that shard's outcomes are
-  gone and the report leaves the base where it was (the window runs again the next night). It
+  gone and the report carries its files to the next night. It
   happened in #844's run (shards 13 and 14) and on 2026-12-05 (run 47460346599, shard 9, 30
   minutes in). The cause found: a mutant that loops while allocating. `run_of_tables ->
   Some(0)` in `opentide-schema`'s `configuration/merge.rs` grows its test process by about 200 MB a
@@ -448,10 +461,10 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   what it tested, and the mutant after the last line was the one in flight), a memory and disk
   line every five minutes, and the free space before and after the same clean-up of the image
   `coverage.yml` does.
-- **Never a nightly failure for a survivor.** cargo-mutants' missed (2) and timeout (3) exits and
+- **Never a failure for a survivor.** cargo-mutants' missed (2) and timeout (3) exits and
   the time box's (124, or 137 for its kill) are a shard's success; only another exit (a build or
-  baseline failure) fails it, and the nightly's report files that as any failure.
-- **Only development's nights file issues and move the base.** Run workflow on nightly.yml on
+  baseline failure) fails it.
+- **Only development's nights file issues and move the base.** Run workflow on mutants.yml on
   another branch tests and summarises, and files nothing.
 
 An issue's mutant is closed by a test that fails on it, or as equivalent with the reason (an
@@ -468,9 +481,9 @@ verify. Mutation testing finds that, with Verus as the oracle instead of the uni
 mutant of a proved function that **still verifies and still passes the package's tests** is a
 **spec gap**, and the contract (or a test) is missing the thing the mutant changed.
 
-The nightly runs it beside the tests' night, in its own jobs (`spec-gaps-plan`, `spec-gaps`,
-`spec-gaps-report` of `nightly.yml`), on the same diff base and with the same time boxes, shards
-and packing, and nothing else shared (`nightly_mutants.py plan --kind spec`, `report --kind spec`):
+`mutants.yml` runs it beside the tests' night, in the same jobs (the matrix's kind `spec`), with the
+same time boxes, shards and packing, and a base and issues of its own (`nightly_mutants.py plan
+--kind spec`, `report --kind spec`):
 
 - **What is mutated.** Exactly the functions the tests' night leaves out: `exclude-args --select`
   prints the same patterns the exclusion generator writes as `--re` instead of `--exclude-re`, read
@@ -492,7 +505,7 @@ and packing, and nothing else shared (`nightly_mutants.py plan --kind spec`, `re
 - **What a night costs.** A mutant's seconds are its crate's proof (`tests/bench/verus.toml`'s
   budget) plus the crate's tests (the seeds above), so a spec-gap shard holds fewer mutants than a
   tests' one; the plan measures them as the other night does (`spec-gaps-state` carries the costs
-  and the files the box did not reach, for seven days).
+  and the files the box did not reach).
 - **The issue.** One per pull request, labelled `mutants` like the others, titled
   **"Spec gap: N mutants of proved code in #N's code verify and pass the tests"**, with a hidden
   marker of its own (`spec-gap-keys`: a spec gap and a tests' survivor of the same line are two
@@ -507,9 +520,7 @@ Equivalent mutants are likelier here than in the tests' night: a proof can be in
 change that the tests also cannot see (an index into a spec-only view, a counter a `ghost` block
 reads). They are triaged the same way, by a reason in the issue.
 
-### Every night: the replay's own score
-
-The replay is mutated every night (Sunday with the week's differentials, Monday to Saturday alone; the date seeds the sample, #4127). The sections below say "week" for the Sunday run's sample.
+### Every week: the replay's own score
 
 The nightly asks whether a package's unit tests notice a change. `engine-fuzz-weekly.yml` (#2783)
 asks the same of the fuzz replay alone: cargo-mutants mutates a sample of each parser crate (at most
@@ -586,15 +597,13 @@ generators and about 150 in the targets and `oracles.rs`.
   output fails the census too, with the digest to pin, and the pull request says the output
   changed. The fixtures the generators' pools compile in are `-text`, so a Windows checkout writes
   the same texts.
-- **The fuzz targets' oracles are not mutated** (`.cargo/mutants.toml`'s `exclude_globs`:
-  `crates/opentide-fuzz/src/targets/**`, `crates/opentide-fuzz/src/oracles.rs`). An oracle is a
-  test. A mutant that weakens it (`editor_check` → `()`, `lint_target` → `Ok(())`, `whole` →
-  `"xyzzy"`, a reach mark's `>` → `>=`) behaves as the oracle does while the engine is right, so
-  only a planted bug in the engine could kill it; the answers to such rows fed each check one
-  made-up observation, tests of the tests that found nothing. An oracle is held by its review and
-  by the faults the fuzzer finds. The PR gate reads the same list from the file, so a pull request
-  that changes only excluded Rust owes no counts. The rest of the harness (`known.rs`, `saved.rs`,
-  `random.rs`, the generators) and `opentide-fuzz-engine` stay mutated.
+- **The fuzz crates and `xtask`'s tools are not mutated** (`.cargo/mutants.toml`'s
+  `exclude_globs`); `xtask`'s gates are, since a weak one passes unseen. The rest never ships. The targets and `oracles.rs` went first: an oracle is a test, so a mutant that weakens
+  it (`editor_check` → `()`, a reach mark's `>` → `>=`) behaves as the oracle does while the engine
+  is right, and the answers to such rows fed each check one made-up observation. An oracle is held
+  by its review and by the faults the fuzzer finds, a generator by its census. The rest followed on
+  2026-12-23: 656 of December's 1,827 listed survivors were in code that never ships.
+  `opentide-cassette` stays, since it keeps secrets out of recordings.
 
 ## Parity dashboard (retired)
 

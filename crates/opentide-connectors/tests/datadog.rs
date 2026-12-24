@@ -9,8 +9,11 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "support/stand.rs"]
+mod shared;
+
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use opentide_compile::Json;
@@ -25,9 +28,19 @@ use opentide_connectors::datadog::{
 use opentide_connectors::pace::Clock;
 use opentide_connectors::transport::Method;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Platform, Tenant};
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{body_json, body_partial_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+use shared::Recorded;
+
+/// The permit to delete the rule *id*, on this caller's word.
+fn permit(id: &str) -> DeletePermit {
+    Clearance::by_caller()
+        .permit(id, Identity::Recorded)
+        .unwrap()
+}
 
 const RULES: &str = "/api/v2/security_monitoring/rules";
 const VALIDATION: &str = "/api/v2/security_monitoring/rules/validation";
@@ -69,29 +82,6 @@ fn stored(version: i64) -> serde_json::Value {
         query["metrics"] = serde_json::json!([]);
     }
     rule
-}
-
-/// A clock that sleeps by moving its time, and records each sleep.
-#[derive(Default)]
-struct Recorded {
-    now: Mutex<Duration>,
-    slept: Mutex<Vec<Duration>>,
-}
-
-impl Clock for Recorded {
-    fn now(&self) -> Duration {
-        *self.now.lock().unwrap()
-    }
-
-    fn sleep<'a>(
-        &'a self,
-        duration: Duration,
-        _cancel: &'a CancellationToken,
-    ) -> opentide_connectors::connector::BoxFuture<'a, Result<(), ConnectorError>> {
-        *self.now.lock().unwrap() += duration;
-        self.slept.lock().unwrap().push(duration);
-        Box::pin(async { Ok(()) })
-    }
 }
 
 /// A stand-in tenant and what a call needs.
@@ -673,7 +663,7 @@ async fn an_invalid_body_fails_with_datadog_s_errors_before_any_write() {
 
 #[tokio::test]
 async fn a_default_rule_is_never_changed_nor_deleted() {
-    for action in [Action::Update(ID.to_owned()), Action::Delete(ID.to_owned())] {
+    for action in [Action::Update(ID.to_owned()), Action::Delete(permit(ID))] {
         let stand = Stand::start().await;
         let mut default = stored(1);
         default["isDefault"] = true.into();
@@ -810,7 +800,7 @@ async fn read_404(stand: &Stand) {
 async fn disabling_or_deleting_a_rule_gone_forgets_it() {
     for (action, disable) in [
         (Action::Update(ID.to_owned()), true),
-        (Action::Delete(ID.to_owned()), false),
+        (Action::Delete(permit(ID)), false),
     ] {
         let stand = Stand::start().await;
         read_404(&stand).await;
@@ -843,7 +833,7 @@ async fn disabling_or_deleting_a_rule_gone_forgets_it() {
 async fn disabling_or_deleting_a_marked_rule_gone_reports_it_gone() {
     for (action, disable) in [
         (Action::Update(ID.to_owned()), true),
-        (Action::Delete(ID.to_owned()), false),
+        (Action::Delete(permit(ID)), false),
     ] {
         let stand = Stand::start().await;
         read_404(&stand).await;
@@ -878,7 +868,7 @@ async fn a_read_refused_other_than_404_fails_the_rule_and_keeps_the_id() {
     for (action, disable) in [
         (Action::Update(ID.to_owned()), false),
         (Action::Update(ID.to_owned()), true),
-        (Action::Delete(ID.to_owned()), false),
+        (Action::Delete(permit(ID)), false),
     ] {
         let stand = Stand::start().await;
         Mock::given(method("GET"))
@@ -921,7 +911,7 @@ async fn a_deletion_of_a_rule_read_deleted_is_gone_without_a_listing() {
         .stored(serde_json::json!({"id": ID, "isDeleted": true, "version": 3}))
         .await;
     stand.no_writes().await;
-    let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(permit(ID))))
         .await
         .unwrap();
     assert_eq!(
@@ -993,7 +983,7 @@ async fn a_404_the_listing_does_not_confirm_fails_and_keeps_the_id() {
                     ..update()
                 }
             } else {
-                rule(Action::Delete(ID.to_owned()))
+                rule(Action::Delete(permit(ID)))
             };
             let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
             let failure = outcome.failure.as_ref().unwrap();
@@ -1031,7 +1021,7 @@ async fn a_deletion_answered_404_deleted_nothing() {
             rules.push(listed(ID, &[]));
         }
         stand.page(0, rules).await;
-        let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
+        let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(permit(ID))))
             .await
             .unwrap();
         assert_eq!(outcome.calls, ["GET", "DELETE", "GET rules"]);
@@ -1104,7 +1094,7 @@ async fn a_404_to_a_delete_resent_after_a_gateway_answer_is_a_delete() {
             rules.push(listed(ID, &[]));
         }
         stand.page(0, rules).await;
-        let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
+        let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(permit(ID))))
             .await
             .unwrap();
         assert_eq!(
@@ -1144,7 +1134,7 @@ async fn a_404_to_a_delete_resent_after_a_gateway_answer_is_a_delete() {
         .mount(&stand.server)
         .await;
     stand.page(0, other_rule()).await;
-    let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(permit(ID))))
         .await
         .unwrap();
     assert_eq!(
@@ -1201,7 +1191,7 @@ async fn a_deletion_reads_the_rule_then_deletes_it() {
         .expect(1)
         .mount(&stand.server)
         .await;
-    let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(permit(ID))))
         .await
         .unwrap();
     assert_eq!(outcome.done, Some(("datadog_rule_deleted", ID.to_owned())));
@@ -1895,7 +1885,7 @@ async fn a_search_reads_one_event_past_the_shared_limit_and_says_it_is_cut() {
             .and(path(SEARCH))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "data": events,
-                "meta": {"page": {"after": "next"}},
+                "meta": {"page": {"after": "next"}, "status": "done"},
             })))
             .expect(1)
             .mount(&stand.server)
@@ -2086,6 +2076,17 @@ async fn a_block_s_rule_is_validated_whole() {
     stand.validation(204, 1).await;
     let check = check_rule(&stand.session(), &golden()).await.unwrap();
     assert!(check.errors.is_empty());
+    // Datadog answers 204: a 200 with a body is not its verdict.
+    for body in ["{}", r#"{"message":"slow down"}"#] {
+        let stand = Stand::start().await;
+        Mock::given(method("POST"))
+            .and(path(VALIDATION))
+            .respond_with(ResponseTemplate::new(200).set_body_string(body))
+            .mount(&stand.server)
+            .await;
+        let check = check_rule(&stand.session(), &golden()).await.unwrap();
+        assert!(!check.errors.is_empty(), "{body}");
+    }
     let stand = Stand::start().await;
     Mock::given(method("POST"))
         .and(path(VALIDATION))
@@ -2365,14 +2366,13 @@ async fn the_probe_reads_the_rules_and_writes_nothing() {
         .respond_with(ResponseTemplate::new(403))
         .mount(&stand.server)
         .await;
-    assert!(
-        Datadog::new()
-            .prober()
-            .unwrap()
-            .probe(stand.cx())
-            .await
-            .is_err()
-    );
+    let refused = Datadog::new()
+        .prober()
+        .unwrap()
+        .probe(stand.cx())
+        .await
+        .unwrap_err();
+    assert_eq!(refused.failure.code, "authentication_failed");
 }
 
 #[tokio::test]
@@ -2532,6 +2532,77 @@ async fn the_1_2_forms_record_their_id_and_are_updated_in_place() {
         assert_eq!(outcome.changed, ["message"], "{name}");
         assert_eq!(outcome.calls, ["GET", "POST validation", "PUT"], "{name}");
         assert_eq!(outcome.state, IdChange::Keep, "{name}");
+    }
+}
+
+/// Deploys `body` over `held` on a stand whose `PUT` stores as Datadog does,
+/// keeping every property the request leaves out, and returns the outcome and
+/// the rule the tenant then holds.
+async fn put_over(
+    body: &Json,
+    held: &serde_json::Value,
+) -> (datadog::RuleOutcome, serde_json::Value) {
+    let stand = Stand::start().await;
+    stand.stored(held.clone()).await;
+    stand.validation(204, 1).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("{RULES}/{ID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(stored_form(body, 4)))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let deploy = RuleDeploy {
+        body: body.clone(),
+        ..update()
+    };
+    let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
+    let requests = stand.server.received_requests().await.unwrap();
+    let put = requests
+        .iter()
+        .find(|request| request.method.as_str() == "PUT")
+        .unwrap();
+    let sent: serde_json::Value = serde_json::from_slice(&put.body).unwrap();
+    let mut after = held.clone();
+    for (key, value) in sent.as_object().unwrap() {
+        after[key] = value.clone();
+    }
+    (outcome, after)
+}
+
+/// What a rule no longer has is removed from the tenant, so the next deploy
+/// finds the rule unchanged (#4778): calculated fields under a schedule that
+/// stays, and a schedule with them.
+#[tokio::test]
+async fn an_update_clears_what_the_rule_no_longer_has() {
+    let scheduled = fixture_body("rule-datadog-scheduled-1.2.create.api.json");
+    let without = |keys: &[&str]| {
+        let mut body = as_json(&scheduled);
+        for key in keys {
+            body.as_object_mut().unwrap().remove(*key).unwrap();
+        }
+        serde_json::from_value::<Json>(body).unwrap()
+    };
+    for (body, held, changed) in [
+        (
+            without(&["calculatedFields"]),
+            stored_form(&scheduled, 3),
+            vec!["calculatedFields"],
+        ),
+        (
+            without(&["calculatedFields", "schedulingOptions"]),
+            stored_form(&scheduled, 3),
+            vec!["schedulingOptions", "calculatedFields"],
+        ),
+    ] {
+        let (outcome, after) = put_over(&body, &held).await;
+        assert_eq!(outcome.failure, None, "{changed:?}");
+        assert_eq!(outcome.changed, changed);
+        let after: Json = serde_json::from_value(after).unwrap();
+        assert_eq!(
+            datadog::differences(&body, after.as_object().unwrap()),
+            Vec::<&str>::new(),
+            "the next deploy still finds a difference after {changed:?}"
+        );
     }
 }
 
@@ -2966,6 +3037,65 @@ async fn an_adoption_whose_listing_falls_short_of_its_total_creates_nothing() {
         assert_eq!(error.failure.code, "datadog_rule_lookup_failed");
         assert_eq!(error.scope, DeployScope::Rule);
         assert!(error.failure.message.contains(shown), "{error:?}");
+    }
+}
+
+/// A rule deleted between two pages moves the ones after it up by one, so the
+/// first of the second page is on no page read, while the rows read still add
+/// up to the total that fell with it (deployment-state, "Page caps and the end
+/// of a listing"). Here that rule is ours: the lookup fails, and nothing is
+/// created beside it.
+#[tokio::test]
+async fn an_adoption_whose_rule_slipped_between_two_pages_creates_nothing() {
+    let stand = Stand::start().await;
+    let others = |ids: std::ops::Range<usize>| -> Vec<serde_json::Value> {
+        ids.map(|at| listed(&format!("rule-{at}"), &["source:okta"]))
+            .collect()
+    };
+    // The tenant holds rule-0 to rule-99, ours, then rule-101 to rule-199;
+    // rule-0 is deleted after the first page.
+    stand.page_of(0, others(0..100), 200).await;
+    stand.page_of(1, others(101..200), 199).await;
+    stand.no_writes().await;
+    let error = Datadog::new()
+        .deployer()
+        .unwrap()
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap_err();
+    assert_eq!(error.failure.code, "datadog_rule_lookup_failed");
+    assert!(
+        error
+            .failure
+            .message
+            .contains("the listing read 199 rules of the 200"),
+        "{error:?}"
+    );
+}
+
+/// A listed rule deploy cannot read could be the one it looks for: no id, or
+/// tags that are no list, is not a rule without our marker.
+#[tokio::test]
+async fn a_listed_rule_that_does_not_read_fails_the_lookup() {
+    for (rule, why) in [
+        (serde_json::json!({"name": "a", "tags": []}), "has no id"),
+        (
+            serde_json::json!({"id": "a", "tags": "opentide_uuid:x"}),
+            "tags are not a list",
+        ),
+        (serde_json::json!("a"), "is not an object"),
+    ] {
+        let stand = Stand::start().await;
+        stand.page_of(0, vec![rule], 1).await;
+        stand.no_writes().await;
+        let error = Datadog::new()
+            .deployer()
+            .unwrap()
+            .deploy(stand.cx(), &adopting(Operation::Create))
+            .await
+            .unwrap_err();
+        assert_eq!(error.failure.code, "datadog_rule_lookup_failed", "{why}");
+        assert!(error.failure.message.contains(why), "{error:?}");
     }
 }
 
@@ -4328,5 +4458,33 @@ async fn a_retired_rule_is_not_adopted_later_in_the_run() {
             "{read} {delete}"
         );
         assert_eq!(event_names(&after), ["datadog_rule_created"]);
+    }
+}
+
+/// A live check the key is refused for (401, or 403 without the permission)
+/// is the tenant's; a 400 is the query's (`the_live_check_of_a_search_reads_200_and_400`).
+#[tokio::test]
+async fn a_live_check_answered_401_or_403_is_the_keys_refusal() {
+    for status in [401_u16, 403] {
+        let stand = Stand::start().await;
+        Mock::given(method("POST"))
+            .and(path(SEARCH))
+            .respond_with(
+                ResponseTemplate::new(status)
+                    .set_body_json(serde_json::json!({"errors": ["Forbidden"]})),
+            )
+            .mount(&stand.server)
+            .await;
+        let request = QueryRequest::new("*:mimikatz", "datadog", window());
+        let error = Datadog::new()
+            .live_validator()
+            .unwrap()
+            .validate(stand.cx(), &request)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ConnectorError::Authentication { .. }),
+            "{status}: {error:?}"
+        );
     }
 }

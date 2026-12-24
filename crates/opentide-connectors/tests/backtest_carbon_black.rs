@@ -9,13 +9,14 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "support/stand.rs"]
+mod shared;
+
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use jiff::Timestamp;
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
 use opentide_compile::backtest::{Clock, Observation};
@@ -26,7 +27,7 @@ use opentide_connectors::backtest::{
     SourceRequest,
 };
 use opentide_connectors::carbon_black::CarbonBlack;
-use opentide_connectors::connector::{TenantContext, TimeWindow};
+use opentide_connectors::connector::TenantContext;
 use opentide_connectors::credentials::Mode;
 use opentide_connectors::retry::RetryPolicy;
 use opentide_connectors::{
@@ -37,30 +38,15 @@ use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
+use shared::{at, window as span};
+
 const SECRET: &str = "cbc-s3cr3t-api-key";
 const SEARCHES: &str = "/api/investigate/v2/orgs/ORGKEY01/processes/search_jobs";
 const RESULTS: &str = r"^/api/investigate/v2/orgs/ORGKEY01/processes/search_jobs/job-\d+/results$";
 const QUERY: &str = "process_name:powershell.exe AND cmdline:encodedcommand";
 
 fn fixture(name: &str) -> serde_json::Value {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/backtest/carbon_black")
-        .join(format!("{name}.json"));
-    let whole: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
-    assert_eq!(whole["synthetic"], true, "{name} must say it is synthetic");
-    whole["answer"].clone()
-}
-
-fn at(text: &str) -> Timestamp {
-    text.parse().unwrap()
-}
-
-fn span(from: &str, to: &str) -> TimeWindow {
-    TimeWindow {
-        start: at(from),
-        end: at(to),
-    }
+    shared::answer("carbon_black", name)
 }
 
 /// A process document at `when` (RFC 3339).

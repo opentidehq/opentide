@@ -238,7 +238,7 @@ def test_a_live_check_accepts_and_refuses(connection: Connection) -> None:
 
 
 def test_a_platform_that_cannot_check_live_says_so() -> None:
-    lab = TenantConfig("harfanglab", "lab", {"url": "http://127.0.0.1:9", "api_token": "t"})
+    lab = TenantConfig("sysdig", "lab", {"url": "http://127.0.0.1:9", "api_token": "t"})
     connection = Connection.open(lab, environment={})
     assert connection.capabilities.live_validation is False
     with pytest.raises(OpentideError) as raised:

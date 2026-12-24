@@ -2,7 +2,7 @@
 //! dialect.
 
 use super::*;
-use opentide_core::{Diagnostic, Severity, codes};
+use opentide_core::{CompletionKind, Diagnostic, Severity, codes};
 
 fn codes_of(src: &str) -> Vec<String> {
     analyze(src)
@@ -824,7 +824,7 @@ fn completion_offers_declared_graylog_fields_once() {
     };
     let zone = named("fw_zone");
     assert_eq!(zone.len(), 1);
-    assert_eq!(zone[0].kind, "property");
+    assert_eq!(zone[0].kind, CompletionKind::Property);
     assert_eq!(zone[0].detail.as_deref(), Some("keyword (visibility.toml)"));
     assert_eq!(
         zone[0].documentation.as_deref(),
@@ -3383,4 +3383,57 @@ fn a_quoted_run_inside_a_regexp_hides_its_pcre_habits_and_shows_its_capitals() {
     assert!(cb("[a\\]A]")[0].starts_with("lucene_regexp Hint 0:21-0:22 "));
     // An escaped capital in a class is a class escape, not a letter.
     assert_eq!(cb("[a\\D]"), Vec::<String>::new());
+}
+
+/// #4790: Elasticsearch 9.5.5 and Lucene 10.5.2 fail an empty group wherever it is.
+#[test]
+fn an_empty_group_is_an_error() {
+    for src in [
+        "()",
+        "( )",
+        "f:( )",
+        "a AND ( )",
+        "(( ))",
+        "+( ) a",
+        "a OR (b ( ))",
+    ] {
+        assert_eq!(codes_of(src), [codes::LUCENE_PARSE_ERROR], "{src}");
+    }
+    // What is in the group is the error, once.
+    assert_eq!(codes_of("( AND )"), [codes::LUCENE_PARSE_ERROR]);
+    assert!(codes_of("(a)").is_empty());
+}
+
+/// #4860: a `~` after a wildcard term is read and ignored, whatever follows it: Elasticsearch
+/// 9.5.5 runs each of these. A wildcard in the field name, or in another term, changes nothing.
+#[test]
+fn fuzziness_after_a_wildcard_is_a_warning() {
+    for src in ["a*~x", "*~x", "a?b~0.5", "f:a*~", "f:*~9", "*:*~x", "a*~1"] {
+        let found = analyze(src).diagnostics;
+        assert_eq!(found.len(), 1, "{src}: {found:?}");
+        assert_eq!(found[0].code, codes::LUCENE_FUZZY, "{src}");
+        assert_eq!(found[0].severity, Severity::Warning, "{src}");
+        assert!(found[0].message.contains("after a wildcard term"), "{src}");
+    }
+    for src in ["*:a~x", "a* b~x", r"a\*~x"] {
+        let found = analyze(src).diagnostics;
+        assert_eq!(found.len(), 1, "{src}: {found:?}");
+        assert_eq!(found[0].severity, Severity::Error, "{src}");
+    }
+}
+
+/// #4790: a `~` after a regular expression is read and ignored, whatever its number.
+#[test]
+fn fuzziness_after_a_regexp_is_a_warning() {
+    for src in ["/r/~", "f:/r/~2", "f:/r/~22", "/r/^2~", "/r/~1^2"] {
+        let found = analyze(src).diagnostics;
+        assert_eq!(found.len(), 1, "{src}: {found:?}");
+        assert_eq!(found[0].code, codes::LUCENE_FUZZY, "{src}");
+        assert_eq!(found[0].severity, Severity::Warning, "{src}");
+    }
+    assert!(codes_of("/r/^2").is_empty());
+    assert_eq!(
+        codes_of("/r/~1~1"),
+        [codes::LUCENE_PARSE_ERROR, codes::LUCENE_FUZZY]
+    );
 }

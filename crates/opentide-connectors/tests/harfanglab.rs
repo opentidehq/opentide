@@ -20,7 +20,15 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::harfanglab::{self, HarfangLab};
 use opentide_connectors::runtime::block_on;
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use tokio_util::sync::CancellationToken;
+
+/// The permit to delete the rule *id*, on this caller's word.
+fn permit(id: &str) -> DeletePermit {
+    Clearance::by_caller()
+        .permit(id, Identity::Recorded)
+        .unwrap()
+}
 
 const TOKEN: (&str, &str) = ("HARFANGLAB_API_TOKEN", "hl-test-token-only");
 const RULE_ID: &str = "00000000-0000-4000-8003-000000000007";
@@ -136,7 +144,6 @@ fn harfanglab_deploy_sends_the_documented_requests() {
     let replay = replay_cassette(recorded, &[TOKEN]);
     let registry = registry();
     let platform = registry.get("harfanglab").unwrap();
-    assert!(platform.live_validator().is_none(), "no live validation");
     let deployer = platform.deployer().unwrap();
     let cancel = CancellationToken::new();
     let run = |kind: &str, operation, rule_id: &str, body: Vec<u8>| {
@@ -284,18 +291,6 @@ fn query_cassette() -> opentide_cassette::Cassette {
     cassette
         .interactions
         .splice(gateway..gateway, std::iter::repeat_n(retried, 3));
-    // The cassette was recorded with `commandline__icontains`, a lookup a 6.3.25 tenant ignores
-    // and the query now refuses (#4216); it cannot be recorded again, so its one search asks for
-    // the exact field here, every other byte as recorded.
-    let search = cassette
-        .interactions
-        .iter_mut()
-        .find(|recorded| recorded.request.url.contains("commandline__icontains="))
-        .unwrap();
-    search.request.url = search
-        .request
-        .url
-        .replace("commandline__icontains=", "commandline=");
     cassette
 }
 
@@ -307,7 +302,7 @@ type Run<'a> = &'a dyn Fn(
 fn telemetry_searches_read_their_rows(run: Run<'_>) {
     // Quoted words and a Windows path, encoded as `requests` encodes them.
     let first = run(query(
-        r#"Processes process_name=cmd.exe 'commandline=a b' image_name="C:\Windows\System32\cmd.exe" parent_name=*~x@y"#,
+        r#"Processes process_name=cmd.exe 'commandline__exact=a b' image_name="C:\Windows\System32\cmd.exe" parent_name=*~x@y"#,
         1,
         DEFAULT_QUERY_TIMEOUT,
     ))
@@ -336,7 +331,7 @@ fn telemetry_searches_read_their_rows(run: Run<'_>) {
         first.warnings,
         [
             "HarfangLab did not list the processes telemetry's filters on hl: process_name, \
-             commandline, image_name, parent_name could not be confirmed, and \
+             commandline__exact, image_name, parent_name could not be confirmed, and \
              HarfangLab answers rows unfiltered by a filter it does not know"
         ]
     );
@@ -478,7 +473,7 @@ fn a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
     block_on(async {
         client.put_sigma_rule("a/b?c#d", b"{}").await.unwrap();
         client
-            .delete_rule(harfanglab::Kind::Yara, "a/b?c#d")
+            .delete_rule(harfanglab::Kind::Yara, permit("a/b?c#d"))
             .await
             .unwrap();
     })
@@ -782,6 +777,30 @@ fn a_binary_search_reads_its_window_on_first_seen() {
             ),
         ]
     );
+}
+
+/// #4671: a `*` is no wildcard to HarfangLab: a search that finds nothing with one in a value says
+/// so, naming the filter. A search that found rows, or has no `*`, says nothing.
+#[test]
+fn a_star_in_a_filter_value_that_matched_nothing_is_a_warning() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let filters = r#""filters":{"wildcard":["commandline","hostname"]}}"#;
+    let empty = answering(&runtime, &format!(r#"{{"count":0,"results":[],{filters}"#));
+    assert_eq!(
+        telemetry_at(&empty, "processes commandline=*whoami* hostname=a")
+            .unwrap()
+            .warnings,
+        [
+            "no row matched, and the value of commandline has a `*`: HarfangLab's telemetry API \
+             does not read it as a wildcard, so give the whole value"
+        ]
+    );
+    let plain = telemetry_at(&empty, "processes commandline=whoami").unwrap();
+    assert_eq!(plain.warnings, Vec::<String>::new());
+    let row = format!(r#"{{"count":1,"results":[{{"commandline":"del *.*"}}],{filters}"#);
+    let found = answering(&runtime, &row);
+    let kept = telemetry_at(&found, "processes 'commandline=del *.*'").unwrap();
+    assert_eq!(kept.warnings, Vec::<String>::new());
 }
 
 /// #4216: HarfangLab ignores a filter it does not know and answers unfiltered rows. Its answer's
@@ -1235,7 +1254,8 @@ fn a_failed_yara_write_reads_no_sigma_rule() {
         (200, own.as_str()),
         400,
     );
-    assert!(outcome.is_err());
+    let refused = outcome.unwrap_err().connector.unwrap();
+    assert_eq!(refused.status(), Some(400));
     assert!(
         requests.iter().all(|(verb, _)| verb != "GET"),
         "{requests:?}"

@@ -9,7 +9,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
-use std::path::Path;
+#[path = "support/stand.rs"]
+mod shared;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -25,7 +27,7 @@ use opentide_connectors::backtest::{
     Backtester, BinsRequest, Invocation, NativeRequest, Rows, RowsRequest, SourceEvents,
     SourceRequest,
 };
-use opentide_connectors::connector::{BoxFuture, TenantContext, TimeWindow};
+use opentide_connectors::connector::{BoxFuture, TenantContext};
 use opentide_connectors::credentials::Mode;
 use opentide_connectors::pace::{Clock as PaceClock, Pacer};
 use opentide_connectors::retry::RetryPolicy;
@@ -38,6 +40,8 @@ use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
+use shared::{at, window as span};
+
 const TOKEN: &str = "s3cr3t-api-token";
 const QUERY_PATH: &str = "/web/api/v2.1/dv/events/pq";
 const PING_PATH: &str = "/web/api/v2.1/dv/events/pq-ping";
@@ -47,24 +51,7 @@ const HOUR_MS: i64 = 3_600_000;
 
 /// A fixture's `answer`, as the stand-in serves it, and its header read.
 fn fixture(name: &str) -> serde_json::Value {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/backtest/sentinel_one")
-        .join(format!("{name}.json"));
-    let whole: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
-    assert_eq!(whole["synthetic"], true, "{name} must say it is synthetic");
-    whole["answer"].clone()
-}
-
-fn at(text: &str) -> Timestamp {
-    text.parse().unwrap()
-}
-
-fn span(from: &str, to: &str) -> TimeWindow {
-    TimeWindow {
-        start: at(from),
-        end: at(to),
-    }
+    shared::answer("sentinel_one", name)
 }
 
 /// A clock a test moves: a sleep is recorded and takes no time, so a wait is

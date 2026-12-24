@@ -13,6 +13,7 @@ use crate::{
     Catalog, CatalogRef, Hir, HirOp, TYPED_LITERAL_TYPES, ast, check_table_named, declares_exactly,
     overlay_catalog_captures, perf, schema,
 };
+use foldhash::{HashSet, HashSetExt};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, codes, suggest};
 use opentide_highlight::{HighlightSpec, HighlightToken, tokens_in};
 use opentide_parse::SyntaxError;
@@ -308,26 +309,89 @@ fn same_catalog(a: &CatalogRef, b: &CatalogRef) -> bool {
     }
 }
 
-/// The tabular expressions of the query, in source order, as the
-/// performance checks read them; none in a query that does not parse
+/// The tabular expressions of the query and the subqueries of its `fork`,
+/// `partition`, `mv-apply` and `facet`, in source order, as the performance
+/// checks read them; none in a query that does not parse
 /// (`clean`), whose operators recovery may have made of fragments: broken
 /// input gets no performance hint (the text-based scope checks still run).
 fn pipelines(nodes: &[SyntaxNode], clean: bool) -> Vec<perf::Pipeline> {
-    nodes
+    if !clean {
+        return Vec::new();
+    }
+    // Where the rows' order is read. A `where` that asks for it can't move.
+    let ordered: Vec<ByteSpan> = nodes
         .iter()
-        .filter(|_| clean)
-        .filter_map(|n| ast::TabularExpression::cast(n.clone()))
-        .map(|expr| perf::Pipeline {
-            span: span(expr.syntax()),
-            ops: expr
-                .tabular_operators()
-                .map(|op| perf::Op {
-                    kind: legacy_kind(op.syntax().kind()),
-                    span: span(op.syntax()),
-                })
-                .collect(),
+        .filter(|node| node.kind() == K::FUNCTION_CALL)
+        .filter(|node| {
+            with_ast(node, |call: ast::FunctionCall| call.name())
+                .flatten()
+                .is_some_and(|name| perf::reads_row_order(name.text()))
         })
-        .collect()
+        .map(span)
+        .collect();
+    // The operators that read their pipeline's rows as its source gives them,
+    // where they hold a subquery. A pipeline comes before its subqueries.
+    let mut first: HashSet<rowan::TextRange> = HashSet::new();
+    let mut out = Vec::new();
+    for node in nodes {
+        let (operators, place) = if let Some(expr) = ast::TabularExpression::cast(node.clone()) {
+            (expr.tabular_operators(), perf::Place::Query)
+        } else if let Some(subquery) = ast::Subquery::cast(node.clone()) {
+            let of_source = node
+                .ancestors()
+                .skip(1)
+                .find(|n| ast::TabularOperator::can_cast(n.kind()))
+                .is_some_and(|operator| first.contains(&operator.text_range()));
+            let place = perf::Place::Subquery { of_source };
+            (subquery.tabular_operators(), place)
+        } else {
+            continue;
+        };
+        let mut ops = Vec::new();
+        for op in operators {
+            let kind = op.syntax().kind();
+            if ops.is_empty()
+                && place.of_source()
+                && matches!(
+                    kind,
+                    K::FORK_OPERATOR
+                        | K::PARTITION_OPERATOR
+                        | K::MV_APPLY_OPERATOR
+                        | K::FACET_OPERATOR
+                )
+            {
+                first.insert(op.syntax().text_range());
+            }
+            let at = span(op.syntax());
+            let next = ordered.partition_point(|call| call.start < at.start);
+            ops.push(perf::Op {
+                kind: legacy_kind(kind),
+                span: at,
+                ordered: ordered.get(next).is_some_and(|call| call.start < at.end),
+            });
+        }
+        out.push(perf::Pipeline {
+            span: span(node),
+            place,
+            ops,
+        });
+    }
+    out
+}
+
+/// Whether the query has a node of `kind`.
+fn holds(nodes: &[SyntaxNode], kind: K) -> bool {
+    nodes.iter().any(|node| node.kind() == kind)
+}
+
+/// Whether `name`, written at `node`, is the key of a `partition` around it:
+/// `partition by Account { SigninLogs | where Identity == toscalar(Account) }`
+/// reads the partition's value, not a table.
+fn is_partition_key(node: &SyntaxNode, name: &str) -> bool {
+    node.ancestors()
+        .filter_map(ast::PartitionOperator::cast)
+        .filter_map(|partition| partition.column())
+        .any(|key| crate::schema::unquote_name(key.text()) == name)
 }
 
 /// The HIR (`opentide_kql::lower`): the `let`s, the first source, and every
@@ -1349,6 +1413,7 @@ fn parent_up(
         reason = "ghost: the `else` arm holds a proof alone"
     )
 )]
+#[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     ensures
         r is Some <==> ((opens@.len() == 0 || depths@.len() == opens@.len()) && preorder(depths@)),
@@ -2433,9 +2498,7 @@ fn tables(
     let count = nodes.len();
     // Each function definition's tabular parameters, when it has some: its
     // layer. A query with no function definition allocates neither list.
-    let any = nodes
-        .iter()
-        .any(|node| node.kind() == K::FUNCTION_DEFINITION);
+    let any = holds(nodes, K::FUNCTION_DEFINITION);
     let (walk, params) = walked_scopes(walked, any, &mut |node: &SyntaxNode| {
         if node.kind() != K::FUNCTION_DEFINITION {
             return None;
@@ -2473,6 +2536,7 @@ fn tables(
             }
         }
     }
+    let partitioned = holds(nodes, K::PARTITION_OPERATOR);
     for (index, node) in nodes.iter().enumerate() {
         if node.kind() != K::TABLE_REF {
             continue;
@@ -2496,6 +2560,7 @@ fn tables(
                             .and_then(Option::as_ref)
                             .is_some_and(|names| names.contains(name))
                     })
+                    || (partitioned && is_partition_key(node, name))
             };
             // Only a binding in scope here: a `let` before this statement,
             // at its level or one that holds it, or a parameter of a

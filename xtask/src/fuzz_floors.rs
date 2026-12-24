@@ -408,6 +408,10 @@ mod tests {
                     "commit.gpgsign=false",
                 ])
                 .args(args)
+                // A git hook running the tests exports these: they win over `-C`.
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
                 .output()
                 .unwrap();
             assert!(status.status.success(), "git {args:?}");

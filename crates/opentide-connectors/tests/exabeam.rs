@@ -7,8 +7,11 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "support/stand.rs"]
+mod shared;
+
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use opentide_compile::Json;
@@ -21,11 +24,21 @@ use opentide_connectors::deploy::adopt::Listing;
 use opentide_connectors::exabeam::{
     self, Action, Exabeam, IdChange, Listings, RuleDeploy, RuleOutcome, Session, deploy_rule,
 };
-use opentide_connectors::pace::{Clock, Pacer};
+use opentide_connectors::pace::Pacer;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Platform, Tenant};
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{body_partial_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+use shared::Recorded;
+
+/// The permit to delete the rule *id*, on this caller's word.
+fn permit(id: &str) -> DeletePermit {
+    Clearance::by_caller()
+        .permit(id, Identity::Recorded)
+        .unwrap()
+}
 
 /// The ids `exabeam::rules_marked` finds for a rule with no recorded id.
 async fn rules_marked(
@@ -36,6 +49,14 @@ async fn rules_marked(
     match exabeam::rules_marked(session, listings, uuid, None).await? {
         Listing::Complete(ids) => Ok(ids),
         other => panic!("a whole listing, not {other:?}"),
+    }
+}
+
+/// The status and the reason of the answer that failed a lookup.
+fn listing_refused(found: Result<Vec<String>, exabeam::Failure>) -> (u16, String) {
+    match found {
+        Err(exabeam::Failure::Api(error)) => (error.status, error.detail),
+        other => panic!("a failed listing, not {other:?}"),
     }
 }
 
@@ -56,29 +77,6 @@ fn golden(name: &str) -> Json {
 
 fn as_json(value: &Json) -> serde_json::Value {
     serde_json::to_value(value).unwrap()
-}
-
-/// A clock that sleeps by moving its time, and records each sleep.
-#[derive(Default)]
-struct Recorded {
-    now: Mutex<Duration>,
-    slept: Mutex<Vec<Duration>>,
-}
-
-impl Clock for Recorded {
-    fn now(&self) -> Duration {
-        *self.now.lock().unwrap()
-    }
-
-    fn sleep<'a>(
-        &'a self,
-        duration: Duration,
-        _cancel: &'a CancellationToken,
-    ) -> opentide_connectors::connector::BoxFuture<'a, Result<(), ConnectorError>> {
-        *self.now.lock().unwrap() += duration;
-        self.slept.lock().unwrap().push(duration);
-        Box::pin(async { Ok(()) })
-    }
 }
 
 /// A stand-in tenant and what a call needs.
@@ -309,7 +307,7 @@ async fn deletion_deletes_and_forgets_the_rule() {
             ResponseTemplate::new(204),
         )
         .await;
-    let deploy = rule(Action::Delete(FIRST_ID.to_owned()), Json::Null);
+    let deploy = rule(Action::Delete(permit(FIRST_ID)), Json::Null);
     let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
     assert_eq!(outcome.state, IdChange::Forget);
     assert!(outcome.failure.is_none());
@@ -325,10 +323,7 @@ async fn deletion_deletes_and_forgets_the_rule() {
 /// `DELETE` and a DISABLEMENT's `PUT`.
 fn gone_writes() -> [(&'static str, RuleDeploy); 2] {
     [
-        (
-            "DELETE",
-            rule(Action::Delete(FIRST_ID.to_owned()), Json::Null),
-        ),
+        ("DELETE", rule(Action::Delete(permit(FIRST_ID)), Json::Null)),
         (
             "PUT",
             rule(
@@ -486,7 +481,7 @@ async fn a_failed_delete_keeps_the_binding() {
             ResponseTemplate::new(500).set_body_json(serde_json::json!({"message": "boom"})),
         )
         .await;
-    let deploy = rule(Action::Delete(FIRST_ID.to_owned()), Json::Null);
+    let deploy = rule(Action::Delete(permit(FIRST_ID)), Json::Null);
     let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
     assert_eq!(outcome.state, IdChange::Keep);
     assert_eq!(failure_code(&outcome), Some("exabeam_request_failed"));
@@ -1314,21 +1309,31 @@ async fn the_live_check_reads_200_400_and_anything_else() {
         let error = exabeam::check_query(&stand.session(), &request)
             .await
             .unwrap_err();
-        assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+        // A `200` that is not understood is no verdict on the query (#4683).
+        if message.contains("with JSON") {
+            assert!(
+                matches!(error, ConnectorError::Inconclusive { .. }),
+                "{error:?}"
+            );
+        } else {
+            assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+        }
         assert!(error.text().starts_with(message), "{}", error.text());
     }
-    let stand = Stand::start().await;
-    stand.token().await;
-    stand
-        .on("POST", "/search/v2/events", ResponseTemplate::new(403))
-        .await;
-    let error = exabeam::check_query(&stand.session(), &request)
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(error, ConnectorError::Authentication { .. }),
-        "{error:?}"
-    );
+    for status in [401, 403] {
+        let stand = Stand::start().await;
+        stand.token().await;
+        stand
+            .on("POST", "/search/v2/events", ResponseTemplate::new(status))
+            .await;
+        let error = exabeam::check_query(&stand.session(), &request)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ConnectorError::Authentication { .. }),
+            "{status}: {error:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -1401,7 +1406,8 @@ async fn the_platform_deploys_through_the_generic_interface() {
     assert_eq!(error.failure.field("platform"), Some("exabeam"));
     assert_eq!(error.partial, None);
     request.body = b"not json".to_vec();
-    assert!(deployer.deploy(stand2.cx(), &request).await.is_err());
+    let error = deployer.deploy(stand2.cx(), &request).await.unwrap_err();
+    assert!(error.failure.message.contains("not JSON"), "{error}");
     // Only a delete takes an empty body: a create without one sends nothing.
     let sent = stand2.requests().await.len();
     request.body = Vec::new();
@@ -1460,7 +1466,11 @@ async fn a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
         .respond_with(ResponseTemplate::new(204))
         .mount(&stand.server)
         .await;
-    stand.session().delete_rule("a/b?c#d").await.unwrap();
+    stand
+        .session()
+        .delete_rule(permit("a/b?c#d"))
+        .await
+        .unwrap();
     let received = stand.server.received_requests().await.unwrap();
     let deleted: Vec<&Request> = received
         .iter()
@@ -1482,7 +1492,10 @@ async fn an_empty_rule_id_is_refused_and_not_sent() {
         .mount(&stand.server)
         .await;
     for id in ["", ".", ".."] {
-        assert!(stand.session().delete_rule(id).await.is_err(), "{id:?}");
+        assert!(
+            stand.session().delete_rule(permit(id)).await.is_err(),
+            "{id:?}"
+        );
     }
     let received = stand.server.received_requests().await.unwrap();
     assert!(
@@ -1822,10 +1835,12 @@ async fn a_listing_answered_500_is_the_error_and_is_not_kept() {
         .await;
     let session = stand.session();
     let listings = Listings::default();
-    assert!(rules_marked(&session, &listings, MARK_UUID).await.is_err());
+    let failed = rules_marked(&session, &listings, MARK_UUID).await;
+    assert_eq!(listing_refused(failed).0, 500);
     let after_first = listing_gets(&stand).await;
     assert!(after_first >= 1);
-    assert!(rules_marked(&session, &listings, MARK_UUID).await.is_err());
+    let failed = rules_marked(&session, &listings, MARK_UUID).await;
+    assert_eq!(listing_refused(failed).0, 500);
     assert!(
         listing_gets(&stand).await > after_first,
         "the failure was not kept: the next lookup lists again"
@@ -1851,7 +1866,8 @@ async fn a_failed_listing_is_retried_and_then_kept_once_it_succeeds() {
         .await;
     let session = stand.session();
     let listings = Listings::default();
-    assert!(rules_marked(&session, &listings, MARK_UUID).await.is_err());
+    let failed = rules_marked(&session, &listings, MARK_UUID).await;
+    assert_eq!(listing_refused(failed).0, 400);
     assert_eq!(
         rules_marked(&session, &listings, MARK_UUID).await.unwrap(),
         ["b"]
@@ -1865,15 +1881,23 @@ async fn a_failed_listing_is_retried_and_then_kept_once_it_succeeds() {
 
 #[tokio::test]
 async fn a_listing_that_is_not_a_list_of_rules_is_an_error() {
-    for body in [
-        serde_json::json!({"unexpected": []}),
-        serde_json::json!("rules"),
-        serde_json::json!([marked("b"), "not a rule"]),
-        serde_json::json!([{"name": "no id", "description": format!("opentide: {MARK_UUID}")}]),
+    for (body, reason) in [
+        (serde_json::json!({"unexpected": []}), "not a list of rules"),
+        (serde_json::json!("rules"), "not a list of rules"),
+        (
+            serde_json::json!([marked("b"), "not a rule"]),
+            "not an object with an id",
+        ),
+        (
+            serde_json::json!([{"name": "no id", "description": format!("opentide: {MARK_UUID}")}]),
+            "not an object with an id",
+        ),
     ] {
         let stand = listing_stand(200, body.clone()).await;
         let found = rules_marked(&stand.session(), &Listings::default(), MARK_UUID).await;
-        assert!(found.is_err(), "{body}");
+        let (status, detail) = listing_refused(found);
+        assert_eq!(status, 200, "{body}");
+        assert!(detail.contains(reason), "{body}: {detail}");
     }
 }
 
@@ -1885,7 +1909,8 @@ async fn a_listing_with_rules_and_no_description_fails_the_lookup() {
     )
     .await;
     let found = rules_marked(&stand.session(), &Listings::default(), MARK_UUID).await;
-    assert!(found.is_err());
+    let (_, detail) = listing_refused(found);
+    assert!(detail.contains("carries no rule description"), "{detail}");
 }
 
 #[tokio::test]
@@ -3654,5 +3679,32 @@ async fn a_retired_copy_is_not_adopted_later_in_the_run() {
             );
             assert!(after.is_empty(), "{case:?}: {after:?}");
         }
+    }
+}
+
+/// A listed rule whose description is there but is no text can't be told from
+/// the rule's own copy: the lookup fails and nothing is created beside it.
+#[tokio::test]
+async fn a_listed_description_that_is_not_text_fails_the_lookup_and_creates_nothing() {
+    for odd in [
+        serde_json::json!(["x"]),
+        serde_json::json!({"text": "x"}),
+        serde_json::json!(7),
+    ] {
+        let stand = Stand::start().await;
+        stand
+            .listing(serde_json::json!([
+                plain("a", "other"),
+                {"id": ADOPTED_ID, "name": "held", "description": odd},
+            ]))
+            .await;
+        stand.on("POST", RULES, created()).await;
+        let done = stand
+            .platform()
+            .deploy(stand.cx(), &adopting(Operation::Create))
+            .await;
+        assert_eq!(stand.writes().await, Vec::<String>::new());
+        let failed = done.unwrap_err();
+        assert_eq!(failed.failure.code, exabeam::RULE_LOOKUP_FAILED);
     }
 }

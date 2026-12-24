@@ -2,7 +2,8 @@
 //! run in CI (`#[ignore]`). Each test reads a test tenant's `setup` table from
 //! the TOML file `OPENTIDE_LIVE_<PLATFORM>` names (the keys of
 //! `[tenants.setup]` in `configurations/platforms/<platform>.toml`, `$NAME`
-//! credentials read from the environment) and skips when it is unset. It
+//! credentials read from the environment) and fails when it is unset: run one by
+//! name (`-- --ignored live_elastic`) to reach that tenant alone. It
 //! deploys the cassettes' test rule, checks and runs a query, disables the
 //! rule and deletes it, and prints what the tenant answered, to set beside
 //! the Python CLI's run on the same tenant. **Test tenants only, never
@@ -32,25 +33,31 @@ use opentide_connectors::sentinel::{self, Sentinel};
 use opentide_connectors::sentinel_one::{self, SentinelOne};
 use opentide_connectors::splunk::{self, Splunk};
 use opentide_connectors::{Environment, HttpClient, HttpSettings, Tenant};
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use tokio_util::sync::CancellationToken;
 
-/// The test tenant of *platform*, or `None` when its variable is unset.
+/// The permit to delete the rule *id*, on this caller's word.
+fn permit(id: &str) -> DeletePermit {
+    Clearance::by_caller()
+        .permit(id, Identity::Recorded)
+        .unwrap()
+}
+
+/// The test tenant of *platform*; a panic when its variable is unset.
 fn tenant(
     platform: &str,
     settings: &HttpSettings,
-) -> Option<(Tenant, HttpClient, opentide_core::json::Object)> {
+) -> (Tenant, HttpClient, opentide_core::json::Object) {
     let variable = format!("OPENTIDE_LIVE_{}", platform.to_uppercase());
-    let Ok(path) = std::env::var(&variable) else {
-        println!("{variable} is unset: skipped");
-        return None;
-    };
+    let path = std::env::var(&variable)
+        .unwrap_or_else(|_| panic!("{variable} names the test tenant's setup file"));
     let setup: opentide_core::json::Object =
         toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let env = Environment::process();
     let tenant =
         Tenant::from_setup(platform, "live", &setup, &env, Resolve::Required, settings).unwrap();
     let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
-    Some((tenant, http, setup))
+    (tenant, http, setup)
 }
 
 fn last_hour() -> TimeWindow {
@@ -70,12 +77,10 @@ fn last_hour() -> TimeWindow {
 #[test]
 #[ignore = "reaches a live test tenant: OPENTIDE_LIVE_MICROSOFT_DEFENDER"]
 fn live_microsoft_defender_deploy_validate_query_disable() {
-    let Some((tenant, http, _)) = tenant(
+    let (tenant, http, _) = tenant(
         microsoft_defender::PLATFORM,
         &microsoft_defender::http_settings(),
-    ) else {
-        return;
-    };
+    );
     let cancel = CancellationToken::new();
     let cx = TenantContext {
         tenant: &tenant,
@@ -120,8 +125,11 @@ fn live_microsoft_defender_deploy_validate_query_disable() {
             "disable {id}: {:?}",
             connector.disable(cx, &id, &disabled).await
         );
-        println!("delete {id}: {:?}", connector.delete(cx, &id).await);
-        println!("delete again {id}: {:?}", connector.delete(cx, &id).await);
+        println!("delete {id}: {:?}", connector.delete(cx, permit(&id)).await);
+        println!(
+            "delete again {id}: {:?}",
+            connector.delete(cx, permit(&id)).await
+        );
     })
     .unwrap();
 }
@@ -130,9 +138,7 @@ fn live_microsoft_defender_deploy_validate_query_disable() {
 #[ignore = "reaches a live test tenant: OPENTIDE_LIVE_ELASTIC"]
 fn live_elastic_deploy_validate_query_disable() {
     let settings = elastic::http_settings(std::time::Duration::from_secs(30));
-    let Some((tenant, http, setup)) = tenant(elastic::PLATFORM, &settings) else {
-        return;
-    };
+    let (tenant, http, setup) = tenant(elastic::PLATFORM, &settings);
     let index: Vec<String> = setup
         .get("index")
         .and_then(opentide_core::json::Json::as_array)
@@ -186,10 +192,7 @@ fn live_elastic_deploy_validate_query_disable() {
 #[test]
 #[ignore = "reaches a live test tenant: OPENTIDE_LIVE_SENTINEL_ONE"]
 fn live_sentinel_one_deploy_validate_query_disable() {
-    let Some((tenant, http, _)) = tenant(sentinel_one::PLATFORM, &sentinel_one::http_settings())
-    else {
-        return;
-    };
+    let (tenant, http, _) = tenant(sentinel_one::PLATFORM, &sentinel_one::http_settings());
     let cancel = CancellationToken::new();
     let cx = TenantContext {
         tenant: &tenant,
@@ -233,7 +236,10 @@ fn live_sentinel_one_deploy_validate_query_disable() {
         );
         SentinelOne::default().disable_rule(cx, id).await.unwrap();
         println!("disabled {id}");
-        SentinelOne::default().delete_rule(cx, id).await.unwrap();
+        SentinelOne::default()
+            .delete_rule(cx, permit(&id.to_string()))
+            .await
+            .unwrap();
         println!("deleted {id}");
     })
     .unwrap();
@@ -243,9 +249,7 @@ fn live_sentinel_one_deploy_validate_query_disable() {
 #[ignore = "reaches a live test tenant: OPENTIDE_LIVE_SPLUNK"]
 fn live_splunk_deploy_validate_query_delete() {
     let settings = splunk::http_settings(std::time::Duration::from_secs(120));
-    let Some((tenant, http, _)) = tenant(splunk::PLATFORM, &settings) else {
-        return;
-    };
+    let (tenant, http, _) = tenant(splunk::PLATFORM, &settings);
     let cancel = CancellationToken::new();
     let cx = TenantContext {
         tenant: &tenant,
@@ -277,9 +281,7 @@ fn live_splunk_deploy_validate_query_delete() {
 #[ignore = "reaches a live test tenant: OPENTIDE_LIVE_CARBON_BLACK_CLOUD"]
 fn live_carbon_black_deploy_validate_query_retire() {
     let settings = carbon_black::http_settings(std::time::Duration::from_secs(120));
-    let Some((tenant, http, setup)) = tenant(carbon_black::PLATFORM, &settings) else {
-        return;
-    };
+    let (tenant, http, setup) = tenant(carbon_black::PLATFORM, &settings);
     let cancel = CancellationToken::new();
     let cx = TenantContext {
         tenant: &tenant,
@@ -326,9 +328,7 @@ fn live_carbon_black_deploy_validate_query_retire() {
 #[ignore = "reaches a live test tenant: OPENTIDE_LIVE_SENTINEL"]
 fn live_sentinel_deploy_validate_query_delete() {
     let settings = sentinel::http_settings(std::time::Duration::from_secs(300));
-    let Some((tenant, http, _)) = tenant(sentinel::PLATFORM, &settings) else {
-        return;
-    };
+    let (tenant, http, _) = tenant(sentinel::PLATFORM, &settings);
     let cancel = CancellationToken::new();
     let cx = TenantContext {
         tenant: &tenant,
@@ -352,7 +352,7 @@ fn live_sentinel_deploy_validate_query_delete() {
             "listed {:?}",
             connector.list(cx).await.map(|rules| rules.map(|r| r.len()))
         );
-        println!("deleted {:?}", connector.delete(cx, rule_id).await);
+        println!("deleted {:?}", connector.delete(cx, permit(rule_id)).await);
     })
     .unwrap();
 }

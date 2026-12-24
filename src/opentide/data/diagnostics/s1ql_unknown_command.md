@@ -8,7 +8,7 @@ The commands are those SentinelOne's PowerQuery reference documents: `filter`, `
 
 ## Example
 
-```text
+```s1ql
 event.type = 'Login'
 | head 10
 ```

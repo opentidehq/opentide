@@ -25,6 +25,7 @@ SOP for shipping a version of opentide. One version and one tag (`vX.Y.Z`) publi
 | CI-only, docs-for-agents, CodeQL Action pins, E2E tests that do not change the installed CLI/SDK/schema | No release |
 | Tagging HEAD before changelog / notes / pins exist | Step 1 first |
 | Releasing from a feature branch | Merge notes to `development`, then Run workflow there |
+| A patch is needed while `development` holds the next version's work | Merge each fix to `development` first. Cut `release/X.Y.Z` from the last tag, cherry-pick the fixes, put the notes, bump and pins on it, rehearse with `dry_run` and `release_branch: release/X.Y.Z`, then Run workflow on `development` with `release_branch` alone. Afterwards bring the notes to `development` |
 | Pushing a `v*` tag or creating a Release by hand | Nothing publishes it: Run workflow on `publish.yml` creates both |
 
 Never tag by hand. Trunk is `development`.
@@ -126,7 +127,8 @@ the parts of a version (headline, Upgrade, Breaking, Added, Changed, Deprecated,
 Security, in that order) and how to write each entry. This step is where they go.
 
 **The specifications state.** `data/specifications.lock.json` names the specifications tag the
-release's vocabularies and pins come from. When `specifications_tag` is `null`, or the tag is
+release's vocabularies and pins come from. Merge the open pull request of `chore/specifications`
+first, if there is one: it holds what the specifications changed. When `specifications_tag` is `null`, or the tag is
 behind, check out the newest `spec-*` tag in a specifications clone, run `cargo xtask vocab sync`,
 and commit the result in a pull request of its own first
 ([`vocab-upstream.md`](../../../docs/internal/vocab-upstream.md#the-specifications-tag-in-the-lockfile)).
@@ -267,7 +269,7 @@ Required success:
 
 | Check | Notes |
 |-------|--------|
-| Unit matrix Python 3.11–3.15 | 3.11–3.13 and 3.15 run in CI's nightly set: Run workflow on `development` before a release if the last nightly is not green |
+| Unit matrix Python 3.11–3.15 | 3.11–3.13 and 3.15 run in `release-check.yml`: on a release pull request, in the nightly, and by Run workflow |
 | lint | ruff + ty |
 | CLI E2E | Do **not** treat a skipped job (because unit tests failed) as success |
 | docs | ci.yml's `docs` job: on every pull request that changes `docs/`, and in a release pull request's checks |
@@ -376,7 +378,7 @@ Every release gets a tracking issue. Examples: [#285](https://github.com/opentid
 
 1. Create or reuse an issue titled `Release 0.x.y — …` with the `epic` label. Its body lists the scope, the bump rationale, and a PR → issue table.
 2. Attach every shipped issue as a sub-issue. With the GitHub MCP, use `sub_issue_write`, which takes the issue's database `id`, not its number.
-3. After Step 3, close shipped sub-issues that are still open, then close the tracking issue as completed. Link the GitHub Release and the PyPI page.
+3. After Step 3, close shipped sub-issues that are still open. Close the tracking issue as completed only once the skills pull request of Step 5 has merged, and link it, the GitHub Release and the PyPI page.
 
 Every issue is on the milestone of the release that ships it ([orchestration](../orchestration/SKILL.md) section 9). At a release:
 
@@ -388,6 +390,8 @@ Every issue is on the milestone of the release that ships it ([orchestration](..
 
 ### Step 5 — Bring the agent skills up to date
 
+The release is not done before this step is: prepare the pull request while the candidate is tested, and merge it the day the release is out. Left for later once, it kept the skills' daily check red for 16 days.
+
 [opentidehq/skills](https://github.com/opentidehq/skills) is what `opentide setup skills` and the opentide Agent Plugin install, so a release the skills do not describe teaches agents the previous one. Its `coverage.json` maps every platform key to a skill and records the capabilities (`can_deploy`, `can_validate`, `can_query`) and the last release reviewed (`reviewed_against`); its daily CI check compares that with the latest PyPI release's `opentide --json info` and opens a *Review skills against opentide 0.x.y* issue when they differ.
 
 After Step 3, read this release's `CHANGELOG.md` section and, in opentidehq/skills, follow [Keeping skills in step with opentide](https://github.com/opentidehq/skills/blob/main/AGENTS.md#keeping-skills-in-step-with-opentide):
@@ -396,7 +400,7 @@ After Step 3, read this release's `CHANGELOG.md` section and, in opentidehq/skil
 2. Update the platform skills whose capabilities, rule types, languages or deploy behaviour changed, and any skill naming a renamed CLI command, flag or MCP tool.
 3. Bump `reviewed_against` to `0.x.y` in `coverage.json`, even when nothing else changed, and run `./scripts/check-opentide-coverage.sh --engine` with this release installed.
 
-Link that pull request from the tracking issue in Step 4.
+That pull request closes the release: link it from the tracking issue of Step 4, which stays open until it has merged.
 
 ## Failure table
 

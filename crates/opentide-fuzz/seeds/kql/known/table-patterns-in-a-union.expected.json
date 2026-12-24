@@ -1,0 +1,23 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "union Sec*, *Events | take 1",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:5 keyword",
+      "0:6-0:10 variable",
+      "0:10-0:11 punctuation.delimiter",
+      "0:12-0:19 variable",
+      "0:20-0:21 operator.pipe",
+      "0:22-0:26 keyword",
+      "0:27-0:28 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "at": [
+    2,
+    17
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "graylog",
+      "profile": "file"
+    },
+    "text": "source:foo AND message:bar",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:6 property",
+      "0:6-0:7 operator",
+      "0:7-0:10 string",
+      "0:11-0:14 keyword",
+      "0:15-0:22 property",
+      "0:22-0:23 operator",
+      "0:23-0:26 string"
+    ],
+    "at": [
+      {
+        "offset": 2,
+        "hover": "**`source`** (Graylog message field)\n\nThe host that sent the message. A lower-cased keyword.\n\n[Graylog docs](https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html)"
+      },
+      {
+        "offset": 17,
+        "hover": "**`message`** (Graylog message field)\n\nThe message text. Analysed: tokenised and lower-cased, so a regex, wildcard, or range matches single tokens.\n\n[Graylog docs](https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html)"
+      }
+    ],
+    "complete": []
+  }
+}

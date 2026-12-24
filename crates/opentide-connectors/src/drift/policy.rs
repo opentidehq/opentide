@@ -39,8 +39,6 @@ use crate::sysdig::kinds as sysdig;
 
 /// The code of every fault in the policy.
 pub const CODE: &str = "drift_policy_invalid";
-/// The file's contract.
-pub const CONTRACT: &str = "drift.policy::1.0";
 /// The file's name, in each configuration folder.
 pub const FILE_NAME: &str = "drift.toml";
 /// The file, relative to the workspace.

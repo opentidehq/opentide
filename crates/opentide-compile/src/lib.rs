@@ -32,6 +32,7 @@
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
 pub mod attack;
 pub mod backend;
@@ -44,6 +45,7 @@ pub mod compiler;
 pub mod config;
 pub mod crowdstrike;
 pub mod datadog;
+pub mod delete_facts;
 pub mod deploy;
 pub mod derived;
 pub mod dry_run;
@@ -70,7 +72,6 @@ pub mod rule;
 pub mod rule_query;
 pub mod sentinel;
 pub mod sentinel_one;
-pub mod sigma_groups;
 pub mod splunk;
 pub mod state_plan;
 pub mod strategy;

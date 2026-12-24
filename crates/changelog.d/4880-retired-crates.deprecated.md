@@ -1,0 +1,2 @@
+#### Across crates
+- **The `opentide-syntax` and `opentide-tide` crates are deprecated on crates.io** ([#4880](https://github.com/opentidehq/opentide/issues/4880)). Neither has been part of opentide since 1.2.0. A last version of each says so and has no code; the earlier ones will be yanked when 2.0.0 is released. If you depend on either, use the `opentide` crate. The wheels, npm packages and binaries are not affected.

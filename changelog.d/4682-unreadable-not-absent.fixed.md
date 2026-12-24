@@ -1,7 +1,0 @@
-- **A file or folder that cannot be read is no longer treated as one that is not there** ([#4682](https://github.com/opentidehq/opentide/issues/4682)). A symbolic link to nothing (a submodule that was not checked out) or a path without read permission now stops the run or is reported, naming the file and the cause.
-  - A rule, threat or objective file, or its folder, is a load error: `validate` fails, `info` counts it, and `deploy --prune` retires nothing instead of planning to delete the rules
-  - A platform's configuration file is a configuration error, not a disabled platform
-  - `sharing.toml` and `backtest.toml` fail `validate`, and `share` refuses a sharing ledger it cannot read instead of planning every event as new
-  - A folder with a platform file's name (Docker makes one for a file it cannot mount) is a configuration error too
-  - A subfolder of `objects/` that cannot be listed (a `lost+found`) fails `validate` and stops `--prune`, since a rule may have moved there: make it readable or move it out
-  - A deployment state shard, or its folder, that cannot be read is `deployment_state_shape` in `validate` and stops a deploy, not a rule that was never deployed
