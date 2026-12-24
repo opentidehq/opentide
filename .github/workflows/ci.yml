@@ -624,8 +624,8 @@ jobs:
           cargo test --locked --doc "${pkg_args[@]}" "${feature_args[@]}"
 
       # The vocabulary, the pins and the models' field descriptions against
-      # opentidehq/specifications at the commit the lockfile records. vocab-upstream.yml compares
-      # with the tip of `main`.
+      # opentidehq/specifications at the commit the lockfile records. specifications.yml takes what
+      # merged there since.
       - name: Checkout specifications
         if: steps.bins.outputs.xtask == 'true' && (needs.changes.outputs.vocab == 'true' || needs.changes.outputs.fields == 'true')
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

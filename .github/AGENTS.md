@@ -29,6 +29,7 @@ workflow.
 | [`ci.yml`](workflows/ci.yml) | a pull request, the merge queue, a push to a base branch, Run workflow | [the checks of a change](#what-runs-where) |
 | [`release-check.yml`](workflows/release-check.yml) | a release pull request, Run workflow, the nightly | [every package on every OS](#the-release-check) |
 | [`nightly.yml`](workflows/nightly.yml), [`mutants.yml`](workflows/mutants.yml), [`engine-fuzz.yml`](workflows/engine-fuzz.yml), [`engine-fuzz-weekly.yml`](workflows/engine-fuzz-weekly.yml) | a schedule, Run workflow | [what no merge waits for](#the-scheduled-workflows) |
+| [`specifications.yml`](workflows/specifications.yml) | a change merged in opentidehq/specifications, Run workflow | [the pull request that takes it](../docs/internal/vocab-upstream.md#a-change-merged-in-specifications) |
 | [`publish.yml`](workflows/publish.yml) | Run workflow | [the release train](#releases) |
 
 ci.yml calls no other workflow: a called workflow's jobs are drawn in every run's graph, even
@@ -239,7 +240,7 @@ pull request runs its release check before it is queued.
 | [`engine-fuzz.yml`](workflows/engine-fuzz.yml) | 23:11 every night; Sundays 06:23, `weekly` mode | Fuzzes every target; on Sundays longer, with the bug history | "Fuzzing CI failure", on Sundays "Weekly fuzzing CI failure"; crashes, label `area:fuzzing` |
 | [`engine-fuzz-weekly.yml`](workflows/engine-fuzz-weekly.yml) | 04:23 on Sundays | Scores the fuzz replay by mutation; compares the week's corpus with the last release and the vendors' parsers | Labels `fuzz-mutants`, `fuzz-differential` |
 | [`rust-audit.yml`](workflows/rust-audit.yml) | 04:17 every day | `cargo audit` on every Rust lock file | One issue |
-| [`vocab-upstream.yml`](workflows/vocab-upstream.yml) | 03:47 every day; Mondays 06:17 | Compares with the specifications' `main`; on Mondays ingests ATT&CK and MISP | One issue for a difference, one for a comparison that failed; pull requests |
+| [`vocab-upstream.yml`](workflows/vocab-upstream.yml) | Mondays 06:17 | Ingests ATT&CK and MISP | Two pull requests, one in specifications |
 
 - **They never gate.** No push runs them, and a pull request only `platform-e2e.yml`, when it changes that
   tier.

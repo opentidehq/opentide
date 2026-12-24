@@ -14,10 +14,8 @@ never move in this automation: see [Pin policy](#pin-policy).
 ## What runs
 
 [`.github/workflows/vocab-upstream.yml`](../../.github/workflows/vocab-upstream.yml)
-on Mondays and on `workflow_dispatch`. Its `compare` job also runs every day: it holds
-`development`'s bundle and field descriptions to the tip of specifications `main`, and `report`
-opens, updates or closes one issue. CI itself compares with the commit the lockfile records, so
-a merge in specifications never fails a run here.
+on Mondays and on `workflow_dispatch`. A change made in specifications by anyone else comes here
+by itself: [see below](#a-change-merged-in-specifications).
 
 1. Fetch the latest MITRE ATT&CK STIX release (`enterprise`, `mobile`, `ics`).
 2. Fetch MISP `threat-actor.json` from the galaxy URL in
@@ -34,6 +32,24 @@ a merge in specifications never fails a run here.
 2. **opentide** (`chore/vocab-upstream` → `development`) — bundled `src/opentide/data/vocabulary/` and `data/specifications.lock.json` (and `src/opentide/data/pins/` when specifications `main` changed a pin table since the last sync).
 
 Merge specifications first: opentide CI checks the bundle against the specifications commit the lockfile records, which must be on specifications `main`, so the opentide PR fails until the specifications PR is in. After that merge, run this workflow again: it refreshes the opentide PR, and its lockfile then names the [specifications tag](#the-specifications-tag-in-the-lockfile). Nothing auto-merges. `workflow_dispatch` can re-run while a PR is open (`ignore-open-pr`, default true); scheduled runs skip when an ingest PR is already open. After those PRs merge, the next run force-pushes the same `chore/vocab-upstream` heads and opens **new** PRs. Create uses `gh pr list --state open` so a merged cycle is not treated as an existing PR.
+
+### A change merged in specifications
+
+Its CI starts [`specifications.yml`](../../.github/workflows/specifications.yml) here once a merge on
+its `main` that touches `vocabularies/`, `schemas/pins/` or `specs/platforms/` is tagged. That job
+([`specifications_sync.py`](../../scripts/ci/specifications_sync.py)) runs `cargo xtask vocab sync` and
+`cargo xtask spec-fields`, and keeps **one** pull request, `chore/specifications` to `development`:
+
+- It holds the synced bundle and lockfile, and lists the specifications' commits and the field
+  descriptions left to change. Its CI shows what else the change needs, such as a snapshot.
+- Finish it on its branch. From the first commit that is not the job's own, the job leaves the branch
+  alone, and only its description follows the next merges.
+- A sync made in another pull request closes it when that one merges.
+- It never merges by itself. CI compares with the commit the lockfile records, so nothing else waits
+  for it.
+
+No schedule. The job compares the whole state, so the next merge makes up for a start that failed;
+`workflow_dispatch` runs it by hand.
 
 ### The specifications tag in the lockfile
 
@@ -64,9 +80,10 @@ Details and bump rules: [`scripts/vocabulary/README.md`](../../scripts/vocabular
 
 ## Secrets
 
-The workflow needs a GitHub App (`GH_APP_ID`, `GH_APP_KEY`) installed on
+The workflows need a GitHub App (`GH_APP_ID`, `GH_APP_KEY`) installed on
 **both** `opentidehq/opentide` and `opentidehq/specifications` with `contents`
-and `pull-requests` so it can open the specs PR. Without the App, only a
+and `pull-requests`: the ingest opens the specs PR with it, and specifications'
+CI starts `specifications.yml` with it, so both repositories hold the secrets. Without the App, only a
 public clone of specifications is used and the specs PR step is skipped.
 
 ## What is pinned

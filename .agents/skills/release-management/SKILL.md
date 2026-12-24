@@ -126,7 +126,8 @@ the parts of a version (headline, Upgrade, Breaking, Added, Changed, Deprecated,
 Security, in that order) and how to write each entry. This step is where they go.
 
 **The specifications state.** `data/specifications.lock.json` names the specifications tag the
-release's vocabularies and pins come from. When `specifications_tag` is `null`, or the tag is
+release's vocabularies and pins come from. Merge the open pull request of `chore/specifications`
+first, if there is one: it holds what the specifications changed. When `specifications_tag` is `null`, or the tag is
 behind, check out the newest `spec-*` tag in a specifications clone, run `cargo xtask vocab sync`,
 and commit the result in a pull request of its own first
 ([`vocab-upstream.md`](../../../docs/internal/vocab-upstream.md#the-specifications-tag-in-the-lockfile)).

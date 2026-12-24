@@ -58,8 +58,8 @@ against it whenever bundled vocabularies, pins, the lockfile or `xtask/src/vocab
 change, and `cargo xtask spec-fields` whenever the models do. Merge the specifications
 change first, then run `cargo xtask vocab sync` on a checkout of it: the opentide PR
 records the commit it was written against. A change made only in specifications never fails
-a run here. The vocab-upstream workflow compares `development` with the tip of `main` every
-day and files one issue when they differ; its weekly ingest syncs and opens the opentide PR.
+a run here: it opens a pull request that syncs it
+([`vocab-upstream.md`](../../docs/internal/vocab-upstream.md#a-change-merged-in-specifications)).
 
 ### The specifications tag
 

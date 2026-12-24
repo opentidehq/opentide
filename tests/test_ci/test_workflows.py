@@ -49,7 +49,6 @@ WRITES = {
     ("codeql.yml", None): {"security-events"},
     ("rust-audit.yml", "issue"): {"issues"},
     ("vocab-upstream.yml", None): {"contents", "pull-requests"},  # opens its PR
-    ("vocab-upstream.yml", "report"): {"issues"},  # the specifications moved on
     ("publish.yml", "internal-release"): {"contents"},
     ("publish.yml", "release"): {"contents"},
     ("publish.yml", "attest"): {"id-token", "attestations"},
@@ -1447,88 +1446,6 @@ def test_the_recorded_specifications_commit_must_be_on_main_with_its_tag(tmp_pat
     assert missing.returncode == 1
     assert "has no tag spec-2026.12.23.2" in missing.stdout
     assert run(None, None).returncode != 0
-
-
-def test_the_tip_of_the_specifications_is_compared_every_day_and_files_an_issue(
-    tmp_path: Path,
-) -> None:
-    """ci.yml reads the recorded commit, so this is what notices that the two went apart."""
-    workflow = load(WORKFLOWS / "vocab-upstream.yml")
-    ingest, compare = [s["cron"] for s in triggers(workflow)["schedule"]]
-    jobs = workflow["jobs"]
-    assert jobs["ingest"]["if"] == f"github.event.schedule != '{compare}'"
-    assert jobs["compare"]["if"] == f"github.event.schedule != '{ingest}'"
-    checkout = next(
-        s for s in jobs["compare"]["steps"] if s.get("name") == "Checkout specifications"
-    )
-    assert checkout["with"]["ref"] == "main"
-    script = next(s for s in jobs["compare"]["steps"] if s.get("id") == "compare")["run"]
-    recorded = [str(s.get("run", "")) for s in ci_jobs()["rust-tests"]["steps"]]
-    for command in ("vocab sync --check", "spec-fields"):
-        assert f'"{command}"' in script
-        assert any(f"target/debug/xtask {command}" in run for run in recorded), command
-    # Both compare whatever the first says, and a command that could not run is reported.
-    (tmp_path / "specifications").mkdir()
-    identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
-    for args in (["init", "-q"], ["commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "tip"]):
-        subprocess.run(["git", *identity, *args], cwd=tmp_path / "specifications", check=True)
-    xtask = tmp_path / "target" / "debug" / "xtask"
-    xtask.parent.mkdir(parents=True)
-    for codes, differs in (((0, 0), "false"), ((1, 0), "true"), ((0, 2), "true")):
-        cases = f"spec-fields) echo fields; exit {codes[1]};; *) echo vocab; exit {codes[0]};;"
-        xtask.write_text(f'#!/bin/bash\ncase "$1" in {cases} esac\n', encoding="utf-8")
-        xtask.chmod(0o755)
-        output = tmp_path / "output"
-        output.write_text("", encoding="utf-8")
-        done = run_bash(
-            script, tmp_path, GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(tmp_path / "sum")
-        )
-        assert done.returncode == 0, done.stderr
-        assert output.read_text(encoding="utf-8") == f"differs={differs}\n"
-        report = (tmp_path / "drift" / "report.md").read_text(encoding="utf-8")
-        assert ("`cargo xtask vocab sync --check` (exit" in report) == (codes[0] != 0)
-        assert ("`cargo xtask spec-fields` (exit 2)" in report) == (codes[1] != 0)
-    # The comparison never holds the token that writes the issue.
-    assert jobs["compare"]["permissions"] == {"contents": "read"}
-    assert jobs["report"]["permissions"] == {"issues": "write"}
-    assert not any("checkout" in str(s.get("uses", "")) for s in jobs["report"]["steps"])
-
-
-@pytest.mark.parametrize(
-    ("compared", "differs", "open_issue", "written"),
-    [
-        ("success", "true", "", ["issue create --title The bundle"]),
-        ("success", "false", "The bundle", ["issue close 7"]),
-        # A comparison that failed says so, and nothing of the difference.
-        ("failure", "", "", ["issue create --title The comparison"]),
-        ("failure", "", "The bundle", ["issue create --title The comparison"]),
-        ("failure", "", "The comparison", ["api --method PATCH repos/o/r/issues/7"]),
-        ("success", "false", "The comparison", ["issue close 7"]),
-    ],
-)
-def test_a_comparison_that_fails_files_an_issue_of_its_own(
-    tmp_path: Path, compared: str, differs: str, open_issue: str, written: list[str]
-) -> None:
-    job = load(WORKFLOWS / "vocab-upstream.yml")["jobs"]["report"]
-    assert job["if"] == "${{ !cancelled() && needs.compare.result != 'skipped' }}"
-    gh = tmp_path / "bin" / "gh"
-    gh.parent.mkdir()
-    gh.write_text(
-        '#!/bin/bash\nif [[ "$2" == list ]]; then\n'
-        '  if [[ -n "$OPEN" && "$TITLE" == "$OPEN"* ]]; then echo 7; fi\n'
-        'else echo "$*" >> calls; fi\n',
-        encoding="utf-8",
-    )
-    gh.chmod(0o755)
-    (tmp_path / "calls").touch()
-    done = run_bash(
-        next(s["run"] for s in job["steps"] if "run" in s), tmp_path,
-        PATH=f"{gh.parent}:{os.environ['PATH']}", OPEN=open_issue, GH_REPO="o/r",
-        COMPARED=compared, DIFFERS=differs, RUN_URL="https://x/1",
-    )  # fmt: skip
-    assert done.returncode == 0, done.stderr
-    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
-    assert [call[: len(start)] for call, start in zip(calls, written, strict=True)] == written
 
 
 def test_the_npm_pack_check_installs_every_package_it_packs() -> None:
