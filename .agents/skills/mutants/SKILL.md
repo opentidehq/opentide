@@ -52,14 +52,16 @@ code is excluded in [`.cargo/mutants.toml`](../../../.cargo/mutants.toml).
 - `additional_cargo_args = ["--locked"]`.
 - `cap_lints = true`: a mutant that only trips a lint (an unused variable) still builds and is tested.
 - `exclude_globs`: each grammar's `src/generated/` and the binding's generated models, the fuzz
-  crates and `xtask` ("What is not mutated" below). The nightly's plan reads this list too: a night
+  crates and `xtask`'s tools ("What is not mutated" below). The nightly's plan reads this list too: a night
   whose diff touches only excluded Rust tests nothing.
 - `exclude_re`: mutants no Linux test can observe, each with its reason (`paths::prefix_of`, see
   "Platform-only" below).
 
 **What is not mutated, and why.** The fuzz crates (`opentide-fuzz`, `opentide-fuzz-engine`) and
 `xtask` never ship: a survivor there says only that a tool's tests are weak, and 36% of December
-2026's rows were theirs. `opentide-cassette` does not ship either, but it keeps secrets out of
+2026's rows were theirs. `xtask`'s gates stay in (`unsafe_gate.rs`, `fuzz_floors.rs`, `layers.rs`):
+a weak gate passes, and nobody sees it. The settings name each file of `xtask` left out, so a new one
+is mutated. `opentide-cassette` does not ship either, but it keeps secrets out of
 recordings, so it stays. A fuzz oracle is a test, held by its review (what bug does each check
 catch?) and by the faults the fuzzer finds; a generator's choices are held by its census (habit 6).
 Exclude nothing else this way without the same argument, in review.

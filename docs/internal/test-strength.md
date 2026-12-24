@@ -591,8 +591,8 @@ generators and about 150 in the targets and `oracles.rs`.
   output fails the census too, with the digest to pin, and the pull request says the output
   changed. The fixtures the generators' pools compile in are `-text`, so a Windows checkout writes
   the same texts.
-- **The fuzz crates and `xtask` are not mutated** (`.cargo/mutants.toml`'s `exclude_globs`). They
-  never ship. The targets and `oracles.rs` went first: an oracle is a test, so a mutant that weakens
+- **The fuzz crates and `xtask`'s tools are not mutated** (`.cargo/mutants.toml`'s
+  `exclude_globs`); `xtask`'s gates are, since a weak one passes unseen. The rest never ships. The targets and `oracles.rs` went first: an oracle is a test, so a mutant that weakens
   it (`editor_check` → `()`, a reach mark's `>` → `>=`) behaves as the oracle does while the engine
   is right, and the answers to such rows fed each check one made-up observation. An oracle is held
   by its review and by the faults the fuzzer finds, a generator by its census. The rest followed on

@@ -9,6 +9,7 @@ repository of the test's own.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import importlib.util
 import json
 import os
@@ -96,6 +97,22 @@ def entry(file: str, line: int, description: str, *, package: str = "p", fn: str
 
 
 def test_a_key_holds_across_line_moves_and_tells_twins_apart() -> None:
+def test_the_repositorys_gates_are_mutated_and_its_other_tools_named_one_by_one() -> None:
+    """A gate too weak to fail passes: only a surviving mutant says so."""
+    excluded = [glob for glob in nm.excluded_globs(nm.ROOT) if glob.startswith("xtask/")]
+    files = {file.relative_to(nm.ROOT).as_posix() for file in nm.ROOT.glob("xtask/**/*.rs")}
+    for glob in excluded:
+        assert fnmatch.filter(files, glob), f"{glob} names no file"
+    mutated = {file for file in files if not any(fnmatch.fnmatch(file, g) for g in excluded)}
+    for gate in (
+        "bench/check", "bench/growth", "cassettes", "coverage", "coverage/fuzz", "fuzz_floors",
+        "languages", "layers", "spec_fields", "throughput", "toml_values", "vocab/sync",
+    ):  # fmt: skip
+        assert f"xtask/src/{gate}.rs" in mutated, gate
+    for gate in ("compare", "pin", "scope", "timings", "unsafe_gate"):
+        assert f"xtask/verus/src/{gate}.rs" in mutated, gate
+
+
     before = [nm.Mutant.from_json(entry("src/a.rs", 10, "replace == with != in f"))]
     after = [nm.Mutant.from_json(entry("src/a.rs", 42, "replace == with != in f"))]
     assert list(nm.keys(before).values()) == list(nm.keys(after).values())
