@@ -819,10 +819,11 @@ pub(crate) proof fn lemma_named<T>(
     let given = form::by_names(j, read)->0;
     assert forall|name: Seq<char>| #[trigger] names.to_set().contains(name) implies given[name]
         == named(all)[name] by {
-        let i = choose|i: int| 0 <= i < all.len() && (#[trigger] all[i]).0 == name;
         assert(names.contains(name));
         let n = choose|n: int| 0 <= n < names.len() && names[n] == name;
         assert(all[n].0 == name);
+        crate::view::lemma_first_at(all, name);
+        let i = crate::view::first_at(all, name);
         assert(of[i].0 == name);
         assert forall|k: int| i < k < of.len() implies (#[trigger] of[k]).0 != name by {
             assert(of[i].0 != of[k].0);

@@ -1099,6 +1099,100 @@ pub(crate) fn tokenizers_once(of: &Vec<(String, String)>) -> bool {
     true
 }
 
+/// Whether a new name stands with the first of its column's.
+#[verus_spec(r =>
+    requires
+        i < of@.len(),
+    ensures
+        r == (first_at(renames_of(*of), renames_of(*of)[i as int].0) == i),
+)]
+fn is_first(of: &Vec<(String, String)>, i: usize) -> bool {
+    let mut k: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= i < of@.len(),
+            renames_of(*of).len() == of@.len(),
+            forall|a: int| 0 <= a < k ==> (#[trigger] renames_of(*of)[a]).0 != renames_of(*of)[i as int].0,
+        decreases i - k,
+    ))]
+    while k < i {
+        if of[k].0.as_str() == of[i].0.as_str() {
+            proof! {
+                lemma_first_at(renames_of(*of), renames_of(*of)[i as int].0);
+                assert(renames_of(*of)[k as int].0 == renames_of(*of)[i as int].0);
+            }
+            return false;
+        }
+        k += 1;
+    }
+    proof! { lemma_first_at(renames_of(*of), renames_of(*of)[i as int].0); }
+    true
+}
+
+/// Whether no two columns get one name.
+#[verus_spec(r =>
+    ensures
+        r == formed::apart(named(renames_of(*of))),
+)]
+pub(crate) fn renames_apart(of: &Vec<(String, String)>) -> bool {
+    proof_decl! { let ghost all = renames_of(*of); }
+    let mut j: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            j <= of@.len(),
+            all == renames_of(*of),
+            all.len() == of@.len(),
+            forall|a: int, b: int| 0 <= a < b < j && first_at(all, all[a].0) == a && first_at(all, all[b].0) == b
+                && (#[trigger] all[a]).1 == (#[trigger] all[b]).1 ==> all[a].0 == all[b].0,
+        decreases of@.len() - j,
+    ))]
+    while j < of.len() {
+        let mut i: usize = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= j < of@.len(),
+                all == renames_of(*of),
+                all.len() == of@.len(),
+                forall|a: int| 0 <= a < i && first_at(all, all[a].0) == a && first_at(all, all[j as int].0) == j
+                    && (#[trigger] all[a]).1 == all[j as int].1 ==> all[a].0 == all[j as int].0,
+            decreases j - i,
+        ))]
+        while i < j {
+            if of[i].1.as_str() == of[j].1.as_str()
+                && of[i].0.as_str() != of[j].0.as_str()
+                && is_first(of, i)
+                && is_first(of, j)
+            {
+                proof! {
+                    lemma_has(all, all[i as int].0, i as int);
+                    lemma_has(all, all[j as int].0, j as int);
+                    let names = named(all);
+                    assert(names[all[i as int].0] == all[i as int].1);
+                    assert(names[all[j as int].0] == all[j as int].1);
+                }
+                return false;
+            }
+            i += 1;
+        }
+        j += 1;
+    }
+    proof! {
+        let names = named(all);
+        assert forall|a: Seq<char>, b: Seq<char>| names.contains_key(a) && names.contains_key(b)
+            && #[trigger] names[a] == #[trigger] names[b] implies a == b by {
+            lemma_first_at(all, a);
+            lemma_first_at(all, b);
+            if first_at(all, a) < 0 {
+                lemma_has_not(all, a);
+            }
+            if first_at(all, b) < 0 {
+                lemma_has_not(all, b);
+            }
+        }
+    }
+    true
+}
+
 verus! {
 
 /// The names of what is named.
@@ -1125,7 +1219,8 @@ pub(crate) proof fn lemma_named<T>(of: Seq<(Seq<char>, T)>)
     assert forall|i: int| 0 <= i < of.len() implies named(of).contains_key((#[trigger] of[i]).0)
         && named(of)[of[i].0] == of[i].1 by {
         lemma_has(of, of[i].0, i);
-        let j = choose|j: int| 0 <= j < of.len() && (#[trigger] of[j]).0 == of[i].0;
+        lemma_first_at(of, of[i].0);
+        let j = first_at(of, of[i].0);
         assert(names[i] == names[j]);
     }
     assert forall|name: Seq<char>| #[trigger] named(of).contains_key(name) implies exists|i: int|

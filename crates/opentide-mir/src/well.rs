@@ -341,9 +341,12 @@ fn other(of: &Plan) -> Verdict {
                 always_leads_on(step), "a `fill`'s `step` is above 0";
             }
         }
-        Plan::Join { on, missing, .. } => {
+        Plan::Join {
+            on, missing, names, ..
+        } => {
             proof! { assert(ends_of(*on).len() == on.len()); }
             rules! {
+                renames_apart(names), "two columns of a `join` get one name";
                 (on.is_empty() || missing.is_some()), "a key without `missing_key`";
             }
         }

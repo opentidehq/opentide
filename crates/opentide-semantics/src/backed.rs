@@ -322,7 +322,7 @@ pub broadcast proof fn group_backed(
 }
 
 /// The rows of a group that is one of some.
-broadcast proof fn in_a_group(of: Seq<Group>, i: int, n: nat)
+pub broadcast proof fn in_a_group(of: Seq<Group>, i: int, n: nat)
     requires
         all(of, hold_below(n)),
         0 <= i < of.len(),
@@ -333,7 +333,7 @@ broadcast proof fn in_a_group(of: Seq<Group>, i: int, n: nat)
 }
 
 /// Some of the rows of a group.
-proof fn lemma_some_of(e: Env, site: Site, rows: Seq<int>, n: nat)
+pub proof fn lemma_some_of(e: Env, site: Site, rows: Seq<int>, n: nat)
     requires
         all(rows, below(n)),
     ensures
@@ -353,7 +353,7 @@ proof fn lemma_some_of(e: Env, site: Site, rows: Seq<int>, n: nat)
 }
 
 /// The parts of a partition are of its rows.
-proof fn lemma_parts(
+pub proof fn lemma_parts(
     table: Table,
     rows: Seq<Placed>,
     before: Option<Says>,
@@ -849,7 +849,7 @@ pub broadcast proof fn join_backed(
 }
 
 /// What each number gives, as numbers.
-broadcast proof fn numbers_each_row(n: nat, f: spec_fn(int) -> Fate<Seq<int>>, most: nat)
+pub broadcast proof fn numbers_each_row(n: nat, f: spec_fn(int) -> Fate<Seq<int>>, most: nat)
     requires
         forall|i: int| 0 <= i < n ==> all_of(#[trigger] f(i), below(most)),
     ensures

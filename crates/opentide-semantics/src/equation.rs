@@ -1,7 +1,7 @@
-//! What the table of a plan is, node by node: [`table`] said again as one
+//! What the table of a plan is, node by node: `table` said again as one
 //! equation for each kind of node, over what its inputs give and what its parts
 //! read. A proof about a node starts from its equation, and never opens
-//! [`table`] itself.
+//! `table` itself.
 
 use vstd::prelude::*;
 

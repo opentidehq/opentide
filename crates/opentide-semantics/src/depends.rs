@@ -5,10 +5,16 @@ use vstd::prelude::*;
 
 use crate::demand::Columns;
 #[cfg(verus_keep_ghost)]
-use crate::demand::{asks, lemma_every_column, near};
+use crate::demand::{asks, near};
 use crate::env::*;
 #[cfg(verus_keep_ghost)]
 use crate::equation::*;
+#[cfg(verus_keep_ghost)]
+use crate::groups_near::{agg_names, group_rows};
+#[cfg(verus_keep_ghost)]
+use crate::heeds::all_heed;
+#[cfg(verus_keep_ghost)]
+use crate::joins_near::join_rows;
 #[cfg(verus_keep_ghost)]
 use crate::lineage::*;
 use crate::meaning::World;
@@ -19,9 +25,13 @@ use crate::module::*;
 use crate::near::{lemma_pred, lemma_term};
 #[cfg(verus_keep_ghost)]
 use crate::nodes;
-use crate::part::Part;
+#[cfg(verus_keep_ghost)]
+use crate::nodes_near::*;
+#[cfg(verus_keep_ghost)]
+use crate::owned::*;
 #[cfg(verus_keep_ghost)]
 use crate::part::*;
+use crate::part::{Part, Parts};
 #[cfg(verus_keep_ghost)]
 use crate::reading::*;
 #[cfg(verus_keep_ghost)]
@@ -29,6 +39,8 @@ use crate::sequence::sequence;
 #[cfg(verus_keep_ghost)]
 use crate::smaller::*;
 use crate::value::*;
+#[cfg(verus_keep_ghost)]
+use crate::windows_near::window_rows;
 use crate::words::*;
 
 verus! {
@@ -63,21 +75,129 @@ pub open spec fn inputs_near(w: World, v: World, p: Plan, columns: Columns) -> b
 pub open spec fn ready(w: World, v: World, p: Plan, columns: Columns) -> bool {
     &&& differ_in_events(w, v)
     &&& same_parts(w, v, parts(Part::Plan(p)))
+    &&& every_heeds(w, parts(Part::Plan(p)))
     &&& inputs_near(w, v, p, columns)
+}
+
+/// Whether every term and predicate of these reads what it asks for alone.
+pub closed spec fn every_heeds(w: World, of: Parts) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> part_heeds(w, (#[trigger] of[i]).0)
+}
+
+/// So a node reads what its terms ask for alone.
+proof fn ready_heeds(w: World, v: World, p: Plan, columns: Columns)
+    requires
+        ready(w, v, p, columns),
+    ensures
+        parts_heed(w, parts(Part::Plan(p)), own_asks(p)),
+{
+    hide(part_heeds);
+    hide(asks);
+    hide(inputs_near);
+    hide(same_parts);
+    let of = parts(Part::Plan(p));
+    lemma_parts_heed(w, of);
+    heed_more(w, of, own_of(of, None), own_asks(p));
+}
+
+/// Keys read what their terms ask for.
+proof fn keyed_heed(w: World, k: Keyed, columns: Columns)
+    requires
+        parts_heed(w, some_terms(k.terms), columns),
+    ensures
+        all_heed(keyed(w, k).terms, columns),
+{
+    reveal(keyed);
+    reveal(reads);
+    reads_heed(w, k.terms, columns);
+}
+
+/// Aggregates keep their names.
+proof fn names_same(w: World, of: Seq<Aggregate>)
+    ensures
+        agg_names(aggs(w, of)) == names_of_aggs(of),
+{
+    reveal(aggs);
+    reveal(agg);
+    let made = aggs(w, of);
+    assert forall|i: int| 0 <= i < of.len() implies (#[trigger] made[i]).agg == of[i] by {}
+    assert forall|c: Text| names_of_aggs(of).contains(c) implies agg_names(made).contains(c) by {
+        let i = choose|i: int| 0 <= i < of.len() && (#[trigger] of[i]).name == c;
+        assert(made[i].agg.name == c);
+    }
+    assert(agg_names(made) =~= names_of_aggs(of));
+}
+
+/// Tables that are near one by one, or stopped alike.
+proof fn some_tables_near(w: World, v: World, of: Seq<Plan>, at: Scope, columns: Columns)
+    requires
+        forall|i: int|
+            0 <= i < of.len() ==> fates_near(
+                table(w, #[trigger] of[i], at.part(i as nat)),
+                table(v, of[i], at.part(i as nat)),
+                columns,
+            ),
+    ensures
+        match (tables(w, of, at), tables(v, of, at)) {
+            (Ok(a), Ok(b)) => a.len() == b.len() && forall|i: int|
+                0 <= i < a.len() ==> tables_near(#[trigger] a[i], b[i], columns),
+            (Err(a), Err(b)) => a == b,
+            _ => false,
+        },
+{
+    hide(tables_near);
+    reveal(tables);
+    reveal(table);
+    let give = |w: World, i: int|
+        if 0 <= i < of.len() {
+            table(w, of[i], at.part(i as nat))
+        } else {
+            Ok(Seq::empty())
+        };
+    let f = |i: int| give(w, i);
+    let g = |i: int| give(v, i);
+    each_near(of.len(), f, g, columns);
+    broadcast use each_same;
+
+    assert(tables(w, of, at) == each(of.len(), f));
+    assert(tables(v, of, at) == each(of.len(), g));
+}
+
+/// `each` of tables that are.
+proof fn each_near(
+    n: nat,
+    f: spec_fn(int) -> Fate<Table>,
+    g: spec_fn(int) -> Fate<Table>,
+    columns: Columns,
+)
+    requires
+        forall|i: int| 0 <= i < n ==> fates_near(#[trigger] f(i), g(i), columns),
+    ensures
+        match (each(n, f), each(n, g)) {
+            (Ok(a), Ok(b)) => a.len() == n && b.len() == n && forall|i: int|
+                0 <= i < n ==> tables_near(#[trigger] a[i], b[i], columns),
+            (Err(a), Err(b)) => a == b,
+            _ => false,
+        },
+    decreases n,
+{
+    hide(tables_near);
+    if n > 0 {
+        each_near((n - 1) as nat, f, g, columns);
+        assert(fates_near(f(n - 1), g(n - 1), columns));
+    }
 }
 
 /// The same in every column is the same.
 proof fn lemma_full(a: Fate<Table>, b: Fate<Table>)
     requires
-        fates_near(a, b, ISet::full()),
+        fates_near(a, b, Columns::all()),
     ensures
         a == b,
 {
-    hide(near);
     if let (Ok(s), Ok(t)) = (a, b) {
         assert forall|i: int| 0 <= i < s.len() implies s[i] == t[i] by {
-            assert(near(s[i].row, t[i].row, ISet::full()));
-            lemma_every_column(s[i].row, t[i].row);
+            assert(near(s[i].row, t[i].row, Columns::all()));
         }
         assert(s =~= t);
     }
@@ -96,7 +216,7 @@ proof fn whole_input(w: World, v: World, p: Plan, columns: Columns, i: int, q: P
         ready(w, v, p, columns),
         0 <= i < parts(Part::Plan(p)).len(),
         parts(Part::Plan(p))[i].0 == Part::Plan(q),
-        need(Part::Plan(p), i, columns) == ISet::<Text>::full(),
+        need(Part::Plan(p), i, columns) == Columns::all(),
     ensures
         table(w, q, at) == table(v, q, at),
 {
@@ -104,7 +224,7 @@ proof fn whole_input(w: World, v: World, p: Plan, columns: Columns, i: int, q: P
     hide(fates_near);
     hide(same_parts);
     assert(input_near(w, v, p, columns, i, at));
-    assert(fates_near(table(w, q, at), table(v, q, at), ISet::full()));
+    assert(fates_near(table(w, q, at), table(v, q, at), Columns::all()));
     lemma_full(table(w, q, at), table(v, q, at));
 }
 
@@ -120,16 +240,27 @@ proof fn filter_near(w: World, v: World, p: Plan, at: Scope, columns: Columns)
     hide(near);
     hide(same_parts);
     hide(inputs_near);
-    broadcast use same_and;
+    hide(tables_near);
+    hide(own_of);
+    hide(asks);
+    broadcast use {same_and, heed_and};
 
     filter_is(w, p, at);
     filter_is(v, p, at);
+    let own = own_asks(p);
+    ready_heeds(w, v, p, columns);
     if let Plan::Filter { input, condition, .. } = p {
-        whole_input(w, v, p, columns, 0, *input, at.part(0));
+        assert(input_near(w, v, p, columns, 0, at.part(0))) by {
+            reveal(inputs_near);
+        }
+        assert(parts(Part::Plan(p))[0].0 == Part::Plan(*input));
         same_one(w, v, one_predicate(condition), 0);
         assert(saying(w, condition) =~= saying(v, condition));
+        pred_heeds(w, one_predicate(condition), own, 0, condition);
+        if let (Ok(a), Ok(b)) = (table(w, *input, at.part(0)), table(v, *input, at.part(0))) {
+            filter_rows(saying(w, condition), a, b, columns, own, at.part(9));
+        }
     }
-    lemma_alike(table(w, p, at), columns);
 }
 
 #[verifier::spinoff_prover]
@@ -144,15 +275,35 @@ proof fn map_near(w: World, v: World, p: Plan, at: Scope, columns: Columns)
     hide(near);
     hide(same_parts);
     hide(inputs_near);
-    broadcast use same_and;
+    hide(tables_near);
+    hide(own_of);
+    hide(asks);
+    broadcast use {same_and, heed_and};
 
     map_is(w, p, at);
     map_is(v, p, at);
-    if let Plan::Map { input, set, .. } = p {
-        whole_input(w, v, p, columns, 0, *input, at.part(0));
+    let own = own_asks(p);
+    ready_heeds(w, v, p, columns);
+    if let Plan::Map { input, set, keep, drop } = p {
+        assert(input_near(w, v, p, columns, 0, at.part(0))) by {
+            reveal(inputs_near);
+        }
+        assert(parts(Part::Plan(p))[0].0 == Part::Plan(*input));
         sets_same(w, v, set);
+        sets_heed(w, set, own);
+        assert(set_names(sets(w, set)) =~= set_names(set)) by {
+            reveal(sets);
+            assert forall|c: Text| #[trigger] set_names(set).contains(c) implies set_names(
+                sets(w, set),
+            ).contains(c) by {
+                let i = choose|i: int| 0 <= i < set.len() && (#[trigger] set[i]).0 == c;
+                assert(sets(w, set)[i].0 == c);
+            }
+        }
+        if let (Ok(a), Ok(b)) = (table(w, *input, at.part(0)), table(v, *input, at.part(0))) {
+            map_rows(sets(w, set), keep, drop, a, b, columns, own, at.part(9));
+        }
     }
-    lemma_alike(table(w, p, at), columns);
 }
 
 #[verifier::spinoff_prover]
@@ -189,19 +340,54 @@ proof fn hop_near(w: World, v: World, p: Plan, at: Scope, columns: Columns)
     hide(near);
     hide(same_parts);
     hide(inputs_near);
-    broadcast use same_and;
+    hide(tables_near);
+    hide(own_of);
+    hide(asks);
+    broadcast use {same_and, heed_and};
 
+    assert(tables_near(Seq::empty(), Seq::empty(), columns)) by {
+        reveal(tables_near);
+    }
     hop_is(w, p, at);
     hop_is(v, p, at);
-    if let Plan::Hop { input, time, origin, .. } = p {
-        whole_input(w, v, p, columns, 0, *input, at.part(0));
+    let own = own_asks(p);
+    ready_heeds(w, v, p, columns);
+    if let Plan::Hop { input, time, size, step: every, origin, partial, start, end } = p {
+        assert(input_near(w, v, p, columns, 0, at.part(0))) by {
+            reveal(inputs_near);
+        }
+        assert(parts(Part::Plan(p))[0].0 == Part::Plan(*input));
         same_one(w, v, one_term(time), 0);
         assert(reading(w, time) =~= reading(v, time));
+        term_heeds(w, one_term(time), own, 0, time);
         if origin is Some {
             same_one(w, v, maybe_term(origin), 0);
         }
+        let from = match origin {
+            Some(origin) => term(w, origin, at.part(9).part(0)),
+            None => Ok(Value::Time(0)),
+        };
+        if let (Ok(a), Ok(b)) = (table(w, *input, at.part(0)), table(v, *input, at.part(0))) {
+            if let Ok(from) = from {
+                if let Value::Time(from) = one(from) {
+                    hop_rows(
+                        reading(w, time),
+                        taken(w.env, size),
+                        taken(w.env, every),
+                        from,
+                        taken(w.env, partial),
+                        w.run.times(),
+                        (start, end),
+                        a,
+                        b,
+                        columns,
+                        own,
+                        at.part(9).part(1),
+                    );
+                }
+            }
+        }
     }
-    lemma_alike(table(w, p, at), columns);
 }
 
 #[verifier::spinoff_prover]
@@ -216,14 +402,39 @@ proof fn group_near(w: World, v: World, p: Plan, at: Scope, columns: Columns)
     hide(near);
     hide(same_parts);
     hide(inputs_near);
-    broadcast use same_and;
+    hide(tables_near);
+    hide(own_of);
+    hide(asks);
+    broadcast use {same_and, heed_and};
 
     group_is(w, p, at);
     group_is(v, p, at);
-    if let Plan::Group { input, keys, aggs: of, .. } = p {
-        whole_input(w, v, p, columns, 0, *input, at.part(0));
+    let own = own_asks(p);
+    ready_heeds(w, v, p, columns);
+    if let Plan::Group { input, names, keys, aggs: of, max_groups, past, on_empty } = p {
+        assert(input_near(w, v, p, columns, 0, at.part(0))) by {
+            reveal(inputs_near);
+        }
+        assert(parts(Part::Plan(p))[0].0 == Part::Plan(*input));
         keyed_same(w, v, keys);
         aggs_same(w, v, of);
+        keyed_heed(w, keys, own);
+        aggs_all_heed(w, of, own);
+        if let (Ok(a), Ok(b)) = (table(w, *input, at.part(0)), table(v, *input, at.part(0))) {
+            group_rows(
+                w.env,
+                a,
+                b,
+                names,
+                keyed(w, keys),
+                aggs(w, of),
+                taken_if(w.env, max_groups),
+                taken_if(w.env, past),
+                taken_if(w.env, on_empty),
+                own,
+                at.part(9),
+            );
+        }
     }
     lemma_alike(table(w, p, at), columns);
 }
@@ -240,12 +451,20 @@ proof fn window_near(w: World, v: World, p: Plan, at: Scope, columns: Columns)
     hide(near);
     hide(same_parts);
     hide(inputs_near);
-    broadcast use same_and;
+    hide(tables_near);
+    hide(own_of);
+    hide(asks);
+    broadcast use {same_and, heed_and};
 
     window_is(w, p, at);
     window_is(v, p, at);
-    if let Plan::Window { input, partition, order, frame: rows, before, after, aggs: of, .. } = p {
-        whole_input(w, v, p, columns, 0, *input, at.part(0));
+    let own = own_asks(p);
+    ready_heeds(w, v, p, columns);
+    if let Plan::Window { input, partition, order, frame: rows, before, after, aggs: of } = p {
+        assert(input_near(w, v, p, columns, 0, at.part(0))) by {
+            reveal(inputs_near);
+        }
+        assert(parts(Part::Plan(p))[0].0 == Part::Plan(*input));
         keyed_same(w, v, partition);
         ordering_same(w, v, order);
         frame_same(w, v, rows);
@@ -258,8 +477,30 @@ proof fn window_near(w: World, v: World, p: Plan, at: Scope, columns: Columns)
         }
         says_same(w, v, after);
         aggs_same(w, v, of);
+        keyed_heed(w, partition, own);
+        ordering_heed(w, order, own);
+        frame_heed(w, rows, own);
+        says_heed(w, before, own);
+        says_heed(w, after, own);
+        aggs_all_heed(w, of, own);
+        names_same(w, of);
+        if let (Ok(a), Ok(b)) = (table(w, *input, at.part(0)), table(v, *input, at.part(0))) {
+            window_rows(
+                w.env,
+                a,
+                b,
+                keyed(w, partition),
+                ordering(w, order),
+                frame(w, rows),
+                says(w, before),
+                says(w, after),
+                aggs(w, of),
+                columns,
+                own,
+                at.part(9),
+            );
+        }
     }
-    lemma_alike(table(w, p, at), columns);
 }
 
 #[verifier::spinoff_prover]
@@ -361,16 +602,40 @@ proof fn keep_near(w: World, v: World, p: Plan, at: Scope, columns: Columns)
     hide(near);
     hide(same_parts);
     hide(inputs_near);
-    broadcast use same_and;
+    hide(tables_near);
+    hide(own_of);
+    hide(asks);
+    broadcast use {same_and, heed_and};
 
     keep_is(w, p, at);
     keep_is(v, p, at);
-    if let Plan::Keep { input, per, order, .. } = p {
-        whole_input(w, v, p, columns, 0, *input, at.part(0));
+    let own = own_asks(p);
+    ready_heeds(w, v, p, columns);
+    if let Plan::Keep { input, n, per, order, ties, past } = p {
+        assert(input_near(w, v, p, columns, 0, at.part(0))) by {
+            reveal(inputs_near);
+        }
+        assert(parts(Part::Plan(p))[0].0 == Part::Plan(*input));
         keyed_same(w, v, per);
         ordering_same(w, v, order);
+        keyed_heed(w, per, own);
+        ordering_heed(w, order, own);
+        if let (Ok(a), Ok(b)) = (table(w, *input, at.part(0)), table(v, *input, at.part(0))) {
+            keep_rows(
+                w.env,
+                taken(w.env, n),
+                keyed(w, per),
+                ordering(w, order),
+                taken(w.env, ties),
+                taken(w.env, past),
+                a,
+                b,
+                columns,
+                own,
+                at.part(9),
+            );
+        }
     }
-    lemma_alike(table(w, p, at), columns);
 }
 
 #[verifier::spinoff_prover]
@@ -423,20 +688,47 @@ proof fn apply_near(w: World, v: World, p: Plan, at: Scope, columns: Columns)
     hide(near);
     hide(same_parts);
     hide(inputs_near);
-    broadcast use same_and;
+    hide(tables_near);
+    hide(own_of);
+    hide(asks);
+    broadcast use {same_and, heed_and};
 
     apply_is(w, p, at);
     apply_is(v, p, at);
-    if let Plan::Apply { input, params, plan: inner, .. } = p {
-        whole_input(w, v, p, columns, 0, *input, at.part(0));
-        sets_same(w, v, params);
-        assert(parts(Part::Plan(p))[1].0 == Part::Plan(*inner));
-        assert forall|x: Scope| #[trigger] giving(w, *inner)(x) == giving(v, *inner)(x) by {
-            whole_input(w, v, p, columns, 1, *inner, x);
+    let own = own_asks(p);
+    ready_heeds(w, v, p, columns);
+    if let Plan::Apply { input, params, plan: inner, left, max, past } = p {
+        assert(input_near(w, v, p, columns, 0, at.part(0))) by {
+            reveal(inputs_near);
         }
-        assert(giving(w, *inner) =~= giving(v, *inner));
+        assert(parts(Part::Plan(p))[0].0 == Part::Plan(*input));
+        sets_same(w, v, params);
+        sets_heed(w, params, own);
+        assert(parts(Part::Plan(p))[1].0 == Part::Plan(*inner));
+        assert(gives_near(giving(w, *inner), giving(v, *inner), columns)) by {
+            reveal(inputs_near);
+            assert forall|x: Scope|
+                fates_near(#[trigger] giving(w, *inner)(x), giving(v, *inner)(x), columns) by {
+                assert(input_near(w, v, p, columns, 1, x));
+            }
+        }
+        if let (Ok(a), Ok(b)) = (table(w, *input, at.part(0)), table(v, *input, at.part(0))) {
+            apply_rows(
+                w.env,
+                sets(w, params),
+                giving(w, *inner),
+                giving(v, *inner),
+                left,
+                taken_if(w.env, max),
+                taken_if(w.env, past),
+                a,
+                b,
+                columns,
+                own,
+                at.part(9),
+            );
+        }
     }
-    lemma_alike(table(w, p, at), columns);
 }
 
 #[verifier::spinoff_prover]
@@ -451,16 +743,28 @@ proof fn join_near(w: World, v: World, p: Plan, at: Scope, columns: Columns)
     hide(near);
     hide(same_parts);
     hide(inputs_near);
+    hide(tables_near);
+    hide(own_of);
+    hide(asks);
     reveal(missing_key);
-    broadcast use same_and;
+    broadcast use {same_and, heed_and};
 
     join_is(w, p, at);
     join_is(v, p, at);
-    if let Plan::Join { left, right, on, missing, list, condition, .. } = p {
+    ready_heeds(w, v, p, columns);
+    if let Plan::Join { kind, left, right, on, missing, list, condition, names, clash } = p {
         assert(parts(Part::Plan(p))[0].0 == Part::Plan(*left));
         assert(parts(Part::Plan(p))[1].0 == Part::Plan(*right));
-        whole_input(w, v, p, columns, 0, *left, at.part(0));
-        whole_input(w, v, p, columns, 1, *right, at.part(1));
+        assert(input_near(w, v, p, columns, 0, at.part(0)) && input_near(
+            w,
+            v,
+            p,
+            columns,
+            1,
+            at.part(1),
+        )) by {
+            reveal(inputs_near);
+        }
         same_flat(w, v, each_pair(on));
         assert forall|i: int| 0 <= i < on.len() implies reading(w, (#[trigger] on[i]).0) == reading(
             v,
@@ -490,8 +794,42 @@ proof fn join_near(w: World, v: World, p: Plan, at: Scope, columns: Columns)
             same_one(w, v, maybe_predicate(condition), 0);
         }
         says_same(w, v, condition);
+        side_heeds(w, on, condition, missing, list, own_asks(p), true);
+        side_heeds(w, on, condition, missing, list, own_asks(p), false);
+        if let Some(q) = condition {
+            one_heeds(w, maybe_predicate(condition), own_asks(p), 0);
+            joined_heeds(w, on, q);
+            assert(says(w, condition)->0 =~= saying(w, q)) by {
+                reveal(says);
+            }
+        }
+        assert(says(w, condition) is Some == condition is Some) by {
+            reveal(says);
+        }
+        if let (Ok(a), Ok(b), Ok(c), Ok(d)) = (
+            table(w, *left, at.part(0)),
+            table(v, *left, at.part(0)),
+            table(w, *right, at.part(1)),
+            table(v, *right, at.part(1)),
+        ) {
+            join_rows(
+                kind,
+                a,
+                b,
+                c,
+                d,
+                side_of(w, on, missing, list, true),
+                side_of(w, on, missing, list, false),
+                says(w, condition),
+                names,
+                taken(w.env, clash),
+                columns,
+                own_on_side(on, condition, true),
+                own_on_side(on, condition, false),
+                at.part(9),
+            );
+        }
     }
-    lemma_alike(table(w, p, at), columns);
 }
 
 #[verifier::spinoff_prover]
@@ -505,23 +843,24 @@ proof fn union_near(w: World, v: World, p: Plan, at: Scope, columns: Columns)
 {
     hide(near);
     hide(same_parts);
-    hide(inputs_near);
-    broadcast use same_and;
-
+    hide(tables_near);
     union_is(w, p, at);
     union_is(v, p, at);
-    if let Plan::Union { inputs, .. } = p {
-        assert forall|i: int| 0 <= i < inputs.len() implies table(
-            w,
-            #[trigger] inputs[i],
-            at.part(i as nat),
-        ) == table(v, inputs[i], at.part(i as nat)) by {
+    if let Plan::Union { inputs, tag } = p {
+        let some = untagged(tag, columns);
+        assert forall|i: int| 0 <= i < inputs.len() implies fates_near(
+            table(w, #[trigger] inputs[i], at.part(i as nat)),
+            table(v, inputs[i], at.part(i as nat)),
+            some,
+        ) by {
             assert(parts(Part::Plan(p))[i].0 == Part::Plan(inputs[i]));
-            whole_input(w, v, p, columns, i, inputs[i], at.part(i as nat));
+            assert(input_near(w, v, p, columns, i, at.part(i as nat)));
         }
-        tables_same(w, v, inputs, at);
+        some_tables_near(w, v, inputs, at, some);
+        if let (Ok(a), Ok(b)) = (tables(w, inputs, at), tables(v, inputs, at)) {
+            union_rows(a, b, tag, columns);
+        }
     }
-    lemma_alike(table(w, p, at), columns);
 }
 
 #[verifier::spinoff_prover]
@@ -609,15 +948,12 @@ proof fn write_near(w: World, v: World, p: Plan, at: Scope, columns: Columns)
 {
     hide(near);
     hide(same_parts);
-    hide(inputs_near);
-    broadcast use same_and;
-
     write_is(w, p, at);
     write_is(v, p, at);
     if let Plan::Write { input, .. } = p {
-        whole_input(w, v, p, columns, 0, *input, at);
+        assert(parts(Part::Plan(p))[0].0 == Part::Plan(*input));
+        assert(input_near(w, v, p, columns, 0, at));
     }
-    lemma_alike(table(w, p, at), columns);
 }
 
 #[verifier::spinoff_prover]
@@ -709,23 +1045,29 @@ proof fn lemma_own(w: World, v: World, p: Plan, columns: Columns)
         agree(w, v, Part::Plan(p), columns),
     ensures
         same_parts(w, v, parts(Part::Plan(p))),
+        every_heeds(w, parts(Part::Plan(p))),
     decreases w.left, p, 0nat,
 {
     hide(agree);
     hide(near);
     hide(parts);
+    hide(part_heeds);
     let of = Part::Plan(p);
     assert forall|i: int| 0 <= i < parts(of).len() implies same_part(
         w,
         v,
         (#[trigger] parts(of)[i]).0,
-    ) by {
+    ) && part_heeds(w, parts(of)[i].0) by {
         let part = parts(of)[i].0;
         lemma_smaller(p, i);
         lemma_agree(w, v, of, columns, i);
         if part is Term || part is Predicate {
-            lemma_agree_term(w, v, part, need(of, i, columns), ISet::full());
+            lemma_agree_term(w, v, part, need(of, i, columns), Columns::all());
             lemma_same_part(w, v, part, p);
+        } else {
+            assert(part_heeds(w, part)) by {
+                reveal(part_heeds);
+            }
         }
     }
 }
@@ -736,26 +1078,46 @@ proof fn lemma_own(w: World, v: World, p: Plan, columns: Columns)
 proof fn lemma_same_part(w: World, v: World, part: Part, p: Plan)
     requires
         differ_in_events(w, v),
-        agree(w, v, part, ISet::full()),
+        agree(w, v, part, Columns::all()),
         part is Term || part is Predicate,
         smaller(part, p),
     ensures
         same_part(w, v, part),
+        part_heeds(w, part),
     decreases w.left, p, 0nat, 0nat,
 {
     hide(agree);
     hide(asks);
-    let sides = |side: Text| ISet::<Text>::full();
-    assert(good(w, v, part, ISet::full(), sides));
+    let sides = |side: Text| Columns::all();
+    assert(good(w, v, part, Columns::all(), sides));
+    lemma_agree_self(w, part, Columns::all());
+    let (columns, own) = (asks(part, None), own_sides(part));
+    assert(good(w, w, part, columns, own));
     match part {
         Part::Term(x) => {
             assert forall|at: Scope| #[trigger] term(w, x, at) == term(v, x, at) by {
-                lemma_term(w, v, x, at, at, ISet::full(), sides);
+                lemma_term(w, v, x, at, at, Columns::all(), sides);
+            }
+            assert forall|a: Scope, b: Scope| #[trigger]
+                scopes_near(a, b, asks(part, None), own_sides(part)) implies term(w, x, a) == term(
+                w,
+                x,
+                b,
+            ) by {
+                lemma_term(w, w, x, a, b, columns, own);
             }
         },
         Part::Predicate(q) => {
             assert forall|at: Scope| #[trigger] pred(w, q, at) == pred(v, q, at) by {
-                lemma_pred(w, v, q, at, at, ISet::full(), sides);
+                lemma_pred(w, v, q, at, at, Columns::all(), sides);
+            }
+            assert forall|a: Scope, b: Scope| #[trigger]
+                scopes_near(a, b, asks(part, None), own_sides(part)) implies pred(w, q, a) == pred(
+                w,
+                q,
+                b,
+            ) by {
+                lemma_pred(w, w, q, a, b, columns, own);
             }
         },
         _ => {},
@@ -768,7 +1130,7 @@ proof fn lemma_same_part(w: World, v: World, part: Part, p: Plan)
 proof fn lemma_step(w: World, v: World, s: Step, at: Scope, p: Plan)
     requires
         differ_in_events(w, v),
-        agree(w, v, Part::Step(s), ISet::full()),
+        agree(w, v, Part::Step(s), Columns::all()),
         is_smaller_than(s, p),
     ensures
         step(w, s, at) == step(v, s, at),
@@ -781,8 +1143,8 @@ proof fn lemma_step(w: World, v: World, s: Step, at: Scope, p: Plan)
     let all = parts(of);
     assert(all[0].0 == Part::Plan(*s.input));
     assert(is_smaller_than(*s.input, s));
-    lemma_agree(w, v, of, ISet::full(), 0);
-    lemma_table(w, v, *s.input, at, ISet::full());
+    lemma_agree(w, v, of, Columns::all(), 0);
+    lemma_table(w, v, *s.input, at, Columns::all());
     lemma_full(table(w, *s.input, at), table(v, *s.input, at));
     assert(same_parts(w, v, some_terms(s.by))) by {
         reveal(same_parts);
@@ -794,7 +1156,7 @@ proof fn lemma_step(w: World, v: World, s: Step, at: Scope, p: Plan)
             assert(all[i + 1] == some_terms(s.by)[i]);
             assert(is_smaller_than(s.by, s));
             assert(is_smaller_than(s.by[i], s.by));
-            lemma_agree(w, v, of, ISet::full(), i + 1);
+            lemma_agree(w, v, of, Columns::all(), i + 1);
             lemma_same_part(w, v, all[i + 1].0, p);
         }
     }
@@ -803,10 +1165,22 @@ proof fn lemma_step(w: World, v: World, s: Step, at: Scope, p: Plan)
         assert(all[i].0 == Part::Predicate(q));
         assert(is_smaller_than(s.condition, s));
         assert(is_smaller_than(q, s.condition));
-        lemma_agree(w, v, of, ISet::full(), i);
+        lemma_agree(w, v, of, Columns::all(), i);
         lemma_same_part(w, v, all[i].0, p);
     }
     step_same(w, v, s, at);
+}
+
+/// A step is asked for whole rows.
+proof fn steps_whole(p: Plan, i: int, columns: Columns)
+    requires
+        0 <= i < parts(Part::Plan(p)).len(),
+        parts(Part::Plan(p))[i].0 is Step,
+    ensures
+        need(Part::Plan(p), i, columns) == Columns::all(),
+{
+    hide(own_of);
+    hide(asks);
 }
 
 /// The inputs of a plan, by the induction.
@@ -832,7 +1206,7 @@ proof fn lemma_inputs(w: World, v: World, p: Plan, columns: Columns)
             match parts(of)[i].0 {
                 Part::Plan(q) => lemma_table(w, v, q, at, need(of, i, columns)),
                 Part::Step(s) => {
-                    assert(need(of, i, columns) == ISet::<Text>::full());
+                    steps_whole(p, i, columns);
                     lemma_step(w, v, s, at, p);
                 },
                 _ => {},

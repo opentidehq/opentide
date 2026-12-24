@@ -1102,28 +1102,23 @@ pub open spec fn keep(
     }
 }
 
-/// A right row with its columns' new names.
+/// A right row with its columns' new names: a column that is renamed counts
+/// before one that has the name already, whatever their order.
 pub open spec fn renamed(row: Record, names: Map<Text, Text>) -> Record {
-    over(
-        Seq::empty(),
-        row.map_values(
-            |c: (Text, Value)|
-                (
-                    if names.contains_key(c.0) {
-                        names[c.0]
-                    } else {
-                        c.0
-                    },
-                    c.1,
-                ),
-        ),
+    merged(row.filter(|c: (Text, Value)| !names.contains_key(c.0)), moved(row, names))
+}
+
+/// The columns that are renamed, by their new names.
+pub open spec fn moved(row: Record, names: Map<Text, Text>) -> Record {
+    row.filter(|c: (Text, Value)| names.contains_key(c.0)).map_values(
+        |c: (Text, Value)| (names[c.0], c.1),
     )
 }
 
 /// Two rows as one: where both have a column, the value of the one that wins,
 /// and "where that one is missing, the other's".
 pub open spec fn merged(row: Record, wins: Record) -> Record {
-    over(row, wins.filter(|c: (Text, Value)| !(c.1 is Missing) || !holds(row, c.0)))
+    over(row, wins.filter(|c: (Text, Value)| !(value_at(wins, c.0) is Missing) || !holds(row, c.0)))
 }
 
 /// Both rows as one: "when a column is on both sides […], `clash` says whose

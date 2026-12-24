@@ -30,12 +30,43 @@ pub open spec fn chosen<T>(of: Choice<T>) -> formal::Choice<T> {
     }
 }
 
-/// Things by their names, each of which stands once.
+/// Where a name stands first; below 0 where it doesn't.
+#[verifier::opaque]
+pub open spec fn first_at<T>(of: Seq<(Text, T)>, name: Text) -> int
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        -1
+    } else if first_at(of.drop_last(), name) >= 0 {
+        first_at(of.drop_last(), name)
+    } else if of.last().0 == name {
+        of.len() - 1
+    } else {
+        -1
+    }
+}
+
+/// It is there, and nowhere before.
+pub proof fn lemma_first_at<T>(of: Seq<(Text, T)>, name: Text)
+    ensures
+        -1 <= first_at(of, name) < of.len(),
+        first_at(of, name) >= 0 ==> of[first_at(of, name)].0 == name,
+        forall|k: int| 0 <= k < first_at(of, name) ==> (#[trigger] of[k]).0 != name,
+        first_at(of, name) < 0 ==> forall|k: int|
+            0 <= k < of.len() ==> (#[trigger] of[k]).0 != name,
+    decreases of.len(),
+{
+    reveal_with_fuel(first_at, 2);
+    if of.len() > 0 {
+        let rest = of.drop_last();
+        lemma_first_at(rest, name);
+        assert forall|k: int| 0 <= k < rest.len() implies (#[trigger] of[k]) == rest[k] by {}
+    }
+}
+
+/// Things by their names: the first, where a name stands twice.
 pub open spec fn named<T>(of: Seq<(Text, T)>) -> Map<Text, T> {
-    Map::new(
-        Seq::new(of.len(), |i: int| of[i].0).to_set(),
-        |name: Text| of[choose|i: int| 0 <= i < of.len() && (#[trigger] of[i]).0 == name].1,
-    )
+    Map::new(Seq::new(of.len(), |i: int| of[i].0).to_set(), |name: Text| of[first_at(of, name)].1)
 }
 
 /// What it is to the definition.

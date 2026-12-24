@@ -81,7 +81,7 @@ pub proof fn same_flat(w: World, v: World, of: Seq<Parts>)
 }
 
 /// `each_row` of what is the same one by one is the same.
-broadcast proof fn each_row_same<T>(
+pub broadcast proof fn each_row_same<T>(
     n: nat,
     f: spec_fn(int) -> Fate<Seq<T>>,
     g: spec_fn(int) -> Fate<Seq<T>>,

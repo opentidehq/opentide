@@ -389,7 +389,7 @@ pub proof fn lemma_term(
             lemma_scalar(w, v, *plan, name, params, a, b, columns, sides);
         },
         Term::Row => {
-            assert(asks(of, None).subset_of(columns)) by {
+            assert(asks(of, None).within(columns)) by {
                 reveal(good);
             }
             lemma_whole(of, a, b, columns, sides);
@@ -398,7 +398,7 @@ pub proof fn lemma_term(
             assert(all_good(w, v, each_argument(ask.args).flatten(), columns, sides));
             good_flat(w, v, each_argument(ask.args), columns, sides);
             if exists|i: int| 0 <= i < ask.args.len() && #[trigger] ask.args[i] is Row {
-                assert(asks(of, None).subset_of(columns)) by {
+                assert(asks(of, None).within(columns)) by {
                     reveal(good);
                 }
                 lemma_whole(of, a, b, columns, sides);
@@ -440,18 +440,22 @@ proof fn lemma_field(
     hide(near);
     reveal(term);
     let of = Part::Term(Term::Field(name, side));
-    assert forall|c: Text| #[trigger] stems(name).contains(c) implies asks(of, side).contains(
-        c,
-    ) by {
-        lemma_asks_own(of, side, c);
+    lemma_asks_own(of, side);
+    assert(stems(name).within(asks(of, side))) by {
+        assert forall|c: Text| #[trigger] stems(name).names.contains(c) implies asks(
+            of,
+            side,
+        ).names.contains(c) by {
+            assert(asks_itself(of, side, c));
+        }
     }
     match side {
         None => {
-            assert(stems(name).subset_of(columns));
+            assert(stems(name).within(columns));
             lemma_column(a.row, b.row, columns, name);
         },
         Some(s) => {
-            assert(asks(of, Some(s)).subset_of(sides(s)));
+            assert(asks(of, Some(s)).within(sides(s)));
             if a.of.contains_key(s) {
                 assert(b.of.dom().contains(s));
                 lemma_column(a.of[s], b.of[s], sides(s), name);
@@ -460,23 +464,17 @@ proof fn lemma_field(
     }
 }
 
-/// What asks for every column.
+/// What asks for the whole row.
 proof fn lemma_whole(of: Part, a: Scope, b: Scope, columns: Columns, sides: Sides)
     requires
         scopes_near(a, b, columns, sides),
-        asks(of, None).subset_of(columns),
-        forall|c: Text| #[trigger] asks_itself(of, None, c),
+        asks(of, None).within(columns),
+        asks_whole(of, None),
     ensures
         a.row == b.row,
 {
     hide(asks);
-    hide(near);
-    assert forall|c: Text| #[trigger] columns.contains(c) by {
-        assert(asks_itself(of, None, c));
-        lemma_asks_own(of, None, c);
-    }
-    assert(columns =~= ISet::full());
-    lemma_every_column(a.row, b.row);
+    lemma_asks_own(of, None);
 }
 
 /// A call of a function.
@@ -608,7 +606,11 @@ proof fn lemma_scalar(
         assert(a.of =~= b.of) by {
             assert forall|side: Text| #[trigger] a.of.contains_key(side) implies a.of[side]
                 == b.of[side] by {
-                lemma_every_column(a.of[side], b.of[side]);
+                assert(sides(side).whole);
+                assert(near(a.of[side], b.of[side], sides(side)));
+                assert(a.of[side] == b.of[side]) by {
+                    reveal(near);
+                }
             }
             assert(a.of.dom() == b.of.dom());
         }

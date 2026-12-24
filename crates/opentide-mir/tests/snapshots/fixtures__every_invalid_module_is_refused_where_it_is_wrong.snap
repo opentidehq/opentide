@@ -8,6 +8,7 @@ cycle: a plan refers to itself, by way of others or not: {"alert":null,"language
 edge: a longest time without `edge`: {"node":"sequence","orde
 fill-on-empty: a `fill` without keys has no `on_empty`: {"axis":"t","from":{"con
 from: a limit is set by rule, default or engine: "vendor","value":5},"nod
+join-one-name-twice: two columns of a `join` get one name: {"kind":"inner","left":{
 letter-case: a key is missing `case`: {"missing":false,"op":"c
 missing-key: a key without `missing_key`: {"aggs":[],"input":{"nam
 missing-outcome: a key is missing `missing`: {"op":"eq","test":{"fiel

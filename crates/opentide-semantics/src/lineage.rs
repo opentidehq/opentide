@@ -10,12 +10,20 @@ use crate::demand::*;
 use crate::env::*;
 #[cfg(verus_keep_ghost)]
 use crate::function::call;
+#[cfg(verus_keep_ghost)]
+use crate::joins_near::right_goes_on;
+#[cfg(verus_keep_ghost)]
+use crate::kept_columns::staying_names;
 use crate::meaning::World;
 #[cfg(verus_keep_ghost)]
 use crate::meaning::*;
 use crate::module::*;
 #[cfg(verus_keep_ghost)]
 use crate::nodes;
+#[cfg(verus_keep_ghost)]
+use crate::nodes_near::{set_names, untagged};
+#[cfg(verus_keep_ghost)]
+use crate::owned::{names_of_aggs, own_asks, own_on_side};
 use crate::part::{Part, Parts, Way};
 #[cfg(verus_keep_ghost)]
 use crate::part::{part_at, parts, set_terms};
@@ -47,11 +55,42 @@ pub open spec fn fates_near(a: Fate<Table>, b: Fate<Table>, columns: Columns) ->
 }
 
 /// What a plan node asks of its part with a number, when it is asked for some
-/// columns.
+/// columns: those of them that come from there, and what its own terms read. A
+/// node that is not told apart here asks for the whole row.
 pub open spec fn need(of: Part, i: int, columns: Columns) -> Columns {
     match of {
         Part::Term(Term::Scalar(_, name, _)) => stems(name),
-        _ => ISet::full(),
+        Part::Plan(p) => plan_need(p, i, columns),
+        _ => Columns::all(),
+    }
+}
+
+/// The same for a plan.
+pub open spec fn plan_need(p: Plan, i: int, columns: Columns) -> Columns {
+    match p {
+        Plan::Union { inputs, tag } if i < inputs.len() => untagged(tag, columns),
+        Plan::Join { kind, on, condition, .. } if i == 0 => columns.and(
+            own_on_side(on, condition, true),
+        ),
+        Plan::Join { kind, on, condition, names, .. } if i == 1 => right_goes_on(
+            kind,
+            names,
+            columns,
+        ).and(own_on_side(on, condition, false)),
+        // Its columns are the row's, but where that has them too.
+        Plan::Apply { .. } if i == 1 => columns,
+        Plan::Apply { .. } if i == 0 => columns.and(own_asks(p)),
+        Plan::Filter { .. } if i == 0 => columns.and(own_asks(p)),
+        Plan::Keep { .. } if i == 0 => columns.and(own_asks(p)),
+        Plan::Map { set, keep, drop, .. } if i == 0 => columns.but(set_names(set)).among(
+            staying_names(keep, drop),
+        ).and(own_asks(p)),
+        Plan::Hop { start, end, .. } if i == 0 => columns.but(iset![start, end]).and(own_asks(p)),
+        // All it gives is made of what its terms read.
+        Plan::Group { .. } if i == 0 => own_asks(p),
+        Plan::Window { aggs, .. } if i == 0 => columns.but(names_of_aggs(aggs)).and(own_asks(p)),
+        Plan::Write { .. } if i == 0 => columns,
+        _ => Columns::all(),
     }
 }
 
@@ -147,6 +186,50 @@ pub proof fn lemma_agree(w: World, v: World, of: Part, columns: Columns, i: int)
     }
 }
 
+/// A world agrees with itself.
+pub proof fn lemma_agree_self(w: World, of: Part, columns: Columns)
+    ensures
+        agree(w, w, of, columns),
+    decreases w.left,
+{
+    hide(sources_near);
+    assert forall|names: Seq<Text>, columns: Columns| #[trigger]
+        sources_near(w, w, names, columns) by {
+        reveal(sources_near);
+    }
+    assert forall|way: Way| #[trigger] part_at(of, way) is Some implies match part_at(of, way)->0 {
+        Part::Plan(Plan::Source { names, .. }) => sources_near(
+            w,
+            w,
+            names,
+            asked(of, columns, way),
+        ),
+        Part::Plan(Plan::Alerts { rule, .. }) => sources_near(
+            w,
+            w,
+            seq!["alerts:"@ + rule],
+            asked(of, columns, way),
+        ),
+        Part::Plan(Plan::Ref { plan }) => w.left > 0 && w.module.plans.contains_key(plan) ==> agree(
+            w.deeper(),
+            w.deeper(),
+            Part::Plan(w.module.plans[plan]),
+            asked(of, columns, way),
+        ),
+        _ => true,
+    } by {
+        if let Part::Plan(Plan::Ref { plan }) = part_at(of, way)->0 {
+            if w.left > 0 && w.module.plans.contains_key(plan) {
+                lemma_agree_self(
+                    w.deeper(),
+                    Part::Plan(w.module.plans[plan]),
+                    asked(of, columns, way),
+                );
+            }
+        }
+    }
+}
+
 /// What is asked for of the rows of the sides.
 pub type Sides = spec_fn(Text) -> Columns;
 
@@ -164,10 +247,10 @@ pub open spec fn scopes_near(a: Scope, b: Scope, columns: Columns, sides: Sides)
 /// Whether a part agrees, and asks for no more than these. A plan has rows of
 /// its own, so what it asks of the row is nothing.
 pub open spec fn good(w: World, v: World, of: Part, columns: Columns, sides: Sides) -> bool {
-    &&& agree(w, v, of, ISet::full())
+    &&& agree(w, v, of, Columns::all())
     &&& !(of is Plan) ==> {
-        &&& asks(of, None).subset_of(columns)
-        &&& forall|side: Text| (#[trigger] asks(of, Some(side))).subset_of(sides(side))
+        &&& asks(of, None).within(columns)
+        &&& forall|side: Text| (#[trigger] asks(of, Some(side))).within(sides(side))
     }
 }
 
@@ -219,13 +302,13 @@ pub proof fn lemma_good_parts(w: World, v: World, of: Part, columns: Columns, si
         columns,
         sides,
     ) by {
-        lemma_agree(w, v, of, ISet::full(), i);
+        lemma_agree(w, v, of, Columns::all(), i);
         if !(parts(of)[i].0 is Plan) {
             lemma_asks_more(of, None, i);
             assert forall|side: Text|
-                (#[trigger] asks(parts(of)[i].0, Some(side))).subset_of(sides(side)) by {
+                (#[trigger] asks(parts(of)[i].0, Some(side))).within(sides(side)) by {
                 lemma_asks_more(of, Some(side), i);
-                assert(asks(of, Some(side)).subset_of(sides(side)));
+                assert(asks(of, Some(side)).within(sides(side)));
             }
         }
     }
@@ -247,20 +330,17 @@ pub proof fn lemma_good_scalar(
     ensures
         all_good(w, v, set_terms(params), columns, sides),
         agree(w, v, Part::Plan(plan), stems(name)),
-        forall|side: Text| #[trigger] sides(side) == ISet::<Text>::full(),
+        forall|side: Text| (#[trigger] sides(side)).whole,
 {
     hide(agree);
     hide(asks);
     let of = Part::Term(Term::Scalar(Box::new(plan), name, params));
     let all = parts(of);
     assert(all[0].0 == Part::Plan(plan));
-    lemma_agree(w, v, of, ISet::full(), 0);
-    assert forall|side: Text| #[trigger] sides(side) == ISet::<Text>::full() by {
-        assert forall|c: Text| #[trigger] sides(side).contains(c) by {
-            lemma_asks_own(of, Some(side), c);
-            assert(asks(of, Some(side)).subset_of(sides(side)));
-        }
-        assert(sides(side) =~= ISet::full());
+    lemma_agree(w, v, of, Columns::all(), 0);
+    assert forall|side: Text| (#[trigger] sides(side)).whole by {
+        lemma_asks_own(of, Some(side));
+        assert(asks(of, Some(side)).within(sides(side)));
     }
     assert forall|i: int| 0 <= i < params.len() implies good(
         w,
@@ -270,13 +350,13 @@ pub proof fn lemma_good_scalar(
         sides,
     ) by {
         assert(all[i + 1] == set_terms(params)[i]);
-        lemma_agree(w, v, of, ISet::full(), i + 1);
-        lemma_agree_term(w, v, all[i + 1].0, stems(name), ISet::full());
+        lemma_agree(w, v, of, Columns::all(), i + 1);
+        lemma_agree_term(w, v, all[i + 1].0, stems(name), Columns::all());
         lemma_asks_more(of, None, i + 1);
         assert forall|side: Text|
-            (#[trigger] asks(all[i + 1].0, Some(side))).subset_of(sides(side)) by {
+            (#[trigger] asks(all[i + 1].0, Some(side))).within(sides(side)) by {
             lemma_asks_more(of, Some(side), i + 1);
-            assert(asks(of, Some(side)).subset_of(sides(side)));
+            assert(asks(of, Some(side)).within(sides(side)));
         }
     }
 }

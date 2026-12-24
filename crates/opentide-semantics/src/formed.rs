@@ -25,6 +25,13 @@ pub open spec fn each_once(names: Seq<Text>) -> bool {
     forall|i: int, j: int| 0 <= i < j < names.len() ==> #[trigger] names[i] != #[trigger] names[j]
 }
 
+/// "`names` MUST give no two columns one name."
+pub open spec fn apart(names: Map<Text, Text>) -> bool {
+    forall|a: Text, b: Text|
+        names.contains_key(a) && names.contains_key(b) && #[trigger] names[a] == #[trigger] names[b]
+            ==> a == b
+}
+
 /// The names of columns with their terms.
 pub open spec fn set_names(of: Seq<(Text, Term)>) -> Seq<Text> {
     of.map_values(|s: (Text, Term)| s.0)
@@ -265,7 +272,7 @@ pub open spec fn plan_well(m: Module, p: Plan) -> bool {
             &&& always_leads_on(step)
         },
         Plan::Keep { per, .. } => keyed_well(per) && never_each(per),
-        Plan::Join { on, missing, .. } => on.len() > 0 ==> missing is Some,
+        Plan::Join { on, missing, names, .. } => apart(names) && (on.len() > 0 ==> missing is Some),
         // "An order whose first term is a time."
         Plan::Sequence { steps, order, in_order, reuse, within, edge, pick, missing, .. } => {
             &&& some_wanted(steps)
