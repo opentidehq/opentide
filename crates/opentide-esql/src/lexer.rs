@@ -1526,6 +1526,10 @@ fn source_text_at(s: &str, pos: usize) -> usize {
 /// after its last backtick, again at the backtick that ends it, and so on.
 /// It reads at most two bytes per character it steps over, so at most
 /// `2 * (end - pos) + 12` bytes, and 12 when it finds no end (`reads`).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scan, with the proof of its end and of its reads"
+)]
 #[verus_spec(r =>
     with
         Tracked(reads): Tracked<&mut Ghost<int>>
