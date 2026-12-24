@@ -5,13 +5,16 @@
 //! specifications: `specs/platforms/splunk-1.0.md` ("Deploy", "Drift") and
 //! `fixtures/drift/splunk/held/as_splunk_answers.json`.
 //!
-//! Three of splunkd's habits that a mock tends to leave out:
+//! Four of splunkd's habits that a mock tends to leave out:
 //!
 //! - a boolean is kept as `1` or `0`, whichever word was sent;
 //! - a `POST` to a saved search changes only the settings it names: one it
 //!   leaves out keeps its value;
 //! - a create takes a name and a search, so a new saved search is there
-//!   before its description says whose it is.
+//!   before its description says whose it is;
+//! - it checks a write against the settings it already holds: an empty
+//!   `alert.suppress.period` is refused while `alert.suppress` is on, so
+//!   throttling is turned off first ("Order of an update", #3840).
 //!
 //! The `409` for a name that is taken is splunkd's own wording: no recording
 //! holds one.
@@ -36,6 +39,11 @@ const DEFAULTS: [(&str, &str); 5] = [
     ("disabled", "0"),
     ("is_scheduled", "0"),
 ];
+
+/// Why an empty `alert.suppress.period` is refused while `alert.suppress`
+/// is on.
+const NO_PERIOD: &str = "Error while validating alert.suppress.period: suppression relative \
+                         time cannot be the empty string";
 
 /// The settings a write sends, each value as splunkd keeps it.
 fn sent(asked: &Asked) -> Settings {
@@ -112,7 +120,14 @@ impl Splunk {
             }
             "GET" => feed(200, &[(name, settings)]),
             "POST" => {
-                settings.extend(sent(asked));
+                let mut changed = settings.clone();
+                changed.extend(sent(asked));
+                let is =
+                    |key: &str, value: &str| changed.get(key).is_some_and(|held| held == value);
+                if is("alert.suppress", "1") && is("alert.suppress.period", "") {
+                    return message(400, NO_PERIOD);
+                }
+                *settings = changed;
                 feed(200, &[(name, settings)])
             }
             "DELETE" => {
