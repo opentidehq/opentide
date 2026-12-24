@@ -2781,7 +2781,7 @@ fn taking_back(
 /// the policies *held*, to those the block names (*targets*), then takes it out
 /// of the others, as an update of the rule does: another open change may have
 /// put it there (#4855). A tuning is in no policy. What holds the rule is kept
-/// in [`RuleOutcome::beside`] after every write.
+/// in [`RuleOutcome::beside`] after every write, and is the answer.
 async fn rejoin(
     client: &Client<'_>,
     rule: &RuleDeploy,
@@ -2789,7 +2789,7 @@ async fn rejoin(
     targets: &[(i64, String)],
     steps: &mut Steps,
     outcome: &mut RuleOutcome,
-) -> Result<(), Failure> {
+) -> Result<BTreeSet<i64>, Failure> {
     let mut record = |held: &BTreeSet<i64>| {
         outcome.beside =
             (!rule.tuning).then(|| SysdigBinding::new(back, binding(rule, held.clone())));
@@ -2808,12 +2808,13 @@ async fn rejoin(
         steps.next();
     }
     if rule.tuning || rule.disable {
-        return Ok(());
+        return Ok(held);
     }
     let wanted: BTreeSet<i64> = targets.iter().map(|(target, _)| *target).collect();
     let known = &held | &wanted;
     leave(client, rule, &held - &wanted, &mut held, record).await?;
-    unrecorded(client, rule, &known, outcome).await
+    unrecorded(client, rule, &known, outcome).await?;
+    Ok(held)
 }
 
 /// A block back under the name of the rule the shard binds, *back*, in a run
@@ -2828,7 +2829,9 @@ async fn rejoin(
 /// [`RULE_SHARED`], and only this change leaves the binding. While the
 /// shard's own binding still replaces a rule, *own* may be the one that runs:
 /// it is left where it is, in its policies, with [`SHARD_KEPT`] (sysdig-1.1
-/// 1.31), and the record lists it unless the shard names it. A step that
+/// 1.31), and the record lists it unless the shard names it. While no shard
+/// binds the rule ([`Client::unwritten`]), the record binds *back* in the
+/// place of *own*, with the policies it is in. A step that
 /// fails leaves the binding as it was, so the rerun comes back here.
 async fn take_back(
     client: &Client<'_>,
@@ -2877,17 +2880,28 @@ async fn take_back(
             left?;
             held = BTreeSet::new();
         }
-        rejoin(client, rule, (back, held), &targets, &mut steps, outcome).await?;
+        let held = rejoin(client, rule, (back, held), &targets, &mut steps, outcome).await?;
         if !left {
             retire_replaced(client, rule, own, &rule.name, false, &mut steps, outcome).await?;
         }
-        Ok(())
+        Ok(held)
     }
     .await;
     // The binding stays as recorded until the take back ends: a failure
     // leaves it for the rerun.
     outcome.binding = None;
-    taken.map_err(|failure| steps.unfinished(failure, client.has_landed()))?;
+    let held = taken.map_err(|failure| steps.unfinished(failure, client.has_landed()))?;
+    if client.unwritten() && !left {
+        // No shard binds the rule, and nothing else would name it or the
+        // policies it is in: the record binds it, as for any rule taken over
+        // before production wrote its shard.
+        outcome.state = IdChange::Record(back.to_owned());
+        outcome.binding = Some(binding(rule, held));
+        outcome.beside = None;
+        outcome.replaces = None;
+        outcome.ended.retired.push(own.id.clone());
+        return Ok(());
+    }
     if let Some(old) = unfinished {
         let why = if old == own.id {
             "which that binding still replaces: the production run retires it after merge"

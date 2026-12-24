@@ -445,6 +445,13 @@ pub fn inflight_sysdig(
                 record.keep_joined(tenant, (&id, &recorded), &bindings)?;
             }
         }
+        // While no shard binds the rule, the binding says every policy the run
+        // knows it to be in.
+        if !(bindings.values()).any(|bound| super::sysdig::names(bound, &binding.id)) {
+            let mut joined = sysdig_joined(record, tenant).to_vec();
+            joined.retain(|entry| id_of(entry) != binding.id);
+            record.set_joined(tenant, joined)?;
+        }
         record.set_duplicates(super::sysdig::PLATFORM, tenant, list)?;
         take_displaced(record, tenant, &binding)?;
         // The other changes that listed the shard's own rule go by the shard:
@@ -726,7 +733,7 @@ fn sysdig_joined<'r>(record: &'r DeploymentRecord, tenant: &str) -> &'r [Value] 
 
 /// Records under the record's `joined` the policies that *binding*, as a run
 /// that cannot write the shard left the rule the shard binds (or, while no
-/// shard does, the one the record's binding replaces), names and the shard
+/// shard does, one the record's binding names), names and the shard
 /// does not (#4780): the rule is in them, and a later run that no longer
 /// wants them takes it out. None are left there that the run took it out of.
 ///
@@ -752,7 +759,7 @@ pub fn inflight_joined(
     beside.policies.retain(|policy| !named(policy));
     inflight_write(fs, workspace, object_uuid, |record| {
         // Production's job may have stopped before it wrote the shard: the
-        // rule is then the one the record's binding still replaces.
+        // rule is then the record binding's own, or the one it still replaces.
         let replaced =
             || (record.sysdig_binding(tenant)).is_some_and(|own| names(&own, &binding.id));
         if bound.is_empty() && !replaced() {
