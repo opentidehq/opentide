@@ -558,6 +558,9 @@ fn a_rule_file_moved_out_of_deploys_reach_is_not_retired() {
             std::os::unix::fs::symlink(".", ws.path().join("objects/rules/loop")).unwrap();
             std::fs::create_dir_all(to.parent().unwrap()).unwrap();
             std::fs::rename(ws.path().join("objects/rules/gone.yaml"), &to).unwrap();
+            // Where names that differ in case are one file (macOS), git keeps
+            // the name it had: the rule has not moved, and is not retired.
+            let moved = !ws.path().join("objects/rules/gone.yaml").exists();
             // A file that names no UUID holds no rule.
             std::fs::create_dir_all(ws.path().join("objects/rules/data")).unwrap();
             std::fs::write(ws.path().join("objects/rules/data/a.yaml"), "a: 1\n").unwrap();
@@ -582,7 +585,7 @@ fn a_rule_file_moved_out_of_deploys_reach_is_not_retired() {
                     "rule Gone rule ({GONE}) was deployed earlier and is now in {target}, which"
                 ))
             });
-            assert_eq!(said, kept, "{target}: {warned:?}");
+            assert_eq!(said, kept && moved, "{target}: {warned:?}");
         }
     }
 }
