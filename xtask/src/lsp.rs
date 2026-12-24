@@ -66,7 +66,7 @@ const NO_FINDING: &[(&str, Silent)] = &[
     ("compile-invalid-value-suppression", Silent::Compile),
     ("compile-missing-field-grouping", Silent::Compile),
     ("compile-empty-block-response", Silent::Compile),
-    ("compile-failed-elastic-severity", Silent::Compile),
+    ("compile-failed-elastic-severity", Silent::Gap),
     ("config-retired-file", Silent::Unopenable),
     ("config-parse-visibility", Silent::Unopenable),
 ];
