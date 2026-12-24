@@ -1,0 +1,15 @@
+---
+source: crates/opentide-lower/tests/common/mod.rs
+---
+2907 queries: 2703 with neither, 0 with a box, 204 with an open value
+   150  open datadog:facet_type
+    22  open datadog:no_words
+    13  open datadog:message_search
+     7  open datadog:status_case
+     6  open datadog:question_mark
+     5  open datadog:term_words
+     4  open datadog:wildcard_separators
+     2  open datadog:quoted_field
+     1  open datadog:double_star
+     1  open datadog:missing_word
+     1  open datadog:range_of_text
