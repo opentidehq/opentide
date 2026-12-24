@@ -1538,16 +1538,56 @@ fn carbon_black_a_persons_report_of_the_rules_title_is_left_and_the_rules_create
             codes(&outcome.warnings),
             [(
                 "carbon_black_report_name_shared",
-                "The watchlist opentide already holds a report titled \"Carbon Black Lucene \
-                 Rule\" without the IOC 00000000-0000-4000-8003-000000000005 of the rule (id \
-                 report-person), so opentide did not write it for the rule. The deploy created \
-                 the rule's own report beside it, unchanged. If the rule replaces it, delete it \
-                 in the console: until then it alerts too."
+                "watchlist \"opentide\" also holds a report titled \"Carbon Black Lucene Rule\" (id \
+                 report-person) without the rule's IOC 00000000-0000-4000-8003-000000000005. It \
+                 is a person's, another rule's, or this rule's under an earlier uuid: the deploy \
+                 left it as it is and created the rule's own report, so both alert. Delete the \
+                 other one in the console once nothing needs it."
             )],
             "{iocs}"
         );
         assert!(outcome.events.is_empty());
     }
+}
+
+/// #4653: up to 0.28 the IOC id was the uuid as the rule file spells it. The
+/// report that holds it in upper case is the rule's: written once with the
+/// lower-case id, never doubled.
+#[test]
+fn carbon_black_an_upper_case_ioc_id_is_still_the_rules() {
+    let mut held = first_rules_report();
+    let ioc = held["iocs_v2"][0]["id"].as_str().unwrap().to_owned();
+    // The fixture's uuid has no letter: one that does, in both cases.
+    let lower = ioc.replacen("00000000", "abcdef00", 1);
+    held["iocs_v2"][0]["id"] = serde_json::json!(lower.to_uppercase());
+    let inputs = fixture("carbon_black");
+    let mut step = plan(&items(inputs.get("deploy").unwrap())[1], 1_793_088_000);
+    step.uuid = lower.clone();
+    let mut sent = held.clone();
+    sent["timestamp"] = serde_json::json!(1_793_088_000);
+    sent["iocs_v2"] = serde_json::json!([{
+        "id": lower, "match_type": "query", "values": ["process_name:cmd.exe"],
+    }]);
+    let mut interactions = lookup_of(&["report-1"], &[&held]);
+    let recorded = support::cassette("carbon_black/deploy");
+    let mut put = recorded.interactions[7].clone();
+    assert_eq!(put.request.method, "PUT");
+    put.request.body = Body::Text(sent.to_string());
+    interactions.push(put);
+    let tenant = start(opentide_cassette::Cassette::new(
+        &recorded.scenario,
+        recorded.recorded_from.clone(),
+        interactions,
+    ));
+    let done = block_on(async {
+        CarbonBlack::default()
+            .deploy_report(tenant.cx(), &step)
+            .await
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(tenant.verify(), Vec::new());
+    assert_eq!(done.change, ReportChange::Updated);
 }
 
 /// #4653: with both reports on the tenant, in either order, a deploy reads the
@@ -1595,9 +1635,9 @@ fn carbon_black_a_retirement_leaves_a_persons_report_of_the_rules_title() {
     assert_eq!(outcome.warnings.len(), 1);
     assert_eq!(outcome.warnings[0].code, "carbon_black_report_name_shared");
     assert!(
-        outcome.warnings[0]
-            .message
-            .contains("found no report of the rule to delete, and left it, unchanged"),
+        outcome.warnings[0].message.contains(
+            "the rule has no report of its own to delete, and the deploy left that one as it is"
+        ),
         "{}",
         outcome.warnings[0].message
     );

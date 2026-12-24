@@ -958,15 +958,21 @@ fn has_title(report: &Map<String, Value>, plan: &ReportDeploy) -> bool {
     report.get("title").and_then(Value::as_str) == Some(plan.name.as_str())
 }
 
-/// Whether *report* holds an IOC whose id is *uuid*.
+/// Whether *report* holds the IOC of the rule *uuid* ([`is_ioc_of`]).
 fn holds_ioc(report: &Map<String, Value>, uuid: &str) -> bool {
     report
         .get("iocs_v2")
         .and_then(Value::as_array)
-        .is_some_and(|iocs| {
-            iocs.iter()
-                .any(|ioc| ioc.get("id").and_then(Value::as_str) == Some(uuid))
-        })
+        .is_some_and(|iocs| iocs.iter().any(|ioc| is_ioc_of(ioc, uuid)))
+}
+
+/// Whether *ioc* is the rule *uuid*'s: its id is that uuid, whatever its case.
+/// Up to 0.28 a deploy wrote the uuid as the rule file spells it, upper case
+/// included; since then it is lower case.
+fn is_ioc_of(ioc: &Value, uuid: &str) -> bool {
+    ioc.get("id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| id.eq_ignore_ascii_case(uuid))
 }
 
 impl ReportRun<'_> {
@@ -1081,7 +1087,7 @@ impl ReportRun<'_> {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        iocs.retain(|ioc| ioc.get("id").and_then(Value::as_str) != Some(plan.uuid.as_str()));
+        iocs.retain(|ioc| !is_ioc_of(ioc, &plan.uuid));
         if iocs.is_empty() {
             return match CarbonBlack::call(
                 cx,
@@ -1646,30 +1652,35 @@ impl Deployer for CarbonBlack {
 
 /// The warning (`carbon_black_report_name_shared`) of a deploy that created the
 /// rule's report beside *namesakes*, the reports of its title without its IOC,
-/// or found no report of its own to delete. `None` without one, and once the
-/// rule has its own report, so it is said once and not on every deploy.
+/// or found no report of its own to delete. `None` without one, and when the
+/// rule already had its own report, so a deployed rule says it once.
 fn name_shared(
     plan: &ReportDeploy,
     change: ReportChange,
     namesakes: &[String],
 ) -> Option<DeployWarning> {
     let done = match change {
-        ReportChange::Created => "created the rule's own report beside",
-        ReportChange::Absent => "found no report of the rule to delete, and left",
+        ReportChange::Created => {
+            "the deploy left it as it is and created the rule's own report, so both alert. Delete \
+             the other one in the console once nothing needs it"
+        }
+        ReportChange::Absent => {
+            "the rule has no report of its own to delete, and the deploy left that one as it is: \
+             it still alerts"
+        }
         ReportChange::Updated | ReportChange::Unchanged | ReportChange::Deleted => return None,
     };
     (!namesakes.is_empty()).then(|| {
         DeployWarning::new(
             "carbon_black_report_name_shared",
             format!(
-                "The watchlist {} already holds a report titled {:?} without the IOC {} of the \
-                 rule (id {}), so opentide did not write it for the rule. The deploy {done} it, \
-                 unchanged. If the rule replaces it, delete it in the console: until then it \
-                 alerts too.",
+                "watchlist {:?} also holds a report titled {:?} (id {}) without the rule's IOC \
+                 {}. It is a person's, another rule's, or this rule's under an earlier uuid: \
+                 {done}.",
                 plan.watchlist,
                 plan.name,
-                plan.uuid,
                 namesakes.join(", "),
+                plan.uuid,
             ),
         )
     })
@@ -2025,8 +2036,9 @@ impl CarbonBlack {
     /// then each `reports/<id>`. The watchlists and each report are read
     /// once for the run, however many rules it compares (N+1 reads); the
     /// last report of the title that holds the rule's IOC is the one, as a
-    /// deploy takes it ([`is_own`]). One of the title whose IOCs do not read
-    /// is taken too: the verdict on it is unreadable, never "missing". `None`
+    /// deploy takes it ([`is_own`]). Without one, a report of the title whose
+    /// IOCs do not read is taken: the verdict is unreadable, never "missing",
+    /// since it could be the rule's. `None`
     /// when the watchlist is not there or holds no such report.
     async fn held_report(
         &self,
@@ -2051,6 +2063,7 @@ impl CarbonBlack {
             return Ok(None);
         };
         let mut found = None;
+        let mut unreadable = None;
         for id in report_ids(watchlist)? {
             let report = match reads.reports.get(&id) {
                 Some(kept) => std::sync::Arc::clone(kept),
@@ -2066,13 +2079,16 @@ impl CarbonBlack {
                     read
                 }
             };
-            if report.as_object().is_some_and(|held| {
-                is_own(held, plan) || (has_title(held, plan) && !readable(&report))
-            }) {
+            let Some(held) = report.as_object() else {
+                continue;
+            };
+            if is_own(held, plan) {
                 found = Some(report);
+            } else if has_title(held, plan) && !readable(&report) {
+                unreadable = Some(report);
             }
         }
-        Ok(found.map(|report| Json::from(&*report)))
+        Ok(found.or(unreadable).map(|report| Json::from(&*report)))
     }
 }
 

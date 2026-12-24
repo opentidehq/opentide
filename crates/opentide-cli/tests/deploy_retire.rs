@@ -887,12 +887,12 @@ fn a_saved_search_that_is_not_the_rules_is_skipped_with_why() {
         assert_eq!(results.len(), 1, "{status}");
         assert_eq!(results[0].get("status"), Some(&Json::str("skipped")));
         assert_eq!(results[0].get("reason"), Some(&Json::str("left: why")));
-        // The prune's raised warning is the run's.
+        // The raised warning is the run's, on both paths.
         let warned = warnings(&sent);
         let said = warned
             .iter()
             .any(|w| w == "Some rules reported deployment warnings");
-        assert_eq!(said, deleted, "{status}: {warned:?}");
+        assert!(said, "{status}: {warned:?}");
     }
 }
 
