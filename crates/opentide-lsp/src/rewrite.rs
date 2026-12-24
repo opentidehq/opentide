@@ -86,14 +86,20 @@ fn sources_end(text: &str, from: usize) -> Option<usize> {
         at = after_trivia(text, at)?;
         let end = at + source_length(text.get(at..)?)?;
         at = after_trivia(text, end)?;
-        if !text.get(at..)?.starts_with(',') {
+        let rest = text.get(at..)?;
+        // `cluster : index` is one source, in as many words.
+        if rest.starts_with(':') || text.get(..end)?.ends_with(':') {
+            return None;
+        }
+        if !rest.starts_with(',') {
             return Some(end);
         }
         at += 1;
     }
 }
 
-/// The byte after the whitespace and comments at `at`.
+/// The byte after the whitespace and comments at `at`. `None` for a comment
+/// that is not closed, or holds another.
 fn after_trivia(text: &str, mut at: usize) -> Option<usize> {
     loop {
         let rest = text.get(at..)?;
@@ -102,7 +108,13 @@ fn after_trivia(text: &str, mut at: usize) -> Option<usize> {
         if trimmed.starts_with("//") {
             at += trimmed.find('\n').unwrap_or(trimmed.len());
         } else if trimmed.starts_with("/*") {
-            at += trimmed.find("*/")? + 2;
+            let body = trimmed.get(2..)?;
+            let inner = body.get(..body.find("*/")?)?;
+            // Comments nest: with another inside, this is not its end.
+            if inner.contains("/*") {
+                return None;
+            }
+            at += inner.len() + 4;
         } else {
             return Some(at);
         }

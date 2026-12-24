@@ -66,6 +66,13 @@ const CASES: &[Case] = &[
     // An escaped quote, or a quote before the closing three, is in the string.
     words("esql", "esql_metadata_id", "FROM \"a\\\"b\" | WHERE a == 1"),
     words("esql", "esql_metadata_id", "FROM \"\"\"a\"\"\"\" | WHERE a == 1"),
+    // Comments nest, and a cluster may stand apart from its index.
+    words("esql", "esql_metadata_id", "FROM a /* x /* y */ , z */ | WHERE a == 1"),
+    words("esql", "esql_metadata_id", "FROM a, /* /* */ */ b | WHERE a == 1"),
+    exact("esql", "esql_metadata_id", "FROM a /*/ , b */ | WHERE a == 1", "FROM a METADATA _id, _version, _index /*/ , b */ | WHERE a == 1"),
+    words("esql", "esql_metadata_id", "FROM cluster: logs-* | WHERE a == 1"),
+    words("esql", "esql_metadata_id", "FROM cluster :logs-* | WHERE a == 1"),
+    words("esql", "esql_metadata_id", "FROM logs-* ::failures | WHERE a == 1"),
     exact("esql", "esql_unavailable", "FROM a[METADATA _id]", "FROM a METADATA _id"),
     exact("tide", "esql_metadata_id", "  elastic:\n    type: esql\n    status: PRODUCTION\n    query: 'FROM logs-*'\n", "  elastic:\n    type: esql\n    status: PRODUCTION\n    query: 'FROM logs-* METADATA _id, _version, _index'\n"),
     // A rule's query, with the rest of the file after it.

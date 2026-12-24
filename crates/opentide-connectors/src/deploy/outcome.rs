@@ -242,7 +242,7 @@ pub enum Said {
 ///   whose connector said `Record` or nothing but its answer, with a new id;
 /// - `Keep` exactly for a rule kept for production (a delete's included), a
 ///   connector's `Keep` on anything but a create, the stored id answered
-///   again, and a non-create answered without an id where the platform does
+///   again by anything but a delete or a partial, and a non-create answered without an id where the platform does
 ///   not read that as gone; `Nothing` exactly on a platform that keeps no id
 ///   and for a partial with no new id;
 /// - and nothing it should write is dropped: any other delete always forgets, a

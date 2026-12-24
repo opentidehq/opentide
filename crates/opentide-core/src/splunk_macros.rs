@@ -276,7 +276,7 @@ impl Scanned {
 /// after the end of the one before; a call ends on a backtick too and its
 /// name lies between its backticks. And none is missed (`scans_are`): they are
 /// those of the reference scan `calls_from`, in its order, each a call with
-/// the name and the arguments [`read_call`] reads between its backticks, or
+/// the name and the arguments `read_call` reads between its backticks, or
 /// malformed when it reads none there.
 #[must_use]
 #[expect(clippy::too_many_lines, reason = "the proof is a third of the body")]
@@ -413,7 +413,6 @@ pub fn calls(text: &str) -> Vec<Scanned> {
         (r is Some) == (next_of(bytes@, needle@, from as int) is Some),
         r is Some ==> next_of(bytes@, needle@, from as int) == Some(r->Some_0 as int),
 )]
-#[expect(clippy::manual_map, reason = "the proof steps sit in the arm")]
 fn find_from(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
     let rest = vstd::slice::slice_subrange(bytes, from, bytes.len());
     let found = crate::datasets::find(rest, needle);
@@ -440,10 +439,7 @@ fn find_from(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
             lemma_next_of(bytes@, needle@, from as int, None);
         }
     }
-    match found {
-        Some(k) => Some(from + k),
-        None => None,
-    }
+    Some(from + found?)
 }
 
 /// The backtick that closes a call whose content starts at `from`: the next
@@ -2541,14 +2537,14 @@ pub open spec fn texts(v: Seq<String>) -> Seq<Seq<char>> {
 
 /// `s` is what the reference scan placed at `p`: a call when a backtick closes
 /// it and `read_call` reads one there, with that name and those arguments,
-/// else malformed.
+/// its name span holding the name and nothing else; malformed otherwise.
 pub open spec fn scan_is(bytes: Seq<u8>, s: Scanned, p: Placed) -> bool {
     &&& scan_start(s) == p.0
     &&& scan_end(s) == p.1
     &&& match s {
         Scanned::Call(call) => p.2 && read_of(bytes.subrange(p.0 + 1, p.1 - 1)) == Some(
             (call.name_span.start - p.0 - 1, call.name@, texts(call.args@)),
-        ),
+        ) && call.name_span.end == call.name_span.start + encode_utf8(call.name@).len(),
         Scanned::Malformed { .. } => p.2 ==> read_of(bytes.subrange(p.0 + 1, p.1 - 1)) is None,
     }
 }
