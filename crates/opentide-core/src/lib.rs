@@ -4876,6 +4876,8 @@ pub mod codes {
             => "An applicable exclusion is on a platform that does not compile exclusions, so it would be dropped.";
         EXCLUSION_NOT_A_FILTER = "exclusion_not_a_filter"
             => "An exclusion's `raw` does more than remove rows: only `where`, `filter`, `search` and `join kind=leftanti` stages are filters.";
+        EXCLUSION_OPERATOR_UNSUPPORTED = "exclusion_operator_unsupported"
+            => "An applicable exclusion has an operator, a value or a `raw` that its platform cannot compile, or cannot compare without case.";
         EXCLUSION_LET = "exclusion_let"
             => "A `let` of an exclusion has a name that is no identifier or is bound to different values, a value that is not a string, number or boolean, or shadows one the query declares.";
         EXCLUSION_QUERY = "exclusion_query"

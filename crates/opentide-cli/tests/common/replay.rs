@@ -122,6 +122,7 @@ pub const FIXTURES: &[&str] = &[
     "deploy-exclusions-file",
     "deploy-exclusions-push",
     "deploy-exclusions-unsupported",
+    "deploy-exclusions-splunk",
     "tide-corpus-harfanglab-sigma",
     "tide-corpus-lint-code-note",
     "tide-corpus-lint-unknown-code",
@@ -369,6 +370,7 @@ fn fixture_edited(name: &str, ws: &Path) {
         | "deploy-exclusions-bad-record"
         | "deploy-exclusions-file"
         | "deploy-exclusions-unsupported"
+        | "deploy-exclusions-splunk"
         | "deploy-sysdig-renamed"
         | "drift-not-compiled" => {
             fixture("deploy-tenants", ws);

@@ -309,21 +309,22 @@ The `schema` check holds each block's [`exclusions`](../usage/concepts/platforms
 | Code | Severity | When |
 |------|----------|------|
 | `exclusion_invalid` | error | An entry's shape is wrong: a missing or unknown key, a condition without exactly one operator, both or neither of `match` and `raw`, a `cidr` network with host bits or a `/0`, or the form before exclusions 1.0 (`query`, `tenant`) |
-| `exclusion_field` | error | A condition's `field` is not a KQL field name |
+| `exclusion_field` | error | A condition's `field` is not a field name of the block's language (KQL, SPL) |
 | `exclusion_duplicate` | error | Two entries of a block, or of `exclusions.toml`, have one `name`, or an entry of the file that targets a block has the name of one of its own |
 | `exclusion_targets` | error | An entry of `exclusions.toml` has neither `rules` nor `flags` in its `conditions` |
 | `exclusion_unknown_tenant` | error | `tenants` names a tenant the enabled platform does not configure |
 | `exclusion_missing_expiry` | error | An entry with `tenants`, or any entry of `exclusions.toml`, has no `expires` |
 | `exclusion_lifetime` | error | `expires` is more than 365 days after the HEAD commit's date (today without a commit) |
 | `exclusion_unsupported` | error | An enabled, unexpired entry is on a platform that compiles none |
+| `exclusion_operator_unsupported` | error | An operator or a value the platform cannot compile, or not without case ([per platform](../usage/concepts/platforms.md#what-each-platform-compiles)) |
 | `exclusion_let` | error | A `let` has no usable name or value, two values for one tenant, or a name the query declares |
-| `exclusion_not_a_filter` | error | `raw` does more than remove rows |
-| `exclusion_query` | error | The query with its exclusions fails the KQL check, and the query alone does not |
+| `exclusion_not_a_filter` | error | `raw` does more than remove rows, or is not of the platform's form |
+| `exclusion_query` | error | The query with its exclusions fails the platform's offline check, and the query alone does not |
 | `exclusion_expiring` | warning | `expires` is within 14 days |
 | `exclusion_expired` | warning | `expires` is past |
 | `exclusion_unused` | warning | An entry of `exclusions.toml` targets no rule block |
 
-`exclusion_not_a_filter`, `exclusion_query` and the clash with a `let` of the query need the compiled query: they are reported for rules a deploy would compile, once the run has no other error, and not by the editor. A date never fails a run: the two warnings pass `--strict` too.
+`exclusion_not_a_filter`, `exclusion_operator_unsupported`, `exclusion_query` and the clash with a `let` of the query need the compiled query: they are reported for rules a deploy would compile, once the run has no other error, and not by the editor. A date never fails a run: the two warnings pass `--strict` too.
 
 ### What a platform compiler needs
 

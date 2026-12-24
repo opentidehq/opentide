@@ -352,3 +352,46 @@ fn a_raw_that_is_no_filter_is_reported_as_validate_does() {
         line_of(&text, "summarize")
     );
 }
+
+/// Splunk's variants: its compiled search, the SPL check on it, and no query
+/// where an entry cannot be written.
+#[test]
+fn splunk_shows_its_search_and_refuses_on_the_condition() {
+    let entries = format!(
+        "    exclusions:\n{}{}",
+        entry("fine", "alpha", "match: [{field: dest, is: a}]"),
+        entry("broken", "beta", "match: [{field: dest, contains: 'x*'}]"),
+    );
+    let text = format!(
+        "name: A\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\nconfigurations:\n  \
+         splunk:\n    status: PRODUCTION\n    query: index=main\n{entries}"
+    );
+    let fixture = Fixture::new("splunk", &text);
+    std::fs::write(
+        fixture
+            .root
+            .join(".opentide/configurations/platforms/splunk.toml"),
+        TENANTS,
+    )
+    .unwrap();
+    let mut lsp = fixture.start();
+    let published = open(&mut lsp, &fixture.rule(), "opentide-yaml", &text);
+    let found = exclusion(&published);
+    assert_eq!(found.len(), 1, "{published:?}");
+    assert_eq!(found[0]["code"], "exclusion_operator_unsupported");
+    assert_eq!(found[0]["range"]["start"]["line"], line_of(&text, "x*"));
+    let answer = lsp.request(
+        "opentide/compiledExclusions",
+        json!({ "uri": file_uri(&fixture.rule()), "platform": "splunk" }),
+    );
+    let compiled: Vec<&str> = answer["result"]["variants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|variant| variant["compiled"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        compiled,
+        ["index=main\n| search NOT ((dest=\"a\"))", "", "index=main"]
+    );
+}

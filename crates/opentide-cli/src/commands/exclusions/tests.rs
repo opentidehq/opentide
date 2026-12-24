@@ -2,7 +2,7 @@ use super::*;
 
 const SCAN: &str = "00000000-0000-4000-8047-0000000000e1";
 
-/// A Sentinel and Splunk rule with entries in every state, two tenants each,
+/// A Sentinel and CrowdStrike rule with entries in every state, two tenants each,
 /// one Sentinel tenant with a modifier, and `exclusions.toml`.
 fn workspace() -> tempfile::TempDir {
     let rule = format!(
@@ -10,7 +10,7 @@ fn workspace() -> tempfile::TempDir {
          configurations:\n  sentinel:\n    status: PRODUCTION\n    query: T\n    exclusions:\n\
          \x20     - {{name: soon, reason: r, owner: Blue, expires: 2026-06-11, tenants: [lab], match: [{{field: Computer, is: a}}]}}\n\
          \x20     - {{name: gone, reason: r, owner: red, expires: 2026-05-31, match: [{{field: Computer, is: b}}]}}\n\
-         \x20 splunk:\n    status: PRODUCTION\n    query: index=main\n"
+         \x20 crowdstrike:\n    status: PRODUCTION\n    query: T\n"
     );
     let platform = |name: &str, extra: &str| {
         format!(
@@ -24,7 +24,7 @@ fn workspace() -> tempfile::TempDir {
         "[[exclusions]]\nname = \"scanner\"\nreason = \"r\"\nowner = \"blue\"\n\
          expires = 2027-01-01\n[exclusions.conditions]\nrules = [\"{SCAN}\"]\n\
          tenants = [\"prod\"]\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"s\"\n\
-         [[exclusions.match.splunk]]\nfield = \"host\"\nis = \"s\"\n"
+         [[exclusions.match.crowdstrike]]\nfield = \"host\"\nis = \"s\"\n"
     );
     let record = format!(
         "{{\"object_uuid\": \"{SCAN}\", \"platforms\": {{\"sentinel\": {{\"lab\": \
@@ -40,8 +40,8 @@ fn workspace() -> tempfile::TempDir {
             platform("Microsoft Sentinel", modifier),
         ),
         (
-            ".opentide/configurations/platforms/splunk.toml".to_owned(),
-            platform("Splunk", ""),
+            ".opentide/configurations/platforms/crowdstrike.toml".to_owned(),
+            platform("CrowdStrike Falcon", ""),
         ),
         (
             ".opentide/configurations/exclusions.toml".to_owned(),
@@ -109,16 +109,19 @@ fn list_says_what_each_entry_targets_and_what_the_record_holds() {
         held(&found[0]),
         ["sentinel/lab false changed", "sentinel/prod false none"]
     );
-    // The file's entry, on the tenant it names, on both platforms: Splunk's
+    // The file's entry, on the tenant it names, on both platforms: CrowdStrike's
     // compiles none.
     assert_eq!(text(&found[1], "source"), "workspace");
     assert_eq!(
         held(&found[1]),
-        ["sentinel/prod true none", "splunk/prod true none"]
+        ["sentinel/prod true none", "crowdstrike/prod true none"]
     );
-    let splunk = &items(&found[1], "targets")[1];
-    assert_eq!(splunk.get("compiles"), Some(&Json::Bool(false)));
-    assert!(text(splunk, "reason").contains("yet"), "{splunk:?}");
+    let crowdstrike = &items(&found[1], "targets")[1];
+    assert_eq!(crowdstrike.get("compiles"), Some(&Json::Bool(false)));
+    assert!(
+        text(crowdstrike, "reason").contains("yet"),
+        "{crowdstrike:?}"
+    );
     assert_eq!(held(&found[2]), ["sentinel/lab true none"]);
 }
 

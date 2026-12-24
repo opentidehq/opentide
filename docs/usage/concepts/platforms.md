@@ -237,7 +237,7 @@ Deploy keeps Graylog's event definition id in [deployment state](deployment-stat
 
 ## Exclusions
 
-A Microsoft Sentinel or Defender block takes `exclusions`: matches the query leaves out, for a stated reason, on some tenants or all, until a date.
+A Microsoft Sentinel, Defender or Splunk block takes `exclusions`: matches the query leaves out, for a stated reason, on some tenants or all, until a date.
 
 ```yaml
 configurations:
@@ -273,10 +273,20 @@ configurations:
 | `ticket` | A reference to the decision |
 | `enabled` | `false` keeps the entry without applying it |
 | `tenants` | The tenants it applies to; every tenant when left out |
-| `match` | Conditions that must all hold: a `field` and one of `is` (a value or a list), `contains`, `starts_with`, `ends_with`, `cidr` (IPv4 or IPv6 networks, one or a list) |
-| `raw`, `let` | Instead of `match`: KQL filter stages (`where`, `filter`, `search`, `join kind=leftanti`), and the names they bind |
+| `match` | Conditions that must all hold: a `field` of the platform's language and one of `is` (a value or a list), `contains`, `starts_with`, `ends_with`, `cidr` (networks, one or a list) |
+| `raw` | Instead of `match`: a filter in the platform's language ([per platform](#what-each-platform-compiles)) |
+| `let` | KQL only, with `raw`: the names its filter binds |
 
-Deploy, the dry run and `opentide query --rule` compile the entries that apply to each tenant on the day of the run: in name order: the `let` statements, the query, one `| where not((...) or (...))` of the `match` entries, then each `raw` text. Text compares without case. A row that lacks a field is never excluded by a condition on it: number, boolean and `cidr` comparisons are wrapped in `coalesce(..., false)`. An entry stops applying the day after `expires`; the next deploy of the rule sends the query without it. See [`validate`'s exclusion codes](../../cli/validate.md#exclusions).
+Deploy, the dry run and `opentide query --rule` compile the entries that apply to each tenant on the day of the run: in name order. Text compares without case, and a row that lacks a field is never excluded by a condition on it. What a platform cannot compile exactly is refused (`exclusion_operator_unsupported`), never compiled into a narrower or wider filter. An entry stops applying the day after `expires`; the next deploy of the rule sends the query without it. See [`validate`'s exclusion codes](../../cli/validate.md#exclusions).
+
+### What each platform compiles
+
+| Platform | Compiled filter | `raw` | Refused |
+|----------|-----------------|-------|---------|
+| `sentinel`, `microsoft_defender` | The `let` statements, the query, `\| where not((E1) or (E2))`, then each `raw` text. Number, boolean and `cidr` comparisons are wrapped in `coalesce(..., false)` | KQL stages: `where`, `filter`, `search`, `join kind=leftanti` | nothing |
+| `splunk` | The query, `\| search NOT ((E1) OR (E2))`, then each `raw` text, in the saved search's `search`. No other setting changes | SPL stages: `search`, `where`, `regex` | IPv6 `cidr`; a value with `*` or a backtick, which `search` cannot escape |
+
+After `stats` or `table`, only the columns the search returns can be excluded on.
 
 An exclusion that is not one rule's goes in [`exclusions.toml`](../configuration.md#exclusions), which targets rules by uuid or flag.
 
@@ -284,8 +294,8 @@ Each platform has one mode, which [`opentide info --json`](../../cli/info.md) pr
 
 | Platform | Mode | Compiled by this opentide |
 |----------|------|---------------------------|
-| `sentinel`, `microsoft_defender` | `inline` | yes (`state: available`) |
-| `splunk`, `sentinel_one`, `crowdstrike`, `carbon_black_cloud`, `elastic`, `graylog`, `exabeam`, `google_secops`, `datadog` | `inline` | not yet (`pending`) |
+| `sentinel`, `microsoft_defender`, `splunk` | `inline` | yes (`state: available`) |
+| `sentinel_one`, `crowdstrike`, `carbon_black_cloud`, `elastic`, `graylog`, `exabeam`, `google_secops`, `datadog` | `inline` | not yet (`pending`) |
 | `harfanglab` | `inline` for Sigma rules; YARA rules take none | not yet (`pending`) |
 | `sysdig` | `native` (Falco `exceptions`) | not yet (`pending`) |
 | `bitdefender` | `unsupported` | never |

@@ -465,15 +465,13 @@ fn entry(
     let bindings = keys
         .set("let")
         .and_then(|value| bindings(value, &key(at, "let"), platform, has_raw, faults));
-    if is_kql(platform)
-        && let Some(conditions) = &conditions
-    {
-        for (index, condition) in conditions.iter().enumerate() {
-            kql_condition(
-                condition,
-                &below(&key(at, "match"), PathSegment::Index(index)),
-                faults,
-            );
+    for (index, condition) in conditions.iter().flatten().enumerate() {
+        if let Some(why) = field_fault(platform, condition) {
+            let at = below(&key(at, "match"), PathSegment::Index(index));
+            faults.push(Fault {
+                code: opentide_core::codes::EXCLUSION_FIELD,
+                ..fault(&key(&at, "field"), why)
+            });
         }
     }
     Some(Exclusion {
@@ -714,18 +712,31 @@ pub(crate) fn is_kql_field(field: &str) -> bool {
     field.split('.').all(is_kql_name)
 }
 
-/// What KQL asks of a condition beyond its shape: a field name, or a
-/// property of a dynamic column (`a.b`).
-fn kql_condition(condition: &Condition, at: &[PathSegment], faults: &mut Vec<Fault>) {
-    if !is_kql_field(&condition.field) {
-        faults.push(Fault {
-            code: opentide_core::codes::EXCLUSION_FIELD,
-            ..fault(
-                &key(at, "field"),
-                format!("{:?} is not a KQL field", condition.field),
-            )
-        });
-    }
+/// Why `condition`'s field is no field name of the language a `platform`
+/// block is written in (`exclusions.md`, "Conditions"), or `None`: a platform
+/// whose exclusions opentide compiles writes the name into the query as it
+/// is. The others' fields are not judged.
+pub(crate) fn field_fault(platform: &str, condition: &Condition) -> Option<String> {
+    let field = condition.field.as_str();
+    let (language, name) = match platform {
+        _ if is_kql(platform) => ("a KQL", is_kql_field(field)),
+        "splunk" => ("an SPL", is_spl_field(field)),
+        _ => return None,
+    };
+    (!name).then(|| format!("{field:?} is not {language} field"))
+}
+
+/// `[A-Za-z_][\w.:]*(\{\}[\w.:]*)*`: a name, `a.b` and `a{}.b` included.
+fn is_spl_field(field: &str) -> bool {
+    starts_as_a_name(field)
+        && field.split("{}").all(|part| {
+            part.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':'))
+        })
+}
+
+fn starts_as_a_name(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
 }
 
 fn is_kql_name(part: &str) -> bool {

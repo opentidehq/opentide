@@ -1,28 +1,30 @@
 //! A rule's exclusions compiled into its query (RFC 0025, "Compiling an
-//! exclusion"): the one KQL compiler, which deploy, the dry run, `opentide
+//! exclusion"): the one compiler, which deploy, the dry run, `opentide
 //! query --rule`, `validate` and the language server all call
 //! (`opentide_compile::exclusions` re-exports it; it lives here because the
 //! language server's browser build cannot hold the compile crate).
 //!
 //! A rule's entries are its block's and those of `exclusions.toml` that
 //! target the block ([`targeting`]). The ones that apply to a tenant on a
-//! date, the rule's then the file's, each in name order, are written as: the
-//! `let` statements of the `raw` entries, the query, one
-//! `| where not((E1) or (E2))` of the `match` entries, then each `raw` text.
-//! The date is an argument: nothing here reads a clock.
+//! date, the rule's then the file's, each in name order, are written as the
+//! platform's language takes them ([`Language`], one module each). The date
+//! is an argument: nothing here reads a clock.
 //!
-//! Verus: out of scope (rule 1): lays out filter text; the quoting is `kql_string`'s, on the proved escape table, and what the query keeps is Kusto's to say
+//! Verus: out of scope (rule 3): picks the entries of a tenant and hands them to the language's writer
 
 use indexmap::IndexMap;
+use opentide_core::codes;
 use opentide_core::json::Json;
-use opentide_core::{Severity, codes};
-use opentide_kql::{Dialect, filters, kql_string};
+use opentide_kql::filters;
 use opentide_schema::configuration::exclusions::WorkspaceExclusions;
 use opentide_schema::objects::platform::Exclusion;
-use opentide_schema::objects::platform::exclusion::{self, Condition, Literal, Operator};
+use opentide_schema::objects::platform::exclusion::{self, Condition, Literal};
 use opentide_schema::platforms::{self, ExclusionSupport, PlatformId};
 
-use crate::validate::exclusions::{kql_real, let_faults, let_literal};
+use crate::validate::exclusions::{let_faults, let_literal};
+
+mod kql;
+mod spl;
 
 /// What is wrong with a block's exclusions for one tenant.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +87,12 @@ pub fn refusal(platform: &str, block: Option<&Json>) -> Option<String> {
         )),
         (ExclusionSupport::Available(_), None) => None,
     }
+}
+
+/// Why `raw` is no filter of the language `platform` is written in: a code
+/// and what follows "`raw`". `None` for a platform that compiles none.
+pub fn raw_fault(platform: PlatformId, raw: &str) -> Option<(&'static str, String)> {
+    Language::of(platform)?.raw_fault(raw)
 }
 
 /// What an entry does for a tenant on a date.
@@ -248,15 +256,15 @@ pub fn compile_written(
     compile(base, &entries, platform, tenant, date)
 }
 
-/// The query `base` of a `platform` block (`sentinel` or
-/// `microsoft_defender`) with the entries of `exclusions` that apply to
+/// The query `base` of a `platform` block with the entries of `exclusions` that apply to
 /// `tenant` on `date`. With none, `base` as it is.
 ///
 /// # Errors
 ///
 /// Every finding of the applicable entries: a `let` that cannot be written
-/// ([`let_faults`]), a `raw` that is no filter, or a compiled query the
-/// language check refuses where it passes the query alone.
+/// ([`let_faults`]), a `raw` that is no filter, an operator or a value the
+/// platform cannot compile, or a compiled query the language check refuses
+/// where it passes the query alone.
 pub fn compile(
     base: &str,
     exclusions: &[Exclusion],
@@ -322,7 +330,8 @@ fn applicable<'e>(
     (own, file)
 }
 
-/// The text one tenant's entries compile to, faulty or not.
+/// The text one tenant's entries compile to, faulty or not; empty when the
+/// platform cannot write one of them, so nothing is sent.
 struct Assembled {
     compiled: String,
     faults: Vec<Fault>,
@@ -345,32 +354,228 @@ fn assembled(
             faults: Vec::new(),
         };
     }
+    let Some(language) = Language::of(platform) else {
+        let why = refusal(platform.as_str(), None).unwrap_or_default();
+        return Assembled {
+            compiled: String::new(),
+            faults: vec![Fault {
+                finding: Finding {
+                    code: codes::EXCLUSION_UNSUPPORTED,
+                    index: None,
+                    message: why,
+                },
+                culprit: Culprit::Together,
+                condition: None,
+            }],
+        };
+    };
     let mut findings = duplicate_names(&own);
     findings.extend(let_findings(&own));
     findings.extend(shadowed_lets(base, &own));
-    findings.extend(raw_faults(&own));
+    findings.extend(raw_faults(language, &own));
     let lets = lets(&own);
-    let applicable: Vec<(Option<usize>, &Exclusion)> = own
+    let mut faults: Vec<Fault> = findings
+        .into_iter()
+        .map(|finding| Fault {
+            culprit: finding.index.map_or(Culprit::Together, Culprit::Rule),
+            finding,
+            condition: None,
+        })
+        .collect();
+    let applicable = own
         .into_iter()
         .map(|(index, entry)| (Some(index), entry))
-        .chain(file.into_iter().map(|entry| (None, entry)))
-        .collect();
-    let compiled = assemble(base, &lets, &applicable);
-    let faults = if findings.is_empty() {
-        language_fault(base, &compiled, platform)
-            .map(|error| attributed(base, &lets, &applicable, platform, &error))
-            .into_iter()
-            .collect()
-    } else {
-        findings
-            .into_iter()
-            .map(|finding| Fault {
-                culprit: finding.index.map_or(Culprit::Together, Culprit::Rule),
-                finding,
-            })
-            .collect()
-    };
+        .chain(file.into_iter().map(|entry| (None, entry)));
+    let mut terms = Vec::new();
+    let mut unwritten = false;
+    for (index, entry) in applicable {
+        match language.term(entry) {
+            Ok(term) => terms.extend(term.map(|term| (index, entry, term))),
+            Err((condition, refused)) => {
+                unwritten = true;
+                faults.push(Fault {
+                    finding: Finding {
+                        code: refused.code,
+                        index,
+                        message: format!(
+                            "exclusion `{}`: {} cannot compile {}",
+                            entry.name,
+                            platform.as_str(),
+                            refused.why
+                        ),
+                    },
+                    culprit: culprit(index, entry),
+                    condition: Some(condition),
+                });
+            }
+        }
+    }
+    if unwritten {
+        return Assembled {
+            compiled: String::new(),
+            faults,
+        };
+    }
+    let written: Vec<Term<'_>> = terms.iter().map(|(_, _, term)| term.clone()).collect();
+    let compiled = language.assemble(base, &lets, &written);
+    if faults.is_empty()
+        && let Some(error) = language_fault(language, base, &compiled)
+    {
+        faults.push(attributed(language, base, &lets, &terms, &error));
+    }
     Assembled { compiled, faults }
+}
+
+fn culprit(index: Option<usize>, entry: &Exclusion) -> Culprit {
+    index.map_or_else(|| Culprit::Workspace(entry.name.clone()), Culprit::Rule)
+}
+
+/// One entry, written for its platform.
+#[derive(Debug, Clone)]
+enum Term<'e> {
+    /// Its `match`, one bracketed conjunction.
+    Matched(String),
+    /// Its `raw`, as written.
+    Raw(&'e str),
+}
+
+/// Why a platform cannot write a condition.
+struct Refusal {
+    code: &'static str,
+    /// What follows "cannot compile".
+    why: String,
+}
+
+impl Refusal {
+    fn operator(why: String) -> Self {
+        Self {
+            code: codes::EXCLUSION_OPERATOR_UNSUPPORTED,
+            why,
+        }
+    }
+}
+
+/// The language a platform's exclusions are written in.
+#[derive(Debug, Clone, Copy)]
+enum Language {
+    Kql(PlatformId),
+    Spl,
+}
+
+impl Language {
+    /// `None` for a platform this opentide compiles no exclusion of.
+    fn of(platform: PlatformId) -> Option<Self> {
+        match platform {
+            PlatformId::Sentinel | PlatformId::MicrosoftDefender => Some(Self::Kql(platform)),
+            PlatformId::Splunk => Some(Self::Spl),
+            _ => None,
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Kql(_) => "KQL",
+            Self::Spl => "SPL",
+        }
+    }
+
+    /// `entry` as a term of the filter: `None` when it has neither `match`
+    /// nor `raw`. The error names the condition that cannot be written.
+    fn term(self, entry: &Exclusion) -> Result<Option<Term<'_>>, (usize, Refusal)> {
+        if let Some(conditions) = entry.r#match.as_deref() {
+            let written = conditions
+                .iter()
+                .enumerate()
+                .map(|(at, condition)| self.predicate(condition).map_err(|why| (at, why)))
+                .collect::<Result<Vec<_>, _>>()?;
+            let and = match self {
+                Self::Kql(_) => " and ",
+                Self::Spl => " AND ",
+            };
+            return Ok(Some(Term::Matched(format!("({})", written.join(and)))));
+        }
+        Ok(entry.raw.as_deref().map(Term::Raw))
+    }
+
+    fn predicate(self, condition: &Condition) -> Result<String, Refusal> {
+        match self {
+            Self::Kql(_) => Ok(kql::predicate(condition)),
+            Self::Spl => spl::predicate(condition),
+        }
+    }
+
+    /// `base` with `terms`, of which there is at least one.
+    fn assemble(self, base: &str, lets: &IndexMap<String, String>, terms: &[Term<'_>]) -> String {
+        match self {
+            Self::Kql(_) => kql::assemble(base, lets, terms),
+            Self::Spl => spl::assemble(base, terms),
+        }
+    }
+
+    /// Why `raw` is no filter of the language: a code and what follows "`raw`".
+    fn raw_fault(self, raw: &str) -> Option<(&'static str, String)> {
+        match self {
+            Self::Kql(_) => {
+                filters::filter_fault(raw).map(|fault| (codes::EXCLUSION_NOT_A_FILTER, fault))
+            }
+            Self::Spl => spl::raw_fault(raw),
+        }
+    }
+
+    /// The errors the language check finds in `query`, by code and message.
+    fn errors(self, query: &str) -> Vec<(String, String)> {
+        match self {
+            Self::Kql(platform) => kql::errors(query, platform),
+            Self::Spl => spl::errors(query),
+        }
+    }
+}
+
+/// The stages of a pipeline language: one `head` of the `match` terms joined
+/// by `or`, closed by `)`, then each `raw` text.
+fn stages(query: &mut String, head: &str, or: &str, terms: &[Term<'_>]) {
+    let matched: Vec<&str> = terms
+        .iter()
+        .filter_map(|term| match term {
+            Term::Matched(text) => Some(text.as_str()),
+            Term::Raw(_) => None,
+        })
+        .collect();
+    if !matched.is_empty() {
+        query.push_str(&format!("\n{head}{})", matched.join(or)));
+    }
+    for term in terms {
+        if let Term::Raw(raw) = term {
+            query.push('\n');
+            query.push_str(raw.trim());
+        }
+    }
+}
+
+/// `parts` as one predicate that holds when any does.
+fn any_of(parts: &[String], or: &str) -> String {
+    match parts {
+        [one] => one.clone(),
+        many => format!("({})", many.join(or)),
+    }
+}
+
+/// A number or a boolean as the languages with one spelling for them write it.
+fn scalar(value: &Literal) -> String {
+    match value {
+        Literal::Bool(flag) => flag.to_string(),
+        Literal::Int(integer) => integer.to_string(),
+        Literal::Float(float) => format!("{float:?}"),
+        Literal::Str(text) => text.clone(),
+    }
+}
+
+/// Refuses an IPv6 network.
+fn ipv4_only(ranges: &[String]) -> Result<(), Refusal> {
+    if ranges.iter().any(|range| range.contains(':')) {
+        return Err(Refusal::operator("an IPv6 range".to_owned()));
+    }
+    Ok(())
 }
 
 /// Which entry a [`Fault`] is of.
@@ -391,6 +596,8 @@ pub struct Fault {
     pub finding: Finding,
     /// Whose entry it is.
     pub culprit: Culprit,
+    /// The condition of its `match` the platform cannot write, by index.
+    pub condition: Option<usize>,
 }
 
 /// One query a block is deployed as, and the tenants it is deployed to.
@@ -402,7 +609,8 @@ pub struct Variant {
     /// The entries compiled into it, the rule's then the file's, each in
     /// name order, with where each is written.
     pub entries: Vec<(&'static str, Exclusion)>,
-    /// The query as compiled; also what the faults are of.
+    /// The query as compiled, which the faults are of; empty when the
+    /// platform cannot write one of the entries.
     pub compiled: String,
     /// What is wrong with it.
     pub faults: Vec<Fault>,
@@ -542,13 +750,13 @@ fn shadowed_lets(base: &str, applicable: &[(usize, &Exclusion)]) -> Vec<Finding>
         .collect()
 }
 
-fn raw_faults(applicable: &[(usize, &Exclusion)]) -> Vec<Finding> {
+fn raw_faults(language: Language, applicable: &[(usize, &Exclusion)]) -> Vec<Finding> {
     applicable
         .iter()
         .filter_map(|&(index, entry)| {
-            let fault = filters::filter_fault(entry.raw.as_deref()?)?;
+            let (code, fault) = language.raw_fault(entry.raw.as_deref()?)?;
             Some(Finding {
-                code: codes::EXCLUSION_NOT_A_FILTER,
+                code,
                 index: Some(index),
                 message: format!("exclusion `{}`: `raw` {fault}", entry.name),
             })
@@ -568,144 +776,13 @@ fn lets(applicable: &[(usize, &Exclusion)]) -> IndexMap<String, String> {
     lets
 }
 
-fn assemble(
-    base: &str,
-    lets: &IndexMap<String, String>,
-    applicable: &[(Option<usize>, &Exclusion)],
-) -> String {
-    let mut query = String::new();
-    for (name, value) in lets {
-        query.push_str(&format!("let {name} = {value};\n"));
-    }
-    query.push_str(base.trim_end());
-    let terms: Vec<String> = applicable
-        .iter()
-        .filter_map(|(_, entry)| entry.r#match.as_deref())
-        .map(|conditions| {
-            let conditions: Vec<String> = conditions.iter().map(predicate).collect();
-            format!("({})", conditions.join(" and "))
-        })
-        .collect();
-    if !terms.is_empty() {
-        query.push_str(&format!("\n| where not({})", terms.join(" or ")));
-    }
-    for raw in applicable
-        .iter()
-        .filter_map(|(_, entry)| entry.raw.as_deref())
-    {
-        query.push('\n');
-        query.push_str(raw.trim());
-    }
-    query
-}
-
-/// One condition in KQL. Text compares without case (`=~`, `in~`); numbers
-/// and booleans, which have none and which `=~` does not take, with `==` and
-/// `in`. A comparison that answers null on a missing value (a number, a
-/// boolean, an address) is in `coalesce(..., false)`, since `not(null)` is null
-/// and `where` drops the row.
-fn predicate(condition: &Condition) -> String {
-    let field = field(&condition.field);
-    // A property of a dynamic column is compared as text.
-    let text = if condition.field.contains('.') {
-        format!("tostring({field})")
-    } else {
-        field.clone()
-    };
-    match &condition.operator {
-        Operator::Is(values) => {
-            let (strings, others): (Vec<&Literal>, Vec<&Literal>) = values
-                .iter()
-                .partition(|value| matches!(value, Literal::Str(_)));
-            let strings: Vec<String> = strings.into_iter().map(literal).collect();
-            let others: Vec<String> = others.into_iter().map(literal).collect();
-            let mut parts = Vec::new();
-            match strings.as_slice() {
-                [] => {}
-                [one] => parts.push(format!("{text} =~ {one}")),
-                many => parts.push(format!("{text} in~ ({})", many.join(", "))),
-            }
-            match others.as_slice() {
-                [] => {}
-                [one] => parts.push(format!("coalesce({field} == {one}, false)")),
-                many => parts.push(format!("coalesce({field} in ({}), false)", many.join(", "))),
-            }
-            any_of(&parts)
-        }
-        Operator::Contains(value) => format!("{text} contains {}", kql_string(value)),
-        Operator::StartsWith(value) => format!("{text} startswith {}", kql_string(value)),
-        Operator::EndsWith(value) => format!("{text} endswith {}", kql_string(value)),
-        Operator::Cidr(ranges) => {
-            // KQL has one function per address family.
-            let (v6, v4): (Vec<&String>, Vec<&String>) =
-                ranges.iter().partition(|range| range.contains(':'));
-            let parts: Vec<String> = [("ipv4_is_in_any_range", v4), ("ipv6_is_in_any_range", v6)]
-                .into_iter()
-                .filter(|(_, ranges)| !ranges.is_empty())
-                .map(|(function, ranges)| {
-                    let ranges: Vec<String> =
-                        ranges.into_iter().map(|range| kql_string(range)).collect();
-                    format!("coalesce({function}({text}, {}), false)", ranges.join(", "))
-                })
-                .collect();
-            any_of(&parts)
-        }
-    }
-}
-
-/// `parts` as one predicate that holds when any does.
-fn any_of(parts: &[String]) -> String {
-    match parts {
-        [one] => one.clone(),
-        many => format!("({})", many.join(" or ")),
-    }
-}
-
-/// A field as KQL takes it: a column, then the properties read of it. Each
-/// name is bare when it is a plain identifier, else bracketed (`['where']`).
-fn field(name: &str) -> String {
-    let mut written = String::new();
-    for (at, part) in name.split('.').enumerate() {
-        if filters::is_identifier(part) {
-            if at > 0 {
-                written.push('.');
-            }
-            written.push_str(part);
-        } else {
-            let part = part.replace('\\', "\\\\").replace('\'', "\\'");
-            written.push_str(&format!("['{part}']"));
-        }
-    }
-    written
-}
-
-fn literal(value: &Literal) -> String {
-    match value {
-        Literal::Bool(flag) => flag.to_string(),
-        Literal::Int(integer) => integer.to_string(),
-        Literal::Float(float) => kql_real(*float),
-        Literal::Str(text) => kql_string(text),
-    }
-}
-
-/// The errors the language check finds in `query`, by code and message.
-fn errors(query: &str, platform: PlatformId) -> Vec<(String, String)> {
-    let dialect = Dialect::for_platform(platform.as_str());
-    opentide_kql::analyze(query, dialect)
-        .diagnostics
-        .into_iter()
-        .filter(|diagnostic| diagnostic.severity == Severity::Error)
-        .map(|diagnostic| (diagnostic.code, diagnostic.message))
-        .collect()
-}
-
 /// The first error of `compiled` that `base` does not have.
-fn language_fault(base: &str, compiled: &str, platform: PlatformId) -> Option<String> {
-    let found = errors(compiled, platform);
+fn language_fault(language: Language, base: &str, compiled: &str) -> Option<String> {
+    let found = language.errors(compiled);
     if found.is_empty() {
         return None;
     }
-    let alone = errors(base, platform);
+    let alone = language.errors(base);
     found
         .into_iter()
         .find(|error| !alone.contains(error))
@@ -715,20 +792,20 @@ fn language_fault(base: &str, compiled: &str, platform: PlatformId) -> Option<St
 /// The `exclusion_query` finding, of the first entry that alone (with every
 /// `let`) breaks the query, else of none.
 fn attributed(
+    language: Language,
     base: &str,
     lets: &IndexMap<String, String>,
-    applicable: &[(Option<usize>, &Exclusion)],
-    platform: PlatformId,
+    terms: &[(Option<usize>, &Exclusion, Term<'_>)],
     error: &str,
 ) -> Fault {
-    let at_fault = applicable.iter().find(|one| {
-        let query = assemble(base, lets, std::slice::from_ref(*one));
-        language_fault(base, &query, platform).is_some()
+    let at_fault = terms.iter().find(|(_, _, term)| {
+        let query = language.assemble(base, lets, std::slice::from_ref(term));
+        language_fault(language, base, &query).is_some()
     });
     let (named, culprit, index) = match at_fault {
-        Some((index, entry)) => (
+        Some((index, entry, _)) => (
             format!("exclusion `{}`", entry.name),
-            index.map_or_else(|| Culprit::Workspace(entry.name.clone()), Culprit::Rule),
+            culprit(*index, entry),
             *index,
         ),
         None => (
@@ -741,8 +818,12 @@ fn attributed(
         finding: Finding {
             code: codes::EXCLUSION_QUERY,
             index,
-            message: format!("{named}: the compiled query fails the KQL check: {error}"),
+            message: format!(
+                "{named}: the compiled query fails the {} check: {error}",
+                language.name()
+            ),
         },
         culprit,
+        condition: None,
     }
 }

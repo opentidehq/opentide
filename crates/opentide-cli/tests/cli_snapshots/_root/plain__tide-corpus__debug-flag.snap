@@ -9,7 +9,7 @@ exit: 0
   version  0.28.1
 platforms  Microsoft Sentinel          enabled · deploy, validate, query, exclusions
            Microsoft Defender          enabled · deploy, validate, query, exclusions
-           Splunk Enterprise Security  enabled · deploy, validate, query
+           Splunk Enterprise Security  enabled · deploy, validate, query, exclusions
            SentinelOne                 enabled · deploy, validate, query
            CrowdStrike Falcon          enabled · deploy, query
            HarfangLab                  enabled · deploy, query

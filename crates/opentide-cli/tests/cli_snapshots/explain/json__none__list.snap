@@ -1101,6 +1101,10 @@ exit: 0
       "meaning": "The `raw` text of an exclusion does more than remove rows from the query."
     },
     {
+      "code": "exclusion_operator_unsupported",
+      "meaning": "An exclusion has an operator, a value or a `raw` that its platform cannot compile, or cannot compare without case."
+    },
+    {
       "code": "exclusion_query",
       "meaning": "The query compiled with an exclusion fails the KQL check, and the query without it passes."
     },
@@ -3177,13 +3181,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "791 diagnostic codes",
+  "message": "792 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 791
+    "codes": 792
   }
 }
 

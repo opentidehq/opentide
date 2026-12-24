@@ -629,6 +629,8 @@ pub fn compiled_block(
 
 /// What only a compiled query shows of an entry.
 struct QueryFault {
+    /// `exclusion_query` or `exclusion_operator_unsupported`.
+    code: &'static str,
     message: String,
     culprit: Culprit,
     field_path: Vec<String>,
@@ -645,13 +647,17 @@ impl QueryFault {
     }
 }
 
-/// The `exclusion_query` faults of a compiled block, one for each entry and
+/// The faults only a compiled block shows (`exclusion_query`, and an
+/// operator or a value the platform cannot write), one for each entry and
 /// reason, with the tenants that meet it.
 fn query_faults(block: &CompiledBlock, platform: &str, written: Option<&Json>) -> Vec<QueryFault> {
     let mut faults: IndexMap<(Vec<String>, String), QueryFault> = IndexMap::new();
     for variant in &block.variants {
         for fault in &variant.faults {
-            if fault.finding.code != codes::EXCLUSION_QUERY {
+            if !matches!(
+                fault.finding.code,
+                codes::EXCLUSION_QUERY | codes::EXCLUSION_OPERATOR_UNSUPPORTED
+            ) {
                 continue;
             }
             let mut field_path = vec!["configurations".to_owned(), platform.to_owned()];
@@ -670,6 +676,9 @@ fn query_faults(block: &CompiledBlock, platform: &str, written: Option<&Json>) -
                     field_path.push("exclusions".to_owned());
                     field_path.push(index.to_string());
                     field_path.push(entry_key(written, *index, raw).to_owned());
+                    if let Some(condition) = fault.condition {
+                        field_path.push(condition.to_string());
+                    }
                 }
                 Culprit::Together if own(variant) => field_path.push("exclusions".to_owned()),
                 Culprit::Workspace(_) | Culprit::Together => field_path.push("query".to_owned()),
@@ -677,6 +686,7 @@ fn query_faults(block: &CompiledBlock, platform: &str, written: Option<&Json>) -
             faults
                 .entry((field_path.clone(), fault.finding.message.clone()))
                 .or_insert_with(|| QueryFault {
+                    code: fault.finding.code,
                     message: fault.finding.message.clone(),
                     culprit: fault.culprit.clone(),
                     field_path,
@@ -755,9 +765,13 @@ pub(super) fn compiled_issues(
                     key.to_owned(),
                 ]
             };
-            if let Some(fault) = exclusion.raw.as_deref().and_then(filters::filter_fault) {
+            if let Some((code, fault)) = exclusion
+                .raw
+                .as_deref()
+                .and_then(|raw| compiler::raw_fault(platform, raw))
+            {
                 always.push(diagnostic(
-                    codes::EXCLUSION_NOT_A_FILTER,
+                    code,
                     format!("exclusion `{}`: `raw` {fault}", exclusion.name),
                     at(entry_key(written.as_ref(), *index, true)),
                 ));
@@ -781,7 +795,7 @@ pub(super) fn compiled_issues(
         }
         for fault in query_faults(&compiled, name, written.as_ref()) {
             found.push(diagnostic(
-                codes::EXCLUSION_QUERY,
+                fault.code,
                 fault.message(),
                 fault.field_path.clone(),
             ));
@@ -890,7 +904,7 @@ pub(super) fn entry_query_issues<'r>(
                 };
                 found.push(
                     Diagnostic::error(
-                        codes::EXCLUSION_QUERY,
+                        fault.code,
                         format!("{}, in rule {rule} ({uuid})", fault.message()),
                     )
                     .object(uuid, "rule")

@@ -35,9 +35,15 @@ const EXCLUSION_EXAMPLE: &[&str] = &[
     "  tenants:",
     "    - tenant-name",
     "  match:",
-    "    - field: AccountName",
-    "      is: svc-scanner",
 ];
+
+/// The one condition of [`EXCLUSION_EXAMPLE`], as `platform` can compile it.
+fn example_condition(platform: &str) -> [&'static str; 2] {
+    match platform {
+        "splunk" => ["- field: user", "  is: svc-scanner"],
+        _ => ["- field: AccountName", "  is: svc-scanner"],
+    }
+}
 const DATE_NAMES: &[&str] = &["created", "modified", "reviewed"];
 const URI_NAMES: &[&str] = &["link", "url", "uri", "href"];
 const YAML_RESERVED: &[&str] = &[
@@ -112,25 +118,28 @@ struct State {
 }
 
 impl State {
-    /// Whether the block being rendered (`platform::<id>::<version>`) is one
-    /// whose exclusions compile: elsewhere `validate` refuses a live entry
+    /// The platform of the block being rendered (`platform::<id>::<version>`),
+    /// when its exclusions compile: elsewhere `validate` refuses a live entry
     /// (`exclusion_unsupported`).
-    fn compiles_exclusions(&self) -> bool {
+    fn compiles_exclusions(&self) -> Option<&'static str> {
         self.schema_id
             .and_then(|identifier| identifier.split("::").nth(1))
             .and_then(crate::platforms::get)
-            .is_some_and(|platform| platform.exclusions.is_available())
+            .filter(|platform| platform.exclusions.is_available())
+            .map(|platform| platform.id)
     }
 }
 
-/// `key:` with [`EXCLUSION_EXAMPLE`] under it.
-fn exclusion_example(key: &str, indent: usize) -> Vec<String> {
+/// `key:` with [`EXCLUSION_EXAMPLE`] under it, its condition `platform`'s.
+fn exclusion_example(key: &str, indent: usize, platform: &str) -> Vec<String> {
     let pad = " ".repeat(indent);
+    let condition = example_condition(platform);
     std::iter::once(format!("{pad}{key}:"))
         .chain(
             EXCLUSION_EXAMPLE
                 .iter()
-                .map(|line| format!("{pad}  {line}")),
+                .map(|line| format!("{pad}  {line}"))
+                .chain(condition.iter().map(|line| format!("{pad}      {line}"))),
         )
         .collect()
 }
@@ -343,7 +352,8 @@ impl<'s> Walker<'s> {
         }
         let exclusions =
             matches!(&core, Core::List(Some(items)) if ref_name(items) == Some("Exclusion"));
-        if exclusions && !state.compiles_exclusions() {
+        let compiling = exclusions.then(|| state.compiles_exclusions()).flatten();
+        if exclusions && compiling.is_none() {
             return Ok(Vec::new());
         }
         let required = promoted
@@ -356,8 +366,8 @@ impl<'s> Walker<'s> {
         if comment_now {
             child.comment_optionals = false;
         }
-        let lines = if exclusions {
-            exclusion_example(key, indent)
+        let lines = if let Some(platform) = compiling {
+            exclusion_example(key, indent, platform)
         } else {
             self.value(model, key, property, core, indent, &child, depth)?
         };

@@ -1,4 +1,4 @@
-//! The KQL goldens of the exclusions spec (opentidehq/specifications,
+//! The compiled goldens of the exclusions spec (opentidehq/specifications,
 //! `fixtures/exclusions/compiled/`, copied to `tests/fixtures/exclusions/`):
 //! each case compiles to its text exactly, or is refused with its code. The
 //! files are the spec's: change them by copying again, not by editing.
@@ -14,6 +14,7 @@ use opentide_schema::platforms::PlatformId;
 
 const SENTINEL: &str = include_str!("fixtures/exclusions/sentinel.yaml");
 const DEFENDER: &str = include_str!("fixtures/exclusions/microsoft_defender.yaml");
+const SPLUNK: &str = include_str!("fixtures/exclusions/splunk.yaml");
 
 fn text<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(serde_json::Value::as_str)
@@ -71,4 +72,32 @@ fn sentinel_goldens() {
 fn microsoft_defender_goldens() {
     let found = mismatches(DEFENDER, PlatformId::MicrosoftDefender, 5);
     assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+#[test]
+fn splunk_goldens() {
+    let found = mismatches(SPLUNK, PlatformId::Splunk, 16);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// Each compiled search passes the SPL check (#4459).
+#[test]
+fn every_compiled_splunk_golden_passes_the_spl_check() {
+    let document = opentide_schema::node::load(SPLUNK).unwrap();
+    let goldens = Json::from_node(document.root_node().unwrap());
+    let Some(Json::Array(cases)) = goldens.get("cases") else {
+        panic!("cases")
+    };
+    for compiled in cases
+        .iter()
+        .filter_map(|case| case.get("compiled")?.as_str())
+    {
+        let errors: Vec<String> = opentide_spl::analyze(compiled)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.severity == opentide_core::Severity::Error)
+            .map(|d| d.message)
+            .collect();
+        assert!(errors.is_empty(), "{compiled}: {errors:?}");
+    }
 }

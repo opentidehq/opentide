@@ -28,7 +28,11 @@ use crate::uri::uri_to_path;
 pub(crate) const SHOW_COMPILED: &str = "opentide.showCompiledExclusions";
 
 /// The platforms whose queries hold exclusions.
-const COMPILING: [PlatformId; 2] = [PlatformId::Sentinel, PlatformId::MicrosoftDefender];
+fn compiling() -> impl Iterator<Item = PlatformId> {
+    PlatformId::ALL
+        .into_iter()
+        .filter(|id| opentide_workspace::exclusions::compiles(*id))
+}
 
 /// Whether `path` is an `exclusions.toml` of a configuration folder.
 pub(crate) fn is_exclusions_file(path: &str) -> bool {
@@ -210,8 +214,7 @@ impl Session {
     fn compiled_blocks(&self, uri: &str) -> Vec<(PlatformId, CompiledBlock)> {
         let root = self.root_for(&uri_to_path(uri));
         in_workspace(self, root, &uri_to_path(uri), |workspace, path| {
-            COMPILING
-                .into_iter()
+            compiling()
                 .filter_map(|platform| {
                     let block =
                         workspace.compiled_exclusions(path, platform, Instead::default())?;

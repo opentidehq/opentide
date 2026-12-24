@@ -200,7 +200,7 @@ capability there, not in a list of names.
 |---|---|:-:|:-:|:-:|---|---|---|---|
 | `sentinel` | Microsoft Sentinel | ✅ | ✅ | ✅ | KQL | KQL | available (replayed) | available (inline) |
 | `microsoft_defender` | Microsoft Defender | ✅ | — | ✅ | KQL | KQL | available (replayed) | available (inline) |
-| `splunk` | Splunk Enterprise Security | ✅ | — | ✅ | SPL | SPL | available (replayed) | no (target: inline) |
+| `splunk` | Splunk Enterprise Security | ✅ | — | ✅ | SPL | SPL | available (replayed) | available (inline) |
 | `sentinel_one` | SentinelOne | ✅ | — | ✅ | S1QL 2.0 (`.s1ql`) | PowerQuery | available (estimated) | no (target: inline) |
 | `crowdstrike` | CrowdStrike Falcon | ✅ | — | `supported: false` | CQL | CQL | available (replayed) | no (target: inline) |
 | `harfanglab` | HarfangLab | ✅ | — | `supported: false` | YARA (HarfangLab profile; `.yar`, `.yara`), Sigma (HarfangLab dialect; `.sigma`, `.yml`, `.yaml`) | telemetry search | no | no (target: inline) |
@@ -213,7 +213,7 @@ capability there, not in a list of names.
 | `google_secops` | Google Security Operations | ✅ | ✅ | ✅ | YARA-L 2.0 (`.yaral`, `.yl2`) | YARA-L 2.0 | available (native) | no (target: inline) |
 | `datadog` | Datadog Cloud SIEM | ✅ | ✅ | ✅ | Datadog search syntax (`.datadog`) | Datadog search syntax (Logs Search) | available (estimated) | no (target: inline) |
 
-All 14 deploy; 10 have a tenant check, 14 an offline engine, 12 `opentide query`, 11 `opentide backtest` (0 pending). 2 compile exclusions (11 pending, 1 takes none). A check a platform
+All 14 deploy; 10 have a tenant check, 14 an offline engine, 12 `opentide query`, 11 `opentide backtest` (0 pending). 3 compile exclusions (10 pending, 1 takes none). A check a platform
 does not have is `supported: false`, never a fake pass. **Exclusions** is the registry's `exclusions`: an entry
 that applies on a platform that does not compile them (pending or none) is `exclusion_unsupported`, never dropped.
 HarfangLab's mode is its Sigma rules' (YARA rules take none), Elastic's every rule's but `machine_learning`.

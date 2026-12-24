@@ -4262,6 +4262,7 @@ dependencies = [
  "opentide-kql",
  "opentide-schema",
  "opentide-spec",
+ "opentide-spl",
  "proptest",
  "rayon",
  "regex",

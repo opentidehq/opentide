@@ -319,3 +319,26 @@ fn a_drawn_schedule_is_the_rules_own_in_a_deploy_and_a_dry_run() {
         Some(expected.as_str())
     );
 }
+
+/// splunk-1.0 and 2.0, "Exclusions": every write that sends `search` sends
+/// it with the tenant's entries, and no other setting changes.
+#[test]
+fn exclusions_change_the_search_and_nothing_else() {
+    let entries = "    exclusions:
+      - name: build-agent
+        reason: r
+        owner: o
+        match: [{field: dest, is: BUILD-01}]
+      - name: other-tenant
+        reason: r
+        owner: o
+        tenants: [elsewhere]
+        match: [{field: dest, is: x}]
+";
+    let searched = "index=main sourcetype=canarytokens\n| search NOT ((dest=\"BUILD-01\"))";
+    let body = settings(entries);
+    assert_eq!(text(&body, "search").as_deref(), Some(searched));
+    let mut without = settings("");
+    without.insert("search".into(), searched.into());
+    assert_eq!(body, without);
+}

@@ -4705,17 +4705,17 @@ configurations:
     /// unless it is off or past.
     #[test]
     fn a_live_exclusion_on_a_platform_without_a_compiler_is_refused() {
-        let live = on_pinned_day(&excluding("splunk", &entry("a", "")));
+        let live = on_pinned_day(&excluding("bitdefender", &entry("a", "")));
         assert_eq!(
             exclusion_codes(&live),
             [(
                 "exclusion_unsupported",
                 Severity::Error,
-                "configurations.splunk.exclusions.0".to_owned()
+                "configurations.bitdefender.exclusions.0".to_owned()
             )]
         );
         for extra in ["        enabled: false\n", "        expires: 2026-05-31\n"] {
-            let validation = on_pinned_day(&excluding("splunk", &entry("a", extra)));
+            let validation = on_pinned_day(&excluding("bitdefender", &entry("a", extra)));
             assert!(
                 all(&validation)
                     .iter()
@@ -4723,6 +4723,63 @@ configurations:
                 "{extra}"
             );
         }
+    }
+
+    /// exclusions 1.0: what a platform cannot write fails `validate`, on the
+    /// condition or the `raw`, for an entry that applies.
+    #[test]
+    fn what_splunk_cannot_compile_is_found_where_it_is_written() {
+        const AT: &str = "configurations.splunk.exclusions.0";
+        let listed = |filter: &str, extra: &str| {
+            format!(
+                "      - name: a\n        reason: r\n        owner: o\n        {filter}\n{extra}"
+            )
+        };
+        for (filter, code, key) in [
+            (
+                "match: [{field: dest, is: b}, {field: dest, contains: 'x*'}]",
+                "exclusion_operator_unsupported",
+                "match.1",
+            ),
+            (
+                "match: [{field: src_ip, cidr: '2001:db8::/32'}]",
+                "exclusion_operator_unsupported",
+                "match.0",
+            ),
+            (
+                "match: [{field: 'dest) OR (1=1', is: b}]",
+                "exclusion_field",
+                "match.0.field",
+            ),
+            (
+                "raw: '| stats count by dest'",
+                "exclusion_not_a_filter",
+                "raw",
+            ),
+            ("raw: 'dest=b'", "exclusion_not_a_filter", "raw"),
+            ("raw: '| where ('", "exclusion_query", "raw"),
+        ] {
+            let validation = on_pinned_day(&excluding("splunk", &listed(filter, "")));
+            assert_eq!(
+                exclusion_codes(&validation),
+                [(code, Severity::Error, format!("{AT}.{key}"))],
+                "{filter}"
+            );
+        }
+        for filter in [
+            "match: [{field: dest, is: b}]",
+            "raw: '| regex dest=\"^b\"'",
+            "raw: '| search NOT dest=b | where isnotnull(dest)'",
+        ] {
+            let validation = on_pinned_day(&excluding("splunk", &listed(filter, "")));
+            assert_eq!(exclusion_codes(&validation), [], "{filter}");
+        }
+        let off = listed(
+            "match: [{field: dest, contains: 'x*'}]",
+            "        enabled: false\n",
+        );
+        let validation = on_pinned_day(&excluding("splunk", &off));
+        assert_eq!(exclusion_codes(&validation), []);
     }
 
     /// The `exclusion_query` findings of a Sentinel block whose query is

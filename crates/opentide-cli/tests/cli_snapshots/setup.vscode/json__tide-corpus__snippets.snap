@@ -643,6 +643,16 @@ objective:
     #- 
   #contributors:
     #- 
+  #exclusions:
+    #- name: vulnerability-scanner
+      #reason: Sign-ins of the authorised scanner are expected.
+      #owner: detection-engineering
+      #expires: 2027-01-31
+      #tenants:
+        #- tenant-name
+      #match:
+        #- field: user
+          #is: svc-scanner
 
   query: |
     ...
@@ -1022,6 +1032,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: user
+            #is: svc-scanner
 
     #query: |
       #...
@@ -1897,6 +1917,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: user
+            #is: svc-scanner
 
     #query: |
       #...
@@ -3009,6 +3039,16 @@ threat:
             "      #- ",
             "    #contributors:",
             "      #- ",
+            "    #exclusions:",
+            "      #- name: vulnerability-scanner",
+            "        #reason: Sign-ins of the authorised scanner are expected.",
+            "        #owner: detection-engineering",
+            "        #expires: 2027-01-31",
+            "        #tenants:",
+            "          #- tenant-name",
+            "        #match:",
+            "          #- field: user",
+            "            #is: svc-scanner",
             "",
             "    #query: |",
             "      #...",
@@ -4137,6 +4177,16 @@ threat:
             "    #- ",
             "  #contributors:",
             "    #- ",
+            "  #exclusions:",
+            "    #- name: vulnerability-scanner",
+            "      #reason: Sign-ins of the authorised scanner are expected.",
+            "      #owner: detection-engineering",
+            "      #expires: 2027-01-31",
+            "      #tenants:",
+            "        #- tenant-name",
+            "      #match:",
+            "        #- field: user",
+            "          #is: svc-scanner",
             "",
             "  query: |",
             "    ${2:...}",

@@ -285,6 +285,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exclusion_lifetime`](#exclusion_lifetime) | An exclusion's `expires` is too far ahead to be reviewed. |
 | [`exclusion_missing_expiry`](#exclusion_missing_expiry) | An exclusion limited to some tenants, or an entry of `exclusions.toml`, has no `expires`. |
 | [`exclusion_not_a_filter`](#exclusion_not_a_filter) | The `raw` text of an exclusion does more than remove rows from the query. |
+| [`exclusion_operator_unsupported`](#exclusion_operator_unsupported) | An exclusion has an operator, a value or a `raw` that its platform cannot compile, or cannot compare without case. |
 | [`exclusion_query`](#exclusion_query) | The query compiled with an exclusion fails the KQL check, and the query without it passes. |
 | [`exclusion_state_unreadable`](#exclusion_state_unreadable) | A record of applied exclusions is not the JSON shape opentide writes, or its name is not its `object_uuid`. |
 | [`exclusion_targets`](#exclusion_targets) | An entry of `.opentide/configurations/exclusions.toml` names no rule: its `conditions` has neither `rules` nor `flags`. An exclusion for every rule of a platform would name a field many of their queries do not have. |
@@ -5845,6 +5846,30 @@ exclusions:
 ### How to fix
 
 Write the exclusion as a filter stage, such as `| where Account != "scanner"`, or use `match`.
+
+## exclusion_operator_unsupported
+
+An exclusion has an operator, a value or a `raw` that its platform cannot compile, or cannot compare without case.
+
+Severity: error. Reported by `opentide validate` (check `schema`), and by a deploy for the rule on that tenant.
+
+opentide never compiles a filter that excludes more or less than the entry says. Splunk takes `cidr` for IPv4 networks only, and no value with `*` or a backtick: `search` cannot escape them.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    match:
+      - field: CommandLine
+        contains: "scan*"
+```
+
+### How to fix
+
+Use an operator and a value the platform compares (its spec's "Exclusions" section), or write a `raw` filter in the rule.
 
 ## exclusion_query
 

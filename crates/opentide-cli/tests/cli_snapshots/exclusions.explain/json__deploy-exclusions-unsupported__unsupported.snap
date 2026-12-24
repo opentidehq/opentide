@@ -2,23 +2,23 @@
 source: crates/opentide-cli/tests/common/snapshot.rs
 description: exclusions.explain/json/deploy-exclusions-unsupported/unsupported
 ---
-args: opentide --json exclusions explain 00000000-0000-4000-8047-000000000041 --tenant lab
+args: opentide --json exclusions explain 00000000-0000-4000-8047-000000000021 --tenant lab
 exit: 1
 
 ━━━ stdout · json, 1 lines
 {
   "command": "exclusions explain",
   "duration_ms": 0,
-  "error": "splunk: exclusion_unsupported: this opentide does not compile the exclusions of splunk yet, so exclusion `scanner` would not apply on tenant lab",
+  "error": "crowdstrike: exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so exclusion `scanner` would not apply on tenant lab",
   "exit_code": 1,
   "failure": {
     "argument": null,
     "code": "issues_found",
     "crash_log": null,
-    "message": "splunk: exclusion_unsupported: this opentide does not compile the exclusions of splunk yet, so exclusion `scanner` would not apply on tenant lab",
+    "message": "crowdstrike: exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so exclusion `scanner` would not apply on tenant lab",
     "suggestion": null
   },
-  "message": "splunk: exclusion_unsupported: this opentide does not compile the exclusions of splunk yet, so exclusion `scanner` would not apply on tenant lab",
+  "message": "crowdstrike: exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so exclusion `scanner` would not apply on tenant lab",
   "next_actions": [],
   "ok": true,
   "platforms": [
@@ -42,25 +42,25 @@ exit: 1
           "status": "applied"
         }
       ],
-      "error": "exclusion_unsupported: this opentide does not compile the exclusions of splunk yet, so exclusion `scanner` would not apply on tenant lab",
+      "error": "exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so exclusion `scanner` would not apply on tenant lab",
       "mode": "inline",
       "note": null,
-      "platform": "splunk",
+      "platform": "crowdstrike",
       "queries": [
         {
-          "base": "index=main EventCode=4688",
+          "base": "#event_simpleName=ProcessRollup2",
           "compiled": null,
           "label": null
         }
       ]
     }
   ],
-  "rule": "Splunk create rule",
+  "rule": "CrowdStrike create rule",
   "schema_version": 1,
   "status": "issues",
   "summary": {},
   "tenant": "lab",
-  "uuid": "00000000-0000-4000-8047-000000000041"
+  "uuid": "00000000-0000-4000-8047-000000000021"
 }
 
 ━━━ stderr · empty

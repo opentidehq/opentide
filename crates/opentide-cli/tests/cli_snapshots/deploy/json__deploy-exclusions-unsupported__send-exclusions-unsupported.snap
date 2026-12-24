@@ -2,42 +2,42 @@
 source: crates/opentide-cli/tests/common/snapshot.rs
 description: deploy/json/deploy-exclusions-unsupported/send-exclusions-unsupported
 ---
-args: opentide --json deploy --no-verify --platform splunk --strategy PREVIEW --strategy RELEASE --uuid 00000000-0000-4000-8047-000000000041
+args: opentide --json deploy --no-verify --platform crowdstrike --strategy PREVIEW --strategy RELEASE --uuid 00000000-0000-4000-8047-000000000021
 exit: 1
 
 ━━━ stdout · json, 1 lines
 {
   "changes": [
     {
-      "action": "upsert",
-      "name": "Splunk create rule",
-      "platform": "splunk",
+      "action": "adopt",
+      "name": "CrowdStrike create rule",
+      "platform": "crowdstrike",
       "status": "STAGING",
       "tenant": "lab",
-      "uuid": "00000000-0000-4000-8047-000000000041"
+      "uuid": "00000000-0000-4000-8047-000000000021"
     }
   ],
   "command": "deploy",
   "deployed": [
-    "splunk"
+    "crowdstrike"
   ],
   "dry_run": false,
   "duration_ms": 0,
-  "error": "Deployment to splunk failed on Splunk create rule: exclusion_unsupported: this opentide does not compile the exclusions of splunk yet, so `scanner` would not apply on tenant lab",
+  "error": "Deployment to crowdstrike failed on CrowdStrike create rule: exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so `scanner` would not apply on tenant lab",
   "exit_code": 1,
   "failure": {
     "argument": null,
     "code": "issues_found",
     "crash_log": null,
-    "message": "Deployment to splunk failed on Splunk create rule: exclusion_unsupported: this opentide does not compile the exclusions of splunk yet, so `scanner` would not apply on tenant lab",
+    "message": "Deployment to crowdstrike failed on CrowdStrike create rule: exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so `scanner` would not apply on tenant lab",
     "suggestion": null
   },
   "failures": [
     {
-      "error": "exclusion_unsupported: this opentide does not compile the exclusions of splunk yet, so `scanner` would not apply on tenant lab",
-      "id": "00000000-0000-4000-8047-000000000041",
-      "name": "Splunk create rule",
-      "platform": "splunk",
+      "error": "exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so `scanner` would not apply on tenant lab",
+      "id": "00000000-0000-4000-8047-000000000021",
+      "name": "CrowdStrike create rule",
+      "platform": "crowdstrike",
       "tenant": "lab"
     }
   ],
@@ -45,17 +45,17 @@ exit: 1
   "next_actions": [],
   "ok": false,
   "plan": {
-    "splunk": [
-      "00000000-0000-4000-8047-000000000041"
+    "crowdstrike": [
+      "00000000-0000-4000-8047-000000000021"
     ]
   },
   "results": [
     {
-      "action": "upsert",
-      "error": "exclusion_unsupported: this opentide does not compile the exclusions of splunk yet, so `scanner` would not apply on tenant lab",
-      "id": "00000000-0000-4000-8047-000000000041",
-      "name": "Splunk create rule",
-      "platform": "splunk",
+      "action": "adopt",
+      "error": "exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so `scanner` would not apply on tenant lab",
+      "id": "00000000-0000-4000-8047-000000000021",
+      "name": "CrowdStrike create rule",
+      "platform": "crowdstrike",
       "reason": null,
       "seconds": 0.0,
       "status": "failed",

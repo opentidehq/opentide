@@ -528,7 +528,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["spl"],
             query_file_suffixes: &["spl"],
             backtest: BacktestSupport::Available(Fidelity::Replayed),
-            exclusions: ExclusionSupport::Pending(ExclusionMode::Inline),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
         Platform {
             id: "sentinel_one",

@@ -482,15 +482,13 @@ fn platforms_of(
                 "`match` needs at least one condition.".to_owned(),
             );
         }
-        if exclusion::is_kql(&platform) {
-            for (position, condition) in list.iter().enumerate() {
-                if !exclusion::is_kql_field(&condition.field) {
-                    fault(
-                        opentide_core::codes::EXCLUSION_FIELD,
-                        &["match", &platform, &position.to_string(), "field"],
-                        format!("{:?} is not a KQL field.", condition.field),
-                    );
-                }
+        for (position, condition) in list.iter().enumerate() {
+            if let Some(why) = exclusion::field_fault(&platform, condition) {
+                fault(
+                    opentide_core::codes::EXCLUSION_FIELD,
+                    &["match", &platform, &position.to_string(), "field"],
+                    format!("{why}."),
+                );
             }
         }
         let written = node
