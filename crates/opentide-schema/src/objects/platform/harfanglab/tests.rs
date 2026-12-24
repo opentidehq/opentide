@@ -35,6 +35,17 @@ fn conversion_errors(
 
 const TWO: &str = "  - name: selection\n    field: Image\n    value: cmd.exe\n    modifiers: [endswith]\n  - name: filter\n    field: ParentImage\n    value: explorer.exe\n";
 
+#[test]
+fn a_yara_os_names_each_system_its_values_join_in_the_order_written() {
+    use super::HarfangLabYaraOs as Os;
+    assert_eq!(
+        Os::One("Windows,Linux".to_owned()).names(),
+        ["Windows", "Linux"]
+    );
+    let several = Os::Several(vec!["MacOS".to_owned(), "Windows,Linux".to_owned()]);
+    assert_eq!(several.names(), ["MacOS", "Windows", "Linux"]);
+}
+
 /// The block's `condition` is text to the model: one that names an undefined selection, a
 /// modifier no list has and an aggregation all convert clean, in the conversion and in garde.
 /// The Sigma engine reports them (`sigma_unknown_identifier`, `sigma_unknown_modifier`,
