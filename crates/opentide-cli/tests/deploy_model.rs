@@ -191,10 +191,8 @@ fn known(
 ) -> Option<&'static Known> {
     let mut known = KNOWN.iter();
     known.find(|known| {
-        let needed = ops::history(known.history).into_iter().map(Op::kind);
-        let mut needed = needed.filter(|kind| !matches!(*kind, "new" | "close"));
         known.explains(platform, history, &found.how)
-            && needed.all(|kind| {
+            && known.needed().into_iter().all(|kind| {
                 let others = history.iter().copied().filter(|op| op.kind() != kind);
                 let without = broken(platform, layout, &others.collect::<Vec<_>>());
                 without.is_none_or(|it| !known.says.iter().all(|part| it.how.contains(part)))

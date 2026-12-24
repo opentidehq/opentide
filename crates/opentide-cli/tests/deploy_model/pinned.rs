@@ -15,6 +15,9 @@ pub struct Known {
     pub layout: Layout,
     /// The shortest history that shows it.
     pub history: &'static str,
+    /// The kinds of step no history shows it without, when not all of its
+    /// own: a bug that more than one kind of step sets off.
+    pub takes: Option<&'static [&'static str]>,
     /// What the broken law says, in part: enough to tell this bug from
     /// another that breaks the same law.
     pub says: &'static [&'static str],
@@ -22,7 +25,7 @@ pub struct Known {
 
 /// The bugs the model knows. When one is fixed its history keeps the laws,
 /// `known_failures_still_fail` fails, and the entry moves to [`FIXED`].
-pub const KNOWN: [Known; 5] = [
+pub const KNOWN: [Known; 4] = [
     Known {
         bug: "A deploy replaces a saved search a person made under the rule's name, and says it \
           updated it (#4653): Splunk is written by name, whoever's the search is \
@@ -32,6 +35,7 @@ pub const KNOWN: [Known; 5] = [
         layout: Layout::Separate,
         history: "a person creates a on tenant 0
               push 1: new a",
+        takes: None,
         // What is there now is opentide's, not gone.
         says: &[
             "the rule a person made changed",
@@ -39,27 +43,15 @@ pub const KNOWN: [Known; 5] = [
         ],
     },
     Known {
-        bug: "Retiring a rule deletes the saved search a person made under its name (#4653, as \
-              above).",
+        bug: "Whatever deletes a rule deletes the saved search a person made under its name \
+              (#4653, as above): retiring it, deleting its file, a production job run again.",
         platforms: &[&SPLUNK],
         layout: Layout::Separate,
         history: "push 1: new a
                   a person creates a on tenant 1
                   push 1: retire a
                   merge 1",
-        says: &["the rule a person made changed", "now:  gone"],
-    },
-    Known {
-        bug: "A production job run again deletes the saved search a person made under the name of a \
-              rule it had deleted (#4653, as above).",
-        platforms: &[&SPLUNK],
-        layout: Layout::Shared,
-        history: "push 1: new a
-                  merge 1
-                  push 1: delete file a
-                  merge 1
-                  a person creates a on tenant 0
-                  run again",
+        takes: Some(&["a person creates"]),
         says: &["the rule a person made changed", "now:  gone"],
     },
     Known {
@@ -73,6 +65,7 @@ pub const KNOWN: [Known; 5] = [
                   merge 1
                   push 1: delete file a
                   merge 1",
+        takes: None,
         says: &["production: no deployment state names this copy"],
     },
     Known {
@@ -84,22 +77,29 @@ pub const KNOWN: [Known; 5] = [
                   merge 1
                   push 1: delete file a
                   merge 1",
+        takes: None,
         says: &["production: no deployment state names this copy"],
     },
 ];
 
 impl Known {
+    /// The kinds of step the bug takes. Every history adds a rule, and closes
+    /// at its end the pull requests it left open.
+    pub fn needed(&self) -> Vec<&'static str> {
+        let own = || ops::history(self.history).into_iter().map(Op::kind);
+        let mut kinds = self.takes.map_or_else(|| own().collect(), <[_]>::to_vec);
+        kinds.retain(|kind| !matches!(*kind, "new" | "close"));
+        kinds
+    }
+
     /// Whether *history* broke a law on *platform* as this bug does: *how*
     /// says what this bug's says, and the history has the kinds of steps this
     /// bug takes.
     pub fn explains(&self, platform: &Platform, history: &[Op], how: &str) -> bool {
         let here = self.platforms.iter().any(|known| known.id == platform.id);
         let steps: Vec<&str> = history.iter().map(|op| op.kind()).collect();
-        let mut needed = ops::history(self.history).into_iter();
-        // A history closes at its end the pull requests it left open.
-        let played = |kind: &str| kind == "close" || steps.contains(&kind);
         here && self.says.iter().all(|part| how.contains(part))
-            && needed.all(|op| played(op.kind()))
+            && self.needed().iter().all(|kind| steps.contains(kind))
     }
 }
 

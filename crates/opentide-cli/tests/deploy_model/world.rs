@@ -57,6 +57,14 @@ struct Staged {
     listed: BTreeMap<u64, bool>,
 }
 
+impl Staged {
+    /// Whether an open pull request deployed the copy, or the record may list
+    /// one that is open no more: that one still holds a rename back.
+    fn matters(&self) -> bool {
+        !self.by.is_empty() || !self.listed.is_empty()
+    }
+}
+
 /// The last job, for a person to run again.
 struct Last {
     job: Job,
@@ -373,7 +381,7 @@ impl World {
             if let Some(surely) = staged.listed.get_mut(&number) {
                 *surely = false;
             }
-            !staged.by.is_empty()
+            staged.matters()
         });
     }
 
@@ -387,9 +395,10 @@ impl World {
             Job::ClosedCleanup { number: closed } => number == closed,
             Job::DailyCleanup => forge[number] == "closed",
         };
-        for staged in self.staged.values_mut() {
+        self.staged.retain(|_, staged| {
             staged.listed.retain(|number, _| !settles(number));
-        }
+            staged.matters()
+        });
     }
 
     /// The copies open pull requests still ask for, by host and rule, each as
