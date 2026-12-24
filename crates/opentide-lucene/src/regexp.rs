@@ -483,7 +483,20 @@ enum Re {
     Str(Vec<u32>),
     AnyString,
     Automaton(String),
-    Interval,
+    /// `<n-m>`, or `None` when a digit of it is not an ASCII one: Java reads
+    /// those, and its value is not known here.
+    Interval(Option<Interval>),
+}
+
+/// A numeric interval's bounds, the smaller first.
+#[verus_verify]
+#[derive(Clone, Copy, Debug)]
+struct Interval {
+    min: u32,
+    max: u32,
+    /// How many digits a number has when both bounds are written with as
+    /// many; 0 when they are not, and then any number of zeros may lead.
+    digits: usize,
 }
 
 impl Re {
@@ -1028,14 +1041,17 @@ impl<'a> Parser<'a> {
             return match body.split_once('-') {
                 None => Ok(Re::Automaton(body)),
                 Some((lo, hi)) => {
-                    let is_integer = |s: &str| {
-                        let digits = s.strip_prefix('+').unwrap_or(s);
-                        !digits.is_empty()
-                            && digits.chars().all(|c| c.is_ascii_digit())
-                            && digits.parse::<i32>().is_ok()
-                    };
-                    if !body.is_ascii() || (is_integer(lo) && is_integer(hi)) {
-                        Ok(Re::Interval)
+                    if let (Some(lo), Some(hi)) = (integer(lo), integer(hi)) {
+                        let interval = lo.zip(hi).map(|(a, b)| Interval {
+                            min: a.min(b),
+                            max: a.max(b),
+                            digits: if body.len() == 2 * body.find('-').unwrap_or(0) + 1 {
+                                body.len() / 2
+                            } else {
+                                0
+                            },
+                        });
+                        Ok(Re::Interval(interval))
                     } else {
                         self.pos = open;
                         self.err(format!(
@@ -1064,6 +1080,29 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// A bound of `<n-m>` as Java's `Integer.parseInt` reads it: `None` when it
+/// is no number, `Some(None)` when it has a digit outside ASCII (a number to
+/// Java when it is a decimal digit of the basic plane).
+#[expect(
+    clippy::option_option,
+    reason = "not a number, a number, and a number of unknown value"
+)]
+fn integer(s: &str) -> Option<Option<u32>> {
+    let digits = s.strip_prefix('+').unwrap_or(s);
+    if digits.is_empty()
+        || !digits
+            .chars()
+            .all(|c| c.is_ascii_digit() || (!c.is_ascii() && c.is_numeric() && c.len_utf16() == 1))
+    {
+        return None;
+    }
+    if !digits.is_ascii() {
+        return Some(None);
+    }
+    let value = digits.parse::<i32>().ok()?;
+    Some(u32::try_from(value).ok())
+}
+
 // ---------------------------------------------------------------------------
 // Automata, built the way Lucene builds them (epsilon-free NFAs).
 //
@@ -1084,6 +1123,15 @@ pub const DETERMINIZE_WORK_LIMIT: u64 = 10_000;
 /// verdict on complexity rather than guessing.
 #[verus_verify]
 const MAX_STATES: usize = 200_000;
+
+/// The most digits of a numeric interval `<n-m>` that are built: its states
+/// grow with their square.
+#[verus_verify]
+const MAX_DIGITS: usize = 300;
+
+/// `0`, the first of the ten digits.
+#[verus_verify]
+const ZERO: u32 = 0x30;
 
 /// The first code point.
 #[verus_verify]
@@ -1963,6 +2011,211 @@ fn make_any_string(work: &mut u64) -> Automaton {
     b.set_accept(s, true);
     b.add(s, s, MIN_CODE_POINT, MAX_CODE_POINT, work);
     b.finish(work)
+}
+
+/// The decimal digits of `n`, the last first: `width` of them, or as many as
+/// it has when `width` is 0.
+#[verus_spec(r =>
+    ensures
+        width > 0 ==> r.len() == width,
+        width == 0 ==> r.len() > 0,
+        forall|k: int| 0 <= k < r.len() ==> #[trigger] r@[k] <= 9,
+)]
+fn digits_of(n: u32, width: usize) -> Vec<u32> {
+    let mut left = n;
+    let mut out: Vec<u32> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            width > 0 ==> out.len() <= width,
+            forall|k: int| 0 <= k < out.len() ==> #[trigger] out@[k] <= 9,
+        decreases
+            if width > 0 {
+                width - out.len()
+            } else {
+                left + if out.len() == 0 {
+                    1int
+                } else {
+                    0
+                }
+            },
+    ))]
+    while (width > 0 && out.len() < width) || (width == 0 && (left > 0 || out.is_empty())) {
+        out.push(left % 10);
+        left /= 10;
+    }
+    out
+}
+
+/// A state that accepts any `count` digits after it.
+#[verus_spec(r =>
+    requires
+        old(b).ok(),
+    ensures
+        final(b).ok(),
+        old(b).accept.len() <= r < final(b).accept.len(),
+)]
+fn any_digits(b: &mut Builder, count: usize, work: &mut u64) -> usize {
+    let mut s = b.create_state(work);
+    b.set_accept(s, true);
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b.ok(),
+            old(b).accept.len() <= s < b.accept.len(),
+        decreases count - k,
+    ))]
+    while k < count {
+        let t = b.create_state(work);
+        b.add(t, s, ZERO, ZERO + 9, work);
+        s = t;
+        k += 1;
+    }
+    s
+}
+
+/// A state that accepts the numbers of `len` digits from `x`'s last `len` up
+/// (`lower`), or down (Lucene's `atLeast` and `atMost`). The states with only
+/// zeros of `x` before them, which have `zeros` or more digits after them,
+/// are where a number may start (their transitions become the initial state's).
+#[verus_spec(r =>
+    requires
+        old(b).ok(),
+        old(b).accept.len() > 0,
+        len <= x.len(),
+        forall|k: int| 0 <= k < x.len() ==> #[trigger] x@[k] <= 9,
+    ensures
+        final(b).ok(),
+        old(b).accept.len() <= r < final(b).accept.len(),
+)]
+fn bounded(
+    b: &mut Builder,
+    x: &[u32],
+    len: usize,
+    lower: bool,
+    zeros: usize,
+    work: &mut u64,
+) -> usize {
+    let mut s = b.create_state(work);
+    b.set_accept(s, true);
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b.ok(),
+            0 < old(b).accept.len() <= s < b.accept.len(),
+            k <= len <= x.len(),
+            forall|j: int| 0 <= j < x.len() ==> #[trigger] x@[j] <= 9,
+        decreases len - k,
+    ))]
+    while k < len {
+        let digit = x[k];
+        proof! {
+            assert(x@[k as int] <= 9);
+        }
+        let t = b.create_state(work);
+        b.add(t, s, ZERO + digit, ZERO + digit, work);
+        if lower && digit < 9 {
+            let any = any_digits(b, k, work);
+            b.add(t, any, ZERO + digit + 1, ZERO + 9, work);
+        } else if !lower && digit > 0 {
+            let any = any_digits(b, k, work);
+            b.add(t, any, ZERO, ZERO + digit - 1, work);
+        }
+        k += 1;
+        if k >= zeros {
+            b.add_epsilon(0, t, work);
+        }
+        s = t;
+    }
+    s
+}
+
+/// The numbers of `interval` (Lucene's `Automata.makeDecimalInterval`, state
+/// for state: what a repetition of it costs to determinize depends on them).
+/// No verdict on one written with more than `MAX_DIGITS` digits.
+#[verus_verify]
+fn make_interval(interval: Interval, work: &mut u64) -> Built {
+    let fixed = interval.digits > 0;
+    if interval.digits > MAX_DIGITS {
+        return Err(Build::Unknown);
+    }
+    let y = digits_of(interval.max, interval.digits);
+    let width = y.len();
+    let x = digits_of(interval.min, width);
+    // How many digits of `x` are left without its leading zeros.
+    let mut zeros = width;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant zeros <= x.len(), decreases zeros))]
+    while zeros > 0 && x[zeros - 1] == 0 {
+        zeros -= 1;
+    }
+    let mut b = Builder::new();
+    let first = b.create_state(work);
+    if fixed {
+        zeros = usize::MAX;
+    } else {
+        b.add(first, first, ZERO, ZERO, work);
+    }
+    // The digits the bounds share, from the first.
+    let mut k = width;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= width,
+            width == x.len(),
+            width == y.len(),
+        decreases k,
+    ))]
+    while k > 0 && x[k - 1] == y[k - 1] {
+        k -= 1;
+    }
+    let mut s;
+    if k == 0 {
+        s = b.create_state(work);
+        b.set_accept(s, true);
+    } else {
+        let (low, high) = (x[k - 1], y[k - 1]);
+        // Never of `min <= max`.
+        if low > high {
+            return Err(Build::Unknown);
+        }
+        s = b.create_state(work);
+        let from = bounded(&mut b, &x, k - 1, true, zeros, work);
+        b.add(s, from, ZERO + low, ZERO + low, work);
+        let to = bounded(&mut b, &y, k - 1, false, usize::MAX, work);
+        b.add(s, to, ZERO + high, ZERO + high, work);
+        if low + 1 < high {
+            let any = any_digits(&mut b, k - 1, work);
+            b.add(s, any, ZERO + low + 1, ZERO + high - 1, work);
+        }
+        if k >= zeros {
+            b.add_epsilon(first, s, work);
+        }
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b.ok(),
+            first == 0,
+            s < b.accept.len(),
+            k <= width,
+            width == x.len(),
+            forall|j: int| 0 <= j < x.len() ==> #[trigger] x@[j] <= 9,
+        decreases width - k,
+    ))]
+    while k < width {
+        let digit = x[k];
+        let t = b.create_state(work);
+        b.add(t, s, ZERO + digit, ZERO + digit, work);
+        s = t;
+        k += 1;
+        if k >= zeros {
+            b.add_epsilon(first, s, work);
+        }
+    }
+    if fixed {
+        // Lucene starts at `s` itself: the state `first` stands for goes.
+        b.add_epsilon(first, s, work);
+        let a = b.finish(work);
+        return Ok(remove_dead_states(a, work));
+    }
+    Ok(b.finish(work))
 }
 
 /// The states the initial state reaches.
@@ -5583,6 +5836,7 @@ impl Re {
             Re::Empty => make_empty(),
             Re::Str(s) => make_string(s, work)?,
             Re::AnyString => make_any_string(work),
+            Re::Interval(Some(interval)) => make_interval(*interval, work)?,
             _ => return Err(Build::Unknown),
         };
         a.guard(*work)

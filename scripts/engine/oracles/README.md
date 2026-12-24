@@ -71,6 +71,21 @@ eval "$(bash scripts/engine/oracles/splunk/start.sh)"
 bash scripts/engine/ci-oracle.sh spl
 ```
 
+```bash
+# Lucene's regexps: needs java and cargo
+bash scripts/engine/ci-oracle.sh regexp
+
+# Lucene, EQL and ES|QL on public rules too, as CI does: without a checkout, its
+# queries are left out, and the run says so
+pip install pyyaml pysigma==2.5.0 pysigma-backend-elasticsearch==2.3.0
+export OPENTIDE_SIGMA_RULES=<SigmaHQ/sigma> OPENTIDE_DETECTION_RULES=<elastic/detection-rules>
+bash scripts/engine/ci-oracle.sh lucene eql esql
+```
+
+`regexp` (`elastic/regexp.py`) writes 20,000 `/regexp/` bodies from a fixed seed and holds the
+engine's verdict on each (accepted, invalid, too complex) to Lucene 10.5.2's and 9.12.0's, the ones
+Elasticsearch 9.x and 8.19 ship.
+
 ## The weekly feed
 
 `OPENTIDE_ORACLE_FEED=<folder of <language>/<entry> files>` turns an oracle into a feed (`feed.py`):

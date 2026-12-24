@@ -52,6 +52,53 @@ fn a_numeric_interval_needs_a_number_on_each_side() {
     assert_eq!(check("<+1-+10>", Stack::Es9), Verdict::Ok);
 }
 
+/// The first count of each repetition that both Lucenes refuse (RegexpOracle.java on 10.5.2 and
+/// 9.12.0): the interval's automaton has Lucene's states, or these move (#4714).
+#[test]
+fn a_repeated_numeric_interval_is_too_complex_where_lucene_says() {
+    for stack in [Stack::Es8, Stack::Es9] {
+        for (interval, refused) in [
+            ("<1-100>", 35),
+            ("<4-92>", 30),
+            ("<17-271>", 13),
+            ("<271-17>", 13),
+            ("<5-1234>", 8),
+            ("<0-2147483647>", 2),
+        ] {
+            let body = |n: u32| format!("({interval}){{1,{n}}}");
+            assert_eq!(check(&body(refused - 1), stack), Verdict::Ok, "{interval}");
+            assert_eq!(
+                check(&body(refused), stack),
+                Verdict::TooComplex,
+                "{stack:?}: {}",
+                body(refused)
+            );
+        }
+        // As many digits on each side: no zeros may lead, and the count is another.
+        for (interval, refused) in [("<017-271>", 8), ("<01-10>", 12)] {
+            let body = |n: u32| format!(".*{interval}.{{{n}}}");
+            assert_eq!(check(&body(refused - 1), stack), Verdict::Ok, "{interval}");
+            assert_eq!(
+                check(&body(refused), stack),
+                Verdict::TooComplex,
+                "{stack:?}: {}",
+                body(refused)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_digit_outside_ascii_is_a_number_to_java_and_a_letter_is_not() {
+    assert_eq!(check("<\u{0661}-10>", Stack::Es9), Verdict::Ok);
+    for body in ["<\u{e9} -1>", "<1-\u{e9}>", "<\u{1d7ce}-10>"] {
+        assert!(
+            matches!(check(body, Stack::Es9), Verdict::Invalid { .. }),
+            "{body}"
+        );
+    }
+}
+
 /// Lucene 9 minimizes after each operator, so `COPY` is refused at its own concatenations before
 /// any wrapper is built: these bodies are fine until the operator in them is built.
 #[test]

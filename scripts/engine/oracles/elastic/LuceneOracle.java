@@ -6,6 +6,7 @@ import java.nio.file.*;
 import java.util.*;
 import org.apache.lucene.analysis.standard.StandardAnalyzer;
 import org.apache.lucene.queryparser.classic.*;
+import org.apache.lucene.search.IndexSearcher;
 
 public class LuceneOracle {
   public static void main(String[] args) throws Exception {
@@ -13,6 +14,8 @@ public class LuceneOracle {
     try (var s = Files.list(Path.of(args[0]))) {
       s.filter(p -> p.toString().endsWith(".lucene")).sorted().forEach(files::add);
     }
+    // Lucene stops at 1024 clauses; Elasticsearch sets the limit from its heap, far higher.
+    IndexSearcher.setMaxClauseCount(1 << 20);
     for (Path f : files) {
       QueryParser p = new QueryParser("_default", new StandardAnalyzer());
       p.setAllowLeadingWildcard(true);
