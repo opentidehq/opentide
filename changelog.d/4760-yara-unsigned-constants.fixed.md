@@ -1,1 +1,0 @@
-- **YARA: constant expressions are read as YARA-X reads them** ([#4760](https://github.com/opentidehq/opentide/issues/4760)). Some conditions with numbers above `9223372036854775807` passed validation although YARA-X refuses them, and some accepted sums such as `9223372036854775807 + 1 + -1` were refused.

@@ -1,1 +1,0 @@
-- **`opentide query --platform harfanglab` says why a `*` found nothing.** HarfangLab does not read a `*` in a filter value as a wildcard, so `commandline=*whoami*` returned no row without a reason. A query that finds nothing with a `*` in a value now warns and names the filter ([#4671](https://github.com/opentidehq/opentide/issues/4671)).

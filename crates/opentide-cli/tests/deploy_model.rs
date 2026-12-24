@@ -302,6 +302,20 @@ fn random_histories_of_sysdig() {
     random_histories_keep_the_laws(&SYSDIG);
 }
 
+/// Sysdig finds a rule by its name: a copy left under an old name when the state
+/// was lost is an orphan its specification accepts, so "disabled" is no lie.
+#[test]
+fn a_copy_lost_under_an_old_name_makes_no_report_a_lie() {
+    let history = "push 1: new a
+                   merge 1
+                   push 1: rename 3 a
+                   lose the state
+                   push 1: disable a
+                   merge 1";
+    let broken = broken(&SYSDIG, Layout::TwoNames, &ops::history(history));
+    assert!(broken.is_none(), "{}", broken.unwrap());
+}
+
 #[test]
 fn known_failures_still_fail() {
     for known in &KNOWN {

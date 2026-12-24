@@ -1,2 +1,0 @@
-#### `opentide-analysis`
-- **Highlighting reads flow lists, flow maps and trailing comments in Tide YAML** ([#4397](https://github.com/opentidehq/opentide/issues/4397)). `techniques: [T1003.001] # why` was one `string` token: it is now `punctuation.bracket`, `punctuation.delimiter` and `comment` tokens, with each item and key coloured as in a block list or mapping, over several lines too. A comment after any other value (`tlp: clear # note`) is a `comment` as well, and one after a key (`metadata: # note`) no longer hides which fields are under it.

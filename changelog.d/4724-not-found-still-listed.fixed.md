@@ -1,1 +1,0 @@
-- **An SDK connection no longer creates a second rule beside a live one** ([#4724](https://github.com/opentidehq/opentide/issues/4724)). When a rule found by its marker answered not found, the next deploy on the same connection created another; it now lists the tenant again. Exabeam compares rule ids whatever their case.
