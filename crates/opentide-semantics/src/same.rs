@@ -28,6 +28,7 @@ macro_rules! same {
 
         $(#[$doc])*
         #[verifier::spinoff_prover]
+        #[verifier::rlimit(20)]
         pub proof fn $lemma($r: Readers, $q: Readers, $j: Json)
             requires
                 is_plain($j),

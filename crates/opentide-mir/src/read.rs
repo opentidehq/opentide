@@ -110,6 +110,48 @@ fn code(s: &[char], at: usize) -> Option<u32> {
     }
 }
 
+/// The character that a `\u` and its digits write, two of them past `U+FFFF`,
+/// and where it ends; `at` is at the `u`.
+#[verus_spec(r =>
+    requires
+        at < s@.len(),
+        s@[at as int] == 'u',
+    ensures
+        r is Some <==> escape(s@.skip(at as int)) is Some,
+        r matches Some((c, end)) ==> at < end <= s@.len()
+            && escape(s@.skip(at as int)) == Some((c, (end - at) as nat)),
+)]
+fn by_number(s: &[char], at: usize) -> Option<(char, usize)> {
+    proof! {
+        let rest = s@.skip(at as int);
+        assert(rest.skip(1) =~= s@.skip(at as int + 1));
+        if at + 5 <= s@.len() {
+            assert(rest.skip(5) =~= s@.skip(at as int + 5));
+        }
+        if at + 7 <= s@.len() {
+            assert(rest.skip(7) =~= s@.skip(at as int + 7));
+            let two = rest.skip(5).take(2);
+            assert(two =~= seq![s@[at as int + 5], s@[at as int + 6]]);
+            assert(two[0] == s@[at as int + 5] && two[1] == s@[at as int + 6]);
+            assert(seq!['\\', 'u'][0] == '\\' && seq!['\\', 'u'][1] == 'u');
+        }
+    }
+    let room = s.len() - at;
+    let high = code(s, at + 1)?;
+    if !(0xd800..0xe000).contains(&high) {
+        return Some((char::from_u32(high)?, at + 5));
+    }
+    if high >= 0xdc00 || room < 7 || s[at + 5] != '\\' || s[at + 6] != 'u' {
+        return None;
+    }
+    let low = code(s, at + 7)?;
+    if !(0xdc00..0xe000).contains(&low) {
+        return None;
+    }
+    let both = 0x1_0000 + 0x400 * (high - 0xd800) + (low - 0xdc00);
+    Some((char::from_u32(both)?, at + 11))
+}
+
 /// The character an escape writes, and where it ends; `at` is after the `\`.
 #[verus_spec(r =>
     requires
@@ -132,35 +174,7 @@ fn escaped(s: &[char], at: usize) -> Option<(char, usize)> {
         'n' => '\n',
         'r' => '\r',
         't' => '\t',
-        'u' => {
-            proof! {
-                let rest = s@.skip(at as int);
-                assert(rest.skip(1) =~= s@.skip(at as int + 1));
-                if at + 5 <= s@.len() {
-                    assert(rest.skip(5) =~= s@.skip(at as int + 5));
-                }
-                if at + 7 <= s@.len() {
-                    assert(rest.skip(7) =~= s@.skip(at as int + 7));
-                    let two = rest.skip(5).take(2);
-                    assert(two =~= seq![s@[at as int + 5], s@[at as int + 6]]);
-                    assert(two[0] == s@[at as int + 5] && two[1] == s@[at as int + 6]);
-                    assert(seq!['\\', 'u'][0] == '\\' && seq!['\\', 'u'][1] == 'u');
-                }
-            }
-            let high = code(s, at + 1)?;
-            if !(0xd800..0xe000).contains(&high) {
-                return Some((char::from_u32(high)?, at + 5));
-            }
-            if high >= 0xdc00 || s.len() - at < 7 || s[at + 5] != '\\' || s[at + 6] != 'u' {
-                return None;
-            }
-            let low = code(s, at + 7)?;
-            if !(0xdc00..0xe000).contains(&low) {
-                return None;
-            }
-            let both = 0x1_0000 + 0x400 * (high - 0xd800) + (low - 0xdc00);
-            return Some((char::from_u32(both)?, at + 11));
-        }
+        'u' => return by_number(s, at),
         _ => return None,
     };
     Some((simple, at + 1))
@@ -697,6 +711,7 @@ fn fraction(s: &[char], at: usize) -> usize {
 /// their end; and the end of it all, with a fraction and an exponent.
 // rlimit(30): five texts cut from one, each a `skip` or `take` of another.
 #[verus_verify(spinoff_prover, rlimit(30))]
+#[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
     requires
         at <= s@.len(),

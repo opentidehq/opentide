@@ -816,6 +816,7 @@ proof fn lemma_fed(m: Module, e: Env, run: Run, p: Plan)
 
 /// A filter whose predicate is true of no row, at one place.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(20)]
 proof fn lemma_filter_at(w: World, p: Plan, at: Scope)
     requires
         p matches Plan::Filter { condition, .. } && forall|at: Scope| #[trigger]
@@ -880,6 +881,7 @@ proof fn lemma_filter(m: Module, e: Env, run: Run, p: Plan)
 
 /// One table without rows, of one input.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(20)]
 proof fn lemma_tables(w: World, of: Seq<Plan>, at: Scope)
     requires
         of.len() == 1,
@@ -943,6 +945,7 @@ proof fn lemma_answered(
 
 /// A `union` of one, at one place.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(20)]
 proof fn lemma_union_at(w: World, p: Plan, at: Scope)
     requires
         p matches Plan::Union { inputs, .. } && inputs.len() == 1 && none(
@@ -990,6 +993,7 @@ proof fn lemma_union_at(w: World, p: Plan, at: Scope)
 
 /// A box that answers row by row, at one place.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(20)]
 proof fn lemma_box_at(w: World, p: Plan, at: Scope)
     requires
         p matches Plan::Opaque { inputs, rows, .. } && inputs.len() == 1 && !(rows is Any) && none(
@@ -1202,6 +1206,7 @@ proof fn lemma_apply(m: Module, e: Env, run: Run, p: Plan)
 
 /// The steps of a sequence are there as they are written.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(20)]
 proof fn lemma_steps(w: World, of: Seq<Step>, at: Scope, k: int)
     requires
         0 <= k < of.len(),
@@ -1271,6 +1276,7 @@ proof fn lemma_sequence_of(
 
 /// A sequence, on a wanted step, at one place.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(20)]
 proof fn lemma_sequence_at(w: World, p: Plan, at: Scope, k: int)
     requires
         p matches Plan::Sequence { steps, .. } && 0 <= k < steps.len() && !steps[k].forbid && none(
@@ -1353,6 +1359,7 @@ proof fn lemma_sequence(m: Module, e: Env, run: Run, p: Plan, k: int)
 
 /// A `ref`, on the plan it names, at one place.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(20)]
 proof fn lemma_ref_at(w: World, plan: Text, at: Scope)
     requires
         w.module.plans.contains_key(plan),

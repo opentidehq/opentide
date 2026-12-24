@@ -250,6 +250,7 @@ fn typed(s: &str, kind: &str) -> Option<Value> {
 
 /// The value of `{"const": v}`, with `"type"` for a time, a duration, an
 /// address and a double.
+#[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
     requires
         sound(*j),

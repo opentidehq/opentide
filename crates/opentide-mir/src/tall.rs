@@ -333,6 +333,7 @@ proof fn lemma_steps(of: Seq<Step>)
 }
 
 #[verifier::spinoff_prover]
+#[verifier::rlimit(20)]
 proof fn lemma_plan(p: Plan)
     ensures
         finite(Part::Plan(p)),

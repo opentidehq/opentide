@@ -689,6 +689,22 @@ pub open spec fn time_of(found: Found, latest: bool) -> Value {
     crate::function::extreme(found.map_values(|r: Entry| r.at), latest)
 }
 
+/// The rows of some occurrences: each step's columns, "and `first` and `last`,
+/// the times of its first and last row".
+pub open spec fn rows_of(x: Search, found: Seq<Found>, n: nat) -> Table {
+    found.map_values(
+        |f: Found|
+            Tuple {
+                row: with(
+                    with(output(x, f, n), "first"@, time_of(f, false)),
+                    "last"@,
+                    time_of(f, true),
+                ),
+                behind: behind(f.map_values(|r: Entry| r.tuple)),
+            },
+    )
+}
+
 /// "One row per occurrence."
 pub open spec fn sequence(e: Env, s: SequenceOf, run: Run, at: Scope) -> Fate<Table> {
     let tables = each(
@@ -741,19 +757,7 @@ pub open spec fn sequence(e: Env, s: SequenceOf, run: Run, at: Scope) -> Fate<Ta
             };
             match found {
                 Err(stop) => Err(stop),
-                Ok(found) => Ok(
-                    found.map_values(
-                        |f: Found|
-                            Tuple {
-                                row: with(
-                                    with(output(x, f, s.steps.len()), "first"@, time_of(f, false)),
-                                    "last"@,
-                                    time_of(f, true),
-                                ),
-                                behind: behind(f.map_values(|r: Entry| r.tuple)),
-                            },
-                    ),
-                ),
+                Ok(found) => Ok(rows_of(x, found, s.steps.len())),
             }
         },
     }

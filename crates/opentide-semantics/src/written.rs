@@ -405,6 +405,7 @@ proof fn lemma_power(sign: char, power: Text, rest: Text)
 
 /// The digits of a `real` with a point among them are the parts of a number.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(20)]
 proof fn lemma_laid_out(minus: bool, digits: Text, point: int) -> (r: (Text, Text, char, Text))
     requires
         are_digits(digits),

@@ -23,6 +23,7 @@ with it.
 | `module`, `words` | a module, with every default filled in |
 | `part`, `given`, `formed` | the parts of a module: `position`, `well_formed` (every name a term reads is given), `admits`, `extends` |
 | `spent`, `unfilled`, `strict` | the theorem that an empty position is strict: `position_is_strict` (M7) |
+| `each`, `backed`, `filled`, `brought`, `provenance` | the sources whose events may stand behind a plan's rows, `provenance`, and the theorem that no others do, `provenance_is_right` (M5) |
 | `grammar`, `json`, `form`, `canonical` | the JSON a text writes, the module it is, its canonical form |
 
 ## Invariants
