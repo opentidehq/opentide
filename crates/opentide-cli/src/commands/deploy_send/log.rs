@@ -1,6 +1,7 @@
 //! The record phase of a run: each rule's result, the counts and summary
 //! the result carries, and the log printed on stderr as rules finish.
 
+use super::verdict::RowStatus;
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -26,7 +27,7 @@ pub(super) struct RuleResult {
     pub(super) tenant: Option<String>,
     pub(super) id: String,
     pub(super) name: String,
-    pub(super) status: &'static str,
+    pub(super) status: RowStatus,
     pub(super) action: Option<String>,
     pub(super) seconds: Option<f64>,
     pub(super) error: Option<String>,
@@ -114,7 +115,7 @@ impl RuleResult {
             tenant: tenant.map(str::to_owned),
             id: id.to_owned(),
             name: name.to_owned(),
-            status: "deployed",
+            status: RowStatus::Deployed,
             action: None,
             seconds: None,
             error: None,
@@ -136,8 +137,8 @@ impl RuleResult {
 
     /// Records a failure the deployer reports without raising (`fail`).
     pub(super) fn fail(&mut self, error: &str) {
-        if self.status != "failed" {
-            self.status = "failed";
+        if self.status != RowStatus::Failed {
+            self.status = RowStatus::Failed;
             self.error = Some(bounded(error));
         }
     }
@@ -150,8 +151,8 @@ impl RuleResult {
 
     /// Records that the engine chose not to send it (`skip`).
     pub(super) fn skip(&mut self, reason: &str) {
-        if self.status != "failed" {
-            self.status = "skipped";
+        if self.status != RowStatus::Failed {
+            self.status = RowStatus::Skipped;
             self.reason = Some(reason.to_owned());
         }
     }
@@ -164,7 +165,7 @@ impl RuleResult {
             ("tenant", text(&self.tenant)),
             ("id", Json::str(&self.id)),
             ("name", Json::str(&self.name)),
-            ("status", Json::str(self.status)),
+            ("status", Json::str(self.status.as_str())),
             ("action", text(&self.action)),
             (
                 "seconds",
@@ -245,20 +246,20 @@ pub(super) fn bounded(text: &str) -> String {
 
 /// `2 deployed, 1 failed, 88 not attempted` (`counts_text`).
 pub(super) fn counts_text(results: &[&RuleResult]) -> String {
-    let count = |status: &str| {
+    let count = |status: RowStatus| {
         results
             .iter()
             .filter(|result| result.status == status)
             .count()
     };
     let mut parts = vec![
-        format!("{} deployed", count("deployed")),
-        format!("{} failed", count("failed")),
+        format!("{} deployed", count(RowStatus::Deployed)),
+        format!("{} failed", count(RowStatus::Failed)),
     ];
-    if count("skipped") > 0 {
-        parts.push(format!("{} skipped", count("skipped")));
+    if count(RowStatus::Skipped) > 0 {
+        parts.push(format!("{} skipped", count(RowStatus::Skipped)));
     }
-    parts.push(format!("{} not attempted", count("not_attempted")));
+    parts.push(format!("{} not attempted", count(RowStatus::NotAttempted)));
     parts.join(", ")
 }
 
@@ -270,13 +271,13 @@ fn run_counts(results: &[RuleResult]) -> IndexMap<&'static str, usize> {
         counts.insert(key, 0);
     }
     for result in results {
-        let key = if result.status == "deployed" {
+        let key = if result.status == RowStatus::Deployed {
             let action = result.action.as_deref().unwrap_or("upsert");
             DONE.iter()
                 .find(|(name, _)| *name == action)
                 .map_or("upsert", |(name, _)| *name)
         } else {
-            result.status
+            result.status.as_str()
         };
         *counts.entry(key).or_default() += 1;
     }
@@ -350,7 +351,10 @@ pub(super) fn outcome_message(results: &[RuleResult], seconds: f64, failed: bool
     if counts["skipped"] > 0 {
         done.push(format!("{} skipped", counts["skipped"]));
     }
-    let sent: Vec<&RuleResult> = results.iter().filter(|r| r.status == "deployed").collect();
+    let sent: Vec<&RuleResult> = results
+        .iter()
+        .filter(|r| r.status == RowStatus::Deployed)
+        .collect();
     let mut tenants: Vec<(&str, &str)> = sent
         .iter()
         .filter_map(|r| {
@@ -502,7 +506,7 @@ impl<'l> DeployLog<'l> {
         // reported not attempted when the tenant failed; what the tenant
         // did with it takes that row's place.
         let unreached = self.results.iter().position(|kept| {
-            kept.status == "not_attempted"
+            kept.status == RowStatus::NotAttempted
                 && kept.platform == result.platform
                 && kept.tenant == result.tenant
                 && kept.id == result.id
@@ -528,7 +532,7 @@ impl<'l> DeployLog<'l> {
             ("platform", Json::str(&result.platform)),
             ("tenant", text(&result.tenant)),
             ("id", Json::str(&result.id)),
-            ("status", Json::str(result.status)),
+            ("status", Json::str(result.status.as_str())),
             ("action", text(&result.action)),
             ("reason", text(&result.reason)),
             ("error", text(&result.error)),
@@ -566,7 +570,7 @@ impl<'l> DeployLog<'l> {
         error: &str,
     ) {
         let mut result = RuleResult::new(platform, Some(tenant), id, name);
-        result.status = "failed";
+        result.status = RowStatus::Failed;
         result.error = Some(bounded(error));
         result.seconds = Some(0.0);
         self.finished(result);
@@ -582,7 +586,7 @@ impl<'l> DeployLog<'l> {
         reason: &str,
     ) {
         let mut result = RuleResult::new(platform, Some(tenant), id, name);
-        result.status = "skipped";
+        result.status = RowStatus::Skipped;
         result.reason = Some(reason.to_owned());
         result.seconds = Some(0.0);
         self.finished(result);
@@ -593,7 +597,7 @@ impl<'l> DeployLog<'l> {
         self.results.iter().any(|result| {
             result.platform == platform
                 && result.tenant.as_deref() == Some(tenant)
-                && result.status == "deployed"
+                && result.status == RowStatus::Deployed
         })
     }
 
@@ -601,7 +605,7 @@ impl<'l> DeployLog<'l> {
     /// sent, with no tenant.
     pub(super) fn unrouted(&mut self, platform: &str, id: &str, name: &str, reason: &str) {
         let mut result = RuleResult::new(platform, None, id, name);
-        result.status = "skipped";
+        result.status = RowStatus::Skipped;
         result.reason = Some(reason.to_owned());
         result.seconds = Some(0.0);
         self.finished(result);
@@ -636,15 +640,19 @@ impl<'l> DeployLog<'l> {
             self.results.extend(added);
             return;
         }
-        if mine.iter().any(|result| result.status == "failed") {
-            self.unreached(Some(platform), "not_attempted", NOT_ATTEMPTED);
+        if mine.iter().any(|result| result.status == RowStatus::Failed) {
+            self.unreached(Some(platform), RowStatus::NotAttempted, NOT_ATTEMPTED);
         } else {
-            self.unreached(Some(platform), "skipped", "not reported by the engine");
+            self.unreached(
+                Some(platform),
+                RowStatus::Skipped,
+                "not reported by the engine",
+            );
         }
     }
 
     /// Reports each planned rule that has no result (`unreached`).
-    pub(super) fn unreached(&mut self, platform: Option<&str>, status: &'static str, reason: &str) {
+    pub(super) fn unreached(&mut self, platform: Option<&str>, status: RowStatus, reason: &str) {
         self.unreached_where(platform, None, status, reason);
     }
 
@@ -653,7 +661,7 @@ impl<'l> DeployLog<'l> {
         &mut self,
         platform: &str,
         tenant: &str,
-        status: &'static str,
+        status: RowStatus,
         reason: &str,
     ) {
         self.unreached_where(Some(platform), Some(tenant), status, reason);
@@ -665,7 +673,7 @@ impl<'l> DeployLog<'l> {
         &mut self,
         platform: Option<&str>,
         tenant: Option<&str>,
-        status: &'static str,
+        status: RowStatus,
         reason: &str,
     ) {
         let done: Vec<(String, String)> = self
@@ -775,7 +783,7 @@ impl<'l> DeployLog<'l> {
         };
         self.lines.line(
             &result_line(result, index, total, name_width, width),
-            result.status == "failed",
+            result.status == RowStatus::Failed,
         );
     }
 }
@@ -801,12 +809,12 @@ pub(super) fn header_line(platform: &str, tenant: Option<&str>, rules: Option<us
 /// What a finished rule is called (`verb`).
 pub(super) fn verb(result: &RuleResult) -> &'static str {
     match result.status {
-        "deployed" => VERBS
+        RowStatus::Deployed => VERBS
             .iter()
             .find(|(action, _)| Some(*action) == result.action.as_deref())
             .map_or("deployed", |(_, verb)| verb),
-        "skipped" | "not_attempted" => "skipped",
-        _ => "failed",
+        RowStatus::Skipped | RowStatus::NotAttempted => "skipped",
+        RowStatus::Failed => "failed",
     }
 }
 
@@ -819,8 +827,8 @@ pub(super) fn result_line(
     width: Option<usize>,
 ) -> Text {
     let digits = total.to_string().len();
-    let failed = result.status == "failed";
-    let skipped = matches!(result.status, "skipped" | "not_attempted");
+    let failed = result.status == RowStatus::Failed;
+    let skipped = matches!(result.status, RowStatus::Skipped | RowStatus::NotAttempted);
     let mark = if failed {
         glyphs::FAILED
     } else if skipped {
@@ -961,14 +969,17 @@ mod settle_tests {
         let plan = LogPlan::new(&[change("a", "upsert"), change("b", "delete")]);
         let mut log = DeployLog::new(&lines, &plan);
         log.settle("splunk");
-        let rows: Vec<(&str, Option<&str>)> = log
+        let rows: Vec<(RowStatus, Option<&str>)> = log
             .results
             .iter()
             .map(|result| (result.status, result.action.as_deref()))
             .collect();
         assert_eq!(
             rows,
-            [("deployed", Some("upsert")), ("deployed", Some("delete"))]
+            [
+                (RowStatus::Deployed, Some("upsert")),
+                (RowStatus::Deployed, Some("delete"))
+            ]
         );
         let events = events(&sink);
         assert_eq!(events.len(), 2);
@@ -992,14 +1003,14 @@ mod settle_tests {
         let plan = LogPlan::new(&[change("a", "create")]);
         let mut log = DeployLog::new(&lines, &plan);
         let mut unreached = RuleResult::new("splunk", Some("lab"), "a", "Rule a");
-        unreached.status = "not_attempted";
+        unreached.status = RowStatus::NotAttempted;
         log.finished(unreached);
         log.finished(RuleResult::new("sentinel", Some("lab"), "a", "Rule a"));
         log.finished(RuleResult::new("splunk", Some("prod"), "a", "Rule a"));
         log.finished(RuleResult::new("splunk", Some("lab"), "b", "Rule b"));
         assert_eq!(log.results.len(), 4);
         log.finished(RuleResult::new("splunk", Some("lab"), "a", "Rule a"));
-        let rows: Vec<(&str, Option<&str>, &str, &str)> = log
+        let rows: Vec<(&str, Option<&str>, &str, RowStatus)> = log
             .results
             .iter()
             .map(|result| {
@@ -1014,10 +1025,10 @@ mod settle_tests {
         assert_eq!(
             rows,
             [
-                ("splunk", Some("lab"), "a", "deployed"),
-                ("sentinel", Some("lab"), "a", "deployed"),
-                ("splunk", Some("prod"), "a", "deployed"),
-                ("splunk", Some("lab"), "b", "deployed"),
+                ("splunk", Some("lab"), "a", RowStatus::Deployed),
+                ("sentinel", Some("lab"), "a", RowStatus::Deployed),
+                ("splunk", Some("prod"), "a", RowStatus::Deployed),
+                ("splunk", Some("lab"), "b", RowStatus::Deployed),
             ]
         );
         // The sentinel row was never not attempted: a second one is its own.
@@ -1029,13 +1040,16 @@ mod settle_tests {
     /// attempted; without one, they are skipped: each with its event.
     #[test]
     fn the_rules_a_platform_did_not_report_are_unreached_with_their_events() {
-        for (status, unreached) in [("failed", "not_attempted"), ("deployed", "skipped")] {
+        for (status, unreached) in [
+            (RowStatus::Failed, RowStatus::NotAttempted),
+            (RowStatus::Deployed, RowStatus::Skipped),
+        ] {
             let sink = Sink::default();
             let lines = lines(&sink);
             let plan = LogPlan::new(&[change("a", "create"), change("b", "create")]);
             let mut log = DeployLog::new(&lines, &plan);
             let mut first = RuleResult::new("splunk", Some("lab"), "a", "Rule a");
-            if status == "failed" {
+            if status == RowStatus::Failed {
                 first.fail("refused");
             }
             log.finished(first);
@@ -1043,10 +1057,10 @@ mod settle_tests {
             assert_eq!(log.results.len(), 2);
             assert_eq!(log.results[1].status, unreached);
             let events = events(&sink);
-            assert_eq!(events.len(), 2, "{status}");
+            assert_eq!(events.len(), 2, "{status:?}");
             assert_eq!(
                 events[1].get("status").and_then(Json::as_str),
-                Some(unreached)
+                Some(unreached.as_str())
             );
             assert!(events[1].get("reason").and_then(Json::as_str).is_some());
         }

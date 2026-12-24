@@ -2,6 +2,7 @@
 //! was sent to; the result it builds either way.
 
 use super::super::result::{CommandResult, ExitCode, Status};
+use super::verdict::{RowStatus, run_failed};
 use super::{
     Raised, RuleResult, Sender, TenantCause, Unusable, bounded, failed, failures, more_failures,
     outcome_message,
@@ -23,7 +24,7 @@ pub(super) fn stopped_by(
     // refused before it on the same platform is not the culprit).
     let culprit = results.iter().rev().find(|result| {
         result.platform == system
-            && result.status == "failed"
+            && result.status == RowStatus::Failed
             && result.error.as_deref() == Some(raised.describe().as_str())
     });
     if culprit.is_some() {
@@ -77,8 +78,11 @@ pub(super) fn ending(
     refused_rules: &[String],
     seconds: f64,
 ) -> CommandResult {
-    let outcome_failed = sender.failed || refused;
-    let any_failed = results.iter().any(|result| result.status == "failed");
+    let rows: Vec<RowStatus> = results.iter().map(|result| result.status).collect();
+    let outcome_failed = run_failed(sender.failed, refused, sender.failures.len(), &rows);
+    let any_failed = results
+        .iter()
+        .any(|result| result.status == RowStatus::Failed);
     let failures = failures(results, &sender.failures, refused_rules);
     // No rule failed: the first tenant or platform that could not deploy
     // says why the run failed.

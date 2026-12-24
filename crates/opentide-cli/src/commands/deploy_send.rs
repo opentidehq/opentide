@@ -37,6 +37,7 @@ use opentide_workspace::state::fold::ProductionCopy;
 use opentide_workspace::{OsFs, Workspace};
 use tokio_util::sync::CancellationToken;
 
+use self::verdict::RowStatus;
 use super::Report;
 use super::deploy_retire;
 use super::deploy_state::{self, StateError};
@@ -65,6 +66,7 @@ mod fold_named;
 mod google_secops;
 mod graylog;
 mod log;
+mod phases;
 mod planning;
 mod plugin;
 mod raised;
@@ -80,6 +82,7 @@ mod splunk_macros;
 mod splunk_rename;
 mod sysdig;
 mod tenant;
+mod verdict;
 mod verify;
 
 pub(crate) use derived::Tip;
@@ -1973,7 +1976,7 @@ impl<'c> Sender<'_, 'c> {
         log.unreached_on(
             platform,
             tenant,
-            "not_attempted",
+            RowStatus::NotAttempted,
             &format!("not attempted: tenant {tenant} failed"),
         );
     }
@@ -2045,7 +2048,7 @@ impl<'c> Sender<'_, 'c> {
         log.unreached_on(
             platform,
             tenant,
-            "not_attempted",
+            RowStatus::NotAttempted,
             &format!("not attempted: tenant {tenant} failed"),
         );
     }
@@ -2771,7 +2774,7 @@ mod tests {
         }
     }
 
-    fn result(status: &'static str, action: &str, tenant: Option<&str>, id: &str) -> RuleResult {
+    fn result(status: RowStatus, action: &str, tenant: Option<&str>, id: &str) -> RuleResult {
         let mut result = RuleResult::new("elastic", tenant, id, "Rule");
         result.status = status;
         result.action = Some(action.to_owned());
@@ -2784,7 +2787,7 @@ mod tests {
     #[test]
     fn the_outcome_line_counts_macros_and_definitions_apart_from_rules() {
         let splunk_macro = |tenant: &str, id: &str| {
-            let mut row = result("deployed", "create", Some(tenant), id);
+            let mut row = result(RowStatus::Deployed, "create", Some(tenant), id);
             row.splunk_macro = Some(log::MacroRow {
                 app: "search".to_owned(),
                 arity: 0,
@@ -2793,7 +2796,7 @@ mod tests {
             row
         };
         let definition = |id: &str| {
-            let mut row = result("deployed", "update", Some("t"), id);
+            let mut row = result(RowStatus::Deployed, "update", Some("t"), id);
             row.definition = Some(log::Definition {
                 kind: "list",
                 append: false,
@@ -2801,7 +2804,7 @@ mod tests {
             });
             row
         };
-        let rule = result("deployed", "upsert", Some("t"), "r");
+        let rule = result(RowStatus::Deployed, "upsert", Some("t"), "r");
         let line = |results: &[RuleResult]| outcome_message(results, 0.0, false);
         assert_eq!(
             line(&[
@@ -2833,17 +2836,17 @@ mod tests {
         // A macro that failed is not applied; a run that applied nothing
         // still says so in rules.
         let mut failed = splunk_macro("t", "splunk_macro/search/a");
-        failed.status = "failed";
+        failed.status = RowStatus::Failed;
         assert!(line(&[failed]).starts_with("Applied 0 rules to 0 tenants · "));
     }
 
     #[test]
     fn the_outcome_line_counts_what_was_sent() {
         let results = vec![
-            result("deployed", "create", Some("t"), "a"),
-            result("deployed", "upsert", Some("t"), "b"),
-            result("failed", "upsert", Some("t"), "c"),
-            result("not_attempted", "upsert", Some("t"), "d"),
+            result(RowStatus::Deployed, "create", Some("t"), "a"),
+            result(RowStatus::Deployed, "upsert", Some("t"), "b"),
+            result(RowStatus::Failed, "upsert", Some("t"), "c"),
+            result(RowStatus::NotAttempted, "upsert", Some("t"), "d"),
         ];
         assert_eq!(
             outcome_message(&results, 1.25, false),
@@ -2934,18 +2937,18 @@ mod tests {
 
     #[test]
     fn a_rule_line_pads_its_name_and_counts_its_place() {
-        let mut ok = result("deployed", "update", Some("t"), "a");
+        let mut ok = result(RowStatus::Deployed, "update", Some("t"), "a");
         ok.name = "Short".into();
         assert_eq!(
             result_line(&ok, 2, 10, 8, None).as_plain(),
             "  [ 2/10] ✓ updated   Short     0.0s"
         );
-        let mut failed = result("failed", "upsert", Some("t"), "a");
+        let mut failed = result(RowStatus::Failed, "upsert", Some("t"), "a");
         failed.error =
             Some("one two three four five six seven eight nine ten eleven twelve".into());
         let wrapped = result_line(&failed, 1, 1, 4, Some(40)).as_plain();
         assert!(wrapped.contains('\n'), "{wrapped}");
-        let skipped = result("not_attempted", "upsert", None, "b");
+        let skipped = result(RowStatus::NotAttempted, "upsert", None, "b");
         assert_eq!(verb(&skipped), "skipped");
         assert_eq!(
             header_line("sentinel", Some("prod"), Some(2)).as_plain(),

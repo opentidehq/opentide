@@ -1,6 +1,7 @@
 //! Graylog's sender: the [`Sender`] methods that deploy
 //! the rules of `--platform graylog`.
 
+use super::verdict::RowStatus;
 use opentide_connectors::ConnectorError;
 use opentide_connectors::connector::{DeployFailure, DeployRequest, Operation, TenantState};
 use opentide_connectors::tenant_codes;
@@ -63,7 +64,7 @@ impl Sender<'_, '_> {
                 log.unreached_on(
                     PLATFORM,
                     &tenant,
-                    "not_attempted",
+                    RowStatus::NotAttempted,
                     &format!("not attempted: tenant {tenant} failed"),
                 );
                 tracing::error!(
@@ -83,7 +84,7 @@ impl Sender<'_, '_> {
                 log.unreached_on(
                     PLATFORM,
                     &tenant,
-                    "not_attempted",
+                    RowStatus::NotAttempted,
                     &format!("not attempted: tenant {tenant} failed"),
                 );
                 tracing::error!(

@@ -1,6 +1,7 @@
 //! Exabeam New-Scale SIEM's sender: the [`Sender`]
 //! methods that deploy the rules of `--platform exabeam`.
 
+use super::verdict::RowStatus;
 use opentide_connectors::connector::{DeployError, DeployFailure, Deployer, TenantContext};
 
 use super::{
@@ -67,7 +68,7 @@ impl Sender<'_, '_> {
             log.unreached_on(
                 platform,
                 &tenant,
-                "not_attempted",
+                RowStatus::NotAttempted,
                 &format!("not attempted: tenant {tenant} failed"),
             );
             return Ok(());
