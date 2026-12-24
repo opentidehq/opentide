@@ -32,10 +32,11 @@ pub(crate) fn input<'s>(source: &'s str, index_at: &[TextSize], grammar: Grammar
     Input::new(source, lex_kql_indexing(source, index_at), grammar)
 }
 
-/// [`lex_kql`], reading the brackets that open at `index_at` (sorted) as an index
-/// (`[`, a string, `]`), never as a quoted name: where the parser found a
-/// quoted name right after an expression, which the old grammar read as
-/// `step['x']`. A hyphen keyword that starts at one of `index_at` is split
+/// [`lex_kql`], reading the brackets that open at `index_at` (sorted) the
+/// other way: as an index (`[`, a string, `]`) where it reads a quoted name
+/// and the parser found that right after an expression, which the old grammar
+/// read as `step['x']`; as a quoted name after a value, where the parser
+/// wants a name (`parse a with "x" ['b']`, #4879). A hyphen keyword that starts at one of `index_at` is split
 /// into names and a minus: where the parser found it starting an expression
 /// (`count(project-away)`), as the old grammar read it.
 #[verus_spec(r => ensures tiled(r@, source.spec_bytes()))]

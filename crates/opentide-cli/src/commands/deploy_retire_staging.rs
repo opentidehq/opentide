@@ -609,19 +609,14 @@ const INFLIGHT: &str = ".opentide/inflight";
 /// The record files of the workspace at *root*, in name order.
 fn record_paths(root: &Path) -> Result<Vec<std::path::PathBuf>, String> {
     let dir = record_dir(root);
-    let entries = match std::fs::read_dir(&dir) {
+    let entries = match opentide_workspace::fs::list(&dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(format!("{} could not be read ({error})", dir.display())),
     };
     let mut paths: Vec<_> = entries
-        .map(|entry| {
-            entry
-                .map(|entry| entry.path())
-                .map_err(|error| format!("{} could not be read ({error})", dir.display()))
-        })
-        .collect::<Result<Vec<_>, _>>()?
         .into_iter()
+        .map(opentide_workspace::fs::Listed::into_path)
         .filter(|path| {
             path.is_file()
                 && path
@@ -792,15 +787,13 @@ fn read_all(
 /// The folder cannot be listed: a shard left out would bind nothing.
 fn shard_uuids(root: &Path) -> Result<Vec<String>, String> {
     let dir = state_dir(root);
-    let entries = match std::fs::read_dir(&dir) {
+    let entries = match opentide_workspace::fs::list(&dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(format!("{} could not be read ({error})", dir.display())),
     };
     let mut uuids = Vec::new();
     for entry in entries {
-        let entry =
-            entry.map_err(|error| format!("{} could not be read ({error})", dir.display()))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some(stem) = name.len().checked_sub(".json".len()).and_then(|cut| {
             name.get(cut..)

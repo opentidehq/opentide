@@ -6,6 +6,6 @@ of `valid/` holds a `module`, an environment and what the module means in it; ea
 `invalid/` holds a `module` and, in `says`, what the reference check
 (`scripts/mir_reference.py`) says of it. `crates/opentide-mir/tests/fixtures.rs` runs them.
 
-`scripts/mir_reference.py` and `schemas/mir.1.0.schema.json` are the specification's own, copied from
-opentidehq/specifications at 12509ed (specifications#400) with their paths kept, because the one reads the other.
-`crates/opentide-lower/tests/common/` runs lowered queries on it until `opentide-mir` evaluates.
+`scripts/mir_reference.py` is the specification's own, copied from opentidehq/specifications at febe7c0.
+`crates/opentide-lower/tests/common/` runs lowered queries on its `evaluate` until `opentide-mir`
+has one. Its `check` is not called here, so its schema is not copied.

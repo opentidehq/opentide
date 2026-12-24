@@ -14,7 +14,7 @@ mod scratch;
 pub use scratch::Scratch;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError, RwLock};
@@ -334,15 +334,134 @@ pub fn check_file_len(len: u64) -> io::Result<()> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
+/// An entry of a folder on disk, as [`list`] and [`walk`] give it. What it is
+/// is said of the entry itself: a link is a link, whatever it leads to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    path: PathBuf,
+    name: OsString,
+    kind: ListedKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListedKind {
+    Dir,
+    File,
+    Symlink,
+    Other,
+}
+
+impl Listed {
+    /// The folder's path, as it was given, and the entry's name.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// [`path`](Self::path), owned.
+    #[must_use]
+    pub fn into_path(self) -> PathBuf {
+        self.path
+    }
+
+    /// The entry's name.
+    #[must_use]
+    pub fn file_name(&self) -> &OsStr {
+        &self.name
+    }
+
+    /// A folder, not a link to one.
+    #[must_use]
+    pub fn is_dir(&self) -> bool {
+        self.kind == ListedKind::Dir
+    }
+
+    /// A file, not a link to one.
+    #[must_use]
+    pub fn is_file(&self) -> bool {
+        self.kind == ListedKind::File
+    }
+
+    /// A symbolic link.
+    #[must_use]
+    pub fn is_symlink(&self) -> bool {
+        self.kind == ListedKind::Symlink
+    }
+}
+
+/// The entries of the folder at `path` on disk, sorted by name. What lists a
+/// folder without a [`FileSystem`] uses this, never `std::fs::read_dir` nor
+/// `walkdir`: they panic under VS Code's WASI host (#4885, #4909).
+///
+/// # Errors
+///
+/// The folder, or one of its entries, cannot be read.
+pub fn list(path: &Path) -> io::Result<Vec<Listed>> {
+    let mut entries: Vec<Listed> = listed(path)?
+        .into_iter()
+        .map(|(name, file_type)| {
+            let path = path.join(&name);
+            let kind = if file_type.is_symlink() {
+                ListedKind::Symlink
+            } else if file_type.is_dir() {
+                ListedKind::Dir
+            } else if file_type.is_file() {
+                ListedKind::File
+            } else {
+                // A type the host's listing did not say: look, as
+                // [`OsFs::read_dir`] does.
+                match std::fs::symlink_metadata(&path).map(|metadata| metadata.file_type()) {
+                    Ok(looked) if looked.is_symlink() => ListedKind::Symlink,
+                    Ok(looked) if looked.is_dir() => ListedKind::Dir,
+                    Ok(looked) if looked.is_file() => ListedKind::File,
+                    _ => ListedKind::Other,
+                }
+            };
+            Listed { path, name, kind }
+        })
+        .collect();
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(entries)
+}
+
+/// Every entry below the folder at `path` on disk, at any depth: each folder
+/// before what it holds, sorted by name. A link is not followed, and a folder
+/// that cannot be read holds nothing.
+#[must_use]
+pub fn walk(path: &Path) -> Vec<Listed> {
+    let children = |path: &Path| list(path).unwrap_or_default().into_iter().rev();
+    let mut found = Vec::new();
+    // The next entry is the last one.
+    let mut left: Vec<Listed> = children(path).collect();
+    while let Some(entry) = left.pop() {
+        if entry.is_dir() {
+            left.extend(children(&entry.path));
+        }
+        found.push(entry);
+    }
+    found
+}
+
 /// The entries of the folder at `path`, and what the listing says each is.
 #[cfg(not(target_os = "wasi"))]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the one place that lists a folder; WASI has its own, below"
+)]
 fn listed(path: &Path) -> io::Result<Vec<(OsString, std::fs::FileType)>> {
-    std::fs::read_dir(path)?
-        .map(|entry| {
-            let entry = entry?;
-            Ok((entry.file_name(), entry.file_type()?))
-        })
-        .collect()
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(path)? {
+        let entry = entry?;
+        match entry.file_type() {
+            Ok(file_type) => entries.push((entry.file_name(), file_type)),
+            // Deleted since the listing named it, on a filesystem whose
+            // listing says no type. As this function's own error it would say
+            // that the whole folder is not there.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(entries)
 }
 
 /// The entries of the folder at `path`, and what the listing says each is.
@@ -1959,6 +2078,48 @@ mod tests {
         let target = dunce::canonicalize(root.join("real/rules/r.yaml")).unwrap();
         assert_eq!(fs.resolve(&root.join("twice/rules/l.yaml")), target);
         assert_eq!(fs.resolve(&root.join("real/up/r.yaml")), target);
+    }
+
+    /// [`walk`] names each folder before what it holds, siblings by name, and
+    /// a link as a link: one back up the tree is not entered. A folder that
+    /// is not there holds nothing, and [`list`] says why.
+    #[cfg(unix)]
+    #[test]
+    fn a_walk_is_in_order_and_follows_no_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("b/inner")).unwrap();
+        std::fs::write(root.join("b/inner/z.yaml"), "").unwrap();
+        std::fs::write(root.join("b/a.yaml"), "").unwrap();
+        std::fs::write(root.join("a.yaml"), "").unwrap();
+        std::os::unix::fs::symlink(root, root.join("b/up")).unwrap();
+        let kind = |entry: &Listed| match (entry.is_dir(), entry.is_file(), entry.is_symlink()) {
+            (true, false, false) => "folder",
+            (false, true, false) => "file",
+            (false, false, true) => "link",
+            _ => "other",
+        };
+        let entries = walk(root);
+        let walked: Vec<(&Path, &str)> = entries
+            .iter()
+            .map(|entry| (entry.path().strip_prefix(root).unwrap(), kind(entry)))
+            .collect();
+        assert_eq!(
+            walked,
+            [
+                (Path::new("a.yaml"), "file"),
+                (Path::new("b"), "folder"),
+                (Path::new("b/a.yaml"), "file"),
+                (Path::new("b/inner"), "folder"),
+                (Path::new("b/inner/z.yaml"), "file"),
+                (Path::new("b/up"), "link"),
+            ]
+        );
+        let names: Vec<&OsStr> = entries.iter().map(Listed::file_name).collect();
+        assert_eq!(names, ["a.yaml", "b", "a.yaml", "inner", "z.yaml", "up"]);
+        assert!(walk(&root.join("none")).is_empty());
+        let error = list(&root.join("none")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
     }
 
     /// A folder's entries say what each is without a call per entry, as

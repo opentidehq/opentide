@@ -578,10 +578,10 @@ pub fn workspace_redactor(workspaces: &[PathBuf], env: &Env) -> Redactor {
     for workspace in workspaces {
         let configurations = workspace.join(".opentide").join("configurations");
         let mut files: Vec<(PathBuf, bool)> = vec![(configurations.join("sharing.toml"), true)];
-        if let Ok(read) = std::fs::read_dir(configurations.join("platforms")) {
+        if let Ok(read) = opentide_workspace::fs::list(&configurations.join("platforms")) {
             let mut platforms: Vec<PathBuf> = read
-                .filter_map(Result::ok)
-                .map(|entry| entry.path())
+                .into_iter()
+                .map(opentide_workspace::fs::Listed::into_path)
                 .filter(|path| path.extension().is_some_and(|ext| ext == "toml"))
                 .collect();
             platforms.sort();

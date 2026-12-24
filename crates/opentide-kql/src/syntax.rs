@@ -218,6 +218,7 @@ opentide_parse::kinds! {
         SERIES_AGGREGATE,
         SERIES_DEFAULT,
         EVALUATE_OPERATOR,
+        EVALUATE_SCHEMA,
         DISTINCT_OPERATOR,
         RENDER_OPERATOR,
         RENDER_WITH,
@@ -398,6 +399,17 @@ pub(crate) const OPERATOR_WORDS: &[(&str, SyntaxKind)] = &[
 
 /// The kind of a word (or of a `!word`): its keyword or operator kind, else
 /// `None` for a name.
+/// The name a token gives: `['a b']` names `a b`, as `a` names `a` (#4879).
+/// Every reader of a name goes through here: the text of a bracketed name is
+/// not the name.
+pub fn name_text(token: &SyntaxToken) -> &str {
+    match token.kind() {
+        // A string names a table between a scope's `[` and `]`: `database("d").['T']`.
+        SyntaxKind::QUOTED_IDENT | SyntaxKind::STRING => crate::schema::unquote_name(token.text()),
+        _ => token.text(),
+    }
+}
+
 pub(crate) fn word_kind(text: &str) -> Option<SyntaxKind> {
     static WORDS: OnceLock<HashMap<&'static str, SyntaxKind>> = OnceLock::new();
     WORDS

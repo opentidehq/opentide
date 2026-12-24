@@ -418,8 +418,10 @@ def check(module: Any, what: str = "module") -> list[str]:
             if part.get("node") == "ref" and part["plan"] not in plans:
                 found.append(f"plans.{name}: no plan {part['plan']!r}")
             wanted = part.get("tokenizer") or []
-            for cut in wanted["open"] if isinstance(wanted, dict) else listed(wanted):
-                if cut not in {**TOKENIZERS, **module.get("tokenizers", {})} and wanted != {"open": "any"}:
+            if isinstance(wanted, dict):  # an open "any" names none
+                wanted = [] if wanted["open"] == "any" else wanted["open"]
+            for cut in listed(wanted):
+                if cut not in {**TOKENIZERS, **module.get("tokenizers", {})}:
                     found.append(f"plans.{name}: no tokenizer {cut!r}")
             if part.get("node") == "sequence" and part["pick"] == "pending":
                 found += [f"plans.{name}: pending needs {k}: {str(not v).lower()}" for k, v in (("in_order", False), ("reuse", True)) if part.get(k) is v]
@@ -784,7 +786,10 @@ class Run:
         if name == "size":
             return len(listed(value))
         if name == "list_distinct":
-            return list({key(v): v for v in reversed(listed(value))}.values())[::-1]
+            first: dict = {}
+            for v in listed(value):
+                first.setdefault(key(v), v)
+            return list(first.values())
         if name == "list_sort":
             return sorted(listed(value), key=key)
         if name == "list_sum":
@@ -1140,9 +1145,10 @@ class Run:
             value = self.term(term, scope)
             if isinstance(value, list) and list_key == "missing":
                 value = MISSING
-            columns.append((value or [MISSING]) if isinstance(value, list) and list_key == "each" else [value])
+            columns.append((value or [MISSING]) if isinstance(value, list) and list_key in ("each", "every") else [value])
         keys = [list(k) for k in itertools.product(*columns)]
-        keys = list({tuple(map(key, k)): k for k in keys}.values())
+        if list_key != "every":
+            keys = list({tuple(map(key, k)): k for k in keys}.values())
         if missing_key == "same":
             return keys
         return [None if any(v is MISSING for v in k) else k for k in keys if missing_key == "alone" or all(v is not MISSING for v in k)]
@@ -1878,6 +1884,24 @@ def runs(module: dict, trace: dict):
             yield {"now": event.get("arrived", event["time"]), "events": [e for e in trace["events"] if arrival(e) <= arrival(event)]}, event["id"]
 
 
+def is_active(alert: dict | None, now: Time) -> bool:
+    """Whether a run may alert: it is in one of the hours that ``active`` names, if there are any."""
+    if not alert or "active" not in alert:
+        return True
+    for hours in alert["active"]:
+        at = moment(now, hours["zone"])
+        minute = f"{at:%H:%M}"
+        # Hours that end no later than they start go on into the next day, and belong to the day they start on.
+        overnight = hours["from"] >= hours["to"]
+        begun = at if minute >= hours["from"] else at - timedelta(days=1)
+        if not (minute < hours["to"] or minute >= hours["from"] if overnight else hours["from"] <= minute < hours["to"]):
+            continue
+        last = (begun.date() + timedelta(days=1)).day == 1
+        if begun.isoweekday() in hours.get("days", []) or begun.day in hours.get("dates", []) or (last and "last" in hours.get("dates", [])):
+            return True
+    return False
+
+
 def evaluate(module: dict, trace: dict, environment: dict | None = None) -> dict:
     """The rows and alerts of the runs of a trace. The module's own columns are not part of a result."""
     table: list[Tuple] = []
@@ -1887,7 +1911,7 @@ def evaluate(module: dict, trace: dict, environment: dict | None = None) -> dict
         run = Run(module, part, environment)
         try:
             rows = [(r, p) for r, p in run.plan(module["plans"]["main"]) if event is None or event in p]
-            table, raised = table + rows, raised + alerts(module, run, rows)
+            table, raised = table + rows, raised + (alerts(module, run, rows) if is_active(module["alert"], run.now) else [])
         except (RunFails, RuleOff) as stop:
             stopped = f"{type(stop).__name__}: {stop}"
         estimated = estimated or run.estimated

@@ -6,6 +6,9 @@ Reads a list of `{"name", "module", "trace", "environment", "ids" or "rows"}` an
 each case whose module does not give what the case says, with every choice of the open values that
 the case does not answer. Prints `ran <n>` last, so that a run that stopped early is not taken for one that
 found nothing. It goes when `opentide-mir` can evaluate a module.
+
+It does not call the reference's own `check`, which needs a package that is not Python's: `opentide-mir`
+has checked each module by then, and is proved to accept only a well-formed one.
 """
 
 import importlib.util
@@ -27,9 +30,11 @@ def key(value):
 
 def wrong(mir, case):
     module, trace, environment = case["module"], case["trace"], case["environment"]
-    found = [*mir.check(module), *mir.check(trace, "trace"), *mir.check(environment, "environment")]
-    if found:
-        yield f"not well formed: {'; '.join(found)}"
+    unknown = set(environment) - {"references", "boxes", "open", "pick"}
+    ids = {part["id"] for part in mir.nodes(module) if "open" in part and "id" in part}
+    unknown |= set(environment.get("open", {})) - ids
+    if unknown:
+        yield f"its environment answers what nothing asks: {', '.join(sorted(unknown))}"
         return
     ran = 0
     for given in mir.environments(module, environment):
