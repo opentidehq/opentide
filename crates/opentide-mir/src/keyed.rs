@@ -365,7 +365,7 @@ fn has_key(all: &Vec<Vec<Value>>, one: &Vec<Value>) -> bool {
     ensures
         lists_of(r@) == different_keys(lists_of(of@)),
 )]
-fn once_each(of: &Vec<Vec<Value>>) -> Vec<Vec<Value>> {
+pub(crate) fn once_each(of: &Vec<Vec<Value>>) -> Vec<Vec<Value>> {
     let mut all: Vec<Vec<Value>> = Vec::new();
     let mut i: usize = 0;
     proof! { assert(lists_of(all@) =~= different_keys(lists_of(of@).take(0))); }

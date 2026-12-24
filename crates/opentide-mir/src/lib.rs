@@ -86,6 +86,7 @@ mod deviation;
 mod double;
 mod explained;
 mod family;
+mod fill;
 mod form;
 mod framed;
 mod free;
@@ -93,6 +94,7 @@ mod gather;
 mod gathered;
 mod given;
 mod going;
+mod grid;
 #[expect(dead_code, reason = "the nodes that group rows come next")]
 mod group;
 mod grouping;

@@ -33,6 +33,7 @@ use crate::constant::set;
 use crate::family::{
     Family, agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops,
 };
+use crate::fill::fill;
 use crate::given::{Ended, Lacks, Row, place_of};
 #[cfg(verus_keep_ghost)]
 use crate::given::{given_of, lemma_place};
@@ -171,6 +172,7 @@ pub(crate) fn table(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, 
         Plan::Session { .. } => session(w, p, at),
         Plan::Keep { .. } => keep(w, p, at),
         Plan::Scan { .. } => scan(w, p, at),
+        Plan::Fill { .. } => fill(w, p, at),
         _ => Err(Ended::Lacks(Lacks::Module)),
     }
 }

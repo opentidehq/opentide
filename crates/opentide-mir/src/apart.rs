@@ -86,10 +86,15 @@ fn stand(a: &Signed, b: &Signed) -> Ordering {
 #[verus_spec(r =>
     ensures
         away_of(r) == formal::distance(value_of(*a), value_of(*b)),
+        r matches Some(r) ==> r.under.is() > 0,
 )]
 pub(crate) fn distance(a: &Value, b: &Value) -> Option<Ratio> {
     let (a, b) = (one(a), one(b));
     let (x, y) = (fraction(a), fraction(b));
+    proof! {
+        let (d, e) = (x.under.is() as int, y.under.is() as int);
+        assert(d * e > 0) by (nonlinear_arith) requires d > 0, e > 0;
+    }
     match (a, b) {
         (Value::Time(_), Value::Time(_)) | (Value::Duration(_), Value::Duration(_)) => {
             Some(Ratio {
