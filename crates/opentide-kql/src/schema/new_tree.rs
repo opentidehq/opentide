@@ -22,7 +22,7 @@ use super::{
     merge_union, mismatch_message, primary_type, reshaped, resolve_column, source_schema,
     type_mismatch, unknown_asim_parameter, unknown_column, unknown_value, unquote_name,
 };
-use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
+use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken, name_text};
 use crate::syntax_util::{
     legacy_kind, literal_kind, name, simple_call, simple_ident, simple_primary, span, string_value,
     text, token_span,
@@ -406,20 +406,25 @@ fn option_value(
 
 impl<'a> Pass<'a> {
     fn text(&self, node: &SyntaxNode) -> &'a str {
-        if ast::NameRef::can_cast(node.kind()) {
+        // `withsource=['x']`: an option's value may be a name.
+        if matches!(node.kind(), K::NAME_REF | K::OPTION_VALUE) {
             name(self.source, node)
         } else {
             text(self.source, node)
         }
     }
 
-    /// A token's text, borrowed from the source.
+    /// The name a token gives, borrowed from the source.
     fn token(&self, token: &SyntaxToken) -> &'a str {
-        crate::syntax_util::slice(self.source, token.text_range())
+        let text = crate::syntax_util::slice(self.source, token.text_range());
+        match token.kind() {
+            K::QUOTED_IDENT | K::STRING => unquote_name(text),
+            _ => text,
+        }
     }
 
     fn token_text(token: &SyntaxToken) -> String {
-        token.text().to_owned()
+        name_text(token).to_owned()
     }
 
     fn named_source(&self, word: &str, scope: &Scope) -> Option<Schema> {
@@ -627,7 +632,7 @@ impl<'a> Pass<'a> {
             .syntax()
             .children_with_tokens()
             .filter_map(rowan::NodeOrToken::into_token)
-            .filter(|token| token.kind() == K::IDENT);
+            .filter(|token| matches!(token.kind(), K::IDENT | K::QUOTED_IDENT));
         for column in names {
             self.key(&column, &input, scope, at);
         }
@@ -807,12 +812,12 @@ impl<'a> Pass<'a> {
                     let Some(name) = named.name() else {
                         continue;
                     };
-                    let found = parser.params.iter().find(|p| p.name == name.text());
+                    let found = parser.params.iter().find(|p| p.name == name_text(&name));
                     if found.is_none() {
                         let range = self.lines.range(token_span(&name));
                         self.out.diagnostics.extend(unknown_asim_parameter(
                             parser,
-                            name.text(),
+                            name_text(&name),
                             range,
                         ));
                     }
@@ -845,7 +850,7 @@ impl<'a> Pass<'a> {
                 let name = c.name()?;
                 let ty = c.r#type()?;
                 Some(Column::new(
-                    name.text(),
+                    name_text(&name),
                     Some(self.text(ty.syntax()).trim().to_string()),
                 ))
             })
@@ -1285,7 +1290,7 @@ impl<'a> Pass<'a> {
         let plugin = evaluate
             .plugin()
             .and_then(|p| p.name())
-            .map(|n| n.text().to_ascii_lowercase())
+            .map(|n| name_text(&n).to_ascii_lowercase())
             .unwrap_or_default();
         let mut out = input;
         if !matches!(
@@ -1403,7 +1408,7 @@ impl<'a> Pass<'a> {
         let type_name = self.type_of(expr, input).or_else(|| {
             let call = ast::FunctionCall::cast(simple_call(expr)?)?;
             let keeps = matches!(
-                call.name()?.text(),
+                self.token(&call.name()?),
                 "bin" | "floor" | "bin_at" | "startofday"
             );
             let first = simple_ident(call.arguments().next()?.syntax())?;
@@ -1543,7 +1548,7 @@ impl<'a> Pass<'a> {
             );
             let column = Column {
                 made_by: Some(made_by),
-                ..Column::new(name.text(), Some(type_name))
+                ..Column::new(name_text(&name), Some(type_name))
             };
             self.define(token_span(&name), &column);
             out.set(column);
@@ -1740,7 +1745,7 @@ impl<'a> Pass<'a> {
                         .and_then(|c| c.name())
                         .is_some_and(|n| {
                             matches!(
-                                n.text(),
+                                name_text(&n),
                                 "argmax" | "argmin" | "percentiles" | "percentilesw"
                             )
                         }) =>
@@ -1831,8 +1836,8 @@ impl<'a> Pass<'a> {
             return false;
         };
         let extreme = match call.name() {
-            Some(name) if matches!(name.text(), "arg_max" | "arg_min") => true,
-            Some(name) if matches!(name.text(), "take_any" | "any") => false,
+            Some(name) if matches!(name_text(&name), "arg_max" | "arg_min") => true,
+            Some(name) if matches!(name_text(&name), "take_any" | "any") => false,
             _ => return false,
         };
         let mut args = 0;
@@ -1855,7 +1860,7 @@ impl<'a> Pass<'a> {
         by_items: &[ast::ColumnItem],
     ) -> Option<(Vec<Column>, bool)> {
         let call = aggregate_call(item)?;
-        let name = call.name()?.text().to_ascii_lowercase();
+        let name = self.token(&call.name()?).to_ascii_lowercase();
         let args: Vec<AggArg> = slots::<ast::Argument>(call.syntax())
             .map(|arg| match arg {
                 Slot::Typed(ast::Argument::StarArg(_)) => AggArg::Star,
@@ -2136,7 +2141,7 @@ impl<'a> Pass<'a> {
                 ast::Expr::FunctionCall(call) => {
                     let name = call
                         .name()
-                        .map(|n| n.text().to_ascii_lowercase())
+                        .map(|n| name_text(&n).to_ascii_lowercase())
                         .unwrap_or_default();
                     if LITERAL_FUNCTIONS.contains(&name.as_str()) {
                         return;

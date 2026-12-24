@@ -68,10 +68,39 @@ ours = "rejects"
 short = ['\bnot \[']
 
 [[kql]]
-id = "kql-short-bracketed-call"
-reason = "A gap in ours: a function called by its bracketed name, `['strlen'](a)` (#4879)."
+id = "kql-short-indexed-table"
+reason = "Kept on purpose. Kusto.Language parses an index after a table that `join`, `union` or a scope names (`T | union U ['a']`) and then finds no table there."
 ours = "rejects"
-short = ['\[.a.\] \( \)']
+short = [
+  "^T \\| union ([^(|]|\\( \\))*(\\bf|\\btake|\\]|\\( \\)) \\['f'\\]",
+  "^T \\| join (take|\\( \\S+ \\)) \\['f'\\]",
+  "^T \\| (union|join) \\( take \\['f'\\] \\)",
+  "database\\('d'\\)\\.(f|take|\\['f'\\])( \\( \\S* ?\\))? \\['f'\\]",
+]
+
+[[kql]]
+id = "kql-short-called-words"
+reason = "Kept on purpose. Kusto.Language parses `where(1)`, `project(1)` and `sample(1)` as an operator with no table, and `let(1)` and `null(1)` as calls of functions that do not exist."
+ours = "rejects"
+short = ['^(let|null|project|sample|where)\(1\) ', '^print null\(', '(join|in \() ?null\(']
+
+[[kql]]
+id = "kql-short-empty-columns"
+reason = "Kept on purpose. Kusto.Language parses a comma with no column before it in the schema of `evaluate`, and a table type with no column: `(, *)`, `(f: ())`."
+ours = "rejects"
+short = [': \(,', ', ,', ': \( \)']
+
+[[kql]]
+id = "kql-short-unknown-type"
+reason = "Kept on purpose. Kusto.Language parses any name in `typeof(f)`, and its semantic check then refuses one that is no type (KS160)."
+ours = "rejects"
+short = ['^print x = typeof\(f ?\)']
+
+[[kql]]
+id = "kql-short-materialized-value"
+reason = "Kept on purpose. Ours reads any expression as a query, as Kusto.Language does everywhere but in `materialize(1)`."
+ours = "accepts"
+short = ['^materialize\(1\) ']
 
 [[kql]]
 id = "kql-short-unknown-words"

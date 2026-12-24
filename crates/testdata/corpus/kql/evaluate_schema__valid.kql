@@ -1,0 +1,2 @@
+// prod:evaluate_schema valid
+Event | evaluate bag_unpack(EventData) : (*, ['Logon Type']: long, Port: int)

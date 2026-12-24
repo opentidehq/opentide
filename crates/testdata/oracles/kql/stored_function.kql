@@ -1,0 +1,2 @@
+database("Security").SuspiciousSignIns(7d)
+| where Identity == "a"
