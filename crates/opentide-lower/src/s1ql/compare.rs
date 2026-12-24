@@ -162,24 +162,27 @@ impl Lower<'_> {
                 self.with_subject(&subject, operator, &rhs, ctx, at)
             }
             _ => {
-                let subject = self.subject(&lhs);
+                let subject = self.subject(&lhs, operator.cmp);
                 self.with_subject(&subject, operator, &rhs, ctx, at)
             }
         }
     }
 
-    fn subject(&mut self, of: &ast::Expr) -> Subject {
+    fn subject(&mut self, of: &ast::Expr, cmp: Cmp) -> Subject {
         let kind = self.kind_of(of);
         let name = match of {
             ast::Expr::Field(field) => field_name(field),
             _ => None,
         };
-        let raw = !self.strict
-            && name
-                .as_ref()
-                .is_some_and(|name| self.scope.raw(name) && !self.params.contains(name));
+        let own = name.as_ref().is_some_and(|name| {
+            (self.scope.raw(name) || self.scope.copied.contains(name))
+                && !self.params.contains(name)
+        });
+        // Measured: a quoted number stays a text inside an aggregate, except in
+        // the list of an `in`.
+        let raw = own && (!self.strict || cmp == Cmp::In);
         Subject {
-            term: self.value(of),
+            term: self.kept(of),
             name,
             kind,
             raw,
@@ -211,7 +214,7 @@ impl Lower<'_> {
         }
         let mut tests = Vec::new();
         for field in &fields {
-            let subject = self.subject(&ast::Expr::Field(field.clone()));
+            let subject = self.subject(&ast::Expr::Field(field.clone()), operator.cmp);
             tests.push(self.with_subject(&subject, operator, rhs, Ctx::Value, at));
         }
         let made = if all {
@@ -341,7 +344,16 @@ impl Lower<'_> {
         of: &ast::Expr,
         at: ByteSpan,
     ) -> Predicate {
-        let value = self.value(of);
+        // Two times are compared as they are, and one with anything else as the
+        // number it is.
+        let both = subject.kind == Some(Kind::Time) && self.kind_of(of) == Some(Kind::Time);
+        let value = if both { self.kept(of) } else { self.value(of) };
+        let left = subject.term.again();
+        let left = if subject.kind == Some(Kind::Time) && !both {
+            self.nanoseconds(left, at)
+        } else {
+            left
+        };
         let op = match operator.cmp {
             Cmp::Eq | Cmp::Ne => Op::Eq(None),
             Cmp::Lt => Op::Lt,
@@ -359,7 +371,7 @@ impl Lower<'_> {
         } else {
             Truth::False
         };
-        let mut test = Predicate::test(subject.term.again(), op, vec![value], missing);
+        let mut test = Predicate::test(left, op, vec![value], missing);
         match operator.cmp {
             Cmp::Eq => test = test.both_missing(Truth::True),
             Cmp::Ne => test = test.negated().both_missing(Truth::False),
@@ -388,7 +400,7 @@ impl Lower<'_> {
         if operator.cmp.text() {
             return self.text_test(subject, operator, values, at);
         }
-        let (plain, other, open) = self.converted(subject, &values);
+        let (plain, other, open) = self.converted(subject, operator.cmp, &values);
         if plain.is_empty() {
             // A list of nothing but null matches nothing.
             let no = Predicate::literal(Truth::False);
@@ -435,14 +447,18 @@ impl Lower<'_> {
     fn converted(
         &mut self,
         subject: &Subject,
+        cmp: Cmp,
         values: &[(Lit, ByteSpan)],
     ) -> (Vec<Term>, Vec<Term>, bool) {
+        // SentinelOne's references say an order against a number is met by no
+        // field that holds texts.
+        let ordered = matches!(cmp, Cmp::Lt | Cmp::Le | Cmp::Gt | Cmp::Ge);
         let (mut plain, mut other, mut open) = (Vec::new(), Vec::new(), false);
         for (value, at) in values {
             let at = *at;
             match value {
                 Lit::Text(text) => match number(text) {
-                    Some(n) if subject.kind == Some(Kind::Time) => {
+                    Some(n) if subject.raw && subject.kind == Some(Kind::Time) => {
                         plain.push(self.moment(n.clone(), at));
                         other.push(self.moment(n, at));
                     }
@@ -469,7 +485,7 @@ impl Lower<'_> {
                     }
                     plain.push(self.term_at(Term::constant(value.clone().constant()), at));
                     other.push(self.term_at(Term::constant(value.clone().constant()), at));
-                    if subject.raw && subject.kind != Some(Kind::Number) {
+                    if subject.raw && !ordered && subject.kind != Some(Kind::Number) {
                         let written = self.text_of(at).replace('_', "");
                         other.push(self.term_at(Term::text(&written), at));
                         open = true;
@@ -503,7 +519,8 @@ impl Lower<'_> {
         values: Vec<(Lit, ByteSpan)>,
         at: ByteSpan,
     ) -> Predicate {
-        if matches!(subject.kind, Some(Kind::Number | Kind::Bool | Kind::Time)) && subject.raw {
+        let time = subject.kind == Some(Kind::Time);
+        if time || subject.raw && matches!(subject.kind, Some(Kind::Number | Kind::Bool)) {
             // A number is not matched.
             let no = Predicate::literal(Truth::False);
             return self.pred_at(no, at);

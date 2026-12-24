@@ -2688,5 +2688,186 @@
   "ids": [
    "a"
   ]
- }
+ },
+  {
+    "name": "time-as-a-text-is-its-nanoseconds",
+    "query": "string(timestamp) = '1767225600000000000'",
+    "covers": [
+      "scalar::string"
+    ],
+    "says": "documented",
+    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/fields-and-schema.md",
+    "events": [
+      {
+        "fields": {}
+      },
+      {
+        "fields": {}
+      }
+    ],
+    "ids": [
+      "a"
+    ]
+  },
+  {
+    "name": "time-in-arithmetic",
+    "query": "timestamp + 1 = 1767225600000000001",
+    "covers": [
+      "operator::+"
+    ],
+    "says": "documented",
+    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/fields-and-schema.md",
+    "events": [
+      {
+        "fields": {}
+      },
+      {
+        "fields": {}
+      }
+    ],
+    "ids": [
+      "a"
+    ]
+  },
+  {
+    "name": "arithmetic-of-texts-is-no-number",
+    "query": "custom.a - 1 = 4",
+    "covers": [
+      "operator::-"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#advanced",
+    "events": [
+      {
+        "fields": {
+          "custom.a": 5
+        }
+      },
+      {
+        "fields": {
+          "custom.a": "5"
+        }
+      }
+    ],
+    "ids": [
+      "a"
+    ]
+  },
+  {
+    "name": "plus-of-unknown-types",
+    "query": "custom.a + custom.b + 1 = 'x21' or custom.a + custom.b + 1 = 4 or 1 + 1 + custom.a = '2x'",
+    "covers": [
+      "operator::+"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#advanced",
+    "events": [
+      {
+        "fields": {
+          "custom.a": "x",
+          "custom.b": 2
+        }
+      },
+      {
+        "fields": {
+          "custom.a": 1,
+          "custom.b": 2
+        }
+      },
+      {
+        "fields": {
+          "custom.a": "1",
+          "custom.b": 2
+        }
+      },
+      {
+        "fields": {}
+      }
+    ],
+    "ids": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "name": "number-orders-no-text",
+    "query": "custom.count > 4",
+    "covers": [
+      "operator::>"
+    ],
+    "says": "documented",
+    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/pitfalls.md",
+    "events": [
+      {
+        "fields": {
+          "custom.count": 5
+        }
+      },
+      {
+        "fields": {
+          "custom.count": "5"
+        }
+      },
+      {
+        "fields": {}
+      }
+    ],
+    "ids": [
+      "a"
+    ]
+  },
+  {
+    "name": "replace-with-a-group",
+    "query": "replace(src.process.name, 'a(.*)X.*', '[$1]') = '[Xb]' or replace(src.process.name, 'q', '\\\\$') = '$'",
+    "covers": [
+      "scalar::replace"
+    ],
+    "says": "measured",
+    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/tests/live/pq_live_cases.json",
+    "events": [
+      {
+        "fields": {
+          "src.process.name": "aXbXc"
+        }
+      },
+      {
+        "fields": {
+          "src.process.name": "q"
+        }
+      },
+      {
+        "fields": {
+          "src.process.name": "b"
+        }
+      }
+    ],
+    "ids": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "name": "key-in-quotes-is-no-search",
+    "query": "obj.\"key\" = 1",
+    "covers": [
+      "operator::="
+    ],
+    "says": "measured",
+    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/tests/live/pq_live_cases.json",
+    "events": [
+      {
+        "fields": {
+          "obj.key": 1
+        }
+      }
+    ],
+    "environment": {
+      "boxes": {
+        "obj.": {
+          "else": false
+        }
+      }
+    },
+    "ids": []
+  }
 ]
