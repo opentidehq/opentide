@@ -378,6 +378,26 @@ fn a_rule_the_tip_deploys_on_a_release_tenant_is_left() {
     assert!(!record.exists());
 }
 
+/// #4645: a rule the tip only deletes is not one production deploys, so a
+/// closed change's copy of it is deleted, not left enabled with nothing
+/// naming it.
+#[test]
+fn a_copy_of_a_rule_the_tip_retires_is_deleted_on_a_release_tenant() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace(
+        "[\"PREVIEW\", \"RELEASE\"]",
+        &gz.server.uri(),
+        &[(UUID, "REMOVED")],
+    );
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(gz.calls(), ["getCustomRulesList", "deleteCustomRule"]);
+    let retired = entries(&report, "staging_retired");
+    assert_eq!(field(&retired[0], "outcome"), "deleted");
+    assert!(!record.exists());
+}
+
 /// An id another record binds is not this record's: left and forgotten,
 /// never deleted; the other record keeps it.
 #[test]
@@ -1016,19 +1036,68 @@ fn a_preview_only_binding_the_tip_no_longer_routes_there_is_pruned() {
         assert_eq!(field(&retired[0], "outcome"), "deleted", "{status:?}");
         assert!(!record.exists(), "{status:?}");
     }
-    // On a tenant that accepts RELEASE, the fold's to take: kept.
-    let ws = workspace("[\"PREVIEW\", \"RELEASE\"]", &gz.server.uri(), &[]);
+}
+
+/// #4644: on a tenant that accepts `RELEASE`, a binding only merged changes
+/// hold is the fold's to take, and kept, unless the tip does not have the rule
+/// for the tenant and no shard binds one there: its pull request took the rule
+/// back before it merged, so production never had the copy.
+#[test]
+fn a_merged_copy_of_a_rule_the_tip_does_not_have_is_pruned_on_a_release_tenant() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let elsewhere = rule(UUID, "PRODUCTION").replace("status:", "tenants: [other]\n    status:");
+    let ran = |rules: &[(&str, &str)], file: Option<&str>, bound: bool| {
+        let ws = workspace("[\"PREVIEW\", \"RELEASE\"]", &gz.server.uri(), rules);
+        if let Some(text) = file {
+            std::fs::write(ws.path().join("objects/rules/rule.yaml"), text).unwrap();
+        }
+        if bound {
+            write_shard(ws.path(), UUID, "65f000000000000000000001");
+        }
+        let record = write_record(ws.path(), UUID, COPY, true, "");
+        commit_tip(ws.path());
+        let report = retire(ws.path(), &Args::default(), &[]);
+        let calls = std::mem::take(&mut *gz.calls.lock().unwrap());
+        (report, record.exists(), calls)
+    };
+    let gone: &[(&str, &str)] = &[];
+    for file in [None, Some(elsewhere.as_str())] {
+        let (report, recorded, calls) = ran(gone, file, false);
+        assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+        assert_eq!(calls, ["getCustomRulesList", "deleteCustomRule"]);
+        assert!(!recorded, "{file:?}");
+    }
+    // The tip has the rule, whatever its status, or a shard binds one: the
+    // next push's fold decides.
+    for (rules, bound) in [
+        (&[(UUID, "PRODUCTION")][..], false),
+        (&[(UUID, "STAGING")], false),
+        (&[(UUID, "REMOVED")], false),
+        (gone, true),
+    ] {
+        let (report, recorded, calls) = ran(rules, None, bound);
+        assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+        assert!(calls.is_empty(), "{rules:?}: {calls:?}");
+        assert!(recorded, "{rules:?}");
+    }
+    // A tenant the configuration no longer has takes no delete, and fails no
+    // run: its record is kept.
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let toml = ws
+        .path()
+        .join(".opentide/configurations/platforms/bitdefender.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(&toml, text.replace("\"lab\"", "\"renamed\"")).unwrap();
     let record = write_record(ws.path(), UUID, COPY, true, "");
+    commit_tip(ws.path());
     let report = retire(ws.path(), &Args::default(), &[]);
     assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
     assert!(record.exists());
-    assert_eq!(
-        gz.calls()
-            .iter()
-            .filter(|call| *call == "deleteCustomRule")
-            .count(),
-        2
-    );
+    // A tip that does not read may have it: nothing is deleted.
+    let (report, recorded, calls) = ran(gone, Some("name: [unclosed\n"), false);
+    assert_ne!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(calls.is_empty(), "{calls:?}");
+    assert!(recorded);
 }
 
 /// #4606: the staging copy of `lab`, which takes `PREVIEW` alone, is left

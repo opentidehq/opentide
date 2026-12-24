@@ -95,6 +95,7 @@ use raised::{
 use reading::{promote, promotion_warnings, scope, strategies};
 use render::At;
 pub(crate) use retire::{accepts_release, replaced_kept, unfinished_kept};
+pub(crate) use routes::selects;
 pub(crate) use routing::dry_run_deprecated_note;
 use routing::{deployment, plan_payload, retirements, select, targets, tenant_count, tenantless};
 use sending::{header, log_unrouted, send_all, sender};
@@ -538,10 +539,21 @@ pub(crate) fn fold_before_planning(
         }
         read.ok()
     };
+    // A rule its pull request took back before the merge has no file here, nor
+    // has one merged after the commit this push deploys: the record keeps its
+    // copy (#4644), as that of one that may be in a file that does not read,
+    // which this push does not deploy either.
+    let has_rule = |uuid: &str, at: (&str, &str)| {
+        let rules = rules.get_or_init(|| derived::workspace_rules(workspace));
+        derived::unread_rule(workspace, rules, uuid)
+            .is_none()
+            .then(|| routes::selects(&compile_cx, rules, uuid, at))
+    };
     let production_deploys =
         |uuid: &str, platform: &str, tenant: &str, copy: ProductionCopy<'_>| match copy {
             ProductionCopy::Address(address) => Some(derives(platform, tenant, address)),
             ProductionCopy::SysdigRule { name, tuning } => names(uuid, tenant, (name, tuning)),
+            ProductionCopy::Rule => has_rule(uuid, (platform, tenant)),
         };
     fold::fold_records(
         fs,

@@ -84,6 +84,16 @@ impl Settings {
             .as_deref()
             .filter(|target| self.valid.iter().any(|name| name == target))
     }
+
+    /// The status a promotion gives a block of `status`, when it moves it:
+    /// `None` when promotion is off, has no valid target, or never moves that
+    /// status.
+    pub fn promoted(&self, status: &str) -> Option<&str> {
+        if !self.enabled || self.non_promotable.iter().any(|held| held == status) {
+            return None;
+        }
+        self.valid_target()
+    }
 }
 
 /// Why a rule file was not promoted.

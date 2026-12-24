@@ -52,7 +52,7 @@ pub(super) fn sysdig_named(
         };
         let status = opentide_compile::deploy::status(block).unwrap_or_default();
         let mut strategy = mapped(&status)?;
-        let target = promoted_status(&promotion, &status);
+        let target = promotion.promoted(&status);
         if let Some(target) = target {
             strategy = mapped(target)?;
         }
@@ -73,10 +73,61 @@ pub(super) fn sysdig_named(
     Ok(false)
 }
 
-/// The status `[promotion]` gives a block of *status*, when it moves it.
-fn promoted_status<'s>(promotion: &'s Settings, status: &str) -> Option<&'s str> {
-    if !promotion.enabled || promotion.non_promotable.iter().any(|held| held == status) {
-        return None;
+/// The statuses under which production deploys a *platform* block of
+/// *status* in a run of *runs*: its own, and in a `RELEASE` run the one
+/// `[promotion]` moves it to, since the push that merged the rule deploys it
+/// under that one, and a push that failed left the file as it was (#4643).
+/// On a platform that keeps no id nothing but the rule's address says whose
+/// a copy is, so one whose promotion is still to come is production's.
+/// A status that deletes the rule is none of them (#4645).
+///
+/// # Errors
+///
+/// A status maps to no strategy: the caller cannot tell what production
+/// deploys, and fails closed.
+pub(super) fn production_statuses(
+    compile: &opentide_compile::Context<'_>,
+    platform: &str,
+    status: &str,
+    runs: &[StatusStrategy],
+) -> Result<Vec<(String, StatusStrategy)>, String> {
+    let promotion = Settings::new(compile.config, compile.statuses);
+    let promoted = promotion
+        .promoted(status)
+        .filter(|_| runs.contains(&StatusStrategy::Release));
+    let mut deployed = Vec::new();
+    for status in std::iter::once(status).chain(promoted) {
+        let strategy = compile
+            .statuses
+            .strategy(status)
+            .map_err(|_| format!("the {platform} status {status:?} maps to no strategy"))?;
+        if strategy != StatusStrategy::Deletion {
+            deployed.push((status.to_owned(), strategy));
+        }
     }
-    promotion.valid_target()
+    Ok(deployed)
+}
+
+/// Whether one of *rules* is the rule *uuid* with a *platform* block that
+/// selects *tenant*, whatever its status: production deploys the rule there,
+/// deletes it, or will once its status says so. Of any other rule production
+/// knows nothing on that tenant (#4644).
+pub(crate) fn selects(
+    compile: &opentide_compile::Context<'_>,
+    rules: &[Rule],
+    uuid: &str,
+    (platform, tenant): (&str, &str),
+) -> bool {
+    let tables = opentide_compile::plan::tenants(compile.config, &PlatformKey::new(platform));
+    let Some(table) = tables.iter().find(|table| table.name == tenant) else {
+        return false;
+    };
+    rules
+        .iter()
+        .filter(|rule| rule.uuid == uuid)
+        .filter_map(|rule| rule.block(platform))
+        .any(|block| {
+            let listed = opentide_compile::plan::listed_tenants(block);
+            opentide_compile::plan::tenant_skip_reason(tenant, table.manual, &listed).is_none()
+        })
 }

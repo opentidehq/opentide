@@ -1153,6 +1153,17 @@ impl Splunk {
         name: &str,
         search: &str,
     ) -> Result<SavedSearch, ConnectorError> {
+        self.create_noting(cx, (name, search), &mut false).await
+    }
+
+    /// [`Splunk::create_saved_search`], *wrote* set once Splunk accepted the
+    /// create, whatever its answer then says.
+    async fn create_noting(
+        &self,
+        cx: TenantContext<'_>,
+        (name, search): (&str, &str),
+        wrote: &mut bool,
+    ) -> Result<SavedSearch, ConnectorError> {
         let path = format!("{}saved/searches/", Self::namespace(cx)?);
         let body = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs([("name", name), ("search", search)])
@@ -1162,6 +1173,7 @@ impl Splunk {
         if reply.failed() {
             return Err(refused_call(cx, &reply));
         }
+        *wrote = true;
         match entries(&reply.answer.body)
             .first()
             .and_then(SavedSearch::from_entry)
@@ -1484,10 +1496,17 @@ impl Splunk {
                     Json::Object(template) => Some(template),
                     _ => None,
                 });
-            unchanged = self
-                .apply_saved_search_checked(cx, name, &settings, template.as_ref(), false)
-                .await?
-                == Some(false);
+            let mut wrote = false;
+            let body = (&settings, template.as_ref());
+            let applied = self
+                .write_saved_search(cx, name, body, false, &mut wrote)
+                .await
+                .map_err(|error| {
+                    let written = wrote.then(|| name.clone());
+                    DeployError::from(error)
+                        .with_partial(DeployOutcome::new(written, request.operation))
+                })?;
+            unchanged = applied == Some(false);
         }
         // The saved searches an earlier name of the rule left (a rename,
         // or ` - Rule` added or dropped), found by the rule's UUID on the
@@ -1576,6 +1595,23 @@ impl Splunk {
         template: Option<&Object>,
         deletion: bool,
     ) -> Result<Option<bool>, ConnectorError> {
+        let mut wrote = false;
+        self.write_saved_search(cx, name, (settings, template), deletion, &mut wrote)
+            .await
+    }
+
+    /// [`Splunk::apply_saved_search_checked`] of the settings and template of
+    /// *body*. A saved search is written in several requests: *wrote* is set
+    /// once one of them did, so a caller that sees a later one fail knows the
+    /// tenant holds the search all the same (#4646).
+    async fn write_saved_search(
+        &self,
+        cx: TenantContext<'_>,
+        name: &str,
+        (settings, template): (&Object, Option<&Object>),
+        deletion: bool,
+        wrote: &mut bool,
+    ) -> Result<Option<bool>, ConnectorError> {
         let query = settings
             .get("search")
             .map(Json::to_text)
@@ -1583,7 +1619,7 @@ impl Splunk {
         let saved = match self.saved_search(cx, name).await? {
             Some(saved) => saved,
             None if deletion => return Ok(None),
-            None => self.create_saved_search(cx, name, &query).await?,
+            None => self.create_noting(cx, (name, &query), wrote).await?,
         };
         if deletion {
             self.delete_saved_search(cx, name).await?;
@@ -1596,6 +1632,7 @@ impl Splunk {
         }
         let (first, second) = saved.stages_with(settings, &inherited);
         self.update_saved_search(cx, &saved, &first).await?;
+        *wrote = true;
         if !second.is_empty() {
             self.update_saved_search(cx, &saved, &second).await?;
         }
@@ -1901,8 +1938,8 @@ pub const RENAMED_CLEANUP_FAILED: &str = "splunk_renamed_search_not_deleted";
 /// deleted. On a tenant that accepts `RELEASE` the run deletes none: the
 /// name this change alone recorded moves to the record's `duplicates`
 /// (logged), any other is production's (`deployment_state_shard_kept`). On
-/// a `PREVIEW`-only tenant it deletes only the name the record binds for
-/// this change alone; any other is `splunk_renamed_search_kept`.
+/// a `PREVIEW`-only tenant it deletes only the names the record leaves this
+/// run; any other is `splunk_renamed_search_kept`.
 fn left_by_cleanup(
     cx: TenantContext<'_>,
     cleanup: &RenameCleanup,
@@ -1940,7 +1977,7 @@ fn left_by_cleanup(
         }
         RenameCleanup::Nothing { .. } => Some(kept(", which accepts RELEASE")),
         RenameCleanup::NothingShared { shared, .. } => Some(kept(&format!(" ({shared})"))),
-        RenameCleanup::Only { name } if name.as_deref() == Some(old) => None,
+        RenameCleanup::Only { names } if names.iter().any(|name| name == old) => None,
         RenameCleanup::Only { .. } => Some(DeployWarning::new(
             RENAMED_KEPT,
             format!(
@@ -1965,7 +2002,7 @@ impl Done<'_> {
     /// an old one (*old*, when known) of the same rule could not be found or
     /// deleted: the next deploy finds it again. The old ones deleted before
     /// it (*warnings*) stay in the failure's `partial`, so the caller still
-    /// lists them.
+    /// lists them, with the name of the saved search written.
     fn cleanup_failed(
         &self,
         old: Option<&str>,
@@ -2001,8 +2038,11 @@ impl Done<'_> {
                 error.text()
             ),
         };
+        // The saved search it wrote is on the tenant: a pull request's run
+        // records it (#4646).
+        let written = (!self.deleted).then(|| name.to_owned());
         DeployError::rule(DeployFailure::new(RENAMED_CLEANUP_FAILED, message))
-            .with_partial(DeployOutcome::new(None, operation).with_warnings(warnings))
+            .with_partial(DeployOutcome::new(written, operation).with_warnings(warnings))
     }
 }
 

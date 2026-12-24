@@ -8,9 +8,9 @@
 //! when this change alone recorded it, the record moves it to its
 //! `duplicates` for the staging cleanup. On a `PREVIEW`-only tenant a pull
 //! or merge request run deletes only the name the record binds for this
-//! change alone, and a binding another change also holds is not renamed at
-//! all: the record has one binding for the rule on the tenant, which that
-//! change reads as its copy.
+//! change alone and those under its `duplicates`, and a binding another
+//! change also holds is not renamed at all: the record has one binding for
+//! the rule on the tenant, which that change reads as its copy.
 
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::RenameCleanup;
@@ -73,8 +73,22 @@ pub(super) fn decide(
     let Some(record) = record else {
         return Rename::Send(RenameCleanup::All);
     };
+    // An earlier name under `duplicates` is the cleanup's to delete whatever
+    // change made it: a rename whose delete failed left it there (#4646), or
+    // a replay that kept another run's name. A change that still uses it
+    // creates it again on its next run.
+    let names = || {
+        let listed = read
+            .and_then(|record| record.duplicates.get(PLATFORM)?.get(tenant.trim()))
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry.as_str())
+            .filter(|listed| *listed != address)
+            .map(str::to_owned);
+        own().into_iter().chain(listed).collect()
+    };
     if deleting {
-        return Rename::Send(RenameCleanup::Only { name: own() });
+        return Rename::Send(RenameCleanup::Only { names: names() });
     }
     let record = match record {
         Ok(record) => record,
@@ -119,7 +133,7 @@ pub(super) fn decide(
             ),
         });
     }
-    Rename::Send(RenameCleanup::Only { name: own() })
+    Rename::Send(RenameCleanup::Only { names: names() })
 }
 
 impl Sender<'_, '_> {
@@ -367,7 +381,7 @@ mod tests {
         let (_dir, record) = record("Old", &[7]);
         assert_eq!(
             preview(&record, pr(41), true),
-            Rename::Send(RenameCleanup::Only { name: None })
+            Rename::Send(RenameCleanup::Only { names: Vec::new() })
         );
         assert!(matches!(preview(&record, pr(41), false), Rename::Shared(_)));
     }
@@ -414,7 +428,7 @@ mod tests {
         );
         assert_eq!(
             unread(true),
-            Rename::Send(RenameCleanup::Only { name: None })
+            Rename::Send(RenameCleanup::Only { names: Vec::new() })
         );
     }
 
@@ -423,7 +437,7 @@ mod tests {
         let (_dir, record) = record("New", &[7, 41]);
         assert_eq!(
             preview(&record, pr(41), false),
-            Rename::Send(RenameCleanup::Only { name: None })
+            Rename::Send(RenameCleanup::Only { names: Vec::new() })
         );
         let (_dir, alone) = record_alone();
         assert_eq!(
@@ -443,7 +457,7 @@ mod tests {
         assert_eq!(
             preview(&record, pr(41), false),
             Rename::Send(RenameCleanup::Only {
-                name: Some("Old".to_owned())
+                names: vec!["Old".to_owned()]
             })
         );
         assert_eq!(

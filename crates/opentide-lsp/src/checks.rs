@@ -1375,7 +1375,7 @@ fn validate_changed(workspace: &Workspace, files: &[PathBuf]) -> HashMap<PathBuf
     };
     let linted: Vec<PathBuf> = files
         .iter()
-        .filter(|file| lint::is_lint_candidate(workspace.root(), file))
+        .filter(|file| workspace.is_lint_candidate(file))
         .cloned()
         .collect();
     let _span = crate::timing::Span::new("validate: lint and placing");

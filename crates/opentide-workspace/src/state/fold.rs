@@ -45,6 +45,10 @@ pub enum ProductionCopy<'n> {
         /// Whether it is a tuning.
         tuning: bool,
     },
+    /// The record's rule, on a platform that keeps ids: whether production
+    /// holds it with a block for the platform that selects the tenant,
+    /// whatever its status (deployment-state 1.47).
+    Rule,
 }
 
 /// What became of one binding of the record.
@@ -66,8 +70,9 @@ pub enum Outcome {
     /// there too: removed, the copy is production's.
     Dropped,
     /// Stays in the record: no merged change holds it, its tenant is
-    /// `PREVIEW`-only, or it is a Sysdig rule production does not deploy that
-    /// other changes still hold, or one whose rule cannot be read.
+    /// `PREVIEW`-only, production does not have the rule for the tenant, or it
+    /// is a Sysdig rule production does not deploy that other changes still
+    /// hold, or one whose rule cannot be read.
     Kept,
     /// Every change that held it is closed: it stays, its changes unmerged,
     /// for `retire-staging` to delete.
@@ -479,6 +484,14 @@ fn into_shard(
     let stored = stores_ids(platform) && !(platform == "harfanglab" && id == record.object_uuid);
     let outcome = if stored {
         match shard.get(platform, tenant).map(str::to_owned) {
+            // The change took the rule back before it merged, or merged after
+            // the commit this push deploys, or the rule's file does not read: in the shard, nothing would ever
+            // delete the first. The record keeps both (deployment-state 1.47):
+            // the push of the second moves it, and the staging cleanup, which
+            // reads the tip, prunes the first.
+            None if production_deploys(platform, tenant, ProductionCopy::Rule) != Some(true) => {
+                return Ok(Some(Outcome::Kept));
+            }
             None => {
                 write(record, shard, platform, tenant, &id)?;
                 Outcome::Moved
@@ -548,10 +561,14 @@ fn into_shard(
 /// takes the place of the shard's only when production deploys the rule under
 /// its name and kind; otherwise the shard keeps its own, and the record's
 /// stays with the changes that did not merge, or moves to `duplicates` when
-/// there is none. `None` is an answer that cannot be read: an address then
-/// counts as production's, and a Sysdig binding stays with all its changes for
-/// a later push to decide (deployment-state 1.44), so that production's copy
-/// is never handed to the cleanup.
+/// there is none. Where the shard binds nothing and production does not have
+/// the rule for the tenant, the binding stays with all its changes: the push
+/// that has the rule moves it, or the staging cleanup prunes it once the
+/// default branch's tip does not have it. `None` is an answer that
+/// cannot be read: an address, or a rule, then counts as production's, and a
+/// Sysdig binding stays with all its changes for a later push to decide
+/// (deployment-state 1.44), so that production's copy is never handed to the
+/// cleanup.
 ///
 /// A change counts as confirmed by the forge only when *ask* answers
 /// [`Merged::MergedIntoDefault`] now: the record keeps no provenance for

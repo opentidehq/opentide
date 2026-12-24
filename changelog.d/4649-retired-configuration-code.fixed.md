@@ -1,0 +1,1 @@
+- **A retired configuration file fails with its own code** ([#4649](https://github.com/opentidehq/opentide/issues/4649)). With a `global.toml`, a `schema.toml` or a `systems/` folder, `failure.code` is `retired_configuration_file`, as documented; it was `command_failed`.

@@ -417,17 +417,11 @@ fn body_for(item: &Json, tenant: &str) -> Json {
     }
 }
 
-/// The id a deploy addresses the rule by on the tenant: the vendor id
-/// deployment state records, for a platform that keeps one; the rule's
-/// UUID otherwise. The shard alone: [`seen_remote_id`] reads the inflight
-/// id record too.
-pub(crate) fn remote_id(root: &Path, expected: &Expected) -> Option<String> {
-    seen_remote_id(root, expected, false).unwrap_or_default()
-}
-
-/// [`remote_id`] as a run sees it: on a tenant whose state is the inflight
-/// id record too (*records*: one that accepts only `PREVIEW`,
-/// deployment-state 1.23, "Drift"), the record's binding after the
+/// The id a deploy addresses the rule by on the tenant, as a run sees it:
+/// the vendor id deployment state records, for a platform that keeps one;
+/// the rule's UUID otherwise. Where the inflight id record is state too
+/// (*records*: a tenant that accepts only `PREVIEW`, deployment-state 1.23,
+/// "Drift", or the run that writes the record), its binding after the
 /// shard's ([`opentide_workspace::state::inflight::seen_id`]).
 ///
 /// # Errors
@@ -483,7 +477,7 @@ pub(crate) fn seen_remote_id(
 }
 
 /// Whether *rule* is a HarfangLab YARA rule read under *id* with no binding: its uuid, which
-/// the tenant never keeps as a file's id ([`remote_id`]), so the auditor finds the file by its
+/// the tenant never keeps as a file's id ([`seen_remote_id`]), so the auditor finds the file by its
 /// marker.
 pub(crate) fn unbound_yara(rule: &Expected, id: &str) -> bool {
     use opentide_compile::harfanglab::{Kind, PLATFORM};
@@ -1559,7 +1553,8 @@ pub(crate) struct Reads<'a> {
     pub(crate) auditor: &'a dyn Auditor,
     pub(crate) root: &'a Path,
     /// Whether the tenant's state is the inflight id record too, read after
-    /// the shard ([`seen_remote_id`]); never for a deploy's verification.
+    /// the shard ([`seen_remote_id`]); for a deploy's verification, when the
+    /// run records its ids there.
     pub(crate) records: bool,
     pub(crate) host: Host<'a>,
     /// The inflight shards a `drifted` rule is compared with too; none for a
