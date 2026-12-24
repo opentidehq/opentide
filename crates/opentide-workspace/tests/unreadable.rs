@@ -1,8 +1,6 @@
 //! A file or folder that is there and cannot be read is never taken for one
 //! that is not there (#4682).
 
-#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
-
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -148,6 +146,7 @@ fn a_missing_folder_is_still_no_objects() {
 }
 
 #[cfg(unix)]
+#[expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 mod links {
     use std::os::unix::fs::symlink;
 
