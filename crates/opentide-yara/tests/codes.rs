@@ -433,7 +433,7 @@ const RAW: &[(&str, &[(&str, Severity)])] = &[
     ),
     (
         "rule a { condition: 0xFFFFFFFFFFFFFFFF & 1 == 0 and uint8(0xFFFFFFFFFFFFFFFF) == 0 }",
-        &[],
+        &[("yara_suspicious_expression", W)],
     ),
     (
         "rule a { condition: for any i in (0..0x8000000000000000) : (true) }",
@@ -449,7 +449,7 @@ const RAW: &[(&str, &[(&str, Severity)])] = &[
     ),
     (
         "rule a { strings: $a = \"abcd\" condition: 0% of them }",
-        &[],
+        &[("yara_x_only_syntax", E)],
     ),
     (
         "rule a { strings: $a = \"abcd\" condition: 101% of them }",
@@ -1776,5 +1776,149 @@ fn harfanglab_takes_what_yara_4_2_has() {
     for (imports, strings, condition) in clean {
         let source = engine_rule(imports, strings, condition);
         assert_eq!(codes(&source, &hl), [], "{source}");
+    }
+}
+
+/// A shift of 64 or more gives 0 in both directions, also for a negative
+/// number; a shift of 63 does not yet (#4760). YARA-X 1.23.0 and libyara
+/// match every one of these conditions.
+#[test]
+fn a_shift_of_64_or_more_gives_zero_also_for_a_negative_number() {
+    const MIN: &str = "-9223372036854775807 - 1";
+    // `(value, shift, value << shift, value >> shift)`
+    let rows = [
+        (-1, 63, MIN, "-1"),
+        (-1, 64, "0", "0"),
+        (-1, 65, "0", "0"),
+        (-8, 63, "0", "-1"),
+        (-8, 64, "0", "0"),
+        (-8, 65, "0", "0"),
+        (1, 63, MIN, "0"),
+        (1, 64, "0", "0"),
+        (1, 65, "0", "0"),
+    ];
+    for (value, by, left, right) in rows {
+        for (op, expected) in [("<<", left), (">>", right)] {
+            let source = format!("rule a {{ condition: ({value} {op} {by}) == {expected} }}");
+            let found: Vec<String> = analyze_with(&source, &raw())
+                .diagnostics
+                .into_iter()
+                .map(|d| d.message)
+                .collect();
+            assert_eq!(
+                found,
+                ["this comparison is always true: it does not depend on the scanned data"],
+                "{source}"
+            );
+        }
+    }
+}
+
+/// libyara splits a hex string at a jump whose upper bound is above 200, not
+/// whose span is, and then wants an atom on both sides (#4761). The verdicts
+/// are libyara's own (its warning "may slow down scanning").
+#[test]
+fn a_hex_jump_splits_the_string_by_its_upper_bound() {
+    for (jump, warns) in [
+        ("[200]", false),
+        ("[2-200]", false),
+        ("[201]", true),
+        ("[100-201]", true),
+        ("[150-300]", true),
+        ("[0-300]", true),
+        ("[300]", true),
+        ("[300-]", true),
+    ] {
+        let source =
+            format!("rule a {{ strings: $a = {{ 41 42 43 44 {jump} 00 00 }} condition: $a }}");
+        let expected: &[(&str, Severity)] = if warns {
+            &[("yara_slow_pattern", W)]
+        } else {
+            &[]
+        };
+        let expected: Vec<(String, Severity)> = expected
+            .iter()
+            .map(|&(code, severity)| (code.to_owned(), severity))
+            .collect();
+        assert_eq!(codes(&source, &raw()), expected, "{source}");
+    }
+}
+
+/// One condition per rule of YARA-X 1.23.0's constant typing, each with the
+/// wheel's verdict: whether it matches an empty scan (`Some`), or is refused
+/// (`None`). `scripts/engine/oracles/yara/constants.py` compares thousands
+/// more.
+#[test]
+fn constants_fold_as_yara_x_types_them() {
+    const TRUE: Option<bool> = Some(true);
+    const FALSE: Option<bool> = Some(false);
+    let rows = [
+        // Only the result of `+`, `-` and `*` has to fit its type.
+        ("9223372036854775807 + 1 + -1 > 0", TRUE),
+        ("9223372036854775807 * 2 * 0 == 0", TRUE),
+        ("(18446744073709551615 + 1 + -1) & 1 == 1", TRUE),
+        ("(9223372036854775807 + 1) - 1 > 0", None),
+        // An unsigned operand makes the result unsigned: never negative.
+        ("(9223372036854775807 - 0xFFFFFFFFFFFFFFFF) == 0", None),
+        ("(0xFFFFFFFFFFFFFFFF & 1) - 2 < 0", None),
+        ("(0xFFFFFFFFFFFFFFFF \\ 0xFFFFFFFFFFFFFFFF) - 2 < 0", None),
+        ("(0xFFFFFFFFFFFFFFFF % 2) - 2 < 0", None),
+        ("~0xFFFFFFFFFFFFFFFF - 1 < 0", None),
+        ("(0xFFFFFFFFFFFFFFFF >> 63) - 2 < 0", None),
+        // A negation is signed.
+        ("-(1 % 0xFFFFFFFFFFFFFFFF) - 1 == -2", TRUE),
+        // `>>` of an unsigned number shifts in zeros.
+        ("(0xFFFFFFFFFFFFFFFF >> 1) == 9223372036854775807", TRUE),
+        // `\\` and `%` read a negative operand as unsigned.
+        (
+            "(-1 \\ (0xFFFFFFFFFFFFFFFF & 2)) == 9223372036854775807",
+            TRUE,
+        ),
+        ("(-1 % (0xFFFFFFFFFFFFFFFF & 2)) == 1", TRUE),
+        // The shift is -48 read as unsigned: at least 64, not negative.
+        (
+            "(8 >> ((1 \\ 0xFFFFFFFFFFFFFFFF) ^ (0x10 - 64))) == 0",
+            TRUE,
+        ),
+        ("(0xFFFFFFFFFFFFFFFF & 0) == 0", TRUE),
+        ("(0xFFFFFFFFFFFFFFFF & 0) != 0", FALSE),
+        // A negative shift is refused whatever is shifted.
+        ("uint8(0) >> -1 == 0", None),
+    ];
+    for (condition, verdict) in rows {
+        let source = format!("rule a {{ condition: {condition} }}");
+        let found = analyze_with(&source, &raw()).diagnostics;
+        let refused = found.iter().any(|d| d.severity == E);
+        assert_eq!(refused, verdict.is_none(), "{condition}: {found:?}");
+        if let Some(always) = verdict {
+            let word = if always {
+                "always true"
+            } else {
+                "always false"
+            };
+            assert!(
+                found.len() == 1 && found[0].message.contains(word),
+                "{condition}: {found:?}"
+            );
+        }
+    }
+}
+
+/// An offset and a quantifier are at most `i64::MAX`, however they are
+/// computed.
+#[test]
+fn an_unsigned_constant_above_i64_is_no_offset_or_quantifier() {
+    for condition in [
+        "$a at (0xFFFFFFFFFFFFFFFF | 0)",
+        "$a in (0 .. (0xFFFFFFFFFFFFFFFF | 0))",
+        "(0xFFFFFFFFFFFFFFFF | 0) of them",
+        "18446744073709551615 of them",
+    ] {
+        let source = format!("rule a {{ strings: $a = \"abcd\" condition: {condition} }}");
+        assert_eq!(
+            codes(&source, &raw()),
+            [("yara_number_out_of_range".to_owned(), E)],
+            "{condition}"
+        );
     }
 }

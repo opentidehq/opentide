@@ -8,8 +8,8 @@
 //! the environment and never printed ([`credentials`]), the connector traits
 //! the platforms implement and their registry ([`connector`]), the tokio
 //! runtime with a bounded fan-out over tenants and cancellation
-//! ([`runtime`]), progress events ([`progress`]) and the errors with the
-//! failure codes they map to ([`error`]).
+//! ([`runtime`]) and the errors with the failure codes they map to
+//! ([`error`]).
 //!
 //! The platforms built on it: [`crowdstrike`], [`microsoft_defender`], [`elastic`],
 //! [`harfanglab`], [`sentinel_one`] and [`sysdig`] (UC-4.2, #832), the REST
@@ -28,6 +28,7 @@
 //! `connectors` feature, and `plugins` for the plugin host).
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
 use opentide_schema::platforms::PlatformId;
 
@@ -36,6 +37,7 @@ pub mod answer;
 pub mod backtest;
 pub mod bitdefender;
 pub mod carbon_black;
+mod completeness;
 pub mod connector;
 pub mod credentials;
 pub mod crowdstrike;
@@ -58,7 +60,6 @@ pub mod misp;
 pub mod pace;
 pub mod paging;
 pub mod plugin;
-pub mod progress;
 pub mod proxy;
 mod reply;
 pub mod retry;
@@ -581,7 +582,7 @@ mod tests {
         assert_eq!(can("sentinel_one"), (true, true, true));
         assert_eq!(can("elastic"), (true, true, true));
         assert_eq!(can("crowdstrike"), (true, false, true));
-        assert_eq!(can("harfanglab"), (true, false, true));
+        assert_eq!(can("harfanglab"), (true, true, true));
         assert_eq!(can("sysdig"), (true, false, false));
         assert_eq!(can("bitdefender"), (true, false, false));
         assert_eq!(can("exabeam"), (true, true, true));

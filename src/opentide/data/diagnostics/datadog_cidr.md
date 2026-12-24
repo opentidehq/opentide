@@ -8,7 +8,7 @@ Severity: error. Reported by the analysis engine on a Datadog log search: in an 
 
 ## Example
 
-```text
+```datadog
 CIDR(network.client.ip, 10.0.0.0/8)
 CIDR(@network.client.ip, 10.0.0.300)
 ```

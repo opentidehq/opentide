@@ -6,7 +6,7 @@ Exit 1, as `failure.code`. `new` runs the generation it needs first when the wor
 
 ## Example
 
-```text
+```bash
 opentide new threat --name "Credential Dumping"
 ```
 

@@ -1,1 +1,0 @@
-1. If you deploy Splunk rules with a `scheduling.schedule.frequency`, run `opentide validate` after you upgrade ([#4689](https://github.com/opentidehq/opentide/issues/4689)). A frequency Splunk refuses, such as `90m`, is now an error, so a workspace that passes today can fail. Write the schedule as `cron` instead. No rule that deploys today is refused.

@@ -19,7 +19,7 @@ use serde_json::{Map, Value};
 use super::shard::{ExternalId, Shard, StateError, normalise_external_id, tenant_key};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "sysdig";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Sysdig.as_str();
 
 /// The keys a binding object may hold.
 const KEYS: [&str; 7] = [
@@ -73,6 +73,14 @@ pub struct SysdigBinding {
     pub id: String,
     /// What it records beside the id.
     pub recorded: Recorded,
+}
+
+/// Whether the binding object *binding* names the rule *id*: as its own, or as
+/// the one it still replaces, which is on the tenant until that is finished.
+pub(super) fn names(binding: &Value, id: &str) -> bool {
+    ["id", "replaces"]
+        .iter()
+        .any(|key| binding.get(key).and_then(Value::as_str) == Some(id))
 }
 
 /// The rules a Sysdig deploy took off the tenant, or found missing there: what

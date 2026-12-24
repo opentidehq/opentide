@@ -6,7 +6,7 @@ Exit 1, as `failure.code` and `preflight`. Objects are shared once they are merg
 
 ## Example
 
-```text
+```bash
 opentide share push --changed
 ```
 

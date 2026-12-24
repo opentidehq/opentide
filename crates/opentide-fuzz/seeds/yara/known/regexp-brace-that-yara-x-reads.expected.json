@@ -1,0 +1,33 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n  strings:\n    $a = /abcd{1, 2}/\n    $b = /\\b{start}abcd/\n  condition:\n    any of them\n}\n",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:9 keyword",
+      "1:9-1:10 punctuation.delimiter",
+      "2:4-2:6 variable",
+      "2:7-2:8 operator",
+      "2:9-2:21 string",
+      "3:4-3:6 variable",
+      "3:7-3:8 operator",
+      "3:9-3:24 string",
+      "4:2-4:11 keyword",
+      "4:11-4:12 punctuation.delimiter",
+      "5:4-5:7 keyword",
+      "5:8-5:10 keyword",
+      "5:11-5:15 keyword",
+      "6:0-6:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

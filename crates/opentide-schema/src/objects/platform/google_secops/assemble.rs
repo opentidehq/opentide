@@ -15,7 +15,7 @@ use crate::tree::{Node, Value};
 use super::yaral::{self, SECTION_KEYS, render_match, render_options, section_lines};
 
 /// The platform's key under `configurations`.
-pub const PLATFORM: &str = "google_secops";
+pub const PLATFORM: &str = crate::platforms::PlatformId::GoogleSecops.as_str();
 
 /// The indentation of a section's content.
 pub const INDENT: &str = "    ";

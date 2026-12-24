@@ -33,6 +33,7 @@ use super::{
 };
 use crate::ConnectorError;
 use crate::answer::Answer;
+use crate::deploy::listing::lists;
 use crate::segment::seg;
 use crate::transport::Method;
 
@@ -827,11 +828,8 @@ impl Client<'_> {
     /// answered, no longer lists it: a wrong base URL or a proxy's route
     /// answers `404` too, and would forget a live entry.
     async fn confirm_gone(&self, key: &Key, id: &str) -> Result<StagedRetire, Failure> {
-        let listed = self
-            .entries_named(key.kind, &key.name)
-            .await?
-            .iter()
-            .any(|entry| entry.id_text() == id);
+        let named = self.entries_named(key.kind, &key.name).await?;
+        let listed = lists(&named, |entry| entry.id_text() == id);
         Ok(if listed {
             StagedRetire::Failed(
                 FAILED,

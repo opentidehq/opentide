@@ -6,7 +6,7 @@ Exit 1, as `failure.code` of `validate query --live`. `message` names the variab
 
 ## Example
 
-```text
+```bash
 opentide validate query --live --platform splunk
 ```
 

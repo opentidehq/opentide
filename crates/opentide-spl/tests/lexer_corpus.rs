@@ -7,34 +7,24 @@
     reason = "a test: a slice off a char boundary panics, and a panic is a failed test"
 )]
 
+#[path = "../../testdata/corpus_files.rs"]
+mod corpus_files;
+
+use std::path::PathBuf;
+
 use opentide_spl::syntax::{SyntaxKind as K, lex};
 
 /// Every `.spl` file under the test data, with whether it is meant to
 /// parse.
-fn corpus() -> Vec<(std::path::PathBuf, bool)> {
-    fn walk(dir: &std::path::Path, out: &mut Vec<(std::path::PathBuf, bool)>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|e| e == "spl") {
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-                let valid =
-                    name.is_some_and(|n| !n.contains("__invalid") && !n.contains(".broken."));
-                out.push((path, valid));
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
-        &mut out,
-    );
-    out.sort();
-    out
+fn corpus() -> Vec<(PathBuf, bool)> {
+    corpus_files::corpus("spl", 250)
+        .into_iter()
+        .map(|path| {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+            let valid = name.is_some_and(|n| !n.contains("__invalid") && !n.contains(".broken."));
+            (path, valid)
+        })
+        .collect()
 }
 
 #[test]

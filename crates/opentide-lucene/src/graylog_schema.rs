@@ -19,7 +19,8 @@
 use crate::check::Cx;
 use crate::graylog::MESSAGE_FIELDS;
 use crate::tree::Node;
-use opentide_core::{ByteSpan, CompletionItem, Diagnostic, codes};
+use opentide_core::platform::PlatformId;
+use opentide_core::{ByteSpan, CompletionItem, CompletionKind, Diagnostic, codes};
 use serde::Deserialize;
 use std::sync::OnceLock;
 
@@ -111,7 +112,7 @@ fn declared_field(log_source: &str, c: &opentide_core::datasets::DeclaredColumn)
 /// first log source that lists it, in file order.
 pub(crate) fn declared(name: &str) -> Option<DeclaredField> {
     opentide_core::datasets::current()
-        .declared_fields("graylog")
+        .declared_fields(PlatformId::Graylog.as_str())
         .find(|(_, c)| c.name == name)
         .map(|(log_source, c)| declared_field(log_source, c))
 }
@@ -121,7 +122,7 @@ pub(crate) fn declared(name: &str) -> Option<DeclaredField> {
 pub(crate) fn declared_fields() -> Vec<DeclaredField> {
     let current = opentide_core::datasets::current();
     let mut out: Vec<DeclaredField> = Vec::new();
-    for (log_source, c) in current.declared_fields("graylog") {
+    for (log_source, c) in current.declared_fields(PlatformId::Graylog.as_str()) {
         if !out.iter().any(|f| f.name == c.name) {
             out.push(declared_field(log_source, c));
         }
@@ -289,7 +290,7 @@ pub(crate) fn check_field(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
     let Some(f) = near_miss(name) else {
         return;
     };
-    if opentide_core::datasets::current().declares_field("graylog", name) {
+    if opentide_core::datasets::current().declares_field(PlatformId::Graylog.as_str(), name) {
         return;
     }
     out.push(
@@ -350,7 +351,7 @@ pub fn completions() -> Vec<CompletionItem> {
     let mut items: Vec<CompletionItem> = declared
         .iter()
         .map(|f| {
-            CompletionItem::new(f.name.clone(), "property")
+            CompletionItem::new(f.name.clone(), CompletionKind::Property)
                 .with_detail(f.kind.as_ref().map_or_else(
                     || "visibility.toml".to_string(),
                     |kind| format!("{kind} (visibility.toml)"),
@@ -363,7 +364,7 @@ pub fn completions() -> Vec<CompletionItem> {
             .iter()
             .filter(|f| !declared.iter().any(|d| d.name == f.name))
             .map(|f| {
-                CompletionItem::new(f.name.clone(), "property")
+                CompletionItem::new(f.name.clone(), CompletionKind::Property)
                     .with_detail(format!("{} (Graylog Schema)", f.kind))
                     .with_docs(markdown(f))
             }),

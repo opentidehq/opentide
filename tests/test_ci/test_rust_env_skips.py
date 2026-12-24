@@ -4,9 +4,11 @@ A test that reads an environment variable and returns when it is not there is
 green in every run that does not set it, so it looks like coverage and checks
 nothing. Such a test says so with `#[ignore = "why, and which variable"]`: it
 is then listed as skipped, and the job that sets the variable runs it with
-`--ignored` (`--run-ignored` under nextest).
+`--ignored` (`--run-ignored` under nextest). And an ignored test that no job
+runs checks nothing either: each is run by a workflow or a script, or listed in
+`BY_HAND` with why.
 
-Flagged: a `#[test]` function without that attribute which, when a variable is
+Flagged: a `#[test]` function, ignored or not, which, when a variable is
 unset, returns successfully from a branch that asserts and panics nothing
 (`let ... else`, `if`, `match`), whether it reads the variable itself,
 through a local, or through a helper of the same file that answers an
@@ -25,6 +27,7 @@ CI sets `OPENTIDE_SNAPSHOT_REQUIRE_GENERATED`, which fails them without it.
 from __future__ import annotations
 
 import re
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -32,6 +35,54 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 #: Where the workspace's Rust tests are.
 SOURCES = ("crates", "xtask", "bindings")
+
+#: The ignored tests no job runs, and why each is run by hand.
+BY_HAND = {
+    "crates/opentide-connectors/src/reply.rs": {
+        "throughput": "a measurement, run in release",
+    },
+    "crates/opentide-connectors/tests/live.rs": dict.fromkeys(
+        (
+            "live_microsoft_defender_deploy_validate_query_disable",
+            "live_elastic_deploy_validate_query_disable",
+            "live_sentinel_one_deploy_validate_query_disable",
+            "live_splunk_deploy_validate_query_delete",
+            "live_carbon_black_deploy_validate_query_retire",
+            "live_sentinel_deploy_validate_query_delete",
+        ),
+        "writes to a private test tenant",
+    ),
+    **{
+        f"crates/opentide-fuzz/src/{path}.rs": {"regenerate_seeds": "writes the committed seeds"}
+        for path in (
+            "generate/query/elastic",
+            "generate/query/mod",
+            "generate/query/validity",
+        )
+    },
+    "crates/opentide-fuzz/src/generate/query/rule_validity.rs": {
+        "regenerate_seeds": "writes the committed seeds",
+        "why_draws_are_not_clean": "prints a histogram for whoever tunes the generator",
+    },
+    "crates/opentide-fuzz/src/targets/tide/workspace.rs": {
+        "write_seeds": "writes the committed seeds",
+    },
+    "crates/opentide-fuzz/tests/budgets.rs": {
+        "print_sweep": "prints a sweep to set the budgets from",
+    },
+    "crates/opentide-fuzz/tests/bug_history.rs": {
+        "the_engine_finds_2272_on_kql_within_the_limit": (
+            "minutes of engine build; the weekly history jobs hunt the same bug "
+            "(scripts/ci/fuzz_history.py)"
+        ),
+    },
+    "crates/opentide-parse/tests/token_cache.rs": {
+        "regenerate_colliding_names": "a long search that regenerates test data",
+    },
+    "crates/opentide-datadog/tests/tenant_rules.rs": {
+        "tenant_rules_get_no_error": "reads a dump of a private tenant's proprietary rules",
+    },
+}
 
 #: Comments and literals, whose braces and words are not code.
 NOT_CODE = re.compile(
@@ -48,7 +99,15 @@ FUNCTION = re.compile(
     r"(?P<signature>[^{;]*)\{"
 )
 TEST = re.compile(r"#\[\s*(?:\w+::)*(?:test|rstest|test_case)\s*[\]\(]")
-IGNORED = re.compile(r'#\[\s*ignore\s*=\s*"')
+#: Any `#[ignore]`, with a reason or without.
+ANY_IGNORE = re.compile(r"#\[\s*ignore\b")
+#: A `cargo` test command that runs ignored tests, up to the flag that says so.
+RUNS_IGNORED = re.compile(
+    r"\bcargo (?:test|nextest run)(?P<arguments>(?: (?!cargo )\S+){0,30}?)"
+    r" (?:-- (?:\S+ )*?)?(?:--ignored|--include-ignored|--run-ignored)\b"
+)
+#: The options of cargo whose value is the next word.
+VALUED = {"-p", "--package", "--test", "--features", "--profile", "--target", "-j", "-E"}
 ENV_READ = r"\b(?:env::var(?:_os)?|var_os)\s*\("
 LET_ELSE = re.compile(r"\blet\s+(?:Ok|Some)\s*\([^=;]*=(?P<value>[^;]*?)\belse\s*\{")
 IF = re.compile(r"\bif\s+(?P<condition>[^{};]+)\{")
@@ -163,7 +222,7 @@ def skips(source: str) -> list[tuple[int, str]]:
     found: list[tuple[int, str]] = []
     for function in functions:
         attributes = function["attributes"]
-        if not TEST.search(attributes) or IGNORED.search(attributes):
+        if not TEST.search(attributes):
             continue
         name = function["name"]
         for read, taken in unset_branches(block(code, function.end() - 1), reads):
@@ -176,12 +235,122 @@ def skips(source: str) -> list[tuple[int, str]]:
     return found
 
 
-def test_no_rust_test_passes_because_a_variable_is_unset() -> None:
-    offenders = [
-        f"{path.relative_to(ROOT).as_posix()}:{line} {name}"
+def rust_sources() -> list[Path]:
+    return [
+        path
         for top in SOURCES
         for path in sorted((ROOT / top).rglob("*.rs"))
         if not {"target", "node_modules"} & set(path.relative_to(ROOT).parts)
+    ]
+
+
+def ignored(source: str) -> list[str]:
+    """The name of each ignored test of *source*."""
+    return [
+        function["name"]
+        for function in FUNCTION.finditer(code_of(source))
+        if TEST.search(function["attributes"]) and ANY_IGNORE.search(function["attributes"])
+    ]
+
+
+def ignored_runs(script: str, *, python: bool = False) -> list[tuple[str, str | None]]:
+    """The `(package, test target or None)` of each command of *script* that runs ignored tests."""
+    text = re.sub(r"(?m)^\s*#.*$", "", script).replace("\\\n", " ")
+    if python:
+        # A command is a list of strings, over as many lines as it takes.
+        text = " ".join(re.sub(r"""["',*()\[\]]""", " ", text).split())
+    found = []
+    for line in text.splitlines():
+        for command in RUNS_IGNORED.finditer(" ".join(line.split())):
+            arguments = command["arguments"].replace("--package=", "-p ").split()
+            options = dict(pairwise(arguments))
+            package = options.get("-p") or options.get("--package")
+            # A bare word is a filter by test name: which tests it runs is not known here.
+            valued = {i + 1 for i, a in enumerate(arguments) if a in VALUED}
+            filtered = any(
+                not a.startswith("-") and i not in valued for i, a in enumerate(arguments)
+            )
+            if package and not filtered:
+                found.append((package, options.get("--test")))
+    return found
+
+
+def run_by_jobs() -> list[tuple[str, str | None]]:
+    scripts = [*(ROOT / ".github" / "workflows").glob("*.yml"), *(ROOT / "scripts").rglob("*")]
+    return [
+        run
+        for path in scripts
+        if path.suffix in {".yml", ".sh", ".py"}
+        for run in ignored_runs(path.read_text(encoding="utf-8"), python=path.suffix == ".py")
+    ]
+
+
+def is_run(path: str, runs: list[tuple[str, str | None]]) -> bool:
+    """Whether a job runs the ignored tests of *path* (`crates/<package>/...`)."""
+    parts = path.split("/")
+    return any(
+        parts[1] == package and (target is None or parts[2:] == ["tests", f"{target}.rs"])
+        for package, target in runs
+    )
+
+
+def test_every_ignored_rust_test_is_run_by_a_job_or_listed() -> None:
+    runs = run_by_jobs()
+    found = {
+        path.relative_to(ROOT).as_posix(): ignored(path.read_text(encoding="utf-8"))
+        for path in rust_sources()
+    }
+    unrun = [
+        f"{path}: {name}"
+        for path, names in found.items()
+        for name in names
+        if not is_run(path, runs) and name not in BY_HAND.get(path, {})
+    ]
+    assert unrun == [], (
+        "no workflow or script runs these ignored tests with --ignored; run each in a job, or "
+        "list it in BY_HAND with why:\n" + "\n".join(unrun)
+    )
+    gone = [
+        f"{path}: {name}"
+        for path, names in BY_HAND.items()
+        for name in names
+        if name not in found.get(path, [])
+    ]
+    assert gone == [], "BY_HAND lists tests that are not there:\n" + "\n".join(gone)
+
+
+@pytest.mark.parametrize(
+    ("script", "python", "runs"),
+    [
+        ("run: cargo test --locked -p a --test b -- --ignored --nocapture", False, [("a", "b")]),
+        ("cargo test -p a \\\n  -- --ignored", False, [("a", None)]),
+        ("cargo nextest run -p a --run-ignored all", False, [("a", None)]),
+        (
+            '[*("cargo", "test", "-p", "a"),\n *("--test", "b", "--", "--ignored")]',
+            True,
+            [("a", "b")],
+        ),
+        ("# cargo test -p a -- --ignored", False, []),
+        ("cargo test -p a --test b\ncargo test -p c -- --ignored", False, [("c", None)]),
+    ],
+)
+def test_the_guard_reads_the_commands_that_run_ignored_tests(
+    script: str, python: bool, runs: list[tuple[str, str | None]]
+) -> None:
+    assert ignored_runs(script, python=python) == runs
+
+
+def test_the_guard_matches_a_run_to_its_files() -> None:
+    assert is_run("crates/a/tests/b.rs", [("a", "b")])
+    assert is_run("crates/a/src/lib.rs", [("a", None)])
+    assert not is_run("crates/a/tests/c.rs", [("a", "b")])
+    assert not is_run("crates/c/tests/b.rs", [("a", "b")])
+
+
+def test_no_rust_test_passes_because_a_variable_is_unset() -> None:
+    offenders = [
+        f"{path.relative_to(ROOT).as_posix()}:{line} {name}"
+        for path in rust_sources()
         for line, name in skips(path.read_text(encoding="utf-8"))
     ]
     assert offenders == [], (
@@ -219,7 +388,7 @@ def test_the_guard_catches_a_return_on_an_unset_variable(body: str) -> None:
 
 
 @pytest.mark.parametrize("attributes", ["#[tokio::test]", "#[test]\n#[ignore]"])
-def test_the_guard_reads_other_test_attributes_and_wants_an_ignore_reason(attributes: str) -> None:
+def test_the_guard_reads_other_test_attributes(attributes: str) -> None:
     source = a_test('let Ok(x) = env::var("X") else { return; };', attributes)
     assert [name for _, name in skips(source)] == ["t"]
 
@@ -250,12 +419,13 @@ def test_the_guard_leaves_other_uses_alone(body: str) -> None:
     assert skips(a_test(body)) == []
 
 
-def test_the_guard_leaves_an_ignored_test_alone() -> None:
+def test_the_guard_reads_an_ignored_test_too() -> None:
     source = a_test(
         'let Ok(x) = env::var("X") else { return; };',
         '#[test]\n#[ignore = "needs a checkout (X)"]',
     )
-    assert skips(source) == []
+    assert [name for _, name in skips(source)] == ["t"]
+    assert ignored(source) == ["t"]
 
 
 CHILD = """
@@ -285,3 +455,8 @@ def test_the_guard_accepts_the_child_of_a_test_that_runs_itself() -> None:
         PARENT.replace("tests::child", "tests::other"),
     ):
         assert skips(CHILD + broken) == [(3, "child")], broken
+
+
+def test_a_command_with_a_test_name_is_not_a_run_of_the_whole_package() -> None:
+    assert ignored_runs("cargo test -p a one_test -- --ignored") == []
+    assert ignored_runs("cargo test --package=a --test b -- --ignored") == [("a", "b")]

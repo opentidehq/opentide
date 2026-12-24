@@ -45,6 +45,13 @@
 #     internal channel.
 #   - dry_run: build and smoke-test everything, publish nothing: no tag, no
 #     release, no attestation, no upload. Any branch.
+#   - release_branch: release/X.Y.Z, a patch of the last release while
+#     development holds work of the next one. The branch is cut from
+#     vX.Y.(Z-1) and holds that tag, the fixes and the notes PR's changes; the
+#     guard refuses any other. The run itself is still development's (this
+#     file, and the identity the registries and attestations trust); only the
+#     commit it checks out and builds is the branch's. With dry_run it is a
+#     rehearsal of the branch, from any ref. Nothing else combines with it.
 #   - checkout_ref: vX.Y.Z (or vX.Y.Z-rc.N, while public candidates are on): resume an existing release whose
 #     publishing failed partway. It builds from that tag, uploads nothing to
 #     its GitHub Release (consumers pinned those digests), checks the
@@ -54,6 +61,10 @@
 #     repository_dispatch (event `publish`, client_payload.checkout_ref) is
 #     the same, for GitHub App tokens without actions: write; GitHub runs it
 #     from development's copy of this file.
+#   - retired_crates: releases nothing. `deprecate` publishes the last version of
+#     each crate of publishing/retired/, which only says that the crate is
+#     deprecated; `yank` yanks the versions before it, once 2.0.0 is out (#4880).
+#     Only the `retired-crates` job runs. With dry_run it lists what it would do.
 #
 # Jobs: the guard; `build` (release-pipeline.yml, the one release pipeline:
 # every artifact built once per platform, assembled, smoke-tested on its
@@ -100,6 +111,17 @@ on:
         required: false
         default: ""
         type: string
+      release_branch:
+        description: "release/X.Y.Z: release that patch from its branch, cut from vX.Y.(Z-1), instead of development's head. Run on development. Empty: release development."
+        required: false
+        default: ""
+        type: string
+      retired_crates:
+        description: "Not a release: deprecate (publish the notices of publishing/retired/) or yank (their earlier versions, once 2.0.0 is out)."
+        required: false
+        default: "no"
+        type: choice
+        options: ["no", deprecate, yank]
   repository_dispatch:
     types: [publish]
 
@@ -117,12 +139,15 @@ jobs:
   # tag being resumed).
   guard:
     name: Release guard
+    # Skipped, it skips every job of the release.
+    if: inputs.retired_crates == '' || inputs.retired_crates == 'no'
     runs-on: ubuntu-latest
     env:
       CHECKOUT_REF: ${{ github.event.inputs.checkout_ref || github.event.client_payload.checkout_ref }}
       RELEASE_CANDIDATE: ${{ github.event.inputs.release_candidate }}
       INTERNAL_CANDIDATE: ${{ github.event.inputs.internal_candidate }}
       DRY_RUN: ${{ github.event.inputs.dry_run }}
+      RELEASE_BRANCH: ${{ github.event.inputs.release_branch }}
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
@@ -140,7 +165,7 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
-          ref: ${{ github.event.inputs.checkout_ref || github.event.client_payload.checkout_ref || github.sha }}
+          ref: ${{ github.event.inputs.checkout_ref || github.event.client_payload.checkout_ref || github.event.inputs.release_branch || github.sha }}
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -164,6 +189,22 @@ jobs:
           if [[ -n "${INTERNAL_CANDIDATE}" && ! "${INTERNAL_CANDIDATE}" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::internal_candidate is a number from 1, not ${INTERNAL_CANDIDATE}." >&2
             exit 1
+          fi
+          if [[ -n "${RELEASE_BRANCH}" ]]; then
+            if [[ ! "${RELEASE_BRANCH}" =~ ^release/([0-9]+)\.([0-9]+)\.([1-9][0-9]*)$ ]]; then
+              echo "::error::release_branch is release/X.Y.Z, a patch (Z from 1), not ${RELEASE_BRANCH}." >&2
+              exit 1
+            fi
+            patched="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] - 1))"
+            if [[ -n "${RELEASE_CANDIDATE}" || -n "${INTERNAL_CANDIDATE}" || -n "${CHECKOUT_REF}" ]]; then
+              echo "::error::release_branch combines with dry_run only: pass no candidate and no checkout_ref." >&2
+              exit 1
+            fi
+            # A patch is the last release and its fixes: the branch holds that tag.
+            if ! git merge-base --is-ancestor "refs/tags/${patched}" HEAD; then
+              echo "::error::${RELEASE_BRANCH} was not cut from ${patched}." >&2
+              exit 1
+            fi
           fi
           if [[ -n "${INTERNAL_CANDIDATE}" ]]; then
             # An internal candidate builds, tags and drafts; it never combines
@@ -225,13 +266,17 @@ jobs:
             channel=dry-run
           else
             if [[ -z "${RELEASE_CANDIDATE}" ]]; then
-              # A release, from development only: the version the notes PR
-              # dated in CHANGELOG.md.
+              # A release, run on development only: the version the notes PR
+              # dated in CHANGELOG.md, development's or release_branch's.
               if [[ "${GITHUB_REF}" != "refs/heads/development" ]]; then
                 echo "::error::Run the release from development, not ${GITHUB_REF_NAME}, or pass checkout_ref to resume a tag." >&2
                 exit 1
               fi
               tag="v$(python scripts/build/release.py version)"
+              if [[ -n "${RELEASE_BRANCH}" && "${tag}" != "v${RELEASE_BRANCH#release/}" ]]; then
+                echo "::error::${RELEASE_BRANCH}'s CHANGELOG.md names ${tag}: put the notes for v${RELEASE_BRANCH#release/} on the branch first." >&2
+                exit 1
+              fi
               python scripts/build/release.py check "${tag}"
               channel=release
             else
@@ -972,6 +1017,68 @@ jobs:
           if ! python3 scripts/engine/release.py trust publish.yml; then
             echo "::warning::Trusted publishing was not registered for every crate (CARGO_REGISTRY_TOKEN deleted, revoked or without the trusted-publishing scope?). The crates are published; register publish.yml on the crates' settings pages (docs/internal/publishing.md, step 10)."
           fi
+
+  # The crates that left the workspace (docs/internal/publishing.md, "Retired
+  # crates"). What is already published or yanked is skipped, so a run can be
+  # repeated. The token is the stored one: opentide-syntax does not trust this
+  # workflow, and trusted publishing cannot yank.
+  retired-crates:
+    name: Retired crates
+    if: github.ref == 'refs/heads/development' && (inputs.retired_crates == 'deprecate' || inputs.retired_crates == 'yank')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        run: rustup toolchain install --profile minimal --no-self-update
+      # Builds each package, where the token is not.
+      - name: Rehearse
+        run: |
+          set -euo pipefail
+          for manifest in publishing/retired/*/Cargo.toml; do
+            cargo publish --dry-run --manifest-path "${manifest}"
+          done
+      - name: Deprecate or yank
+        env:
+          MODE: ${{ inputs.retired_crates }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          CARGO_REGISTRY_TOKEN: ${{ !inputs.dry_run && secrets.CARGO_REGISTRY_TOKEN || '' }}
+        run: |
+          set -euo pipefail
+          run() { if [ "${DRY_RUN}" = "true" ]; then echo "would run: $*"; else "$@"; fi; }
+          # The index's versions of a crate that are not yanked, one per line.
+          live() {
+            curl -fsS --retry 5 --retry-all-errors "https://index.crates.io/op/en/$1" \
+              | jq -r 'select(.yanked | not) | .vers'
+          }
+          if [ "${MODE}" = "yank" ] && ! live opentide | grep -xF 2.0.0 > /dev/null; then
+            echo "::error::opentide 2.0.0 is not on crates.io: the notices promise the earlier versions until then." >&2
+            exit 1
+          fi
+          for manifest in publishing/retired/*/Cargo.toml; do
+            crate="$(basename "$(dirname "${manifest}")")"
+            last="$(cargo metadata --no-deps --format-version 1 --manifest-path "${manifest}" | jq -r '.packages[0].version')"
+            versions="$(live "${crate}")"
+            published=false
+            if grep -qxF "${last}" <<< "${versions}"; then published=true; fi
+            if [ "${MODE}" = "deprecate" ]; then
+              if [ "${published}" = "true" ]; then
+                echo "${crate} ${last} is already published"
+              else
+                run cargo publish --no-verify --manifest-path "${manifest}"
+              fi
+              continue
+            fi
+            if [ "${published}" != "true" ]; then
+              echo "::error::${crate} ${last} is not on crates.io: deprecate first." >&2
+              exit 1
+            fi
+            while read -r version; do
+              if [ "${version}" != "${last}" ]; then run cargo yank "${crate}@${version}"; fi
+            done <<< "${versions}"
+          done
 
   # npm, with trusted publishing (the workflow's OIDC identity, no token) and
   # provenance: the tarballs release-pipeline.yml packed and smoke-installed, in

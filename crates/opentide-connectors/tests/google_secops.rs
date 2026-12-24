@@ -19,11 +19,19 @@ use opentide_connectors::google_secops::{GoogleSecops, Instance, check_rule};
 use opentide_connectors::{Environment, HttpClient, HttpSettings, Platform, Tenant, TenantLabel};
 use opentide_schema::objects::platform::google_secops::RunFrequency;
 use opentide_schema::objects::platform::google_secops::assemble::AssembledRule;
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use std::sync::Arc;
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{body_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
+
+/// The permit to delete the rule *id*, on this caller's word.
+fn permit(id: &str) -> DeletePermit {
+    Clearance::by_caller()
+        .permit(id, Identity::Recorded)
+        .unwrap()
+}
 
 const RULE_ID: &str = "ru_cfc80c6b-f918-42ed-8d5c-9518c13586c1";
 const PROJECT: &str = "acme-secops";
@@ -419,7 +427,7 @@ fn deletion_archives_the_rule() {
             cancel: &cancel,
         };
         let rule = RuleDeploy {
-            action: Action::Delete(RULE_ID.to_owned()),
+            action: Action::Delete(permit(RULE_ID)),
             assembled: assembled("process"),
             run_state: opentide_compile::google_secops::RunState::disabled(),
             run_frequency: None,

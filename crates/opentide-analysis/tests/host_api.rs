@@ -213,7 +213,7 @@ fn the_bundled_catalogs_are_the_files_compiled_in() {
         serde_json::from_str(bundled.fields.as_deref().unwrap_or_default()).expect("fields.json");
     assert_eq!(
         fields["opentide"].as_str(),
-        Some(opentide_analysis::catalog_version())
+        Some(opentide_analysis::catalog_version().as_str())
     );
 }
 

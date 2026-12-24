@@ -6,7 +6,7 @@ Exit 2, as `failure.code`. Raised for `--platform`, `--type`, `--target`, `--str
 
 ## Example
 
-```text
+```bash
 opentide validate --type rulez
 ```
 

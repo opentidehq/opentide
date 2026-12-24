@@ -60,7 +60,7 @@ export declare class Connection {
    * default a search for one row over the minute before now. Resolves for
    * a query the tenant accepts; rejects with `tenant_refused` for one it
    * refuses, and with `operation_unsupported` on a platform that cannot
-   * check a query live (CrowdStrike, HarfangLab, Sysdig).
+   * check a query live (CrowdStrike, Bitdefender, Sysdig).
    */
   validateQuery(text: string, options?: QueryOptions | undefined | null): Promise<LiveCheck>
   /**

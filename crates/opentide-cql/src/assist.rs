@@ -5,7 +5,9 @@ use crate::catalog::{Catalog, Event, Field, Function, Parameter};
 use crate::check::{call_name, name_text, unquote};
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use crate::text;
-use opentide_core::{CompletionItem, ParameterInformation, SignatureHelp, SignatureInformation};
+use opentide_core::{
+    CompletionItem, CompletionKind, ParameterInformation, SignatureHelp, SignatureInformation,
+};
 use opentide_parse::ast::AstNode;
 
 /// Hover at byte `offset` of `source` (an LSP host converts the editor's
@@ -350,7 +352,7 @@ fn function_items(catalog: &Catalog) -> impl Iterator<Item = CompletionItem> + '
         .iter()
         .filter(|f| !f.removed && !f.unavailable && f.in_queries())
         .map(|f| {
-            let mut item = CompletionItem::new(f.name.clone(), "function");
+            let mut item = CompletionItem::new(f.name.clone(), CompletionKind::Function);
             item.detail = Some(f.signature());
             item.documentation = Some(f.docs.clone());
             item
@@ -363,7 +365,7 @@ fn field_items(catalog: &Catalog) -> impl Iterator<Item = CompletionItem> + '_ {
         .iter()
         .filter(|f| f.kind != "namespace")
         .map(|f| {
-            let mut item = CompletionItem::new(f.name.clone(), "property");
+            let mut item = CompletionItem::new(f.name.clone(), CompletionKind::Property);
             item.detail = Some(format!("{} ({})", f.ty, layer_name(&f.layer)));
             item.documentation.clone_from(&f.docs);
             item
@@ -376,7 +378,7 @@ fn event_items(catalog: &Catalog) -> Vec<CompletionItem> {
     events
         .into_iter()
         .map(|e| {
-            let mut item = CompletionItem::new(e.name.clone(), "enum");
+            let mut item = CompletionItem::new(e.name.clone(), CompletionKind::Enum);
             item.detail = Some("Falcon event".into());
             item
         })
@@ -431,7 +433,7 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
                     return p
                         .values
                         .iter()
-                        .map(|v| CompletionItem::new(v.clone(), "enum"))
+                        .map(|v| CompletionItem::new(v.clone(), CompletionKind::Enum))
                         .collect();
                 }
                 if takes_functions(p) {
@@ -440,7 +442,7 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
                 if p.ty == "boolean" {
                     return ["true", "false"]
                         .into_iter()
-                        .map(|v| CompletionItem::new(v, "constant"))
+                        .map(|v| CompletionItem::new(v, CompletionKind::Constant))
                         .collect();
                 }
             }
@@ -449,7 +451,7 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
             return field
                 .values
                 .iter()
-                .map(|v| CompletionItem::new(v.clone(), "enum"))
+                .map(|v| CompletionItem::new(v.clone(), CompletionKind::Enum))
                 .collect();
         }
         return Vec::new();
@@ -476,7 +478,7 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
             .iter()
             .filter(|p| !p.deprecated && !given.iter().any(|g| p.answers_to(g)))
             .map(|p| {
-                let mut item = CompletionItem::new(p.name.clone(), "property");
+                let mut item = CompletionItem::new(p.name.clone(), CompletionKind::Property);
                 item.detail = Some(parameter_detail(p));
                 item
             })
@@ -997,7 +999,9 @@ mod tests {
             let items = completions(source, source.len());
             let properties: Vec<&CompletionItem> = items
                 .iter()
-                .filter(|i| i.kind == "property" && group.parameter(&i.label).is_some())
+                .filter(|i| {
+                    i.kind == CompletionKind::Property && group.parameter(&i.label).is_some()
+                })
                 .collect();
             properties.into_iter().map(|i| i.label.clone()).collect()
         };

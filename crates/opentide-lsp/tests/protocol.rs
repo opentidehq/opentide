@@ -1486,6 +1486,9 @@ fn a_workspace_pull_analyses_each_closed_file_once() {
     // The rule is the one closed file; the objective is open.
     assert_eq!(pull(&mut lsp), 1);
     assert_eq!(closed_analyses(&mut lsp), 1);
+    // Indexed and analysed from the workspace's parse: not parsed again (#4816).
+    let parsed = lsp.request("opentide/__stats", Value::Null)["result"]["editorParsed"].clone();
+    assert_eq!(parsed, 0, "the pull parsed a file the workspace had parsed");
     assert_eq!(pull(&mut lsp), 1);
     assert_eq!(
         closed_analyses(&mut lsp),
@@ -1635,10 +1638,9 @@ fn without_a_watcher_a_workspace_pull_follows_a_configuration_written_on_disk() 
     assert!(!codes.contains(&unknown), "{codes:?}");
 }
 
-/// An object folder `paths.toml` moved is read by `validate`, not by the
-/// object index: a file changed there changes what the workspace pull says of
-/// a rule that references it. The server asks the client to watch the folder,
-/// and the event it sends makes the pull follow the disk.
+/// A file changed in an object folder `paths.toml` moved changes what the
+/// workspace pull says of a rule that references it. The server asks the client
+/// to watch the folder, and the event it sends makes the pull follow the disk.
 #[test]
 fn a_moved_object_folders_file_changed_on_disk_is_followed_by_the_next_pull() {
     let scratch = workspace("workspace-pull-moved-folder", false);
@@ -1677,6 +1679,301 @@ fn a_moved_object_folders_file_changed_on_disk_is_followed_by_the_next_pull() {
         codes.contains(&invalid),
         "the pull did not follow the moved folder's file: {codes:?}"
     );
+}
+
+/// #4917: the object index reads the folders `validate` reads. A closed object
+/// in a folder `paths.toml` names is reported and found by name, a file that
+/// comes to it is too, and all of them go when `paths.toml` names another.
+#[test]
+fn the_closed_objects_of_a_moved_folder_are_reported() {
+    let scratch = workspace("workspace-moved-closed", false);
+    let root = &scratch.0;
+    let configurations = root.join(".opentide/configurations");
+    std::fs::create_dir_all(&configurations).unwrap();
+    let paths = configurations.join("paths.toml");
+    let name = |folder: &str| {
+        std::fs::write(
+            &paths,
+            format!("[paths.objects]\nobjective = \"{folder}/\"\n"),
+        )
+        .unwrap();
+    };
+    name("detections/objectives");
+    let moved = root.join("detections/objectives");
+    std::fs::create_dir_all(&moved).unwrap();
+    let text = fixture(OBJECTIVE);
+    let (first, second) = (moved.join("first.yaml"), moved.join("second.yaml"));
+    std::fs::write(&first, &text).unwrap();
+
+    let (mut lsp, _) =
+        start(json!({ "capabilities": pulling_and_watching(), "rootUri": file_uri(root) }));
+    let reported = |lsp: &mut Lsp| {
+        let answer = lsp.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
+        let ids = result_ids(&answer);
+        let ids = ids.as_array().unwrap();
+        ids.iter()
+            .map(|id| id["uri"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let symbols = |lsp: &mut Lsp| {
+        let found = lsp.request("workspace/symbol", json!({ "query": "objective" }));
+        let found = found["result"].as_array().unwrap().iter();
+        found
+            .map(|symbol| symbol["location"]["uri"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let changed = |lsp: &mut Lsp, path: &std::path::Path, kind: u8| {
+        let changes = json!({ "changes": [{ "uri": file_uri(path), "type": kind }] });
+        lsp.notify("workspace/didChangeWatchedFiles", changes);
+    };
+    assert!(reported(&mut lsp).contains(&file_uri(&first)));
+    assert!(symbols(&mut lsp).contains(&file_uri(&first)));
+
+    std::fs::write(&second, text.replacen("0000-4000", "0001-4000", 1)).unwrap();
+    changed(&mut lsp, &second, 1);
+    let now = reported(&mut lsp);
+    assert!(now.contains(&file_uri(&first)) && now.contains(&file_uri(&second)));
+
+    std::fs::remove_file(&second).unwrap();
+    changed(&mut lsp, &second, 3);
+    assert!(!reported(&mut lsp).contains(&file_uri(&second)));
+
+    // Its folder gone in one event, and back.
+    std::fs::rename(&moved, root.join("aside")).unwrap();
+    changed(&mut lsp, &moved, 3);
+    assert!(!reported(&mut lsp).contains(&file_uri(&first)));
+    std::fs::rename(root.join("aside"), &moved).unwrap();
+    changed(&mut lsp, &moved, 1);
+    assert!(reported(&mut lsp).contains(&file_uri(&first)));
+
+    name("elsewhere");
+    changed(&mut lsp, &paths, 2);
+    assert!(!reported(&mut lsp).contains(&file_uri(&first)));
+    assert!(!symbols(&mut lsp).contains(&file_uri(&first)));
+    name("detections/objectives");
+    changed(&mut lsp, &paths, 2);
+    assert!(reported(&mut lsp).contains(&file_uri(&first)));
+}
+
+/// `[paths.objects]` of the root at `root`: its objectives are in `folder`.
+fn objectives_in(root: &std::path::Path, folder: &str) -> std::path::PathBuf {
+    let configurations = root.join(".opentide/configurations");
+    std::fs::create_dir_all(&configurations).unwrap();
+    let paths = configurations.join("paths.toml");
+    let text = format!("[paths.objects]\nobjective = \"{folder}\"\n");
+    std::fs::write(&paths, text).unwrap();
+    paths
+}
+
+/// What each file's report says, by URI: its codes, sorted.
+fn reported_codes(lsp: &mut Lsp) -> std::collections::BTreeMap<String, Vec<String>> {
+    let answer = lsp.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
+    let items = answer["result"]["items"].as_array().unwrap().iter();
+    items
+        .map(|item| {
+            let codes = item["items"].as_array().unwrap().iter();
+            let mut codes: Vec<String> = codes
+                .map(|found| found["code"].as_str().unwrap().to_owned())
+                .collect();
+            codes.sort();
+            (item["uri"].as_str().unwrap().to_owned(), codes)
+        })
+        .collect()
+}
+
+/// A folder two roots name is read again for both when a watcher reports a
+/// file in it, whichever root is listed first, also when it is the `objects/`
+/// of one of them.
+#[test]
+fn a_folder_two_roots_read_is_followed_by_both() {
+    let scratch = Scratch::new("moved-shared");
+    for (case, roots, folders, objective) in [
+        ("beside", ["a", "b"], ["../shared/", "../shared/"], "shared"),
+        (
+            "nested",
+            [".", "team"],
+            ["team/objects/objectives/", "objects/objectives/"],
+            "team/objects/objectives",
+        ),
+    ] {
+        let base = scratch.0.join(case);
+        for (root, folder) in roots.iter().zip(folders) {
+            let root = base.join(root);
+            std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+            std::fs::write(root.join("objects/rules/rule-1.0.yaml"), fixture(RULE)).unwrap();
+            objectives_in(&root, folder);
+        }
+        let objective = base.join(objective).join("objective-1.0.yaml");
+        std::fs::create_dir_all(objective.parent().unwrap()).unwrap();
+        std::fs::write(&objective, fixture(OBJECTIVE)).unwrap();
+        let folders: Vec<Value> = roots
+            .iter()
+            .map(|root| json!({ "uri": file_uri(&base.join(root)), "name": root }))
+            .collect();
+        let params = json!({ "capabilities": pulling_and_watching(), "workspaceFolders": folders });
+        let (mut lsp, _) = start(params.clone());
+        let before = reported_codes(&mut lsp);
+        assert!(
+            before.contains_key(&file_uri(&objective)),
+            "{case}: {before:?}"
+        );
+
+        std::fs::remove_file(&objective).unwrap();
+        lsp.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [{ "uri": file_uri(&objective), "type": 3 }] }),
+        );
+        let after = reported_codes(&mut lsp);
+        assert_ne!(after, before, "{case}");
+        let (mut fresh, _) = start(params);
+        assert_eq!(after, reported_codes(&mut fresh), "{case}");
+    }
+}
+
+/// An object folder that holds `.opentide/` (the root itself) does not take
+/// the events of the configuration in it.
+#[test]
+fn a_configuration_file_in_a_moved_folder_is_still_configuration() {
+    let scratch = workspace("moved-root", true);
+    let root = &scratch.0;
+    let paths = objectives_in(root, ".");
+    let params = json!({ "capabilities": pulling_and_watching(), "rootUri": file_uri(root) });
+    let (mut lsp, _) = start(params.clone());
+    let before = reported_codes(&mut lsp);
+    objectives_in(root, "elsewhere/");
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({ "changes": [{ "uri": file_uri(&paths), "type": 2 }] }),
+    );
+    let after = reported_codes(&mut lsp);
+    assert_ne!(after, before);
+    let (mut fresh, _) = start(params);
+    assert_eq!(after, reported_codes(&mut fresh));
+}
+
+/// A moved folder that is a symbolic link holds each object once, by whichever
+/// name the editor opens or reports it.
+#[cfg(unix)]
+#[test]
+fn an_object_of_a_linked_moved_folder_is_one_object() {
+    let scratch = workspace("moved-linked", false);
+    let root = &scratch.0;
+    let real = root.join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, root.join("linked")).unwrap();
+    objectives_in(root, "linked/");
+    let text = fixture(OBJECTIVE);
+    std::fs::write(real.join("objective-1.0.yaml"), &text).unwrap();
+    let (mut lsp, _) =
+        start(json!({ "capabilities": pulling_and_watching(), "rootUri": file_uri(root) }));
+    let symbol_names = |lsp: &mut Lsp| {
+        let found = lsp.request("workspace/symbol", json!({ "query": "objective" }));
+        let found = found["result"].as_array().unwrap().iter();
+        found
+            .map(|symbol| symbol["name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(symbol_names(&mut lsp).len(), 1);
+
+    let linked = root.join("linked/objective-1.0.yaml");
+    let renamed = text.replacen("name: ", "name: Renamed ", 1);
+    std::fs::write(&linked, &renamed).unwrap();
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({ "changes": [{ "uri": file_uri(&linked), "type": 2 }] }),
+    );
+    let found = symbol_names(&mut lsp);
+    assert!(
+        found.len() == 1 && found[0].starts_with("Renamed"),
+        "{found:?}"
+    );
+
+    open(&mut lsp, &file_uri(&linked), "opentide-yaml", &renamed);
+    assert_eq!(symbol_names(&mut lsp).len(), 1);
+    let reports = reported_codes(&mut lsp);
+    assert!(
+        reports.keys().all(|uri| !uri.contains("objective")),
+        "{reports:?}"
+    );
+}
+
+/// A symbolic link at `objects/`, or at a family's folder in it, holds each
+/// object once: at start, and after it was opened, edited, closed and saved.
+#[cfg(unix)]
+#[test]
+fn an_object_behind_a_link_in_objects_is_one_object() {
+    let scratch = Scratch::new("linked-objects");
+    for (case, link, folder) in [
+        ("whole", "objects", "real/objectives"),
+        ("family", "objects/objectives", "real"),
+    ] {
+        let root = scratch.0.join(case).join("ws");
+        let real = scratch.0.join(case).join("real");
+        let folder = scratch.0.join(case).join(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(root.join(link).parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&real, root.join(link)).unwrap();
+        let text = fixture(OBJECTIVE);
+        std::fs::write(folder.join("objective-1.0.yaml"), &text).unwrap();
+        let (mut lsp, _) =
+            start(json!({ "capabilities": pulling_and_watching(), "rootUri": file_uri(&root) }));
+        let symbol_names = |lsp: &mut Lsp| {
+            let found = lsp.request("workspace/symbol", json!({ "query": "objective" }));
+            let found = found["result"].as_array().unwrap().iter();
+            found
+                .map(|symbol| symbol["name"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(symbol_names(&mut lsp).len(), 1, "{case}: at start");
+        assert_eq!(reported_codes(&mut lsp).len(), 1, "{case}: at start");
+
+        let linked = root.join("objects/objectives/objective-1.0.yaml");
+        let renamed = text.replacen("name: ", "name: Renamed ", 1);
+        open(&mut lsp, &file_uri(&linked), "opentide-yaml", &renamed);
+        assert_eq!(
+            symbol_names(&mut lsp),
+            ["Renamed Credential Access Objective"],
+            "{case}: the buffer"
+        );
+        std::fs::write(&linked, &renamed).unwrap();
+        lsp.notify(
+            "textDocument/didClose",
+            json!({ "textDocument": { "uri": file_uri(&linked) } }),
+        );
+        lsp.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [{ "uri": file_uri(&linked), "type": 2 }] }),
+        );
+        assert_eq!(
+            symbol_names(&mut lsp),
+            ["Renamed Credential Access Objective"],
+            "{case}: closed and saved"
+        );
+        assert_eq!(reported_codes(&mut lsp).len(), 1, "{case}: closed");
+    }
+}
+
+/// A client that watches no files is answered from the folders `paths.toml`
+/// names now, by the first request after it changed.
+#[test]
+fn a_moved_folder_is_followed_without_a_watcher() {
+    let scratch = workspace("moved-unwatched", false);
+    let root = &scratch.0;
+    objectives_in(root, "one/");
+    for folder in ["one", "two"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+        let file = root.join(folder).join("objective-1.0.yaml");
+        std::fs::write(file, fixture(OBJECTIVE)).unwrap();
+    }
+    let capabilities =
+        pulling(json!({ "workspace": { "diagnostics": { "refreshSupport": true } } }));
+    let (mut lsp, _) = start(json!({ "capabilities": capabilities, "rootUri": file_uri(root) }));
+    let uri = |folder: &str| file_uri(&root.join(folder).join("objective-1.0.yaml"));
+    let reports = reported_codes(&mut lsp);
+    assert!(reports.contains_key(&uri("one")) && !reports.contains_key(&uri("two")));
+    objectives_in(root, "two/");
+    let reports = reported_codes(&mut lsp);
+    assert!(reports.contains_key(&uri("two")) && !reports.contains_key(&uri("one")));
 }
 
 /// Every message the server sent the client since the last call (requests and
@@ -5662,4 +5959,391 @@ fn a_lone_cr_ends_lines_for_selection_and_folding_ranges() {
         })
         .collect();
     assert_eq!(lines, [(0, 2), (3, 4)], "{folds}");
+}
+
+/// The params of the workspace pull `id`, with a token for its parts.
+fn in_parts(id: i64, previous: &Value) -> Value {
+    json!({ "previousResultIds": previous, "partialResultToken": format!("parts-{id}") })
+}
+
+fn pull_in_parts(lsp: &mut Lsp, id: i64, previous: &Value) {
+    send(lsp, id, "workspace/diagnostic", in_parts(id, previous));
+}
+
+/// What `messages` report under the token of pull `id`: the reports of each
+/// part, in order.
+fn parts_of(messages: &[Value], id: i64) -> Vec<Vec<Value>> {
+    messages
+        .iter()
+        .filter(|message| message["method"] == "$/progress")
+        .map(|message| {
+            assert_eq!(message["params"]["token"], format!("parts-{id}"));
+            message["params"]["value"]["items"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{message}"))
+                .clone()
+        })
+        .collect()
+}
+
+/// #4817: a client that gives a `partialResultToken` is sent the reports of
+/// the files that are ready while the others are analysed, before the answer,
+/// which is then empty (LSP: the whole result is in the parts). Together they
+/// are what a client without a token is answered, each file once.
+#[test]
+fn a_workspace_pull_with_a_token_sends_what_is_ready_first() {
+    let scratch = rules_workspace("pull-in-parts", 1200);
+    let params = json!({
+        "capabilities": pulling_and_watching(), "rootUri": file_uri(&scratch.0)
+    });
+    let (mut whole, _) = start(params.clone());
+    let whole = whole.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
+    let whole = whole["result"]["items"].as_array().unwrap();
+
+    let (mut lsp, _) = start(params);
+    pull_in_parts(&mut lsp, 700, &json!([]));
+    let seen = until_response(&mut lsp, 700);
+    assert_eq!(seen.last().unwrap()["result"], json!({ "items": [] }));
+    let parts = parts_of(&seen, 700);
+    assert!(parts.len() > 1, "{} parts", parts.len());
+    assert_eq!(&parts.concat(), whole);
+
+    // Asked again with what it holds: nothing to send in parts, one answer.
+    let held: Vec<Value> = whole
+        .iter()
+        .map(|item| json!({ "uri": item["uri"], "value": item["resultId"] }))
+        .collect();
+    pull_in_parts(&mut lsp, 701, &json!(held));
+    let seen = until_response(&mut lsp, 701);
+    assert_eq!(parts_of(&seen, 701), Vec::<Vec<Value>>::new());
+    let again = seen.last().unwrap()["result"]["items"].as_array().unwrap();
+    assert_eq!(again.len(), whole.len());
+    assert!(again.iter().all(|item| item["kind"] == "unchanged"));
+}
+
+/// A pull that sent parts yields to what the client sent meanwhile, and goes
+/// on from there: a file it reported that changed since is reported again, one
+/// that is gone is cleared, and what the client then shows is what a fresh
+/// server finds.
+#[test]
+fn a_file_that_changes_after_its_part_was_sent_is_reported_again() {
+    let scratch = rules_workspace("pull-parts-change", 1500);
+    let params = json!({
+        "capabilities": pulling_and_watching(), "rootUri": file_uri(&scratch.0)
+    });
+    let (mut lsp, _) = start(params.clone());
+    pull_in_parts(&mut lsp, 700, &json!([]));
+    // What the client shows: the last report of each file.
+    let mut shown = std::collections::BTreeMap::new();
+    let mut ids = std::collections::BTreeMap::new();
+    let mut show = |items: &Value| {
+        for item in items.as_array().unwrap() {
+            if item["kind"] == "full" {
+                let uri = item["uri"].as_str().unwrap().to_owned();
+                ids.insert(uri.clone(), item["resultId"].clone());
+                shown.insert(uri, item["items"].clone());
+            }
+        }
+        ids.clone()
+    };
+    let mut changed = false;
+    loop {
+        let message = lsp.read_any();
+        if message["id"] == 700 && message.get("method").is_none() {
+            show(&message["result"]["items"]);
+            break;
+        }
+        if message["method"] != "$/progress" {
+            continue;
+        }
+        let items = &message["params"]["value"]["items"];
+        show(items);
+        if changed {
+            continue;
+        }
+        changed = true;
+        let path = |at: usize| {
+            let uri = items[at]["uri"].as_str().unwrap();
+            let name = uri.rsplit('/').next().unwrap();
+            scratch.0.join("objects/rules").join(name)
+        };
+        let (edited, gone) = (path(0), path(1));
+        let text = std::fs::read_to_string(&edited).unwrap();
+        std::fs::write(&edited, text.replace("schema: rule::", "schema: rul::")).unwrap();
+        std::fs::remove_file(&gone).unwrap();
+        lsp.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [
+                { "uri": file_uri(&edited), "type": 2 }, { "uri": file_uri(&gone), "type": 3 }
+            ] }),
+        );
+    }
+    assert!(changed, "no part was sent");
+    // Made before the change came, on a fast machine: the next pull says it.
+    let held: Vec<Value> = show(&json!([]))
+        .iter()
+        .map(|(uri, id)| json!({ "uri": uri, "value": id }))
+        .collect();
+    let next = lsp.request("workspace/diagnostic", json!({ "previousResultIds": held }));
+    show(&next["result"]["items"]);
+    shown.retain(|_, items| !items.as_array().unwrap().is_empty());
+    let (mut fresh, _) = start(params);
+    let fresh = fresh.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
+    let fresh: std::collections::BTreeMap<String, Value> = fresh["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| !item["items"].as_array().unwrap().is_empty())
+        .map(|item| {
+            (
+                item["uri"].as_str().unwrap().to_owned(),
+                item["items"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(shown, fresh);
+}
+
+/// A small workspace is answered at once, token or not.
+#[test]
+fn a_small_workspace_is_not_sent_in_parts() {
+    let scratch = workspace("pull-one-part", true);
+    let (mut lsp, _) = start(json!({
+        "capabilities": pulling_and_watching(), "rootUri": file_uri(&scratch.0)
+    }));
+    pull_in_parts(&mut lsp, 700, &json!([]));
+    let seen = until_response(&mut lsp, 700);
+    assert!(parts_of(&seen, 700).is_empty());
+    let answer = seen.last().unwrap();
+    assert_eq!(answer["result"]["items"].as_array().unwrap().len(), 2);
+}
+
+/// Send pull `id` and say whether it is answered, not held: the server counts
+/// the pulls it holds. Asked until one of the two is so, since a pull yields
+/// to each question.
+fn is_answered(lsp: &mut Lsp, id: i64, params: Value) -> bool {
+    let held = |stats: &Value| stats["result"]["heldPulls"].as_u64().unwrap();
+    let before = held(&lsp.request("opentide/__stats", Value::Null));
+    send(lsp, id, "workspace/diagnostic", params);
+    for probe in id * 1000.. {
+        send(lsp, probe, "opentide/__stats", Value::Null);
+        let seen = until_response(lsp, probe);
+        if seen
+            .iter()
+            .any(|message| message["id"] == id && message.get("method").is_none())
+        {
+            return true;
+        }
+        if held(seen.last().unwrap()) > before {
+            return false;
+        }
+    }
+    unreachable!("a pull is answered or held");
+}
+
+/// What a client sends back of `answer`'s reports.
+fn result_ids(answer: &Value) -> Value {
+    let items = answer["result"]["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{answer}"));
+    items
+        .iter()
+        .map(|item| json!({ "uri": item["uri"], "value": item["resultId"] }))
+        .collect()
+}
+
+/// #4817: with `holdWorkspaceDiagnostics`, a workspace pull that would say
+/// nothing new waits, while other requests are answered, until something
+/// changes; a cancellation, the next pull and `shutdown` answer it.
+#[test]
+fn a_held_workspace_pull_is_answered_once_something_changes() {
+    let scratch = workspace("pull-held", true);
+    let (mut lsp, _) = start(json!({
+        "capabilities": pulling_and_watching(),
+        "rootUri": file_uri(&scratch.0),
+        "initializationOptions": { "holdWorkspaceDiagnostics": true }
+    }));
+    // The first has something to say: it is not held.
+    pull_in_parts(&mut lsp, 700, &json!([]));
+    let first = until_response(&mut lsp, 700).pop().unwrap();
+    let held = result_ids(&first);
+    assert_eq!(held.as_array().unwrap().len(), 2, "{first}");
+
+    assert!(!is_answered(&mut lsp, 701, in_parts(701, &held)));
+    let rule = scratch.0.join("objects/rules/rule-1.0.yaml");
+    std::fs::write(
+        &rule,
+        fixture(RULE).replace("schema: rule::", "schema: rul::"),
+    )
+    .unwrap();
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({ "changes": [{ "uri": file_uri(&rule), "type": 2 }] }),
+    );
+    let answer = until_response(&mut lsp, 701).pop().unwrap();
+    let changed: Vec<&Value> = answer["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "full")
+        .collect();
+    assert_eq!(changed.len(), 1, "{answer}");
+    assert_eq!(changed[0]["uri"], file_uri(&rule));
+
+    // Cancelled while held.
+    let held = result_ids(&answer);
+    assert!(!is_answered(&mut lsp, 702, in_parts(702, &held)));
+    lsp.notify("$/cancelRequest", json!({ "id": 702 }));
+    let cancelled = until_response(&mut lsp, 702).pop().unwrap();
+    assert_eq!(cancelled["error"]["code"], -32800, "{cancelled}");
+
+    // The next pull takes its place, and `shutdown` answers what is held.
+    assert!(!is_answered(&mut lsp, 703, in_parts(703, &held)));
+    pull_in_parts(&mut lsp, 704, &held);
+    let replaced = until_response(&mut lsp, 703).pop().unwrap();
+    assert_eq!(replaced["result"], json!({ "items": [] }));
+    send(&mut lsp, 705, "shutdown", Value::Null);
+    let last = until_response(&mut lsp, 705);
+    let ids: Vec<&Value> = last.iter().map(|message| &message["id"]).collect();
+    assert_eq!(ids, [704, 705], "{last:?}");
+    assert_eq!(last[0]["result"], json!({ "items": [] }));
+}
+
+/// A pull is held only for a host that asked: a client that pulls once and
+/// waits for the answer would otherwise wait for an edit. Nor is one without
+/// a token, or of a client that watches no files.
+#[test]
+fn a_workspace_pull_is_not_held_unasked() {
+    let scratch = workspace("pull-not-held", true);
+    let hold = json!({ "holdWorkspaceDiagnostics": true });
+    let unwatched = json!({
+        "textDocument": { "diagnostic": { "dynamicRegistration": false } },
+        "workspace": { "diagnostics": { "refreshSupport": true } }
+    });
+    for (capabilities, options, token) in [
+        (pulling_and_watching(), json!({}), true),
+        (pulling_and_watching(), hold.clone(), false),
+        (unwatched, hold, true),
+    ] {
+        let (mut lsp, _) = start(json!({
+            "capabilities": capabilities,
+            "rootUri": file_uri(&scratch.0),
+            "initializationOptions": options
+        }));
+        let first = lsp.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
+        let ids = result_ids(&first);
+        let params = if token {
+            in_parts(701, &ids)
+        } else {
+            json!({ "previousResultIds": ids })
+        };
+        assert!(is_answered(&mut lsp, 701, params), "{options}");
+    }
+}
+
+/// A server for the workspace at `root`, whose client asked for its pulls to
+/// be held, and the ids of its first one.
+fn holding(root: &std::path::Path) -> (Lsp, Value) {
+    let (mut lsp, _) = start(json!({
+        "capabilities": pulling_and_watching(),
+        "rootUri": file_uri(root),
+        "initializationOptions": { "holdWorkspaceDiagnostics": true }
+    }));
+    let first = lsp.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
+    let ids = result_ids(&first);
+    assert_eq!(ids.as_array().unwrap().len(), 2, "{first}");
+    (lsp, ids)
+}
+
+/// A client that spells a URI its own way (VS Code escapes a drive's `:`, and
+/// a `+`) is told its reports are unchanged, and its pull is held.
+#[test]
+fn a_report_is_unchanged_however_the_client_spells_its_uri() {
+    let scratch = workspace("pull-a+b", true);
+    let (mut lsp, ids) = holding(&scratch.0);
+    let respelled: Value = ids
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| {
+            let uri = id["uri"].as_str().unwrap();
+            let own = uri.replace('+', "%2B").replace("rules", "%72ules");
+            assert_ne!(own, uri);
+            json!({ "uri": own, "value": id["value"] })
+        })
+        .collect();
+    let again = json!({ "previousResultIds": respelled });
+    let again = lsp.request("workspace/diagnostic", again);
+    let items = again["result"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{again}");
+    assert!(
+        items.iter().all(|item| item["kind"] == "unchanged"),
+        "{again}"
+    );
+    // Held, though a pull without a token was answered the same just before.
+    assert!(!is_answered(&mut lsp, 701, in_parts(701, &respelled)));
+}
+
+/// A held pull names what the client held when it asked. A document closed
+/// since may leave it with another report, so the pull is answered, and the
+/// client asks again with what it holds now.
+#[test]
+fn closing_a_document_answers_the_held_pull() {
+    let scratch = workspace("pull-held-close", true);
+    let (mut lsp, ids) = holding(&scratch.0);
+    let uri = file_uri(&scratch.0.join("objects/rules/rule-1.0.yaml"));
+    assert!(!is_answered(&mut lsp, 701, in_parts(701, &ids)));
+    let text = fixture(RULE).replace("schema: rule::", "schema: rul::");
+    open(&mut lsp, &uri, "opentide-yaml", &text);
+    let params = json!({ "textDocument": { "uri": uri } });
+    let shown = lsp.request("textDocument/diagnostic", params.clone());
+    lsp.notify("textDocument/didClose", params);
+    let released = until_response(&mut lsp, 701).pop().unwrap();
+    assert_eq!(released["result"], json!({ "items": [] }));
+
+    let now: Value = ids
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| {
+            if id["uri"] == uri.as_str() {
+                json!({ "uri": uri, "value": shown["result"]["resultId"] })
+            } else {
+                id.clone()
+            }
+        })
+        .collect();
+    assert_ne!(now, ids);
+    pull_in_parts(&mut lsp, 702, &now);
+    let answer = until_response(&mut lsp, 702).pop().unwrap();
+    assert_eq!(result_ids(&answer), ids, "{answer}");
+}
+
+/// A file two roots hold is reported once, so a pull that repeats what the
+/// client holds finds nothing new.
+#[test]
+fn a_file_of_two_nested_roots_is_reported_once() {
+    let scratch = workspace("pull-nested-once", true);
+    let folders = json!([
+        { "uri": file_uri(&scratch.0.join("objects/rules")), "name": "inner" },
+        { "uri": file_uri(&scratch.0), "name": "outer" }
+    ]);
+    let (mut lsp, _) = start(json!({
+        "capabilities": pulling_and_watching(), "workspaceFolders": folders
+    }));
+    let first = lsp.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
+    let ids = result_ids(&first);
+    let uris: std::collections::BTreeSet<&str> = ids
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| id["uri"].as_str().unwrap())
+        .collect();
+    assert_eq!(uris.len(), ids.as_array().unwrap().len(), "{first}");
+    let again = lsp.request("workspace/diagnostic", json!({ "previousResultIds": ids }));
+    let items = again["result"]["items"].as_array().unwrap();
+    assert!(
+        items.iter().all(|item| item["kind"] == "unchanged"),
+        "{again}"
+    );
 }

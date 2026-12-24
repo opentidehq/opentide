@@ -410,6 +410,9 @@ word-all
 word-custom-tokenizer
   reads events: every column
   decides events: u
+word-open-any
+  reads events: every column
+  decides events: u
 word-pattern
   reads events: every column
   decides events: u

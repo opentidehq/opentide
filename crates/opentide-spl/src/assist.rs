@@ -1,11 +1,13 @@
 //! Hover, completion and signature help, from the catalogs.
 
 use crate::{Catalog, CommandOption, FunctionRow, cim, declared};
-use opentide_core::{CompletionItem, ParameterInformation, SignatureHelp, SignatureInformation};
+use opentide_core::{
+    CompletionItem, CompletionKind, ParameterInformation, SignatureHelp, SignatureInformation,
+};
 
 fn complete_item(
     label: impl Into<String>,
-    kind: &str,
+    kind: CompletionKind,
     detail: Option<String>,
     docs: Option<String>,
 ) -> CompletionItem {
@@ -167,7 +169,7 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
             .map(|m| {
                 complete_item(
                     format!("`{}`", m.name.trim_matches('`')),
-                    "macro",
+                    CompletionKind::Macro,
                     m.docs.clone(),
                     m.docs.clone(),
                 )
@@ -178,20 +180,41 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
         return catalog
             .datamodels
             .iter()
-            .map(|d| complete_item(d.name.clone(), "type", d.docs.clone(), d.docs.clone()))
+            .map(|d| {
+                complete_item(
+                    d.name.clone(),
+                    CompletionKind::Type,
+                    d.docs.clone(),
+                    d.docs.clone(),
+                )
+            })
             .collect();
     }
     if let Some(values) = cim::expected_values(source, before) {
         return values
             .iter()
-            .map(|v| complete_item(v.clone(), "enum", Some("CIM expected value".into()), None))
+            .map(|v| {
+                complete_item(
+                    v.clone(),
+                    CompletionKind::Enum,
+                    Some("CIM expected value".into()),
+                    None,
+                )
+            })
             .collect();
     }
     if before.trim_end().ends_with('|') || before.ends_with("| ") {
         return catalog
             .commands
             .iter()
-            .map(|c| complete_item(c.name.clone(), "command", c.docs.clone(), c.docs.clone()))
+            .map(|c| {
+                complete_item(
+                    c.name.clone(),
+                    CompletionKind::Command,
+                    c.docs.clone(),
+                    c.docs.clone(),
+                )
+            })
             .collect();
     }
     if let Some(cmd) = last_command(before)
@@ -211,7 +234,7 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
 fn function_item(f: &FunctionRow) -> CompletionItem {
     complete_item(
         f.name.clone(),
-        "function",
+        CompletionKind::Function,
         f.signature.clone().or(f.docs.clone()),
         f.docs.clone(),
     )
@@ -240,7 +263,7 @@ fn command_completions(
                 .map(|v| {
                     complete_item(
                         v.clone(),
-                        "keyword",
+                        CompletionKind::Keyword,
                         Some(format!("{cmd} {}=", opt.name)),
                         opt.docs.clone(),
                     )
@@ -261,7 +284,7 @@ fn command_completions(
         if seen.insert(opt.name.to_ascii_lowercase()) {
             items.push(complete_item(
                 opt.name.clone(),
-                "keyword",
+                CompletionKind::Keyword,
                 opt.docs.clone(),
                 opt.citation.clone(),
             ));
@@ -281,7 +304,7 @@ fn command_completions(
             if seen.insert(label.to_ascii_lowercase()) {
                 items.push(complete_item(
                     label,
-                    "macro",
+                    CompletionKind::Macro,
                     m.docs.clone(),
                     m.docs.clone(),
                 ));
@@ -324,7 +347,7 @@ fn push_fields(
             );
             items.push(complete_item(
                 column.name,
-                "column",
+                CompletionKind::Column,
                 Some(detail),
                 column.description,
             ));
@@ -335,7 +358,7 @@ fn push_fields(
             if seen.insert(prefixed.to_ascii_lowercase()) {
                 items.push(complete_item(
                     prefixed,
-                    "column",
+                    CompletionKind::Column,
                     Some(format!("{} field", dm.name)),
                     catalog.field(f).and_then(|row| row.docs.clone()),
                 ));
@@ -343,7 +366,7 @@ fn push_fields(
             if seen.insert(f.to_ascii_lowercase()) {
                 items.push(complete_item(
                     f,
-                    "column",
+                    CompletionKind::Column,
                     Some(format!("{} field", dm.name)),
                     catalog.field(f).and_then(|row| row.docs.clone()),
                 ));
@@ -354,7 +377,7 @@ fn push_fields(
         if seen.insert(field.name.to_ascii_lowercase()) {
             items.push(complete_item(
                 field.name.clone(),
-                "column",
+                CompletionKind::Column,
                 Some(field.kind.clone().unwrap_or_else(|| "field".into())),
                 field.docs.clone(),
             ));

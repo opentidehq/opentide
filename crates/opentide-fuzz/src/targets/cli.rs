@@ -135,13 +135,16 @@ fn cli_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     }
     // Up to two credentials, in variables named like secrets, with generated
     // values: nothing the run prints may hold one.
-    let mut planted = Vec::new();
+    let mut planted: Vec<(&str, String)> = Vec::new();
     for _ in 0..u.int_in_range(0..=2)? {
         let name = *u.choose(CREDENTIAL_NAMES)?;
         let value = redact::secret(u)?;
         env.push((name.to_owned(), value.clone()));
-        planted.push(value);
+        // A name drawn twice holds its last value: the run never had the first.
+        planted.retain(|(earlier, _)| *earlier != name);
+        planted.push((name, value));
     }
+    let planted: Vec<String> = planted.into_iter().map(|(_, value)| value).collect();
     run_checked(&argv_of(rest(u)), env, generated.as_ref(), &planted);
     Ok(())
 }

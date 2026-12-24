@@ -10,8 +10,6 @@
 //! (`run`, `cmin`, `triage`) are the engine's own (`opentide-fuzz-engine --help`); these start
 //! it with the folders and defaults of this workspace.
 
-pub mod reach;
-pub mod select;
 pub mod smoke;
 pub mod wrapper;
 
@@ -22,6 +20,10 @@ use std::process::{Command, Stdio};
 
 /// The engine's package, which is also its binary's name.
 pub const ENGINE: &str = "opentide-fuzz-engine";
+
+/// The variable that names a built engine for every command here to start, in place of building
+/// one: the nightly builds it once and hands it to its shards.
+pub const ENGINE_VAR: &str = "OPENTIDE_FUZZ_ENGINE";
 
 /// `cargo xtask fuzz`'s commands.
 #[derive(Debug, Subcommand)]
@@ -39,7 +41,7 @@ pub enum Cmd {
     /// (`<out>/cores/<n>/`); they share new entries. A process that ends on a crash, a
     /// run past 2 s or memory past 4 GB has its input saved and is started again from the
     /// on-disk corpus, at most 100 times in a run (`--max-restarts`). The run ends when the
-    /// time is up, or after `--plateau-minutes` with no new corpus entry on any core.
+    /// time is up, or after `--plateau-minutes` of fuzzing with no new corpus entry on any core.
     ///
     /// Everything goes to `--out` (by default `target/fuzz-out/<target>`): `corpus/` (the
     /// cores' merged, which the next run starts from), `crashes/` (one input for each crash
@@ -77,16 +79,6 @@ pub enum Cmd {
     /// The engine's check for CI: `magic` is solved from a fixed seed within 60 s,
     /// and `kql` runs for 30 s without a crash
     Smoke(smoke::SmokeArgs),
-    /// The targets a pull request's change fuzzes (CI's PR tier, #2766)
-    ///
-    /// Reads the files `--base...--head` changes (or `--paths`, for a dry run), maps them to
-    /// workspace crates, and picks the targets whose reach map (`--reach`, the nightly's `fuzz-reach`)
-    /// holds a changed line; `xtask/fuzz.toml`'s `crates`, through the dependency graph, are the
-    /// fallback for a file no map is hit by and a target with no map. Prints the selection as JSON; with `--out`
-    /// it writes `shards.json` (the nightly's plan format) and `selection.json`, and in CI it
-    /// sets the step's outputs and summary. Docs and tests select nothing; the harness, the
-    /// lockfile and the toolchain select every target, briefly.
-    Select(select::SelectArgs),
 }
 
 /// `cargo xtask fuzz run`'s arguments.
@@ -186,7 +178,6 @@ pub fn run(command: &Cmd) -> Result<u8> {
         Cmd::Cmin(args) => cmin(args),
         Cmd::Triage(args) => triage(args),
         Cmd::Smoke(args) => smoke::run(args),
-        Cmd::Select(args) => select::run(args),
     }
 }
 
@@ -269,11 +260,25 @@ fn host() -> Result<String> {
         .context("rustc -vV names no host")
 }
 
-/// Builds the engine, and returns the binary's path.
+/// The engine [`ENGINE_VAR`] names, `None` when it names none.
+fn given_engine(value: Option<std::ffi::OsString>) -> Result<Option<PathBuf>> {
+    let Some(engine) = value.filter(|value| !value.is_empty()).map(PathBuf::from) else {
+        return Ok(None);
+    };
+    if !engine.is_file() {
+        bail!("{ENGINE_VAR} names {}, which is no file", engine.display());
+    }
+    Ok(Some(engine))
+}
+
+/// Builds the engine, and returns the binary's path; or the one [`ENGINE_VAR`] names.
 ///
 /// # Errors
-/// When cargo fails or cannot run.
+/// When cargo fails or cannot run, or the variable names no file.
 pub fn build() -> Result<PathBuf> {
+    if let Some(engine) = given_engine(std::env::var_os(ENGINE_VAR))? {
+        return Ok(engine);
+    }
     let workspace = workspace()?;
     let triple = host()?;
     let me = std::env::current_exe().context("find this binary, to be the wrapper")?;
@@ -668,6 +673,18 @@ mod tests {
         let text = "rustc 1.99.1 (58cf8f9c3 2026-10-13)\nbinary: rustc\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.1\n";
         assert_eq!(host_triple(text), Some("x86_64-unknown-linux-gnu"));
         assert_eq!(host_triple("nothing"), None);
+    }
+
+    #[test]
+    fn a_given_engine_is_started_and_a_missing_one_is_an_error() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let engine = dir.path().join(ENGINE);
+        assert_eq!(given_engine(None)?, None);
+        assert_eq!(given_engine(Some("".into()))?, None);
+        assert!(given_engine(Some(engine.clone().into())).is_err());
+        std::fs::write(&engine, "")?;
+        assert_eq!(given_engine(Some(engine.clone().into()))?, Some(engine));
+        Ok(())
     }
 
     #[test]

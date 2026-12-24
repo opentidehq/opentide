@@ -6,7 +6,7 @@ Exit 1, as `failure.code`. Warnings and skipped checks never change the exit cod
 
 ## Example
 
-```text
+```bash
 opentide --json doctor
 ```
 

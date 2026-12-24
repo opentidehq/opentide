@@ -1255,8 +1255,8 @@ impl Workspace {
             .is_ok_and(|now| now.tree == self.config.resolved.tree)
     }
 
-    /// Drops the index and the parsed files, and the node trees with them,
-    /// for a run that reads no more of them
+    /// Drops the index and the parsed files, and with them each node tree the
+    /// caller does not hold, for a run that reads no more of them
     /// ([`Workspace::validate_releasing`]).
     pub(crate) fn release_documents(&mut self) {
         self.parsed = HashMap::new();

@@ -245,8 +245,8 @@ stand) and no new dependency but `serde_json` and `tempfile`, already in the wor
 
 ## The nightly ([#2764](https://github.com/opentidehq/opentide/issues/2764))
 
-`.github/workflows/engine-fuzz.yml`, called by `nightly.yml`'s `fuzz` job (never on a pull request,
-so it gates nothing; `workflow_dispatch` takes `minutes` and `targets`):
+`.github/workflows/engine-fuzz.yml`, on a schedule of its own (never on a pull request, so it gates
+nothing; `workflow_dispatch` takes `minutes` and `targets`):
 
 - **Classes.** `xtask/fuzz.toml` gives each target a class: `deep` (4 cores, 30 minutes, never
   stopped early), `structured` (4 cores, 20 minutes, 5 minutes' plateau) and `decoders` (2 cores,
@@ -254,8 +254,9 @@ so it gates nothing; `workflow_dispatch` takes `minutes` and `targets`):
   `opentide_fuzz::all()` in the pull request gate. `scripts/ci/nightly_fuzz.py plan` packs each
   class's targets into shards of at most 75 minutes of wall time (300 core-minutes on a runner of
   4 cores): 39 targets in 15 shards, about 3,300 core-minutes.
-- **Jobs.** `plan` (reads the last corpus's run, `actions: read`), one `fuzz` job per shard
-  (`cargo xtask fuzz run <target> --cores N --minutes M --plateau-minutes P`, then `cmin --out`,
+- **Jobs.** `plan` (reads the last corpus's run, `actions: read`), `engine` (builds `xtask` and the
+  engine once, for every shard: `OPENTIDE_XTASK`, `OPENTIDE_FUZZ_ENGINE`), one `fuzz` job per shard
+  (`xtask fuzz run <target> --cores N --minutes M --plateau-minutes P`, then `cmin --out`,
   then `triage --json` when a crash was kept; a crash does not fail the shard, a run that could not
   complete without keeping one does), `merge` (the corpus), `reach` (below) and `report` (the
   issues). Only `report` holds `issues: write`: `reach` replays fuzz inputs, so it has a read-only
@@ -274,11 +275,15 @@ so it gates nothing; `workflow_dispatch` takes `minutes` and `targets`):
   each target's folder to `fuzz run --seeds`, besides the target's `seeds/` and `regressions/`. A
   target no shard reached keeps its last corpus, so a failed shard loses nothing. The first night,
   or one after the artifacts expired, starts from the seeds.
-- **Crash issues.** One issue per signature (target and `triage`'s signature) that no open issue
-  labelled `area:fuzzing` holds (the issue's hidden `fuzz-signature` marker is the key; a closed
-  issue means fixed, so its signature files again), labelled `area:fuzzing` and `bug`, with the
-  signature, kind, location, reproducer and the minimised input in base64 (above 12,000 characters,
-  an artifact of the run instead), ending "Part of #2759". Only `development`'s nights file; a Run
+- **Crash issues.** One issue per fault that no open issue labelled `area:fuzzing` holds. A fault is
+  a target and the check its crash's message names (`[datadog_trimmed]`; for a rewritten query the
+  rewrite, `[lone_cr/…]`), else the place of the panic, else `triage`'s signature. A signature holds
+  the text around the failure, so one fault has many: on 2026-12-24, 17 issues were seven faults.
+  The issue's hidden `fuzz-signature` marker is the key; a closed issue means fixed, so its fault
+  files again. The issue is labelled `area:fuzzing` and `bug`. It has the signature, kind, location,
+  reproducer and the minimised input in base64 (above 12,000 characters, an artifact of the run
+  instead), then the message and input of the fault's other crashes, which can still have another
+  cause, and ends "Part of #2759". A later night comments with the inputs it found. Only `development`'s nights file; a Run
   workflow on another branch prints what it would (`report --dry-run`).
 - **Not yet.** The summary's inputs a second against a floor (#2890), floors that only rise,
   enforced (#2891), and one engine build per class with only the crates its targets reach

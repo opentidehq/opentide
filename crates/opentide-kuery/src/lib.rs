@@ -21,6 +21,7 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+use opentide_core::platform::PlatformId;
 use opentide_core::text::cut;
 
 mod assist;
@@ -161,7 +162,9 @@ impl opentide_highlight::QueryEngine for Engine {
         // Only Kibana reads the stack: OpenSearch Dashboards (or any other
         // platform) runs its own fork of the grammar, checked as the oldest
         // tracked Kibana (#3253).
-        let kibana = if matches!(setting.platform, "" | "elastic") {
+        let kibana = if setting.platform.is_empty()
+            || PlatformId::parse(setting.platform) == Some(PlatformId::Elastic)
+        {
             Kibana::from_stack(setting.stack)
         } else {
             Kibana::Unknown

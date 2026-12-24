@@ -5,7 +5,8 @@
 //! What the toolkit does for the others is its promise to all of them, so this
 //! target drives it directly: its tokens, errors and guards are held to a
 //! reference of its documented rules. How the nodes nest is held to the depth
-//! limit, and to what `Parse::depth` says.
+//! limit, and to what `Parse::depth` says. A node closed while nodes opened
+//! after it are open counts the parse in `repairs`, and only such a node.
 //! The first byte picks the part:
 //!
 //! | Byte % 3 | Part |
@@ -20,7 +21,7 @@ use arbitrary::{Result, Unstructured};
 use opentide_parse::rowan::{GreenNodeData, NodeOrToken, SyntaxKind, TextRange, TextSize};
 use opentide_parse::{
     ByteSet, CompletedMarker, ErrorKind, Escape, Grammar, Input, Lexeme, MAX_TREE_DEPTH, Marker,
-    Parser, QuoteRule, TREE_BUDGET, TokenKind, TokenSet, build, quoted_body, tile,
+    Parser, QuoteRule, TREE_BUDGET, TokenKind, TokenSet, build, quoted_body, repairs, tile,
 };
 
 use crate::Target;
@@ -28,7 +29,7 @@ use crate::Target;
 /// The toolkit's target.
 pub const TARGETS: &[Target] = &[Target {
     name: "toolkit",
-    format: 1,
+    format: 2,
     run: toolkit,
 }];
 
@@ -203,25 +204,43 @@ impl Run<'_> {
         opens
     }
 
+    /// Closes the open node at `at`: completed, or abandoned. Those opened
+    /// after it go with it, a grammar's misuse, which the parse counts.
+    fn close(&mut self, at: usize, abandon: bool) {
+        // Their markers are kept, to be dropped with the refused ones.
+        let above = self.open.split_off(at + 1);
+        let misused = !above.is_empty();
+        self.refused.extend(above);
+        let Some(marker) = self.open.pop() else {
+            return;
+        };
+        let before = repairs();
+        if abandon {
+            marker.abandon(&mut self.parser);
+            self.abandoned = true;
+        } else {
+            self.closed = Some(marker.complete(&mut self.parser, NODE));
+            let consumed = self.model.consumed.len();
+            self.closed_at.get_or_insert(consumed);
+            if self.open.is_empty() {
+                self.root_closed_at.get_or_insert(consumed);
+            }
+        }
+        assert_eq!(
+            repairs() - before,
+            usize::from(misused),
+            "the repairs a closed node counts, with nodes left open in it: {misused}"
+        );
+    }
+
     fn call(&mut self, call: u8, u: &mut Unstructured<'_>) -> Result<()> {
-        match call % 11 {
+        match call % 13 {
             0 => {
                 self.start();
             }
-            1 => {
-                if let Some(marker) = self.open.pop() {
-                    self.closed = Some(marker.complete(&mut self.parser, NODE));
-                    let consumed = self.model.consumed.len();
-                    self.closed_at.get_or_insert(consumed);
-                    if self.open.is_empty() {
-                        self.root_closed_at.get_or_insert(consumed);
-                    }
-                }
-            }
-            2 => {
-                if let Some(marker) = self.open.pop() {
-                    marker.abandon(&mut self.parser);
-                    self.abandoned = true;
+            1 | 2 => {
+                if let Some(at) = self.open.len().checked_sub(1) {
+                    self.close(at, call % 13 == 2);
                 }
             }
             3 => {
@@ -263,6 +282,12 @@ impl Run<'_> {
                 self.parser.exit();
                 self.model.depth.0 = self.model.depth.0.saturating_sub(1);
             }
+            11 | 12 => {
+                if !self.open.is_empty() {
+                    let at = usize::from(u.arbitrary::<u8>()?) % self.open.len();
+                    self.close(at, call % 13 == 12);
+                }
+            }
             _ => {
                 let nodes = u.arbitrary::<u16>()? % 4_200;
                 for _ in 0..nodes {
@@ -276,7 +301,7 @@ impl Run<'_> {
             self.parser.stalled(),
             self.model.stalled,
             "whether the parser has stalled, after call {}",
-            call % 11
+            call % 13
         );
         Ok(())
     }

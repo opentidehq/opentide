@@ -102,7 +102,6 @@ impl LetStatement {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -366,7 +365,6 @@ impl Parameter {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -406,15 +404,13 @@ impl Parameter {
     }
 }
 
-/// `Expr = OrExpr | AndExpr | NotExpr | ComparisonExpr | InExpr | BetweenExpr | AdditiveExpr | MultiplicativeExpr | UnaryExpr | MemberExpr | MemberCallExpr | IndexExpr | FunctionCall | ToscalarExpr | ParenExpr | NameRef | Literal | DynamicLiteral | StarExpr`
+/// `Expr = OrExpr | AndExpr | ComparisonExpr | InExpr | BetweenExpr | AdditiveExpr | MultiplicativeExpr | UnaryExpr | MemberExpr | MemberCallExpr | IndexExpr | FunctionCall | ToscalarExpr | ParenExpr | NameRef | Literal | DynamicLiteral | StarExpr`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Expr {
     /// A `OrExpr`.
     OrExpr(OrExpr),
     /// A `AndExpr`.
     AndExpr(AndExpr),
-    /// A `NotExpr`.
-    NotExpr(NotExpr),
     /// A `ComparisonExpr`.
     ComparisonExpr(ComparisonExpr),
     /// A `InExpr`.
@@ -454,7 +450,6 @@ impl AstNode for Expr {
     fn can_cast(kind: SyntaxKind) -> bool {
         OrExpr::can_cast(kind)
             || AndExpr::can_cast(kind)
-            || NotExpr::can_cast(kind)
             || ComparisonExpr::can_cast(kind)
             || InExpr::can_cast(kind)
             || BetweenExpr::can_cast(kind)
@@ -476,7 +471,6 @@ impl AstNode for Expr {
         let node = match syntax.kind() {
             SyntaxKind::OR_EXPR => Self::OrExpr(OrExpr { syntax }),
             SyntaxKind::AND_EXPR => Self::AndExpr(AndExpr { syntax }),
-            SyntaxKind::NOT_EXPR => Self::NotExpr(NotExpr { syntax }),
             SyntaxKind::COMPARISON_EXPR => Self::ComparisonExpr(ComparisonExpr { syntax }),
             SyntaxKind::IN_EXPR => Self::InExpr(InExpr { syntax }),
             SyntaxKind::BETWEEN_EXPR => Self::BetweenExpr(BetweenExpr { syntax }),
@@ -503,7 +497,6 @@ impl AstNode for Expr {
         match self {
             Self::OrExpr(it) => it.syntax(),
             Self::AndExpr(it) => it.syntax(),
-            Self::NotExpr(it) => it.syntax(),
             Self::ComparisonExpr(it) => it.syntax(),
             Self::InExpr(it) => it.syntax(),
             Self::BetweenExpr(it) => it.syntax(),
@@ -533,12 +526,6 @@ impl From<OrExpr> for Expr {
 impl From<AndExpr> for Expr {
     fn from(node: AndExpr) -> Self {
         Self::AndExpr(node)
-    }
-}
-
-impl From<NotExpr> for Expr {
-    fn from(node: NotExpr) -> Self {
-        Self::NotExpr(node)
     }
 }
 
@@ -778,7 +765,6 @@ impl FunctionDefinition {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -1904,7 +1890,6 @@ impl PrintOperator {
                 SyntaxKind::TUPLE_ASSIGNMENT as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -2038,7 +2023,6 @@ impl DatatableExpression {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -2139,7 +2123,6 @@ impl ExternaldataExpression {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -2233,7 +2216,6 @@ impl RangeOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -2259,7 +2241,6 @@ impl RangeOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -2285,7 +2266,6 @@ impl RangeOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -2372,7 +2352,6 @@ impl FunctionCall {
                 SyntaxKind::NAMED_ARGUMENT as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -2521,7 +2500,6 @@ impl SearchSource {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -2623,7 +2601,6 @@ impl ScalarSource {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -3035,7 +3012,6 @@ impl WhereOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -3093,7 +3069,6 @@ impl FilterOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -3153,7 +3128,6 @@ impl ProjectOperator {
                 SyntaxKind::TUPLE_ASSIGNMENT as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -3396,7 +3370,6 @@ impl ExtendOperator {
                 SyntaxKind::TUPLE_ASSIGNMENT as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -3470,7 +3443,6 @@ impl SummarizeOperator {
                 SyntaxKind::TUPLE_ASSIGNMENT as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -3553,7 +3525,6 @@ impl JoinOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -3633,7 +3604,6 @@ impl ParseOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -3717,7 +3687,6 @@ impl ParseWhereOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -3796,7 +3765,6 @@ impl ParseKvOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -3908,7 +3876,6 @@ impl LookupOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -3983,7 +3950,6 @@ impl TakeOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -4041,7 +4007,6 @@ impl LimitOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -4069,7 +4034,7 @@ impl LimitOperator {
     }
 }
 
-/// `TopOperator = 'top' HintOption* count:Expr 'by' SortItem (',' SortItem)*`
+/// `TopOperator = 'top' HintOption* count:Expr 'by' SortItem`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TopOperator {
     syntax: SyntaxNode,
@@ -4104,7 +4069,6 @@ impl TopOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -4122,12 +4086,11 @@ impl TopOperator {
             ],
         );
         probe.token("by_token", self.by_token(), &[T![by] as u16]);
-        probe.nodes(
-            "sort_items",
-            self.sort_items(),
+        probe.node(
+            "sort_item",
+            self.sort_item(),
             &[SyntaxKind::SORT_ITEM as u16],
         );
-        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
     }
     /// The token child.
     pub fn top_token(&self) -> Option<SyntaxToken> {
@@ -4145,13 +4108,9 @@ impl TopOperator {
     pub fn by_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![by])
     }
-    /// The `SortItem` children.
-    pub fn sort_items(&self) -> AstChildren<SortItem> {
-        support::children(&self.syntax)
-    }
-    /// The token child.
-    pub fn comma_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![,])
+    /// The `SortItem` child.
+    pub fn sort_item(&self) -> Option<SortItem> {
+        support::child(&self.syntax)
     }
 }
 
@@ -4230,7 +4189,6 @@ impl MvExpandOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -4316,7 +4274,6 @@ impl MvApplyOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -4424,7 +4381,6 @@ impl MakeSeriesOperator {
                 SyntaxKind::TUPLE_ASSIGNMENT as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -4540,7 +4496,7 @@ impl EvaluateOperator {
     }
 }
 
-/// `SortOperator = name:('sort' | 'order') HintOption* 'by'? SortItem (',' SortItem)*`
+/// `SortOperator = name:('sort' | 'order') HintOption* 'by' SortItem (',' SortItem)*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SortOperator {
     syntax: SyntaxNode,
@@ -4639,7 +4595,6 @@ impl DistinctOperator {
                 SyntaxKind::TUPLE_ASSIGNMENT as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -4814,7 +4769,6 @@ impl SampleDistinctOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -4840,7 +4794,6 @@ impl SampleDistinctOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -5080,7 +5033,6 @@ impl PartitionOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -5206,7 +5158,6 @@ impl ScanOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -5296,7 +5247,7 @@ impl ScanOperator {
     }
 }
 
-/// `SerializeOperator = 'serialize' (ColumnItem (',' ColumnItem)*)?`
+/// `SerializeOperator = 'serialize' OperatorOption* (ColumnItem (',' ColumnItem)*)?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SerializeOperator {
     syntax: SyntaxNode,
@@ -5323,6 +5274,11 @@ impl SerializeOperator {
             &[T![serialize] as u16],
         );
         probe.nodes(
+            "operator_options",
+            self.operator_options(),
+            &[SyntaxKind::OPERATOR_OPTION as u16],
+        );
+        probe.nodes(
             "column_items",
             self.column_items(),
             &[
@@ -5332,7 +5288,6 @@ impl SerializeOperator {
                 SyntaxKind::TUPLE_ASSIGNMENT as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -5354,6 +5309,10 @@ impl SerializeOperator {
     /// The token child.
     pub fn serialize_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![serialize])
+    }
+    /// The `OperatorOption` children.
+    pub fn operator_options(&self) -> AstChildren<OperatorOption> {
+        support::children(&self.syntax)
     }
     /// The `ColumnItem` children.
     pub fn column_items(&self) -> AstChildren<ColumnItem> {
@@ -5438,7 +5397,6 @@ impl TopHittersOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -5464,7 +5422,6 @@ impl TopHittersOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -5545,7 +5502,6 @@ impl ReduceOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -5645,7 +5601,6 @@ impl SearchOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -5760,7 +5715,6 @@ impl FindOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -5949,7 +5903,6 @@ impl GraphMatchOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -6043,7 +5996,6 @@ impl GraphShortestPathsOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -6222,7 +6174,6 @@ impl KeywordOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -6293,7 +6244,6 @@ impl UnknownOperator {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -6707,7 +6657,6 @@ impl Assignment {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -6774,7 +6723,6 @@ impl TupleAssignment {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -7069,7 +7017,6 @@ impl SortItem {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -7139,7 +7086,6 @@ impl MvExpandItem {
                 SyntaxKind::TUPLE_ASSIGNMENT as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -7219,7 +7165,6 @@ impl SeriesAggregate {
                 SyntaxKind::TUPLE_ASSIGNMENT as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -7283,7 +7228,6 @@ impl SeriesDefault {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -7375,7 +7319,6 @@ impl NamedArgument {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -7535,7 +7478,6 @@ impl TopNestedClause {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -7622,7 +7564,6 @@ impl TopNestedOf {
                 SyntaxKind::TUPLE_ASSIGNMENT as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -7682,7 +7623,6 @@ impl TopNestedOthers {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -7750,7 +7690,6 @@ impl TopNestedBy {
                 SyntaxKind::TUPLE_ASSIGNMENT as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -7886,7 +7825,6 @@ impl ScanStep {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -7992,7 +7930,6 @@ impl TopHittersBy {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -8278,7 +8215,6 @@ impl GraphProject {
                 SyntaxKind::TUPLE_ASSIGNMENT as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -8498,7 +8434,6 @@ impl GraphRange {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -8524,7 +8459,6 @@ impl GraphRange {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -8641,7 +8575,6 @@ impl OrExpr {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -8699,7 +8632,6 @@ impl AndExpr {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -8725,64 +8657,6 @@ impl AndExpr {
     /// The token child.
     pub fn and_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![and])
-    }
-}
-
-/// `NotExpr = 'not' operand:Expr`
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct NotExpr {
-    syntax: SyntaxNode,
-}
-
-impl AstNode for NotExpr {
-    type Language = Lang;
-    fn can_cast(kind: SyntaxKind) -> bool {
-        kind == SyntaxKind::NOT_EXPR
-    }
-    fn cast(syntax: SyntaxNode) -> Option<Self> {
-        Self::can_cast(syntax.kind()).then_some(Self { syntax })
-    }
-    fn syntax(&self) -> &SyntaxNode {
-        &self.syntax
-    }
-}
-
-impl NotExpr {
-    fn probe(&self, probe: &mut Probe<Lang>) {
-        probe.token("not_token", self.not_token(), &[T![not] as u16]);
-        probe.node(
-            "operand",
-            self.operand(),
-            &[
-                SyntaxKind::FUNCTION_CALL as u16,
-                SyntaxKind::NAME_REF as u16,
-                SyntaxKind::OR_EXPR as u16,
-                SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON_EXPR as u16,
-                SyntaxKind::IN_EXPR as u16,
-                SyntaxKind::BETWEEN_EXPR as u16,
-                SyntaxKind::ADDITIVE_EXPR as u16,
-                SyntaxKind::MULTIPLICATIVE_EXPR as u16,
-                SyntaxKind::UNARY_EXPR as u16,
-                SyntaxKind::MEMBER_EXPR as u16,
-                SyntaxKind::MEMBER_CALL_EXPR as u16,
-                SyntaxKind::INDEX_EXPR as u16,
-                SyntaxKind::TOSCALAR_EXPR as u16,
-                SyntaxKind::PAREN_EXPR as u16,
-                SyntaxKind::LITERAL as u16,
-                SyntaxKind::DYNAMIC_LITERAL as u16,
-                SyntaxKind::STAR_EXPR as u16,
-            ],
-        );
-    }
-    /// The token child.
-    pub fn not_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![not])
-    }
-    /// The `Expr` child.
-    pub fn operand(&self) -> Option<Expr> {
-        support::child(&self.syntax)
     }
 }
 
@@ -8815,7 +8689,6 @@ impl ComparisonExpr {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -8843,7 +8716,6 @@ impl ComparisonExpr {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -8912,7 +8784,6 @@ impl InExpr {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -8975,7 +8846,6 @@ impl BetweenExpr {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -9038,7 +8908,6 @@ impl AdditiveExpr {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -9096,7 +8965,6 @@ impl MultiplicativeExpr {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -9155,7 +9023,6 @@ impl UnaryExpr {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -9212,7 +9079,6 @@ impl MemberExpr {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -9313,7 +9179,6 @@ impl IndexExpr {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -9340,7 +9205,6 @@ impl IndexExpr {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -9463,7 +9327,6 @@ impl ParenExpr {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -9632,7 +9495,7 @@ impl StarExpr {
     }
 }
 
-/// `ExpressionList = '(' ((Expr (',' Expr)*) | TabularExpression)? ')'`
+/// `ExpressionList = '(' ((Expr (',' Expr)*) | TabularExpression) ')'`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ExpressionList {
     syntax: SyntaxNode,
@@ -9662,7 +9525,6 @@ impl ExpressionList {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -9739,7 +9601,6 @@ impl Range {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -9765,7 +9626,6 @@ impl Range {
                 SyntaxKind::NAME_REF as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -9840,7 +9700,6 @@ impl ArgumentList {
                 SyntaxKind::NAMED_ARGUMENT as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
                 SyntaxKind::COMPARISON_EXPR as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BETWEEN_EXPR as u16,
@@ -11332,16 +11191,6 @@ impl AndExpr {
     }
 }
 
-impl NotExpr {
-    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
-        if let Some(it) = Self::cast(node.clone()) {
-            let mut probe = Probe::new(node, "NotExpr", grammar);
-            it.probe(&mut probe);
-            probe.finish(visits);
-        }
-    }
-}
-
 impl ComparisonExpr {
     fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
         if let Some(it) = Self::cast(node.clone()) {
@@ -11667,7 +11516,6 @@ static EXERCISE: &[fn(&SyntaxNode, Grammar, &mut Visits)] = &[
     GraphToTableItem::exercise_node,
     OrExpr::exercise_node,
     AndExpr::exercise_node,
-    NotExpr::exercise_node,
     ComparisonExpr::exercise_node,
     InExpr::exercise_node,
     BetweenExpr::exercise_node,
@@ -11735,7 +11583,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -11805,7 +11652,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -11906,7 +11752,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12041,7 +11886,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12068,7 +11912,6 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
                         Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                        Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                         Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                         Rule::Kind(SyntaxKind::IN_EXPR as u16),
                         Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12134,7 +11977,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12157,7 +11999,6 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
                         Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                        Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                         Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                         Rule::Kind(SyntaxKind::IN_EXPR as u16),
                         Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12203,7 +12044,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12226,7 +12066,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12270,7 +12109,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12292,7 +12130,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12314,7 +12151,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12350,7 +12186,6 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
                         Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                        Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                         Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                         Rule::Kind(SyntaxKind::IN_EXPR as u16),
                         Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12379,7 +12214,6 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Alt(&[
                             Rule::Kind(SyntaxKind::OR_EXPR as u16),
                             Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                            Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                             Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                             Rule::Kind(SyntaxKind::IN_EXPR as u16),
                             Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12449,7 +12283,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12477,7 +12310,6 @@ pub static RULES: &[NodeRule] = &[
         rule: Rule::Alt(&[
             Rule::Kind(SyntaxKind::OR_EXPR as u16),
             Rule::Kind(SyntaxKind::AND_EXPR as u16),
-            Rule::Kind(SyntaxKind::NOT_EXPR as u16),
             Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
             Rule::Kind(SyntaxKind::IN_EXPR as u16),
             Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12615,7 +12447,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12644,7 +12475,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12676,7 +12506,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12703,7 +12532,6 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
                         Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                        Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                         Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                         Rule::Kind(SyntaxKind::IN_EXPR as u16),
                         Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12801,7 +12629,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12828,7 +12655,6 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
                         Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                        Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                         Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                         Rule::Kind(SyntaxKind::IN_EXPR as u16),
                         Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12864,7 +12690,6 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
                         Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                        Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                         Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                         Rule::Kind(SyntaxKind::IN_EXPR as u16),
                         Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12891,7 +12716,6 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Alt(&[
                             Rule::Kind(SyntaxKind::OR_EXPR as u16),
                             Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                            Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                             Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                             Rule::Kind(SyntaxKind::IN_EXPR as u16),
                             Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12920,7 +12744,6 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
                         Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                        Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                         Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                         Rule::Kind(SyntaxKind::IN_EXPR as u16),
                         Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12947,7 +12770,6 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Alt(&[
                             Rule::Kind(SyntaxKind::OR_EXPR as u16),
                             Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                            Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                             Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                             Rule::Kind(SyntaxKind::IN_EXPR as u16),
                             Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -12982,7 +12804,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13005,7 +12826,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13036,7 +12856,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13075,7 +12894,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13113,7 +12931,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Opt(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13166,7 +12983,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13189,7 +13005,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13219,7 +13034,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13248,7 +13062,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13271,14 +13084,13 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::TOP_OPERATOR as u16,
         name: "TopOperator",
-        text: "'top' HintOption* count:Expr 'by' SortItem (',' SortItem)*",
+        text: "'top' HintOption* count:Expr 'by' SortItem",
         rule: Rule::Seq(&[
             Rule::Kind(T![top] as u16),
             Rule::Rep(&Rule::Kind(SyntaxKind::HINT_OPTION as u16)),
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13298,10 +13110,6 @@ pub static RULES: &[NodeRule] = &[
             ]),
             Rule::Kind(T![by] as u16),
             Rule::Kind(SyntaxKind::SORT_ITEM as u16),
-            Rule::Rep(&Rule::Seq(&[
-                Rule::Kind(T![,] as u16),
-                Rule::Kind(SyntaxKind::SORT_ITEM as u16),
-            ])),
         ]),
     },
     NodeRule {
@@ -13330,7 +13138,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13368,7 +13175,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13412,7 +13218,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13441,7 +13246,6 @@ pub static RULES: &[NodeRule] = &[
                             Rule::Alt(&[
                                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13469,7 +13273,6 @@ pub static RULES: &[NodeRule] = &[
                             Rule::Alt(&[
                                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13496,7 +13299,6 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Alt(&[
                             Rule::Kind(SyntaxKind::OR_EXPR as u16),
                             Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                            Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                             Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                             Rule::Kind(SyntaxKind::IN_EXPR as u16),
                             Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13524,7 +13326,6 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Alt(&[
                             Rule::Kind(SyntaxKind::OR_EXPR as u16),
                             Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                            Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                             Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                             Rule::Kind(SyntaxKind::IN_EXPR as u16),
                             Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13553,7 +13354,6 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
                         Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                        Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                         Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                         Rule::Kind(SyntaxKind::IN_EXPR as u16),
                         Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13580,7 +13380,6 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Alt(&[
                             Rule::Kind(SyntaxKind::OR_EXPR as u16),
                             Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                            Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                             Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                             Rule::Kind(SyntaxKind::IN_EXPR as u16),
                             Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13616,11 +13415,11 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::SORT_OPERATOR as u16,
         name: "SortOperator",
-        text: "name:('sort' | 'order') HintOption* 'by'? SortItem (',' SortItem)*",
+        text: "name:('sort' | 'order') HintOption* 'by' SortItem (',' SortItem)*",
         rule: Rule::Seq(&[
             Rule::Alt(&[Rule::Kind(T![sort] as u16), Rule::Kind(T![order] as u16)]),
             Rule::Rep(&Rule::Kind(SyntaxKind::HINT_OPTION as u16)),
-            Rule::Opt(&Rule::Kind(T![by] as u16)),
+            Rule::Kind(T![by] as u16),
             Rule::Kind(SyntaxKind::SORT_ITEM as u16),
             Rule::Rep(&Rule::Seq(&[
                 Rule::Kind(T![,] as u16),
@@ -13644,7 +13443,6 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Alt(&[
                             Rule::Kind(SyntaxKind::OR_EXPR as u16),
                             Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                            Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                             Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                             Rule::Kind(SyntaxKind::IN_EXPR as u16),
                             Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13671,7 +13469,6 @@ pub static RULES: &[NodeRule] = &[
                             Rule::Alt(&[
                                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13731,7 +13528,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13753,7 +13549,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13869,7 +13664,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13924,7 +13718,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13947,7 +13740,6 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
                         Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                        Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                         Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                         Rule::Kind(SyntaxKind::IN_EXPR as u16),
                         Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -13989,9 +13781,10 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::SERIALIZE_OPERATOR as u16,
         name: "SerializeOperator",
-        text: "'serialize' (ColumnItem (',' ColumnItem)*)?",
+        text: "'serialize' OperatorOption* (ColumnItem (',' ColumnItem)*)?",
         rule: Rule::Seq(&[
             Rule::Kind(T![serialize] as u16),
+            Rule::Rep(&Rule::Kind(SyntaxKind::OPERATOR_OPTION as u16)),
             Rule::Opt(&Rule::Seq(&[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::ASSIGNMENT as u16),
@@ -13999,7 +13792,6 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
                         Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                        Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                         Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                         Rule::Kind(SyntaxKind::IN_EXPR as u16),
                         Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14026,7 +13818,6 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Alt(&[
                             Rule::Kind(SyntaxKind::OR_EXPR as u16),
                             Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                            Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                             Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                             Rule::Kind(SyntaxKind::IN_EXPR as u16),
                             Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14068,7 +13859,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14090,7 +13880,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14122,7 +13911,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14186,7 +13974,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14241,7 +14028,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14291,7 +14077,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14326,7 +14111,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14386,7 +14170,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Opt(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14415,7 +14198,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Opt(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14604,7 +14386,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14634,7 +14415,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14694,7 +14474,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14733,7 +14512,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14772,7 +14550,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14804,7 +14581,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14840,7 +14616,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14892,7 +14667,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Opt(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14927,7 +14701,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14959,7 +14732,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -14991,7 +14763,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15055,7 +14826,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15093,7 +14863,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15187,7 +14956,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15214,7 +14982,6 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
                         Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                        Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                         Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                         Rule::Kind(SyntaxKind::IN_EXPR as u16),
                         Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15287,7 +15054,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15309,7 +15075,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15353,7 +15118,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15376,7 +15140,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15405,7 +15168,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15428,7 +15190,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15450,35 +15211,6 @@ pub static RULES: &[NodeRule] = &[
         ]),
     },
     NodeRule {
-        kind: SyntaxKind::NOT_EXPR as u16,
-        name: "NotExpr",
-        text: "'not' operand:Expr",
-        rule: Rule::Seq(&[
-            Rule::Kind(T![not] as u16),
-            Rule::Alt(&[
-                Rule::Kind(SyntaxKind::OR_EXPR as u16),
-                Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
-                Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
-                Rule::Kind(SyntaxKind::IN_EXPR as u16),
-                Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
-                Rule::Kind(SyntaxKind::ADDITIVE_EXPR as u16),
-                Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
-                Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
-                Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
-                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
-                Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
-                Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
-                Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
-                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
-                Rule::Kind(SyntaxKind::NAME_REF as u16),
-                Rule::Kind(SyntaxKind::LITERAL as u16),
-                Rule::Kind(SyntaxKind::DYNAMIC_LITERAL as u16),
-                Rule::Kind(SyntaxKind::STAR_EXPR as u16),
-            ]),
-        ]),
-    },
-    NodeRule {
         kind: SyntaxKind::COMPARISON_EXPR as u16,
         name: "ComparisonExpr",
         text: "lhs:Expr (op:('cmp_op' | ':') | ('matches' 'regex')) rhs:Expr",
@@ -15486,7 +15218,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15511,7 +15242,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15539,7 +15269,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15569,7 +15298,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15599,7 +15327,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15622,7 +15349,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15651,7 +15377,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15678,7 +15403,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::OR_EXPR as u16),
                     Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                     Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                     Rule::Kind(SyntaxKind::IN_EXPR as u16),
                     Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15708,7 +15432,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15736,7 +15459,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15775,7 +15497,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15798,7 +15519,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15839,7 +15559,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15900,15 +15619,14 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::EXPRESSION_LIST as u16,
         name: "ExpressionList",
-        text: "'(' ((Expr (',' Expr)*) | TabularExpression)? ')'",
+        text: "'(' ((Expr (',' Expr)*) | TabularExpression) ')'",
         rule: Rule::Seq(&[
             Rule::Kind(T!['('] as u16),
-            Rule::Opt(&Rule::Alt(&[
+            Rule::Alt(&[
                 Rule::Seq(&[
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
                         Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                        Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                         Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                         Rule::Kind(SyntaxKind::IN_EXPR as u16),
                         Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15931,7 +15649,6 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Alt(&[
                             Rule::Kind(SyntaxKind::OR_EXPR as u16),
                             Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                            Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                             Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                             Rule::Kind(SyntaxKind::IN_EXPR as u16),
                             Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15952,7 +15669,7 @@ pub static RULES: &[NodeRule] = &[
                     ])),
                 ]),
                 Rule::Kind(SyntaxKind::TABULAR_EXPRESSION as u16),
-            ])),
+            ]),
             Rule::Kind(T![')'] as u16),
         ]),
     },
@@ -15965,7 +15682,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -15987,7 +15703,6 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                 Rule::Kind(SyntaxKind::IN_EXPR as u16),
                 Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -16023,7 +15738,6 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
                         Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                        Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                         Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                         Rule::Kind(SyntaxKind::IN_EXPR as u16),
                         Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
@@ -16052,7 +15766,6 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Alt(&[
                             Rule::Kind(SyntaxKind::OR_EXPR as u16),
                             Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                            Rule::Kind(SyntaxKind::NOT_EXPR as u16),
                             Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
                             Rule::Kind(SyntaxKind::IN_EXPR as u16),
                             Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),

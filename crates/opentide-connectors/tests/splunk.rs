@@ -572,7 +572,8 @@ fn splunk_query_sends_the_documented_requests() {
              | _time=2026-10-27T07:53:00.000+00:00,host=ws-3,count=3] truncated false warnings [] \
              sent None",
             "columns _time,host rows [] truncated false warnings [\"Search filters specified using \
-             splunk_server/splunk_server_group do not match any search peer.\"] sent None",
+             splunk_server/splunk_server_group do not match any search peer.\", \"partial result: Splunk reported \
+             warnings on the search\"] sent None",
             "refused Splunk refused the search on replayed: Error in 'lookup' command: The lookup \
              table 'x' does not exist.",
             "refused Splunk refused the search on replayed (HTTP 400): Unknown search command \

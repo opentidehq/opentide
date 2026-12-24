@@ -2,7 +2,7 @@
 
 Shared, I/O-free types every engine crate uses: `LanguageId`, positions, ranges and spans
 (`ByteSpan`, `Range`, `position_to_offset`, `span_to_range`), `Diagnostic`, `Severity`,
-`CompletionItem`, the diagnostic codes (`codes`), the declared datasets of a workspace's
+`CompletionItem`, the built-in platforms by name (`platform::PlatformId`), the diagnostic codes (`codes`), the declared datasets of a workspace's
 `visibility.toml` (`datasets`), the Elastic duration grammar (`duration`) and Falco's terms for the
 Sysdig block's constraints (`falco`: operators, modifiers, priorities, keywords, the name rule,
 Python's `strip()`), each the one copy opentide-schema's model and opentide-analysis's `tide` findings share,
@@ -66,6 +66,9 @@ crate depends on it.
 - A YAML document is one arena per file (ADR 0019): `node::load` writes it, `tree` reads it (`Node<'a>`, a `Copy` handle, and `NodeRef`, an owning one that pins the whole document). Build a tree by hand only with `tree::Builder` (`graft` copies a subtree, aliases shared); a tree is never changed in place. A retained `NodeRef` keeps its document's nodes, text and source alive: keep one only where the node must outlive the call.
 - YAML is read with `node` only: never `serde_yaml`, `serde_yml` or a second parser (#850).
   What it reads differently from the retired Python models is `crates/opentide-schema/YAML.md`.
+- What a scalar says is read by `node::scalar` only, proved equal to its reference (#4757):
+  saphyr-parser says where a scalar is and refuses what is not YAML, and its text is not used.
+  To place a value in the file, read it again with the node's marks and `Node::form`.
 - Codes, severities, field paths and position rules are invariant 3 of the plan: a change is a recorded decision, not a refactor.
 
 ## Test

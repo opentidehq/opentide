@@ -2,10 +2,11 @@
 //! binding is recorded" and "Writes"): a pull request's run writes the
 //! inflight id record and never the shard, a production run the shard and
 //! never the record, but for a Sysdig rule it takes back from the record's
-//! `duplicates`, and a write that fails leaves both files as they were.
+//! `duplicates` or `displaced`, and a write that fails leaves both files as they
+//! were.
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -267,14 +268,12 @@ impl<'o> Call<'o> {
 
     /// Whether it is a production run's write of a Sysdig rule the shard did
     /// not bind and the record lists under `duplicates` (deployment-state
-    /// 1.38).
+    /// 1.38) or `displaced` (1.50).
     fn takes_back(&self, was: &State) -> bool {
         self.act == Act::Release
             && self.platform == sysdig::PLATFORM
             && was.shard.get(self.platform, self.tenant) != Some(self.id)
-            && duplicates(&was.record, self.platform, self.tenant)
-                .iter()
-                .any(|held| id_of(held) == self.id)
+            && listed(&was.record, self.platform, self.tenant).any(|held| id_of(held) == self.id)
     }
 
     /// Whether it writes a tuning under an id the record lists as a rule with
@@ -285,8 +284,7 @@ impl<'o> Call<'o> {
         self.sysdig().is_some_and(|given| {
             merges
                 && given.recorded.tuning
-                && duplicates(&was.record, self.platform, self.tenant)
-                    .iter()
+                && listed(&was.record, self.platform, self.tenant)
                     .filter_map(|entry| sysdig::read(entry).ok())
                     .any(|(id, listed)| id == given.id && !listed.policies.is_empty())
         })
@@ -332,7 +330,8 @@ pub(super) fn run(draw: &mut Draw<'_, '_>) {
 
 /// A write that fails changes neither file and says so; a pull request's run
 /// never writes the shard, nor a production run the record, unless it takes a
-/// rule back; a write that succeeds binds what it says there and changes no other place.
+/// rule back; a write that succeeds binds what it says there and changes no
+/// other place.
 fn written(
     call: &Call<'_>,
     before: &Files,
@@ -363,7 +362,7 @@ fn written(
         format!("a full disk was written: {}", show())
     })?;
     let kept = if call.production() {
-        let takes = before.state().is_some_and(|was| call.takes_back(&was));
+        let takes = (before.state()).is_some_and(|was| call.takes_back(&was));
         takes || before.record == after.record
     } else {
         before.shard == after.shard
@@ -389,6 +388,36 @@ fn duplicates<'r>(record: &'r DeploymentRecord, platform: &str, tenant: &str) ->
         .map_or(&[], Vec::as_slice)
 }
 
+/// The ids `record` lists under `displaced` on `tenant` of `platform`.
+fn displaced<'r>(record: &'r DeploymentRecord, platform: &str, tenant: &str) -> &'r [Value] {
+    record
+        .displaced
+        .get(platform)
+        .and_then(|tenants| tenants.get(tenant))
+        .map_or(&[], Vec::as_slice)
+}
+
+/// What `record` says of the policies a rule joined beside the shard on
+/// `tenant`.
+fn joined<'r>(record: &'r DeploymentRecord, tenant: &str) -> &'r [Value] {
+    record
+        .joined
+        .get(sysdig::PLATFORM)
+        .and_then(|tenants| tenants.get(tenant))
+        .map_or(&[], Vec::as_slice)
+}
+
+/// The ids `record` lists on `tenant` of `platform`, under either list.
+fn listed<'r>(
+    record: &'r DeploymentRecord,
+    platform: &str,
+    tenant: &str,
+) -> impl Iterator<Item = &'r Value> {
+    duplicates(record, platform, tenant)
+        .iter()
+        .chain(displaced(record, platform, tenant))
+}
+
 /// The ids a Sysdig binding names: its own and the one it replaces.
 fn names(binding: Option<&SysdigBinding>) -> BTreeSet<String> {
     let replaced = |binding: &SysdigBinding| binding.recorded.replaces.clone().map(|old| old.id);
@@ -398,10 +427,16 @@ fn names(binding: Option<&SysdigBinding>) -> BTreeSet<String> {
         .collect()
 }
 
-/// *binding* with the policies its entry in `listed`, if any, names too: a
+/// *binding* with the policies its entries in `listed`, if any, name too: a
 /// rule taken back is still in them.
-fn with_listed(mut binding: SysdigBinding, listed: &[Value]) -> SysdigBinding {
-    for entry in listed.iter().filter(|entry| id_of(entry) == binding.id) {
+fn with_listed<'r>(
+    mut binding: SysdigBinding,
+    listed: impl IntoIterator<Item = &'r Value>,
+) -> SysdigBinding {
+    for entry in listed
+        .into_iter()
+        .filter(|entry| id_of(entry) == binding.id)
+    {
         let policies = sysdig::read(entry).map(|(_, held)| held.policies);
         binding
             .recorded
@@ -423,6 +458,7 @@ fn bound_sysdig(call: &Call<'_>, was: &State, now: &State) -> Verdict {
         return Err("no binding".to_owned());
     };
     let (platform, tenant) = (call.platform, call.tenant);
+    let every: Vec<&Value> = listed(&was.record, platform, tenant).collect();
     let (listed, lists) = (
         duplicates(&was.record, platform, tenant),
         duplicates(&now.record, platform, tenant),
@@ -430,12 +466,12 @@ fn bound_sysdig(call: &Call<'_>, was: &State, now: &State) -> Verdict {
     let shards = was.shard.sysdig_binding(tenant);
     let former = was.record.sysdig_binding(tenant);
     let ended = call.ended();
-    let mut expected = with_listed(given.clone(), listed);
+    // A rule either list names is still in the policies its entry says.
+    let mut expected = with_listed(given.clone(), every);
     if let Some(shards) = shards.as_ref().filter(|shards| shards.id != given.id) {
         // The shard goes on binding a rule that is off the tenant: retired by
-        // this run or an earlier one, or a tuning it found gone.
+        // this run or an earlier one, or one it found gone and made a tuning.
         let tuning = given.recorded.tuning
-            && shards.recorded.tuning
             && shards.recorded.replaces.is_none()
             && ended.gone.contains(&shards.id);
         let kept = former
@@ -470,12 +506,93 @@ fn bound_sysdig(call: &Call<'_>, was: &State, now: &State) -> Verdict {
         .and_then(|tenants| tenants.get(tenant))
         .map(|list| ids(list))
         .unwrap_or_default();
+    displaced_left(call, was, now)?;
     for id in &known {
         let held = used.contains(id) || left.contains(id);
         let off = ended.holds(id) || displaced.contains(id);
         ensure(held || off, || format!("forgets rule {id}"))?;
         ensure(!off || had.contains(id) || !left.contains(id), || {
             format!("lists rule {id}, which is off the tenant or displaced")
+        })?;
+    }
+    Ok(())
+}
+
+/// The rule bound leaves the place's `displaced`, where the rule its entry
+/// was still replacing takes its place when nothing else names that one.
+fn displaced_left(call: &Call<'_>, was: &State, now: &State) -> Verdict {
+    let (platform, tenant) = (call.platform, call.tenant);
+    let (taken, mut rest): (Vec<Value>, Vec<Value>) = displaced(&was.record, platform, tenant)
+        .iter()
+        .cloned()
+        .partition(|held| id_of(held) == call.id);
+    // The rule the entry was still replacing, which only the entry named.
+    let duplicates = duplicates(&now.record, platform, tenant);
+    let old = (taken.first())
+        .and_then(|entry| sysdig::read(entry).ok())
+        .and_then(|(_, entry)| entry.replaces)
+        .filter(|old| !names(call.sysdig().as_ref()).contains(&old.id))
+        .filter(|old| (rest.iter().chain(duplicates)).all(|held| id_of(held) != old.id));
+    if let Some(old) = old {
+        let recorded = sysdig::Recorded::new(old.name, Vec::new()).with_tuning(old.tuning);
+        rest.push(sysdig::object(&old.id, &recorded));
+        rest.sort_by(|a, b| id_of(a).cmp(id_of(b)));
+    }
+    let now_displaced = displaced(&now.record, platform, tenant);
+    ensure(rest == now_displaced, || {
+        format!("displaces {now_displaced:?}, not {rest:?}")
+    })
+}
+
+/// The policies the record names beside the shard's binding of a rule, on
+/// whichever tenant that is (deployment-state 1.53). A pull request's run that
+/// goes by the shard's rule leaves those it was given and no binding of the
+/// shard names. One that binds a rule keeps what the record said of any other
+/// the shard binds. No other write changes them: production settles them once
+/// the rule is deployed whole.
+fn joined_left(call: &Call<'_>, was: &State, now: &State) -> Verdict {
+    type Policies = BTreeMap<String, BTreeSet<i64>>;
+    let read = |entries: &[Value]| -> Policies {
+        (entries.iter().filter_map(|entry| sysdig::read(entry).ok()))
+            .map(|(id, held)| (id, held.policies.into_iter().collect()))
+            .collect()
+    };
+    let shards: Vec<SysdigBinding> = (TENANTS.iter())
+        .filter_map(|tenant| was.shard.sysdig_binding(tenant))
+        .collect();
+    let bound = |id: &str| shards.iter().any(|shard| shard.id == id);
+    let beside = |id: &str, policies: &[i64]| -> BTreeSet<i64> {
+        let named = |policy: &i64| {
+            (shards.iter()).any(|shard| shard.id == id && shard.recorded.policies.contains(policy))
+        };
+        (policies.iter().copied())
+            .filter(|policy| !named(policy))
+            .collect()
+    };
+    for tenant in TENANTS {
+        let mut expected = read(joined(&was.record, tenant));
+        let binds = matches!(call.act, Act::Create | Act::Keep) && tenant == call.tenant;
+        if let Some(given) = call.sysdig().filter(|_| binds) {
+            let by_shard = call.act == Act::Keep
+                && was.shard.get(call.platform, tenant).is_some()
+                && !(was.record).replaces_shards(&was.shard, call.platform, tenant);
+            if !by_shard {
+                let ended = call.ended();
+                for (id, held) in was.record.sysdig_known(tenant) {
+                    if bound(&id) && id != given.id && !ended.holds(&id) {
+                        let left = beside(&id, &held.policies);
+                        expected.entry(id).or_default().extend(left);
+                    }
+                }
+            } else if bound(&given.id) {
+                let left = beside(&given.id, &given.recorded.policies);
+                expected.insert(given.id, left);
+            }
+            expected.retain(|_, policies| !policies.is_empty());
+        }
+        let has = read(joined(&now.record, tenant));
+        ensure(has == expected, || {
+            format!("{tenant} joined {has:?}, not {expected:?}")
         })?;
     }
     Ok(())
@@ -582,9 +699,13 @@ fn older_left(call: &Call<'_>, was: &State, now: &State) -> Verdict {
         !shards.contains(&older.id) && changes.iter().any(|held| key(held) == key(&call.change))
     });
     let Some(older) = older else {
-        return ensure(was.record == now.record, || {
-            "writes a record it did not use".to_owned()
-        });
+        // But for `joined`, which [`joined_left`] holds.
+        let (mut was, mut now) = (was.record.clone(), now.record.clone());
+        for record in [&mut was, &mut now] {
+            record.joined.clear();
+            record.exists = true;
+        }
+        return ensure(was == now, || "writes a record it did not use".to_owned());
     };
     let others: Vec<Change> = (changes.iter())
         .filter(|held| key(held) != key(&call.change))
@@ -618,15 +739,16 @@ fn older_left(call: &Call<'_>, was: &State, now: &State) -> Verdict {
 }
 
 /// A production run takes a rule back from the record's `duplicates`
-/// (deployment-state 1.39): the shard binds it with its entry's policies, and
-/// a record binding of the rule the shard bound before, which the run
-/// retired, goes. It leaves the list, unless the record binds another rule:
-/// the fold tells by the entry which is older. Nothing else of the place
-/// changes.
+/// (deployment-state 1.39) or `displaced` (1.50): the shard binds it with its
+/// entry's policies, and a record binding of the rule the shard bound before,
+/// which the run retired, goes. It leaves `duplicates`, unless the record
+/// binds another rule: the fold tells by the entry which is older. It always
+/// leaves `displaced`, where the rule its entry replaced takes its place when
+/// nothing else names that one. Nothing else of the place changes.
 fn taken_back(call: &Call<'_>, was: &State, now: &State) -> Verdict {
     let (platform, tenant) = (call.platform, call.tenant);
-    let listed = duplicates(&was.record, platform, tenant);
-    let expected = call.sysdig().map(|binding| with_listed(binding, listed));
+    let expected =
+        (call.sysdig()).map(|binding| with_listed(binding, listed(&was.record, platform, tenant)));
     let has = now.shard.sysdig_binding(tenant);
     ensure(has == expected, || {
         format!("the shard binds {has:?}, not {expected:?}")
@@ -635,12 +757,13 @@ fn taken_back(call: &Call<'_>, was: &State, now: &State) -> Verdict {
     let former = was.shard.get(platform, tenant);
     let expected = bound.filter(|_| former.is_none() || bound != former);
     let older = expected.is_some_and(|bound| bound != call.id);
-    let left: Vec<&Value> = listed
+    let left: Vec<&Value> = duplicates(&was.record, platform, tenant)
         .iter()
         .filter(|held| older || id_of(held) != call.id)
         .collect();
     let lists: Vec<&Value> = duplicates(&now.record, platform, tenant).iter().collect();
     ensure(left == lists, || format!("lists {lists:?}, not {left:?}"))?;
+    displaced_left(call, was, now)?;
     ensure(now.record.get(platform, tenant) == expected, || {
         format!("the record binds another rule than {expected:?}")
     })
@@ -660,7 +783,22 @@ fn elsewhere(call: &Call<'_>, was: &State, now: &State) -> Verdict {
             ensure(same, || format!("changes {platform} on {tenant}"))?;
         }
     }
-    ensure(was.record.displaced == now.record.displaced, || {
+    joined_left(call, was, now)?;
+    // Only the place of a rule taken back, which [`displaced_left`] holds.
+    let binds = call.platform == sysdig::PLATFORM && matches!(call.act, Act::Create | Act::Keep);
+    let own = (binds || call.takes_back(was)).then_some((call.platform, call.tenant));
+    let displaced = |state: &State| {
+        let mut out = Vec::new();
+        for (platform, tenants) in &state.record.displaced {
+            for (tenant, list) in tenants {
+                if Some((platform.as_str(), tenant.as_str())) != own {
+                    out.push((platform.clone(), tenant.clone(), list.clone()));
+                }
+            }
+        }
+        out
+    };
+    ensure(displaced(was) == displaced(now), || {
         "changes what the fold displaced".to_owned()
     })?;
     // A rename leaves its old address or Sysdig rule in its own place's list,
@@ -985,6 +1123,48 @@ mod tests {
         // Not listed: the record is no production run's to write.
         let released = op(Act::Release, SYSDIG, 2);
         assert!(judged(&before, &released, &now, Some(ids[2])).is_err());
+    }
+
+    /// #4779: production takes a displaced rule back (#4702): out of the
+    /// list, where the rule it was replacing takes its place.
+    #[test]
+    fn a_displaced_rule_production_takes_back_wrongly_is_seen() {
+        const SYSDIG: usize = 5;
+        let ids = PLATFORMS[SYSDIG].1;
+        let rule = |id: usize| serde_json::json!({"id": ids[id], "name": "n", "policies": [3]});
+        let old = serde_json::json!({"id": ids[2], "name": "o", "policies": []});
+        let mut former = rule(1);
+        former["replaces"] = ids[2].into();
+        former["replaces_name"] = "o".into();
+        let with = |displaced: &[Value]| {
+            let record = serde_json::json!({
+                "schema": "inflight.deployment::1.0", "object_uuid": UUID,
+                "platforms": {}, "changes": {},
+                "displaced": {PLATFORMS[SYSDIG].0: {TENANTS[0]: displaced}},
+            });
+            Some(state_text(&record))
+        };
+        let takes = op(Act::Release, SYSDIG, 1);
+        let call = Call::new(&takes).expect("a call");
+        let disk = Disk::new();
+        disk.files
+            .write(record_path(), with(&[rule(0), former]).expect("a text"));
+        let before = Files::of(&disk);
+        assert!(before.state().is_some(), "{before:?}");
+        let answer = call.run(&disk).expect("writes");
+        let now = Files::of(&disk);
+        assert_ne!(before.record, now.record);
+        let judged = |record: Option<Vec<u8>>| {
+            let shard = now.shard.clone();
+            written(&call, &before, &Files { record, shard }, Ok(&answer))
+        };
+        assert_eq!(judged(now.record.clone()), Ok(()));
+        let bytes = |displaced: &[Value]| with(displaced).map(Into::into);
+        assert_eq!(judged(bytes(&[rule(0), old.clone()])), Ok(()));
+        // Still listed, the rule it replaced forgotten, or another entry.
+        assert!(judged(before.record.clone()).is_err());
+        assert!(judged(bytes(&[rule(0)])).is_err());
+        assert!(judged(bytes(&[old])).is_err());
     }
 
     #[test]

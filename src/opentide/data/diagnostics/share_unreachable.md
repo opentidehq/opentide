@@ -6,7 +6,7 @@ Exit 2, as `failure.code`.
 
 ## Example
 
-```text
+```bash
 opentide share push
 ```
 

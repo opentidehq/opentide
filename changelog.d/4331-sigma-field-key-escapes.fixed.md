@@ -1,1 +1,0 @@
-- **A Sigma field key written with an escape, such as `"Image|\x65ndswith"`, is read as the key it spells** ([#4331](https://github.com/opentidehq/opentide/issues/4331)). `opentide validate` and the editor used to report `\x65ndswith` as an unknown modifier, and missed the modifier of `"Image\x7cendswith"`. Both now read `Image|endswith`, as pySigma does.

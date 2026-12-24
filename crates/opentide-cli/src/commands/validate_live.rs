@@ -24,6 +24,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+mod harfanglab;
 mod hunts;
 mod searches;
 
@@ -33,11 +34,13 @@ use opentide_compile::Json as CJson;
 use opentide_compile::plan::{SelectOptions, Tenant as PlanTenant};
 use opentide_compile::rule_query::rule_queries;
 use opentide_compile::strategy::{self, RunStrategies, StatusStrategy};
-use opentide_connectors::connector::{LiveCheck, QueryRequest, TenantContext, TimeWindow};
+use opentide_connectors::connector::{
+    Completeness, LiveCheck, QueryOutcome, QueryRequest, TenantContext, TimeWindow,
+};
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::elastic::{Elastic, ElasticError};
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Registry, Tenant};
-use opentide_schema::platforms::PlatformKey;
+use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem as _, OsFs, Workspace};
 use tokio_util::sync::CancellationToken;
@@ -522,7 +525,7 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
     }
     log_unset(&configured_tenants(&tables), cx.env, "a live check");
     let compile_cx = owned.context(workspace.index());
-    let batches = match batches(
+    let mut batches = match batches(
         platform,
         uuids,
         &tables,
@@ -543,17 +546,23 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
             label,
         );
     }
+    // HarfangLab checks no YARA file: those rules are left out, and said (#4608).
+    let yara = harfanglab::leave_out_yara(platform, &mut batches);
+    let reach = Reach::of(&runs, platform, &batches);
+    if reach.tenants.is_empty() {
+        return scoped(Live::of(harfanglab::only_yara(&runs, yara)), label);
+    }
     let timeout = check_timeout(args, cx.env);
     let mut step = Step::new(&format!("{} queries", system_name(config, platform)));
     step.unit = "rule".into();
-    step.count = Some(uuids.len());
+    step.count = Some(uuids.len().saturating_sub(yara));
     let started = Instant::now();
     let root = workspace.root();
     let (mut report, checked, refused) =
         check_batches(platform, &batches, timeout, cx, &compile_cx, root);
     step.seconds = started.elapsed().as_secs_f64();
     let findings: Vec<Diagnostic>;
-    let result = match checked {
+    let mut result = match checked {
         Err(early) => {
             step.status = StepStatus::Failed;
             findings = rejections(&report, workspace, cx.env);
@@ -577,6 +586,7 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
             }
         }
     };
+    harfanglab::say_unchecked(&mut result, yara);
     scoped(
         Live {
             result,
@@ -1598,14 +1608,15 @@ fn timeout_text(reason: &str, timeout: f64) -> String {
 /// The address an unreachable tenant is reported at.
 fn tenant_host(platform: &str, tenant: &Configured) -> String {
     let text = |key: &str| tenant.setup.get(key).map(Json::to_text);
-    if platform == "splunk" {
+    let built_in = PlatformId::parse(platform);
+    if built_in == Some(PlatformId::Splunk) {
         let url = text("url").unwrap_or_default();
         return match text("port") {
             Some(port) => format!("{url}:{port}"),
             None => url,
         };
     }
-    if platform == "google_secops" {
+    if built_in == Some(PlatformId::GoogleSecops) {
         // The instance's endpoint, else its location's.
         return text("endpoint")
             .filter(|endpoint| !endpoint.is_empty())
@@ -1616,7 +1627,7 @@ fn tenant_host(platform: &str, tenant: &Configured) -> String {
             })
             .unwrap_or_default();
     }
-    if platform == "datadog" {
+    if built_in == Some(PlatformId::Datadog) {
         // `api_url`, else the site's API host.
         return opentide_schema::configuration::models::datadog_base_url(
             text("site").as_deref(),
@@ -1627,13 +1638,10 @@ fn tenant_host(platform: &str, tenant: &Configured) -> String {
     text("url")
         .filter(|url| !url.is_empty())
         .unwrap_or_else(|| {
-            let host = match PlatformKey::new(platform) {
-                PlatformKey::BuiltIn(platform) => {
-                    opentide_connectors::tenant::default_host(platform)
-                }
-                PlatformKey::Plugin(_) => None,
-            };
-            host.unwrap_or_default().to_owned()
+            built_in
+                .and_then(opentide_connectors::tenant::default_host)
+                .unwrap_or_default()
+                .to_owned()
         })
 }
 
@@ -1722,12 +1730,15 @@ fn check_batches(
     let ran = opentide_connectors::runtime::sync_call(|| {
         tracing::dispatcher::with_default(&dispatch, || {
             opentide_connectors::runtime::block_on(async {
-                if platform == "elastic" {
+                let built_in = PlatformId::parse(platform);
+                if built_in == Some(PlatformId::Elastic) {
                     elastic(batches, timeout, cx, compile, &refusals, &mut report).await
-                } else if platform == "google_secops" {
+                } else if built_in == Some(PlatformId::GoogleSecops) {
                     google_secops(batches, timeout, cx, compile, &refusals, &mut report).await
-                } else if platform == "datadog" {
+                } else if built_in == Some(PlatformId::Datadog) {
                     datadog(batches, timeout, cx, compile, root, &refusals, &mut report).await
+                } else if platform == harfanglab::PLATFORM {
+                    harfanglab::check(batches, timeout, cx, &refusals, &mut report).await
                 } else {
                     generic(platform, batches, timeout, cx, &refusals, &mut report).await
                 }
@@ -2023,9 +2034,8 @@ fn validating(rule: &opentide_compile::Rule, tenant: &str) {
 /// *stops* the run, the futures after it are dropped, started or not, and
 /// *emit* gets nothing after it.
 ///
-/// [`opentide_connectors::runtime::fan_out`]'s bound and order for work that
-/// borrows the command's context: the futures are polled here, in this
-/// task, not spawned, so they need be neither `'static` nor `Send`.
+/// The work may borrow the command's context: the futures are polled here, in
+/// this task, not spawned, so they need be neither `'static` nor `Send`.
 async fn in_order<T, F: std::future::Future<Output = T>>(
     work: Vec<F>,
     limit: usize,
@@ -2147,6 +2157,17 @@ impl Asked<'_> {
     }
 }
 
+/// A check's *warnings*, with why its search was partial: a query that "runs"
+/// on part of the data says so.
+fn live_warnings(mut warnings: Vec<String>, result: Option<&QueryOutcome>) -> Vec<String> {
+    if let Some(Completeness::Partial(why)) = result.map(|result| &result.completeness)
+        && !warnings.contains(why)
+    {
+        warnings.push(why.clone());
+    }
+    warnings
+}
+
 /// A query the tenant answered: its errors and warnings logged, and on
 /// Defender a rejected query's XDR tables named.
 fn answered(
@@ -2155,9 +2176,12 @@ fn answered(
     tenant: &str,
     label: Option<String>,
     text: &str,
-    found: LiveCheck,
+    mut found: LiveCheck,
 ) -> RuleCheck {
-    if platform == "microsoft_defender" && !found.errors.is_empty() {
+    found.warnings = live_warnings(found.warnings, found.result.as_ref());
+    if PlatformId::parse(platform) == Some(PlatformId::MicrosoftDefender)
+        && !found.errors.is_empty()
+    {
         let mut tables =
             opentide_connectors::microsoft_defender::defender_xdr_tables_in_query(text);
         tables.sort();
@@ -3175,6 +3199,28 @@ fn tenant_names(batches: &[Batch]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_check_whose_search_was_partial_warns_of_it() {
+        let mut result = QueryOutcome {
+            columns: Vec::new(),
+            rows: Vec::new(),
+            truncated: false,
+            completeness: Completeness::Partial("the search timed out".into()),
+            warnings: Vec::new(),
+            vendor_query_id: None,
+            sent: None,
+            language: None,
+        };
+        let said = vec!["kept".to_owned()];
+        assert_eq!(
+            live_warnings(said.clone(), Some(&result)),
+            ["kept", "the search timed out"]
+        );
+        result.completeness = Completeness::Complete;
+        assert_eq!(live_warnings(said.clone(), Some(&result)), ["kept"]);
+        assert_eq!(live_warnings(said, None), ["kept"]);
+    }
 
     #[test]
     fn a_refused_datadog_tenant_is_advised_on_its_scopes_and_cloud_siem() {

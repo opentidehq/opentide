@@ -1671,7 +1671,21 @@ mod lint {
             shown(&workspace.editor_lint(Some(std::slice::from_ref(&v2)))),
             expected
         );
-        assert_eq!(shown(&workspace.editor_lint(None)), expected);
+        // A run over every file places its findings in the parse's text: no
+        // object file is read again, not even one with a finding (#4816).
+        fs.reset_reads();
+        let every = workspace.editor_lint(None);
+        assert_eq!(shown(&every), expected);
+        assert!(
+            every.iter().any(|found| found.diagnostic.line.is_some()),
+            "{every:?}"
+        );
+        let objects: Vec<PathBuf> = fs
+            .reads()
+            .into_keys()
+            .filter(|path| path.starts_with("/ws/objects"))
+            .collect();
+        assert!(objects.is_empty(), "read again: {objects:?}");
         assert!(workspace.editor_lint(Some(&[])).is_empty());
         // The file fixed on disk, the workspace not told: lint reads it
         // from the disk, the editor's from the workspace's parse.
@@ -1784,7 +1798,9 @@ mod lint {
     /// #1233: lint parses each object file once. The queries check gets the
     /// tree lint read the file into, through [`lint`] and through
     /// [`Workspace::lint`] (which reads the files as `lint` does); a file
-    /// that does not parse is not checked.
+    /// that does not parse is not checked. [`Workspace::lint_just_opened`]
+    /// hands it the workspace's own parse, and [`Workspace::lint`] reads what
+    /// changed since the workspace was opened.
     #[test]
     fn the_queries_check_reads_the_parse_lint_made() {
         let fs = Arc::new(workspace());
@@ -1821,6 +1837,13 @@ mod lint {
         .unwrap();
         workspace.lint(None, &options);
         assert_eq!(sorted(&check), expected);
+        // A second read of the disk would find this file broken, and not
+        // hand it to the check.
+        fs.write("/ws/objects/rules/a.yaml", "name: [unclosed\n");
+        workspace.lint_just_opened(None, &options);
+        assert_eq!(sorted(&check), expected);
+        workspace.lint(None, &options);
+        assert_ne!(sorted(&check), expected);
     }
 
     /// A rule whose `metadata` also holds `extra` (lines under `metadata:`).

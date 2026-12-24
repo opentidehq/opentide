@@ -11,8 +11,8 @@ name: Oracle
 # crates, as the engine's release (release-pipeline.yml) does on every
 # asset.
 #
-# Imported from opentidehq/language-server (#800). Weekly and on Run workflow
-# (the nightly set): every reference runs on each run; none on a pull request.
+# In the nightly and on Run workflow: every reference runs on each run; none on
+# a pull request.
 on:
   # Part of the nightly: nightly.yml calls this workflow (.github/AGENTS.md); Run
   # workflow runs it alone. Never on a pull request
@@ -84,6 +84,9 @@ jobs:
           OPENTIDE_ORACLE_FEED: ${{ inputs.feed != '' && format('{0}/oracle-feed', github.workspace) || '' }}
           OPENTIDE_ORACLE_FEED_REPORT: ${{ github.workspace }}/oracle-feed-reports
         run: bash scripts/engine/ci-oracle.sh kql
+      - name: Every short query
+        if: inputs.feed == '' && !cancelled()
+        run: python3 scripts/engine/oracles/short.py kql
       - name: Upload the feed's report
         if: inputs.feed != '' && !cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -275,12 +278,45 @@ jobs:
         run: >-
           python3 scripts/engine/oracles/sigma/oracle.py --sigma sigma-rules
           --report sigma-oracle-report.json
+      - name: Sigma sweep of the engine's parser and checks
+        env:
+          SIGMA_SWEEP_DIR: ${{ github.workspace }}/sigma-rules
+        run: cargo test --locked -p opentide-sigma --test sweep -- --ignored --nocapture
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: sigma-oracle-report
           path: sigma-oracle-report.json
           if-no-files-found: ignore
+
+  exabeam:
+    # Exabeam's published correlation rules (ExabeamLabs/new-scale-content-hub), read at CI
+    # time at a pinned commit: its README forbids redistribution, so nothing of it is
+    # vendored, printed beyond rule counts, or uploaded.
+    name: Exabeam content hub
+    if: inputs.feed == ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ExabeamLabs/new-scale-content-hub
+          persist-credentials: false
+          ref: 5f05387ee43b19a8f39cdc86810b400de1082e1b
+          path: content-hub
+          sparse-checkout: Correlation-Rules
+      - name: Set up Rust
+        run: rustup toolchain install --profile minimal --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: oracle
+          save-if: false
+      - name: Published correlation rules
+        env:
+          EXABEAM_CONTENT_HUB: ${{ github.workspace }}/content-hub
+        run: cargo test --locked -p opentide-exabeam --test content_hub -- --ignored
 
   datadog:
     # Datadog's published queries and the corpus through the engine and VRL's
@@ -435,6 +471,9 @@ jobs:
           OPENTIDE_ORACLE_FEED: ${{ inputs.feed != '' && format('{0}/oracle-feed', github.workspace) || '' }}
           OPENTIDE_ORACLE_FEED_REPORT: ${{ github.workspace }}/oracle-feed-reports
         run: bash scripts/engine/ci-oracle.sh esql eql kuery lucene ${{ inputs.feed == '' && 'regexp' || '' }}
+      - name: Every short query
+        if: inputs.feed == '' && !cancelled()
+        run: python3 scripts/engine/oracles/short.py esql eql kuery lucene
       - name: Upload the feed's report
         if: inputs.feed != '' && !cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -485,14 +524,29 @@ jobs:
   # Carbon Black Cloud (#162): every Carbon Black query through a tenant's
   # search_validation. It needs a tenant: OPENTIDE_CBC_URL, OPENTIDE_CBC_ORG_KEY
   # and OPENTIDE_CBC_TOKEN (`<api secret>/<api id>`, org.search.events READ) as
-  # secrets. Weekly and on demand only, never on a pull request, so a fork
-  # never sees them; without them the job says so and passes.
-  carbon_black:
-    name: Carbon Black Cloud
+  # secrets. Nightly and on demand only, never on a pull request, so a fork
+  # never sees them. Without any of them the job shows as skipped, never as
+  # passed: a job's `if` cannot read `secrets`, so this one says whether they
+  # are there. With some but not all, the oracle runs and fails.
+  carbon_black_tenant:
+    name: Carbon Black tenant
     if: inputs.feed == '' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
+    outputs:
+      present: ${{ steps.tenant.outputs.present }}
+    steps:
+      - name: Is a tenant configured?
+        id: tenant
+        env:
+          PRESENT: ${{ secrets.OPENTIDE_CBC_URL != '' || secrets.OPENTIDE_CBC_ORG_KEY != '' || secrets.OPENTIDE_CBC_TOKEN != '' }}
+        run: echo "present=${PRESENT}" >> "$GITHUB_OUTPUT"
+
+  carbon_black:
+    name: Carbon Black Cloud
+    needs: carbon_black_tenant
+    if: inputs.feed == '' && needs.carbon_black_tenant.outputs.present == 'true'
+    runs-on: ubuntu-latest
     env:
-      OPENTIDE_ORACLE_REQUIRED: "0"
       OPENTIDE_CBC_URL: ${{ secrets.OPENTIDE_CBC_URL }}
       OPENTIDE_CBC_ORG_KEY: ${{ secrets.OPENTIDE_CBC_ORG_KEY }}
       OPENTIDE_CBC_TOKEN: ${{ secrets.OPENTIDE_CBC_TOKEN }}

@@ -44,16 +44,17 @@ use opentide_compile::json::Object;
 use regex::Regex;
 use tokio::sync::Mutex;
 
+use opentide_workspace::state::delete::DeletePermit;
 use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
-    BoxFuture, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
+    BoxFuture, Completeness, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
     DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryOutcome,
     QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext, columns_of, flatten,
 };
 use crate::deploy::adopt::{Listing, Sent, Target, looks_up_gone};
-use crate::deploy::listing::ListedRule;
+use crate::deploy::listing::{ListedRule, Shown, lists, shown};
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::pace::Pacer;
@@ -62,7 +63,7 @@ use crate::retry::{Attempt, RetryPolicy};
 use crate::{Secret, TenantLabel};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "exabeam";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Exabeam.as_str();
 /// The token endpoint, on the tenant's API host.
 pub const TOKEN_PATH: &str = "/auth/v1/token";
 
@@ -663,7 +664,7 @@ impl<'a> Session<'a> {
                 self.token_for(&action, true).await?;
                 continue;
             }
-            if matches!(status, 401 | 403) {
+            if crate::error::refuses_credential(status) {
                 return Err(self.refused(&reply, &action).into());
             }
             if status == 409 {
@@ -832,8 +833,9 @@ impl<'a> Session<'a> {
 
     /// `DELETE /correlation-rules/v2/rules/{id}`; a `404` is an [`ApiError`]
     /// whose [`ApiError::not_found`] holds.
-    pub async fn delete_rule(&self, rule_id: &str) -> Result<(), Failure> {
-        let path = format!("{RULES_PATH}/{}", seg(&self.cx.tenant.label, rule_id)?);
+    pub async fn delete_rule(&self, permit: DeletePermit) -> Result<(), Failure> {
+        let rule_id = permit.spend();
+        let path = format!("{RULES_PATH}/{}", seg(&self.cx.tenant.label, &rule_id)?);
         let reply = self
             .request(&crate::transport::Method::DELETE, &path, &[], None, None)
             .await?;
@@ -868,7 +870,7 @@ pub enum Action {
     /// The recorded id: update the rule (or disable it).
     Update(String),
     /// The recorded id, under a DELETION status: delete the rule.
-    Delete(String),
+    Delete(DeletePermit),
 }
 
 /// One rule to deploy to one tenant.
@@ -1252,9 +1254,10 @@ fn listing_key(session: &Session<'_>) -> String {
 ///
 /// # Errors
 ///
-/// The listing's failure, a listing that is not a list of rules, and a
-/// listing with rules of which none has a `description` text: the marker
-/// cannot be read there, so "no match" would be a guess.
+/// The listing's failure, a listing that is not a list of rules, one with a
+/// rule whose `description` is there but is no text (#4825), and a listing
+/// with rules of which none has a `description` text: the marker cannot be
+/// read there, so "no match" would be a guess.
 pub async fn rules_marked(
     session: &Session<'_>,
     listings: &Listings,
@@ -1267,6 +1270,17 @@ pub async fn rules_marked(
     else {
         return Ok(Listing::StillListed);
     };
+    if rules
+        .iter()
+        .any(|rule| crate::reply::text_or_none(rule.get("description")).is_err())
+    {
+        return Err(ApiError::new(
+            format!("GET {RULES_PATH}"),
+            200,
+            "the answer lists a rule whose description is not text, so its marker can't be read",
+        )
+        .into());
+    }
     let readable = rules
         .iter()
         .any(|rule| matches!(rule.get("description"), Some(Json::Str(_))));
@@ -1463,12 +1477,13 @@ async fn run(
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     let rule_id = match &rule.action {
-        Action::Delete(rule_id) => {
+        Action::Delete(permit) => {
+            let rule_id = &permit.id().to_owned();
             // A `404` that the tenant's rule list confirms: Exabeam has no
             // such rule, so nothing was deleted; the sender skips it
             // ([`RULE_GONE`](crate::connector::RULE_GONE), #3849).
             let mut done = "exabeam_rule_deleted";
-            match session.delete_rule(rule_id).await {
+            match session.delete_rule(permit.clone()).await {
                 Ok(()) => {}
                 Err(Failure::Api(error)) if error.not_found() => {
                     if let Some(failure) = unconfirmed_gone(session, rule_id, &error).await? {
@@ -1752,15 +1767,15 @@ async fn unconfirmed_gone(
     rule_id: &str,
     error: &ApiError,
 ) -> Result<Option<Event>, Failure> {
-    let shown = match session.all_rules().await {
-        Ok(rules) if !rules.iter().any(|rule| rule.is(rule_id)) => {
-            return Ok(None);
-        }
-        Ok(_) => "the tenant's rule list still holds the rule".to_owned(),
-        Err(Failure::Api(listing)) => {
+    let listed = session.all_rules().await;
+    let listed = listed.map(|rules| lists(&rules, |rule| rule.is(rule_id)));
+    let shown = match shown(listed) {
+        Shown::Gone => return Ok(None),
+        Shown::Listed => "the tenant's rule list still holds the rule".to_owned(),
+        Shown::Unread(Failure::Api(listing)) => {
             format!("listing the tenant's rules to confirm it gone failed ({listing})")
         }
-        Err(other) => return Err(other),
+        Shown::Unread(other) => return Err(other),
     };
     Ok(Some(Event::new(
         crate::tenant_codes::EXABEAM.request_failed,
@@ -2070,7 +2085,7 @@ async fn search(
     session: &Session<'_>,
     body: &Json,
     timeout: Duration,
-) -> Result<Search, ConnectorError> {
+) -> Result<(Search, Completeness), ConnectorError> {
     let tenant = session.tenant().to_owned();
     let refused = |status: u16, message: String, detail: Option<String>| {
         ConnectorError::refused(PLATFORM, &tenant, Some(status), message, detail)
@@ -2097,13 +2112,28 @@ async fn search(
     };
     let action = format!("POST {SEARCH_PATH}");
     match reply.answer.status {
-        200 => reply.answer.read::<Search>().ok_or_else(|| {
-            refused(
-                200,
-                format!("Exabeam did not answer the search with JSON on {tenant}"),
-                None,
+        200 => {
+            let found = reply.answer.read::<Search>().ok_or_else(|| {
+                crate::completeness::not_understood(
+                    PLATFORM,
+                    &tenant,
+                    format!("Exabeam did not answer the search with JSON on {tenant}"),
+                    None,
+                )
+            })?;
+            let said = crate::completeness::listing(
+                &reply.answer.body,
+                "/rows",
+                serde_json::Value::is_object,
             )
-        }),
+            .ok_or_else(|| crate::completeness::unanswered(PLATFORM, &tenant, "Exabeam"))?;
+            Ok((
+                found,
+                crate::completeness::listed_errors(
+                    said.get("errors").and_then(serde_json::Value::as_array),
+                ),
+            ))
+        }
         400 => Err(refused(
             400,
             format!("Exabeam refused the query on {tenant}"),
@@ -2131,7 +2161,8 @@ pub async fn run_query(
         limit,
         &selected_columns(&request.text),
     );
-    let (rows, total) = rows(&search(session, &body, request.timeout).await?);
+    let (found, completeness) = search(session, &body, request.timeout).await?;
+    let (rows, total) = rows(&found);
     let shown: Vec<Row> = rows.iter().take(request.limit).cloned().collect();
     let mut warnings = Vec::new();
     if request.limit >= MAX_ROWS {
@@ -2141,13 +2172,16 @@ pub async fn run_query(
         || total.is_some_and(|total| {
             usize::try_from(total).map_or(total > 0, |total| total > shown.len())
         });
+    let completeness = completeness.warn(&mut warnings);
     Ok(QueryOutcome {
         columns: columns_of(&shown),
         rows: shown,
         truncated,
+        completeness,
         warnings,
+        vendor_query_id: None,
+        sent: None,
         language: Some("exabeam".to_owned()),
-        ..QueryOutcome::default()
     })
 }
 
@@ -2165,13 +2199,18 @@ pub async fn check_query(
         1,
         &[],
     );
-    let (rows, _) = rows(&search(session, &body, request.timeout).await?);
+    let (found, completeness) = search(session, &body, request.timeout).await?;
+    let (rows, _) = rows(&found);
     Ok(LiveCheck {
         result: Some(QueryOutcome {
             columns: columns_of(&rows),
             rows,
+            truncated: false,
+            completeness,
+            warnings: Vec::new(),
+            vendor_query_id: None,
+            sent: None,
             language: Some("exabeam".to_owned()),
-            ..QueryOutcome::default()
         }),
         ..LiveCheck::default()
     })
@@ -2390,17 +2429,17 @@ impl Deployer for Exabeam {
                 let (session, was_gone, tenant_failed, located) =
                     (&session, &was_gone, &tenant_failed, &located);
                 async move {
-                    let (action, rule_id) = match target {
-                        Target::Create => (Action::Create, request.rule_id.clone()),
-                        Target::Existing(id) if request.operation == Operation::Delete => {
-                            (Action::Delete(id.clone()), id)
-                        }
-                        Target::Existing(id) => (Action::Update(id.clone()), id),
+                    let rule_id = target.id().unwrap_or(&request.rule_id).to_owned();
+                    let action = match target {
+                        Target::Create => Action::Create,
+                        Target::Delete(permit) => Action::Delete(permit),
+                        Target::Existing(id) => Action::Update(id),
                     };
                     let creating = matches!(action, Action::Create);
-                    let target = match &action {
-                        Action::Create => String::new(),
-                        Action::Update(id) | Action::Delete(id) => id.clone(),
+                    let target = if creating {
+                        String::new()
+                    } else {
+                        rule_id.clone()
                     };
                     let rule = RuleDeploy {
                         action,
@@ -2438,7 +2477,8 @@ impl Deployer for Exabeam {
                     })
                 }
             };
-            let result = crate::deploy::adopt::deploy(&ADOPTION, request, find, apply).await;
+            let result =
+                crate::deploy::adopt::deploy(&ADOPTION, (tenant, request), find, apply).await;
             if let Some(token) = session.current_token().await {
                 self.tokens
                     .lock()
@@ -2589,7 +2629,11 @@ impl Exabeam {
                     request.uuid()
                 )));
             }
-            match session.delete_rule(id).await {
+            let permit = match request.permit(&format!("Exabeam rule {id}"), session.tenant()) {
+                Ok(permit) => permit,
+                Err(left) => return Ok(left),
+            };
+            match session.delete_rule(permit).await {
                 Ok(()) => Retired::Deleted,
                 Err(Failure::Api(error)) if error.not_found() => {
                     confirm_gone(session, id, &error).await?

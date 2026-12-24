@@ -558,6 +558,9 @@ fn a_rule_file_moved_out_of_deploys_reach_is_not_retired() {
             std::os::unix::fs::symlink(".", ws.path().join("objects/rules/loop")).unwrap();
             std::fs::create_dir_all(to.parent().unwrap()).unwrap();
             std::fs::rename(ws.path().join("objects/rules/gone.yaml"), &to).unwrap();
+            // Where names that differ in case are one file (macOS), git keeps
+            // the name it had: the rule has not moved, and is not retired.
+            let moved = !ws.path().join("objects/rules/gone.yaml").exists();
             // A file that names no UUID holds no rule.
             std::fs::create_dir_all(ws.path().join("objects/rules/data")).unwrap();
             std::fs::write(ws.path().join("objects/rules/data/a.yaml"), "a: 1\n").unwrap();
@@ -582,7 +585,7 @@ fn a_rule_file_moved_out_of_deploys_reach_is_not_retired() {
                     "rule Gone rule ({GONE}) was deployed earlier and is now in {target}, which"
                 ))
             });
-            assert_eq!(said, kept, "{target}: {warned:?}");
+            assert_eq!(said, kept && moved, "{target}: {warned:?}");
         }
     }
 }
@@ -1075,6 +1078,25 @@ fn pruned_across_tenants(
     promotion: bool,
     status: &str,
 ) -> Vec<String> {
+    pruned_beside((platform, setup, block), promotion, status, None).tenants
+}
+
+/// What a run that prunes did: the tenants of its rows, the deletes sent, and
+/// its warnings.
+struct Pruned {
+    tenants: Vec<String>,
+    deletes: usize,
+    warnings: Vec<String>,
+}
+
+/// [`pruned_across_tenants`] beside an inflight id record of the rule whose
+/// text is *record*.
+fn pruned_beside(
+    (platform, setup, block): (&'static str, &str, &str),
+    promotion: bool,
+    status: &str,
+    record: Option<&str>,
+) -> Pruned {
     let block = block.replace("STATUS", status);
     let ws = workspace(
         platform,
@@ -1095,15 +1117,102 @@ fn pruned_across_tenants(
         format!("[promotion]\nenabled = {promotion}\npromotion_target = \"PRODUCTION\"\n"),
     )
     .unwrap();
+    if let Some(record) = record {
+        let folder = ws.path().join(".opentide/inflight/deployment");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(format!("{GONE}.json")), record).unwrap();
+    }
     deleted_in_last_commit(ws.path(), "gone.yaml");
-    let (registry, _) = recorder(platform, Vec::new());
+    let (registry, recorder) = recorder(platform, Vec::new());
     let (sent, _) = deploy(ws.path(), &release(platform, true), &registry);
-    match get(&sent, "changes") {
+    let tenants = match get(&sent, "changes") {
         Some(Json::Array(changes)) => changes
             .iter()
             .filter_map(|change| change.get("tenant")?.as_str().map(str::to_owned))
             .collect(),
         _ => Vec::new(),
+    };
+    let deletes = recorder.seen.lock().unwrap().len();
+    Pruned {
+        tenants,
+        deletes,
+        warnings: warnings(&sent),
+    }
+}
+
+/// #4794: the delete sent again when a retired rule's file goes leaves the
+/// copy another open pull request staged, which the inflight id record binds:
+/// on a tenant that takes only staging under any name, on one that accepts
+/// `RELEASE` at the address the delete goes to. A merged change's copy goes,
+/// and with a record that does not read the staging tenant's retirement fails.
+#[test]
+fn a_retired_rules_delete_leaves_the_copy_an_open_change_staged() {
+    let elastic = ("elastic", ELASTIC_SETUP, "  elastic:\n    status: STATUS\n");
+    let query = "  splunk:\n    status: STATUS\n    query: index=main\n";
+    let splunk = ("splunk", SPLUNK_SETUP, query);
+    let record = |platform: &str, tenant: &str, address: &str, merged: &str| {
+        format!(
+            "{{\"changes\": {{\"{platform}\": {{\"{tenant}\": [{{{merged}\"number\": 42, \
+             \"platform\": \"github\", \"recorded_at\": \"2026-12-24T10:15:00+00:00\", \"url\": \
+             \"https://github.com/o/r/pull/42\", \"version\": 1}}]}}}}, \"object_uuid\": \"{GONE}\", \
+             \"platforms\": {{\"{platform}\": {{\"{tenant}\": \"{address}\"}}}}, \"schema\": \
+             \"inflight.deployment::1.0\"}}\n"
+        )
+    };
+    let merged = "\"merged\": true, ";
+    let both = &["lab", "production"][..];
+    for (platform, record, sent, left) in [
+        (
+            elastic,
+            record("elastic", "lab", GONE, ""),
+            &both[1..],
+            Some("lab"),
+        ),
+        (
+            splunk,
+            record("splunk", "lab", "Gone rule", ""),
+            &both[1..],
+            Some("lab"),
+        ),
+        (
+            splunk,
+            record("splunk", "lab", "Renamed", ""),
+            &both[1..],
+            Some("lab"),
+        ),
+        (elastic, record("elastic", "lab", GONE, merged), both, None),
+        (
+            elastic,
+            record("elastic", "production", GONE, ""),
+            &both[..1],
+            Some("production"),
+        ),
+        (
+            splunk,
+            record("splunk", "production", "Renamed", ""),
+            both,
+            None,
+        ),
+        // Planned on `lab`, where it then fails.
+        (elastic, "{".to_owned(), both, None),
+    ] {
+        let case = format!("{} {record}", platform.0);
+        let run = pruned_beside(platform, true, "REMOVED", Some(&record));
+        assert_eq!(run.tenants, sent, "{case}");
+        let deletes = if record == "{" { 1 } else { sent.len() };
+        assert_eq!(run.deletes, deletes, "{case}");
+        let kept: Vec<&String> = (run.warnings.iter())
+            .filter(|warning| warning.contains("https://github.com/o/r/pull/42, which is open"))
+            .collect();
+        assert_eq!(
+            kept.len(),
+            usize::from(left.is_some()),
+            "{case}: {:?}",
+            run.warnings
+        );
+        if let Some(tenant) = left {
+            assert!(kept[0].contains(&format!("tenant {tenant:?}")), "{kept:?}");
+        }
     }
 }
 

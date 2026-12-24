@@ -1,0 +1,53 @@
+name: HarfangLab Sigma rule with OR groups
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000431
+  schema: rule::1.0
+  version: 1
+  created: "2026-12-22"
+  modified: "2026-12-22"
+  tlp: clear
+description: |
+  HarfangLab Sigma rule on the Windows security event log, with OR groups,
+  a number list, and a null value (platform::harfanglab::1.0, 1.14).
+status: STAGING
+severity: Medium
+response:
+  alert_severity: Medium
+configurations:
+  harfanglab:
+    enabled: true
+    schema: platform::harfanglab::1.0
+    status: STAGING
+    maturity: Stable
+    confidence: Strong
+    action: Alert
+    tags:
+      - attack.initial_access
+      - attack.t1078
+    sigma:
+      logsource:
+        product: windows
+        service: security
+      selections:
+        - name: logon
+          field: EventID
+          value:
+            - 4624
+            - 4625
+        - name: account
+          group: machine
+          field: event_data.TargetUserName
+          value: "$"
+          modifiers:
+            - endswith
+        - name: account
+          group: anonymous
+          field: event_data.TargetUserName
+          value: ANONYMOUS LOGON
+        - name: account
+          group: anonymous
+          field: event_data.WorkstationName
+          value: null
+      condition: logon and not account
+      false_positives:
+        - Service accounts that log on interactively

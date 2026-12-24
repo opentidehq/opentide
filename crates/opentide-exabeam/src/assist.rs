@@ -3,7 +3,7 @@
 //! `outcome`, the functions and the keywords.
 
 use crate::catalog::{ActivityType, Catalog, Field, Subject};
-use opentide_core::CompletionItem;
+use opentide_core::{CompletionItem, CompletionKind};
 
 const SEARCH_GUIDE: &str = "https://docs.exabeam.com/en/search/all/search-guide/";
 
@@ -247,7 +247,7 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
                     .activity_types
                     .iter()
                     .map(|a| {
-                        CompletionItem::new(a.name.clone(), "enum")
+                        CompletionItem::new(a.name.clone(), CompletionKind::Enum)
                             .with_detail(a.pretty_name.clone())
                     })
                     .collect();
@@ -256,14 +256,14 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
                 return catalog
                     .subjects
                     .iter()
-                    .map(|s| CompletionItem::new(s.name.clone(), "enum"))
+                    .map(|s| CompletionItem::new(s.name.clone(), CompletionKind::Enum))
                     .collect();
             }
             "outcome" => {
                 return catalog
                     .outcomes
                     .iter()
-                    .map(|o| CompletionItem::new(o.clone(), "enum"))
+                    .map(|o| CompletionItem::new(o.clone(), CompletionKind::Enum))
                     .collect();
             }
             _ => return Vec::new(),
@@ -272,15 +272,17 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
     let mut items: Vec<CompletionItem> = catalog
         .fields
         .iter()
-        .map(|f| CompletionItem::new(f.name.clone(), "field").with_detail(f.ty.clone()))
+        .map(|f| {
+            CompletionItem::new(f.name.clone(), CompletionKind::Field).with_detail(f.ty.clone())
+        })
         .collect();
     items.extend(FUNCTIONS.iter().map(|(name, signature, _)| {
-        CompletionItem::new(*name, "function").with_detail(*signature)
+        CompletionItem::new(*name, CompletionKind::Function).with_detail(*signature)
     }));
     items.extend(
         KEYWORDS
             .iter()
-            .map(|(k, _)| CompletionItem::new(*k, "keyword")),
+            .map(|(k, _)| CompletionItem::new(*k, CompletionKind::Keyword)),
     );
     items
 }

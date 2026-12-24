@@ -102,6 +102,7 @@ use opentide_compile::backtest::{Clock, Observation};
 use opentide_core::LanguageId;
 use serde_json::{Value, json};
 
+use super::extent::{Extent, Parts};
 use super::{
     Backtester, Bin, Bins, BinsRequest, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
     SourceEvents, SourceOrigin, SourceRequest,
@@ -665,10 +666,9 @@ impl GraylogBacktest {
         }
         let body: Value =
             serde_json::from_slice(&answer.body).map_err(|_| unreadable(&tenant, what))?;
-        let partial = body
-            .get("errors")
-            .and_then(Value::as_array)
-            .is_some_and(|errors| !errors.is_empty());
+        let partial =
+            !crate::completeness::listed_errors(body.get("errors").and_then(Value::as_array))
+                .is_complete();
         Ok(Reply::Body { body, partial })
     }
 
@@ -938,9 +938,11 @@ impl GraylogBacktest {
         }
         let mut out = Rows::default();
         let mut queue = VecDeque::from([request.span]);
+        let mut parts = Parts::new(queue.len());
         let mut read_any = false;
         while let Some(window) = queue.pop_front() {
             let Some(last) = last_instant(window) else {
+                parts.add(Extent::whole());
                 continue;
             };
             let page = self
@@ -949,17 +951,15 @@ impl GraylogBacktest {
             let (rows, partial, full) = match page {
                 Page::Done { rows, partial } => (rows, partial, false),
                 Page::Full { rows, partial } => (rows, partial, true),
-                Page::Cut if read_any => {
-                    out.truncated = true;
-                    break;
-                }
+                // The window is left unread, which says so.
+                Page::Cut if read_any => break,
                 Page::Cut => return Err(timed_out(&tenant, "message search")),
             };
             if full {
                 // One millisecond is the resolution of a timestamp: what it
                 // holds past the window is lost, and said so.
                 let width = window.end.duration_since(window.start);
-                if width > SignedDuration::from_millis(1) {
+                if width > SignedDuration::from_millis(1) && parts.halve() {
                     let middle = window.start + width / 2;
                     let middle =
                         Timestamp::from_millisecond(middle.as_millisecond()).unwrap_or(middle);
@@ -974,17 +974,19 @@ impl GraylogBacktest {
                     });
                     continue;
                 }
-                out.truncated = true;
             }
             read_any = true;
-            out.partial |= partial;
             out.observations.extend(rows);
-            if out.observations.len() > self.caps.max_rows {
-                out.observations.truncate(self.caps.max_rows);
-                out.truncated = true;
+            let capped = out.observations.len() > self.caps.max_rows;
+            out.observations.truncate(self.caps.max_rows);
+            parts.add(Extent::of(partial, full || capped));
+            if capped {
                 break;
             }
         }
+        let extent = parts.extent();
+        out.partial = extent.partial();
+        out.truncated = extent.truncated();
         Ok(out)
     }
 

@@ -52,6 +52,7 @@ pub use opentide_highlight::AnalyzeResult;
 pub use opentide_parse::SyntaxError;
 pub use syntax::{Lang, SyntaxKind, SyntaxNode, SyntaxToken};
 
+use opentide_core::platform::PlatformId;
 use opentide_core::{ByteSpan, Diagnostic, LineIndex};
 use opentide_highlight::{HighlightSpec, HighlightToken, tokens_in};
 
@@ -73,9 +74,24 @@ impl Dialect {
     /// the standard one).
     #[must_use]
     pub fn for_platform(platform: &str) -> Self {
-        match platform {
-            "harfanglab" => Self::HarfangLab,
-            _ => Self::Standard,
+        match PlatformId::parse(platform) {
+            Some(PlatformId::Harfanglab) => Self::HarfangLab,
+            Some(
+                PlatformId::Sentinel
+                | PlatformId::MicrosoftDefender
+                | PlatformId::Splunk
+                | PlatformId::SentinelOne
+                | PlatformId::Crowdstrike
+                | PlatformId::CarbonBlackCloud
+                | PlatformId::Elastic
+                | PlatformId::Sysdig
+                | PlatformId::Bitdefender
+                | PlatformId::Graylog
+                | PlatformId::Exabeam
+                | PlatformId::GoogleSecops
+                | PlatformId::Datadog,
+            )
+            | None => Self::Standard,
         }
     }
 }

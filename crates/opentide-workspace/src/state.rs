@@ -15,6 +15,7 @@ use serde::Serialize;
 
 use crate::fs::{EntryKind, FileSystem};
 
+pub mod delete;
 pub mod fold;
 pub mod fold_named;
 pub mod inflight;
@@ -28,9 +29,10 @@ pub mod sysdig;
 mod write;
 
 pub use write::{
-    falco_record_write, inflight_created, inflight_deleted, inflight_derived, inflight_released,
-    inflight_superseded, inflight_sysdig, inflight_sysdig_used, inflight_unbound, inflight_used,
-    macros_record_write, record_created, record_deleted, record_sysdig,
+    falco_record_write, inflight_created, inflight_deleted, inflight_derived, inflight_joined,
+    inflight_released, inflight_superseded, inflight_sysdig, inflight_sysdig_used,
+    inflight_unbound, inflight_used, macros_record_write, record_created, record_deleted,
+    record_sysdig, settle_joined,
 };
 
 /// The `schema` a shard declares.

@@ -49,7 +49,8 @@ pub struct Options {
     pub out: PathBuf,
     /// More files and folders to start from.
     pub seeds: Vec<PathBuf>,
-    /// Stop after this long with no new corpus entry on any core.
+    /// Stop once every running core has fuzzed this long with no new corpus entry on any core.
+    /// Loading the corpus is not fuzzing ([`engine::Stats::fuzz_ms`]).
     pub plateau: Option<Duration>,
     /// The most restarts.
     pub max_restarts: u32,
@@ -72,7 +73,7 @@ pub struct Options {
 pub enum Ended {
     /// The time was up.
     TimeUp,
-    /// No new corpus entry for the plateau's length.
+    /// No new corpus entry for the plateau's length of fuzzing.
     Plateau,
     /// The restarts were used up.
     RestartsExhausted,
@@ -401,8 +402,48 @@ fn merge(options: &Options, cores: &mut [Core]) -> Result<usize> {
     Ok(names(&merged).len())
 }
 
-/// Whether the run is on a plateau of `plateau` now, `quiet` being how long no core has made a
-/// corpus entry. It stops the run, once: `false` when something else has stopped it already.
+/// How long each core has fuzzed since any core made a new corpus entry, by its worker's
+/// [`engine::Stats::fuzz_ms`]: the load of the corpus (the first one, a restarted worker's and a
+/// scan's) does not count, so a target that loads for longer than the plateau is not on one.
+#[derive(Debug)]
+struct Quiet {
+    /// Each core's `fuzz_ms` as last read, of its worker of the time.
+    seen: Vec<u64>,
+    /// Each core's fuzzing time since the last new entry.
+    quiet: Vec<Duration>,
+}
+
+impl Quiet {
+    fn new(cores: usize) -> Self {
+        Self {
+            seen: vec![0; cores],
+            quiet: vec![Duration::ZERO; cores],
+        }
+    }
+
+    /// Takes in `core`'s latest `fuzz_ms`; less than the last one is another worker's.
+    fn fuzzed(&mut self, core: usize, fuzz_ms: u64) {
+        let more = fuzz_ms.checked_sub(self.seen[core]).unwrap_or(fuzz_ms);
+        self.seen[core] = fuzz_ms;
+        self.quiet[core] += Duration::from_millis(more);
+    }
+
+    /// A core made a new corpus entry.
+    fn found(&mut self) {
+        self.quiet.fill(Duration::ZERO);
+    }
+
+    /// The least any of the `running` cores has fuzzed without one (zero when none runs).
+    fn shortest(&self, running: impl Iterator<Item = usize>) -> Duration {
+        running
+            .map(|core| self.quiet[core])
+            .min()
+            .unwrap_or_default()
+    }
+}
+
+/// Whether the run is on a plateau of `plateau` now, `quiet` being how long every core has
+/// fuzzed with no new corpus entry. It stops the run, once: `false` when something else has stopped it already.
 fn plateau_reached(quiet: Duration, plateau: Duration, stop: &AtomicBool) -> bool {
     quiet >= plateau && !stop.swap(true, Ordering::AcqRel)
 }
@@ -445,9 +486,9 @@ pub fn run(options: &Options) -> Result<Report> {
             })
             .collect();
         // The plateau: a corpus entry is a new edge (or a new hit count), so the run is on one
-        // while no core has made a file for the length of it.
+        // while no core has made a file for that much fuzzing.
         let mut seen: HashSet<OsString> = HashSet::new();
-        let mut last_new = Instant::now();
+        let mut quiet = Quiet::new(options.cores);
         while !handles
             .iter()
             .all(std::thread::ScopedJoinHandle::is_finished)
@@ -456,20 +497,21 @@ pub fn run(options: &Options) -> Result<Report> {
             let Some(plateau) = options.plateau else {
                 continue;
             };
+            let mut found = false;
             for index in 0..options.cores {
-                for name in names(
-                    &options
-                        .out
-                        .join("cores")
-                        .join(index.to_string())
-                        .join("corpus"),
-                ) {
-                    if seen.insert(name) {
-                        last_new = Instant::now();
-                    }
+                let dir = options.out.join("cores").join(index.to_string());
+                if let Some(stats) = engine::read_stats(&dir) {
+                    quiet.fuzzed(index, stats.fuzz_ms);
+                }
+                for name in names(&dir.join("corpus")) {
+                    found |= seen.insert(name);
                 }
             }
-            if plateau_reached(last_new.elapsed(), plateau, &shared.stop) {
+            if found {
+                quiet.found();
+            }
+            let running = (0..options.cores).filter(|index| !handles[*index].is_finished());
+            if plateau_reached(quiet.shortest(running), plateau, &shared.stop) {
                 plateaued = true;
             }
         }
@@ -970,12 +1012,13 @@ mod tests {
     #[test]
     fn a_plateau_ends_the_run_and_a_run_with_new_entries_is_not_on_one() {
         let dir = tempfile::tempdir().expect("a temporary directory");
-        // No entry is ever written: a plateau of one second ends the run long before 30.
-        let mut options = stand_in(dir.path(), &recording("exec sleep 30"), 30);
+        // No entry is ever written: a plateau of one second of fuzzing ends the run long before
+        // 30.
+        let fuzzing = "echo '{\"executions\":1,\"elapsed_ms\":1,\"corpus\":1,\"edges\":1,\"fuzz_ms\":1500}' > \"$out/stats.json\"\nexec sleep 30";
+        let mut options = stand_in(dir.path(), &recording(fuzzing), 30);
         options.plateau = Some(Duration::from_secs(1));
         let report = run(&options).expect("the run ends");
         assert_eq!(report.ended, Ended::Plateau);
-        assert!(report.elapsed >= Duration::from_secs(1), "{report:?}");
         assert!(report.elapsed < Duration::from_secs(10), "{report:?}");
         // A long plateau is not reached: the worker ends and the time was up.
         let other = tempfile::tempdir().expect("a temporary directory");
@@ -983,6 +1026,58 @@ mod tests {
         options.plateau = Some(Duration::from_secs(60));
         let report = run(&options).expect("the run ends");
         assert_eq!(report.ended, Ended::TimeUp, "{report:?}");
+    }
+
+    /// A worker that loads its corpus for longer than the plateau (`fuzz_ms` stays 0), then
+    /// fuzzes, finding nothing new.
+    const SLOW_LOAD: &str = "\
+        put() { echo \"{\\\"executions\\\":1,\\\"elapsed_ms\\\":1,\\\"corpus\\\":1,\\\"edges\\\":1,\\\"fuzz_ms\\\":$1}\" > \"$out/stats.tmp\"; mv \"$out/stats.tmp\" \"$out/stats.json\"; }\n\
+        echo kept > \"$out/corpus/entry\"\n\
+        put 0\n\
+        sleep 1.6\n\
+        for ms in 300 600 900 1200 1500 1800 2100 2400 2700 3000; do put $ms; sleep 0.3; done\n\
+        exec sleep 20";
+
+    #[test]
+    fn a_load_longer_than_the_plateau_is_not_part_of_it() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let mut options = stand_in(dir.path(), &recording(SLOW_LOAD), 30);
+        options.plateau = Some(Duration::from_secs(1));
+        let report = run(&options).expect("the run ends");
+        assert_eq!(report.ended, Ended::Plateau, "{report:?}");
+        assert!(report.cores[0].fuzz_ms >= 1000, "it fuzzed: {report:?}");
+        assert!(report.elapsed < Duration::from_secs(10), "{report:?}");
+    }
+
+    #[test]
+    fn a_core_that_never_finishes_loading_has_no_plateau_and_no_fuzzing_time() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let loading = "echo '{\"executions\":1,\"elapsed_ms\":1,\"corpus\":1,\"edges\":1}' > \"$out/stats.json\"\nexec sleep 2";
+        let mut options = stand_in(dir.path(), &recording(loading), 2);
+        options.plateau = Some(Duration::from_secs(1));
+        let report = run(&options).expect("the run ends");
+        assert_eq!(report.ended, Ended::TimeUp, "{report:?}");
+        assert_eq!(report.cores[0].fuzz_ms, 0);
+        assert!(summary_json(&report).contains("\"fuzz_seconds\":0.0"));
+    }
+
+    #[test]
+    fn the_quiet_time_is_the_fuzzing_time_of_the_quietest_running_core() {
+        let mut quiet = Quiet::new(2);
+        let ms = Duration::from_millis;
+        quiet.fuzzed(0, 500);
+        assert_eq!(quiet.shortest(0..2), Duration::ZERO, "core 1 is loading");
+        assert_eq!(quiet.shortest(0..1), ms(500), "core 1 has ended");
+        assert_eq!(quiet.shortest(0..0), Duration::ZERO);
+        quiet.fuzzed(1, 200);
+        quiet.fuzzed(1, 300);
+        assert_eq!(quiet.shortest(0..2), ms(300));
+        quiet.found();
+        assert_eq!(quiet.shortest(0..2), Duration::ZERO);
+        quiet.fuzzed(0, 700);
+        // A restarted worker counts from its own zero.
+        quiet.fuzzed(1, 100);
+        assert_eq!(quiet.shortest(0..2), ms(100));
     }
 
     #[test]

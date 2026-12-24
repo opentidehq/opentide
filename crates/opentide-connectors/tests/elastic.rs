@@ -1356,11 +1356,14 @@ fn a_lucene_query_elasticsearch_parses_passes_the_live_check() {
         outcome.unwrap(),
         ["Lucene query syntax not checked: sources not onboarded yet: logs-*"]
     );
-    let (outcome, _) = live_checked(&block, wiremock::ResponseTemplate::new(403));
-    assert!(
-        matches!(outcome, Err(ElasticError::Tenant(ref error)) if error.contains("HTTP 403")),
-        "{outcome:?}"
-    );
+    for status in [401, 403] {
+        let (outcome, _) = live_checked(&block, wiremock::ResponseTemplate::new(status));
+        assert!(
+            matches!(outcome, Err(ElasticError::Tenant(ref error))
+                if error.contains(&format!("HTTP {status}"))),
+            "{status}: {outcome:?}"
+        );
+    }
 }
 
 /// An indicator match rule's indicator query is checked on the indicator
@@ -1460,6 +1463,48 @@ fn retire(
     (outcome, sent)
 }
 
+/// A deploy never changes an Elastic prebuilt rule, so it changes nothing when
+/// Kibana's answer does not say in a form it reads whose rule it is (#4803).
+#[test]
+fn a_rule_whose_origin_does_not_read_is_not_overwritten() {
+    let rule = &rules("deploy")[1];
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    for (member, odd) in [
+        ("immutable", serde_json::json!("true")),
+        ("rule_source", serde_json::json!({"type": ["external"]})),
+    ] {
+        let server = runtime.block_on(wiremock::MockServer::start());
+        let mut held = serde_json::json!({"rule_id": rule.rule_id, "type": "query"});
+        held[member] = odd;
+        runtime.block_on(
+            wiremock::Mock::given(wiremock::matchers::any())
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(held))
+                .mount(&server),
+        );
+        let (tenant, http) = stand_tenant(&server.uri());
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let cx = opentide_connectors::connector::TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        let outcome = runtime
+            .block_on(Elastic.deploy_rule(cx, rule, &setup_index()))
+            .unwrap();
+        let said = summary(&outcome.deployed);
+        assert!(said.starts_with("get_elastic_rule_failed None: "), "{said}");
+        assert!(said.contains(member), "{said}");
+        let wrote = runtime
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .any(|request| {
+                request.method.as_str() != "GET" && request.url.path().ends_with("/rules")
+            });
+        assert!(!wrote, "{member}");
+    }
+}
+
 /// A closed change's staging copy (elastic 1.9) is deleted only when Kibana
 /// shows it to be opentide's: the rule's uuid as its `rule_id`, the whole tag
 /// `opentide`, and not prebuilt. Kibana's own rule-not-found, to the read or
@@ -1508,6 +1553,15 @@ fn a_staging_copy_is_deleted_only_when_it_is_proven_opentides() {
     let (outcome, sent) = retire("another-rule", &held, &deleted);
     assert!(matches!(outcome.unwrap(), Retired::Left(_)));
     assert!(sent.is_empty(), "{sent:?}");
+
+    // Whether Elastic made it does not read: not deleted, and the next run
+    // looks again (#4803).
+    let odd = serde_json::json!({"rule_id": STAGED, "tags": ["opentide"], "immutable": "true"});
+    let (outcome, sent) = retire(STAGED, &(200, odd.to_string()), &deleted);
+    let error = outcome.unwrap_err();
+    assert_eq!(error.scope, DeployScope::Rule);
+    assert_eq!(error.failure.code, "tenant_refused");
+    assert_eq!(sent, read_only);
 
     // A route's 404 says nothing of the rule: the copy is kept for the next
     // run, whether it answers the read or the delete.

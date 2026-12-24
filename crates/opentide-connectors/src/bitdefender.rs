@@ -47,6 +47,7 @@ use opentide_compile::marker::{self, Marked};
 use crate::deploy::adopt::{self, Sent, Target, looks_up_gone};
 use crate::deploy::listing::{ListedRule, Listings, Moment};
 use opentide_schema::objects::platform::bitdefender::Kind as RuleKind;
+use opentide_workspace::state::delete::DeletePermit;
 use serde::Deserialize;
 
 use crate::connector::{
@@ -63,7 +64,7 @@ use crate::reply::{Member, object_or_none};
 use crate::retry::{Attempt, RetryPolicy};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "bitdefender";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Bitdefender.as_str();
 
 /// The Incidents API's JSON-RPC endpoint, under the tenant's `url`.
 pub const API_PATH: &str = "/v1.0/jsonrpc/incidents";
@@ -417,6 +418,11 @@ impl<'a> Client<'a> {
         Ok((status, retry_after, bytes, credentials))
     }
 
+    /// Deletes the rule *permit* is for.
+    async fn delete(&self, permit: DeletePermit) -> Result<Json, CallError> {
+        self.call(DELETE, &delete_params(&permit.spend())).await
+    }
+
     /// Sends one JSON-RPC request and returns its `result` (`call`).
     pub async fn call(&self, method: &str, params: &Json) -> Result<Json, CallError> {
         let mut body = Object::new();
@@ -603,7 +609,7 @@ pub enum Action {
     /// The recorded id: update the rule (or disable it).
     Update(String),
     /// The recorded id, under a DELETION status: delete the rule.
-    Delete(String),
+    Delete(DeletePermit),
 }
 
 /// One rule to deploy to one tenant.
@@ -942,8 +948,8 @@ async fn run(
     lookup: Option<&Lookup<'_>>,
 ) -> Result<(), CallError> {
     let rule_id = match &rule.action {
-        Action::Delete(rule_id) => {
-            match client.call(DELETE, &delete_params(rule_id)).await {
+        Action::Delete(permit) => {
+            match client.delete(permit.clone()).await {
                 Ok(_) => {}
                 // GravityZone's "the rule does not exist": nothing to delete.
                 Err(CallError::Api(error)) if error.code == Some(NOT_FOUND) => outcome.gone = true,
@@ -1231,20 +1237,18 @@ fn unread(message: String, located: impl Fn(DeployFailure) -> DeployFailure) -> 
     DeployError::rule(located(DeployFailure::new(RULE_LOOKUP_FAILED, message)))
 }
 
-/// The listing of a request whose UUID names no marker: an adoption must
-/// be looked up, so it fails [`RULE_LOOKUP_FAILED`] and nothing is written;
-/// any other request has nothing to find.
-fn unmarked(request: &DeployRequest) -> Result<adopt::Listing, DeployFailure> {
-    if request.adopt {
-        return Err(DeployFailure::new(
-            RULE_LOOKUP_FAILED,
-            format!(
-                "{:?} is not a UUID, so no marker can name it",
-                request.rule_id
-            ),
-        ));
-    }
-    Ok(adopt::Listing::Complete(Vec::new()))
+/// Why a request whose UUID names no marker is not looked up: an adoption is
+/// decided by its marker alone, so it fails [`RULE_LOOKUP_FAILED`] and
+/// nothing is written. Never an empty listing, which would say the tenant was
+/// read (a recorded rule answered not found is looked for by its id instead).
+fn unmarked(request: &DeployRequest) -> DeployFailure {
+    DeployFailure::new(
+        RULE_LOOKUP_FAILED,
+        format!(
+            "{:?} is not a UUID, so no marker can name it",
+            request.rule_id
+        ),
+    )
 }
 
 impl Lookup<'_> {
@@ -1255,7 +1259,10 @@ impl Lookup<'_> {
     fn created(&self, id: &str) {
         let listed = Listed {
             id: id.to_owned(),
-            uuids: vec![self.uuid.to_owned()],
+            uuids: marker::is_uuid(self.uuid)
+                .then(|| self.uuid.to_owned())
+                .into_iter()
+                .collect(),
             kind: Some(self.kind),
         };
         self.marked.record(self.tenant, id, listed);
@@ -1356,6 +1363,8 @@ pub struct Bitdefender {
     /// Each tenant's marked rules, listed once a run for adoption by marker
     /// (#4228). A registry, so a run, has its own platform.
     marked: Listings<Vec<Listed>>,
+    /// The pacer of its deploys; `None` for the process's ([`pacer`]).
+    paced: Option<std::sync::Arc<Pacer>>,
 }
 
 /// The listing of each tenant (by name) a run has made, behind a lock a read
@@ -1368,6 +1377,16 @@ type DriftListings =
 type Listing = Result<std::sync::Arc<Vec<Json>>, AuditError>;
 
 impl Bitdefender {
+    /// A platform whose deploys are paced by *pacer*, not the process's: what
+    /// runs many deploys in one process (the random deploy histories).
+    #[must_use]
+    pub fn with_pacer(pacer: std::sync::Arc<Pacer>) -> Self {
+        Self {
+            paced: Some(pacer),
+            ..Self::default()
+        }
+    }
+
     /// The slot of *tenant*'s listing for this run of `opentide drift`.
     fn slot(&self, tenant: &str) -> std::sync::Arc<tokio::sync::Mutex<Option<Listing>>> {
         let mut kept = self
@@ -1427,7 +1446,11 @@ impl Deployer for Bitdefender {
         cx: TenantContext<'a>,
         request: &'a DeployRequest,
     ) -> BoxFuture<'a, Result<DeployOutcome, DeployError>> {
-        self.deploy_with(cx, request, pacer())
+        self.deploy_with(
+            cx,
+            request,
+            self.paced.as_deref().unwrap_or_else(|| pacer()),
+        )
     }
 
     /// A pull request's staging copy, deleted once its ownership is checked
@@ -1438,7 +1461,11 @@ impl Deployer for Bitdefender {
         cx: TenantContext<'a>,
         request: &'a StagedDelete,
     ) -> BoxFuture<'a, Result<Retired, DeployError>> {
-        self.retire_staged_with(cx, request, pacer())
+        self.retire_staged_with(
+            cx,
+            request,
+            self.paced.as_deref().unwrap_or_else(|| pacer()),
+        )
     }
 
     fn retires_staged(&self) -> bool {
@@ -1517,7 +1544,11 @@ impl Bitdefender {
                     )));
                 }
             }
-            let retired = match client.call(DELETE, &delete_params(id)).await {
+            let permit = match request.permit(&format!("GravityZone rule {id}"), tenant) {
+                Ok(permit) => permit,
+                Err(left) => return Ok(left),
+            };
+            let retired = match client.delete(permit).await {
                 Ok(_) => Retired::Deleted,
                 Err(CallError::Api(error)) if error.code == Some(NOT_FOUND) => Retired::Gone,
                 Err(CallError::Api(error)) => {
@@ -1606,21 +1637,25 @@ impl Bitdefender {
                     .unwrap_or_default()
                     .to_owned()
             };
-            let lookup = marker::is_uuid(&uuid).then(|| Lookup {
-                marked: &self.marked,
-                tenant,
-                uuid: &uuid,
-                kind: compiled.kind,
-                named: &request.rule_id,
-                bound: &request.bound_elsewhere,
-                seam: request.adopt || request.uuid.is_some(),
-            });
+            // A recorded rule's marker that is not a UUID names no rule, but the
+            // listing still says whether the recorded id is gone.
+            let lookup =
+                (marker::is_uuid(&uuid) || !request.adopt && request.uuid.is_some()).then(|| {
+                    Lookup {
+                        marked: &self.marked,
+                        tenant,
+                        uuid: &uuid,
+                        kind: compiled.kind,
+                        named: &request.rule_id,
+                        bound: &request.bound_elsewhere,
+                        seam: request.adopt || request.uuid.is_some(),
+                    }
+                });
             let find = |gone: Option<String>| {
                 let (lookup, client) = (&lookup, &client);
                 async move {
                     let Some(lookup) = lookup else {
-                        return unmarked(request)
-                            .map_err(|failure| DeployError::rule(located(failure)));
+                        return Err(DeployError::rule(located(unmarked(request))));
                     };
                     let read = lookup.listing(client, gone.as_deref()).await;
                     read.map_err(|error| tenant_failure(tenant_error(error, tenant)))?
@@ -1631,10 +1666,7 @@ impl Bitdefender {
             // rule created again: `bitdefender_rule_recreated`.
             let lost = AtomicBool::new(false);
             let apply = |target: Target| {
-                let addressed = match &target {
-                    Target::Existing(id) => Some(id.clone()),
-                    Target::Create => None,
-                };
+                let addressed = target.id().map(str::to_owned);
                 let sent = self.apply(
                     &client,
                     request,
@@ -1657,7 +1689,7 @@ impl Bitdefender {
                     after_lost(sent, addressed.is_none(), lost)
                 }
             };
-            crate::deploy::adopt::deploy(&CODES, request, find, apply).await
+            crate::deploy::adopt::deploy(&CODES, (tenant, request), find, apply).await
         })
     }
 
@@ -1677,15 +1709,12 @@ impl Bitdefender {
         lookup: Option<&Lookup<'_>>,
         located: impl Fn(DeployFailure) -> DeployFailure,
     ) -> Result<Sent, DeployError> {
-        let addressed = match &target {
-            Target::Existing(id) => id.clone(),
-            Target::Create => request.rule_id.clone(),
-        };
+        let addressed = target.id().unwrap_or(&request.rule_id).to_owned();
         let rule = RuleDeploy {
-            action: match (target, request.operation) {
-                (Target::Create, _) => Action::Create,
-                (Target::Existing(id), Operation::Delete) => Action::Delete(id),
-                (Target::Existing(id), _) => Action::Update(id),
+            action: match target {
+                Target::Create => Action::Create,
+                Target::Delete(permit) => Action::Delete(permit),
+                Target::Existing(id) => Action::Update(id),
             },
             compiled,
             disable: request.operation == Operation::Disable,
@@ -2113,7 +2142,7 @@ enum ListError {
 /// [`list_rules`], its failed call kept as it is.
 async fn list_rules_calls(client: &Client<'_>) -> Result<Vec<Json>, ListError> {
     let mut rules = Vec::new();
-    let mut total = 0_u64;
+    let mut census = crate::paging::Census::new();
     let mut page = 1;
     loop {
         let result = client
@@ -2121,6 +2150,12 @@ async fn list_rules_calls(client: &Client<'_>) -> Result<Vec<Json>, ListError> {
             .await
             .map_err(ListError::Call)?;
         let (items, pages) = list_page(&result).map_err(ListError::Read)?;
+        for rule in &items {
+            let id = rule.get("id").and_then(Json::as_str);
+            census = census.item(id.map(|id| id.trim().to_owned())).0;
+        }
+        // Repeated ones too: two items for one id are drift's to refuse
+        // ([`held_rule`]).
         rules.extend(items);
         // A page with no `total` leaves completeness to `pagesCount`
         // (bitdefender-1.0 leaves the envelope unverified); one whose total
@@ -2128,14 +2163,14 @@ async fn list_rules_calls(client: &Client<'_>) -> Result<Vec<Json>, ListError> {
         let Some(listed) = listed_total(&result) else {
             return Err(ListError::Read(AuditError::new(AuditFailure::Unreadable)));
         };
-        total = total.max(listed);
+        census = census.total(listed);
         if page >= pages {
             // A listing that ends short of the total the console reports is
             // not complete: a rule missing from it must never read as no rule.
-            return if total > distinct(&rules) {
-                Err(ListError::Read(AuditError::new(AuditFailure::Unreadable)))
-            } else {
+            return if census.whole() {
                 Ok(rules)
+            } else {
+                Err(ListError::Read(AuditError::new(AuditFailure::Unreadable)))
             };
         }
         if page >= LIST_PAGE_LIMIT {
@@ -2155,23 +2190,6 @@ fn listed_total(result: &Json) -> Option<u64> {
         Some(Json::UInt(total)) => Some(*total),
         Some(_) => None,
     }
-}
-
-/// How many rules *rules* holds, each id once (an item without a textual id
-/// counts on its own).
-fn distinct(rules: &[Json]) -> u64 {
-    let mut ids = std::collections::BTreeSet::new();
-    let unnamed = rules
-        .iter()
-        .filter(|rule| match rule.get("id").and_then(Json::as_str) {
-            Some(id) => {
-                ids.insert(id.trim());
-                false
-            }
-            None => true,
-        })
-        .count();
-    u64::try_from(ids.len() + unnamed).unwrap_or(u64::MAX)
 }
 
 /// [`list_marked`] with each rule's kind, its failed call kept as it is.

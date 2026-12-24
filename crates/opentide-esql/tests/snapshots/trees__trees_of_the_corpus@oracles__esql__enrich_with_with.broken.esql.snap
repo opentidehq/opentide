@@ -1,0 +1,38 @@
+---
+source: crates/opentide-esql/tests/trees.rs
+expression: "format!(\"{tree}--- errors\\n{errors}\")"
+input_file: crates/testdata/oracles/esql/enrich_with_with.broken.esql
+---
+SOURCE_FILE@0..36
+  QUERY@0..35
+    FROM_COMMAND@0..9
+      FROM_KW@0..4 "FROM"
+      WHITESPACE@4..5 " "
+      INDEX_PATTERN@5..9
+        INDEX_NAME@5..9
+          SOURCE_TEXT@5..9 "logs"
+    WHITESPACE@9..10 " "
+    PIPE@10..11 "|"
+    WHITESPACE@11..12 " "
+    ENRICH_COMMAND@12..35
+      ENRICH_KW@12..18 "ENRICH"
+      WHITESPACE@18..19 " "
+      ENRICH_POLICY@19..20
+        POLICY_NAME@19..20
+          POLICY_PART@19..20 "p"
+      WHITESPACE@20..21 " "
+      ON_KW@21..23 "ON"
+      WHITESPACE@23..24 " "
+      NAME_PATTERN@24..25
+        ID_PATTERN@24..25
+          ID_PATTERN_TEXT@24..25 "a"
+      WHITESPACE@25..26 " "
+      WITH_KW@26..30 "WITH"
+      WHITESPACE@30..31 " "
+      ENRICH_WITH_CLAUSE@31..35
+        NAME_PATTERN@31..35
+          ERROR@31..35
+            WORD@31..35 "with"
+  WHITESPACE@35..36 "\n"
+--- errors
+30..31: `with` is a keyword here; quote a field with that name as `` `with` ``

@@ -633,7 +633,7 @@ impl<'a> From<&'a QueryOutcome> for QueryJson<'a> {
                 .collect(),
             rows: &outcome.rows,
             truncated: outcome.truncated,
-            partial: outcome.partial,
+            partial: !outcome.completeness.is_complete(),
             warnings: &outcome.warnings,
             vendor_query_id: outcome.vendor_query_id.as_deref(),
             sent: outcome.sent.as_deref(),
@@ -833,7 +833,11 @@ mod tests {
             columns: vec![connectors::QueryColumn::named("z")],
             rows: vec![row],
             truncated: true,
-            ..QueryOutcome::default()
+            completeness: opentide::connectors::Completeness::Complete,
+            warnings: Vec::new(),
+            vendor_query_id: None,
+            sent: None,
+            language: None,
         };
         assert_eq!(
             serde_json::to_string(&QueryJson::from(&outcome)).unwrap(),

@@ -156,11 +156,7 @@ impl Run {
                 NodeOrToken::Token(_) => None,
             })
             .collect();
-        let start = match kids.first() {
-            Some(Slot::Node(n)) => span(n).start,
-            Some(Slot::Token(t)) => usize::from(t.text_range().start()),
-            _ => span(node).start,
-        };
+        let start = span(node).start;
         let end_of = |slot: &Slot| match slot {
             Slot::Node(n) => span(n).end,
             Slot::Token(t) => usize::from(t.text_range().end()),

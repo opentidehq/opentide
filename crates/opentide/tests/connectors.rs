@@ -255,10 +255,10 @@ async fn a_live_check_runs_on_a_platform_that_has_one_only() {
     let result = check.result.unwrap();
     assert_eq!(result.rows.len(), 1);
 
-    let connection = Connection::open(&harfanglab(&server.uri()), &options()).unwrap();
+    let connection = sysdig_connection(&server);
     let error = connection.validate_query(&request).await.unwrap_err();
     assert_eq!(code(&error), connectors::OPERATION_UNSUPPORTED);
-    assert_eq!(error.to_string(), "harfanglab cannot check a query live");
+    assert_eq!(error.to_string(), "sysdig cannot check a query live");
 }
 
 /// One HarfangLab tenant takes a Sigma rule and a YARA file through the

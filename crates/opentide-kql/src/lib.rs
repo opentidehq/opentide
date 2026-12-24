@@ -10,6 +10,7 @@
 )]
 
 use opentide_core::datasets::{Declaration, DeclaredColumn, DeclaredSource};
+use opentide_core::platform::PlatformId;
 use opentide_core::{ByteSpan, Diagnostic, Range, codes, suggest};
 mod assist;
 pub mod catalog;
@@ -182,19 +183,34 @@ impl Dialect {
     /// dialect (ADR 0015 §3): Tide and analysis call it and keep no copy.
     #[must_use]
     pub fn for_platform(platform: &str) -> Self {
-        match platform {
-            "microsoft_defender" => Dialect::Defender,
-            _ => Dialect::Sentinel,
+        match PlatformId::parse(platform) {
+            Some(PlatformId::MicrosoftDefender) => Dialect::Defender,
+            Some(
+                PlatformId::Sentinel
+                | PlatformId::Splunk
+                | PlatformId::SentinelOne
+                | PlatformId::Crowdstrike
+                | PlatformId::Harfanglab
+                | PlatformId::CarbonBlackCloud
+                | PlatformId::Elastic
+                | PlatformId::Sysdig
+                | PlatformId::Bitdefender
+                | PlatformId::Graylog
+                | PlatformId::Exabeam
+                | PlatformId::GoogleSecops
+                | PlatformId::Datadog,
+            )
+            | None => Dialect::Sentinel,
         }
     }
 
     /// The platform whose `visibility.toml` declarations the dialect reads:
     /// [`Dialect::for_platform`]'s inverse, with `Core` reading Sentinel's.
     #[must_use]
-    pub fn platform(self) -> &'static str {
+    pub fn platform(self) -> PlatformId {
         match self {
-            Dialect::Defender => "microsoft_defender",
-            Dialect::Core | Dialect::Sentinel => "sentinel",
+            Dialect::Defender => PlatformId::MicrosoftDefender,
+            Dialect::Core | Dialect::Sentinel => PlatformId::Sentinel,
         }
     }
 }
@@ -725,7 +741,7 @@ impl Catalog {
             return CatalogRef::Bundled(bundled);
         }
         let datasets = opentide_core::datasets::current();
-        let platform = profile.platform();
+        let platform = profile.platform().as_str();
         let declared: Vec<DeclaredSource> =
             datasets.sources_with_columns(platform).cloned().collect();
         if declared.is_empty() {
@@ -1444,7 +1460,8 @@ fn check_table_named(
         return;
     }
     let known = catalog.table(table).is_some();
-    let platform = catalog.profile.platform();
+    let system = catalog.profile.platform();
+    let platform = system.as_str();
     let datasets = opentide_core::datasets::current();
     // A catalog name in another case is reported whatever its first letter.
     // Otherwise, without declarations, a name that starts with a lower-case
@@ -1510,14 +1527,10 @@ fn check_table_named(
                 "'{table}' is not a table the workspace declares for {platform} in visibility.toml"
             ),
             range,
-        ),
+        )
+        .with_undeclared(system, table),
         (status, false) => {
             let opted_in = status == Declaration::Undeclared;
-            let help = if opted_in {
-                format!("; if the workspace holds it, declare it for {platform} in visibility.toml")
-            } else {
-                "; if the workspace holds it, declare it in visibility.toml".to_string()
-            };
             match catalog.profile {
                 // A Sentinel workspace holds tables no catalog lists (custom `_CL`
                 // tables, every Azure Monitor connector), so a name missing here is
@@ -1536,28 +1549,16 @@ fn check_table_named(
                                 format!("'{table}' is not a table opentide knows; did you mean '{near}'?"),
                                 range,
                             )
-                            .with_suggestion(near),
+                            .with_suggestion(near)
+                            .with_undeclared(system, table),
                         );
                         return;
                     }
-                    None => Diagnostic::warning(
-                        codes::KQL_UNKNOWN_TABLE,
-                        format!("'{table}' is not a table opentide knows{help}"),
-                        range,
-                    ),
+                    None => unknown_table(table, range, catalog.profile, opted_in),
                 },
-                // Advanced hunting is a closed schema: an unknown table is an
-                // error, and with declarations its help names them.
-                Dialect::Core | Dialect::Defender if opted_in => Diagnostic::error(
-                    codes::KQL_UNKNOWN_TABLE,
-                    format!("unknown table '{table}'{help}"),
-                    range,
-                ),
-                Dialect::Core | Dialect::Defender => Diagnostic::error(
-                    codes::KQL_UNKNOWN_TABLE,
-                    format!("unknown table '{table}'"),
-                    range,
-                ),
+                Dialect::Core | Dialect::Defender => {
+                    unknown_table(table, range, catalog.profile, opted_in)
+                }
             }
         }
     };
@@ -1567,6 +1568,38 @@ fn check_table_named(
         d = d.with_suggestion(s);
     }
     out.push(d);
+}
+
+/// `kql_unknown_table` for a name neither the workspace nor the catalog has.
+/// `opted_in`: the workspace declares other tables of the platform.
+fn unknown_table(table: &str, range: Range, profile: Dialect, opted_in: bool) -> Diagnostic {
+    let system = profile.platform();
+    let help = if opted_in {
+        format!("; if the workspace holds it, declare it for {system} in visibility.toml")
+    } else {
+        "; if the workspace holds it, declare it in visibility.toml".to_string()
+    };
+    match profile {
+        Dialect::Sentinel => Diagnostic::warning(
+            codes::KQL_UNKNOWN_TABLE,
+            format!("'{table}' is not a table opentide knows{help}"),
+            range,
+        )
+        .with_undeclared(system, table),
+        // Advanced hunting is a closed schema: an unknown table is an
+        // error, and with declarations its help names them.
+        Dialect::Core | Dialect::Defender if opted_in => Diagnostic::error(
+            codes::KQL_UNKNOWN_TABLE,
+            format!("unknown table '{table}'{help}"),
+            range,
+        )
+        .with_undeclared(system, table),
+        Dialect::Core | Dialect::Defender => Diagnostic::error(
+            codes::KQL_UNKNOWN_TABLE,
+            format!("unknown table '{table}'"),
+            range,
+        ),
+    }
 }
 
 /// Whether `table` is a `let` name or tabular parameter in another case
@@ -1589,7 +1622,8 @@ fn let_in_other_case(
     };
     // A name the workspace declares, by a pattern too, may be its own table
     // or function: the binding is then no evidence of a typo.
-    let declared = opentide_core::datasets::current().status(catalog.profile.platform(), table)
+    let declared = opentide_core::datasets::current()
+        .status(catalog.profile.platform().as_str(), table)
         == Declaration::Declared;
     if !declared {
         out.push(
@@ -1601,7 +1635,8 @@ fn let_in_other_case(
                 ),
                 range,
             )
-            .with_suggestion(meant),
+            .with_suggestion(meant)
+            .with_undeclared(catalog.profile.platform(), table),
         );
     }
     true
@@ -1630,7 +1665,8 @@ fn table_in_other_case(
                 ),
                 range,
             )
-            .with_suggestion(meant.to_string()),
+            .with_suggestion(meant.to_string())
+            .with_undeclared(catalog.profile.platform(), table),
         );
     }
     true
@@ -1667,7 +1703,7 @@ fn misspelt_edits(name: &str) -> usize {
 /// (`Device*`) declares tables, not a name of its own.
 pub(crate) fn declares_exactly(catalog: &Catalog, name: &str) -> bool {
     opentide_core::datasets::current()
-        .names(catalog.profile.platform())
+        .names(catalog.profile.platform().as_str())
         .iter()
         .any(|declared| declared == name)
 }
@@ -1783,7 +1819,7 @@ pub enum LetValue {
 }
 
 /// A `let` name that is no plain identifier (`[A-Za-z_][A-Za-z0-9_]*`), or is
-/// a keyword (`where`, `and`, `by`, `null`...): written as it came a name could
+/// a keyword (`where`, `and`, `by`, `null`, `string`...): written as it came a name could
 /// end the statement and carry another (#2799), and a keyword is no name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LetNameError(pub String);
@@ -1812,7 +1848,7 @@ fn kql_name(name: &str) -> Result<&str, LetNameError> {
         }
         _ => false,
     };
-    if plain && !keyword {
+    if plain && !keyword && !parser::reserved_let_name(name) {
         Ok(name)
     } else {
         Err(LetNameError(name.to_owned()))
@@ -1947,6 +1983,7 @@ mod tests {
     }
 
     use super::*;
+    use opentide_core::CompletionKind;
 
     /// What a stage may follow (#2981, #2983).
     #[test]
@@ -1974,11 +2011,14 @@ mod tests {
     #[test]
     fn a_platform_and_its_dialect_map_both_ways() {
         for platform in ["sentinel", "microsoft_defender"] {
-            assert_eq!(Dialect::for_platform(platform).platform(), platform);
+            assert_eq!(
+                Dialect::for_platform(platform).platform().as_str(),
+                platform
+            );
         }
         assert_eq!(Dialect::for_platform(""), Dialect::Sentinel);
         assert_eq!(Dialect::for_platform("splunk"), Dialect::Sentinel);
-        assert_eq!(Dialect::Core.platform(), "sentinel");
+        assert_eq!(Dialect::Core.platform(), PlatformId::Sentinel);
     }
 
     /// A profile's rows share their names with the reference's columns, and
@@ -3818,6 +3858,34 @@ mod tests {
         }
     }
 
+    /// A finding names the table a declaration would add, whatever the table's
+    /// name holds, and none where a declaration is no way out.
+    #[test]
+    fn an_unknown_table_finding_carries_the_table_to_declare() {
+        let undeclared = |query: &str, dialect| -> Vec<Option<(PlatformId, String)>> {
+            analyze(query, dialect)
+                .diagnostics
+                .into_iter()
+                .filter(|d| d.code == codes::KQL_UNKNOWN_TABLE)
+                .map(|d| d.undeclared.map(|u| (u.platform, u.name)))
+                .collect()
+        };
+        for (query, name) in [
+            ("MyCustom_CL | take 1", "MyCustom_CL"),
+            (r#"["O'Brien logs_CL"] | take 1"#, "O'Brien logs_CL"),
+        ] {
+            assert_eq!(
+                undeclared(query, Dialect::Sentinel),
+                [Some((PlatformId::Sentinel, name.to_string()))],
+                "{query}"
+            );
+        }
+        assert_eq!(
+            undeclared("NTANetAnalytics | take 1", Dialect::Defender),
+            [None]
+        );
+    }
+
     #[test]
     fn unknown_table_stays_an_error_under_defender() {
         // A Log Analytics table is not an advanced hunting table.
@@ -4174,7 +4242,7 @@ mod tests {
             "join options stay available: {items:?}"
         );
         assert!(
-            items.iter().any(|i| i.kind == "table"),
+            items.iter().any(|i| i.kind == CompletionKind::Table),
             "join must still offer tables, got {:?}",
             items
                 .iter()
@@ -4653,9 +4721,10 @@ mod tests {
             lets: vec![("a b".to_owned(), LetValue::Long(1))],
         };
         assert_eq!(compile_kql_query("T", &[other], "t").as_deref(), Ok("T"));
-        // The lexer's keywords are no names; its own names are.
+        // Kusto's keywords are no names (#4812); any other word is.
         for name in [
-            "where", "and", "by", "null", "let", "true", "in", "contains",
+            "where", "and", "by", "null", "let", "true", "in", "contains", "string", "first",
+            "kind",
         ] {
             assert_eq!(
                 compile(name, LetValue::Long(1)),
@@ -4663,7 +4732,7 @@ mod tests {
                 "{name:?}"
             );
         }
-        for name in ["x", "_x", "X_1", "a2b", "Where", "wherex", "string"] {
+        for name in ["x", "_x", "X_1", "a2b", "Where", "wherex", "String"] {
             let out = compile(name, LetValue::Long(-5)).unwrap();
             assert_eq!(out, format!("let {name} = long(-5);\nT\n| where A != 1"));
             assert_eq!(inspect::parse_error_count(&out), 0, "{out}");
