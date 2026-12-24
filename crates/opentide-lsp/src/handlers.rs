@@ -2783,8 +2783,13 @@ fn handle_code_action(
             let range = finding.diagnostic.range;
             let start = Position::new(range.start.line, range.start.character);
             let end = Position::new(range.end.line, range.end.character);
-            let (replaced, new_text) =
-                suggestion_edit(&finding.code, Range::new(start, end), suggestion, text);
+            // A suggestion that is a next step in words gets no quick fix
+            // (#4681): the finding's help still shows it.
+            let Some((replaced, new_text)) =
+                suggestion_edit(&finding.code, Range::new(start, end), suggestion, text)
+            else {
+                continue;
+            };
             // The title shows the engine's text; the edit writes it for the
             // YAML scalar that holds the query, with its escapes (#3125).
             let shown = match &shown_by {
@@ -3043,20 +3048,29 @@ fn declare_actions(
     actions
 }
 
-/// The edit a suggestion makes: it replaces [`suggestion_range`], except
+/// The edit a suggestion makes, or `None` when it is words for a next step
+/// rather than text to write. It replaces [`suggestion_range`], except
 /// `microsoft_defender_unprojected_output`'s, a `| project` appended after
 /// the query's last operator, which the finding underlines (#1885): on the
-/// same line, so a block scalar's indentation and a trailing comment stay.
+/// same line, so a block scalar's indentation and a trailing comment stay;
+/// and the codes [`crate::rewrite`] knows (#4681).
 fn suggestion_edit(
     code: &str,
     range: Range,
     suggestion: &str,
     text: Option<&str>,
-) -> (Range, String) {
+) -> Option<(Range, String)> {
     if code == codes::MICROSOFT_DEFENDER_UNPROJECTED_OUTPUT {
-        return (Range::new(range.end, range.end), format!(" {suggestion}"));
+        return Some((Range::new(range.end, range.end), format!(" {suggestion}")));
     }
-    (suggestion_range(code, range, text), suggestion.to_owned())
+    if let Some(text) = text {
+        match crate::rewrite::edit(code, range, suggestion, text) {
+            crate::rewrite::Rewrite::Usual => {}
+            crate::rewrite::Rewrite::Words => return None,
+            crate::rewrite::Rewrite::Edit(replaced, written) => return Some((replaced, written)),
+        }
+    }
+    Some((suggestion_range(code, range, text), suggestion.to_owned()))
 }
 
 /// What a suggestion replaces: the diagnostic's range, but for the codes
@@ -3115,12 +3129,7 @@ fn fix_all(session: &Session, uri: &lsp::Uri) -> Option<lsp::CodeActionOrCommand
         })
         .filter_map(|d| {
             let text = session.docs.get(uri.as_str()).map(|doc| doc.text.as_str());
-            Some(suggestion_edit(
-                &d.code,
-                d.range,
-                d.suggestion.as_deref()?,
-                text,
-            ))
+            suggestion_edit(&d.code, d.range, d.suggestion.as_deref()?, text)
         })
         .collect();
     fixes.sort_by_key(|(range, _)| (range.start.line, range.start.character));

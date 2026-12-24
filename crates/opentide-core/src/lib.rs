@@ -4166,6 +4166,11 @@ pub mod codes {
         BACKTEST_INVALID_VALUE = "backtest_invalid_value"
             => "A tenant's `[tenants.backtest]` value is of the wrong type (a `native_jobs` that is not a boolean, a credential written as a literal secret instead of a `$NAME` placeholder), or `backtest.toml` is not valid TOML or has a value of the wrong type or out of range: a level, a duration, a number, a date, a rule UUID, an empty or blank name, reason or owner.";
 
+        // --- a platform file's `[[tenants]]` names.
+        TENANT_DUPLICATE_NAME = "tenant_duplicate_name"
+            => "Two `[[tenants]]` of one platform file have the same `name`.";
+        TENANT_NAME_PADDED = "tenant_name_padded"
+            => "A tenant `name` has white space at the start or the end.";
         // --- backtest.toml, decided from the file alone (its `backtest_unknown_key`
         // and `backtest_invalid_value` are the codes above).
         BACKTEST_MISSING_KEY = "backtest_missing_key"

@@ -5225,6 +5225,55 @@ fn a_repeated_workspace_pull_is_answered_as_the_first_was() {
     assert_eq!(full, vec![file_uri(&rule)]);
 }
 
+/// A duplicate's finding on a closed file points at the UUID's line in the
+/// open one: a line typed above it moves that, and the next workspace pull
+/// says so, as a fresh server's does.
+#[test]
+fn a_closed_duplicate_points_at_the_open_files_line_as_it_moves() {
+    let scratch = workspace("workspace-pull-duplicate", true);
+    let root = &scratch.0;
+    let copy = root.join("objects/rules/zz-copy.yaml");
+    std::fs::write(&copy, fixture(RULE)).unwrap();
+    let mut capabilities = watching_relative();
+    capabilities["textDocument"]["publishDiagnostics"] = json!({ "relatedInformation": true });
+    capabilities["textDocument"]["diagnostic"]["relatedInformation"] = json!(true);
+    let params = json!({ "capabilities": capabilities, "rootUri": file_uri(root) });
+    let rule = file_uri(&root.join("objects/rules/rule-1.0.yaml"));
+    // The line each closed file's finding points at.
+    let pointed = |lsp: &mut Lsp| -> Vec<u64> {
+        let report = lsp.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
+        report["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["uri"] == file_uri(&copy).as_str())
+            .flat_map(|item| item["items"].as_array().unwrap())
+            .filter(|found| found["code"] == "duplicate_id")
+            .flat_map(|found| found["relatedInformation"].as_array().unwrap())
+            .map(|related| {
+                related["location"]["range"]["start"]["line"]
+                    .as_u64()
+                    .unwrap()
+            })
+            .collect()
+    };
+    let (mut lsp, _) = start(params.clone());
+    open(&mut lsp, &rule, "opentide-yaml", &fixture(RULE));
+    let before = pointed(&mut lsp);
+    assert_eq!(before.len(), 1);
+    let typed = format!("# typed\n{}", fixture(RULE));
+    lsp.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": rule, "version": 2 },
+                "contentChanges": [{ "text": typed }] }),
+    );
+    let after = pointed(&mut lsp);
+    let (mut fresh, _) = start(params);
+    open(&mut fresh, &rule, "opentide-yaml", &typed);
+    assert_eq!(after, pointed(&mut fresh));
+    assert_eq!(after, [before[0] + 1]);
+}
+
 /// The first pull of a client that watches files analyses the closed ones on
 /// several threads; that of a client that watches nothing, one after another.
 /// Both find the same, in rules that read each configuration the analysis

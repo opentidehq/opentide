@@ -1219,7 +1219,14 @@ impl RootChecks {
                 self.validations.0 += 1;
                 self.memo.1 = ObjectMemo::default();
                 let _span = crate::timing::Span::new("validate: lint and placing");
-                Arc::new(by_file(workspace, run, None))
+                let mut found = by_file(workspace, run, None);
+                // A finding on a configuration file may read every rule, and
+                // is no object's: nothing here would make it again.
+                found.retain(|_, findings| {
+                    findings.retain(|finding| finding.object_type != "configuration");
+                    !findings.is_empty()
+                });
+                Arc::new(found)
             }
         };
         self.dirty.clear();
@@ -2358,6 +2365,117 @@ mod tests {
         ]
     }
 
+    /// The steps editing objects with a top-level `uuid` and another
+    /// `metadata.uuid`: the index names an object by the first, its signals
+    /// and the duplicate check by the second.
+    fn edits_under_two_uuids(fx: &KeptFixture) -> Vec<Step> {
+        let rules = fx.root.join("objects/rules");
+        let (one, two, bound) = (
+            rules.join("one.yaml"),
+            rules.join("two.yaml"),
+            rules.join("bound.yaml"),
+        );
+        let library = fx.root.join("objects/objectives/library.yaml");
+        let twice = |name: &str, own: u8| {
+            format!(
+                "uuid: 00000000-0000-4000-8003-000000000050\n{}",
+                renamed(&fx.rule_text, name)
+                    .replace("8003-000000000001", &format!("8003-00000000005{own}"))
+            )
+        };
+        let signalling = |signal: u8| {
+            format!(
+                "uuid: 00000000-0000-4000-8002-000000000060\n{}",
+                renamed(&fx.objective_text, "Library")
+                    .replace("8002-000000000001", "8002-000000000061")
+                    .replace("8099-000000000001", &format!("8099-00000000006{signal}"))
+            )
+        };
+        let binding = renamed(&fx.rule_text, "Bound")
+            .replace("8003-000000000001", "8003-000000000062")
+            .replace(
+                "detection_model: 00000000-0000-4000-8002-000000000001",
+                "detection_model: 00000000-0000-4000-8099-000000000061",
+            );
+        vec![
+            (
+                "a rule with two UUIDs",
+                false,
+                Box::new(write(&one, twice("One", 1))),
+            ),
+            (
+                "a second rule indexed under its first",
+                false,
+                Box::new(write(&two, twice("Two", 2))),
+            ),
+            (
+                "the displaced rule renamed",
+                false,
+                Box::new(write(&one, twice("Three", 1))),
+            ),
+            (
+                "an objective with two UUIDs",
+                false,
+                Box::new(write(&library, signalling(1))),
+            ),
+            (
+                "a rule of its signal",
+                false,
+                Box::new(write(&bound, binding)),
+            ),
+            (
+                "the signal's UUID changed",
+                false,
+                Box::new(write(&library, signalling(2))),
+            ),
+            (
+                "the signal's UUID put back",
+                false,
+                Box::new(write(&library, signalling(1))),
+            ),
+        ]
+    }
+
+    /// The steps renaming a rule whose new file name moves the one expected
+    /// of a symbolic link, and not that of the file it leads to.
+    #[cfg(unix)]
+    fn edits_beside_a_link(fx: &KeptFixture) -> Vec<Step> {
+        let rules = fx.root.join("objects/rules");
+        let (file, link, beside) = (
+            rules.join("r.yaml"),
+            rules.join("z.yaml"),
+            rules.join("0.yaml"),
+        );
+        let rule = |name: &str, own: u8| {
+            renamed(&fx.rule_text, name)
+                .replace("8003-000000000001", &format!("8003-00000000007{own}"))
+        };
+        vec![
+            (
+                "a rule and a link to it",
+                false,
+                Box::new({
+                    let (file, link, text) = (file, link, rule("r", 1));
+                    move || {
+                        std::fs::write(&file, &text).unwrap();
+                        std::os::unix::fs::symlink(&file, &link).unwrap();
+                        vec![file.clone(), link.clone()]
+                    }
+                }),
+            ),
+            (
+                "a rule beside them",
+                false,
+                Box::new(write(&beside, rule("x", 2))),
+            ),
+            (
+                "that rule given the linked one's name",
+                true,
+                Box::new(write(&beside, rule("r", 2))),
+            ),
+        ]
+    }
+
     /// The steps editing Google SecOps names two rules may share.
     fn edits_to_google_secops_names(fx: &KeptFixture) -> Vec<Step> {
         let second = fx.second.clone();
@@ -2538,6 +2656,9 @@ mod tests {
             edits_to_google_secops_names(&fx),
             edits_renaming_with_a_shared_name(&fx),
             edits_to_blocks_other_rules_read(&fx),
+            edits_under_two_uuids(&fx),
+            #[cfg(unix)]
+            edits_beside_a_link(&fx),
         ]
         .into_iter()
         .flatten()

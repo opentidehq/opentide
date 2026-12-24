@@ -2393,6 +2393,24 @@ pub(crate) fn shard_entries(fs: &dyn FileSystem, dir: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Refuses when `path`, which `dir`'s listing does not hold, may be there all
+/// the same: it cannot be read, or `dir` is there and cannot be listed.
+pub(crate) fn surely_absent(
+    fs: &dyn FileSystem,
+    dir: &Path,
+    path: &Path,
+) -> Result<(), StateError> {
+    let refused = |at: &Path, error: &std::io::Error| {
+        StateError::shape(at, &format!("cannot be read: {error}"))
+    };
+    fs.kind_if_present(path)
+        .map_err(|error| refused(path, &error))?;
+    match fs.read_dir(dir) {
+        Err(error) if !matches!(fs.kind_if_present(dir), Ok(None)) => Err(refused(dir, &error)),
+        _ => Ok(()),
+    }
+}
+
 /// The objects whose shard records an id for *platform* and *tenant*, by
 /// their canonical uuid. A shard that does not read is left out: the rules a
 /// run deploys report it when they are planned.
@@ -2469,6 +2487,9 @@ impl Shard {
             ));
         }
         if !(entries.contains(&name) && fs.is_file(&path)) {
+            // Absent only when nothing is there: a shard that cannot be read
+            // is never "not deployed".
+            surely_absent(fs, &dir, &path)?;
             return Ok(Self {
                 path,
                 object_uuid: canonical,

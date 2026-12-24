@@ -621,13 +621,21 @@ fn take_in_fresh(cache: &mut HashMap<PathBuf, Arc<Parsed>>, fresh: Vec<(PathBuf,
     }
 }
 
+/// Whether the file's bytes could not be read.
+fn unread(parsed: &Parsed) -> bool {
+    matches!(parsed, Parsed::Failed(failure) if failure.kind == load::FailureKind::Unreadable)
+}
+
 /// Reads and parses `paths` in parallel, each exactly once.
 fn read_and_parse(fs: &dyn FileSystem, paths: &[PathBuf]) -> Vec<(PathBuf, Arc<Parsed>)> {
     paths
         .par_iter()
         .map(|path| {
-            let parsed = match fs.read(path) {
-                Ok(bytes) => load::parse(&bytes),
+            // A listed file that is not there was removed since; a link to
+            // nothing says it is one.
+            let parsed = match fs.read_if_present(path) {
+                Ok(Some(bytes)) => load::parse(&bytes),
+                Ok(None) => load::unreadable(&std::io::ErrorKind::NotFound.into()),
                 Err(error) => load::unreadable(&error),
             };
             (path.clone(), Arc::new(parsed))
@@ -1027,7 +1035,16 @@ impl Workspace {
         // and the fresh parses taken in: each a proved kernel, and together a
         // full load's cache on every listed file (`lemma_refresh_is_full_load`).
         let files = listed(&scans);
-        let (cache, missing) = keep_unnamed(std::mem::take(&mut self.parsed), &files, stale);
+        // A file that could not be read is read again: what stopped it (a
+        // link's missing target) may be a path no change names.
+        let mut stale = stale.clone();
+        stale.extend(
+            self.parsed
+                .iter()
+                .filter(|(_, parsed)| unread(parsed))
+                .map(|(path, _)| path.clone()),
+        );
+        let (cache, missing) = keep_unnamed(std::mem::take(&mut self.parsed), &files, &stale);
         self.parsed = cache;
         let fresh = read_and_parse(self.fs.as_ref(), &missing);
         self.stats.file_reads += fresh.len();
@@ -1169,10 +1186,17 @@ impl Workspace {
     /// keeps of every object, in place of making it again from each of them.
     /// `None`, with nothing left to trust in it, when it cannot: another file
     /// has a UUID of one of `files`, theirs (each is told of the other by
-    /// name), a clone shares what is kept, or no run made it yet.
+    /// name), one of `files` is displaced by another (it is no object, and
+    /// `named` does not say its name changed), a clone shares what is kept, or
+    /// no run made it yet.
     fn rename(&mut self, named: &[(String, String)], files: &HashSet<PathBuf>) -> Option<Renamed> {
         if Arc::get_mut(&mut self.lint_records).is_none()
             || self.has_duplicate_ids() && crate::validate::share_an_id(&self.index, files)
+            || self
+                .index
+                .duplicates
+                .iter()
+                .any(|displaced| files.contains(&displaced.path))
         {
             return None;
         }
@@ -1958,9 +1982,11 @@ impl<'a> Edited<'a> {
 fn identity_facts(index: &Index, edited: &Edited<'_>) -> Facts {
     let paths = Reread::of(edited.paths());
     let mut facts = Facts::new();
-    let mut owners: HashSet<&str> = HashSet::new();
+    let mut owners: HashSet<String> = HashSet::new();
     for object in edited.objects(index) {
-        owners.insert(object.uuid.as_str());
+        // The UUID its signals name it by, which is not the one it is indexed
+        // under when it has two.
+        owners.extend(object.root().and_then(index::owner_uuid));
         facts.insert(Fact::Object {
             family: object.family.clone(),
             uuid: object.uuid.clone(),
@@ -2017,12 +2043,13 @@ fn affected(before: &Index, after: &Index, edited: &Edited<'_>) -> BTreeSet<Stri
     };
     let mut out: BTreeSet<String> = BTreeSet::new();
     for index in indexes {
-        out.extend(
-            edited
-                .objects(index)
-                .into_iter()
-                .map(|object| object.uuid.clone()),
-        );
+        out.extend(edited.objects(index).into_iter().flat_map(|object| {
+            // An objective's signals name it by the UUID it claims.
+            let owner = (object.family == "objective")
+                .then(|| object.root().and_then(index::owner_uuid))
+                .flatten();
+            [Some(object.uuid.clone()), owner].into_iter().flatten()
+        }));
         out.extend(
             index
                 .duplicates

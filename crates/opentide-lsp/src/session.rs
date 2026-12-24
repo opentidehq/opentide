@@ -2588,6 +2588,7 @@ impl Session {
             .then(|| self.closed_memo_entries(r, &disk, epoch, open))
             .flatten();
         let reused = memo.is_some();
+        let mut all_stable = true;
         let mut entries = memo.unwrap_or_default();
         let files = if reused {
             None
@@ -2642,6 +2643,7 @@ impl Session {
             let Some(entry) = build(path, diagnostics) else {
                 continue;
             };
+            all_stable &= stable;
             if keeps && stable {
                 *file
                     .reported
@@ -2652,7 +2654,11 @@ impl Session {
             entries.push(entry);
         }
         if keeps && only.is_none() && !reused && !self.has_yielded() {
-            Self::remember_closed(r, &disk, epoch, open, &entries);
+            if all_stable {
+                Self::remember_closed(r, &disk, epoch, open, &entries);
+            } else {
+                *r.closed_memo.borrow_mut() = None;
+            }
         }
         drop(disk);
         if only.is_some() {

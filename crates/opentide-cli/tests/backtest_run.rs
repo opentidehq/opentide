@@ -2205,6 +2205,40 @@ fn a_link_in_the_base_configuration_is_refused() {
     assert_eq!(scripted.total(), 0);
 }
 
+/// A change that corrects a tenant's name still runs with the base's: the
+/// error says whose configuration it is, since the file here is right.
+#[test]
+fn an_error_in_the_base_configuration_names_the_base() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))], "");
+    let file = ".opentide/configurations/platforms/sentinel.toml";
+    let padded = SENTINEL.replace("name = \"prod\"", "name = \"prod \"");
+    assert_ne!(padded, SENTINEL);
+    write(ws.path(), file, &padded);
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run(ws.path(), &scripted, &Args::default());
+    assert!(
+        !report.outcome.message.contains("base commit"),
+        "{}",
+        report.outcome.message
+    );
+    pushed(ws.path(), |ws| {
+        write(ws, file, SENTINEL);
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &sentinel_block("PRODUCTION", 4689)),
+        );
+    });
+    let report = run(ws.path(), &scripted, &changed());
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    let message = &report.outcome.message;
+    assert!(
+        message.contains("the base commit's configuration") && message.contains("prod"),
+        "{message}"
+    );
+    assert_eq!(scripted.total(), 0);
+}
+
 // ---- the SDK's planning ---------------------------------------------------
 
 /// The command and the SDK plan through one function (`plan_rule`): for one
