@@ -364,6 +364,13 @@ fn value_of(node: &SyntaxNode) -> Option<SyntaxNode> {
         .flatten()
 }
 
+/// The rows of `input` after an operator nothing is said of: columns may
+/// exist that the pass does not know.
+fn opened(mut input: Schema) -> Schema {
+    input.make_open();
+    input
+}
+
 /// What a call argument reads: its value for a named one, itself otherwise.
 fn argument_value(argument: &Slot<ast::Argument>) -> Option<SyntaxNode> {
     match argument {
@@ -602,9 +609,7 @@ impl<'a> Pass<'a> {
                 self.subquery(&subquery, input.clone(), scope);
             }
         }
-        let mut out = input;
-        out.make_open();
-        out
+        opened(input)
     }
 
     /// `facet`: the columns it groups by, then `with`'s operators over the
@@ -634,9 +639,7 @@ impl<'a> Pass<'a> {
                 pass.operator(&operator, input.clone(), scope);
             });
         }
-        let mut out = input;
-        out.make_open();
-        out
+        opened(input)
     }
 
     /// `partition`: its key, then a subquery over the rows of each partition
@@ -657,9 +660,7 @@ impl<'a> Pass<'a> {
         if let Some(query) = partition.tabular_expression() {
             self.tabular(&query, scope);
         }
-        let mut out = input;
-        out.make_open();
-        out
+        opened(input)
     }
 
     /// The column a `partition` or a `facet` groups by, which the grammar
@@ -989,13 +990,7 @@ impl<'a> Pass<'a> {
                 let sample = keyword
                     .name()
                     .is_some_and(|k| k.text().eq_ignore_ascii_case("sample"));
-                if sample {
-                    input
-                } else {
-                    let mut out = input;
-                    out.make_open();
-                    out
-                }
+                if sample { input } else { opened(input) }
             }
             // The pass says nothing of these. They are named one by one, so
             // that an operator added to the grammar is a compile error here
@@ -1014,11 +1009,7 @@ impl<'a> Pass<'a> {
             | O::GraphShortestPathsOperator(_)
             | O::GraphToTableOperator(_)
             | O::GraphMarkComponentsOperator(_)
-            | O::UnknownOperator(_) => {
-                let mut out = input;
-                out.make_open();
-                out
-            }
+            | O::UnknownOperator(_) => opened(input),
         }
     }
 

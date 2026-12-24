@@ -157,7 +157,7 @@ mod stages {
                 let start = src.find(body).unwrap() + body.find(first).unwrap();
                 let at = usize::try_from(d.range.start.character).unwrap();
                 assert_eq!(at, start, "{src}");
-                assert_eq!(d.suggestion, Some(format!("search {}", first)), "{src}");
+                assert_eq!(d.suggestion, Some(format!("search {first}")), "{src}");
             }
         }
     }
