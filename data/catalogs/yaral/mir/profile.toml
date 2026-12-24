@@ -105,6 +105,10 @@ name = "string_escape"
 reason = "The pages have five escapes, and use others in their examples: no page says whether the backslash of these is a part of the text."
 
 [[open]]
+name = "group_twice"
+reason = "No page says whether an event that has one value in two of the fields of `group` has it twice."
+
+[[open]]
 name = "empty_search"
 reason = "No page says whether a search that aggregates over no events gives a row."
 

@@ -9,6 +9,7 @@ use opentide_yaral::ast::{self, Expr};
 
 use super::aggs::AGGREGATES;
 use super::expr::{regex_literal, unparen};
+use super::fields::Source;
 use super::kinds::{Typed, put_case};
 use super::{Ctx, Lowering, NEST, decode, readings, span};
 use crate::form::{Argument, Boxed, Choice, Constant, Duration, Predicate, Term, Value, Why};
@@ -390,6 +391,27 @@ impl Lowering<'_, '_> {
                 call_of("replace", vec![of, pattern, text(&with)])
                     .with("dialect", "re2")
                     .with("case", case)
+            }
+            "group" => {
+                let mut of = None;
+                let mut paths = Vec::new();
+                for (named, arg) in &args {
+                    let (input, path) = self.locate(&unparen(arg.clone()))?;
+                    if named.is_some() || *of.get_or_insert(input) != input {
+                        return None;
+                    }
+                    paths.push(path);
+                }
+                let input = of.filter(|_| self.search)?;
+                let read = self
+                    .inputs
+                    .get(input)
+                    .is_some_and(|i| matches!(i.source, Source::Events | Source::Detections));
+                if !read {
+                    return None;
+                }
+                let column = self.inputs[input].gathered(self.profile, &paths, place);
+                self.named(input, &column, ctx)
             }
             "arrays.length" => {
                 let [(_, of)] = args.as_slice() else {

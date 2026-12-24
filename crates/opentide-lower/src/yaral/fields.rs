@@ -414,6 +414,41 @@ impl Input {
         name
     }
 
+    /// The column that has each value of several fields in a copy of the event
+    /// of its own: `group(principal.ip, target.ip)`.
+    pub(super) fn gathered(&mut self, profile: &Profile, of: &[Path], at: ByteSpan) -> String {
+        let lists = of
+            .iter()
+            .map(|path| {
+                let value = value_of(None, &path.steps, at);
+                let many = |s: &Step| matches!(s, Step::Field { repeated: true, .. });
+                if path.steps.iter().any(many) {
+                    return call("coalesce", vec![value, empty_list()]).at(at, &[]);
+                }
+                let value = match path.zero.term(profile) {
+                    Some(zero) => call("coalesce", vec![value, zero]).at(at, &[]),
+                    None => value,
+                };
+                call("list", vec![value]).at(at, &[])
+            })
+            .collect();
+        let shown: Vec<String> = of.iter().map(|path| written(&path.steps)).collect();
+        let shown = format!("group({})", shown.join(", "));
+        let (list, element) = (format!("$list.{shown}"), format!("$element.{shown}"));
+        let all = call("list_concat", lists).at(at, &[]);
+        let once = call("list_distinct", vec![all.again()]).at(at, &[]);
+        let all = Term::open(&profile.unknown("group_twice"), all, once).at(at, &[]);
+        self.set(0, &list, all);
+        self.unnest(0, &list, &element);
+        let value = Term::field(&element, None).at(at, &[]);
+        let zero = of.first().and_then(|path| path.zero.term(profile));
+        if let Some(zero) = zero {
+            self.zeros.push((element.clone(), zero.again()));
+            self.set(1, &element, call("coalesce", vec![value, zero]).at(at, &[]));
+        }
+        element
+    }
+
     /// The lists and the value that `any` or `all` of a path looks at, over
     /// the event's own lists.
     pub(super) fn quantified(

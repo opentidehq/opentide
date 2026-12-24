@@ -111,9 +111,9 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 [[row]]
 of = "function"
 names = ["group"]
-box = { why = "unsupported", reads = "args" }
+code = "A copy of the event for each value of the fields. Whether a value in two of them is there twice is open."
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 
 [[row]]
 of = "function"
