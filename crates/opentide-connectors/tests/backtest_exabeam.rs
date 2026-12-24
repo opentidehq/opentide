@@ -11,8 +11,10 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+#[path = "support/stand.rs"]
+mod shared;
+
+use std::sync::Arc;
 use std::time::Duration;
 
 use opentide_analysis::backtest::SourceFilter;
@@ -25,7 +27,7 @@ use opentide_connectors::backtest::{
     Backtester, Bin, BinsRequest, Invocation, NativeRequest, RowsRequest, SourceEvents,
     SourceRequest,
 };
-use opentide_connectors::connector::{BoxFuture, TenantContext, TimeWindow};
+use opentide_connectors::connector::{TenantContext, TimeWindow};
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::exabeam::{self, Exabeam};
 use opentide_connectors::pace::{Clock, Pacer};
@@ -38,6 +40,8 @@ use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
+use shared::{Recorded, at, window};
+
 const SEARCH: &str = "/search/v2/events";
 /// Text only the tenant's answers carry: it must never reach a result.
 const VENDOR_WORDS: &str = "vendor-words-must-not-reach-a-result";
@@ -45,59 +49,12 @@ const TENANT: &str = "exabeam-eu";
 const FILTER: &str = "src_ip = \"10.0.0.1\" AND user = \"alice\"";
 
 fn fixture(name: &str) -> (u16, Value) {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/backtest/exabeam")
-        .join(format!("{name}.json"));
-    let value: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
-    assert!(
-        value["synthetic"]
-            .as_str()
-            .is_some_and(|why| !why.is_empty()),
-        "{name} is not marked synthetic"
-    );
-    (
-        u16::try_from(value["status"].as_u64().unwrap()).unwrap(),
-        value["body"].clone(),
-    )
+    shared::reply("exabeam", name)
 }
 
 fn answer(name: &str) -> ResponseTemplate {
     let (status, body) = fixture(name);
     ResponseTemplate::new(status).set_body_json(body)
-}
-
-fn at(text: &str) -> jiff::Timestamp {
-    text.parse().unwrap()
-}
-
-fn window(start: &str, end: &str) -> TimeWindow {
-    TimeWindow {
-        start: at(start),
-        end: at(end),
-    }
-}
-
-/// A clock that sleeps by moving its time, and records each sleep.
-#[derive(Default)]
-struct Recorded {
-    now: Mutex<Duration>,
-    slept: Mutex<Vec<Duration>>,
-}
-
-impl Clock for Recorded {
-    fn now(&self) -> Duration {
-        *self.now.lock().unwrap()
-    }
-
-    fn sleep<'a>(
-        &'a self,
-        duration: Duration,
-        _cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<(), ConnectorError>> {
-        *self.now.lock().unwrap() += duration;
-        self.slept.lock().unwrap().push(duration);
-        Box::pin(async { Ok(()) })
-    }
 }
 
 struct Stand {

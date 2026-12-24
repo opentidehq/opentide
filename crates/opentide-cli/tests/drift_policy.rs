@@ -5,30 +5,15 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
+use cli::Cli;
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 
-use opentide_cli::env::Env;
-use opentide_cli::logging::Sink;
-use opentide_cli::{Host, run};
 use serde_json::Value;
-
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
 
 /// `opentide --json validate --check configuration` in `ws`: the exit code
 /// and the parsed report.
@@ -38,25 +23,8 @@ fn validate(ws: &Path) -> (i32, Value) {
 
 /// `opentide <argv>` in `ws`: the exit code and the JSON it printed.
 fn run_json(ws: &Path, argv: &[&str]) -> (i32, Value) {
-    let stderr = Buffer::default();
-    let sink: Sink = Arc::new(Mutex::new(stderr.clone()));
-    let host = Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: sink,
-        cwd: Some(ws.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
-    let mut out = Vec::new();
-    let mut err = stderr;
-    let env = Env::from_pairs(isolate::env());
-    let code = run(&argv, &env, &host, &mut out, &mut err);
-    let text = String::from_utf8(out).unwrap();
-    let json = serde_json::from_str(&text).unwrap_or_else(|error| panic!("{error}: {text}"));
-    (code, json)
+    let ran = Cli::at(ws).run(argv);
+    (ran.code, ran.json())
 }
 
 fn workspace(drift: Option<&str>) -> tempfile::TempDir {

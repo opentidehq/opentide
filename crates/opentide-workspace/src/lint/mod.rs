@@ -661,9 +661,8 @@ struct Record {
     uuid: Option<String>,
     metadata: Option<NodeRef>,
     /// The parsed mapping, for the recommended check: taken as soon as the
-    /// record is loaded. A file lint parsed itself (the command line's
-    /// `lint`) is then freed; one read from the workspace's index stays
-    /// alive in the index.
+    /// record is loaded. A file lint parsed itself ([`lint`]) is then
+    /// freed; one read from the workspace's index stays alive in the index.
     root: Option<NodeRef>,
     schema: Option<String>,
     parse_error: Option<String>,
@@ -2755,9 +2754,29 @@ impl crate::Workspace {
         folder_of(&Tree::of(self).folders, file).is_some()
     }
 
-    /// `lint` on this workspace, with its resolved `lint.toml`. A `lint.toml`
-    /// opentide cannot use refuses the run (exit 2) with the key it names.
+    /// `lint` on this workspace, with its resolved `lint.toml`, reading every
+    /// file as it is on the disk now. A `lint.toml` opentide cannot use
+    /// refuses the run (exit 2) with the key it names.
     pub fn lint(&self, writer: Option<&dyn WriteFs>, options: &LintOptions<'_>) -> LintReport {
+        self.lint_reading(writer, options, &Parses::new())
+    }
+
+    /// [`Workspace::lint`](Self::lint) for a caller that has just opened this
+    /// workspace: a file its index parsed is not read and parsed again.
+    pub fn lint_just_opened(
+        &self,
+        writer: Option<&dyn WriteFs>,
+        options: &LintOptions<'_>,
+    ) -> LintReport {
+        self.lint_reading(writer, options, &Parses::of(&self.index().sources))
+    }
+
+    fn lint_reading(
+        &self,
+        writer: Option<&dyn WriteFs>,
+        options: &LintOptions<'_>,
+        parses: &Parses<'_>,
+    ) -> LintReport {
         let root = self.root().to_path_buf();
         match opentide_schema::configuration::lint::parse_lint_config(
             self.configuration().resolved.get("lint"),
@@ -2768,7 +2787,7 @@ impl crate::Workspace {
                 &Tree::of(self),
                 &config,
                 options,
-                &Parses::new(),
+                parses,
                 None,
             ),
             Err(error) => {

@@ -4,11 +4,13 @@
 //! part of the grammar keep the verdicts tree-sitter gave them. Each file's verdict is
 //! `opentide-analysis`'s `parser_baseline`; the trees are `trees.rs`'s snapshots.
 
+#[path = "../../testdata/corpus_files.rs"]
+mod corpus_files;
 mod support;
 
 use opentide_spl::syntax::{SyntaxKind, parse};
 use std::path::Path;
-use support::{body, render, walk};
+use support::{body, render};
 
 const COMMANDS: [&str; 11] = [
     "table", "fields", "rename", "dedup", "sort", "head", "tail", "rex", "fillnull", "mvexpand",
@@ -65,12 +67,7 @@ fn search_verdicts_are_pinned() {
 fn every_file_parses_losslessly() {
     // No parse takes a repair: the grammar's events are one balanced root.
     let repairs = opentide_parse::repairs();
-    let mut files = Vec::new();
-    walk(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
-        &mut files,
-    );
-    files.sort();
+    let files = corpus_files::corpus("spl", 250);
     assert!(files.len() > 200, "{} files", files.len());
     for path in files {
         let source = body(&path);
@@ -109,12 +106,7 @@ fn expression_verdicts_are_pinned() {
 
 #[test]
 fn every_command_is_read_by_its_rule() {
-    let mut files = Vec::new();
-    walk(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
-        &mut files,
-    );
-    files.sort();
+    let files = corpus_files::corpus("spl", 250);
     let mut seen = 0;
     for path in files {
         let source = body(&path);
@@ -199,12 +191,7 @@ fn command_verdicts_are_pinned() {
 
 #[test]
 fn no_stats_command_is_left_to_the_placeholder() {
-    let mut files = Vec::new();
-    walk(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
-        &mut files,
-    );
-    files.sort();
+    let files = corpus_files::corpus("spl", 250);
     let mut stats = 0;
     for path in files {
         let source = body(&path);
@@ -286,12 +273,7 @@ fn stats_verdicts_are_pinned() {
 
 #[test]
 fn no_table_command_is_left_to_the_placeholder() {
-    let mut files = Vec::new();
-    walk(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
-        &mut files,
-    );
-    files.sort();
+    let files = corpus_files::corpus("spl", 250);
     let mut seen = 0;
     for path in files {
         let source = body(&path);

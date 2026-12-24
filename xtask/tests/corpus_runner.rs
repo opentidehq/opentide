@@ -1,8 +1,6 @@
-//! The corpus runner's pass/fail guards, driven through a fake oracle: a
-//! shell script that prints `opentide 0.28.1` for `--version` and canned
-//! JSON documents otherwise (the clean base's from `base-<command>.json`,
-//! every other workspace's from `kind-<command>.json`). Each test fails if
-//! its guard in `xtask/src/corpus/cli.rs` is removed.
+//! The corpus runner's pass/fail guards, driven through this checkout's command
+//! line on a small base workspace. Each test fails if its guard in
+//! `xtask/src/corpus/cli.rs` is removed. Unix only: CI runs `corpus` on Linux.
 #![cfg(unix)]
 
 #[cfg(test)]
@@ -10,21 +8,8 @@ mod runner {
 
     use std::path::Path;
     use xtask::corpus::cli::run;
-    use xtask::corpus::faults::Catalogue;
-    use xtask::corpus::generate::generate;
-    use xtask::corpus::workspace::Family;
-
-    const SCRIPT: &str = r#"#!/bin/sh
-if [ "$1" = "--version" ]; then echo "opentide 0.28.1"; exit 0; fi
-dir=$(dirname "$0")
-case "$3" in
-  */_base) cat "$dir/base-$4.json" ;;
-  *) cat "$dir/kind-$4.json" ;;
-esac
-"#;
 
     const CATALOGUE: &str = r#"
-oracle = "0.28.1"
 [base]
 seed = 1
 threats = 6
@@ -43,17 +28,7 @@ layout = "explicit"
                 .prefix(&format!("xtask-corpus-runner-{name}-"))
                 .tempdir()
                 .unwrap();
-            let script = dir.path().join("opentide");
-            xtask::script::write_executable(&script, SCRIPT).unwrap();
             Self { dir }
-        }
-
-        fn oracle(&self) -> String {
-            self.dir
-                .path()
-                .join("opentide")
-                .to_string_lossy()
-                .into_owned()
         }
 
         fn path(&self, name: &str) -> String {
@@ -62,32 +37,6 @@ layout = "explicit"
 
         fn write(&self, name: &str, text: &str) {
             std::fs::write(self.dir.path().join(name), text).unwrap();
-        }
-
-        /// The document the fake prints for `command`, on the base or on a kind.
-        fn answer(
-            &self,
-            which: &str,
-            command: &str,
-            codes: &[&str],
-            objects: usize,
-            failure: bool,
-        ) {
-            let issues: Vec<serde_json::Value> = codes
-            .iter()
-            .map(|c| serde_json::json!({"code": c, "severity": "error", "path": "objects/rules/x.yaml", "message": c}))
-            .collect();
-            let failure = if failure {
-                serde_json::json!({"code": "command_failed"})
-            } else {
-                serde_json::Value::Null
-            };
-            let document = serde_json::json!({
-                "report": {"issues": issues, "warnings": []},
-                "summary": {"objects": objects, "files": objects},
-                "failure": failure,
-            });
-            self.write(&format!("{which}-{command}.json"), &document.to_string());
         }
 
         fn catalogue(&self, kinds: &str) -> String {
@@ -101,29 +50,17 @@ layout = "explicit"
             let args = [
                 "faults",
                 "--check",
-                "--engine",
-                "python",
-                "--oracle",
-                &self.oracle(),
                 "--catalogue",
                 &catalogue,
                 "--jobs",
                 "1",
                 "--keep",
                 &self.path("scratch"),
+                "--report",
+                &self.path("report.json"),
             ];
             run(&args.map(str::to_string))
         }
-    }
-
-    /// The base's object files, which a whole `validate` must have checked.
-    fn base_objects() -> usize {
-        let catalogue = Catalogue::parse(CATALOGUE).unwrap();
-        generate(&catalogue.base.options().unwrap())
-            .files
-            .iter()
-            .filter(|f| matches!(f.family, Family::Threat | Family::Objective | Family::Rule))
-            .count()
     }
 
     const EXPECTS_UUID: &str = r#"
@@ -136,55 +73,84 @@ per_target = false
 ops = [{ op = "set", path = "metadata.uuid", value = "bad-{n}" }]
 "#;
 
-    const SILENT: &str = r#"
-[[kind]]
-id = "silent"
-codes = []
-severity = "error"
-target = { family = "rule" }
-gap = "KG-00"
-ops = [{ op = "set", path = "status", value = "NOPE" }]
-"#;
+    /// A kind that expects no finding, with `target` and `ops`.
+    fn silent(target: &str, ops: &str) -> String {
+        format!(
+            "[[kind]]\nid = \"silent\"\ncodes = []\nseverity = \"error\"\n\
+             target = {{ {target} }}\ngap = \"KG-00\"\nops = [{{ {ops} }}]\n"
+        )
+    }
 
     #[test]
     fn a_kind_whose_codes_differ_fails_the_run() {
         let lab = Lab::new("mismatch");
-        let n = base_objects();
-        lab.answer("base", "validate", &[], n, false);
-        lab.answer("kind", "validate", &["invalid_uuid"], n, false);
         assert_eq!(lab.faults(EXPECTS_UUID).unwrap(), 0, "the control passes");
         let lab = Lab::new("mismatch2");
-        lab.answer("base", "validate", &[], n, false);
-        lab.answer("kind", "validate", &["schema_validation"], n, false);
-        assert_eq!(lab.faults(EXPECTS_UUID).unwrap(), 1);
+        let other = EXPECTS_UUID.replace("[\"invalid_uuid\"]", "[\"schema_validation\"]");
+        assert_eq!(lab.faults(&other).unwrap(), 1);
+    }
+
+    #[test]
+    fn a_known_failure_fails_the_run_once_it_passes() {
+        let known = "[[known_failure]]\nkind = \"expects-uuid\"\nreason = \"a defect\"\n";
+        let other = EXPECTS_UUID.replace("[\"invalid_uuid\"]", "[\"schema_validation\"]");
+        let lab = Lab::new("known");
+        assert_eq!(lab.faults(&format!("{other}{known}")).unwrap(), 0);
+        let report = std::fs::read_to_string(lab.path("report.json")).unwrap();
+        let report: serde_json::Value = serde_json::from_str(&report).unwrap();
+        assert_eq!(report[0]["id"], "expects-uuid");
+        assert_eq!(report[0]["known_failure"], "a defect");
+        assert_eq!(report[0]["reported"]["invalid_uuid"], 5);
+        let lab = Lab::new("known-stale");
+        assert_eq!(lab.faults(&format!("{EXPECTS_UUID}{known}")).unwrap(), 1);
+    }
+
+    /// Lint's info notes on the clean base (this one has seven) are in every
+    /// lint run, on a renamed file too: never the kind's.
+    #[test]
+    fn a_note_on_the_base_is_not_the_kinds() {
+        let lab = Lab::new("notes");
+        let renamed = r#"
+[[kind]]
+id = "renamed"
+codes = ["filename_mismatch"]
+severity = "warning"
+command = ["lint"]
+target = { family = "rule", platform = "microsoft_defender" }
+ops = [{ op = "rename", to = "{dir}renamed-{n}.yaml" }]
+"#;
+        assert_eq!(lab.faults(renamed).unwrap(), 0);
     }
 
     #[test]
     fn a_base_with_a_finding_is_an_error() {
         let lab = Lab::new("dirty-base");
-        let n = base_objects();
-        lab.answer("base", "validate", &["vocab_unknown"], n, false);
-        lab.answer("kind", "validate", &["invalid_uuid"], n, false);
-        let error = lab.faults(EXPECTS_UUID).unwrap_err();
+        let kind = format!("{EXPECTS_UUID}command = [\"validate\", \"--file\", \"nope.yaml\"]\n");
+        let error = lab.faults(&kind).unwrap_err();
         assert!(format!("{error:#}").contains("clean base"), "{error:#}");
     }
 
     #[test]
     fn a_silent_kind_must_have_checked_everything() {
-        let n = base_objects();
+        let rule = "family = \"rule\"";
         let lab = Lab::new("silent-ok");
-        lab.answer("base", "validate", &[], n, false);
-        lab.answer("kind", "validate", &[], n, false);
-        assert_eq!(lab.faults(SILENT).unwrap(), 0, "the control passes");
+        let same = silent(rule, "op = \"append_text\", text = \"# a comment\\n\"");
+        assert_eq!(lab.faults(&same).unwrap(), 0, "the control passes");
         let lab = Lab::new("silent-failed");
-        lab.answer("base", "validate", &[], n, false);
-        lab.answer("kind", "validate", &[], n, true);
-        assert_eq!(lab.faults(SILENT).unwrap(), 2, "a failed run is no silence");
-        let lab = Lab::new("silent-short");
-        lab.answer("base", "validate", &[], n, false);
-        lab.answer("kind", "validate", &[], n - 1, false);
+        let visibility = ".opentide/configurations/visibility.toml";
+        let stopped = silent(
+            &format!("family = \"config\", path = \"{visibility}\""),
+            "op = \"write\", text = \"not toml [\"",
+        );
         assert_eq!(
-            lab.faults(SILENT).unwrap(),
+            lab.faults(&stopped).unwrap(),
+            2,
+            "a failed run is no silence"
+        );
+        let lab = Lab::new("silent-short");
+        let unread = silent(rule, "op = \"rename\", to = \"{dir}{stem}.txt\"");
+        assert_eq!(
+            lab.faults(&unread).unwrap(),
             2,
             "an object left unchecked is no silence"
         );
@@ -192,33 +158,7 @@ ops = [{ op = "set", path = "status", value = "NOPE" }]
 
     #[test]
     fn clean_fails_on_a_finding_and_on_nothing_checked() {
-        let clean = |lab: &Lab| {
-            let args = [
-                "clean",
-                "--engine",
-                "python",
-                "--oracle",
-                &lab.oracle(),
-                "--repo",
-                &lab.path("repo"),
-            ];
-            run(&args.map(str::to_string)).unwrap()
-        };
         let lab = Lab::new("clean");
-        lab.answer("kind", "validate", &[], 10, false);
-        lab.answer("kind", "lint", &[], 10, false);
-        assert_eq!(clean(&lab), 0, "the control passes");
-        lab.answer("kind", "lint", &["placeholder"], 10, false);
-        assert_eq!(clean(&lab), 1);
-        lab.answer("kind", "lint", &[], 0, false);
-        assert_eq!(clean(&lab), 1);
-    }
-
-    /// `clean --engine rust` runs this checkout's command line, no oracle:
-    /// a clean workspace passes, a broken object fails it.
-    #[test]
-    fn clean_on_the_rust_engine_runs_the_command_line() {
-        let lab = Lab::new("clean-rust");
         let repo = lab.path("repo");
         let generate = [
             "generate",
@@ -229,16 +169,13 @@ ops = [{ op = "set", path = "status", value = "NOPE" }]
             "--objectives",
             "2",
             "--rules",
-            "0",
+            "9",
             "--out",
             &repo,
         ];
         assert_eq!(run(&generate.map(str::to_string)).unwrap(), 0);
-        let clean = || {
-            let args = ["clean", "--engine", "rust", "--repo", &repo];
-            run(&args.map(str::to_string)).unwrap()
-        };
-        assert_eq!(clean(), 0, "the control passes");
+        let clean = |repo: &str| run(&["clean", "--repo", repo].map(str::to_string)).unwrap();
+        assert_eq!(clean(&repo), 0, "lint's info notes on two rules pass");
         let threats = Path::new(&repo).join("objects/threats");
         let threat = std::fs::read_dir(&threats)
             .unwrap()
@@ -246,8 +183,19 @@ ops = [{ op = "set", path = "status", value = "NOPE" }]
             .unwrap()
             .unwrap()
             .path();
+        // One that `validate` alone reports: `lint` still passes.
+        let text = std::fs::read_to_string(&threat).unwrap();
+        let uuid = text
+            .lines()
+            .find(|l| l.trim().starts_with("uuid:"))
+            .unwrap();
+        std::fs::write(&threat, text.replacen(uuid, "  uuid: bad", 1)).unwrap();
+        assert_eq!(clean(&repo), 1, "one command's finding is enough");
         std::fs::write(&threat, "name: [unclosed é\n").unwrap();
-        assert_eq!(clean(), 1, "a file that does not parse is a finding");
+        assert_eq!(clean(&repo), 1, "a file that does not parse is a finding");
+        let empty = lab.path("empty");
+        std::fs::create_dir_all(Path::new(&empty).join(".opentide/configurations")).unwrap();
+        assert_eq!(clean(&empty), 1, "a run that checked nothing is no pass");
     }
 
     #[test]
@@ -256,7 +204,7 @@ ops = [{ op = "set", path = "status", value = "NOPE" }]
         lab.catalogue(EXPECTS_UUID);
         let codes = |extra: &str| {
             format!(
-                "oracle = \"0.28.1\"\nout_of_scope = []\n\n[groups]\nvalidation = [\"invalid_uuid\"{extra}]\n\
+                "out_of_scope = []\n\n[groups]\nvalidation = [\"invalid_uuid\"{extra}]\n\
              lint = []\nconfiguration = []\nquery = []\ncompile = []\n"
             )
         };
@@ -271,9 +219,12 @@ ops = [{ op = "set", path = "status", value = "NOPE" }]
         assert_eq!(coverage("--write"), 1, "yaml_parse has no kind");
         assert_eq!(coverage("--check"), 1);
         assert!(Path::new(&lab.path("COVERAGE.md")).exists());
-        // A problem fails it too: codes recorded from another oracle.
-        lab.write("codes.toml", &codes("").replace("0.28.1", "0.22.0"));
-        assert_eq!(coverage("--write"), 1, "codes.toml is from another oracle");
+        // A problem fails it too: a code declared unreachable that a kind produces.
+        lab.write("codes.toml", &codes(""));
+        lab.catalogue(&format!(
+            "{EXPECTS_UUID}[[unreachable]]\ncode = \"invalid_uuid\"\nreason = \"none\"\n"
+        ));
+        assert_eq!(coverage("--write"), 1, "invalid_uuid has a kind");
         assert_eq!(coverage("--check"), 1);
     }
 
@@ -334,75 +285,9 @@ ops = [{ op = "set", path = "status", value = "NOPE" }]
         );
         assert!(fails(&["generate", "--seed"]), "a flag without its value");
         assert!(fails(&["faults"]), "needs --check or --out");
-        assert!(fails(&["faults", "--check", "--engine", "perl"]));
-        assert!(fails(&[
-            "faults",
-            "--check",
-            "--engine",
-            "python",
-            "--only",
-            "no-such-kind",
-            "--oracle",
-            "/nonexistent/opentide"
-        ]));
-        assert!(fails(&["clean", "--engine", "python"]), "no --repo");
-        assert!(fails(&["codes", "--bogus"]));
+        assert!(fails(&["faults", "--check", "--only", "no-such-kind"]));
+        assert!(fails(&["clean"]), "no --repo");
         assert!(fails(&["coverage", "--bogus"]));
-        // The Rust engine checks the structural kinds against the oracle
-        // (UC-1.2): without one it cannot run; any other kind is refused.
-        assert!(fails(&[
-            "faults",
-            "--check",
-            "--engine",
-            "rust",
-            "--oracle",
-            "/nonexistent/opentide"
-        ]));
-        assert!(fails(&[
-            "faults",
-            "--check",
-            "--engine",
-            "rust",
-            "--only",
-            "uuid-invalid-rule"
-        ]));
-        // The configuration kinds (UC-1.5) need the oracle too.
-        assert!(fails(&[
-            "faults",
-            "--check",
-            "--engine",
-            "rust",
-            "--only",
-            "configuration",
-            "--oracle",
-            "/nonexistent/opentide"
-        ]));
-        let args = ["clean", "--engine", "rust", "--repo", "."].map(str::to_string);
-        assert_eq!(run(&args).unwrap(), 1, "clean has no Rust run: it fails");
         assert_eq!(run(&["help".to_string()]).unwrap(), 0);
-    }
-
-    #[test]
-    fn a_wrong_oracle_version_is_refused() {
-        let lab = Lab::new("version");
-        std::fs::write(
-            lab.dir.path().join("opentide"),
-            "#!/bin/sh\necho \"opentide 0.22.0\"\n",
-        )
-        .unwrap();
-        let args = [
-            "clean",
-            "--engine",
-            "python",
-            "--oracle",
-            &lab.oracle(),
-            "--repo",
-            &lab.path("repo"),
-        ];
-        let error = run(&args.map(str::to_string)).unwrap_err();
-        assert!(
-            format!("{error:#}").contains("not opentide 0.28.1"),
-            "{error:#}"
-        );
     }
 }

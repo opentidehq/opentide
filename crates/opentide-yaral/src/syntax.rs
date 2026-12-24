@@ -6,8 +6,6 @@
 //! tree; `cargo xtask codegen` generates its typed AST from it, over the
 //! `SyntaxKind`, `Lang` and `T!` of this module.
 
-use opentide_parse::{TokenKind, TokenSet};
-
 macro_rules! kinds {
     (
         keywords: [$($text:literal => $kw:ident),* $(,)?],
@@ -94,16 +92,6 @@ kinds! {
 use SyntaxKind as K;
 
 impl SyntaxKind {
-    /// The raw rowan kind.
-    pub const fn raw(self) -> rowan::SyntaxKind {
-        rowan::SyntaxKind(self as u16)
-    }
-
-    /// The kind of a raw rowan kind; `ERROR` for one that is none.
-    pub fn from_raw(raw: rowan::SyntaxKind) -> Self {
-        ALL.get(usize::from(raw.0)).copied().unwrap_or(K::ERROR)
-    }
-
     /// Whether this is a token kind: the kinds below `ERROR`.
     #[cfg(test)]
     pub const fn is_token(self) -> bool {
@@ -118,23 +106,6 @@ impl SyntaxKind {
     /// Whether the lexer read this as a word: a name or a reserved word.
     pub const fn is_word(self) -> bool {
         matches!(self, K::IDENT) || self.is_keyword()
-    }
-
-    /// A set of kinds, for the parser's expected and recovery sets.
-    ///
-    /// Call it in a `const` (an item or a `const { }` block): a node kind
-    /// there fails the build instead of a run.
-    pub const fn set(kinds: &[SyntaxKind]) -> TokenSet {
-        let mut set = TokenSet::EMPTY;
-        let mut i = 0;
-        while i < kinds.len() {
-            let Some(kind) = TokenKind::new(kinds[i].raw()) else {
-                panic!("a node kind in a token set");
-            };
-            set = set.with(kind);
-            i += 1;
-        }
-        set
     }
 
     /// The reserved word spelled `word` in any case.
@@ -203,18 +174,11 @@ impl SyntaxKind {
     }
 }
 
-/// The rowan language of YARA-L.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Lang {}
+opentide_parse::kind_plumbing! {
+    pub impl SyntaxKind { all: ALL, first_node: ERROR, error: ERROR }
 
-impl rowan::Language for Lang {
-    type Kind = SyntaxKind;
-    fn kind_from_raw(raw: rowan::SyntaxKind) -> SyntaxKind {
-        SyntaxKind::from_raw(raw)
-    }
-    fn kind_to_raw(kind: SyntaxKind) -> rowan::SyntaxKind {
-        kind.raw()
-    }
+    /// The rowan language of YARA-L.
+    pub enum Lang {}
 }
 
 /// A node of the YARA-L tree.
@@ -315,6 +279,7 @@ pub(crate) fn node_kinds() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opentide_parse::TokenSet;
     use std::collections::BTreeSet;
 
     /// `yaral.ungram` without its comments.

@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use opentide_schema::node::Document;
-use opentide_schema::objects::platform::deprecation::deprecated_fields;
+use opentide_schema::objects::platform::deprecation::{deprecated_fields, marks_a_field};
 use opentide_schema::revisions::dispatch::{self, Rejection, Selection};
 use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::{Resolved, Selector, VocabRef, Vocabularies, Vocabulary, quote};
@@ -318,9 +318,20 @@ fn vocabulary_fields(schema: &Json) -> BTreeSet<String> {
 /// vocabulary pins applied: what the vocabulary walk reads
 /// (`index["metaschemas"]`, `build_schema_source_for_identifier`).
 pub fn revision_schema(identifier: &str) -> Option<&'static Json> {
+    bundled_revision(identifier).map(|revision| &revision.schema)
+}
+
+/// An object revision's schema, and whether it marks a field deprecated.
+struct Revision {
+    schema: Json,
+    deprecates: bool,
+}
+
+/// [`revision_schema`], with what one look at the whole schema tells.
+fn bundled_revision(identifier: &str) -> Option<&'static Revision> {
     use opentide_schema::objects::fields::{OBJECT_REVISIONS, model_schema};
     // Each made on its first use: a workspace rarely holds every revision.
-    static SCHEMAS: [OnceLock<Option<Json>>; OBJECT_REVISIONS.len()] =
+    static SCHEMAS: [OnceLock<Option<Revision>>; OBJECT_REVISIONS.len()] =
         [const { OnceLock::new() }; OBJECT_REVISIONS.len()];
     let index = OBJECT_REVISIONS.iter().position(|id| *id == identifier)?;
     SCHEMAS[index]
@@ -329,7 +340,8 @@ pub fn revision_schema(identifier: &str) -> Option<&'static Json> {
             if let Some(pins) = opentide_schema::PinTable::bundled().get(identifier) {
                 opentide_schema::generate::schema::apply_pins(&mut schema, pins);
             }
-            Some(schema)
+            let deprecates = marks_a_field(&schema);
+            Some(Revision { schema, deprecates })
         })
         .as_ref()
 }
@@ -559,7 +571,7 @@ fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found
         Ok(read) => {
             let mut bindings = Vec::new();
             if let Selection::Registered(revision) = &read.selection {
-                schema = revision_schema(revision.identifier);
+                schema = bundled_revision(revision.identifier);
                 if revision.identifier == "objective::1.0" {
                     bindings = bindings_on_1_0(root);
                     found
@@ -595,7 +607,7 @@ fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found
             );
         }
     }
-    if let Some(schema) = schema {
+    if let Some(Revision { schema, deprecates }) = schema {
         let mut vocab = Vec::new();
         let walk = Walk { graph };
         walk_vocab(root, schema, schema, &mut Vec::new(), &walk, &mut vocab);
@@ -629,9 +641,11 @@ fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found
                     .at(field_path),
             );
         }
-        found
-            .warnings
-            .extend(deprecated_warnings(subject, root, schema));
+        if *deprecates {
+            found
+                .warnings
+                .extend(deprecated_warnings(subject, root, schema));
+        }
     }
     if subject.family == "rule" {
         found

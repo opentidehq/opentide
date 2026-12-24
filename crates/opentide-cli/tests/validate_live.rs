@@ -12,6 +12,7 @@
 
 #[path = "common/isolate.rs"]
 mod isolate;
+use isolate::git;
 
 use std::io::Write as _;
 use std::path::Path;
@@ -1556,28 +1557,6 @@ fn copy_tree(from: &Path, to: &Path) {
             std::fs::copy(entry.path(), target).unwrap();
         }
     }
-}
-
-/// `git` in `dir`, with a fixed identity and no system or user config.
-fn git(dir: &Path, args: &[&str]) {
-    let output = isolate::command(&mut std::process::Command::new("git"))
-        .args([
-            "-c",
-            "init.defaultBranch=main",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .current_dir(dir)
-        .envs([
-            ("GIT_AUTHOR_NAME", "t"),
-            ("GIT_AUTHOR_EMAIL", "t@opentide.invalid"),
-            ("GIT_COMMITTER_NAME", "t"),
-            ("GIT_COMMITTER_EMAIL", "t@opentide.invalid"),
-        ])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
 }
 
 /// On a push the production deploy will promote, `--changed` checks the

@@ -88,7 +88,7 @@ A client that declares neither gets the array it got. The KQL lists keep their p
 
 `the_values_of_a_tide_field_are_listed_by_label_and_say_the_same_once` (`tests/protocol.rs`) holds the payload under 64 bytes an item, and each of the first 60 items' text, range, data, documentation and detail to what a client with no defaults is sent.
 
-Data: `docs/internal/perf/data/completion-before-1745.json`, `completion-after-1745.json` (`lsp-bench.mjs`, 5 runs, 8 warm requests each).
+Data: [`completion-before-1745.json`](https://github.com/opentidehq/opentide/blob/67b05e59630ae6f8c61f28a31e867753fe4cbdb0/docs/internal/perf/data/completion-before-1745.json), [`completion-after-1745.json`](https://github.com/opentidehq/opentide/blob/67b05e59630ae6f8c61f28a31e867753fe4cbdb0/docs/internal/perf/data/completion-after-1745.json) (`lsp-bench.mjs`, 5 runs, 8 warm requests each).
 
 ## 3. The field catalog (`models::build`)
 

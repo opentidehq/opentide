@@ -179,7 +179,7 @@ and the lint policy: [`rust`](../rust/SKILL.md), [`crates/AGENTS.md`](../../../c
       generator's output changed (a new digest in a refactor is a finding); a guarded arm only
       where no later arm but the last takes its draw ([`mutants`](../mutants/SKILL.md) section 6,
       habit 6). No shape test per arm.
-- [ ] **A fuzz oracle names the bug it catches.** The targets and `oracles.rs` are not mutated
+- [ ] **A fuzz oracle names the bug it catches.** The fuzz crates are not mutated
       (`.cargo/mutants.toml`), so the review is their check: each new check says what engine
       fault it fails on, and was seen failing once (on the fault it was written for, or by
       hand).

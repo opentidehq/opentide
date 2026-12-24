@@ -29,13 +29,13 @@ Usage: scripts/ci-local.sh [OPTIONS]
 Run local checks that mirror GitHub CI. Faster than waiting on remote runners.
 
 Options:
-  --quick       Lint + type-check + package build (ruff, ty, cargo fmt, verusfmt and clippy,
+  --quick       Lint + type-check + package build (ruff, ty, cargo fmt, verusfmt, clippy and rustdoc,
                 cargo xtask check-layers, check-toml-values, verify-scope and check-languages, engine checks, docs structure, uv build)
   --test        Lint + cargo test + unit pytest (excludes cli_e2e/cli_smoke) — default
   --full        Lint + cargo test + unit pytest + coverage gate + CLI E2E +
                 GitLab CI lint, and CI's Rust jobs: cargo nextest (profile
                 ci), doctests, the editor against validate (lsp parity, the
-                nightly's), rustdoc, the crates' package and licence scan;
+                nightly's), the crates' package and licence scan;
                 the WebAssembly build, the grammar drift check and, on Linux,
                 the fuzz engine's smoke test
                 when their tools are installed (each says what it
@@ -72,7 +72,7 @@ skip() { echo "==> SKIPPED: $*"; skipped+=("$1"); }
 skipped=()
 
 # A test writes under a temporary folder, never in the checkout (#931), as
-# ci.yml's `build` job checks: `git status` before and after the tests.
+# ci.yml's `rust-tests` job checks: `git status` before and after the tests.
 tree_state() { git status --porcelain --untracked-files=all; }
 tree_unchanged() {
   local after
@@ -84,8 +84,8 @@ tree_unchanged() {
   fi
 }
 
-# CI's Rust jobs (engine-lint, build, release-build's crate-packages, wasm,
-# engine-fuzz.yml, briefly) for --full; rustfmt, clippy and the layers ran above.
+# CI's Rust jobs (engine-lint, rust-tests, wasm, release-pipeline.yml's crate
+# packages, engine-fuzz.yml, briefly) for --full; rustfmt, clippy and the layers ran above.
 rust_jobs() {
   echo "==> Cargo workspace: nextest (profile ci)"
   if ! cargo nextest --version >/dev/null 2>&1; then
@@ -100,8 +100,6 @@ rust_jobs() {
   tree_unchanged "$before"
   echo "==> The editor's diagnostics are validate's (the nightly's lsp-parity job)"
   cargo xtask lsp parity --corpus faults
-  echo "==> rustdoc (RUSTDOCFLAGS=-D warnings)"
-  RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --locked --quiet
   echo "==> Engine crates package and licence scan"
   # vendor copies each crate's shared assets into it (untracked files, which
   # a later `git add -A` would commit): `vendor --clean` removes them on any
@@ -111,10 +109,10 @@ rust_jobs() {
   # Every crate the release train publishes, from its package, as in ci.yml's
   # release job (release-pipeline.yml's sources); the unpublished members' sources are scanned, and
   # opentide-cli, which carries opentide's package data, as a product.
-  cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude opentide-cassette --exclude opentide-fuzz --exclude opentide-fuzz-engine --exclude opentide-wasm --exclude opentide-node --exclude xtask-verus --allow-dirty --quiet
+  cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude opentide-cassette --exclude opentide-ci-anchor --exclude opentide-fuzz --exclude opentide-fuzz-engine --exclude opentide-wasm --exclude opentide-node --exclude xtask-verus --allow-dirty --quiet
   find "${CARGO_TARGET_DIR:-target}/package" -maxdepth 1 -name '*.crate' ! -name 'opentide-cli-*' -print0 | xargs -0 bash scripts/engine/license-scan.sh
   bash scripts/engine/license-scan.sh --product "${CARGO_TARGET_DIR:-target}"/package/opentide-cli-*.crate
-  bash scripts/engine/license-scan.sh crates/opentide-cassette crates/opentide-fuzz crates/opentide-fuzz-engine crates/opentide-wasm bindings/node bindings/python
+  bash scripts/engine/license-scan.sh crates/opentide-cassette crates/opentide-ci-anchor crates/opentide-fuzz crates/opentide-fuzz-engine crates/opentide-wasm bindings/node bindings/python
   python3 scripts/engine/release.py vendor --clean
   trap - EXIT
 
@@ -137,7 +135,7 @@ rust_jobs() {
   fi
 
   local seconds="${FUZZ_SMOKE_SECONDS:-60}"
-  # The fuzzing engine's own check (ci.yml's `fuzz-smoke`, ADR 0020): about two minutes
+  # The fuzzing engine's own check (ADR 0020): about two minutes
   # once built, Linux only. The targets' seeds and saved crashes are replayed by the
   # nextest run above (`opentide-fuzz`'s tests); the nightly runs them for minutes
   # (engine-fuzz.yml).
@@ -194,6 +192,8 @@ elif [[ "$verusfmt_status" -ne 0 ]]; then
   exit "$verusfmt_status"
 fi
 cargo clippy --workspace --all-targets --locked --quiet -- -D warnings
+echo "==> rustdoc (RUSTDOCFLAGS=-D warnings)"
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --locked --quiet
 cargo xtask check-layers
 cargo xtask check-toml-values
 cargo xtask verify-scope

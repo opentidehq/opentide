@@ -435,44 +435,6 @@ pub fn describe(error: reqwest::Error) -> String {
     parts.join(": ")
 }
 
-#[cfg(not(target_os = "wasi"))]
-/// A reqwest error from a request to *url* on the tenant *label*, as a
-/// [`ConnectorError`].
-pub fn from_reqwest(
-    error: reqwest::Error,
-    label: &crate::TenantLabel,
-    url: &url::Url,
-    timeout_secs: u64,
-) -> ConnectorError {
-    let address = origin(url);
-    if error.is_timeout() && !error.is_connect() {
-        return ConnectorError::Timeout {
-            platform: label.platform.clone(),
-            tenant: label.tenant.clone(),
-            address,
-            seconds: timeout_secs,
-        };
-    }
-    let unreachable = error.is_connect() || error.is_request() || error.is_timeout();
-    let reason = describe(error);
-    if unreachable {
-        ConnectorError::Unreachable {
-            platform: label.platform.clone(),
-            tenant: label.tenant.clone(),
-            address,
-            reason,
-        }
-    } else {
-        ConnectorError::Answer {
-            platform: label.platform.clone(),
-            tenant: label.tenant.clone(),
-            address,
-            reason,
-            status: None,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

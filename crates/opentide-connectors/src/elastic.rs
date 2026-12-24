@@ -53,9 +53,6 @@ pub const PLATFORM: &str = "elastic";
 /// The Kibana API version every call names.
 pub const API_VERSION: &str = "2023-10-31";
 
-/// `ElasticClient`'s timeout when the caller names none, in seconds.
-pub const DEFAULT_CLIENT_TIMEOUT: u64 = 30;
-
 /// Kibana caps the alerts one rule execution writes.
 pub const MAX_PREVIEW_ALERTS: usize = 1000;
 
