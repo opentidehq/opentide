@@ -657,7 +657,7 @@ pub open spec fn position_of(items: Seq<Value>, v: Value, i: nat) -> Value
     if i >= items.len() {
         Value::Missing
     } else if key(items[i as int]) == key(v) {
-        Value::Int(i as int)
+        int_value(i as int)
     } else {
         position_of(items, v, i + 1)
     }
@@ -844,7 +844,7 @@ pub open spec fn function(
                 },
             ),
         ),
-        Function::Length { unit } => Ok(Value::Int(length(text, taken(e, unit)) as int)),
+        Function::Length { unit } => Ok(int_value(length(text, taken(e, unit)) as int)),
         // "(text, start, count)", "start from 0"; "cuts at the ends".
         Function::Substring { unit } => Ok(
             match whole(args[1]) {
@@ -1075,7 +1075,7 @@ pub open spec fn function(
         },
         Function::ToJson => Ok(Value::Str(json_text(shown(v)))),
         Function::Get => Ok(get(v, args[1])),
-        Function::Size => Ok(Value::Int(listed(v).len() as int)),
+        Function::Size => Ok(int_value(listed(v).len() as int)),
         Function::ListDistinct => Ok(Value::List(different(listed(v)))),
         // "Ascending, numbers before texts."
         Function::ListSort => Ok(
@@ -1096,7 +1096,7 @@ pub open spec fn function(
             match one(v) {
                 Value::Str(s) => match as_text(args[1]) {
                     Some(what) => match find(s, what, 0) {
-                        Some(at) => Value::Int(at as int),
+                        Some(at) => int_value(at as int),
                         None => Value::Missing,
                     },
                     None => Value::Missing,

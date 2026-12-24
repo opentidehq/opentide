@@ -44,6 +44,8 @@ would be a hole in this one.
 | `arithmetic` | `arithmetic` (add, subtract, multiply) and `divide`, of numbers, times and durations |
 | `leftover`, `remains` | what a division leaves, of numbers of any size; `modulo` and `bin` |
 | `cast` | a value as another type |
+| `sums`, `lists` | sums and means, exact in any order; order, repeats, extremes and slices of lists |
+| `texts`, `wording` | lengths, parts, joins, splits and replacements of characters, and the functions of values on them |
 | `sized` | whole numbers from others: `absolute`, `floor`, `ceil`, `round`, `power` of whole numbers, `bits` |
 | `matching` | texts that start with, end with or contain another, or match a pattern with wildcards, in time that grows with the text's length times the pattern's |
 | `compared`, `tested` | one value with one other: `compare`; a whole test, its options taken: `test`. `None` where the letter case needs Unicode's tables, which have no proved kernel yet |

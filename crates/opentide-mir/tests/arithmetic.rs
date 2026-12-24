@@ -3,8 +3,8 @@
 //! Verus: out of scope (rule 1): tests
 
 use opentide_mir::{
-    Bits, Operation, Value, absolute, arithmetic, bin, bits, ceil, divide, floor, modulo, power,
-    round, same_key,
+    Bits, Operation, Value, absolute, arithmetic, bin, bits, ceil, divide, floor, list_sum, modulo,
+    power, round, same_key,
 };
 use opentide_semantics::words::{Half, Quotient, Whole};
 
@@ -257,4 +257,37 @@ fn bits_are_of_whole_numbers() {
     assert_eq!(is(Bits::Or, &Value::Str("6".to_owned()), 3), Some(('i', 7)));
     assert_eq!(is(Bits::Xor, &Value::Int(-1), 1), Some(('i', -2)));
     assert_eq!(is(Bits::And, &real(6.5), 3), None);
+}
+
+#[test]
+fn a_sum_does_not_depend_on_its_order() {
+    let of = |all: &[f64]| list_sum(&all.iter().map(|v| real(*v)).collect());
+    assert!(same(&of(&[0.1, 0.2, 0.3]), 0.6));
+    assert!(same(&of(&[1e16, 1.0, -1e16]), 1.0));
+    assert!(same(&of(&[1e308, 1e308, -1e308]), 1e308));
+    assert!(matches!(of(&[1e308, 1e308]), Value::Missing));
+    let mut numbers = Numbers(4242);
+    for _ in 0..200 {
+        let mut all: Vec<f64> = (0..12).map(|_| numbers.double(1.0) / 16.0).collect();
+        let one = of(&all);
+        all.reverse();
+        all.swap(2, 9);
+        assert!(same_key(&one, &of(&all)));
+    }
+    let mixed = |all: Vec<Value>| whole(&list_sum(&all));
+    assert_eq!(
+        mixed(vec![Value::Int(i64::MAX), Value::Int(1), Value::Int(-1)]),
+        Some(('i', i64::MAX))
+    );
+    assert_eq!(
+        mixed(vec![Value::Duration(2), Value::Duration(3)]),
+        Some(('d', 5))
+    );
+    assert_eq!(mixed(vec![Value::Time(2)]), None);
+    assert_eq!(mixed(vec![Value::Int(2), Value::Duration(3)]), None);
+    assert_eq!(
+        mixed(vec![Value::Str("2".to_owned()), Value::Int(3)]),
+        Some(('i', 5))
+    );
+    assert_eq!(mixed(vec![]), None);
 }
