@@ -274,7 +274,7 @@ pub(crate) fn tuning_diagnostics(source: &str, block: Node<'_>) -> Vec<Diagnosti
 
 /// Where the scalar at `path` holds `value` in `source`, all of it: its
 /// span (inside any quotes), its style and where the scalar is. `None`
-/// when the scalar is not that text.
+/// when the scalar is not that text, or its place is not known.
 fn value_span(
     source: &str,
     path: &[&str],
@@ -284,25 +284,20 @@ fn value_span(
     crate::tide::ScalarStyle,
     crate::tide::ScalarPlace,
 )> {
-    let key = crate::tide::yaml_scalar::mapping_keys(source)
+    let key = crate::tide::yaml_keys::mapping_keys(source)
         .into_iter()
         .find(|k| k.path_is(path))?;
-    let at = key.scalar?;
-    let scalar = crate::tide::yaml_scalar::scalar_at(source, at, key.column)?;
+    let scalar = key.read(source)?;
+    let place = key.place(&scalar)?;
     if scalar.text() != value || value.is_empty() {
         return None;
     }
     let first = *scalar.map().first()?;
     let after = scalar.host_end(value.len() - 1)?;
-    let style = crate::tide::ScalarStyle::of(source.get(at..)?.chars().next()?);
     Some((
         opentide_core::ByteSpan::new(first, after),
-        style,
-        crate::tide::ScalarPlace {
-            start: at,
-            end: scalar.end(),
-            indent: key.column,
-        },
+        key.style(source)?,
+        place,
     ))
 }
 

@@ -40,16 +40,13 @@
 //! deploy's own spelling. `cargo test -p opentide-cli --test harfanglab_sigma` holds the rest
 //! equal to the compiler's text.
 //!
-//! A block the model refuses (a missing `field`, a `selections` entry written as a flow
-//! mapping, YAML deploy cannot load) is not assembled: the schema check reports it.
+//! A block the model refuses (a missing `field`, YAML deploy cannot load) is not assembled: the schema check reports it.
 
 use crate::tide::parts;
 use crate::tide::yaml::sigma_number;
-use crate::tide::yaml_scalar::{YamlKey, scalar_at};
+use crate::tide::yaml_keys::YamlKey;
 use crate::tide::yaml_write::{Style, escape_of, key_style_of, style_of};
-use crate::tide::yara::{
-    Builder, Item, chomped, document, escapes_of, find, items, path, value_at,
-};
+use crate::tide::yara::{Builder, Item, escapes_of, find, items, path, value_at};
 use crate::tide::{InjectedQuery, ScalarStyle};
 use opentide_core::tree::{Node, Value};
 use opentide_core::{ByteSpan, Diagnostic, LanguageId};
@@ -139,7 +136,7 @@ struct Ctx {
 struct Assembly<'a> {
     source: &'a str,
     keys: &'a [YamlKey],
-    doc: &'a opentide_core::tree::NodeRef,
+    doc: Node<'a>,
     /// The `sigma` key's byte: where text no field holds points.
     host: usize,
     b: Builder,
@@ -150,7 +147,7 @@ struct Assembly<'a> {
 
 impl Assembly<'_> {
     fn node(&self) -> Node<'_> {
-        self.doc.node()
+        self.doc
     }
 
     /// Text deploy writes, for `ctx`.
@@ -182,13 +179,7 @@ impl Assembly<'_> {
     /// The scalar at `p` as deploy's YAML loader gives it, with its map.
     fn scalar(&self, p: &[&str], written: bool) -> Option<Piece> {
         let key = find(self.keys, p)?;
-        let at = key.scalar?;
-        let scalar = scalar_at(self.source, at, key.column)?;
-        let mut map = scalar.map().to_vec();
-        let text = chomped(self.source, at, scalar);
-        // Chomping's line breaks map to the last byte of the text.
-        let last = map.last().copied().unwrap_or(at);
-        map.resize(text.len(), last);
+        let (text, map) = key.deployed(self.source)?;
         Some(Piece {
             text,
             map,
@@ -199,8 +190,8 @@ impl Assembly<'_> {
 
     /// The string the loaded document holds at `p`, which deploy reads, as a piece: the file's
     /// scalar when it spells that string, else the string with every byte at the nearest key the
-    /// file writes on the path (a value in a flow mapping, an alias), so the document is what
-    /// deploy sends whatever form the YAML takes (#4346). `None` when the value is no string.
+    /// file writes on the path, so the document is what deploy sends whatever form the YAML
+    /// takes (#4346). `None` when the value is no string.
     fn loaded(&self, p: &[&str]) -> Option<Piece> {
         let text = match value_at(self.node(), p)?.value() {
             Value::Str(text) | Value::Datetime(text) => text.to_owned(),
@@ -232,7 +223,7 @@ impl Assembly<'_> {
     fn spelled(&self, p: &[&str], text: String, written: bool) -> Option<Piece> {
         let key = find(self.keys, p)?;
         let at = key.scalar?;
-        let source = scalar_at(self.source, at, key.column)?;
+        let source = key.read(self.source)?;
         let map = if source.text() == text {
             source.map().to_vec()
         } else {
@@ -346,7 +337,6 @@ impl Assembly<'_> {
             let field_path = at_key("field");
             let value_path = at_key("value");
             let modifiers_path = at_key("modifiers");
-            // Every entry is a block mapping the keys read: a flow mapping has none, so no name.
             let name = self.scalar(&at_key("name"), true)?;
             let field = self.scalar(&field_path, true)?;
             let value = match value_at(self.node(), &value_path)?.value() {
@@ -778,13 +768,18 @@ impl Assembly<'_> {
 
 /// HarfangLab's `sigma` block as the Sigma document deploy sends, when `source` has one that
 /// deploy reads: one scalar form of each of its fields, as the model requires them.
-pub(crate) fn assembled_injection(source: &str, keys: &[YamlKey]) -> Option<InjectedQuery> {
+/// `source` loads as `root`.
+pub(crate) fn assembled_injection(
+    source: &str,
+    keys: &[YamlKey],
+    root: Option<Node<'_>>,
+) -> Option<InjectedQuery> {
     let sigma_key = find(keys, &BLOCK)?;
-    let doc = document(source)?;
+    let doc = root?;
     let mut assembly = Assembly {
         source,
         keys,
-        doc: &doc,
+        doc,
         host: sigma_key.key_start,
         b: Builder {
             core: parts::Builder::new(),
@@ -901,7 +896,7 @@ pub(crate) fn tokens_on_assembled(
 mod tests {
     use super::*;
     use crate::tide::remap_span;
-    use crate::tide::yaml_scalar::mapping_keys;
+    use crate::tide::yaml_keys::mapping_keys;
 
     fn rule(block: &str) -> String {
         format!(
@@ -912,7 +907,8 @@ mod tests {
     const BASIC: &str = "      logsource:\n        category: process_creation\n        product: windows\n      selections:\n        - name: selection\n          field: Image\n          modifiers: [endswith]\n          value: '\\whoami.exe'\n        - name: selection\n          field: ParentImage\n          value: cmd.exe\n        - name: filter\n          field: User\n          value: SYSTEM\n      condition: selection and not filter\n      false_positives:\n        - admins\n";
 
     fn assemble(source: &str) -> Option<InjectedQuery> {
-        assembled_injection(source, &mapping_keys(source))
+        let root = crate::tide::yaml::parse(source)?;
+        assembled_injection(source, &mapping_keys(source), Some(root.node()))
     }
 
     /// The source text an inner range maps to.
@@ -1012,20 +1008,30 @@ mod tests {
         assert_eq!(inj.host_map[pipe], source.find("endswith").unwrap());
     }
 
-    /// The scan reads no text for a value under a comment that a tab indents: its token is empty,
-    /// and a range on the value is still one byte of the file.
+    /// #4720: the same block with its mappings in flow form is the same document, each value on
+    /// the bytes that write it.
     #[test]
-    fn a_number_the_scan_reads_no_text_for_maps_onto_one_byte() {
+    fn a_block_in_flow_form_is_assembled_as_the_block_form() {
+        let block = "      logsource:\n        category: c\n        product: p\n      selections:\n        - name: a\n          field: F\n          value: x1\n      condition: a\n";
+        let flow = "      logsource: {category: c, product: p}\n      selections: [{name: a, field: F, value: x1}]\n      condition: a\n";
+        let source = rule(flow);
+        let inj = assemble(&source).unwrap();
+        assert_eq!(inj.inner, assemble(&rule(block)).unwrap().inner);
+        assert_eq!(source_of(&source, &inj, "x1", 0), "x1");
+    }
+
+    /// A value under a comment that a tab indents is on its own byte.
+    #[test]
+    fn a_number_under_a_comment_a_tab_indents_is_on_its_byte() {
         let source = rule(&BASIC.replace(
             "          value: SYSTEM\n",
             "          value:\n            \t# five\n            5\n",
         ));
         let inj = assemble(&source).unwrap();
         let at = inj.inner.find("User: 5").unwrap() + "User: ".len();
-        let tab = source.find('\t').unwrap();
-        assert!(inj.escapes.contains(&ByteSpan::new(tab, tab)));
+        let five = source.find(" 5\n").unwrap() + 1;
         let span = remap_span(&inj, ByteSpan::new(at, at + 1));
-        assert_eq!((span.start, span.end), (tab, tab + 1));
+        assert_eq!((span.start, span.end), (five, five + 1));
     }
 
     /// The block's span runs from its first written byte to its last: deploy's text and the
@@ -1230,8 +1236,6 @@ mod tests {
         assert!(assemble(&rule(missing_field)).is_none());
         let missing_name = "      logsource:\n        category: c\n        product: p\n      selections:\n        - field: F\n          value: x\n      condition: a\n";
         assert!(assemble(&rule(missing_name)).is_none());
-        let flow = "      logsource:\n        category: c\n        product: p\n      selections:\n        - {name: a, field: F, value: x}\n      condition: a\n";
-        assert!(assemble(&rule(flow)).is_none());
         let no_logsource = "      selections:\n        - name: a\n          field: F\n          value: x\n      condition: a\n";
         assert!(assemble(&rule(no_logsource)).is_none());
         let map_value = "      logsource:\n        category: c\n        product: p\n      selections:\n        - name: a\n          field: F\n          value:\n            k: v\n      condition: a\n";
@@ -1389,11 +1393,10 @@ mod tests {
         }
     }
 
-    /// #4346: a reference the file writes in a flow mapping or through an alias is deploy's text,
-    /// every byte of it on the nearest key the file writes on its path; one written as a block
-    /// scalar maps byte for byte.
+    /// #4346, #4720: a reference the file writes in a flow mapping or through an alias is
+    /// deploy's text, on the bytes that write it, as one in block form is.
     #[test]
-    fn a_reference_in_any_yaml_form_is_deploys_text_on_its_nearest_key() {
+    fn a_reference_in_any_yaml_form_is_deploys_text_where_it_is_written() {
         let with = |references: &str| {
             rule(BASIC).replace("response:\n", &format!("{references}response:\n"))
         };
@@ -1405,12 +1408,11 @@ mod tests {
             "{}",
             inj.inner
         );
-        let at = flow.find("public").unwrap();
         assert_eq!(
             source_of(&flow, &inj, "https://a.example/x", 0),
-            &flow[at..=at]
+            "https://a.example/x"
         );
-        // Through an alias: the value's own key.
+        // Through an alias: the anchor's value.
         let alias = with("x: &u https://a.example/y\nreferences:\n  public:\n    1: *u\n");
         let inj = assemble(&alias).unwrap();
         assert!(
@@ -1419,10 +1421,9 @@ mod tests {
             "{}",
             inj.inner
         );
-        let at = alias.find("1: *u").unwrap();
         assert_eq!(
             source_of(&alias, &inj, "https://a.example/y", 0),
-            &alias[at..=at]
+            "https://a.example/y"
         );
         // A block scalar: byte for byte.
         let block = with("references:\n  public:\n    1: https://a.example/z\n");
@@ -1442,7 +1443,7 @@ mod tests {
             let inj = assemble(&with(references)).unwrap();
             assert!(!inj.inner.contains("references:"), "{}", inj.inner);
         }
-        // A metadata date in a flow mapping is its day, on the `metadata` key.
+        // A metadata date in a flow mapping is its day, on the bytes that write it.
         let source = rule(BASIC).replace(
             "metadata:\n  uuid: 0a52f0b5-4a1c-4d38-9d0f-7a3c0a6a1d2e\n  author: Me\n",
             "metadata: {uuid: 0a52f0b5-4a1c-4d38-9d0f-7a3c0a6a1d2e, author: Me, created: 2026-01-01T10:00:00Z}\n",
@@ -1459,7 +1460,7 @@ mod tests {
             "{}",
             inj.inner
         );
-        assert_eq!(source_of(&source, &inj, "2026-01-01", 0), "m");
+        assert_eq!(source_of(&source, &inj, "2026-01-01", 0), "2026-01-01");
     }
 
     #[test]
@@ -1528,5 +1529,44 @@ mod tests {
                 "admins"
             ]
         );
+    }
+
+    /// A fix on an assembled rule goes only over the very text it corrects: not over a value
+    /// written with an escape, and not over the key a value without a place stands on (#4720).
+    #[test]
+    fn a_fix_is_offered_only_over_the_text_it_corrects() {
+        use crate::tide::written_as_read;
+        let source = rule(BASIC);
+        let mut inj = crate::tide::extract_injections(&source).remove(0);
+        let from = inj.inner.find("endswith").unwrap();
+        let at = source.find("endswith").unwrap();
+        let end = "endswith".len();
+        let host = ByteSpan::new(at, at + end);
+        assert!(written_as_read(&source, &inj, (from, from + end), host));
+        // An insertion: before the first character, and after the last.
+        assert!(written_as_read(
+            &source,
+            &inj,
+            (from, from),
+            ByteSpan::new(at, at)
+        ));
+        let last = (from + end, from + end);
+        assert!(written_as_read(
+            &source,
+            &inj,
+            last,
+            ByteSpan::new(at + end, at + end)
+        ));
+        // Every byte on the block's key.
+        let key = source.find("harfanglab").unwrap();
+        inj.host_map.fill(key);
+        let edit = remap_span(&inj, ByteSpan::new(from, from + end));
+        assert!(!written_as_read(&source, &inj, (from, from + end), edit));
+        assert!(!written_as_read(
+            &source,
+            &inj,
+            (from, from),
+            ByteSpan::new(key, key)
+        ));
     }
 }

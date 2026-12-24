@@ -57,7 +57,7 @@ pub const NOT_DRIVEN: &[(&str, &str)] = &[
         "about the workspace: #2777's session target",
     ),
     (
-        "WorkspaceDiagnosticRequest",
+        "WorkspacePull",
         "about the workspace: #2777's session target",
     ),
     ("Analyze", "an `opentide/*` request: #2777's session target"),
@@ -512,20 +512,15 @@ fn resolved(output: &[Value]) -> bool {
 mod tests {
     use super::*;
 
-    /// The request types of the host's dispatch: `.on::<T>`, `.on_fallible::<T>`,
-    /// `.on_retriggered::<T>` and `.on_checked::<custom::T>` in `handlers.rs`.
+    /// The request types of the host's dispatch: `.on::<T>` and
+    /// `.on_refusable::<T>` in `handlers.rs`.
     fn dispatched() -> BTreeSet<String> {
         let path = crate::saved::crate_dir().join("../opentide-lsp/src/handlers.rs");
         let source = std::fs::read_to_string(&path).expect("handlers.rs");
         let mut found = BTreeSet::new();
         for line in source.lines() {
             let line = line.trim_start().trim_start_matches('.');
-            for prefix in [
-                "on::<",
-                "on_fallible::<",
-                "on_retriggered::<",
-                "on_checked::<",
-            ] {
+            for prefix in ["on::<", "on_refusable::<"] {
                 if let Some(rest) = line.strip_prefix(prefix) {
                     let name = rest.split('>').next().unwrap_or_default();
                     found.insert(name.rsplit("::").next().unwrap_or(name).to_string());

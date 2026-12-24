@@ -2173,6 +2173,96 @@ fn sysdig_a_listed_tuning_is_taken_back_by_its_id_name_and_kind() {
     }
 }
 
+/// #4702: a rule its own record lists as displaced is taken back by a rename
+/// and by a deploy with no id, without its marker, by its id and the name it
+/// is listed by. Any other rule of the name stays a clash.
+#[test]
+fn sysdig_a_displaced_rule_is_taken_back_without_its_marker() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    for bound in [true, false] {
+        for (id, name, elsewhere, taken) in [
+            ("50", NEW, None, true),
+            ("51", NEW, None, false),
+            ("50", OLD, None, false),
+            ("50", NEW, Some("50"), false),
+        ] {
+            let stand = Stand::new(&[OLD], &[]);
+            stand.hold(50, NEW, false);
+            stand.hold(42, OLD, false);
+            let case = format!("{bound} {id} {name} {elsewhere:?}");
+            let sent = serde_json::to_vec(&body(NEW, false)).unwrap();
+            let request = if bound {
+                DeployRequest::new("42", Operation::Update, sent)
+                    .with_recorded(Some(Recorded::new(OLD, [7])))
+            } else {
+                DeployRequest::new("", Operation::Create, sent).adopting()
+            }
+            .with_policies(Some(vec!["7".to_owned()]))
+            .marked(
+                "00000000-0000-4000-8099-000000000042",
+                elsewhere.map(str::to_owned).into_iter().collect(),
+            )
+            .with_rules_displaced(vec![(id.to_owned(), Recorded::new(name, [7]))]);
+            let (done, sent) = deploy_with(&stand, |cx| {
+                block_on(deployer.deploy(cx, &request)).unwrap()
+            });
+            if taken {
+                let done = done.unwrap();
+                assert_eq!(done.sysdig().unwrap().id, "50", "{case}: {sent:?}");
+                assert!(!sent.iter().any(|line| line.starts_with("POST")), "{case}");
+                assert!(stand.names(7).as_array().unwrap().contains(&json!(NEW)));
+                assert_eq!(stand.rules().contains(&42), !bound, "{case}");
+            } else {
+                let code = done.unwrap_err().failure.code;
+                assert_eq!(code, "sysdig_rule_name_taken", "{case}");
+                assert!(sent.iter().all(|line| line.starts_with("GET")), "{case}");
+            }
+        }
+    }
+}
+
+/// #4702: a displaced rule taken back leaves the policies its entry records
+/// that the block does not name, every one when the block is disabled in the
+/// same push: found again in them, it would go on running.
+#[test]
+fn sysdig_a_displaced_rule_taken_back_leaves_its_old_policies() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    for (bound, disable) in [(true, true), (false, true), (false, false)] {
+        let case = format!("{bound} {disable}");
+        // 50 runs in 9, which its entry records; the block names 7.
+        let stand = Stand::new(&[OLD], &[NEW, "Another"]);
+        stand.hold(50, NEW, false);
+        stand.hold(42, OLD, false);
+        let sent = serde_json::to_vec(&body(NEW, false)).unwrap();
+        let operation = match (disable, bound) {
+            (true, _) => Operation::Disable,
+            (false, true) => Operation::Update,
+            (false, false) => Operation::Create,
+        };
+        let request = if bound {
+            DeployRequest::new("42", operation, sent).with_recorded(Some(Recorded::new(OLD, [7])))
+        } else {
+            DeployRequest::new("", operation, sent).adopting()
+        }
+        .with_policies(Some(vec!["7".to_owned()]))
+        .marked("00000000-0000-4000-8099-000000000042", Vec::new())
+        .with_rules_displaced(vec![("50".to_owned(), Recorded::new(NEW, [9]))]);
+        let (done, sent) = deploy_with(&stand, |cx| {
+            block_on(deployer.deploy(cx, &request)).unwrap()
+        });
+        let done = done.unwrap();
+        let now = done.sysdig().unwrap();
+        assert_eq!(now.id, "50", "{case}: {sent:?}");
+        assert_eq!(stand.names(9), json!(["Another"]), "{case}: {sent:?}");
+        let joined = stand.names(7).as_array().unwrap().contains(&json!(NEW));
+        assert_eq!(joined, !disable, "{case}");
+        let recorded = if disable { vec![] } else { vec![7] };
+        assert_eq!(now.recorded.policies, recorded, "{case}");
+    }
+}
+
 /// #4534 (sysdig-1.1 1.28): a kept rename taken back while the rule is
 /// disabled takes 42 again and disables it, and retires 43, this change's own
 /// rule, as the enabled one does. 42 is never deleted.
