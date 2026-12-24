@@ -88,6 +88,41 @@ fn a_parse_given_finds_what_the_engine_s_own_parse_finds() {
     assert!(with_blocks > 0);
 }
 
+/// `validate`'s queries check on the document the workspace loaded (#4806)
+/// finds what the check finds in the file's text, whatever ends its lines.
+#[cfg(feature = "queries")]
+#[test]
+fn a_document_s_queries_are_checked_as_its_text_s() {
+    let mut files = Vec::new();
+    yaml_files(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
+        &mut files,
+    );
+    let profiles = opentide_analysis::queries::Profiles::install(
+        &opentide_workspace::MemoryFs::new(),
+        Some(Path::new("/ws")),
+    );
+    let (mut queries, mut findings) = (0, 0);
+    for text in files.iter().filter_map(|f| std::fs::read_to_string(f).ok()) {
+        let unix = text.replace("\r\n", "\n");
+        for text in [
+            format!("\u{feff}{unix}"),
+            unix.replace('\n', "\r\n"),
+            unix.replace('\n', "\r"),
+            unix,
+        ] {
+            let Ok(document) = opentide_core::node::load(&text) else {
+                continue;
+            };
+            let checked = profiles.check_document(&document);
+            assert_eq!(checked, profiles.check_object(document.source()), "{text}");
+            queries += checked.len();
+            findings += checked.iter().map(|q| q.findings.len()).sum::<usize>();
+        }
+    }
+    assert!(queries > 0 && findings > 0, "{queries} {findings}");
+}
+
 /// What the language server shows of a file no editor has open (#4816):
 /// [`analyze`](opentide_analysis::analyze)'s diagnostics, every one, with the
 /// host's parse, without it, and on a text that is not YAML.

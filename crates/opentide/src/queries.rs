@@ -65,7 +65,7 @@ pub(crate) fn with_lint_check<T>(ws: &Workspace, run: impl FnOnce(&dyn LintQuery
 pub(crate) struct Unavailable;
 
 impl QueryCheck for Unavailable {
-    fn check(&self, _: &Workspace, _: &[QueryObject<'_>], _: bool) -> QueryFindings {
+    fn check(&self, _: &Workspace, _: Vec<QueryObject>, _: bool) -> QueryFindings {
         let error =
             opentide_workspace::Diagnostic::error(ENGINE_UNAVAILABLE, ENGINE_UNAVAILABLE_MESSAGE)
                 .suggest(Some(ENGINE_UNAVAILABLE_ADVICE.to_owned()))
@@ -104,7 +104,7 @@ mod tests {
     fn without_the_engines_validate_reports_engine_unavailable_whatever_the_mode() {
         let ws = workspace();
         for as_warnings in [false, true] {
-            let found = QueryCheck::check(&Unavailable, ws.inner(), &[], as_warnings);
+            let found = QueryCheck::check(&Unavailable, ws.inner(), Vec::new(), as_warnings);
             assert!(found.warnings.is_empty());
             assert_eq!(found.queries, 0);
             let [error] = found.errors.as_slice() else {
