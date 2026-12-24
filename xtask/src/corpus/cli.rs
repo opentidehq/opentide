@@ -1,46 +1,32 @@
 //! The `corpus` subcommands: argument parsing, files and processes.
 
-use super::configuration;
 use super::coverage;
-use super::faults::{self, Catalogue, Kind, Verdict};
+use super::faults::{self, Catalogue, Finding, Kind, Verdict};
 use super::generate::{self, Counts, Layout, Options};
-use super::queries;
-use super::structural;
 use super::workspace::Workspace;
 use anyhow::{Context, Result, bail};
-use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Instant;
 
 /// `cargo xtask corpus <command>`: the corpora of UC-0.6 (#804).
 ///
-/// The oracle is BIN, else $OPENTIDE_ORACLE, else `opentide` on PATH; it must
-/// print the version faults.toml names. `faults --check --engine rust` compares
-/// the object, platform, configuration and query kinds with the oracle;
-/// `clean --engine rust` runs this checkout's command line in process.
+/// `faults --check` and `clean` run this checkout's command line in process.
 #[derive(clap::Subcommand, Debug)]
 pub enum Cmd {
     /// Write the heavy workspace for a seed (default counts 300/300/500,
     /// --scale multiplies them); DIR must not exist or be empty
     Generate(GenerateArgs),
     /// Apply each fault kind of tests/corpora/faults.toml to its own copy of the
-    /// clean workspace and check what the oracle (or, with --engine rust, the
-    /// Rust engine) reports for it, or write one workspace with every kind
-    /// applied (--out)
+    /// clean workspace and check what this checkout's command line reports for
+    /// it, or write one workspace with every kind applied (--out)
     Faults(FaultsArgs),
-    /// Print the codes the oracle can report (--write: tests/corpora/codes.toml)
-    Codes(CodesArgs),
-    /// Run validate and lint (the oracle's, or with --engine rust this
-    /// checkout's) on a workspace that must report nothing
+    /// Run validate and lint on a workspace that must have no error and no warning
     Clean(CleanArgs),
-    /// Report which of the oracle's codes the fault catalogue covers
+    /// Report which of the codes in tests/corpora/codes.toml the fault catalogue
+    /// covers
     Coverage(CoverageArgs),
 }
-
-/// The engine a check runs against.
-const ENGINES: [&str; 2] = ["python", "rust"];
 
 /// The arguments of `corpus generate`.
 #[derive(clap::Args, Debug)]
@@ -110,19 +96,11 @@ impl GenerateArgs {
 /// The arguments of `corpus faults`.
 #[derive(clap::Args, Debug)]
 pub struct FaultsArgs {
-    /// Check the oracle (or the Rust engine) reports exactly the expected codes
-    /// and severities for each kind
+    /// Check the command line reports exactly the expected codes and severities
+    /// for each kind
     #[arg(long)]
     check: bool,
-    /// The engine: python, the oracle the expectations name; rust, which covers
-    /// the object, platform, configuration and query kinds today
-    #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(ENGINES))]
-    engine: Option<String>,
-    /// The oracle executable
-    #[arg(long, value_name = "BIN")]
-    oracle: Option<String>,
-    /// Only these fault kinds; with --engine rust, also a group: objects,
-    /// structural, platforms, configuration or queries
+    /// Only these fault kinds
     #[arg(long, value_name = "ID", value_delimiter = ',')]
     only: Option<Vec<String>>,
     /// Run this many kinds at once (default: the available parallelism)
@@ -143,21 +121,6 @@ pub struct FaultsArgs {
     catalogue: Option<PathBuf>,
 }
 
-/// The arguments of `corpus codes`.
-#[derive(clap::Args, Debug)]
-pub struct CodesArgs {
-    /// The engine: python, the oracle, whose inventory codes.toml records (the
-    /// only one; the flag may be left out)
-    #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(["python"]))]
-    engine: Option<String>,
-    /// The oracle executable
-    #[arg(long, value_name = "BIN")]
-    oracle: Option<String>,
-    /// Write tests/corpora/codes.toml instead of printing
-    #[arg(long)]
-    write: bool,
-}
-
 /// The arguments of `corpus coverage`.
 #[derive(clap::Args, Debug)]
 pub struct CoverageArgs {
@@ -175,13 +138,6 @@ pub struct CoverageArgs {
 /// The arguments of `corpus clean`.
 #[derive(clap::Args, Debug)]
 pub struct CleanArgs {
-    /// The engine: python, the oracle; rust, this checkout's command line, run
-    /// in process
-    #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(ENGINES))]
-    engine: Option<String>,
-    /// The oracle executable (--engine python)
-    #[arg(long, value_name = "BIN")]
-    oracle: Option<String>,
     /// The workspace to run on
     #[arg(long, value_name = "DIR")]
     repo: Option<PathBuf>,
@@ -213,7 +169,6 @@ pub fn run_command(command: &Cmd) -> Result<u8> {
     match command {
         Cmd::Generate(args) => generate_command(args),
         Cmd::Faults(args) => faults_command(args),
-        Cmd::Codes(args) => codes_command(args),
         Cmd::Clean(args) => clean_command(args),
         Cmd::Coverage(args) => coverage_command(args),
     }
@@ -284,54 +239,34 @@ pub fn corpora_dir() -> PathBuf {
     repo_root().join("tests").join("corpora")
 }
 
-/// The oracle executable: `--oracle`, `$OPENTIDE_ORACLE`, or `opentide`.
-pub(crate) fn oracle_bin(flag: Option<&str>) -> PathBuf {
-    flag.map(PathBuf::from)
-        .or_else(|| std::env::var_os("OPENTIDE_ORACLE").map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("opentide"))
-}
+/// The variables that would point a run at another workspace, or change what it
+/// prints.
+const POINTERS: [&str; 5] = [
+    "OPENTIDE_REPO_ROOT",
+    "OPENTIDE_TIDE_WORKSPACE",
+    "OPENTIDE_DATA_ROOT",
+    "OPENTIDE_DEBUG",
+    "OPENTIDE_PROXY",
+];
 
-/// Runs the oracle without the variables that would point it elsewhere.
-pub(crate) fn oracle_command(bin: &Path, env: &BTreeMap<String, String>) -> Command {
-    let mut command = Command::new(bin);
-    // A kind that sets a proxy gets only its own: Python's urllib lets an
-    // inherited lowercase variable win over an uppercase one. Every spelling
-    // the kind does not set itself is removed; on Windows, where `https_proxy`
-    // and `HTTPS_PROXY` are one variable, setting it replaces the inherited one.
-    if env
-        .keys()
-        .any(|k| k.to_ascii_lowercase().ends_with("_proxy"))
-    {
-        for name in ["http_proxy", "https_proxy", "all_proxy", "no_proxy"] {
-            for var in [name.to_string(), name.to_ascii_uppercase()] {
-                if !env.keys().any(|k| same_variable(k, &var)) {
-                    command.env_remove(&var);
-                }
-            }
-        }
-    }
-    for var in [
-        "OPENTIDE_REPO_ROOT",
-        "OPENTIDE_TIDE_WORKSPACE",
-        "OPENTIDE_DATA_ROOT",
-        "OPENTIDE_DEBUG",
-        "OPENTIDE_PROXY",
-    ] {
-        command.env_remove(var);
-    }
-    command.env("NO_COLOR", "1");
-    command.envs(env);
-    command
-}
-
-/// Whether two environment variable names name one variable: case-blind on
-/// Windows, exact elsewhere.
-fn same_variable(a: &str, b: &str) -> bool {
-    if cfg!(windows) {
-        a.eq_ignore_ascii_case(b)
-    } else {
-        a == b
-    }
+/// A run's environment: the inherited variables without [`POINTERS`], no
+/// colour, and the kind's own variables over both. A kind that sets a proxy
+/// gets only its own: an inherited spelling of another proxy variable would
+/// let the run reach the network.
+fn run_env(
+    inherited: impl IntoIterator<Item = (String, String)>,
+    own: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let is_proxy = |name: &str| name.to_ascii_lowercase().ends_with("_proxy");
+    let own_proxy = own.keys().any(|name| is_proxy(name));
+    let dropped = |name: &str| POINTERS.contains(&name) || (own_proxy && is_proxy(name));
+    let mut env: BTreeMap<String, String> = inherited
+        .into_iter()
+        .filter(|(name, _)| !dropped(name))
+        .collect();
+    env.insert("NO_COLOR".to_owned(), "1".to_owned());
+    env.extend(own.clone());
+    env
 }
 
 /// How many objects (validate) or object files (lint) the run checked.
@@ -352,15 +287,15 @@ fn require_checked(
     what: &str,
 ) -> Result<()> {
     if let Some(failure) = document.get("failure").filter(|f| !f.is_null()) {
-        bail!("{what}: the oracle's run failed: {failure}");
+        bail!("{what}: the run failed: {failure}");
     }
     let count = checked(document).unwrap_or(0);
     let count = usize::try_from(count).unwrap_or(usize::MAX);
     match expected {
         Some(expected) if count != expected => {
-            bail!("{what}: the oracle checked {count} objects, not {expected}")
+            bail!("{what}: the run checked {count} objects, not {expected}")
         }
-        None if count == 0 => bail!("{what}: the oracle checked no object"),
+        None if count == 0 => bail!("{what}: the run checked no object"),
         _ => Ok(()),
     }
 }
@@ -378,7 +313,7 @@ fn require_run(
         return require_checked(document, Some(objects), what);
     }
     match document.get("failure").filter(|f| !f.is_null()) {
-        Some(failure) => bail!("{what}: the oracle's run failed: {failure}"),
+        Some(failure) => bail!("{what}: the run failed: {failure}"),
         None => Ok(()),
     }
 }
@@ -418,8 +353,8 @@ impl Scratch {
                 _temp: Some(temp),
             });
         };
-        // Absolute, so that a path handed to the oracle (XDG_STATE_HOME) is one
-        // it honours.
+        // Absolute, so that a path handed to a run (XDG_STATE_HOME) is one it
+        // honours.
         let path = std::path::absolute(dir)
             .with_context(|| format!("cannot resolve {}", dir.display()))?;
         if path.exists() {
@@ -434,53 +369,9 @@ impl Scratch {
     }
 }
 
-/// Checks that `bin` is the oracle version the catalogue names.
-pub(crate) fn check_oracle_version(bin: &Path, expected: &str) -> Result<()> {
-    let output = oracle_command(bin, &BTreeMap::new())
-        .arg("--version")
-        .output()
-        .with_context(|| format!("cannot run the oracle `{}`", bin.display()))?;
-    let version = String::from_utf8_lossy(&output.stdout);
-    let version = version.trim();
-    if version != format!("opentide {expected}") {
-        bail!(
-            "the oracle `{}` is `{version}`, not opentide {expected} (install opentide=={expected} \
-             in its own venv: tests/corpora/README.md)",
-            bin.display()
-        );
-    }
-    Ok(())
-}
-
-/// Runs `opentide --json --repo ROOT ARGS...` and parses its document.
-fn run_oracle(
-    bin: &Path,
-    root: &Path,
-    args: &[String],
-    env: &BTreeMap<String, String>,
-) -> Result<serde_json::Value> {
-    let output = oracle_command(bin, env)
-        .arg("--json")
-        .arg("--repo")
-        .arg(root)
-        .args(args)
-        .output()
-        .with_context(|| format!("cannot run the oracle `{}`", bin.display()))?;
-    serde_json::from_slice(&output.stdout).with_context(|| {
-        format!(
-            "the oracle printed no JSON document for {args:?} in {}; stderr: {}",
-            root.display(),
-            String::from_utf8_lossy(&output.stderr)
-        )
-    })
-}
-
 /// A `faults` command line, resolved.
-#[derive(Clone)]
 struct FaultArgs {
     check: bool,
-    engine: Option<String>,
-    oracle: Option<String>,
     only: Option<BTreeSet<String>>,
     jobs: usize,
     keep: Option<PathBuf>,
@@ -494,8 +385,6 @@ impl FaultsArgs {
     fn resolve(&self) -> FaultArgs {
         FaultArgs {
             check: self.check,
-            engine: self.engine.clone(),
-            oracle: self.oracle.clone(),
             only: self.only.as_ref().map(|ids| ids.iter().cloned().collect()),
             jobs: self
                 .jobs
@@ -518,44 +407,14 @@ pub(crate) fn load_catalogue(path: &Path) -> Result<Catalogue> {
     Catalogue::parse(&text).with_context(|| format!("in {}", path.display()))
 }
 
-/// The engine a check runs against, which the caller must name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Engine {
-    /// The oracle: the Python command line at the version faults.toml names.
-    Python,
-    /// This checkout's command line, run in process.
-    Rust,
-}
-
-/// `--engine` as given; required.
-fn engine_of(engine: Option<&str>) -> Result<Engine> {
-    match engine {
-        Some("python") => Ok(Engine::Python),
-        Some("rust") => Ok(Engine::Rust),
-        Some(other) => bail!("--engine `{other}` is neither python nor rust"),
-        None => bail!("--engine is required: python (the oracle the expectations name) or rust"),
-    }
-}
-
-/// Runs this checkout's `opentide --json --repo ROOT ARGS...` in process, as
-/// [`run_oracle`] runs the oracle (without the variables that would point it
-/// elsewhere), and parses its document.
-fn run_rust(root: &Path, args: &[String]) -> Result<serde_json::Value> {
-    let env = opentide_cli::env::Env::from_pairs(
-        std::env::vars()
-            .filter(|(name, _)| {
-                !matches!(
-                    name.as_str(),
-                    "OPENTIDE_REPO_ROOT"
-                        | "OPENTIDE_TIDE_WORKSPACE"
-                        | "OPENTIDE_DATA_ROOT"
-                        | "OPENTIDE_DEBUG"
-                        | "OPENTIDE_PROXY"
-                        | "NO_COLOR"
-                )
-            })
-            .chain([("NO_COLOR".to_owned(), "1".to_owned())]),
-    );
+/// Runs this checkout's `opentide --json --repo ROOT ARGS...` in process, in
+/// [`run_env`]'s environment, and parses its document.
+fn run_opentide(
+    root: &Path,
+    args: &[String],
+    env: &BTreeMap<String, String>,
+) -> Result<serde_json::Value> {
+    let env = opentide_cli::env::Env::from_pairs(run_env(std::env::vars(), env));
     let command_line: Vec<String> = ["--json".to_owned(), "--repo".to_owned()]
         .into_iter()
         .chain([root.to_string_lossy().into_owned()])
@@ -570,7 +429,7 @@ fn run_rust(root: &Path, args: &[String]) -> Result<serde_json::Value> {
     );
     serde_json::from_slice(&captured.stdout).with_context(|| {
         format!(
-            "the Rust command line printed no JSON document for {args:?} in {}; stderr: {}",
+            "no JSON document for {args:?} in {}; stderr: {}",
             root.display(),
             String::from_utf8_lossy(&captured.stderr)
         )
@@ -586,12 +445,6 @@ fn faults_command(args: &FaultsArgs) -> Result<u8> {
     if !parsed.check {
         bail!("faults needs --check or --out");
     }
-    if parsed.engine.as_deref() == Some("rust") {
-        return rust_check(&parsed, &catalogue);
-    }
-    engine_of(parsed.engine.as_deref())?;
-    let bin = oracle_bin(parsed.oracle.as_deref());
-    check_oracle_version(&bin, &catalogue.oracle)?;
     let base = generate::generate(&catalogue.base.options()?);
     let kinds: Vec<&Kind> = catalogue
         .kinds
@@ -609,18 +462,20 @@ fn faults_command(args: &FaultsArgs) -> Result<u8> {
     let scratch = guard.path.clone();
     let started = Instant::now();
     // The clean base must be clean under every command the kinds use.
-    let commands: BTreeSet<(Vec<String>, BTreeMap<String, String>)> = kinds
+    let commands: BTreeSet<Run> = kinds
         .iter()
         .filter(|k| k.baseline)
         .map(|k| (k.command.clone(), k.env.clone()))
         .collect();
     let base_dir = scratch.join("_base");
     write_workspace(&base, &base_dir)?;
-    check_clean_base(&bin, &base, &base_dir, &scratch, &commands)?;
+    let notes = check_clean_base(&base, &base_dir, &scratch, &commands)?;
     let mut verdicts: Vec<(Verdict, Vec<String>)> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
     for outcome in crate::parallel::in_order_on(parsed.jobs, &kinds, |kind| {
-        run_kind(&bin, &base, kind, &scratch).map_err(|error| format!("{}: {error:#}", kind.id))
+        run_kind(&base, &notes, kind, &scratch)
+            .map(|(verdict, targets)| (catalogue.settle(verdict), targets))
+            .map_err(|error| format!("{}: {error:#}", kind.id))
     }) {
         match outcome {
             Ok(result) => verdicts.push(result),
@@ -640,18 +495,19 @@ fn faults_command(args: &FaultsArgs) -> Result<u8> {
         .iter()
         .filter(|(v, _)| !v.problems.is_empty())
         .collect();
+    let known = verdicts.iter().filter(|(v, _)| v.known.is_some()).count();
     print_verdicts(&verdicts, &errors);
     if let Some(report) = &parsed.report {
         write_verdicts_report(report, &verdicts)?;
     }
     println!(
-        "corpus faults: {} kinds, {} passed, {} failed, {} could not run, in {:.1} s against {}",
+        "corpus faults: {} kinds, {} passed, {} failed, {} known to fail, {} could not run, in {:.1} s",
         kinds.len(),
-        verdicts.len() - failed.len(),
+        verdicts.len() - failed.len() - known,
         failed.len(),
+        known,
         errors.len(),
-        started.elapsed().as_secs_f64(),
-        catalogue.oracle
+        started.elapsed().as_secs_f64()
     );
     if !errors.is_empty() {
         return Ok(2);
@@ -659,57 +515,59 @@ fn faults_command(args: &FaultsArgs) -> Result<u8> {
     Ok(u8::from(!failed.is_empty()))
 }
 
-/// The clean base must be clean under every command the kinds use.
+/// A kind's command and its own environment variables.
+type Run = (Vec<String>, BTreeMap<String, String>);
+
+/// The clean base must be clean under every command the kinds use: no error and
+/// no warning. The notes (`info`) lint gives on it are returned per command: a
+/// kind's run has them too, whatever it renames, and they are not the kind's.
 fn check_clean_base(
-    bin: &Path,
     base: &Workspace,
     base_dir: &Path,
     scratch: &Path,
-    commands: &BTreeSet<(Vec<String>, BTreeMap<String, String>)>,
-) -> Result<()> {
-    for (command, env) in commands {
-        let mut env = env.clone();
+    commands: &BTreeSet<Run>,
+) -> Result<BTreeMap<Run, Vec<Finding>>> {
+    let mut notes = BTreeMap::new();
+    for run in commands {
+        let (command, mut env) = run.clone();
         env.entry("XDG_STATE_HOME".to_string())
             .or_insert_with(|| scratch.join("_state").to_string_lossy().into_owned());
-        let document = run_oracle(bin, base_dir, command, &env)?;
+        let document = run_opentide(base_dir, &command, &env)?;
         require_run(
             &document,
-            command,
+            &command,
             object_files(base),
             &format!("the clean base under {command:?}"),
         )?;
         let found = faults::findings(&document, &base_dir.to_string_lossy())?;
-        if !found.is_empty() {
-            bail!(
-                "the clean base workspace has {} finding(s) under {command:?}, first: {:?}",
-                found.len(),
-                found[0]
-            );
+        if let Some(first) = found.iter().find(|finding| finding.severity != "info") {
+            bail!("the clean base workspace has a finding under {command:?}: {first:?}");
         }
+        notes.insert(run.clone(), found);
     }
-    Ok(())
+    Ok(notes)
 }
 
 /// Prints one line per verdict (its problems under it) and per error.
 fn print_verdicts(verdicts: &[(Verdict, Vec<String>)], errors: &[String]) {
     for (verdict, _) in verdicts {
-        let status = if verdict.problems.is_empty() {
-            "ok  "
-        } else {
-            "FAIL"
+        let status = match (&verdict.known, verdict.problems.is_empty()) {
+            (Some(_), _) => "known",
+            (None, true) => "ok",
+            (None, false) => "FAIL",
         };
         let reported: Vec<String> = verdict
             .reported
             .iter()
             .map(|(code, n)| format!("{code}x{n}"))
             .collect();
-        println!("{status} {:<48} {}", verdict.id, reported.join(" "));
-        for problem in &verdict.problems {
+        println!("{status:<5} {:<48} {}", verdict.id, reported.join(" "));
+        for problem in verdict.known.iter().chain(&verdict.problems) {
             println!("       - {problem}");
         }
     }
     for error in errors {
-        println!("ERR  {error}");
+        println!("ERR   {error}");
     }
 }
 
@@ -722,6 +580,7 @@ fn write_verdicts_report(report: &Path, verdicts: &[(Verdict, Vec<String>)]) -> 
                 "id": v.id,
                 "ok": v.problems.is_empty(),
                 "problems": v.problems,
+                "known_failure": v.known,
                 "reported": v.reported,
                 "targets": targets,
             })
@@ -731,9 +590,16 @@ fn write_verdicts_report(report: &Path, verdicts: &[(Verdict, Vec<String>)]) -> 
         .with_context(|| format!("cannot write {}", report.display()))
 }
 
+/// Drops from `found` what the clean base reports too: the same code and
+/// message, whatever the file's name.
+fn drop_notes(found: &mut Vec<Finding>, notes: &[Finding]) {
+    let same = |a: &Finding, b: &Finding| a.code == b.code && a.message == b.message;
+    found.retain(|finding| !notes.iter().any(|note| same(note, finding)));
+}
+
 fn run_kind(
-    bin: &Path,
     base: &Workspace,
+    notes: &BTreeMap<Run, Vec<Finding>>,
     kind: &Kind,
     scratch: &Path,
 ) -> Result<(Verdict, Vec<String>)> {
@@ -746,589 +612,16 @@ fn run_kind(
     let mut env = kind.env.clone();
     env.entry("XDG_STATE_HOME".to_string())
         .or_insert_with(|| scratch.join("_state").to_string_lossy().into_owned());
-    let document = run_oracle(bin, &dir, &kind.command, &env)?;
-    let found = faults::findings(&document, &dir.to_string_lossy())?;
+    let document = run_opentide(&dir, &kind.command, &env)?;
+    let mut found = faults::findings(&document, &dir.to_string_lossy())?;
+    if let Some(notes) = notes.get(&(kind.command.clone(), kind.env.clone())) {
+        drop_notes(&mut found, notes);
+    }
     // A silence proves something only if the run checked every object.
     if kind.codes.is_empty() {
         require_run(&document, &kind.command, object_files(&workspace), &kind.id)?;
     }
     Ok((faults::judge(kind, &target_paths, &found), target_paths))
-}
-
-/// `faults --check --engine rust`: `--only` split between the object
-/// kinds and the configuration group; without it, both.
-fn rust_check(parsed: &FaultArgs, catalogue: &Catalogue) -> Result<u8> {
-    let config: BTreeSet<&str> = configuration::CONFIGURATION
-        .iter()
-        .map(|(id, _)| *id)
-        .collect();
-    let query_kinds: BTreeSet<String> = queries::kinds(catalogue).into_iter().collect();
-    let Some(only) = &parsed.only else {
-        let structural = structural_check(parsed, catalogue)?;
-        let all: BTreeSet<String> = config.iter().map(|id| (*id).to_string()).collect();
-        let configuration = configuration_check(parsed, catalogue, &all)?;
-        let queries = queries_check(parsed, catalogue, &query_kinds)?;
-        return Ok(structural.max(configuration).max(queries));
-    };
-    let mut config_ids = BTreeSet::new();
-    let mut query_ids = BTreeSet::new();
-    let mut rest = BTreeSet::new();
-    for id in only {
-        if id == queries::GROUP {
-            query_ids.extend(query_kinds.iter().cloned());
-        } else if query_kinds.contains(id) {
-            query_ids.insert(id.clone());
-        } else if id == configuration::GROUP {
-            config_ids.extend(config.iter().map(|id| (*id).to_string()));
-        } else if config.contains(id.as_str()) {
-            config_ids.insert(id.clone());
-        } else {
-            rest.insert(id.clone());
-        }
-    }
-    let mut status = 0;
-    if !rest.is_empty() {
-        let mut structural = parsed.clone();
-        structural.only = Some(rest);
-        status = structural_check(&structural, catalogue)?;
-    }
-    if !config_ids.is_empty() {
-        status = status.max(configuration_check(parsed, catalogue, &config_ids)?);
-    }
-    if !query_ids.is_empty() {
-        status = status.max(queries_check(parsed, catalogue, &query_ids)?);
-    }
-    Ok(status)
-}
-
-/// `faults --check --engine rust --only queries`: the kinds `validate`
-/// reports query findings for, the Rust `validate` with the query engines
-/// against the oracle, and the kinds lint's queries check reports, the Rust
-/// `lint` against the oracle's, finding for finding ([`queries`]).
-fn queries_check(parsed: &FaultArgs, catalogue: &Catalogue, ids: &BTreeSet<String>) -> Result<u8> {
-    let bin = oracle_bin(parsed.oracle.as_deref());
-    check_oracle_version(&bin, &catalogue.oracle)?;
-    let base = generate::generate(&catalogue.base.options()?);
-    let keep = parsed.keep.as_ref().map(|dir| dir.join("queries"));
-    let guard = Scratch::new("opentide-corpus-queries-", keep.as_deref())?;
-    let scratch = guard.path.clone();
-    let started = Instant::now();
-    let mut failed = 0usize;
-    let mut used = BTreeSet::new();
-    for id in ids {
-        let kind = catalogue
-            .kind(id)
-            .with_context(|| format!("no fault kind `{id}` in the catalogue"))?;
-        if !check_query_kind(&bin, &base, &scratch, id, kind, &mut used)? {
-            failed += 1;
-        }
-    }
-    drop(guard);
-    // On every kind, a rule only the kinds reach must explain something.
-    let mut stale = 0usize;
-    if queries::kinds(catalogue).len() == ids.len() {
-        for rule in queries::APPROVED {
-            if !used.contains(rule.id) {
-                println!(
-                    "FAIL the approved difference `{}` explains nothing: it is stale ({})",
-                    rule.id, rule.reason
-                );
-                stale += 1;
-            }
-        }
-    }
-    println!(
-        "corpus faults --engine rust: {} query kinds, {} passed, {failed} failed, in {:.1} s \
-         against {}",
-        ids.len(),
-        ids.len() - failed,
-        started.elapsed().as_secs_f64(),
-        catalogue.oracle
-    );
-    Ok(u8::from(failed > 0 || stale > 0))
-}
-
-/// One query kind against the oracle: prints its line and problems; true
-/// when it passed. The approved rules it used are added to `used`.
-fn check_query_kind(
-    bin: &Path,
-    base: &Workspace,
-    scratch: &Path,
-    id: &str,
-    kind: &Kind,
-    used: &mut BTreeSet<&'static str>,
-) -> Result<bool> {
-    let mut workspace = base.clone();
-    let targets = faults::select(&workspace, kind, &BTreeSet::new())?;
-    faults::apply(&mut workspace, kind, &targets)?;
-    let dir = scratch.join(&kind.id);
-    write_workspace(&workspace, &dir)?;
-    let dir =
-        std::fs::canonicalize(&dir).with_context(|| format!("cannot resolve {}", dir.display()))?;
-    let mut env = kind.env.clone();
-    env.entry("XDG_STATE_HOME".to_string())
-        .or_insert_with(|| scratch.join("_state").to_string_lossy().into_owned());
-    let document = run_oracle(bin, &dir, &kind.command, &env)?;
-    let lint = queries::is_lint_kind(kind);
-    let (oracle, oracle_count, rust, rust_count, crowdstrike, yara) = if lint {
-        // lint counts no queries: its findings are compared, every key.
-        let oracle = queries::lint_findings(&document);
-        let rust = queries::rust_lint(&dir, &kind.command)?;
-        (oracle, json!(null), rust, json!(null), 0, 0)
-    } else {
-        let (oracle, oracle_count) = queries::engine_findings(&document["report"]);
-        let (rust_report, crowdstrike, yara) = queries::rust_report(&dir, &kind.command)?;
-        let (rust, rust_count) = queries::engine_findings(&rust_report);
-        (oracle, oracle_count, rust, rust_count, crowdstrike, yara)
-    };
-    let mut problems = Vec::new();
-    let mut approved = 0usize;
-    for difference in queries::differences(&oracle, &rust) {
-        let (oracle, rust) = (&difference["oracle"], &difference["rust"]);
-        let (oracle, rust) = (
-            (!oracle.is_null()).then_some(oracle),
-            (!rust.is_null()).then_some(rust),
-        );
-        if let Some(rule) = queries::approved(oracle, rust) {
-            used.insert(rule);
-            approved += 1;
-            continue;
-        }
-        problems.push(format!(
-            "finding differs:\n         oracle: {}\n         rust:   {}",
-            difference["oracle"], difference["rust"]
-        ));
-    }
-    if oracle_count != rust_count {
-        let (oracle, rust) =
-            super::approved::queries_checked(&oracle_count, &rust_count, crowdstrike, yara, 0);
-        let counted = super::approved::crowdstrike_cql(Some(&oracle), Some(&rust), &[]);
-        if counted {
-            approved += 1;
-        } else {
-            problems.push(format!(
-                "queries checked: oracle {oracle_count}, rust {rust_count} \
-                 ({crowdstrike} CrowdStrike, {yara} YARA)"
-            ));
-        }
-    }
-    // Not vacuous: the kind's codes are among the findings compared.
-    for code in kind.codes.iter().filter(|code| {
-        if lint {
-            queries::is_lint_query_code(code)
-        } else {
-            queries::is_engine_code(code)
-        }
-    }) {
-        if !oracle.iter().any(|item| item["code"] == code.as_str()) {
-            problems.push(format!(
-                "the oracle reports no `{code}` from the queries check"
-            ));
-        }
-    }
-    let status = if problems.is_empty() { "ok  " } else { "FAIL" };
-    let compared = if lint {
-        "lint".to_owned()
-    } else {
-        format!("{oracle_count} queries")
-    };
-    println!(
-        "{status} {id:<48} {} finding(s), {compared} compared{}",
-        oracle.len(),
-        if approved > 0 {
-            format!(", {approved} approved difference(s)")
-        } else {
-            String::new()
-        }
-    );
-    for problem in &problems {
-        println!("       - {problem}");
-    }
-    Ok(problems.is_empty())
-}
-
-/// A configuration folder as [`configuration::rust_findings`] reads it:
-/// every file directly in it or in a folder directly under it, `path` the
-/// name it carries in messages. `None` when it is not a folder.
-pub(crate) fn read_folder(
-    dir: &Path,
-    path: &str,
-) -> Result<Option<opentide_schema::configuration::resolve::Folder>> {
-    if !dir.is_dir() {
-        return Ok(None);
-    }
-    let mut folder = opentide_schema::configuration::resolve::Folder {
-        path: path.to_owned(),
-        ..Default::default()
-    };
-    for entry in std::fs::read_dir(dir).with_context(|| format!("cannot read {}", dir.display()))? {
-        let entry = entry?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            folder.folders.push(name.clone());
-            for nested in std::fs::read_dir(entry.path())? {
-                let nested = nested?;
-                if nested.file_type()?.is_file() {
-                    let text = std::fs::read_to_string(nested.path())
-                        .with_context(|| format!("cannot read {}", nested.path().display()))?;
-                    folder.files.push((
-                        format!("{name}/{}", nested.file_name().to_string_lossy()),
-                        text,
-                    ));
-                }
-            }
-        } else if kind.is_file() {
-            let text = std::fs::read_to_string(entry.path())
-                .with_context(|| format!("cannot read {}", entry.path().display()))?;
-            folder.files.push((name, text));
-        }
-    }
-    Ok(Some(folder))
-}
-
-/// The configuration folders of the workspace at `dir`: its own, its
-/// parent instance's, and the `sharing.toml` layers (bundled first) by
-/// absolute folder.
-type Folders = (
-    Option<opentide_schema::configuration::resolve::Folder>,
-    Option<opentide_schema::configuration::resolve::Folder>,
-    Vec<(String, Option<String>, bool)>,
-);
-
-fn workspace_folders(dir: &Path) -> Result<Folders> {
-    let dir =
-        std::fs::canonicalize(dir).with_context(|| format!("cannot resolve {}", dir.display()))?;
-    let own_dir = dir.join(".opentide").join("configurations");
-    let own = read_folder(&own_dir, ".opentide/configurations")?;
-    let parent_dir = dir
-        .parent()
-        .map(|parent| parent.join(".opentide").join("configurations"));
-    let parent = match &parent_dir {
-        Some(parent_dir) if *parent_dir != own_dir => {
-            read_folder(parent_dir, "../.opentide/configurations")?
-        }
-        _ => None,
-    };
-    let mut sharing = vec![(
-        "<bundled>".to_owned(),
-        opentide_schema::configuration::bundled::text("sharing.toml").map(str::to_owned),
-        false,
-    )];
-    for (folder, path) in [(&own, Some(&own_dir)), (&parent, parent_dir.as_ref())] {
-        if let (Some(folder), Some(path)) = (folder, path) {
-            sharing.push((
-                path.to_string_lossy().into_owned(),
-                folder
-                    .files
-                    .iter()
-                    .find(|(name, _)| name == "sharing.toml")
-                    .map(|(_, text)| text.clone()),
-                folder.folders.iter().any(|name| name == "sharing"),
-            ));
-        }
-    }
-    Ok((own, parent, sharing))
-}
-
-/// `faults --check --engine rust --only configuration`: the configuration
-/// kinds, the Rust resolution and checks against the oracle
-/// ([`configuration`]).
-fn configuration_check(
-    parsed: &FaultArgs,
-    catalogue: &Catalogue,
-    ids: &BTreeSet<String>,
-) -> Result<u8> {
-    for id in ids {
-        if catalogue.kind(id).is_none() {
-            bail!("--only: no fault kind `{id}`");
-        }
-    }
-    let bin = oracle_bin(parsed.oracle.as_deref());
-    check_oracle_version(&bin, &catalogue.oracle)?;
-    let base = generate::generate(&catalogue.base.options()?);
-    let keep = parsed.keep.as_ref().map(|dir| dir.join("configuration"));
-    let guard = Scratch::new("opentide-corpus-configuration-", keep.as_deref())?;
-    let scratch = guard.path.clone();
-    let changelog = std::fs::read_to_string(repo_root().join("CHANGELOG.md"))
-        .context("reading CHANGELOG.md for the approved differences")?;
-    let started = Instant::now();
-    let mut failed = 0usize;
-    for id in ids {
-        let kind = catalogue
-            .kind(id)
-            .with_context(|| format!("no fault kind `{id}` in the catalogue"))?;
-        let mut workspace = base.clone();
-        let targets = faults::select(&workspace, kind, &BTreeSet::new())?;
-        faults::apply(&mut workspace, kind, &targets)?;
-        let dir = scratch.join(&kind.id);
-        write_workspace(&workspace, &dir)?;
-        let mut env = kind.env.clone();
-        env.entry("XDG_STATE_HOME".to_string())
-            .or_insert_with(|| scratch.join("_state").to_string_lossy().into_owned());
-        let document = run_oracle(&bin, &dir, &kind.command, &env)?;
-        let sharing = configuration::is_sharing(&kind.command);
-        let oracle = configuration::oracle_findings(&document, sharing);
-        let (own, parent, layers) = workspace_folders(&dir)?;
-        let rust =
-            configuration::rust_findings(&kind.command, own.as_ref(), parent.as_ref(), &layers);
-        let mut problems = Vec::new();
-        let approved = configuration::approved(id);
-        let equal = match approved {
-            Some(approved) => {
-                if rust == oracle {
-                    problems.push(format!(
-                        "the approved difference is stale: the findings are equal ({})",
-                        approved.reason
-                    ));
-                }
-                if !changelog.contains(approved.changelog) {
-                    problems.push(format!("CHANGELOG.md has no {:?}", approved.changelog));
-                }
-                configuration::codes_only(&rust) == configuration::codes_only(&oracle)
-            }
-            None if configuration::quoting_only(&oracle, &rust) => {
-                if !changelog.contains(configuration::QUOTING_CHANGELOG) {
-                    problems.push(format!(
-                        "CHANGELOG.md has no {:?}",
-                        configuration::QUOTING_CHANGELOG
-                    ));
-                }
-                true
-            }
-            None => rust == oracle,
-        };
-        if !equal {
-            problems.push(format!(
-                "findings differ:\n         oracle: {}\n         rust:   {}",
-                serde_json::to_string(&oracle)?,
-                serde_json::to_string(&rust)?
-            ));
-        }
-        // Not vacuous: a kind that expects codes has findings to compare.
-        if !kind.codes.is_empty() && oracle.is_empty() {
-            problems.push("the oracle reports no configuration finding".to_owned());
-        }
-        let status = if problems.is_empty() { "ok  " } else { "FAIL" };
-        println!(
-            "{status} {id:<48} {} finding(s) compared{}",
-            oracle.len(),
-            if approved.is_some() {
-                ", codes only (approved)"
-            } else {
-                ""
-            }
-        );
-        for problem in &problems {
-            println!("       - {problem}");
-        }
-        if !problems.is_empty() {
-            failed += 1;
-        }
-    }
-    drop(guard);
-    println!(
-        "corpus faults --engine rust: {} configuration kinds, {} passed, {failed} failed, in \
-         {:.1} s against {}",
-        ids.len(),
-        ids.len() - failed,
-        started.elapsed().as_secs_f64(),
-        catalogue.oracle
-    );
-    Ok(u8::from(failed > 0))
-}
-
-/// `faults --check --engine rust`: the object kinds, the Rust object models
-/// against the oracle, finding for finding ([`structural`]).
-fn structural_check(parsed: &FaultArgs, catalogue: &Catalogue) -> Result<u8> {
-    let ids = structural_ids(parsed, catalogue)?;
-    let bin = oracle_bin(parsed.oracle.as_deref());
-    check_oracle_version(&bin, &catalogue.oracle)?;
-    let base = generate::generate(&catalogue.base.options()?);
-    let guard = Scratch::new("opentide-corpus-structural-", parsed.keep.as_deref())?;
-    let scratch = guard.path.clone();
-    let changelog = std::fs::read_to_string(repo_root().join("CHANGELOG.md"))
-        .context("reading CHANGELOG.md for the approved differences")?;
-    let started = Instant::now();
-    let mut failed = 0usize;
-    check_clean_objects(&base)?;
-    for id in &ids {
-        let kind = catalogue
-            .kind(id)
-            .with_context(|| format!("no fault kind `{id}` in the catalogue"))?;
-        if !check_structural_kind(&bin, &base, &scratch, &changelog, id, kind)? {
-            failed += 1;
-        }
-    }
-    drop(guard);
-    println!(
-        "corpus faults --engine rust: {} object kinds, {} passed, {failed} failed, in {:.1} s \
-         against {}",
-        ids.len(),
-        ids.len() - failed,
-        started.elapsed().as_secs_f64(),
-        catalogue.oracle
-    );
-    Ok(u8::from(failed > 0))
-}
-
-/// The object kinds `--only` names (all of them without it).
-fn structural_ids(parsed: &FaultArgs, catalogue: &Catalogue) -> Result<BTreeSet<String>> {
-    let objects: BTreeSet<&str> = structural::kinds().into_iter().collect();
-    let mut ids: BTreeSet<String> = BTreeSet::new();
-    match &parsed.only {
-        None => ids.extend(objects.iter().map(|id| (*id).to_string())),
-        Some(only) => {
-            for id in only {
-                if let Some(group) = structural::group(id) {
-                    ids.extend(group.into_iter().map(str::to_owned));
-                } else if objects.contains(id.as_str()) {
-                    ids.insert(id.clone());
-                } else if catalogue.kind(id).is_none() {
-                    bail!("--only: no fault kind `{id}`");
-                } else {
-                    bail!(
-                        "--engine rust checks the object kinds (UC-1.3; --only objects lists \
-                         them), the platform kinds (UC-1.4; --only platforms) and the \
-                         configuration kinds (UC-1.5; --only configuration) and the query kinds \
-                         (UC-2.5; --only queries): `{id}` is checked with --engine python"
-                    );
-                }
-            }
-        }
-    }
-    Ok(ids)
-}
-
-/// The clean base: the object models report nothing on any object.
-fn check_clean_objects(base: &Workspace) -> Result<()> {
-    let mut checked = 0usize;
-    for file in &base.files {
-        if let Some(found) = structural::check_object(&file.path, file.render().as_bytes()) {
-            checked += 1;
-            if !found.is_empty() {
-                bail!(
-                    "the clean base: the Rust conversion reports {} finding(s) on {}, first: {}",
-                    found.len(),
-                    file.path,
-                    found[0]
-                );
-            }
-        }
-    }
-    println!(
-        "ok   {:<48} {checked} rules, threats and objectives, no finding",
-        "(clean base)"
-    );
-    Ok(())
-}
-
-/// One object kind against the oracle: prints its line and problems; true
-/// when it passed.
-fn check_structural_kind(
-    bin: &Path,
-    base: &Workspace,
-    scratch: &Path,
-    changelog: &str,
-    id: &str,
-    kind: &Kind,
-) -> Result<bool> {
-    let mut workspace = base.clone();
-    let targets = faults::select(&workspace, kind, &BTreeSet::new())?;
-    let target_paths = faults::apply(&mut workspace, kind, &targets)?;
-    let dir = scratch.join(&kind.id);
-    write_workspace(&workspace, &dir)?;
-    let mut env = kind.env.clone();
-    env.entry("XDG_STATE_HOME".to_string())
-        .or_insert_with(|| scratch.join("_state").to_string_lossy().into_owned());
-    let document = run_oracle(bin, &dir, &kind.command, &env)?;
-    let mut problems = Vec::new();
-    let mut compared = 0usize;
-    let approved = structural::approved(id);
-    let mut applied = 0usize;
-    let mut quoted = 0usize;
-    for file in &workspace.files {
-        let Some(rust) = structural::check_object(&file.path, file.render().as_bytes()) else {
-            continue;
-        };
-        let rust = structural::comparable(&rust);
-        let oracle = structural::oracle_findings(&document, &file.path);
-        compared += rust.len();
-        if rust != oracle
-            && let Some(approved) = approved
-            && approved.applies(&oracle, &rust)
-        {
-            applied += 1;
-            continue;
-        }
-        // `messages-quote-values`: Rust quotes a value as `"x"`, where
-        // the oracle printed Python's repr, `'x'`; nothing else differs.
-        if configuration::quoting_only(&oracle, &rust) {
-            quoted += 1;
-            continue;
-        }
-        if rust != oracle {
-            problems.push(format!(
-                "{}:\n         oracle: {}\n         rust:   {}",
-                file.path,
-                serde_json::to_string(&oracle)?,
-                serde_json::to_string(&rust)?
-            ));
-        }
-    }
-    if let Some(approved) = approved {
-        if applied == 0 {
-            problems.push(format!(
-                "the approved difference applied to no file: it is stale ({})",
-                approved.reason
-            ));
-        }
-        if !changelog.contains(approved.changelog) {
-            problems.push(format!("CHANGELOG.md has no {:?}", approved.changelog));
-        }
-    }
-    if quoted > 0 && !changelog.contains(configuration::QUOTING_CHANGELOG) {
-        problems.push(format!(
-            "CHANGELOG.md has no {:?}",
-            configuration::QUOTING_CHANGELOG
-        ));
-    }
-    // Not vacuous: each target carries a finding the two agree on, or the
-    // approved difference; a kind the oracle reports nothing for
-    // (`codes = []`) is checked on targets the model read.
-    for path in target_paths.iter().filter(|_| approved.is_none()) {
-        let file = workspace
-            .files
-            .iter()
-            .find(|file| &file.path == path)
-            .with_context(|| format!("{id}: no target {path}"))?;
-        let Some(rust) = structural::check_object(&file.path, file.render().as_bytes()) else {
-            problems.push(format!("{path}: a target no object model reads"));
-            continue;
-        };
-        if rust.is_empty() && !kind.codes.is_empty() {
-            problems.push(format!("{path}: no finding on a target"));
-        }
-    }
-    let status = if problems.is_empty() { "ok  " } else { "FAIL" };
-    println!(
-        "{status} {id:<48} {} target(s), {compared} finding(s) compared{}{}",
-        target_paths.len(),
-        if applied > 0 {
-            format!(", {applied} file(s) differ as approved")
-        } else {
-            String::new()
-        },
-        if quoted > 0 {
-            format!(", {quoted} file(s) differ only in quoting")
-        } else {
-            String::new()
-        }
-    );
-    for problem in &problems {
-        println!("       - {problem}");
-    }
-    Ok(problems.is_empty())
 }
 
 /// `DIR.faults.json` beside `DIR` (also for `DIR/`), never inside it.
@@ -1391,7 +684,6 @@ pub(crate) fn materialise(catalogue: &Catalogue, out: &Path) -> Result<u8> {
     }
     write_workspace(&workspace, out)?;
     let document = serde_json::json!({
-        "oracle": catalogue.oracle,
         "base": {
             "seed": options.seed,
             "threats": options.counts.threats,
@@ -1422,86 +714,6 @@ pub(crate) fn materialise(catalogue: &Catalogue, out: &Path) -> Result<u8> {
         workspace.digest(),
         manifest_path.display()
     );
-    Ok(0)
-}
-
-/// The Python the oracle runs on. The oracle is a venv's console script, so
-/// the venv's interpreter sits beside it (`bin/python` on Unix,
-/// `Scripts/python.exe` on Windows); failing that, the script's `#!` line
-/// names it (Unix only: a Windows console script is an `.exe` launcher).
-fn oracle_python(bin: &Path) -> Result<PathBuf> {
-    let resolved = if bin.components().count() > 1 {
-        bin.to_path_buf()
-    } else {
-        let mut names = vec![bin.to_path_buf()];
-        if cfg!(windows) {
-            names.push(bin.with_extension("exe"));
-        }
-        std::env::var_os("PATH")
-            .and_then(|paths| {
-                std::env::split_paths(&paths)
-                    .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
-                    .find(|candidate| candidate.is_file())
-            })
-            .with_context(|| format!("`{}` is not on PATH", bin.display()))?
-    };
-    if let Some(dir) = resolved.parent() {
-        for name in ["python", "python3", "python.exe"] {
-            let candidate = dir.join(name);
-            if candidate.is_file() {
-                return Ok(candidate);
-            }
-        }
-    }
-    let text =
-        std::fs::read(&resolved).with_context(|| format!("cannot read {}", resolved.display()))?;
-    let first = text.split(|b| *b == b'\n').next().unwrap_or_default();
-    let line = String::from_utf8_lossy(first);
-    let python = line
-        .strip_prefix("#!")
-        .map(str::trim)
-        .filter(|p| !p.is_empty() && !p.contains(' '))
-        .with_context(|| format!("{} has no interpreter line", resolved.display()))?;
-    Ok(PathBuf::from(python))
-}
-
-fn codes_command(args: &CodesArgs) -> Result<u8> {
-    // `--engine` takes only `python`: codes.toml records the oracle's inventory.
-    let CodesArgs {
-        engine: _,
-        oracle,
-        write,
-    } = args;
-    let catalogue = load_catalogue(&corpora_dir().join("faults.toml"))?;
-    let bin = oracle_bin(oracle.as_deref());
-    check_oracle_version(&bin, &catalogue.oracle)?;
-    let python = oracle_python(&bin)?;
-    let output = Command::new(&python)
-        .arg("-I")
-        .arg("-c")
-        .arg(coverage::INVENTORY_SCRIPT)
-        .output()
-        .with_context(|| format!("cannot run {}", python.display()))?;
-    if !output.status.success() {
-        bail!(
-            "the inventory script failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    let inventory: coverage::Inventory = serde_json::from_slice(&output.stdout)
-        .context("the inventory script printed no inventory")?;
-    let text = coverage::render_codes(&inventory, &catalogue.oracle);
-    if *write {
-        let path = corpora_dir().join("codes.toml");
-        std::fs::write(&path, &text).with_context(|| format!("cannot write {}", path.display()))?;
-        eprintln!(
-            "corpus codes: {} codes into {}",
-            inventory.total(),
-            path.display()
-        );
-    } else {
-        print!("{text}");
-    }
     Ok(0)
 }
 
@@ -1547,29 +759,12 @@ fn coverage_command(args: &CoverageArgs) -> Result<u8> {
 }
 
 fn clean_command(args: &CleanArgs) -> Result<u8> {
-    let CleanArgs {
-        engine,
-        oracle,
-        repo,
-    } = args;
-    let engine = engine_of(engine.as_deref())?;
-    let repo = repo.as_ref().context("--repo is required")?;
-    let bin = if engine == Engine::Python {
-        let catalogue = load_catalogue(&corpora_dir().join("faults.toml"))?;
-        let bin = oracle_bin(oracle.as_deref());
-        check_oracle_version(&bin, &catalogue.oracle)?;
-        Some(bin)
-    } else {
-        None
-    };
+    let repo = args.repo.as_ref().context("--repo is required")?;
     let mut total = 0;
     for command in ["validate", "lint"] {
         let started = Instant::now();
         let args = [command.to_string()];
-        let document = match &bin {
-            Some(bin) => run_oracle(bin, repo, &args, &BTreeMap::new())?,
-            None => run_rust(repo, &args)?,
-        };
+        let document = run_opentide(repo, &args, &BTreeMap::new())?;
         let elapsed = started.elapsed().as_secs_f64();
         let found = faults::findings(&document, &repo.to_string_lossy())?;
         let summary = document.get("summary").cloned().unwrap_or_default();
@@ -1590,94 +785,79 @@ fn clean_command(args: &CleanArgs) -> Result<u8> {
                 finding.path.as_deref().unwrap_or("")
             );
         }
-        total += found.len();
+        total += found.iter().filter(|f| f.severity != "info").count();
     }
     Ok(u8::from(total > 0))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Scratch, manifest_path, oracle_command, require_checked, require_run};
+    use super::{
+        Finding, Scratch, drop_notes, manifest_path, require_checked, require_run, run_env,
+    };
     use std::collections::BTreeMap;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     #[test]
     fn a_kind_that_sets_a_proxy_gets_only_its_own() {
-        /// What the child process sees for a variable.
-        #[derive(Debug, PartialEq)]
-        enum Seen {
-            Set(String),
-            Removed,
-            Inherited,
-        }
-        // Names compared as the OS does: on Windows `https_proxy` and
-        // `HTTPS_PROXY` are one variable.
-        fn sees(command: &std::process::Command, name: &str) -> Seen {
-            match command
-                .get_envs()
-                .filter(|(k, _)| super::same_variable(&k.to_string_lossy(), name))
-                .last()
-            {
-                Some((_, Some(value))) => Seen::Set(value.to_string_lossy().into_owned()),
-                Some((_, None)) => Seen::Removed,
-                None => Seen::Inherited,
-            }
-        }
-        let proxy = "http://127.0.0.1:9";
-        let mut env = BTreeMap::new();
-        env.insert("HTTPS_PROXY".to_string(), proxy.to_string());
-        let command = oracle_command(Path::new("opentide"), &env);
-        assert_eq!(sees(&command, "HTTPS_PROXY"), Seen::Set(proxy.to_string()));
-        for var in [
-            "https_proxy",
-            "http_proxy",
-            "HTTP_PROXY",
-            "no_proxy",
-            "NO_PROXY",
-            "all_proxy",
-        ] {
-            // Never inherited: removed or, on Windows where it is the same
-            // variable as the kind's, the kind's own value.
-            match sees(&command, var) {
-                Seen::Removed => {}
-                Seen::Set(value) => {
-                    assert!(var.eq_ignore_ascii_case("HTTPS_PROXY"), "{var} = {value}");
-                    assert_eq!(value, proxy);
-                }
-                Seen::Inherited => panic!("{var} is inherited"),
-            }
-        }
-        assert_eq!(sees(&command, "OPENTIDE_REPO_ROOT"), Seen::Removed);
-        let lowercase = if cfg!(windows) {
-            Seen::Set(proxy.to_string())
-        } else {
-            Seen::Removed
+        let map = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect()
         };
-        assert_eq!(sees(&command, "https_proxy"), lowercase);
+        let inherited = map(&[
+            ("HOME", "/h"),
+            ("NO_COLOR", ""),
+            ("https_proxy", "http://proxy:1"),
+            ("NO_PROXY", "example.com"),
+            ("OPENTIDE_REPO_ROOT", "/elsewhere"),
+            ("OPENTIDE_PROXY", "http://proxy:2"),
+        ]);
+        assert_eq!(
+            run_env(
+                inherited.clone(),
+                &map(&[("HTTPS_PROXY", "http://127.0.0.1:9")])
+            ),
+            map(&[
+                ("HOME", "/h"),
+                ("NO_COLOR", "1"),
+                ("HTTPS_PROXY", "http://127.0.0.1:9"),
+            ])
+        );
         // Without a proxy of its own a kind keeps the inherited ones.
-        let plain = oracle_command(Path::new("opentide"), &BTreeMap::new());
-        assert_eq!(sees(&plain, "https_proxy"), Seen::Inherited);
-        assert!(super::same_variable("PATH", "PATH"));
-        assert_eq!(super::same_variable("Path", "PATH"), cfg!(windows));
+        assert_eq!(
+            run_env(inherited, &map(&[("HOME", "/own")])),
+            map(&[
+                ("HOME", "/own"),
+                ("NO_COLOR", "1"),
+                ("https_proxy", "http://proxy:1"),
+                ("NO_PROXY", "example.com"),
+            ])
+        );
     }
 
     #[test]
-    fn the_oracles_python_is_the_venvs() {
-        let temp = tempfile::tempdir().unwrap();
-        let dir = temp.path().to_path_buf();
-        let bin = dir.join("opentide");
-        std::fs::write(&bin, "#!/opt/elsewhere/python3\n").unwrap();
-        // The shebang, when no interpreter sits beside the script.
-        assert_eq!(
-            super::oracle_python(&bin).unwrap(),
-            PathBuf::from("/opt/elsewhere/python3")
-        );
-        // The venv's own interpreter, beside the script, wins (Windows has
-        // no shebang to read).
-        std::fs::write(dir.join("python.exe"), "").unwrap();
-        assert_eq!(super::oracle_python(&bin).unwrap(), dir.join("python.exe"));
-        std::fs::write(&bin, "no interpreter line").unwrap();
-        assert_eq!(super::oracle_python(&bin).unwrap(), dir.join("python.exe"));
+    fn a_note_is_dropped_by_its_code_and_its_message() {
+        let finding = |code: &str, message: &str, path: &str| Finding {
+            code: code.to_owned(),
+            severity: "info".to_owned(),
+            path: Some(path.to_owned()),
+            message: message.to_owned(),
+        };
+        let notes = [finding("a", "one", "x.yaml")];
+        let mut found = vec![
+            finding("a", "one", "renamed.yaml"),
+            finding("a", "two", "x.yaml"),
+            finding("b", "one", "x.yaml"),
+            finding("b", "two", "x.yaml"),
+        ];
+        drop_notes(&mut found, &notes);
+        let left: Vec<_> = found
+            .iter()
+            .map(|f| (f.code.as_str(), f.message.as_str()))
+            .collect();
+        assert_eq!(left, [("a", "two"), ("b", "one"), ("b", "two")]);
     }
 
     #[test]

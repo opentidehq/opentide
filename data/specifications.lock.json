@@ -44,7 +44,7 @@
   ],
   "pins_source_glob": "schemas/pins/*.toml",
   "source_glob": "vocabularies/*.vocab.toml",
-  "specifications_git_sha": "4c11345dbb7b1141021494d70ae1944ca793e2aa",
+  "specifications_git_sha": "62ba6dc39c645a5de4e0e73b262d855888c1147d",
   "specifications_repo": "opentidehq/specifications",
-  "specifications_tag": "spec-2026.12.23.33"
+  "specifications_tag": "spec-2026.12.24.22"
 }

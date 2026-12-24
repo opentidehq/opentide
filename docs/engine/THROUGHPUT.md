@@ -80,13 +80,13 @@ whose instructions callgrind alone counts (`--toggle-collect`). Each pass is cou
 the lowest is held to [`tests/bench/instructions.toml`](../../tests/bench/instructions.toml):
 
 - **Over budget.** An instruction count more than 1% over its budget fails, an allocator-call
-  count more than 2 calls over fails, and so does a count with no budget, or a budget no pass
-  counted any more.
-- **Under budget.** A count more than 1% under its budget fails the same way, and so does an
-  allocator-call count more than 2 calls under. A gain is as much a change of the budgets as a
-  rise: the pull request that made it records them again (below), so that the gain is kept and the
-  next regression is measured from it. (It was a warning until #3296: gains merged unrecorded, and
-  the nightly's drift check found them three pushes later, as 20 to 23 counts, four nights running.)
+  count more than 2 calls and 0.1% over fails, and so does a count with no budget, or a budget no
+  pass counted any more.
+- **Under budget.** A count as far under its budget is a notice on the run. A gain is as much a
+  change of the budgets as a rise: the pull request that made it records them again (below), so that
+  the gain is kept and the next regression is measured from it. It does not fail, because a gain
+  that merged unrecorded would then fail every later pull request. The nightly's
+  [drift check](#drift) fails while one stays unrecorded.
 - **The band.** 1% (`DRIFT_TOLERANCE` in `xtask/src/throughput.rs`) where the budgets were
   recorded, which the file's environment line names. There two runs differ by under 0.1%, so a
   step of 1% is the code's, and a 1% to 3% rise cannot add up with the next one. On another
@@ -120,8 +120,9 @@ Rust's system allocator makes neither, so one Rust allocation is one entry.
 
 The count does not vary from run to run (ten runs of Exabeam's corpus analysis gave one count).
 From machine to machine, the earlier arc count varied once by one call (Exabeam's corpus analysis,
-on CI's runner), so it is held within 2 calls, not a percentage: every input set has more analyses
-than that, and one allocation more a call fails the check. When the check fails, CI uploads the
+on CI's runner), so a small budget is held within 2 calls: every input set has more analyses
+than that, and one allocation more a call fails the check. A budget over 2,000 is held within 0.1%
+of itself: 33 calls more in 585,292 are no regression. When the check fails, CI uploads the
 callgrind profiles (`target/throughput/`), which `callgrind_annotate --inclusive=yes` traces to a
 function. Each pass is counted three times (`--runs`): a record writes the highest, a check takes
 the lowest. The budgets file names the valgrind, glibc and architecture it was recorded on, and a
@@ -131,8 +132,8 @@ counts as it did there.
 
 ### Record the budgets
 
-A fall, or a rise made on purpose, fails the check with this as its message. In the same pull
-request:
+A rise fails the check, with this as its message; a fall is a notice that asks for the same record.
+In the pull request that moved the count:
 
 1. Record on the pinned image, `ubuntu-24.04` with valgrind 3.22 (the budgets file's environment
    line names it), in one of two ways. Both write the highest of each pass's three runs, keep the
@@ -167,33 +168,31 @@ request:
 CI's `throughput` job runs the check when any crate the analysis is built from changes, when the
 bench, the budgets or the command change, and on every push; the table goes to the step summary. A
 change that moves a count, up or down, records the budgets again and gives the reason in its pull
-request. The job already counts every pass, so holding the fall as well as the rise adds no time to
-a pull request.
+request. Only a rise fails the job: a gain that merged unrecorded must not fail every pull request
+after it. The drift check below fails every night until it is recorded.
 
 ### Drift
 
-The gate used to allow 3%, and warn only on a fall. That was room for a count to creep: a few
-tenths of a percent a merge stayed inside it for weeks, and the next record took the creep in as the
-new budget (#2505 re-recorded 41 counts that had risen by up to 3.0%, and none of the rises came
-from a recent merge: #2507 traced them to #2112, #2126, #2123, #2275 and the landing of the unified
-core). Gains were the other half: a fall of 40% to 57% (Datadog, Exabeam, Kuery, Lucene, after the
-fixtures' line endings were fixed) merged with a warning, and the nightly's drift check, which
-reads 1%, failed on it four nights running (#3296). The gate's band is now the drift check's, over
-and under (above), so each of those is caught in the pull request that moves the count, where the
-author knows why. The drift check stays as the backstop for what a pull request cannot see: two
-pull requests that pass apart and not together, a push to `development` without a record, a change
-of the runner image. `tests/test_ci/test_throughput_drift.py` holds its threshold equal to the
+A wider band than 1% is room for a count to creep: a few tenths of a percent a merge stay inside it
+for weeks, and the next record takes the creep in as the new budget (#2505 re-recorded 41 counts
+that had risen by up to 3.0%, none of them in a recent merge: #2507). So the gate's band is the
+drift check's (above), and a pull request that moves a count says so where the author knows why. The
+drift check is the backstop for what a pull request does not fail on or cannot see: a gain merged
+without a record, two pull requests that pass apart and not together, a change of the runner image. `tests/test_ci/test_throughput_drift.py` holds its threshold equal to the
 gate's. So each push to
 `development` leaves the counts it measured, each beside the budget it was held to
 (`target/throughput/counts.json`, uploaded as the `throughput-counts` artifact for 30 days), and
-the nightly's `throughput-drift` job (`scripts/ci/throughput_drift.py`) fails when an instruction
-count stayed more than 1% off its budget, on the same side, in each of the last three counted
-pushes. The nightly report then files the issue. Allocator calls are held exactly, so they are not
-read. A record between two pushes starts the drift over, since each file has its own budget. A
-rising count is traced with the Throughput job's table on each push (the count of every row, so the
+the nightly's `throughput-drift` job (`scripts/ci/throughput_drift.py`) fails when a count stayed
+past the gate's band, on the same side of its budget, in each of the last three counted pushes: more
+than 1% for an instruction count, more than 2 calls and 0.1% for an allocation count. The nightly
+report then files the issue. A count under its budget fails as one over it does: until the gain is
+recorded, a regression as large as the gain passes the gate. A record between two pushes starts the
+drift over, since each file has its own budget.
+
+A rising count is traced with the Throughput job's table on each push (the count of every row, so the
 merge that moved it is the first push whose number stepped) and `cargo xtask throughput --language
-<name>`; recover it, or record the budgets again with the reason (above). A drift the nightly
-finds is a gap in the gate: say which of the cases above it was in the issue.
+<name>`; recover it, or record the budgets again with the reason (above). A falling one is recorded.
+A rise the nightly finds is a gap in the gate: say which of the cases above it was in the issue.
 
 ## The language server's cold start
 

@@ -1,33 +1,17 @@
 //! The parser over every CQL file of the corpora: the tree holds every byte, no toolkit
 //! guard fires, and the pinned regressions keep their verdicts.
 
+#[path = "../../testdata/corpus_files.rs"]
+mod corpus_files;
+
 use opentide_cql::parser;
 
 use opentide_parse::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Every `.cql` file under `crates/testdata`.
 fn corpus() -> Vec<PathBuf> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|e| e == "cql") {
-                out.push(path);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
-        &mut out,
-    );
-    out.sort();
-    out
+    corpus_files::corpus("cql", 150)
 }
 
 /// The query of a corpus file: the `# prod:<rule>` tag on its first line is not part of it.

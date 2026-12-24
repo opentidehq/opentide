@@ -10,7 +10,7 @@
 
 use opentide_parse::{debug_errors, debug_tree};
 use opentide_spl::syntax::{Lang, SyntaxKind, parse};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub fn body(path: &Path) -> String {
     let text = std::fs::read_to_string(path).expect("read");
@@ -30,15 +30,4 @@ pub fn render(source: &str) -> String {
         format!("{:?}", <Lang as rowan::Language>::kind_from_raw(k))
     }));
     out
-}
-
-pub fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(dir).expect("dir").flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            walk(&path, out);
-        } else if path.extension().is_some_and(|e| e == "spl") {
-            out.push(path);
-        }
-    }
 }

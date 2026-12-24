@@ -24,6 +24,10 @@ use super::Output;
 /// # Errors
 ///
 /// The first output that could not be written, with its path.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "generated files, which the next run writes again"
+)]
 pub fn write_all(outputs: &[Output]) -> Result<(), (PathBuf, io::Error)> {
     last_per_path(outputs).par_iter().try_for_each(|output| {
         if let Some(parent) = output.path.parent() {
@@ -224,6 +228,10 @@ impl Staging {
     }
 
     /// Writes every output into the staging folder, in parallel.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a staging folder of this run, renamed into place"
+    )]
     fn stage(&self, outputs: &[&Output]) -> Result<(), (PathBuf, io::Error)> {
         outputs.par_iter().try_for_each(|output| {
             let staged = self.staged(output);
@@ -236,6 +244,10 @@ impl Staging {
     }
 
     /// Moves every staged file into place, in order.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a rename would replace a symbolic link by the file"
+    )]
     fn promote(&self, outputs: &[&Output]) -> Result<(), (PathBuf, io::Error)> {
         for output in outputs {
             let target = &output.path;

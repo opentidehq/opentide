@@ -7,60 +7,24 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
+use cli::Cli;
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 
-use opentide_cli::env::Env;
 use opentide_cli::json::Json;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
-
-/// What the run wrote on stderr.
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
 
 const TOKEN: &str = "sysdig-stand-in-token-0123";
 
 /// Runs `opentide <argv>` in `ws`: the exit code, stdout and stderr.
 fn cli(ws: &Path, argv: &[&str]) -> (i32, String, String) {
-    use opentide_cli::logging::Sink;
-    use opentide_cli::{Host, run as run_cli};
-    let stderr = Buffer::default();
-    let sink: Sink = Arc::new(Mutex::new(stderr.clone()));
-    let host = Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: sink,
-        cwd: Some(ws.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
-    let mut out = Vec::new();
-    let mut err = stderr.clone();
-    let env = Env::from_pairs(
-        isolate::env()
-            .into_iter()
-            .chain([("SYSDIG_SECURE_API_TOKEN".to_owned(), TOKEN.to_owned())]),
-    );
-    let code = run_cli(&argv, &env, &host, &mut out, &mut err);
-    let text = String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap();
-    (code, String::from_utf8(out).unwrap(), text)
+    let ran = Cli::at(ws).env("SYSDIG_SECURE_API_TOKEN", TOKEN).run(argv);
+    (ran.code, ran.stdout, ran.stderr)
 }
 
 /// A workspace whose Sysdig tenants are `tenants`, each at `url`.
@@ -86,6 +50,23 @@ async fn get(server: &MockServer, route: &str, body: serde_json::Value) {
         .respond_with(ResponseTemplate::new(200).set_body_json(body))
         .mount(server)
         .await;
+}
+
+/// The id of each policy of the snapshot of `eu3`, and whether it is enabled.
+fn policies_enabled(ws: &Path) -> Vec<(i64, bool)> {
+    let policies: serde_json::Value =
+        serde_json::from_str(&read(ws, "eu3", "policies.json")).unwrap();
+    policies
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|policy| {
+            (
+                policy["id"].as_i64().unwrap(),
+                policy["enabled"].as_bool().unwrap(),
+            )
+        })
+        .collect()
 }
 
 /// A synthetic tenant; `enabled` is the custom policy's state, so a test
@@ -303,7 +284,7 @@ fn check_fails_on_drift_writes_nothing_and_passes_once_synced() {
     assert_eq!(read(ws.path(), "eu3", "policies.json"), kept);
     let (code, _, _) = cli(ws.path(), &["sync", "sysdig"]);
     assert_eq!(code, 0);
-    assert!(read(ws.path(), "eu3", "policies.json").contains("\"enabled\": false"));
+    assert_eq!(policies_enabled(ws.path()), [(10, true), (20, false)]);
 }
 
 #[test]
@@ -620,7 +601,7 @@ fn a_sync_clears_what_an_unfinished_one_left() {
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(names, ["eu3"]);
-    assert!(read(ws.path(), "eu3", "policies.json").contains("\"enabled\": false"));
+    assert_eq!(policies_enabled(ws.path()), [(10, true), (20, false)]);
 }
 
 /// A write stopped between its two renames leaves the snapshot only in

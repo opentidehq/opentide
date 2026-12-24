@@ -12,37 +12,16 @@
     reason = "a test helper: a broken stand-in is a failure"
 )]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
+use cli::Cli;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-
-use opentide_cli::env::Env;
-use opentide_cli::logging::Sink;
-use opentide_cli::{Host, run};
-
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl Buffer {
-    fn text(&self) -> String {
-        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
-    }
-}
 
 /// What a run printed.
 struct Ran {
@@ -61,36 +40,11 @@ impl Ran {
 /// Runs `opentide` with `words` in-process at `ws` (not a terminal), with
 /// `env` besides `HOME`.
 fn run_at(ws: &Path, words: &[&str], env: &[(&str, &str)]) -> Ran {
-    let stderr = Buffer::default();
-    let sink: Sink = Arc::new(Mutex::new(stderr.clone()));
-    let host = Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: sink,
-        cwd: Some(ws.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
-    let home = ws.with_file_name("home");
-    std::fs::create_dir_all(&home).unwrap();
-    let env = Env::from_pairs(
-        isolate::env()
-            .into_iter()
-            .chain(
-                env.iter()
-                    .map(|(key, value)| ((*key).to_owned(), (*value).to_owned())),
-            )
-            .chain([("HOME".to_owned(), home.display().to_string())]),
-    );
-    let mut out = Vec::new();
-    let mut err = stderr.clone();
-    let code = run(&argv, &env, &host, &mut out, &mut err);
+    let ran = Cli::at(ws).envs(env).home().run(words);
     Ran {
-        code,
-        stdout: String::from_utf8(out).unwrap(),
-        stderr: stderr.text(),
+        code: ran.code,
+        stdout: ran.stdout,
+        stderr: ran.stderr,
     }
 }
 

@@ -54,6 +54,7 @@ format_push_string = "allow"
 needless_raw_string_hashes = "allow"
 items_after_statements = "allow"
 single_match_else = "allow"
+disallowed_methods = "allow"
 assert_is_empty = "allow"
 
 [dependencies]

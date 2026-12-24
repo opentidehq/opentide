@@ -1784,7 +1784,7 @@ impl<'a> Walk<'a> {
 
     #[expect(
         clippy::too_many_lines,
-        reason = "kept whole while #1612 moves the Exabeam checks onto the tree; split there"
+        reason = "one step of the walk: what each kind of node opens, in one match"
     )]
     fn enter(&mut self, node: &SyntaxNode, depth: usize) {
         let kind = node.kind();
@@ -2147,7 +2147,7 @@ impl<'a> Walk<'a> {
 
     #[expect(
         clippy::too_many_lines,
-        reason = "kept whole while #1612 moves the Exabeam checks onto the tree; split there"
+        reason = "one step of the walk: what each kind of token says, in one match"
     )]
     fn token(&mut self, token: &SyntaxToken) {
         let kind = token.kind();
@@ -2545,7 +2545,7 @@ impl<'a> Walk<'a> {
 
     #[expect(
         clippy::too_many_lines,
-        reason = "kept whole while #1612 moves the Exabeam checks onto the tree; split there"
+        reason = "one step of the walk: what each kind of node checks as it ends, in one match"
     )]
     fn leave(&mut self, frame: Frame<'a>) {
         if frame.kind == K::ForeachStatement {

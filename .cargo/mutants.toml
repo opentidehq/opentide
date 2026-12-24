@@ -1,6 +1,6 @@
 # cargo-mutants (https://mutants.rs) settings, for a run by hand and for the
-# nightly's mutation testing of each night's new code (nightly.yml's `mutants`
-# jobs, scripts/ci/nightly_mutants.py: the lines changed since the last night,
+# nightly's mutation testing of each night's new code (mutants.yml,
+# scripts/ci/nightly_mutants.py: the lines changed since the last night,
 # sharded and time-boxed, an issue labelled `mutants` per pull request with
 # new survivors). #844 ran it once over everything;
 # docs/internal/test-strength.md records what it found and how the nightly runs.
@@ -28,22 +28,52 @@ cap_lints = true
 # held by the generator's own checks (`codegen --check`, the conformance rules),
 # and nearly half of a language crate's mutants.
 #
-# The fuzz targets' oracles (opentide-fuzz's `targets/` and `oracles.rs`) are tests
-# themselves: each states what the engine under test must do. A mutant that
-# weakens one (a check replaced by `()`, a comparison loosened) changes nothing
-# while the engine is right, so only a test that plants a bug in the engine could
-# kill it; the tests written to the nightly's issues instead fed each check one
-# made-up observation. A third of the rows the nightly filed in its first six
-# weeks (about 150 of 460 in opentide-fuzz) were these. What keeps an oracle
-# honest is its review and the faults the fuzzer finds with it
-# (`docs/internal/test-strength.md`, "What is mutated"). The generators stay:
-# each census pins what its draws write (`generate/choose.rs`), so a mutant there
-# that changes a text fails it.
+# The fuzzing (its two crates) and most of `xtask` never ship, so a survivor there says only that a
+# tool's tests are weak, and a tool that is wrong fails loudly or is caught by its review. A gate is
+# the exception: a weak one passes, and nobody sees it. So `xtask`'s files are named one by one, what
+# generates, measures or drives, and a file not named here is mutated.
+# (`opentide-cassette` does not ship either, but it keeps secrets out of recordings: mutated.)
 exclude_globs = [
     "**/src/generated/**",
     "bindings/python/src/models/generated.rs",
-    "crates/opentide-fuzz/src/targets/**",
-    "crates/opentide-fuzz/src/oracles.rs",
+    "crates/opentide-fuzz/**",
+    "crates/opentide-fuzz-engine/**",
+    "xtask/src/astgen.rs",
+    "xtask/src/bench/lsp.rs",
+    "xtask/src/bench/measure.rs",
+    "xtask/src/bench/mod.rs",
+    "xtask/src/bench/oracle.rs",
+    "xtask/src/bench/report.rs",
+    "xtask/src/bench/workspace.rs",
+    "xtask/src/bin/**",
+    "xtask/src/codegen.rs",
+    "xtask/src/conformance/cli.rs",
+    "xtask/src/conformance/json.rs",
+    "xtask/src/corpus/cli.rs",
+    "xtask/src/corpus/configuration.rs",
+    "xtask/src/corpus/coverage.rs",
+    "xtask/src/corpus/generate.rs",
+    "xtask/src/corpus/rng.rs",
+    "xtask/src/corpus/vocab.rs",
+    "xtask/src/corpus/workspace.rs",
+    "xtask/src/corpus/yaml.rs",
+    "xtask/src/files.rs",
+    "xtask/src/fuzz/mod.rs",
+    "xtask/src/fuzz/wrapper.rs",
+    "xtask/src/main.rs",
+    "xtask/src/parallel.rs",
+    "xtask/src/pymodels.rs",
+    "xtask/src/script.rs",
+    "xtask/src/stubs.rs",
+    "xtask/src/vocab/ingest/**",
+    "xtask/src/vocab/mod.rs",
+    "xtask/src/vocab/sentinel.rs",
+    "xtask/src/yara_modules.rs",
+    "xtask/verus/src/bin/**",
+    "xtask/verus/src/doc.rs",
+    "xtask/verus/src/doc/**",
+    "xtask/verus/src/fmt.rs",
+    "xtask/verus/src/main.rs",
 ]
 # Proved functions are excluded too, but not here: a function carrying `#[verus_spec]` in a
 # verified crate (xtask/verus.toml) is read from the source and excluded by name, by
@@ -56,14 +86,11 @@ exclude_globs = [
 # none to read: `C:\a` is a file name there), so its mutants are unobservable on the Linux
 # nightly; `a_windows_path_has_its_prefix_read_by_std` holds it on Windows.
 #
-# Two comparisons are equivalent at their boundary and pinned by file and line, so the
+# One comparison is equivalent at its boundary and pinned by file and line, so the
 # exclusion lapses when the line changes (the nightly mutates only changed lines):
-# - `gaps` (opentide-fuzz-engine, engine.rs:205), `from < end` -> `<=`: a piece that
-#   starts exactly at `end` pushes `(at, end - at)`, which the tail's `if at < end`
-#   pushes anyway, and `at` moving past `end` changes nothing after it (#3488).
-# - `chomped` (opentide-analysis, tide/yara.rs:137), `start > last` -> `>=`: `start` is
-#   a line start and `last` the source byte of the text's last byte, which sits on an
-#   indented content line, so a line start never equals it (#3488).
+# `chomped` (opentide-analysis, tide/yara.rs:137), `start > last` -> `>=`: `start` is
+# a line start and `last` the source byte of the text's last byte, which sits on an
+# indented content line, so a line start never equals it (#3488).
 #
 # The `x-goog-user-project` guard of `GoogleSecops::send_once` set to `true` is equivalent:
 # the arm before it takes `authorization` and the guard's own header is the quota project,
@@ -115,7 +142,6 @@ exclude_globs = [
 exclude_re = [
     "replace prefix_of -> ",
     "in prefix_of$",
-    "opentide-fuzz-engine/src/engine\\.rs:205:\\d+: replace < with <= in gaps$",
     "opentide-analysis/src/tide/yara\\.rs:137:\\d+: replace > with >= in chomped$",
     "google_secops\\.rs:\\d+:\\d+: replace match guard n\\.eq_ignore_ascii_case\\(\"x-goog-user-project\"\\) with true in GoogleSecops::send_once$",
     "opentide-analysis/src/backtest/kql\\.rs:\\d+:\\d+: delete match arm K::CONTROL_COMMAND in shape_of$",

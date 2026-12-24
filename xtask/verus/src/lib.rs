@@ -23,7 +23,6 @@
 pub mod compare;
 pub mod doc;
 pub mod fmt;
-pub mod migrate;
 pub mod pin;
 pub mod scope;
 pub mod timings;
@@ -64,7 +63,7 @@ pub struct VerifyArgs {
     /// Prove the crates at this git revision too, in a copy of its tree, and
     /// fail unless each crate's `verification results:: N verified` line is
     /// the same there and in the working tree: a refactor of verified code
-    /// (`cargo xtask verus-migrate`) loses no obligation and adds none
+    /// loses no obligation and adds none
     #[arg(long, value_name = "REV", conflicts_with_all = ["check", "record", "budget"])]
     pub compare: Option<String>,
     /// With `--compare`, also hold the erased build to the revision's: the

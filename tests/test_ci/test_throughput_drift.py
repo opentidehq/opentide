@@ -1,9 +1,9 @@
 """scripts/ci/throughput_drift.py: slow drift in the throughput counts (#2507).
 
-The gate holds a count within 1% of its budget, over and under, on the image
-the budgets are recorded on; the drift check asks for a count that stayed more
-than 1% off, on one side, in each of the last three counted pushes to the base
-branch: the backstop for what the gate cannot see. gh is a fake that answers from a table of
+The gate fails a count over its budget's band and only notes one under it. The
+drift check fails a count that stayed past the same band, on one side, in each
+of the last three counted pushes to the base branch: the backstop for what the
+gate lets through or cannot see. gh is a fake that answers from a table of
 artifacts.
 """
 
@@ -101,9 +101,28 @@ def test_a_record_between_the_runs_starts_the_drift_over() -> None:
     assert throughput_drift.find_drift(documents) == []
 
 
-def test_allocator_calls_are_not_drift() -> None:
-    key = ("esql", "parse_corpus_allocations")
-    assert throughput_drift.find_drift([counts(s, {key: (1_100, 1_000)}) for s in "abc"]) == []
+ALLOCATIONS = ("esql", "parse_corpus_allocations")
+
+
+@pytest.mark.parametrize(
+    ("count", "budget", "drifts"),
+    [
+        # Two calls of a small budget, a thousandth of a larger one, as the gate holds them.
+        (1_002, 1_000, False),
+        (1_003, 1_000, True),
+        (997, 1_000, True),
+        (50_050, 50_000, False),
+        (50_051, 50_000, True),
+        (49_949, 50_000, True),
+    ],
+)
+def test_allocator_calls_drift_past_the_gates_slack(count: int, budget: int, drifts: bool) -> None:
+    documents = [counts(s, {ALLOCATIONS: (count, budget)}) for s in "abc"]
+    found = throughput_drift.find_drift(documents)
+    assert bool(found) is drifts
+    if drifts:
+        assert found[0].changes == (count - budget,) * 3
+        assert f"{count - budget:+d} calls" in throughput_drift.report(found, documents, 1.0)
 
 
 def test_runs_on_another_environment_give_no_verdict() -> None:
@@ -132,7 +151,7 @@ def test_the_report_names_each_count_and_its_runs() -> None:
     assert "| esql | parse_corpus | rising | +2.60%, +2.60%, +2.60% |" in text
     assert "ccccccccc, bbbbbbbbb, a" in text
     clean = throughput_drift.report([], documents, 1.0)
-    assert clean.startswith("No throughput count is more than 1% off")
+    assert clean.startswith("No throughput count is off its budget (instructions by more than 1%)")
 
 
 class FakeGh:
@@ -194,7 +213,7 @@ def test_main_fails_on_drift_and_waits_for_enough_runs(
     assert throughput_drift.main([str(tmp_path / "three")], run_gh=three) == 1
     out = capsys.readouterr().out
     assert "| esql | parse_corpus | rising |" in out
-    assert "::error::throughput: 1 count(s) drifted past 1%" in out
+    assert "::error::throughput: 1 count(s) rose and 0 fell" in out
 
     ok = {str(n): counts(str(n), {ESQL: (1_001, 1_000)}) for n in (1, 2, 3)}
     assert throughput_drift.main([str(tmp_path / "ok")], run_gh=FakeGh(artifacts, ok)) == 0
@@ -203,10 +222,10 @@ def test_main_fails_on_drift_and_waits_for_enough_runs(
 @pytest.mark.parametrize(
     ("newest", "code", "said"),
     [
-        (counts("3", {ESQL: (1_000, 1_000)}), 0, "1 instruction counts compared"),
+        (counts("3", {ESQL: (1_000, 1_000)}), 0, "1 counts compared"),
         (counts("3", {ESQL: (1_000, 1_000)}, env="other"), 0, "environments differ"),
-        (counts("3", {}), 1, "no instruction count"),
-        (counts("3", {KQL: (1_000, 1_000)}), 1, "share no instruction count"),
+        (counts("3", {}), 1, "no count in"),
+        (counts("3", {KQL: (1_000, 1_000)}), 1, "share no count"),
         ({"schema": 1}, 1, "unreadable counts"),
     ],
 )
@@ -239,6 +258,22 @@ def test_too_few_runs_is_a_warning_that_names_the_count(
     out = capsys.readouterr().out
     assert "::warning title=Throughput drift not checked::0 counted push(es) of 3 needed" in out
     assert "No throughput count" not in out
+
+
+def test_main_fails_on_a_gain_nobody_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """At half its budget a count can double and pass the gate: the gain must be recorded."""
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    artifacts = [artifact(n, f"2026-12-0{n}T00:00:00Z") for n in (1, 2, 3)]
+    rows = {ESQL: (500, 1_000), ALLOCATIONS: (10, 20)}
+    fell = {str(n): counts(str(n), rows) for n in (1, 2, 3)}
+    assert throughput_drift.main([str(tmp_path / "fell")], run_gh=FakeGh(artifacts, fell)) == 1
+    out = capsys.readouterr().out
+    assert "| esql | parse_corpus | falling | -50.00%, -50.00%, -50.00% |" in out
+    assert "| esql | parse_corpus_allocations | falling | -10 calls, -10 calls, -10 calls |" in out
+    assert "::error::throughput: 0 count(s) rose and 2 fell" in out
 
 
 def test_a_counts_file_of_another_layout_is_refused(tmp_path: Path) -> None:
@@ -284,22 +319,19 @@ def _rust_constant(name: str) -> float:
     return float(match.group(1))
 
 
-def test_the_drift_threshold_is_the_gates_own_band() -> None:
-    """The class of the nightly failures of 2026-12-06 to 09.
-
-    The gate once let a fall through with a warning and a rise up to 3%, while
-    this check flagged anything past 1%, so every gain turned the nightly red
-    three pushes later. A band the gate holds that is wider than the one read
-    here brings that back.
-    """
+def test_the_drift_bands_are_the_gates_own() -> None:
+    """A band here that is narrower than the gate's turns the nightly red for what the gate took
+    without a word (the nights of 2026-12-06 to 09); a wider one hides a drift."""
     gate = _rust_constant("DRIFT_TOLERANCE") * 100
     assert pytest.approx(gate) == throughput_drift.THRESHOLD_PERCENT
     assert _rust_constant("TOLERANCE") * 100 >= gate
-
-
-def test_the_gate_fails_a_fall_as_it_fails_a_rise() -> None:
-    """`--check` must fail on an under-budget count, not warn (the 50% gains of 2026-12-08)."""
     source = (ROOT / "xtask" / "src" / "throughput.rs").read_text(encoding="utf-8")
-    assert "Verdict::Under => println!" not in source
-    assert "::warning::throughput: {} {} is {change} under its budget" not in source
+    assert f"ALLOCATION_SLACK: u64 = {throughput_drift.ALLOCATION_SLACK};" in source
+    assert "ALLOCATION_SLACK.max(budget / 1_000)" in source
+
+
+def test_the_gate_notes_a_fall_and_fails_a_rise() -> None:
+    """A gain that merged unrecorded must not fail every pull request after it."""
+    source = (ROOT / "xtask" / "src" / "throughput.rs").read_text(encoding="utf-8")
+    assert "::notice::throughput: {} {} is under its budget" in source
     assert "verdict.fails()" in source

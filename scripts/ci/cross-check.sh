@@ -66,12 +66,16 @@ unset RUSTC_WRAPPER CARGO_BUILD_RUSTC_WRAPPER
 
 features="opentide/analysis,opentide/cli,opentide/connectors,opentide/lsp,opentide/plugins,opentide/queries"
 
+# The crates built for the host (proc macros and what build scripts use) run for moments:
+# optimising them, as the dev profile does, held up the first engine crate for over a minute.
+host='profile.dev.package."*".opt-level=0'
+
 for target in "${targets[@]}"; do
   rustup target add "${target}" > /dev/null
   var="${target//-/_}"
   export "CC_${var}=${shim}/stub-cc" "AR_${var}=${shim}/stub-ar"
   echo "::group::clippy --workspace --all-targets --target ${target}"
-  cargo clippy --workspace --all-targets --locked --target "${target}" \
+  cargo clippy --config "${host}" --workspace --all-targets --locked --target "${target}" \
     --features "${features}" -- -D warnings
   echo "::endgroup::"
 done

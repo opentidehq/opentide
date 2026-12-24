@@ -360,8 +360,9 @@ UNMANAGED = {"dispatch.max_count": "777", "alert.track": None}
 def step_tamper(lc: Any) -> None:
     """Edit each significant setting of a deployed saved search in Splunk: drift names it, `drift
     fix` without `--yes` writes nothing, with `--yes` puts it back; an edit of a setting opentide
-    never sends is not drift; a rule removed from the repository that the tenant still holds is
-    lingering and the fix deletes it; a deleted one is missing and the fix recreates it."""
+    never sends is not drift; without its marker line it is a person's, and refused; a rule removed
+    from the repository that the tenant still holds is lingering and the fix deletes it; a deleted
+    one is missing and the fix recreates it."""
     env = _env(lc)
     with sb.sandbox(lc, toml(lc)) as box:
         full = box.add(sb.make_rule(f"{lc.prefix} tamper full", full_block(), severity="High"))
@@ -389,8 +390,11 @@ def step_tamper(lc: Any) -> None:
                 differences=diffs,
             )
 
+        marker = f"{splunk.MARKER.strip()} {full.uuid}"
         lc.expect(box.drift().exit_code == 0, "tamper: in sync before the edits")
-        for key, value in TAMPERS.items():
+        for key, typed in TAMPERS.items():
+            # The last line of the description says whose rule it is: an edit keeps it.
+            value = f"{typed}\n\n{marker}" if key == "description" else typed
             splunk.set_saved(env, full.name, {key: value})
             drift = box.drift()
             item = sb.finding(drift, full.uuid)
@@ -460,6 +464,30 @@ def step_tamper(lc: Any) -> None:
             in ("777", 777),
             "tamper: the tenant's own setting survives the deploy",
         )
+        # without its last line the saved search is a person's: named, and left as it is
+        splunk.set_saved(env, full.name, {"description": TAMPERS["description"]})
+        item = sb.finding(box.drift(), full.uuid)
+        lc.expect(
+            item.get("state") == "missing",
+            "tamper: a rule whose marker line was removed is missing",
+            state=item.get("state"),
+        )
+        refused = lc.results_by_uuid(box.deploy("--all", "--keep-deprecated")).get(full.uuid, {})
+        lc.expect(
+            refused.get("status") == "failed"
+            and "splunk_saved_search_name_taken" in str(refused.get("error")),
+            "tamper: and a deploy refuses to write over it",
+            row=refused,
+        )
+        held = (splunk.saved(env, full.name) or {"raw": {"content": {}}})["raw"]["content"]
+        lc.expect(
+            held.get("description") == TAMPERS["description"],
+            "tamper: which leaves it as the person has it",
+            held=held.get("description"),
+        )
+        splunk.set_saved(env, full.name, {"description": f"handed back\n\n{marker}"})
+        lc.expect(box.fix().exit_code == 0, "tamper: the line put back hands it to the rule again")
+        restored("marker line")
         # a disabled rule someone enabled
         splunk.set_saved(env, off.name, {"disabled": "0"})
         item = sb.finding(box.drift(), off.uuid)

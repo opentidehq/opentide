@@ -544,25 +544,19 @@ impl Profiles {
     /// [`Profiles::check_file`] on `text` (its line endings `\n`), whose
     /// parse after its byte-order mark is `document`: the queries and the
     /// blocks are read from that one tree (#1233).
-    fn check_parsed(
-        &self,
-        path: &Path,
-        text: &str,
-        document: &opentide_core::node::Document,
-    ) -> Vec<Finding> {
+    fn check_parsed(&self, text: &str, document: &opentide_core::node::Document) -> Vec<Finding> {
         let lines = LineStarts::new(text);
         let styles = crate::tide::ShownStyles::new(text);
         // The workspace's datasets, on the thread of lint's job (#1142).
-        let (response, blocks) = self.datasets.scope(|| {
+        let (queries, blocks) = self.datasets.scope(|| {
             self.with_sysdig(|| {
                 (
-                    crate::analyze_tide_parsed(&self.host, &path.to_string_lossy(), text, document),
+                    crate::tide_diagnostics_parsed(&self.host, text, document),
                     crate::analyze_blocks_parsed(&self.host, text, document),
                 )
             })
         });
-        response
-            .diagnostics
+        queries
             .into_iter()
             .chain(blocks)
             .map(|diagnostic| finding_in(text, &lines, &styles, diagnostic))
@@ -794,7 +788,7 @@ impl EngineLintQueries {
         // Lint's parse is of the text after its byte-order mark, as the
         // engine reads it; the check's own parse above is the advisories'.
         let checked = match parsed {
-            Some(document) => self.profiles.check_parsed(file, &text, document),
+            Some(document) => self.profiles.check_parsed(&text, document),
             None => self.profiles.check_file(file, &text),
         };
         for item in checked {
@@ -2323,7 +2317,7 @@ mod tests {
                     .map(|finding| (finding.code, finding.severity))
                     .collect()
             };
-            let parsed = only(profiles.check_parsed(path, tuning, &document));
+            let parsed = only(profiles.check_parsed(tuning, &document));
             assert_eq!(parsed, only(profiles.check_file(path, tuning)));
             parsed
         };

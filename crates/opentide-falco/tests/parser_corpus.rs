@@ -5,33 +5,17 @@
 //! verdicts are `libsinsp_parser.rs`'s, each fixture's production the corpus gate's
 //! (`opentide-analysis`), the trees themselves `trees.rs`'s snapshots.
 
+#[path = "../../testdata/corpus_files.rs"]
+mod corpus_files;
+
 use opentide_falco::debug_roundtrip;
 use opentide_parse::ErrorKind;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Every `.falco` file under `crates/testdata`.
 fn corpus() -> Vec<PathBuf> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|e| e == "falco") {
-                out.push(path);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
-        &mut out,
-    );
-    out.sort();
-    out
+    corpus_files::corpus("falco", 500)
 }
 
 /// `(name, condition)` of each corpus file: a fixture's first line is its `prod:` tag, not
