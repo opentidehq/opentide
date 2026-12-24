@@ -166,7 +166,7 @@ capability there, never in a list of names.
 | `splunk` | Splunk Enterprise Security | ✅ | — | ✅ | SPL | SPL | available (replayed) |
 | `sentinel_one` | SentinelOne | ✅ | — | ✅ | S1QL 2.0 (`.s1ql`) | PowerQuery | available (estimated) |
 | `crowdstrike` | CrowdStrike Falcon | ✅ | — | `supported: false` | CQL | CQL | available (replayed) |
-| `harfanglab` | HarfangLab | ✅ | — | ✅ (Sigma rules; a YARA rule is left out) | YARA (HarfangLab profile; `.yar`, `.yara`), Sigma (HarfangLab dialect; `.sigma`, `.yml`, `.yaml`) | telemetry search | no |
+| `harfanglab` | HarfangLab | ✅ | — | ✅ | YARA (HarfangLab profile; `.yar`, `.yara`), Sigma (HarfangLab dialect; `.sigma`, `.yml`, `.yaml`) | telemetry search | no |
 | `carbon_black_cloud` | Carbon Black Cloud | ✅ | — | ✅ | Lucene (Carbon Black dialect) | Lucene | available (estimated) |
 | `elastic` | Elastic Security | ✅ | ✅ | ✅ | ES\|QL, EQL, Kibana KQL, Lucene | ES\|QL, EQL, Kibana KQL, Lucene | available (native) |
 | `sysdig` | Sysdig Secure | ✅ | ✅ | `supported: false` | Falco | — | no |
@@ -177,7 +177,8 @@ capability there, never in a list of names.
 | `datadog` | Datadog Cloud SIEM | ✅ | ✅ | ✅ | Datadog search syntax (`.datadog`) | Datadog search syntax (Logs Search) | available (estimated) |
 
 All 14 deploy; 11 have a tenant check, 14 an offline engine, 12 `opentide query`, 11 `opentide backtest` (0 pending).
-A check a platform does not have is `supported: false`, never a fake pass.
+A check a platform does not have is `supported: false`, never a fake pass. HarfangLab's tenant check takes
+its Sigma rules; a YARA rule is left out and said so.
 
 - Every platform's block is also checked by its model: `opentide validate`'s `schema` check, and the
   language server in the editor.
