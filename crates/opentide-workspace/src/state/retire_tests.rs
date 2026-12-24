@@ -190,6 +190,60 @@ fn the_release_guard_leaves_a_binding_the_tip_deploys_on_a_release_tenant_only()
     );
 }
 
+/// #4678 (deployment-state 1.48): the tip deploys the rule under the id the
+/// shard binds, so a closed change's binding of another id is listed under
+/// `duplicates`, for the next run to delete, not forgotten. A derived address
+/// the tip deploys is production's whatever a shard says.
+#[test]
+fn a_binding_beside_the_shards_id_is_listed_when_the_tip_deploys_the_rule() {
+    let given = Given {
+        release: true,
+        tip_deploys: true,
+        tip_derives: true,
+        ..Given::default()
+    };
+    for (platform, own, shards) in [
+        (S1, "42", "41"),
+        (
+            "graylog",
+            "65f1c0de0000000000004678",
+            "65f1c0de0000000000000001",
+        ),
+        ("harfanglab", "yara-42", "yara-41"),
+    ] {
+        let mut beside = shard();
+        beside
+            .set(platform, T, &ExternalId::Text(shards.into()))
+            .expect("a valid id");
+        let record = bound(platform, own, &[change(7)]);
+        let plan = planned(&record, &beside, &given);
+        assert!(plan.retirements.is_empty(), "{platform}: {plan:?}");
+        let listed = settle(&plan, &[]).expect("settles");
+        listed.validate().expect("a valid record");
+        assert_eq!(listed.duplicates[platform][T], [json!(own)]);
+        assert_eq!(listed.get(platform, T), None);
+        assert!(listed.changes_of(platform, T).is_empty());
+        // The next run deletes it, or leaves it once the shard binds it.
+        let next = planned(&listed, &beside, &given);
+        assert_eq!(actions(&next), [(Held::Duplicate, own, Action::Delete)]);
+        beside
+            .set(platform, T, &ExternalId::Text(own.into()))
+            .expect("a valid id");
+        let taken = planned(&listed, &beside, &given);
+        let left = Action::Leave(Left::OwnedElsewhere);
+        assert_eq!(actions(&taken), [(Held::Duplicate, own, left)]);
+        assert!(settle(&taken, &[]).expect("settles").is_empty());
+    }
+    let mut beside = shard();
+    beside
+        .set("harfanglab", T, &ExternalId::Text("yara-17".into()))
+        .expect("a valid id");
+    let record = bound("harfanglab", UUID, &[change(7)]);
+    let plan = planned(&record, &beside, &given);
+    let left = Action::Leave(Left::Production);
+    assert_eq!(actions(&plan), [(Held::Binding, UUID, left)]);
+}
+
 #[test]
 fn displaced_and_duplicate_ids_are_retired_whatever_the_changes_say() {
     let mut record = bound(S1, "41", &[change(8)]);

@@ -408,7 +408,8 @@ fn to_take_back(
 /// binding that replaces the shard's own rule, since production deploys the
 /// shard's id. For any other Sysdig rule beside the one the shard binds, the
 /// tip must have that rule's name and kind, and the record goes on listing it
-/// ([`list_guarded`]). A `displaced` or `duplicates` entry, and the rule it
+/// ([`list_guarded`]), as it does on every platform that keeps ids for one
+/// beside another the shard binds. A `displaced` or `duplicates` entry, and the rule it
 /// replaces, is not guarded: the entry is the ownership proof, and
 /// production deploys the shard's id, not this one (deployment-state 1.28).
 ///
@@ -640,13 +641,19 @@ fn without_staying(
     Ok(retirements)
 }
 
-/// Moves from *retirements* to the `duplicates` of *next* each Sysdig rule
-/// the guard leaves to production and the shard does not bind (the binding's,
-/// or the rule it replaces): forgotten, a rule production has not taken, or
-/// deploys under another name, would be named nowhere, and a tuning, which
-/// carries no marker, could never be taken. Listed, production takes it back, or a later cleanup deletes it
-/// (deployment-state 1.39). The rule a moved binding replaces, retired in
-/// this run, is listed until it is.
+/// Moves from *retirements* to the `duplicates` of *next* each rule the guard
+/// leaves to production and the shard does not bind: a Sysdig one (the
+/// binding's, or the rule it replaces), and on every other platform that keeps
+/// ids one beside another id the shard binds. Forgotten, a rule production has
+/// not taken, or deploys under another name, would be named nowhere, and a
+/// tuning, which carries no marker, could never be taken. Listed, production
+/// takes it back, or a later cleanup deletes it (deployment-state 1.39). The
+/// rule a moved binding replaces, retired in this run, is listed until it is.
+///
+/// Beside the shard's id, production does not deploy this one: the shard's
+/// was deleted by hand, and the change's run created the rule again. It is
+/// listed rather than deleted, since a production run may just have adopted
+/// it and not have published its shard (deployment-state 1.48, #4678).
 fn list_guarded(
     shard: &Shard,
     next: &mut DeploymentRecord,
@@ -654,10 +661,11 @@ fn list_guarded(
 ) -> Result<(), StateError> {
     let guarded = |retirement: &Retirement| {
         let (platform, tenant, id) = at(retirement);
-        platform == sysdig::PLATFORM
-            && matches!(retirement.held, Held::Binding | Held::Replaced)
+        let bound = shard.get(platform, tenant);
+        matches!(retirement.held, Held::Binding | Held::Replaced)
             && retirement.action == Action::Leave(Left::Production)
-            && shard.get(platform, tenant) != Some(id)
+            && bound != Some(id)
+            && (platform == sysdig::PLATFORM || (bound.is_some() && !derived(next, platform, id)))
     };
     let (moved, rest): (Vec<_>, Vec<_>) = retirements.drain(..).partition(guarded);
     for retirement in &moved {

@@ -398,6 +398,46 @@ fn a_copy_of_a_rule_the_tip_retires_is_deleted_on_a_release_tenant() {
     assert!(!record.exists());
 }
 
+/// #4678: production's copy was deleted by hand, so a pull request's run
+/// created the rule again, under an id the shard does not bind. When the
+/// change closes, production may be adopting that copy, so it is not deleted
+/// yet, nor forgotten: the record lists it, and the next run deletes it, or
+/// drops the entry when the shard binds it by then.
+#[test]
+fn a_copy_beside_the_shards_binding_is_listed_then_deleted() {
+    for adopted in [false, true] {
+        let gz = tenant(&[(COPY, UUID)], None);
+        let ws = workspace(
+            "[\"PREVIEW\", \"RELEASE\"]",
+            &gz.server.uri(),
+            &[(UUID, "PRODUCTION")],
+        );
+        write_shard(ws.path(), UUID, "65f000000000000000000001");
+        let record = write_record(ws.path(), UUID, COPY, false, "");
+        commit_tip(ws.path());
+        let report = retire(ws.path(), &closed_41(), &[]);
+        assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+        assert!(gz.calls().is_empty());
+        let held: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+        assert_eq!(held["duplicates"]["bitdefender"]["lab"][0], COPY, "{held}");
+        assert_eq!(held["platforms"], serde_json::json!({}), "{held}");
+        if adopted {
+            write_shard(ws.path(), UUID, COPY);
+        }
+        commit_tip(ws.path());
+        let report = retire(ws.path(), &Args::default(), &[]);
+        assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+        let sent: &[&str] = if adopted {
+            &[]
+        } else {
+            &["getCustomRulesList", "deleteCustomRule"]
+        };
+        assert_eq!(gz.calls(), sent, "adopted: {adopted}");
+        assert!(!record.exists(), "adopted: {adopted}");
+    }
+}
+
 /// An id another record binds is not this record's: left and forgotten,
 /// never deleted; the other record keeps it.
 #[test]
