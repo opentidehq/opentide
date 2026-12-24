@@ -86,6 +86,48 @@ fn a_folder_that_cannot_be_listed_is_a_load_error() {
     assert!(workspace.index().load_errors.is_empty());
 }
 
+/// The browser: what the page supplied, over a disk that supports nothing.
+struct NoDisk(MemoryFs);
+
+impl FileSystem for NoDisk {
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        (self.0.read(path)).map_err(|_| io::ErrorKind::Unsupported.into())
+    }
+    fn kind(&self, path: &Path) -> io::Result<EntryKind> {
+        (self.0.kind(path)).map_err(|_| io::ErrorKind::Unsupported.into())
+    }
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<DirEntry>> {
+        (self.0.read_dir(path)).map_err(|_| io::ErrorKind::Unsupported.into())
+    }
+    fn resolve(&self, path: &Path) -> PathBuf {
+        self.0.resolve(path)
+    }
+}
+
+/// A host with no filesystem holds no file: the workspace loads what the page
+/// supplied, and its checks run (#4768).
+#[test]
+fn a_host_with_no_filesystem_holds_nothing_and_still_loads() {
+    use opentide_workspace::state::{inflight, shard, shard_bindings_whole};
+
+    let inner = MemoryFs::new();
+    inner.write("/ws/objects/rules/a.yaml", object("1"));
+    let ws = Path::new("/ws");
+    let fs = NoDisk(inner);
+    let missing = fs.kind(Path::new("/ws/none")).unwrap_err();
+    assert_eq!(missing.kind(), io::ErrorKind::Unsupported);
+    assert_eq!(fs.kind_if_present(Path::new("/ws/none")).unwrap(), None);
+    assert_eq!(fs.read_if_present(Path::new("/ws/none")).unwrap(), None);
+    let uuid = "00000000-0000-4000-8000-000000000001";
+    assert!(shard::Shard::load(&fs, ws, uuid).is_ok());
+    assert!(shard_bindings_whole(&fs, ws).1.is_empty());
+    assert!(inflight::record_bindings(&fs, ws).1.is_empty());
+
+    let workspace = Workspace::open(Arc::new(fs), options("/ws")).unwrap();
+    assert!(workspace.index().load_errors.is_empty());
+    assert_eq!(workspace.index().rules().count(), 1);
+}
+
 /// A state folder that cannot be listed may hold the rule's ids: it is never
 /// read as "not deployed".
 #[test]
