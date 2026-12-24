@@ -465,8 +465,15 @@ fn limited_ran(query: &str, limit: usize, kind: Kind) -> Option<Ran> {
         .iter()
         .all(|quote| query.matches(*quote).count() % 2 == 0)
         && query.matches("/*").count() == query.matches("*/").count();
+    // Elasticsearch reads four characters as white space. Another one in front
+    // is a part of the first command's name, an unknown command and no syntax
+    // error, and the rewriter trims it: what it writes is another query.
+    let unread_lead = kind == Kind::Esql
+        && query.trim_start() != query.trim_start_matches([' ', '\t', '\n', '\r']);
     let well_formed = match language {
-        Some(language) => balanced && oracles::syntax_errors(language, query).is_empty(),
+        Some(language) => {
+            balanced && !unread_lead && oracles::syntax_errors(language, query).is_empty()
+        }
         None => {
             !query.contains(['\'', '"', '`', '/', '#'])
                 && query
@@ -910,6 +917,16 @@ mod tests {
         assert!(!cql_trailing_pipe("a //\n|x"));
         assert!(!cql_trailing_pipe("a //\r|x"));
         limited("a //\r|", 10, Kind::Cql);
+    }
+
+    /// A form feed in front is part of an ES|QL command's name (#4808), no
+    /// syntax error, and the rewriter trims it: the answer need not parse.
+    #[test]
+    fn an_esql_text_behind_a_form_feed_is_not_held_to_parse() {
+        let ran = |query: &str| limited_ran(query, 10, Kind::Esql).expect("it was taken");
+        assert!(!ran("\u{c}]").well_formed);
+        assert!(!ran("\u{a0}FROM t").well_formed);
+        assert!(ran(" \t\r\nFROM t").reparsed);
     }
 
     /// #3058: a text whose last statement is a `let` has no query to limit,
