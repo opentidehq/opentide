@@ -991,3 +991,133 @@ fn a_push_without_release_reads_what_production_deploys_from_the_pushed_commit()
         );
     }
 }
+
+/// A Kibana space holding one rule by its `rule_id`, of a type.
+struct Kibana {
+    rt: tokio::runtime::Runtime,
+    server: MockServer,
+    rule: Arc<Mutex<Option<Value>>>,
+}
+
+impl Kibana {
+    /// Holding the rule as a `query` rule.
+    fn new() -> Self {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+        let rule = Arc::new(Mutex::new(Some(json!({"id": "kb-1", "rule_id": UUID,
+            "type": "query", "name": "Rule", "tags": ["opentide"], "immutable": false}))));
+        let held = Arc::clone(&rule);
+        rt.block_on(
+            Mock::given(wiremock::matchers::any())
+                .respond_with(move |request: &Request| {
+                    let mut held = held.lock().unwrap();
+                    if !request.url.path().ends_with("/api/detection_engine/rules") {
+                        return ResponseTemplate::new(200).set_body_json(json!({}));
+                    }
+                    let answer = match (request.method.as_str(), held.as_ref()) {
+                        ("POST" | "PUT", _) => {
+                            let sent = serde_json::from_slice(&request.body).unwrap();
+                            held.insert(sent).clone()
+                        }
+                        ("DELETE", Some(_)) => held.take().unwrap(),
+                        ("GET", Some(rule)) => rule.clone(),
+                        _ => {
+                            let message = format!("rule_id: \"{UUID}\" not found");
+                            return ResponseTemplate::new(404)
+                                .set_body_json(json!({"message": message, "status_code": 404}));
+                        }
+                    };
+                    ResponseTemplate::new(200).set_body_json(answer)
+                })
+                .mount(&server),
+        );
+        Self { rt, server, rule }
+    }
+
+    fn setup(&self) -> String {
+        let uri = self.server.uri();
+        format!(
+            "url = \"{uri}\"\nelasticsearch_url = \"{uri}\"\napi_key = \"$ELASTIC_API_KEY\"\n\
+             space = \"soc\"\nindex = [\"logs-*\"]\n"
+        )
+    }
+
+    /// The type of the rule it holds.
+    fn held(&self) -> Option<String> {
+        let held = self.rule.lock().unwrap();
+        held.as_ref()
+            .map(|rule| rule["type"].as_str().unwrap().to_owned())
+    }
+
+    /// The writes it saw.
+    fn writes(&self) -> Vec<String> {
+        let seen = self.rt.block_on(self.server.received_requests()).unwrap();
+        seen.iter()
+            .filter(|request| request.url.path().ends_with("/api/detection_engine/rules"))
+            .map(|request| request.method.to_string())
+            .filter(|method| method != "GET")
+            .collect()
+    }
+}
+
+/// The rule as an Elastic rule of *kind* in *status*.
+fn elastic_rule(kind: &str, status: &str) -> String {
+    let query = match kind {
+        "eql" => "    query: 'process where process.name == \"a.exe\"'\n",
+        _ => "    language: kuery\n    query: 'process.name: \"a.exe\"'\n",
+    };
+    let block = format!(
+        "    type: {kind}\n{query}    scheduling:\n      interval: 5m\n      lookback: 1m\n"
+    );
+    rule("Rule", "elastic", status, &block)
+}
+
+fn elastic_env() -> Vec<(String, String)> {
+    vec![("ELASTIC_API_KEY".to_owned(), "key".to_owned())]
+}
+
+/// Kibana changes a rule's type only when the rule is deleted and created
+/// again. In a pull request that is a delete of production's rule wherever
+/// production deploys it, or may, so nothing is sent; a rule of the change's
+/// own is replaced. The push after the merge replaces production's.
+#[test]
+fn a_pull_request_changing_an_elastic_rules_type_keeps_productions_rule() {
+    // At the tip: production's, production's once promoted, a file that names
+    // the rule and does not load, the rule removed, and no rule.
+    let broken = format!("name: [\n# {UUID}\n");
+    for (tip, kept) in [
+        (Some(elastic_rule("query", "PRODUCTION")), true),
+        (Some(elastic_rule("query", "STAGING")), true),
+        (Some(broken), true),
+        (Some(elastic_rule("query", "REMOVED")), false),
+        (None, false),
+    ] {
+        let kibana = Kibana::new();
+        let ws = workspace("elastic", &kibana.setup(), tip.as_deref());
+        write_rule(ws.path(), &elastic_rule("eql", "STAGING"));
+        let sent = push(ws.path(), "elastic", &elastic_env());
+        let (status, reason) = outcome(&sent);
+        let case = format!("{tip:?}: {sent:?}");
+        if kept {
+            assert_eq!(kibana.writes(), Vec::<String>::new(), "{case}");
+            assert_eq!(kibana.held().as_deref(), Some("query"), "{case}");
+            assert_eq!(status, "skipped", "{case}");
+            assert!(reason.contains("persist state"), "{case}");
+            assert_eq!(record(ws.path()), Value::Null, "{case}");
+            write_rule(ws.path(), &elastic_rule("eql", "PRODUCTION"));
+            commit(ws.path());
+            let place = Place::Push("main");
+            let sent = send(
+                ws.path(),
+                "elastic",
+                &elastic_env(),
+                place,
+                "RELEASE",
+                false,
+            );
+            assert_eq!(outcome(&sent).0, "deployed", "{case}\n{sent:?}");
+        }
+        assert_eq!(kibana.writes(), ["DELETE", "POST"], "{case}");
+        assert_eq!(kibana.held().as_deref(), Some("eql"), "{case}");
+    }
+}

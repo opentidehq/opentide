@@ -25,6 +25,7 @@ use crate::segment::seg;
 use opentide_compile::deploy::texts;
 use opentide_compile::duration::DurationError;
 use opentide_compile::json::{Json, Object};
+use opentide_workspace::state::delete::{self, Clearance, DeletePermit, Identity};
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
@@ -40,7 +41,7 @@ use crate::connector::{
 };
 use crate::connector::{
     DeployError, DeployEvent, DeployFailure, DeployOutcome as ConnectorOutcome, DeployRequest,
-    DeployWarning, Deployer, Operation,
+    DeployWarning, Deployer, Operation, kept_undeleted, refused_delete,
 };
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient, object_or_none, read_json};
@@ -501,6 +502,9 @@ pub enum Deployed {
     /// A delete found the rule gone already: Kibana's own "rule not found"
     /// (`RULE_GONE`).
     Gone,
+    /// Nothing was sent: it had to be deleted, to go or to change its type,
+    /// and must stay (#4756).
+    Kept(delete::Refusal),
     /// It failed; the rest of the batch goes on.
     Failed {
         /// The log event (`create_elastic_rule_failed`).
@@ -743,16 +747,16 @@ impl Client {
             .await
     }
 
-    /// `delete_rule`: `DELETE` the rule by its `rule_id`.
+    /// `delete_rule`: `DELETE` the rule *permit* is for, by its `rule_id`.
     async fn delete_rule(
         &self,
         cx: TenantContext<'_>,
-        rule_id: &str,
+        permit: DeletePermit,
     ) -> Result<Answer, ConnectorError> {
         self.call(
             cx,
             crate::transport::Method::DELETE,
-            &self.rule_query(rule_id),
+            &self.rule_query(&permit.spend()),
             None,
             true,
         )
@@ -1671,11 +1675,29 @@ impl Elastic {
     /// 503 or 504 in front of Kibana on the lookup or a delete
     /// ([`ConnectorError::Gateway`]): the other rules would only wait on the
     /// same failure. Any other refusal fails the rule ([`Deployed::Failed`]).
+    ///
+    /// The caller answers for the rule deleted, asked for or to change its
+    /// type ([`Clearance::by_caller`]); [`Deployer::deploy`] decides it on
+    /// the request's clearance.
     pub async fn deploy_rule(
         &self,
         cx: TenantContext<'_>,
         rule: &ElasticRule,
         setup_index: &[String],
+    ) -> Result<DeployOutcome, ElasticError> {
+        self.deploy_cleared(cx, rule, setup_index, &Clearance::by_caller())
+            .await
+    }
+
+    /// [`deploy_rule`](Self::deploy_rule), its deletes decided on
+    /// *clearance*: without a permit nothing is sent ([`Deployed::Kept`]).
+    /// The rule's `rule_id` is its uuid, the address opentide derives.
+    async fn deploy_cleared(
+        &self,
+        cx: TenantContext<'_>,
+        rule: &ElasticRule,
+        setup_index: &[String],
+        clearance: &Clearance,
     ) -> Result<DeployOutcome, ElasticError> {
         let client = client(cx)?;
         let rule_id = rule.rule_id.as_str();
@@ -1688,7 +1710,16 @@ impl Elastic {
             warnings: Vec::new(),
         };
         if rule.strategy == Strategy::Deletion {
-            let answer = match client.delete_rule(cx, rule_id).await {
+            let permit = match clearance.permit(rule_id, Identity::Proven) {
+                Ok(permit) => permit,
+                Err(why) => {
+                    return Ok(DeployOutcome {
+                        deployed: Deployed::Kept(why),
+                        warnings: Vec::new(),
+                    });
+                }
+            };
+            let answer = match client.delete_rule(cx, permit).await {
                 Ok(answer) => answer,
                 Err(error @ (ConnectorError::Cancelled | ConnectorError::Unreachable { .. })) => {
                     return Err(error.into());
@@ -1738,16 +1769,17 @@ impl Elastic {
             }
             Err(other) => return Err(other),
         };
-        self.write_rule(cx, &client, rule, warnings).await
+        self.write_rule(cx, &client, (rule, clearance), warnings)
+            .await
     }
 
     /// Creates, replaces or recreates `rule` after its checks raised
-    /// `warnings`.
+    /// `warnings`; one it may not delete (*clearance*) is not recreated.
     async fn write_rule(
         &self,
         cx: TenantContext<'_>,
         client: &Client,
-        rule: &ElasticRule,
+        (rule, clearance): (&ElasticRule, &Clearance),
         warnings: Vec<String>,
     ) -> Result<DeployOutcome, ElasticError> {
         let tenant = cx.tenant.label.tenant.clone();
@@ -1822,7 +1854,11 @@ impl Elastic {
         // What a replace sends: the compiled body completed from the tenant.
         let compiled = update_body(&remote, &compiled, &rule.block);
         if remote.get("type") != compiled.get("type") {
-            let deleted = client.delete_rule(cx, rule_id).await?;
+            let permit = match clearance.permit(rule_id, Identity::Proven) {
+                Ok(permit) => permit,
+                Err(why) => return Ok(with(Deployed::Kept(why))),
+            };
+            let deleted = client.delete_rule(cx, permit).await?;
             if deleted.status != 404
                 && let Some(failed) =
                     write_failed(&deleted, "recreate_elastic_rule_delete_failed", &tenant)?
@@ -2211,16 +2247,9 @@ impl Deployer for Elastic {
                 block: block.clone().unwrap_or(Json::Null),
                 payload,
             };
-            let deployed = match &block {
-                Some(_) => self.deploy_rule(cx, &rule, cx.tenant.list("index")).await,
-                None if rule.strategy == Strategy::Deletion => {
-                    self.deploy_rule(cx, &rule, &[]).await
-                }
-                None => match client(cx) {
-                    Ok(client) => self.write_rule(cx, &client, &rule, Vec::new()).await,
-                    Err(error) => Err(error.into()),
-                },
-            };
+            let deployed = self
+                .sent(cx, &rule, block.is_some(), &request.cleared())
+                .await;
             let outcome = deployed.map_err(|error| elastic_tenant_failure(error, tenant))?;
             let mut warnings: Vec<DeployWarning> = Vec::new();
             if block.is_none() && rule.strategy != Strategy::Deletion {
@@ -2246,6 +2275,10 @@ impl Deployer for Elastic {
                 Deployed::Recreated => "elastic_rule_recreated",
                 Deployed::Deleted => "elastic_rule_deleted",
                 Deployed::Gone => crate::connector::RULE_GONE,
+                Deployed::Kept(why) => {
+                    warnings.push(kept_rule(request, tenant, *why));
+                    crate::connector::RULE_KEPT
+                }
                 Deployed::Failed {
                     event,
                     status,
@@ -2271,12 +2304,11 @@ impl Deployer for Elastic {
                     return Err(DeployError::rule(failure).with_partial(partial));
                 }
             };
-            let mut done = ConnectorOutcome::new(
-                (request.operation != Operation::Delete && outcome.deployed != Deployed::Deleted)
-                    .then(|| request.rule_id.clone()),
-                request.operation,
-            )
-            .with_warnings(warnings);
+            let written = request.operation != Operation::Delete
+                && !matches!(outcome.deployed, Deployed::Deleted | Deployed::Kept(_));
+            let mut done =
+                ConnectorOutcome::new(written.then(|| request.rule_id.clone()), request.operation)
+                    .with_warnings(warnings);
             done.events =
                 vec![DeployEvent::new(event).with_field("rule_id", request.rule_id.as_str())];
             Ok(done)
@@ -2310,7 +2342,42 @@ impl Deployer for Elastic {
 /// The marker tag deploy writes first in every rule's `tags`, exactly.
 const RETIRE_MARKER_TAG: &str = "opentide";
 
+/// The warning of the rule of *request* that stays on *tenant* as it is, for
+/// *why* ([`Deployed::Kept`]).
+fn kept_rule(request: &DeployRequest, tenant: &str, why: delete::Refusal) -> DeployWarning {
+    let id = request.rule_id.as_str();
+    let what = if request.operation == Operation::Delete {
+        format!("nothing was sent: rule {id}")
+    } else {
+        format!(
+            "nothing was sent: Elastic changes a rule's type only when the rule is deleted and \
+             created again, and rule {id}"
+        )
+    };
+    kept_undeleted(&what, tenant, why)
+}
+
 impl Elastic {
+    /// What sending *rule* came to: with its Elasticsearch checks when its
+    /// body has the *block* they read.
+    async fn sent(
+        &self,
+        cx: TenantContext<'_>,
+        rule: &ElasticRule,
+        block: bool,
+        clearance: &Clearance,
+    ) -> Result<DeployOutcome, ElasticError> {
+        if block {
+            let index = cx.tenant.list("index");
+            return self.deploy_cleared(cx, rule, index, clearance).await;
+        }
+        if rule.strategy == Strategy::Deletion {
+            return self.deploy_cleared(cx, rule, &[], clearance).await;
+        }
+        self.write_rule(cx, &client(cx)?, (rule, clearance), Vec::new())
+            .await
+    }
+
     /// [`Deployer::retire_staged`].
     async fn retire(
         &self,
@@ -2381,8 +2448,16 @@ impl Elastic {
                 "Elastic rule {id} is an Elastic prebuilt rule: not proven opentide's"
             )));
         }
+        // The rule's own uuid, its marker tag read, and no prebuilt rule.
+        let permit = match Clearance::decided_by_cleanup().permit(id, Identity::Proven) {
+            Ok(permit) => permit,
+            Err(why) => {
+                let what = format!("Elastic rule {id}");
+                return Ok(Retired::Left(refused_delete(&what, tenant, why)));
+            }
+        };
         let deleted = client
-            .delete_rule(cx, id)
+            .delete_rule(cx, permit)
             .await
             .map_err(DeployError::from)?;
         match deleted.status {

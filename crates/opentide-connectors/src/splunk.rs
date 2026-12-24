@@ -15,6 +15,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use opentide_compile::json::{Json, Object};
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use serde::Deserialize;
 
 use crate::answer::{Answer, describe_answer, gateway_answer, page_title};
@@ -22,7 +23,8 @@ use crate::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DeployError, DeployEvent,
     DeployFailure, DeployOutcome, DeployRequest, DeployWarning, Deployer, LiveCheck, LiveValidator,
     Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest, QueryRunner,
-    RULE_UNCHANGED, RenameCleanup, Row, TenantContext, columns_of, probe_verdict,
+    RULE_UNCHANGED, RenameCleanup, Row, TenantContext, columns_of, kept_undeleted, probe_verdict,
+    refused_delete,
 };
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient};
@@ -1420,18 +1422,23 @@ impl Splunk {
             .collect())
     }
 
-    /// Deletes the saved search *name* (`saved_searches.delete`).
+    /// The `DELETE` of the saved search *permit* is for.
+    async fn send_delete(
+        cx: TenantContext<'_>,
+        permit: DeletePermit,
+    ) -> Result<Reply, ConnectorError> {
+        let name = entity_name(&permit.spend());
+        let path = format!("{}{SAVED_SEARCHES}{name}", Self::namespace(cx)?);
+        Self::send(cx, crate::transport::Method::DELETE, &path, None).await
+    }
+
+    /// Deletes the saved search *permit* is for (`saved_searches.delete`).
     pub async fn delete_saved_search(
         &self,
         cx: TenantContext<'_>,
-        name: &str,
+        permit: DeletePermit,
     ) -> Result<(), ConnectorError> {
-        let path = format!(
-            "{}saved/searches/{}",
-            Self::namespace(cx)?,
-            entity_name(name)
-        );
-        let reply = Self::send(cx, crate::transport::Method::DELETE, &path, None).await?;
+        let reply = Self::send_delete(cx, permit).await?;
         // Gone between the read and the delete: nothing left to delete.
         if reply.object_missing() {
             return Ok(());
@@ -1444,26 +1451,87 @@ impl Splunk {
     }
 
     /// Deletes the saved search the delete *request* of the rule *uuid*
-    /// names, unless it is not the rule's ([`left_by_delete`]): whether it
-    /// was deleted, and what the run says of it.
+    /// names, unless it is not the rule's ([`left_by_delete`]) or has no
+    /// permit: what became of it, and what the run says of it.
     async fn delete_named(
         &self,
         cx: TenantContext<'_>,
         request: &DeployRequest,
         uuid: Option<&str>,
-    ) -> Result<(bool, Option<DeployWarning>), ConnectorError> {
+    ) -> Result<(Named, Option<DeployWarning>), ConnectorError> {
         let name = &request.rule_id;
         let Some(found) = self.saved_search(cx, name).await? else {
-            return Ok((false, None));
+            return Ok((Named::NotDeleted, None));
         };
         let left = uuid.and_then(|uuid| left_by_delete(cx, &found, (name, uuid)));
         if left.is_some() {
-            return Ok((false, left));
+            return Ok((Named::NotDeleted, left));
         }
-        self.delete_saved_search(cx, name).await?;
+        // Its marker is the rule's, but for a caller that names no rule.
+        let identity = uuid.map_or(Identity::NameOnly, |_| Identity::Proven);
+        let permit = match request.cleared().permit(name, identity) {
+            Ok(permit) => permit,
+            Err(why) => {
+                let what = format!("nothing was sent: saved search {name:?}");
+                let kept = kept_undeleted(&what, &cx.tenant.label.tenant, why);
+                return Ok((Named::Kept, Some(kept)));
+            }
+        };
+        self.delete_saved_search(cx, permit).await?;
         // Said, not raised: the run's warnings are for what to check.
         let deleted = DeployWarning::new("splunk_alert_deleted", name.clone()).unraised();
-        Ok((true, Some(deleted)))
+        Ok((Named::Deleted, Some(deleted)))
+    }
+
+    /// Deletes the saved searches an earlier name of the rule *uuid* left,
+    /// once *request* wrote or deleted the one under its name now, each said
+    /// in *warnings*: the events of those left on purpose
+    /// ([`SAVED_SEARCH_KEPT`]), as the request's cleanup says
+    /// ([`left_by_cleanup`]) or for want of a permit.
+    async fn clean_up(
+        &self,
+        cx: TenantContext<'_>,
+        request: &DeployRequest,
+        uuid: &str,
+        warnings: &mut Vec<DeployWarning>,
+    ) -> Result<Vec<DeployEvent>, DeployError> {
+        let done = Done {
+            name: &request.rule_id,
+            deleted: request.operation == Operation::Delete,
+        };
+        let failed = |old: Option<&str>, error: &ConnectorError, warnings: &mut Vec<_>| {
+            done.cleanup_failed(old, error, request.operation, std::mem::take(warnings))
+        };
+        let others = match self.other_saved_searches(cx, uuid, done.name).await {
+            Ok(others) => others,
+            Err(error) => return Err(failed(None, &error, warnings)),
+        };
+        let clearance = request.cleared();
+        let mut kept = Vec::new();
+        for old in others {
+            // Found by the rule's marker.
+            let permit = match left_by_cleanup(cx, &request.rename_cleanup, uuid, &old) {
+                Some(left) => Err(left),
+                None => clearance.permit(&old, Identity::Proven).map_err(|why| {
+                    let what = format!("saved search {old:?}, an earlier name of rule {uuid},");
+                    kept_undeleted(&what, &cx.tenant.label.tenant, why)
+                }),
+            };
+            let permit = match permit {
+                Ok(permit) => permit,
+                Err(left) => {
+                    warnings.push(left);
+                    kept.push(DeployEvent::new(SAVED_SEARCH_KEPT).with_field("name", old));
+                    continue;
+                }
+            };
+            if let Err(error) = self.delete_saved_search(cx, permit).await {
+                return Err(failed(Some(&old), &error, warnings));
+            }
+            // Said, not raised: what the run did, not what to check.
+            warnings.push(DeployWarning::new(RENAMED_DELETED, old).unraised());
+        }
+        Ok(kept)
     }
 
     /// [`Deployer::deploy`]: the saved search `request` names written, or
@@ -1488,17 +1556,21 @@ impl Splunk {
         let uuid = rule_of(&settings);
         let name = &request.rule_id;
         let mut warnings = Vec::new();
-        // The earlier names the cleanup left on purpose ([`SAVED_SEARCH_KEPT`]).
-        let mut kept = Vec::new();
         let mut unchanged = false;
         // A delete of a saved search the tenant does not hold deleted
         // nothing ([`RULE_GONE`]); any other failure (a refused credential,
         // a server error, a route that is not found) fails the rule.
         let mut gone = false;
         if request.operation == Operation::Delete {
-            let (deleted, warning) = self.delete_named(cx, request, uuid.as_deref()).await?;
-            gone = !deleted;
+            let (named, warning) = self.delete_named(cx, request, uuid.as_deref()).await?;
+            gone = named == Named::NotDeleted;
             warnings.extend(warning);
+            if named == Named::Kept {
+                let event = DeployEvent::new(crate::connector::RULE_KEPT);
+                return Ok(DeployOutcome::new(None, request.operation)
+                    .with_warnings(warnings)
+                    .with_events(vec![event.with_field("name", name.as_str())]));
+            }
         } else {
             // The tenant already having it as sent (`Some(false)`) is
             // unchanged; the rename cleanup below runs all the same, so an
@@ -1539,35 +1611,10 @@ impl Splunk {
         // last line of their description, are deleted once the rule is
         // written under its name now, or retired (#1657). A request whose
         // body names no rule (an SDK's bare delete) looks for none.
-        if let Some(uuid) = uuid {
-            let done = Done {
-                name,
-                deleted: request.operation == Operation::Delete,
-            };
-            let others = match self.other_saved_searches(cx, &uuid, name).await {
-                Ok(others) => others,
-                Err(error) => {
-                    return Err(done.cleanup_failed(None, &error, request.operation, warnings));
-                }
-            };
-            for old in others {
-                if let Some(left) = left_by_cleanup(cx, &request.rename_cleanup, &uuid, &old) {
-                    warnings.push(left);
-                    kept.push(DeployEvent::new(SAVED_SEARCH_KEPT).with_field("name", old));
-                    continue;
-                }
-                if let Err(error) = self.delete_saved_search(cx, &old).await {
-                    return Err(done.cleanup_failed(
-                        Some(&old),
-                        &error,
-                        request.operation,
-                        warnings,
-                    ));
-                }
-                // Said, not raised: what the run did, not what to check.
-                warnings.push(DeployWarning::new(RENAMED_DELETED, old).unraised());
-            }
-        }
+        let kept = match uuid {
+            Some(uuid) => self.clean_up(cx, request, &uuid, &mut warnings).await?,
+            None => Vec::new(),
+        };
         let remote_id = (request.operation != Operation::Delete).then(|| name.clone());
         let mut done = DeployOutcome::new(remote_id, request.operation).with_warnings(warnings);
         if unchanged {
@@ -1660,7 +1707,15 @@ impl Splunk {
             }
         };
         if deletion {
-            self.delete_saved_search(cx, name).await?;
+            // Only `apply_saved_search` asks it, for its caller, by a name.
+            let permit = Clearance::by_caller().permit(name, Identity::NameOnly);
+            let tenant = &cx.tenant.label.tenant;
+            let permit = permit.map_err(|why| {
+                let what = format!("saved search {name:?}");
+                let message = refused_delete(&what, tenant, why);
+                ConnectorError::refused(PLATFORM, tenant, None, message, None)
+            })?;
+            self.delete_saved_search(cx, permit).await?;
             return Ok(None);
         }
         // The body checked is the body sent: `wanted` (RFC 0024 §11.2).
@@ -2019,6 +2074,17 @@ fn name_taken(cx: TenantContext<'_>, name: &str, uuid: &str) -> DeployError {
          rule replace it, make \"{marker}{uuid}\" the last line of its description"
     );
     DeployError::rule(DeployFailure::new(NAME_TAKEN, message))
+}
+
+/// What became of the saved search a delete names ([`Splunk::delete_named`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Named {
+    /// It was deleted.
+    Deleted,
+    /// It is not there, or is not the rule's.
+    NotDeleted,
+    /// It had no permit: nothing was sent.
+    Kept,
 }
 
 /// Why the delete of the rule *uuid* leaves *found*, the saved search under
@@ -2639,7 +2705,14 @@ impl Splunk {
                  opentide's"
             )));
         }
-        let deleted = Self::send(cx, crate::transport::Method::DELETE, &path, None).await?;
+        let permit = match Clearance::decided_by_cleanup().permit(name, Identity::Proven) {
+            Ok(permit) => permit,
+            Err(why) => {
+                let what = format!("the saved search {name:?} in {namespace}");
+                return Ok(Retired::Left(refused_delete(&what, tenant, why)));
+            }
+        };
+        let deleted = Self::send_delete(cx, permit).await?;
         if deleted.names_missing(name) {
             return Ok(Retired::Gone);
         }
