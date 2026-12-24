@@ -350,7 +350,7 @@
    "operator::||",
    "operator::!"
   ],
-  "says": "documented",
+  "says": "measured",
   "source": "crates/testdata/oracles/datadog/expected.tsv",
   "events": [
    {
