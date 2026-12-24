@@ -500,8 +500,8 @@ jobs:
           read -ra feature_args <<< "${FEATURES}"
           cargo nextest run --no-run --locked "${pkg_args[@]}" "${feature_args[@]}" --timings
 
-      # Before the tests, so that a failed one holds no fresh cache back. One job saves: a push's
-      # first, or a pull request's first when its base has no copy.
+      # Before the tests, so that a failed one holds no fresh cache back. One job saves: the first of
+      # a push or Run workflow, which builds the whole workspace. A pull request saves nothing.
       - name: Save the compiler cache
         uses: ./.github/actions/sccache-save
         with:
