@@ -39,6 +39,9 @@ would be a hole in this one.
 | `going`, `steps`, `lineage`, `settled` | the walk that finds it: through each plan once, those that refer to others first, with all that is asked of a plan there when its turn comes |
 | `double`, `stand` | how doubles, whole numbers and any two values stand, exactly: `stand`, `same_key` (that two tied keys are one is `opentide_semantics::stood`) |
 | `keyed` | the keys of a row from the values of its key terms: `keys_of` |
+| `as_text`, `numeral` | a value as text: `as_text`; the number a value is or its text writes |
+| `matching` | texts that start with, end with or contain another, or match a pattern with wildcards, in time that grows with the text's length times the pattern's |
+| `compared`, `tested` | one value with one other: `compare`; a whole test, its options taken: `test`. `None` where the letter case needs Unicode's tables, which have no proved kernel yet |
 | `check` | all of it together: `check`, `Fault` (M3) |
 
 ## Invariants

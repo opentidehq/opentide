@@ -670,7 +670,7 @@ fn power(s: &[char], at: usize) -> usize {
     ensures
         r@ == s@.subrange(from as int, to as int),
 )]
-fn part(s: &[char], from: usize, to: usize) -> String {
+pub(crate) fn part(s: &[char], from: usize, to: usize) -> String {
     let mut out = String::new();
     let mut i = from;
     #[cfg_attr(verus_keep_ghost, verus_spec(

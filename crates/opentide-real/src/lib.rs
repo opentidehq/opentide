@@ -38,12 +38,13 @@ pub fn nearest(n: i64) -> (bits: u64)
 }
 
 /// The digits of the shortest decimal number that reads back as a double,
-/// without its sign, and where its point stands; for an infinity or none at
-/// all, digits nothing is said of.
+/// without its sign, and where its point stands. For an infinity or none at
+/// all they are digits the definition says nothing of, and always the same.
 #[verifier::external_body]
 pub fn shortest(bits: u64) -> (r: (String, i32))
     ensures
-        is_finite(bits) ==> r.0@ == shortest_digits(bits) && r.1 == shortest_point(bits),
+        r.0@ == shortest_digits(bits),
+        r.1 == shortest_point(bits),
         0 < r.0@.len() <= 800,
         -800 <= r.1 <= 800,
 {

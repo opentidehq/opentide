@@ -36,7 +36,7 @@ pub open spec fn key_of(of: Value) -> Key {
     ensures
         r == rank(key_of(*of)),
 )]
-fn type_rank(of: &Value) -> i64 {
+pub(crate) fn type_rank(of: &Value) -> i64 {
     match of {
         Value::Missing => 0,
         Value::Bool(_) => 1,

@@ -257,6 +257,9 @@ path-into-a-map
 present
   reads events: every column
   decides events: user
+real-as-text
+  reads events: no column
+  decides events: no column
 ref-once
   reads events: every column
   decides events: $id

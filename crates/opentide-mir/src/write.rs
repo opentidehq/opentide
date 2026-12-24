@@ -36,7 +36,7 @@ pub open spec fn first(of: Seq<Seq<char>>, n: int) -> Seq<char> {
 }
 
 /// One more of them.
-proof fn lemma_first(of: Seq<Seq<char>>, n: int)
+pub(crate) proof fn lemma_first(of: Seq<Seq<char>>, n: int)
     requires
         0 <= n < of.len(),
     ensures
@@ -134,7 +134,7 @@ proof fn lemma_within(j: Json, i: int)
     ensures
         final(out)@ == old(out)@ + text@,
 )]
-fn plain(out: &mut String, text: &str) {
+pub(crate) fn plain(out: &mut String, text: &str) {
     out.push_str(text);
 }
 
@@ -144,7 +144,7 @@ fn plain(out: &mut String, text: &str) {
         final(out)@ == old(out)@ + decimal(n as nat),
     decreases n,
 )]
-fn number(out: &mut String, n: u64) {
+pub(crate) fn number(out: &mut String, n: u64) {
     if n >= 10 {
         number(out, n / 10);
     }
@@ -163,7 +163,7 @@ fn number(out: &mut String, n: u64) {
     ensures
         final(out)@ == old(out)@ + int_text(n as int),
 )]
-fn integer(out: &mut String, n: i64) {
+pub(crate) fn integer(out: &mut String, n: i64) {
     if n < 0 {
         out.push('-');
         #[expect(clippy::cast_sign_loss, reason = "it is above 0")]
@@ -205,7 +205,7 @@ fn nothing(out: &mut String, many: usize) {
     ensures
         final(out)@ == old(out)@ + of@.subrange(from as int, to as int),
 )]
-fn some(out: &mut String, of: &Vec<char>, from: usize, to: usize) {
+pub(crate) fn some(out: &mut String, of: &Vec<char>, from: usize, to: usize) {
     let mut i = from;
     proof! { assert(out@ =~= old(out)@ + of@.subrange(from as int, from as int)); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -326,12 +326,10 @@ fn layout(out: &mut String, digits: &Vec<char>, point: i32) {
 
 /// Writes a `real`.
 #[verus_spec(
-    requires
-        is_finite(bits),
     ensures
         final(out)@ == old(out)@ + real_json(bits),
 )]
-fn real(out: &mut String, bits: u64) {
+pub(crate) fn real(out: &mut String, bits: u64) {
     let (digits, point) = opentide_real::shortest(bits);
     let digits = characters(digits.as_str());
     if bits >= 0x8000_0000_0000_0000 {
@@ -348,7 +346,7 @@ fn real(out: &mut String, bits: u64) {
     ensures
         r == hex_digit(n as int),
 )]
-fn hex(n: u8) -> char {
+pub(crate) fn hex(n: u8) -> char {
     if n < 10 {
         (48 + n) as char
     } else {
@@ -393,7 +391,7 @@ fn character(out: &mut String, c: char) {
     ensures
         final(out)@ == old(out)@ + quoted(text@),
 )]
-fn string(out: &mut String, text: &str) {
+pub(crate) fn string(out: &mut String, text: &str) {
     let of = characters(text);
     out.push('"');
     proof_decl! { let ghost all = text@.map_values(|c: char| escaped(c)); }

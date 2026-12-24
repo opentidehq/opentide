@@ -413,13 +413,6 @@ pub open spec fn is_number(s: Text) -> bool {
 /// The double nearest to the number a text writes.
 pub uninterp spec fn read_real(s: Text) -> u64;
 
-/// A double's "shortest decimal form that reads back, without a trailing
-/// `.0`".
-pub uninterp spec fn real_text(bits: u64) -> Text;
-
-/// "An address its canonical form."
-pub uninterp spec fn ip_text(six: bool, n: nat) -> Text;
-
 /// Whether a number fits 64 bits with a sign.
 pub open spec fn fits(n: int) -> bool {
     -0x8000_0000_0000_0000 <= n <= 0x7fff_ffff_ffff_ffff

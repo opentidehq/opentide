@@ -3,9 +3,11 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::function::in_base;
+#[cfg(verus_keep_ghost)]
 use crate::grammar::hex_value;
 #[cfg(verus_keep_ghost)]
-use crate::text::{digits_value, leading};
+use crate::text::{decimal, digits_value, joined, leading};
 use crate::value::Text;
 
 verus! {
@@ -190,6 +192,70 @@ pub open spec fn read_network(s: Text) -> Option<(bool, nat, Option<nat>)> {
             }) => Some((six, n, Some(digits_value(prefix)))),
             _ => None,
         }
+    }
+}
+
+/// The last so many digits of a number in a base, each as a number.
+pub open spec fn last_parts(n: int, base: int, many: nat) -> Seq<nat>
+    decreases many,
+{
+    if many == 0 {
+        Seq::empty()
+    } else {
+        last_parts(n / base, base, (many - 1) as nat).push((n % base) as nat)
+    }
+}
+
+/// How many groups of 0 stand in a row from a place on.
+pub open spec fn zero_run(groups: Seq<nat>, at: nat) -> nat
+    decreases groups.len() - at,
+{
+    if at < groups.len() && groups[at as int] == 0 {
+        1 + zero_run(groups, at + 1)
+    } else {
+        0
+    }
+}
+
+/// Where the longest of these runs starts, up to a place; the first of them
+/// when several are as long.
+pub open spec fn longest_run(groups: Seq<nat>, up_to: nat) -> nat
+    decreases up_to,
+{
+    if up_to == 0 {
+        0
+    } else {
+        let before = longest_run(groups, (up_to - 1) as nat);
+        if zero_run(groups, up_to) > zero_run(groups, before) {
+            up_to
+        } else {
+            before
+        }
+    }
+}
+
+/// Groups in hexadecimal, with a colon between them.
+pub open spec fn colon_text(groups: Seq<nat>) -> Text {
+    joined(groups.map_values(|n: nat| in_base(n, 16)), seq![':'])
+}
+
+/// "An address its canonical form": "RFC 5952's, without its section 5: every
+/// part of an IPv6 address is written in hexadecimal". `::` stands for the
+/// longest run of two groups of 0 or more, the first when several are as long.
+pub open spec fn ip_text(six: bool, n: nat) -> Text {
+    if six {
+        let groups = last_parts(n as int, 0x1_0000, 8);
+        let at = longest_run(groups, 7);
+        let many = zero_run(groups, at);
+        if many < 2 {
+            colon_text(groups)
+        } else {
+            colon_text(groups.take(at as int)) + seq![':', ':'] + colon_text(
+                groups.skip((at + many) as int),
+            )
+        }
+    } else {
+        joined(last_parts(n as int, 256, 4).map_values(|part: nat| decimal(part)), seq!['.'])
     }
 }
 

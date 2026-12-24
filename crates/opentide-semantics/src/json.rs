@@ -4,7 +4,9 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::text::{duration_text, int_text, ip_text, time_text};
+use crate::address::ip_text;
+#[cfg(verus_keep_ghost)]
+use crate::text::{duration_text, int_text, time_text};
 use crate::value::{Record, Text, Value};
 
 verus! {
@@ -29,6 +31,7 @@ pub ghost enum Json {
 
 /// The digits of the shortest decimal number that is nearest to a double
 /// above 0 and to no other, without a 0 at either end; `0` for 0.
+/// For an infinity or no number at all, nothing is said of them.
 pub uninterp spec fn shortest_digits(bits: u64) -> Text;
 
 /// Where its decimal point stands, counted from the start of those digits: 1
@@ -274,6 +277,20 @@ pub open spec fn entries(items: Seq<(Text, Json)>) -> Record
     )
 }
 
+/// "A `real` as the canonical form writes it, […] without a trailing `.0` […],
+/// and a zero of either sign `0`."
+pub open spec fn real_text(bits: u64) -> Text {
+    let all = real_json(bits);
+    let many = all.len() as int;
+    if bits == 0x8000_0000_0000_0000 {
+        "0"@
+    } else if many > 2 && all[many - 2] == '.' && all[many - 1] == '0' {
+        all.take(many - 2)
+    } else {
+        all
+    }
+}
+
 /// "**As text**, a `bool` is `true` or `false`; […] a map its JSON. A list of
 /// several has no text." Nor has `missing`.
 pub open spec fn as_text(v: Value) -> Option<Text> {
@@ -287,7 +304,7 @@ pub open spec fn as_text(v: Value) -> Option<Text> {
             },
         ),
         Value::Int(n) => Some(int_text(n)),
-        Value::Real(r) => Some(crate::text::real_text(r)),
+        Value::Real(r) => Some(real_text(r)),
         Value::Str(s) => Some(s),
         Value::Time(n) => Some(time_text(n)),
         Value::Duration(n) => Some(duration_text(n)),

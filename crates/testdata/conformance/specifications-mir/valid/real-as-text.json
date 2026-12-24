@@ -1,0 +1,136 @@
+{
+  "about": "the text of a real: as the canonical form writes it, without a trailing .0, and 0 without its sign",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "source",
+          "name": "events"
+        },
+        "keep": [],
+        "set": [
+          [
+            "half",
+            {
+              "call": "cast",
+              "args": [
+                {
+                  "const": 1.5
+                }
+              ],
+              "to": "string"
+            }
+          ],
+          [
+            "whole",
+            {
+              "call": "cast",
+              "args": [
+                {
+                  "const": 2.0
+                }
+              ],
+              "to": "string"
+            }
+          ],
+          [
+            "long",
+            {
+              "call": "cast",
+              "args": [
+                {
+                  "const": 1e+16
+                }
+              ],
+              "to": "string"
+            }
+          ],
+          [
+            "large",
+            {
+              "call": "cast",
+              "args": [
+                {
+                  "const": 1e+21
+                }
+              ],
+              "to": "string"
+            }
+          ],
+          [
+            "small",
+            {
+              "call": "cast",
+              "args": [
+                {
+                  "const": 1e-05
+                }
+              ],
+              "to": "string"
+            }
+          ],
+          [
+            "tiny",
+            {
+              "call": "cast",
+              "args": [
+                {
+                  "const": 1e-07
+                }
+              ],
+              "to": "string"
+            }
+          ],
+          [
+            "zero",
+            {
+              "call": "cast",
+              "args": [
+                {
+                  "const": -0.0
+                }
+              ],
+              "to": "string"
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {}
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "a"
+          ],
+          "columns": {
+            "half": "1.5",
+            "whole": "2",
+            "long": "10000000000000000",
+            "large": "1e+21",
+            "small": "0.00001",
+            "tiny": "1e-7",
+            "zero": "0"
+          }
+        }
+      ]
+    }
+  ]
+}
