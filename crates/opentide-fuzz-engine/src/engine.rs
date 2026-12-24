@@ -315,6 +315,17 @@ fn is_syncing(options: &Options) -> bool {
     !options.sync.is_empty()
 }
 
+/// The input of a peer's corpus file, unless this core's corpus (`own`) has it: a file's name is
+/// its content's hash. Every core starts from the same merged corpus, and a round's first sync
+/// lists every file of every peer: running those again took three times as long as the load, all
+/// inside the first `fuzz_one`, so that a slow target with a large corpus never fuzzed.
+fn peer_input(own: &Path, path: &Path) -> Result<BytesInput, libafl::Error> {
+    if path.file_name().is_some_and(|name| own.join(name).exists()) {
+        return Err(libafl::Error::invalid_input("this core has it"));
+    }
+    BytesInput::from_file(path)
+}
+
 /// How many vanished files in a row the loop goes on after.
 const MOST_VANISHED: u32 = 50;
 
@@ -647,7 +658,13 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
     let havoc = StdMutationalStage::new(HavocScheduledMutator::new(
         havoc_mutations().merge(tokens_mutations()),
     ));
-    let sync = SyncFromDiskStage::with_from_file(options.sync.clone(), SYNC_EVERY);
+    let own = corpus_dir.clone();
+    let sync = SyncFromDiskStage::new(
+        options.sync.clone(),
+        move |_: &mut _, _: &mut _, path: &Path| peer_input(&own, path),
+        SYNC_EVERY,
+        "peers",
+    );
     let mut stages = tuple_list!(ShadowTracingStage::new(), sync, replace, havoc);
     let started = now();
     let loaded = executed(&state, &skipped);
@@ -1084,6 +1101,48 @@ mod tests {
         assert_eq!(metadata.history_map, [0, 3, 0, 7]);
         assert_eq!(metadata.num_covered_map_indexes, 2);
         assert_eq!(state.corpus().count(), 2);
+    }
+
+    /// Runs of the peer's file this core has by name, and of the one it does not.
+    static HELD: AtomicU64 = AtomicU64::new(0);
+    static FRESH: AtomicU64 = AtomicU64::new(0);
+    const HELD_MARK: &[u8] = b"a peer's copy of an entry this core already holds: 4f1d9c2b7a";
+    const FRESH_MARK: &[u8] = b"an entry that only the peer has found so far: 8e03b6d5c1f2";
+
+    fn counts_marks(input: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        let bytes = input.peek_bytes(input.len()).unwrap_or_default();
+        if bytes == HELD_MARK {
+            HELD.fetch_add(1, Relaxed);
+        }
+        if bytes == FRESH_MARK {
+            FRESH.fetch_add(1, Relaxed);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_peers_entry_this_core_has_is_not_run_again() {
+        let _one = ONE_LOOP_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out = tempfile::tempdir().expect("a temporary directory");
+        let (own, peer) = (out.path().join("a/corpus"), out.path().join("peer"));
+        std::fs::create_dir_all(&own).expect("own");
+        std::fs::create_dir_all(&peer).expect("peer");
+        std::fs::write(own.join("shared"), b"own").expect("own entry");
+        std::fs::write(peer.join("shared"), HELD_MARK).expect("held");
+        std::fs::write(peer.join("new"), FRESH_MARK).expect("fresh");
+        let mut options = Options::new(
+            counts_marks,
+            Duration::from_millis(500),
+            out.path().join("a"),
+        );
+        options.seed = Some(4);
+        options.prune = false;
+        options.sync = vec![peer];
+        fuzz(&options).expect("the loop runs");
+        assert!(FRESH.load(Relaxed) > 0, "the peer's own entry is taken in");
+        assert_eq!(HELD.load(Relaxed), 0);
     }
 
     /// Whether the slow target has been through already.

@@ -1,7 +1,8 @@
 # The nightly's fuzz classes and each target's class (#2764, scripts/ci/nightly_fuzz.py,
 # .github/workflows/engine-fuzz.yml). A class says how a target of it runs: the cores
 # `cargo xtask fuzz run --cores` gets, the minutes of `--minutes`, and, when the run may stop
-# early, the minutes with no new corpus entry on any core after which it does (`--plateau-minutes`).
+# early, the minutes of fuzzing with no new corpus entry on any core after which it does (`--plateau-minutes`;
+# loading the corpus is not fuzzing).
 # `floor_inputs` is the inputs a full run of the class should run (#2890): the nightly's summary
 # turns it into inputs a second over the class's time and lists a target below it as too slow
 # (a warning, not a failure).

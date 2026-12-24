@@ -39,7 +39,7 @@ pub enum Cmd {
     /// (`<out>/cores/<n>/`); they share new entries. A process that ends on a crash, a
     /// run past 2 s or memory past 4 GB has its input saved and is started again from the
     /// on-disk corpus, at most 100 times in a run (`--max-restarts`). The run ends when the
-    /// time is up, or after `--plateau-minutes` with no new corpus entry on any core.
+    /// time is up, or after `--plateau-minutes` of fuzzing with no new corpus entry on any core.
     ///
     /// Everything goes to `--out` (by default `target/fuzz-out/<target>`): `corpus/` (the
     /// cores' merged, which the next run starts from), `crashes/` (one input for each crash
