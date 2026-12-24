@@ -1,0 +1,1 @@
+- **Search follows a linked `objects/`** ([#4960](https://github.com/opentidehq/opentide/issues/4960)). When `objects/` is a symbolic link, the editor's search and references kept showing the old version of a file changed outside the editor.
