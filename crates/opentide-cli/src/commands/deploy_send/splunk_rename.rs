@@ -187,21 +187,27 @@ impl Sender<'_, '_> {
         }
     }
 
-    /// A `--prune` retirement's *request* on *platform*: on Splunk, its
-    /// rename cleanup limited as [`decide`] says for a retirement of the rule
-    /// *uuid* on the tenant of *batch*, as a `DELETION` status's is. A
+    /// The *request* of a `--prune` *retirement* on *platform*: on Splunk,
+    /// its rename cleanup limited as [`decide`] says on the tenant of
+    /// *batch*, as a `DELETION` status's is, and only the rule's marked
+    /// saved search deleted where the rule may never have been (#4709). A
     /// retirement is never held back.
     pub(super) fn splunk_retirement(
         &self,
         platform: &str,
         batch: &Batch,
-        uuid: &str,
+        retirement: &super::super::deploy_retire::Retirement,
         request: opentide_connectors::connector::DeployRequest,
     ) -> opentide_connectors::connector::DeployRequest {
         if platform != PLATFORM {
             return request;
         }
-        match self.splunk_rename(batch, uuid, &request.rule_id, true) {
+        let request = if retirement.promoted {
+            request.only_marked()
+        } else {
+            request
+        };
+        match self.splunk_rename(batch, &retirement.uuid, &request.rule_id, true) {
             Rename::Send(cleanup) => request.with_rename_cleanup(cleanup),
             Rename::Shared(_) => request,
         }
