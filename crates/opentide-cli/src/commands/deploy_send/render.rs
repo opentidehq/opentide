@@ -13,7 +13,9 @@ use opentide_connectors::connector::{
     DeployError, DeployOutcome, DeployScope, DeployWarning, Operation,
 };
 use opentide_connectors::deploy::driver::Driven;
-use opentide_connectors::deploy::outcome::{Applied, RuleOutcome, created_or_updated};
+use opentide_connectors::deploy::outcome::{
+    Applied, RuleOutcome, Unwritten, created_or_updated, unwritten,
+};
 use opentide_connectors::tenant_codes;
 use opentide_schema::platforms::PlatformId;
 
@@ -345,23 +347,36 @@ fn changed_of(done: &DeployOutcome) -> Vec<String> {
         .collect()
 }
 
-/// A disable row 3c kept (#4549, [`RULE_KEPT`]): *result* is `skipped`, with
-/// why, as a delete it keeps is.
-///
-/// [`RULE_KEPT`]: opentide_connectors::sysdig::RULE_KEPT
-fn skip_kept(result: &mut RuleResult, done: &DeployOutcome) {
-    if done
-        .events
+/// Why row 3c kept the rule *done* did not write (#4549): its warning.
+fn kept_why(done: &DeployOutcome) -> Option<&DeployWarning> {
+    done.warnings
         .iter()
-        .any(|event| event.name == opentide_connectors::sysdig::RULE_KEPT)
-        && let Some(warning) = done
-            .warnings
-            .iter()
-            .find(|warning| warning.code == opentide_compile::state_plan::SHARD_KEPT)
-    {
-        result.kept = true;
-        result.skip(&warning.message);
+        .find(|warning| warning.code == opentide_compile::state_plan::SHARD_KEPT)
+}
+
+/// Marks *result* `skipped`, with why, when *done* wrote nothing on the tenant
+/// ([`unwritten`], which it answers).
+pub(super) fn skip_unwritten(
+    result: &mut RuleResult,
+    applied: Applied,
+    done: &DeployOutcome,
+) -> Option<Unwritten> {
+    let nothing = unwritten(applied, done);
+    match nothing {
+        // A delete the tenant answered with its own "no such rule": skipped
+        // as a retirement it answers `404` is (`retire.rs`), the binding
+        // forgotten after.
+        Some(Unwritten::Gone) => result.skip(super::retire::gone_reason(done)),
+        Some(Unwritten::Waits) => {
+            result.skip(done.waits().map_or("", |waits| waits.message.as_str()));
+        }
+        Some(Unwritten::Kept) => {
+            result.kept = true;
+            result.skip(kept_why(done).map_or("", |kept| kept.message.as_str()));
+        }
+        None => {}
     }
+    nothing
 }
 
 /// Where a rule's outcome is rendered.
@@ -409,10 +424,8 @@ impl Sender<'_, '_> {
                 // did (#1662, OT-3).
                 match applied {
                     Applied::Unchanged => result.action = Some(UNCHANGED.to_owned()),
-                    // A delete the tenant answered with its own "no such
-                    // rule": skipped as a retirement it answers `404` is
-                    // (`retire.rs`), the binding forgotten below.
-                    Applied::Gone => result.skip(super::retire::gone_reason(&done)),
+                    // Skipped below ([`skip_unwritten`]).
+                    Applied::Gone => {}
                     // Only where the deploy said which (its events): a plain
                     // `upsert` stays one (Splunk's).
                     _ if log.planned_action(platform, Some(at.tenant), &at.rule.uuid)
@@ -458,10 +471,7 @@ impl Sender<'_, '_> {
                     }
                 }
                 // Nothing was written: not a deployed row.
-                if let Some(waits) = done.waits() {
-                    result.skip(&waits.message);
-                }
-                skip_kept(&mut result, &done);
+                let _ = skip_unwritten(&mut result, applied, &done);
                 result.changed = changed_of(&done);
                 self.render_effect(&mut result, (platform, at.tenant), effect, &no_id);
                 log.finished(result);
