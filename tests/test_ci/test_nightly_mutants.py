@@ -1310,7 +1310,8 @@ def test_the_report_counts_only_the_nights_own_mutants(
     gh = report(night, FakeGh())
     bodies = "\n".join(issue["body"] for issue in gh.issues)
     survivors = {"a": "replace == with != in a", "b": "replace > with >= in b"}
-    assert survivors.pop(filed) in bodies
+    ours = survivors.pop(filed)
+    assert ours in bodies
     assert all(other not in bodies for other in survivors.values())
     summary = night["summary"].read_text(encoding="utf-8")
     assert f"{2 if kind == 'spec' else 4} mutants listed" in summary
