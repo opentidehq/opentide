@@ -22,7 +22,7 @@ pub struct Known {
 
 /// The bugs the model knows. When one is fixed its history keeps the laws,
 /// `known_failures_still_fail` fails, and the entry moves to [`FIXED`].
-pub const KNOWN: [Known; 3] = [
+pub const KNOWN: [Known; 4] = [
     Known {
         bug: "A deploy replaces a saved search a person made under the rule's name, and says it \
           updated it (#4653): Splunk is written by name, whoever's the search is \
@@ -72,6 +72,25 @@ pub const KNOWN: [Known; 3] = [
             "is not there as an open pull request has it",
             "(skipped)",
             "which another open pull or merge request also holds",
+        ],
+    },
+    Known {
+        bug: "Turning off a rule a person deleted makes it again, turned off, where opentide \
+              should say `external_id_missing` and forget the id (deployment-state 1.22, \"Deploy \
+              decisions\", row 3b): `sentinel_one_request` in \
+              crates/opentide-connectors/src/deploy.rs sends an update whatever the rule's \
+              status.",
+        platforms: &[&SENTINEL_ONE],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  merge 1
+                  a person deletes a on tenant 1
+                  push 1: disable a
+                  merge 1",
+        says: &[
+            "(Some(Disabled)) is not as a first deploy leaves it",
+            "(off, ",
+            "expected: nothing",
         ],
     },
 ];
