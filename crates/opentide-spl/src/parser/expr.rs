@@ -1,9 +1,8 @@
 //! Eval and where expressions, and `where` and `eval` themselves.
 //!
-//! The precedence of `grammar.js`, loosest first: `or`, `xor` < `and` < comparison
-//! (`= == != < > <= >= LIKE IN`, not chained) < additive (`+ - .`) <
-//! multiplicative (`* / %`) < unary (`NOT not ! - +`, over one primary) <
-//! primary. A run of one level is one flat n-ary node (`a or b or c` is one
+//! Precedence, loosest first: `or`, `xor` < `and` < negation (`NOT not !`) <
+//! comparison (`= == != < > <= >= LIKE IN`, not chained) < additive (`+ - .`) <
+//! multiplicative (`* / %`) < sign (`- +`, over one primary) < primary. A run of one level is one flat n-ary node (`a or b or c` is one
 //! `BIN_EXPR` with five children), so a 20,000-term chain is not 20,000
 //! levels deep; parentheses, calls and subsearches nest, and so does an
 //! operator's operand that has operators of its own (see [`bin`]).
@@ -150,7 +149,14 @@ fn operand(p: &mut Parser<'_>) -> Option<CompletedMarker> {
             _ => K::NOT_LOWER_KW,
         };
         p.bump_as(kind.raw());
-        if primary(p).is_none() {
+        // A negation takes the whole comparison: `NOT a = 2` is `NOT (a = 2)`
+        // (measured on Splunk 10.6.1). A sign takes one primary.
+        let negated = if matches!(kind, K::MINUS | K::PLUS) {
+            primary(p)
+        } else {
+            bin(p, 3)
+        };
+        if negated.is_none() {
             p.error("expected an expression after the operator");
         }
         return Some(m.complete(p, K::UNARY_EXPR.raw()));
@@ -320,6 +326,27 @@ fn assignment(p: &mut Parser<'_>) {
 #[cfg(test)]
 mod tests {
     use super::super::tests::render;
+
+    /// `where NOT n=2` is `where NOT (n=2)`: Splunk keeps the rows where `n` is
+    /// not 2, and those without it.
+    #[test]
+    fn a_negation_takes_the_whole_comparison() {
+        for (source, negated) in [
+            ("| where NOT a = 2 AND b = 3", "NOT a = 2"),
+            ("| where not a + 1 = 2 or b = 3", "not a + 1 = 2"),
+            ("| eval b=if(!a = 2, 1, 0)", "!a = 2"),
+            ("| where NOT a IN (1, 2) AND b = 3", "NOT a IN (1, 2)"),
+            ("| where NOT a LIKE \"x\"", "NOT a LIKE \"x\""),
+            ("| where -a = 2", "-a"),
+        ] {
+            let tree = crate::syntax_tree(source).map(|root| {
+                root.descendants()
+                    .find(|n| n.kind() == crate::syntax::SyntaxKind::UNARY_EXPR)
+                    .map(|n| n.text().to_string())
+            });
+            assert_eq!(tree, Some(Some(negated.to_owned())), "{source}");
+        }
+    }
 
     #[test]
     fn a_where_with_no_predicate_reads_no_expression() {
