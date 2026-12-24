@@ -38,6 +38,7 @@ use crate::given::{Ended, Lacks, Row, place_of};
 #[cfg(verus_keep_ghost)]
 use crate::given::{given_of, lemma_place};
 use crate::group::group;
+use crate::join::join;
 use crate::keep::keep;
 use crate::keyed::one;
 use crate::module::{Module, Plan, Predicate, Reach, Term};
@@ -173,6 +174,7 @@ pub(crate) fn table(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, 
         Plan::Keep { .. } => keep(w, p, at),
         Plan::Scan { .. } => scan(w, p, at),
         Plan::Fill { .. } => fill(w, p, at),
+        Plan::Join { .. } => join(w, p, at),
         _ => Err(Ended::Lacks(Lacks::Module)),
     }
 }

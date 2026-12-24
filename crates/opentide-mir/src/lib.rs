@@ -101,6 +101,7 @@ mod grouping;
 mod heights;
 #[expect(dead_code, reason = "the nodes that group rows come next")]
 mod items;
+mod join;
 mod json;
 mod keep;
 mod keyed;
@@ -109,6 +110,7 @@ mod lineage;
 mod lists;
 mod matching;
 mod members;
+mod merging;
 mod missing;
 mod module;
 mod moment;
@@ -142,6 +144,7 @@ mod session;
 mod sessions;
 mod settled;
 mod shape;
+mod sides;
 mod simple;
 mod sized;
 #[expect(dead_code, reason = "the plans, which come next, will use it")]

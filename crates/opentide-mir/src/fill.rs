@@ -25,7 +25,7 @@ use opentide_semantics::value::{
 };
 use opentide_semantics::words::OnEmpty;
 
-use crate::columns::find;
+use crate::columns::own_value;
 use crate::constant::set;
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
@@ -41,7 +41,6 @@ use crate::option::{amount, word_if};
 use crate::plans::table;
 #[cfg(verus_keep_ghost)]
 use crate::plans::{Node, is_node, is_table, lemma_node, makes};
-use crate::read::characters;
 use crate::rows;
 #[cfg(verus_keep_ghost)]
 use crate::rows::{lemma_no_rows, rows_give, to_table};
@@ -427,22 +426,6 @@ proof fn lemma_covered(
 }
 
 } // verus!
-
-/// The value of a row's own column.
-#[verus_spec(r =>
-    ensures
-        value_of(r) == value_at(record_of(*row), name@),
-)]
-fn own_value(row: &Row, name: &str) -> Value {
-    let name = characters(name);
-    match find(row, &name) {
-        Some(i) => {
-            proof! { assert(record_of(*row)[i as int].1 == value_of(row@[i as int].1)); }
-            again(&row[i].1)
-        }
-        None => Value::Missing,
-    }
-}
 
 /// The values of some columns of a row.
 #[verus_spec(r =>

@@ -152,7 +152,10 @@ fn missing_word(w: &Here<'_>, c: &Choice<MissingKey>) -> Result<MissingKey, Ende
             Err(_) => false,
         },
 )]
-fn how_missing(w: &Here<'_>, c: &Option<Choice<MissingKey>>) -> Result<MissingKey, Ended> {
+pub(crate) fn how_missing(
+    w: &Here<'_>,
+    c: &Option<Choice<MissingKey>>,
+) -> Result<MissingKey, Ended> {
     match c {
         Some(c) => {
             let r = missing_word(w, c);

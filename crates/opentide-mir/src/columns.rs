@@ -54,6 +54,22 @@ pub(crate) fn find(of: &Vec<(String, Value)>, name: &[char]) -> Option<usize> {
     None
 }
 
+/// The value of a row's own column.
+#[verus_spec(r =>
+    ensures
+        value_of(r) == formal::value_at(record_of(*row), name@),
+)]
+pub(crate) fn own_value(row: &Vec<(String, Value)>, name: &str) -> Value {
+    let name = characters(name);
+    match find(row, &name) {
+        Some(i) => {
+            proof! { assert(record_of(*row)[i as int].1 == value_of(row@[i as int].1)); }
+            again(&row[i].1)
+        }
+        None => Value::Missing,
+    }
+}
+
 /// "The longest existing column that is a prefix of it, then key by key, and
 /// into each map of a list."
 #[verus_spec(r =>
