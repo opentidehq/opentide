@@ -15,7 +15,7 @@
 //! ancestors.
 
 use crate::highlight::{capture, looks_like_macro};
-use crate::parser::parse;
+use crate::parser::{folded, parse};
 use crate::syntax::SyntaxKind as K;
 use crate::syntax::{Lang, SyntaxNode, SyntaxToken};
 use crate::{AnalyzeResult, Catalog, ast};
@@ -512,7 +512,7 @@ fn empty_command(node: &SyntaxNode) -> Option<(String, &'static str, bool)> {
             let token = c.stats_token();
             let empty = c.stats_items().next().is_none()
                 && matches!(
-                    token_text(token.as_ref()),
+                    folded(token_text(token.as_ref())).as_ref(),
                     "stats" | "eventstats" | "streamstats" | "sistats"
                 );
             (token, empty)
@@ -523,7 +523,7 @@ fn empty_command(node: &SyntaxNode) -> Option<(String, &'static str, bool)> {
         return None;
     }
     let name = token_text(token.as_ref());
-    let (what, error) = match name {
+    let (what, error) = match folded(name).as_ref() {
         "stats" => ("returns no results", true),
         "inputlookup" => ("fails at run time: Splunk needs a lookup table", true),
         "sistats" => ("computes nothing to summarize", false),

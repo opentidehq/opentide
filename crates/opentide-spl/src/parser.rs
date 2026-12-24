@@ -64,6 +64,52 @@ pub(super) fn at_name(p: &Parser<'_>, text: &str) -> bool {
     p.current() == K::IDENT.raw() && p.current_text() == text
 }
 
+/// The longest word [`folded`] folds: past every keyword's and command's
+/// length, so a longer one is a name in any case, and nothing is allocated.
+const FOLDED_MAX: usize = 24;
+
+/// A word in lower case, as [`folded`] gives it.
+pub(crate) enum Folded<'a> {
+    /// The word was in lower case, or is longer than any keyword.
+    Same(&'a str),
+    /// The lower case of a word of this many bytes.
+    Short([u8; FOLDED_MAX], usize),
+}
+
+impl AsRef<str> for Folded<'_> {
+    fn as_ref(&self) -> &str {
+        match self {
+            Self::Same(word) => word,
+            // The bytes are a `str`'s with its ASCII letters in lower case.
+            Self::Short(bytes, len) => bytes
+                .get(..*len)
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .unwrap_or_default(),
+        }
+    }
+}
+
+/// `word` in lower case: Splunk reads the names of commands, of `eval`'s
+/// operators and of options in any case (#4691). The words of a search are
+/// not among them: `and`, `or`, `not` and `in` are terms there.
+pub(crate) fn folded(word: &str) -> Folded<'_> {
+    if !word.bytes().any(|b| b.is_ascii_uppercase()) {
+        return Folded::Same(word);
+    }
+    let mut bytes = [0; FOLDED_MAX];
+    let Some(place) = bytes.get_mut(..word.len()) else {
+        return Folded::Same(word);
+    };
+    place.copy_from_slice(word.as_bytes());
+    place.make_ascii_lowercase();
+    Folded::Short(bytes, word.len())
+}
+
+/// Whether the current token is the name `text` in any case.
+pub(super) fn at_word(p: &Parser<'_>, text: &str) -> bool {
+    p.current() == K::IDENT.raw() && p.current_text().eq_ignore_ascii_case(text)
+}
+
 /// Consumes the current token as `kind`, in a node of `node`.
 pub(super) fn leaf(p: &mut Parser<'_>, node: K, kind: K) {
     let m = p.start();
@@ -132,7 +178,7 @@ fn first_stage(p: &mut Parser<'_>, ctx: Context, piped: bool) {
     }
     match ctx {
         Context::Query => {
-            if at_name(p, "search") {
+            if at_word(p, "search") {
                 search::search_command(p);
             } else if at(p, K::MACRO_TOKEN) && !search::more_terms_after_macro(p) {
                 search::macro_call(p);
@@ -167,22 +213,18 @@ const STATS_COMMANDS: [&str; 9] = [
 fn command_stage(p: &mut Parser<'_>, first: bool) {
     if at(p, K::MACRO_TOKEN) {
         search::macro_call(p);
-    } else if at_name(p, "search") {
-        search::search_command(p);
-    } else if at_name(p, "where") {
-        expr::where_command(p);
-    } else if at_name(p, "eval") {
-        expr::eval_command(p);
-    } else if STATS_COMMANDS.contains(&p.current_text()) && at(p, K::IDENT) {
-        stats::stats_command(p);
-    } else if at_name(p, "tstats") || at_name(p, "mstats") {
-        stats::tstats_command(p);
-    } else if at(p, K::IDENT) && table::is_table_command(p.current_text()) {
-        table::command(p);
-    } else if at(p, K::IDENT) && rest::is_rest_command(p.current_text()) {
-        rest::command(p, first);
     } else if at(p, K::IDENT) && !stats::reserved(p) {
-        rest::catalog_or_unknown(p);
+        let name = folded(p.current_text());
+        match name.as_ref() {
+            "search" => search::search_command(p),
+            "where" => expr::where_command(p),
+            "eval" => expr::eval_command(p),
+            "tstats" | "mstats" => stats::tstats_command(p),
+            name if STATS_COMMANDS.contains(&name) => stats::stats_command(p, name),
+            name if table::is_table_command(name) => table::command(p, name),
+            name if rest::is_rest_command(name) => rest::command(p, name, first),
+            name => rest::catalog_or_unknown(p, name),
+        }
     } else {
         let stop = const { K::set(&[K::PIPE, K::R_BRACKET]) };
         if p.at_eof() || stop.contains(p.current()) {
@@ -229,6 +271,182 @@ pub(super) mod tests {
             assert!(out.ends_with("--\n"), "{source}: {out}");
             assert!(!out.contains("COMMAND_OPTION"), "{source}: {out}");
         }
+    }
+
+    /// A command, an operator of an expression and an option are read in any
+    /// case (#4691), each checked on a Splunk 10 search head: the tree is the
+    /// lower-case search's, but for the text.
+    #[test]
+    fn the_case_of_a_command_an_operator_or_an_option_changes_no_tree() {
+        let kinds = |source: &str| -> String {
+            let out = render(source);
+            assert!(out.ends_with("--\n"), "{source}: {out}");
+            out.lines()
+                .map(|line| line.split_once('"').map_or(line, |(head, _)| head))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        for (lower, other) in [
+            ("| where (a > 0) AND (a < 2)", "| WHERE (a > 0) AND (a < 2)"),
+            ("| eval a=1 | where a=1", "| Eval a=1 | wHeRe a=1"),
+            ("| where a>0 and a<2 or b", "| where a>0 And a<2 oR b"),
+            ("| where a>0 xor a>5", "| where a>0 XOR a>5"),
+            ("| where not a=2", "| where Not a=2"),
+            ("| where a IN (1, b-c)", "| where a in (1, b-c)"),
+            ("| where a IN (1, 2)", "| where a In (1, 2)"),
+            ("| where a like \"1%\"", "| where a Like \"1%\""),
+            ("search index=a", "SEARCH index=a"),
+            ("| search index=a", "| Search index=a"),
+            ("a=1 [search index=b]", "a=1 [SEARCH index=b]"),
+            ("| stats count by a", "| STATS count BY a"),
+            (
+                "| timechart span=1h count by a",
+                "| TimeChart span=1h count by a",
+            ),
+            ("| geostats latfield=a count", "| GEOSTATS latfield=a count"),
+            (
+                "| tstats summariesonly=t count from datamodel=A.B where a=1 by prefix(c=)",
+                "| TSTATS SummariesOnly=t count FROM DATAMODEL=A.B WHERE a=1 BY PREFIX(c=)",
+            ),
+            (
+                "| mstats avg(prefix(c=)) where a=1",
+                "| MSTATS avg(Prefix(c=)) where a=1",
+            ),
+            ("| table a b", "| TABLE a b"),
+            ("| fields - a", "| FIELDS - a"),
+            ("| sort - a", "| SORT - a"),
+            ("| rename a as b", "| RENAME a AS b"),
+            (
+                "| dedup a keepevents=true sortby b",
+                "| DEDUP a KEEPEVENTS=true SORTBY b",
+            ),
+            ("| dedup keepempty=t a", "| dedup KeepEmpty=t a"),
+            ("| rex field=a-b \"x\"", "| REX FIELD=a-b \"x\""),
+            ("| makemv delim=\",\" a", "| MAKEMV DELIM=\",\" a"),
+            ("| join a [search b=1]", "| JOIN a [Search b=1]"),
+            ("| lookup t a output b", "| LOOKUP t a OUTPUT b"),
+            ("| inputlookup t where a=1", "| INPUTLOOKUP t WHERE a=1"),
+            ("| foreach a [eval b=1]", "| FOREACH a [EVAL b=1]"),
+            (
+                "| makeresults | union [makeresults]",
+                "| MAKERESULTS | UNION [MakeResults]",
+            ),
+            (
+                "| transaction a startswith=(b=1)",
+                "| TRANSACTION a STARTSWITH=(b=1)",
+            ),
+            ("| convert ctime(a.*) as b", "| CONVERT ctime(a.*) as b"),
+        ] {
+            assert_eq!(kinds(lower), kinds(other), "{other}");
+        }
+    }
+
+    /// A word that is a keyword in one case only stays a name, or a term, in
+    /// the others: a field, and the words of a search, whose booleans and `IN`
+    /// Splunk reads in upper case alone.
+    #[test]
+    fn a_name_spelled_like_a_keyword_is_still_a_name() {
+        for source in [
+            "| table And, or, a",
+            "| dedup KeepEvents",
+            "| makemv DELIM",
+            "| tstats count by Prefix",
+            "| tstats SummariesOnly",
+            "| where in=1",
+            "| where Like=1",
+            "| stats count by Not",
+        ] {
+            let out = render(source);
+            assert!(out.ends_with("--\n"), "{source}: {out}");
+            assert!(out.contains("IDENT@"), "{source}: {out}");
+        }
+        let out = render("a=1 And b=2 or c in (1, 2)");
+        assert!(!out.contains("SEARCH_BOOLEAN"), "{out}");
+        assert!(!out.contains("IN_CLAUSE"), "{out}");
+        // `NOT(` negates; in another case it calls a function, as in Splunk.
+        assert!(render("| where NOT(a=2)").contains("UNARY_EXPR"));
+        for source in ["| where not(a=2)", "| where Not(a=2)"] {
+            assert!(render(source).contains("FUNCTION_CALL"), "{source}");
+        }
+    }
+
+    /// A word up to the length a keyword can have is folded, a longer one is
+    /// left, and no command is as long.
+    #[test]
+    fn a_word_is_folded_up_to_the_longest_keyword() {
+        assert!(
+            crate::Catalog::cached()
+                .commands
+                .iter()
+                .all(|command| command.name.len() < FOLDED_MAX)
+        );
+        let longer = "A".repeat(FOLDED_MAX + 1);
+        assert_eq!(folded(&longer).as_ref(), longer);
+        for len in [0, 1, FOLDED_MAX] {
+            let (upper, lower) = ("A".repeat(len), "a".repeat(len));
+            assert_eq!(folded(&upper).as_ref(), lower);
+            assert_eq!(folded(&lower).as_ref(), lower);
+        }
+        assert_eq!(folded("É_Ab").as_ref(), "É_ab");
+    }
+
+    /// `in(field, values)` is a function of eval, whose arguments are
+    /// expressions; only the operator's list holds search words. Each is
+    /// accepted by a Splunk 10 search head.
+    #[test]
+    fn in_at_the_start_of_an_operand_is_a_call() {
+        for source in [
+            "| eval x=if(in(a,-1,-2),1,2)",
+            "| eval x=if(IN(a,-1,-2),1,2)",
+            "| where in(a, -1, 2+1)",
+            "| where In(a*2, 4)",
+            "| where NOT in(a, -1)",
+            "| where not in(a, -1)",
+            "| where b=1 AND in(a, -1)",
+            "| where b=1 xor in(a, -1)",
+            "| where (in(a, b-1))",
+            "| stats count(eval(in(a, -1)))",
+        ] {
+            let out = render(source);
+            assert!(out.ends_with("--\n"), "{source}: {out}");
+            assert!(out.contains("FUNCTION_CALL@"), "{source}: {out}");
+            assert!(!out.contains("VALUE_LIST@"), "{source}: {out}");
+        }
+        for source in [
+            "| where a in (b-c, d*)",
+            "| where a IN (b-c, d*)",
+            "| where in in (b-c, d*)",
+            "| where lower(a) in (b-c, d*)",
+            "| where \"a\" in (b-c, d*)",
+            "| where `m` in (b-c, d*)",
+            "| eval x=if(a in (b-c, d*),1,2)",
+        ] {
+            let out = render(source);
+            assert!(out.ends_with("--\n"), "{source}: {out}");
+            assert!(out.contains("VALUE_LIST@"), "{source}: {out}");
+        }
+    }
+
+    /// Only `tstats` and `mstats` read `prefix(` in lower case: the lexer and
+    /// the parser agree on where.
+    #[test]
+    fn prefix_in_lower_case_is_a_call_outside_tstats() {
+        let out = render("| stats values(prefix(c))");
+        assert!(out.ends_with("--\n"), "{out}");
+        assert!(!out.contains("PREFIX_CLAUSE@"), "{out}");
+        assert!(render("| stats values(PREFIX(c))").contains("PREFIX_CLAUSE@"));
+        assert!(!render("| stats count by prefix(c)").ends_with("--\n"));
+    }
+
+    /// `OR` and `XOR` are one level, read left to right; `AND` binds tighter.
+    #[test]
+    fn xor_has_the_precedence_of_or() {
+        let out = render("| where a OR b XOR c");
+        assert_eq!(out.matches("BIN_EXPR@").count(), 1, "{out}");
+        let out = render("| where a AND b XOR c");
+        assert_eq!(out.matches("BIN_EXPR@").count(), 2, "{out}");
+        assert!(out.contains("BIN_EXPR@8..15"), "{out}");
+        assert!(!render("| where a XOR").ends_with("--\n"));
     }
 
     #[test]

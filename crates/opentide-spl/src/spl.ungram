@@ -255,7 +255,7 @@ Expr = BinExpr | UnaryExpr | ParenExpr | FunctionCall | MacroCall | Subsearch | 
 
 // `or`, `and`, comparisons, `IN (...)`, `+ - .`, `* / %`, by precedence. A run
 // of one level is one node: `a or b or c` is three operands and two `or`s.
-BinExpr = (Expr | ValueList | 'or' | 'and' | '==' | '!=' | '<' | '>' | '<=' | '>=' | '=' | 'LIKE' | 'like' | 'IN' | '+' | '-' | '.' | '*' | '/' | '%')*
+BinExpr = (Expr | ValueList | 'or' | 'xor' | 'and' | '==' | '!=' | '<' | '>' | '<=' | '>=' | '=' | 'LIKE' | 'like' | 'IN' | '+' | '-' | '.' | '*' | '/' | '%')*
 
 UnaryExpr = operator:('NOT' | 'not' | '!' | '-' | '+') Expr
 
