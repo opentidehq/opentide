@@ -1,0 +1,35 @@
+name: "Rare parent of PowerShell"
+metadata:
+  uuid: 00000000-0000-4000-8030-000000000002
+  schema: rule::1.1
+  version: 1
+  created: "2026-12-24"
+  modified: "2026-12-24"
+  tlp: clear
+description: "A risk rule. It raises no finding, only risk on the user and the host."
+status: PRODUCTION
+severity: High
+response:
+  alert_severity: High
+configurations:
+  splunk:
+    schema: platform::splunk::2.0
+    enabled: true
+    status: PRODUCTION
+    query: |
+      index=labdata sourcetype=lab:process scenario=lsass
+      | stats count, min(_time) as firstTime, max(_time) as lastTime by dest, user, process_name
+    schedule:
+      cron: "* * * * *"
+      earliest: -5m@m
+      latest: now
+    trigger: {when: number of events, comparator: greater than, threshold: 0}
+    actions:
+      risk:
+        _risk_message: "$process_name$ on $dest$ by $user$"
+        _risk:
+          - {risk_object_field: user, risk_object_type: user, risk_score: 25}
+          - {risk_object_field: dest, risk_object_type: system, risk_score: 35}
+          - {threat_object_field: process_name, threat_object_type: process_name}
+    enterprise_security:
+      annotations: {mitre_attack: [T1059.001]}

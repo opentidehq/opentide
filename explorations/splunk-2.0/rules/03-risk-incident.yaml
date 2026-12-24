@@ -1,0 +1,35 @@
+name: "Risk over 50 on one object"
+metadata:
+  uuid: 00000000-0000-4000-8030-000000000003
+  schema: rule::1.1
+  version: 1
+  created: "2026-12-24"
+  modified: "2026-12-24"
+  tlp: clear
+description: "A risk incident rule. It adds up the risk of the day per object."
+status: PRODUCTION
+severity: High
+response:
+  alert_severity: High
+configurations:
+  splunk:
+    schema: platform::splunk::2.0
+    enabled: true
+    status: PRODUCTION
+    query: |
+      index=risk sourcetype=lab:es
+      | stats sum(risk_score) as total, dc(search_name) as sources, values(risk_message) as messages by risk_object, risk_object_type
+      | where total > 50
+    schedule: {cron: "* * * * *", earliest: -24h@h, latest: now}
+    trigger:
+      when: number of events
+      comparator: greater than
+      threshold: 0
+      mode: each_result
+      throttle: {period: 1h, fields: [risk_object, risk_object_type]}
+    actions:
+      notable:
+        rule_title: "Risk threshold exceeded for $risk_object$ ($total$)"
+        security_domain: threat
+        severity: critical
+    enterprise_security: {}

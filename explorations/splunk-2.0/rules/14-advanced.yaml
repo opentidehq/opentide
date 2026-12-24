@@ -1,0 +1,29 @@
+name: "Index time window"
+metadata:
+  uuid: 00000000-0000-4000-8030-000000000014
+  schema: rule::1.1
+  version: 1
+  created: "2026-12-24"
+  modified: "2026-12-24"
+  tlp: clear
+description: "Uses the index time window, which has no field of its own."
+status: PRODUCTION
+severity: High
+response:
+  alert_severity: High
+configurations:
+  splunk:
+    schema: platform::splunk::2.0
+    enabled: true
+    status: PRODUCTION
+    query: |
+      index=labdata sourcetype=lab:process scenario=lsass
+      | stats count, min(_time) as firstTime, max(_time) as lastTime by dest, user, process_name
+    schedule: {cron: "* * * * *", earliest: -24h@h, latest: "+1h@h", index_earliest: -5m@m, index_latest: now}
+    trigger: {when: number of events, comparator: greater than, threshold: 0}
+    actions:
+      soar_ticket: {priority: low, queue: indextime}
+    advanced:
+      dispatch.max_time: 300
+      is_visible: false
+      request.ui_dispatch_app: search

@@ -1,0 +1,6 @@
+[]
+access = read : [ * ], write : [ admin, power ]
+[alert_actions]
+export = system
+[props]
+export = system

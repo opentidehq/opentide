@@ -1,0 +1,28 @@
+name: "Throttle group member b"
+metadata:
+  uuid: 00000000-0000-4000-8030-000000000006
+  schema: rule::1.1
+  version: 1
+  created: "2026-12-24"
+  modified: "2026-12-24"
+  tlp: clear
+description: "Two rules share a throttle group."
+status: PRODUCTION
+severity: High
+response:
+  alert_severity: High
+configurations:
+  splunk:
+    schema: platform::splunk::2.0
+    enabled: true
+    status: PRODUCTION
+    query: |
+      index=labdata sourcetype=lab:process scenario=lsass
+      | stats count, min(_time) as firstTime, max(_time) as lastTime by dest, user, process_name
+    schedule:
+      cron: "* * * * *"
+      earliest: -5m@m
+      latest: now
+    trigger: {when: number of events, comparator: greater than, threshold: 0, throttle: {period: 1h, group_name: lab_group}}
+    actions:
+      soar_ticket: {priority: low, queue: group-b}

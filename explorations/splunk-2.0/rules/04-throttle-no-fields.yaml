@@ -1,0 +1,28 @@
+name: "Throttle per result on every field"
+metadata:
+  uuid: 00000000-0000-4000-8030-000000000004
+  schema: rule::1.1
+  version: 1
+  created: "2026-12-24"
+  modified: "2026-12-24"
+  tlp: clear
+description: "A per-result alert throttled on the whole result."
+status: PRODUCTION
+severity: High
+response:
+  alert_severity: High
+configurations:
+  splunk:
+    schema: platform::splunk::2.0
+    enabled: true
+    status: PRODUCTION
+    query: |
+      index=labdata sourcetype=lab:process scenario=lsass
+      | stats count, min(_time) as firstTime, max(_time) as lastTime by dest, user, process_name
+    schedule:
+      cron: "* * * * *"
+      earliest: -5m@m
+      latest: now
+    trigger: {mode: each_result, throttle: {period: 1h, fields: ["*"]}}
+    actions:
+      soar_ticket: {priority: low, queue: allfields}

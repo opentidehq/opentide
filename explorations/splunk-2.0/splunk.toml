@@ -1,0 +1,37 @@
+[platform]
+enabled = true
+
+[[tenants]]
+name = "sp10"
+strategies = ["RELEASE"]
+[tenants.setup]
+ssl = true
+url = "$SPLUNK_URL"
+port = 8089
+app = "lab_es"
+token = "$SPLUNK_TOKEN"
+enterprise_security = true
+version = "10.9"
+
+[[tenants]]
+name = "sp94"
+strategies = ["RELEASE"]
+[tenants.setup]
+ssl = true
+url = "$SPLUNK94_URL"
+port = 8089
+app = "lab_es"
+token = "$SPLUNK94_TOKEN"
+enterprise_security = true
+version = "9.4"
+
+[actions.soar_ticket]
+label = "Open SOAR ticket"
+custom = true
+
+[actions.soar_ticket.params]
+queue      = { type = "string", default = "tier1" }
+priority   = { type = "string", allowed = ["low", "medium", "high"], required = true }
+assignee   = { type = "string" }
+verify_tls = { type = "bool", default = true }
+labels     = { type = "list" }

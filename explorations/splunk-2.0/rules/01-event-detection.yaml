@@ -1,0 +1,89 @@
+name: "LSASS memory read by an unusual process"
+metadata:
+  uuid: 00000000-0000-4000-8030-000000000001
+  schema: rule::1.1
+  version: 1
+  created: "2026-12-24"
+  modified: "2026-12-24"
+  tlp: clear
+description: "LSASS memory read by a process that is not a known security tool."
+status: PRODUCTION
+severity: High
+response:
+  alert_severity: High
+configurations:
+  splunk:
+    schema: platform::splunk::2.0
+    enabled: true
+    status: PRODUCTION
+    name: "Endpoint - LSASS Memory Read"
+    query: |
+      index=labdata sourcetype=lab:process scenario=lsass
+      | stats count, min(_time) as firstTime, max(_time) as lastTime by dest, user, process_name
+    schedule:
+      cron: "* * * * *"
+      earliest: -5m@m
+      latest: now
+    trigger:
+      when: number of events
+      comparator: greater than
+      threshold: 0
+      mode: each_result
+      throttle:
+        period: 1h
+        fields: [dest, user]
+    actions:
+      triggered_alerts:
+        severity: high
+        expires: 24h
+      notable:
+        rule_title: "LSASS read on $dest$ by $process_name$"
+        _entities:
+          - {risk_object_field: dest, risk_object_type: system, risk_score: 60}
+        rule_description: "$process_name$ read LSASS memory on $dest$ as $user$."
+        security_domain: endpoint
+        severity: high
+        default_owner: soc-tier1
+        default_status: new
+        nes_fields: [dest, user]
+        drilldown_searches:
+          - name: "Process activity on $dest$"
+            search: '| from datamodel:Endpoint.Processes | search dest="$dest$"'
+            earliest_offset: $info_min_time$
+            latest_offset: $info_max_time$
+        investigation_profiles: [lateral_movement]
+        extract_artifacts:
+          asset: [dest]
+          identity: [user]
+        next_steps: "Isolate $dest$ if the process is not approved. [[action|risk]]"
+        recommended_actions: [risk]
+      risk:
+        _risk_message: "$process_name$ read LSASS memory on $dest$"
+        _risk:
+          - {risk_object_field: user, risk_object_type: user, risk_score: 40, risk_message: "$user$ ran $process_name$ on $dest$"}
+          - {threat_object_field: process_name, threat_object_type: process}
+      email:
+        to: soc@example.com
+        cc: ir@example.com
+        priority: 2
+        subject: {alert: "LSASS on $result.dest$ ($name$)"}
+        message: {alert: "User $result.user$ ran $result.process_name$. Results: $job.resultCount$"}
+        include: {trigger: true, trigger_time: true, view_link: false}
+        inline: true
+        mailserver: 172.18.0.1:2525
+      webhook:
+        url: http://172.18.0.1:8900/hooks/splunk?dest=$result.dest$
+      soar_ticket:
+        queue: tier2
+        priority: high
+        assignee: $result.user$
+        verify_tls: false
+        labels: [edr, credential access]
+    enterprise_security:
+      label: "LSASS Memory Read"
+      type: event
+      annotations:
+        mitre_attack: [T1003.001]
+        kill_chain_phases: [Exploitation]
+        cis20: [CIS 10]
+        nist: [DE.CM]
