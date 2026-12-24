@@ -17,7 +17,6 @@ A kind with `codes = []` pins a silence: nothing is reported for that fault.
 | KG-04 | Invalid and duplicate UUIDs: how many findings, on which file | `uuid-invalid-rule`, `uuid-invalid-threat`, `uuid-duplicate-rule`, `uuid-duplicate-invalid` |
 | KG-05 | Metadata recommendation codes | `lint-metadata-recommended`, `lint-metadata-recommended-organisation` |
 | KG-06 | Configuration files that stop the run, or vanish without a finding | `gap-extra-configuration-file`, `config-retired-file`, `config-parse-visibility` |
-| KG-07 | `opentide lint` ignores `paths.toml` | none: reproduced by the `custom` layout (below) |
 | KG-08 | KQL `*` in `union` and `search in`: lint and validate disagree | `kql-unscoped-union`, `kql-unscoped-union-defender`, `kql-wildcard-table`, `kql-wildcard-union-validate` |
 | KG-09 | Elastic `severity.default` without `mapping` crashes the compile check | `compile-failed-elastic-severity` |
 | KG-10 | The compile check runs only when the whole run is otherwise clean | `compile-invalid-value-suppression`, `compile-missing-field-grouping`, `compile-empty-block-response` |
@@ -146,23 +145,6 @@ CHANGELOG: "**Metadata recommendations have one code, in the editor and in CI**"
   `validate --check sharing-config`.
 Options: report unknown files (warning); keep validating the rest of the workspace when one
 configuration file cannot be read, as an unreadable object file does.
-
-**Open defect:** the Rust command line stops on a retired file with `failure.code: command_failed`
-and no `diagnostics`, though its page (`opentide explain retired_configuration_file`) says otherwise:
-`config-retired-file` is a `[[known_failure]]`.
-
-## KG-07: `opentide lint` ignores `paths.toml`
-
-`cli/services/lint.py` hard-codes `objects/<family>`: with `[paths.objects]` moving the objects
-(`cargo xtask corpus generate --layout custom`), `validate` checks all 220 objects and `lint`
-checks 0 files and passes. Reproduce:
-
-```bash
-cargo xtask corpus generate --seed 7 --scale 0.2 --layout custom --out /tmp/custom
-opentide --json --repo /tmp/custom lint      # summary.files == 0
-```
-
-Options: lint reads the object folders from `paths.toml`, as validate does.
 
 ## KG-08: KQL `*` in `union` and `search in`
 
