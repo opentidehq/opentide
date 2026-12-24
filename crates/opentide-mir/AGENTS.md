@@ -6,8 +6,8 @@ written, run and reviewed: [`.agents/skills/verus/SKILL.md`](../../.agents/skill
 
 ## Place
 
-foundation, tier 1: depends on `opentide-semantics` (what it is proved against), `opentide-real`
-(what it takes as given about doubles) and `vstd`. No other dependency: a crate that is not proved
+foundation, tier 1: depends on `opentide-semantics` (what it is proved against), `opentide-spec` and
+`opentide-real` (what it takes as given), and `vstd`. No other dependency: a crate that is not proved
 would be a hole in this one.
 
 ## Where things are

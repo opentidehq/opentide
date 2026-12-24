@@ -2,8 +2,8 @@
 //! proofs of the detection MIR.
 //!
 //! `opentide-semantics` names these functions and does not define them. Each
-//! function here calls the standard library once and states, unproved, that
-//! the call is the named one. Arithmetic is not here: `opentide-mir` computes
+//! function here reads or prints one double with the standard library and
+//! states, unproved, that the result is the named one. Arithmetic is not here: `opentide-mir` computes
 //! it with whole numbers, and proves it.
 //! Nothing else belongs in this crate (specs/mir.md, "What is trusted").
 

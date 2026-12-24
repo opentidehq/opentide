@@ -3,8 +3,8 @@
 //!
 //! The crate is proved in full. Every function is checked by Verus against
 //! `opentide-semantics`, the formal definition; nothing here is assumed or
-//! left out; and what a proof must take as given about doubles is in
-//! `opentide-real`.
+//! left out; and what a proof must take as given of the standard library is
+//! in `opentide-spec` and `opentide-real`.
 //!
 //! So far it reads, checks and writes a module: [`read`] gives the one a text
 //! writes when it is well formed, or what is wrong and where; [`Checked::write`]
@@ -53,6 +53,9 @@
     clippy::large_enum_variant,
     reason = "a module has few parts, and a box would be one more thing to prove through"
 )]
+
+// Verus reads its specification of `char::from_u32`; a normal build, nothing.
+use opentide_spec as _;
 
 mod address;
 mod alert;
