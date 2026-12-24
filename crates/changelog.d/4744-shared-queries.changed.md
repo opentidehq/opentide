@@ -1,0 +1,2 @@
+#### `opentide-analysis`
+- **API: queries that name one scalar by an alias share its text** ([#4744](https://github.com/opentidehq/opentide/issues/4744)). `InjectedQuery`'s `inner`, `host_map` and `escapes` are `Arc<str>`, `Arc<[usize]>` and `Arc<[ByteSpan]>` (were `String`, `Vec<usize>` and `Vec<ByteSpan>`), and the queries of one scalar, language and platform share the engine's result, so a query that thousands of entries name is held and analysed once. Each entry is still a query of its own.

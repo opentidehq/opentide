@@ -6,7 +6,7 @@
     "-c",
     "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec opentide --repo \"$HOME/ws\" --json deploy --platform splunk --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"
   ],
-  "digest": "sha256:369b2eac72485d6264fac53cd84dd55cca519a1dcbe8e28ef79550281563ad86",
+  "digest": "sha256:dcddb92ad24d6073bcca56ac73aabbcde97457195d8feee8982ba39e6f4563cc",
   "interactions": [
     {
       "request": {
@@ -49,7 +49,7 @@
             "application/x-www-form-urlencoded"
           ]
         ],
-        "body": "name=Splunk+create+rule&search=index%3Dmain+EventCode%3D4688"
+        "body": "name=Splunk+create+rule&search=index%3Dmain+EventCode%3D4688&description=A+rule+the+splunk+stand-in+tenant+receives+in+a+deploy+that+sends.%0A%0Aopentide+rule+00000000-0000-4000-8047-000000000041"
       },
       "response": {
         "status": 201,

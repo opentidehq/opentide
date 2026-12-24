@@ -104,7 +104,7 @@ fn analysed(text: &str) -> String {
         .filter(|query| query.language == LanguageId::Sigma)
         .collect();
     assert_eq!(sigma.len(), 1, "{text}");
-    sigma[0].inner.clone()
+    sigma[0].inner.to_string()
 }
 
 /// A rule with the block `block` (under `harfanglab:`), the top-level text `top` and the
@@ -897,7 +897,7 @@ fn analysed_or_none(text: &str) -> Option<String> {
     extract_injections(text)
         .into_iter()
         .find(|query| query.language == LanguageId::Sigma)
-        .map(|query| query.inner)
+        .map(|query| query.inner.to_string())
 }
 
 /// Deploy writes `logsource` as `category`, `product`, then `service`, each when set, whatever
