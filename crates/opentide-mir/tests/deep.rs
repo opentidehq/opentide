@@ -1,5 +1,10 @@
 //! A module that nests to the limit fits a small stack, whatever nests.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a module that is not read fails the test"
+)]
+
 use opentide_mir::{
     Checked, DEEPEST, Part, all_parts, check, decides, lineage, missing_in_place, position,
     provenance, read, read_text, reads,

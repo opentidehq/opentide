@@ -27,9 +27,9 @@ use crate::json::{json, jsons, lemma_json, members, signed, sized};
 /// The most levels of lists and objects a module may nest. Reading, checking
 /// and dropping one recurse once or more per level, and the deepest must fit
 /// a stack of 1 MiB, the smallest a host gives, or of 4 MiB in an unoptimised
-/// build, whose frames are three times as large (`tests/deep.rs`).
+/// build, whose frames are larger (`tests/deep.rs`).
 #[verus_verify]
-pub const DEEPEST: usize = 96;
+pub const DEEPEST: usize = 64;
 
 /// The first character at or after `at` that is not white space.
 #[verus_spec(r =>
