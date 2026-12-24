@@ -370,8 +370,9 @@ The rules, which `tests/test_ci/` holds where it can:
 | `engine-test-os` | The workspace's tests on macOS and Windows, built there, with a push's features (`changes.py --features`) |
 | `conformance` | The cross-SDK suite on three OSes |
 | `elastic-sweep` | Every public Elastic rule, at a pinned commit: Elasticsearch parses them all, so an engine error is an engine bug |
-| `lsp-parity` | `cargo xtask lsp parity --corpus faults`: every fault kind through `validate` and the language server |
+| `lsp-parity` | Every fault kind through `validate` and the language server (`cargo xtask lsp parity --corpus faults`), and on the command line against its expected codes (`cargo xtask corpus faults --check`, `coverage --check`) |
 | `lsp-differential` | 10,000 random edit sequences (`crates/opentide-lsp/tests/incremental_differential.rs`) |
+| `deploy-histories` | 300 random histories of pull requests and deploys a platform and layout (`crates/opentide-cli/tests/deploy_model.rs`; a pull request plays ten) |
 | `clients` | Real editors' clients against the language server. Informational: never fails the run |
 | `coverage` | [`coverage.yml`](workflows/coverage.yml): [Test strength](#test-strength-uc-x2-844) |
 | `benchmarks` | [`bench.yml`](workflows/bench.yml): the budgeted benchmarks, and the language server's cold start, native and WASI (`tests/bench/lsp-cold-start.toml`) |
