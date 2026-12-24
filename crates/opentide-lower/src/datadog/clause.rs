@@ -233,7 +233,11 @@ impl Lowering<'_> {
     }
 
     fn values(&mut self, of: ValueExpr, target: &Target, at: ByteSpan, depth: usize) -> Predicate {
-        if depth > DEEP {
+        let connective = matches!(
+            of,
+            ValueExpr::ValueOrExpr(_) | ValueExpr::ValueAndExpr(_) | ValueExpr::ValueNotExpr(_)
+        );
+        if connective && depth >= DEEP {
             return self.boxed("group", Why::Unsupported, at);
         }
         match &of {
@@ -254,7 +258,7 @@ impl Lowering<'_> {
                 Some(operand) => {
                     let operand = bare_value(operand);
                     let inner = value_span(&operand);
-                    let meets = self.values(operand, target, inner, depth + 1);
+                    let meets = self.values(operand, target, inner, depth + 2);
                     self.not(meets, at)
                 }
                 None => self.boxed("not", Why::Closed, at),

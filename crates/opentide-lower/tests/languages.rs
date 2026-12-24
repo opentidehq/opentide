@@ -88,6 +88,34 @@ mod datadog {
         common::cases(profile().unwrap(), |case| lower(&case.query, surface(case)));
     }
 
+    /// As deep as the parser reads, on a thread with 1 MB of stack: what is
+    /// past the lowering's bound is a box, and nothing gives up.
+    #[test]
+    fn nesting_is_bounded() {
+        let mut both = "@a:[1 TO 5]".to_owned();
+        let mut values = "[1 TO 5]".to_owned();
+        for n in 0..998 {
+            let word = if n % 2 == 0 { "OR" } else { "AND" };
+            both = format!("({both} {word} @b:{n})");
+            values = format!("({values} {word} a*\\ b-c?)");
+        }
+        let mut not = "@a:1".to_owned();
+        for _ in 0..499 {
+            not = format!("-({not})");
+        }
+        for query in [both, not, format!("message:{values}")] {
+            let lowered = std::thread::Builder::new()
+                .stack_size(1 << 20)
+                .spawn(move || lower(&query, Surface::Rule))
+                .unwrap()
+                .join()
+                .unwrap()
+                .unwrap();
+            assert_eq!(lowered.gave_up, None);
+            assert!(lowered.module.write().contains(r#""box":"group""#));
+        }
+    }
+
     /// Every fixture that parses, and every query that Datadog publishes, but
     /// those that `EXCEPTIONS.toml` says do not parse.
     #[test]

@@ -25,9 +25,12 @@ use crate::words::Truth;
 
 use self::clause::Target;
 
-/// The connectives inside one another that are lowered. What is deeper is a
-/// box: a module may nest only so far.
-const DEEP: usize = 80;
+/// How deep in predicates a connective may be and still be lowered, `not`
+/// counting two since it settles what it negates. What is deeper is a box. A
+/// module may nest 400 deep, but the checker of `opentide-mir` takes a stack
+/// frame or more for each predicate, and a debug build overflows 1 MB a little
+/// above 20.
+const DEEP: usize = 14;
 
 static PROFILE: LazyLock<Result<Profile, Wrong>> = LazyLock::new(|| {
     Profile::read(&[opentide_dataset::text!(
@@ -204,7 +207,8 @@ impl Lowering<'_> {
 
     fn expr(&mut self, of: Expr, depth: usize) -> Predicate {
         let at = span(&of);
-        if depth > DEEP {
+        let connective = matches!(of, Expr::OrExpr(_) | Expr::AndExpr(_) | Expr::NotExpr(_));
+        if connective && depth >= DEEP {
             return self.boxed("group", Why::Unsupported, at);
         }
         match of {
@@ -220,7 +224,7 @@ impl Lowering<'_> {
             }
             Expr::NotExpr(of) => match of.operand() {
                 Some(operand) if of.plus_token().is_none() => {
-                    let operand = self.expr(bare(operand), depth + 1);
+                    let operand = self.expr(bare(operand), depth + 2);
                     self.not(operand, at)
                 }
                 // No page says what `+` does.
