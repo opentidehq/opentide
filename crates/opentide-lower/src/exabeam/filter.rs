@@ -10,9 +10,9 @@ use opentide_exabeam::ast::{self, Expr};
 use opentide_exabeam::check::{parse_ip, unescape};
 use opentide_parse::ast::AstNode;
 
-use crate::form::{Argument, Constant, Op, Plan, Predicate, Term, Value, Why, list, text};
+use crate::form::{Argument, Boxed, Constant, Op, Plan, Predicate, Term, Value, Why, list, text};
 use crate::seal::Connective;
-use crate::words::{As, Case, Truth};
+use crate::words::{As, Case, Depends, Repeats, Truth};
 
 use super::value::{Column, Holds, How, Leaf, Scalar, number};
 use super::{Lowering, span};
@@ -21,9 +21,6 @@ use super::{Lowering, span};
 /// the rest is a box. The module's checker recurses once a level, and in a
 /// debug build about twenty levels fill a stack of 1 MB.
 const DEEPEST_FILTER: usize = 12;
-
-/// The column of a context table that is named by no column of its own.
-const KEY: &str = "key";
 
 /// One end of a range.
 enum End {
@@ -256,6 +253,17 @@ impl Lowering<'_> {
             "<" => Op::Lt,
             _ => Op::Le,
         };
+        // The guide writes a bound of a time as milliseconds, and as a date in
+        // a range only.
+        if column.holds == Holds::Time && value.param().is_none() {
+            return match Self::bound(column, value) {
+                Some(End::At(As::Time, bound)) => {
+                    let test = Predicate::test(column.term(), op, vec![bound], Truth::False);
+                    self.tested(column, test.converted(As::Time))
+                }
+                _ => self.unread_term(operator, Why::Unsupported, at),
+            };
+        }
         let bound = match value.param() {
             Some(name) => self
                 .each
@@ -372,34 +380,63 @@ impl Lowering<'_> {
                 let (Some(low), Some(high)) = (low, high) else {
                     return self.unread_term("range", Why::Unsupported, at);
                 };
-                let mut tests = Vec::new();
-                if let (End::At(low, _), End::At(high, _)) = (&low, &high)
-                    && std::mem::discriminant(low) != std::mem::discriminant(high)
-                {
-                    return self.unread_term("range", Why::Unsupported, at);
+                match (&low, &high) {
+                    (End::Open, End::Open) => {
+                        return self.unread_term("range", Why::Unsupported, at);
+                    }
+                    (End::At(low, _), End::At(high, _))
+                        if std::mem::discriminant(low) != std::mem::discriminant(high) =>
+                    {
+                        return self.unread_term("range", Why::Unsupported, at);
+                    }
+                    _ => {}
                 }
-                for (end, above) in [(low, true), (high, false)] {
-                    let End::At(kind, value) = end else {
-                        continue;
-                    };
-                    let op = match (above, open) {
-                        (true, true) => Op::Gt,
-                        (true, false) => Op::Ge,
-                        (false, true) => Op::Lt,
-                        (false, false) => Op::Le,
-                    };
-                    let test = Predicate::test(column.term(), op, vec![value], Truth::False);
-                    let test = self.tested(column, test.converted(kind));
-                    tests.push(self.placed(test, at));
+                let inside = self.between(column, &low, &high, false, at);
+                if !open {
+                    return inside;
                 }
-                match tests.len() {
-                    1 => tests.remove(0),
-                    2 => Predicate::all(tests),
-                    _ => self.unread_term("range", Why::Unsupported, at),
-                }
+                // The text of the guide has braces leave the ends out, and its
+                // table has them keep them.
+                let without = self.between(column, &low, &high, true, at);
+                let (without, inside) = (self.placed(without, at), self.placed(inside, at));
+                Predicate::open(&self.profile.unknown("braces"), without, inside)
             }
             _ => self.unread_term("range", Why::Unsupported, at),
         }
+    }
+
+    /// Between two ends, of which one at least is a value.
+    fn between(
+        &self,
+        column: &Column,
+        low: &End,
+        high: &End,
+        without_ends: bool,
+        at: ByteSpan,
+    ) -> Predicate {
+        let mut tests = Vec::new();
+        for (end, above) in [(low, true), (high, false)] {
+            let End::At(kind, value) = end else {
+                continue;
+            };
+            let op = match (above, without_ends) {
+                (true, true) => Op::Gt,
+                (true, false) => Op::Ge,
+                (false, true) => Op::Lt,
+                (false, false) => Op::Le,
+            };
+            let test = Predicate::test(column.term(), op, vec![value.again()], Truth::False);
+            tests.push(self.tested(column, test.converted(*kind)));
+        }
+        if tests.len() == 1 {
+            return tests.remove(0);
+        }
+        Predicate::all(
+            tests
+                .into_iter()
+                .map(|test| self.placed(test, at))
+                .collect(),
+        )
     }
 
     /// One end of a range, `None` for what is not read.
@@ -434,8 +471,8 @@ impl Lowering<'_> {
         };
         let pattern = Scalar::read(argument.text()).body;
         match name.as_str() {
-            "RGX" => self.regex(column, &pattern, Case::Exact, at),
-            "RGXI" => self.regex(column, &pattern, Case::Simple, at),
+            "RGX" => self.regex(column, &pattern, Some(Case::Exact), at),
+            "RGXI" => self.regex(column, &pattern, Some(Case::Simple), at),
             "WLD" => self.wld(column, &pattern, Case::Exact, at),
             "WLDI" => self.wld(column, &pattern, Case::Simple, at),
             _ => self.unread_term(&name, Why::Unresolved, at),
@@ -451,8 +488,15 @@ impl Lowering<'_> {
         let arguments = arguments(call);
         match (name.as_str(), arguments.as_slice()) {
             ("RGX" | "RGXI" | "WLD" | "WLDI", [argument]) => {
+                // "Searches for records that have a raw log that matches": the
+                // fields of an event need not have the raw log.
                 let pattern = Scalar::read(argument.text()).body;
-                self.free_call(&name, &pattern, at)
+                self.unread(
+                    &name,
+                    Why::Unsupported,
+                    vec![Argument::Row, Argument::Of(Term::text(&pattern))],
+                    at,
+                )
             }
             _ => {
                 let written = self.text(at);
@@ -477,16 +521,31 @@ impl Lowering<'_> {
         let (Some(name), Some(table)) = (name, names.next()) else {
             return self.unread_term("IN", Why::Unsupported, at);
         };
-        let key = names.next().unwrap_or_else(|| KEY.to_owned());
+        let key = names.next();
+        if names.next().is_some() || table.is_empty() || key.as_deref() == Some("") {
+            return self.unread_term("IN", Why::Unsupported, at);
+        }
         let column = self.column(name.text());
-        self.table(&table, &key);
+        self.table(&table, key.as_deref(), at);
+        // Without a column it is the key column of the table, which whoever
+        // made the table chose and named.
+        let looked = match &key {
+            Some(key) => Term::field(key, None),
+            None => {
+                let mut of = Boxed::new("key column", Why::Unresolved, vec![Argument::Row]);
+                of.reads = Some(Depends::Args);
+                of.same_answer = Some(Repeats::Always);
+                Term::boxed(of)
+            }
+        };
+        let looked = looked.at(self.session.place(at), self.session.via());
         let same = Predicate::test(
-            Term::field(&key, None),
+            looked,
             Op::Eq(Some(Case::Simple.into())),
             vec![Term::param("v")],
             Truth::False,
         );
-        let rows = Plan::reference(&table, vec![key]);
+        let rows = Plan::reference(&table, key.into_iter().collect());
         let rows = self.placed_plan(rows, at);
         let rows = rows.filter(self.placed(same, at));
         let rows = self.placed_plan(rows, at);
