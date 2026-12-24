@@ -1,2694 +1,2694 @@
 [
-  {
-    "name": "equals-exact-case",
-    "query": "src.process.name = 'cmd.exe'",
-    "covers": [
-      "operator::="
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "cmd.exe"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "CMD.EXE"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "equals-negated-keeps-absent",
-    "query": "!(src.process.name = 'cmd.exe')",
-    "covers": [
-      "operator::=",
-      "operator::not"
-    ],
-    "says": "hand",
-    "source": "A comparison is false on an absent field and not is two-valued.",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "cmd.exe"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "CMD.EXE"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "b",
-      "c"
-    ]
-  },
-  {
-    "name": "double-equals",
-    "query": "src.process.name == 'cmd.exe'",
-    "covers": [
-      "operator::=="
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "cmd.exe"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "CMD.EXE"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "not-equals-keeps-absent",
-    "query": "src.process.name != 'cmd.exe'",
-    "covers": [
-      "operator::!="
-    ],
-    "says": "measured",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/tests/live/pq_live_cases.json",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "cmd.exe"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "CMD.EXE"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "b",
-      "c"
-    ]
-  },
-  {
-    "name": "not-of-not-equals",
-    "query": "not (src.process.name != 'cmd.exe')",
-    "covers": [
-      "operator::!=",
-      "operator::not"
-    ],
-    "says": "hand",
-    "source": "The complement of the case above.",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "cmd.exe"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "CMD.EXE"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "less-than-the-edge",
-    "query": "dst.port.number < 80",
-    "covers": [
-      "operator::<"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "dst.port.number": 22
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 80
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 443
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "at-most-the-edge",
-    "query": "dst.port.number <= 80",
-    "covers": [
-      "operator::<="
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "dst.port.number": 22
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 80
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 443
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "b"
-    ]
-  },
-  {
-    "name": "greater-than-the-edge",
-    "query": "dst.port.number > 80",
-    "covers": [
-      "operator::>"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "dst.port.number": 22
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 80
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 443
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "c"
-    ]
-  },
-  {
-    "name": "at-least-the-edge",
-    "query": "dst.port.number >= 80",
-    "covers": [
-      "operator::>="
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "dst.port.number": 22
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 80
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 443
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "b",
-      "c"
-    ]
-  },
-  {
-    "name": "not-without-parentheses-negates-the-field",
-    "query": "not dst.port.number > 80",
-    "covers": [
-      "operator::negated-field",
-      "operator::>"
-    ],
-    "says": "measured",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/pitfalls.md",
-    "events": [
-      {
-        "fields": {
-          "dst.port.number": 22
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 80
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 443
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": []
-  },
-  {
-    "name": "not-greater-keeps-absent",
-    "query": "not (dst.port.number > 80)",
-    "covers": [
-      "operator::>",
-      "operator::not"
-    ],
-    "says": "hand",
-    "source": "No page says what an order of an absent field is; the row reads it as false.",
-    "events": [
-      {
-        "fields": {
-          "dst.port.number": 22
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 80
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 443
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "b",
-      "d"
-    ]
-  },
-  {
-    "name": "quoted-number-against-numeric-field",
-    "query": "dst.port.number = '443'",
-    "covers": [
-      "operator::="
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "dst.port.number": 443
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 80
-        }
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "number-against-unknown-field-number",
-    "query": "custom.count = 5",
-    "covers": [
-      "operator::="
-    ],
-    "says": "hand",
-    "source": "The same number.",
-    "events": [
-      {
-        "fields": {
-          "custom.count": 5
-        }
-      },
-      {
-        "fields": {
-          "custom.count": 6
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "number-against-unknown-field-text",
-    "query": "custom.count = 5",
-    "covers": [
-      "operator::="
-    ],
-    "says": "hand",
-    "source": "A text that holds the number matches under one candidate only.",
-    "events": [
-      {
-        "fields": {
-          "custom.count": 5
-        }
-      },
-      {
-        "fields": {
-          "custom.count": "5"
-        }
-      }
-    ],
-    "ids": [
-      "a",
-      "b"
-    ],
-    "environment": {
-      "open": {
-        "s1ql:number-against-text": 1
-      }
+ {
+  "name": "equals-exact-case",
+  "query": "src.process.name = 'cmd.exe'",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "cmd.exe"
     }
-  },
-  {
-    "name": "in-exact-case",
-    "query": "src.process.name in ('cmd.exe', 'sh')",
-    "covers": [
-      "operator::in"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "cmd.exe"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "CMD.EXE"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "in-negated-keeps-absent",
-    "query": "!(src.process.name in ('cmd.exe', 'sh'))",
-    "covers": [
-      "operator::in",
-      "operator::not"
-    ],
-    "says": "measured",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/tests/live/pq_live_cases.json",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "cmd.exe"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "CMD.EXE"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "b",
-      "c"
-    ]
-  },
-  {
-    "name": "in-anycase",
-    "query": "src.process.name in:anycase ('Cmd.Exe')",
-    "covers": [
-      "operator::in"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "cmd.exe"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "CMD.EXE"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "b"
-    ]
-  },
-  {
-    "name": "not-in-one-value",
-    "query": "src.process.name not in ('cmd.exe')",
-    "covers": [
-      "operator::not in"
-    ],
-    "says": "measured",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/pitfalls.md",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "cmd.exe"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "sh"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": []
-  },
-  {
-    "name": "legacy-operator",
-    "query": "src.process.cmdline ContainsCIS 'enc'",
-    "covers": [
-      "operator::legacy"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
-    "events": [
-      {
-        "fields": {
-          "src.process.cmdline": "a -enc b"
-        }
-      },
-      {
-        "fields": {
-          "src.process.cmdline": "x"
-        }
-      }
-    ],
-    "ids": []
-  },
-  {
-    "name": "contains-any-case",
-    "query": "src.process.cmdline contains 'enc'",
-    "covers": [
-      "operator::contains"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "src.process.cmdline": "a -ENC b"
-        }
-      },
-      {
-        "fields": {
-          "src.process.cmdline": "a -enc b"
-        }
-      },
-      {
-        "fields": {
-          "src.process.cmdline": "none"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "b"
-    ]
-  },
-  {
-    "name": "contains-matchcase",
-    "query": "src.process.cmdline contains:matchcase 'enc'",
-    "covers": [
-      "operator::contains"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "src.process.cmdline": "a -ENC b"
-        }
-      },
-      {
-        "fields": {
-          "src.process.cmdline": "a -enc b"
-        }
-      },
-      {
-        "fields": {
-          "src.process.cmdline": "none"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "b"
-    ]
-  },
-  {
-    "name": "contains-negated-keeps-absent",
-    "query": "!(src.process.cmdline contains 'enc')",
-    "covers": [
-      "operator::contains",
-      "operator::not"
-    ],
-    "says": "hand",
-    "source": "A text operator is false on an absent field and not is two-valued.",
-    "events": [
-      {
-        "fields": {
-          "src.process.cmdline": "a -ENC b"
-        }
-      },
-      {
-        "fields": {
-          "src.process.cmdline": "a -enc b"
-        }
-      },
-      {
-        "fields": {
-          "src.process.cmdline": "none"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "c",
-      "d"
-    ]
-  },
-  {
-    "name": "contains-list",
-    "query": "src.process.cmdline contains ('foo', 'bar')",
-    "covers": [
-      "operator::contains"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "src.process.cmdline": "xfoo"
-        }
-      },
-      {
-        "fields": {
-          "src.process.cmdline": "BARx"
-        }
-      },
-      {
-        "fields": {
-          "src.process.cmdline": "baz"
-        }
-      }
-    ],
-    "ids": [
-      "a",
-      "b"
-    ]
-  },
-  {
-    "name": "contains-does-not-read-numbers",
-    "query": "dst.port.number contains '44'",
-    "covers": [
-      "operator::contains"
-    ],
-    "says": "hand",
-    "source": "The specification gives a number no text.",
-    "events": [
-      {
-        "fields": {
-          "dst.port.number": 443
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 44
-        }
-      }
-    ],
-    "ids": []
-  },
-  {
-    "name": "matches-part-any-case",
-    "query": "src.process.cmdline matches 'pow.r'",
-    "covers": [
-      "operator::matches"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/regex",
-    "events": [
-      {
-        "fields": {
-          "src.process.cmdline": "PoWeRshell -x"
-        }
-      },
-      {
-        "fields": {
-          "src.process.cmdline": "powershell"
-        }
-      },
-      {
-        "fields": {
-          "src.process.cmdline": "pwsh"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "b"
-    ]
-  },
-  {
-    "name": "matches-matchcase",
-    "query": "src.process.cmdline matches:matchcase 'pow.r'",
-    "covers": [
-      "operator::matches"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/regex",
-    "events": [
-      {
-        "fields": {
-          "src.process.cmdline": "PoWeRshell -x"
-        }
-      },
-      {
-        "fields": {
-          "src.process.cmdline": "powershell"
-        }
-      },
-      {
-        "fields": {
-          "src.process.cmdline": "pwsh"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "b"
-    ]
-  },
-  {
-    "name": "starts-with",
-    "query": "src.process.name starts_with 'power'",
-    "covers": [
-      "operator::starts_with"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "PowerShell.exe"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "xpowershell"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "starts-with-matchcase",
-    "query": "src.process.name starts_with:matchcase 'power'",
-    "covers": [
-      "operator::starts_with"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "PowerShell.exe"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "xpowershell"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": []
-  },
-  {
-    "name": "ends-with",
-    "query": "src.process.name ends_with '.exe'",
-    "covers": [
-      "operator::ends_with"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "a.EXE"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "a.exe.txt"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "ends-with-matchcase",
-    "query": "src.process.name ends_with:matchcase '.exe'",
-    "covers": [
-      "operator::ends_with"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "a.EXE"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "a.exe.txt"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": []
-  },
-  {
-    "name": "quoted-text-searches-message",
-    "query": "'mimikatz'",
-    "covers": [
-      "operator::text-search"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "message": "ran MIMIKATZ now"
-        }
-      },
-      {
-        "fields": {
-          "message": "nothing"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "bare-word-searches-message",
-    "query": "mimikatz",
-    "covers": [
-      "operator::text-search"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "message": "ran MIMIKATZ now"
-        }
-      },
-      {
-        "fields": {
-          "message": "nothing"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "bang-bare-word",
-    "query": "!mimikatz",
-    "covers": [
-      "operator::text-search",
-      "operator::not"
-    ],
-    "says": "hand",
-    "source": "The negation of the search.",
-    "events": [
-      {
-        "fields": {
-          "message": "ran MIMIKATZ now"
-        }
-      },
-      {
-        "fields": {
-          "message": "nothing"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "b",
-      "c"
-    ]
-  },
-  {
-    "name": "bang-bare-field-matches-the-rest",
-    "query": "!src.process.name",
-    "covers": [
-      "operator::text-search",
-      "operator::not"
-    ],
-    "says": "measured",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/tests/live/pq_live_cases.json",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "x",
-          "message": "hello"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "b"
-    ]
-  },
-  {
-    "name": "bang-field-before-a-comparison",
-    "query": "!src.process.name contains 'x'",
-    "covers": [
-      "operator::negated-field",
-      "operator::contains"
-    ],
-    "says": "measured",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/pitfalls.md",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "x"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "y"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": []
-  },
-  {
-    "name": "regex-shorthand",
-    "query": "$\"powershell\\s+-enc\"",
-    "covers": [
-      "operator::regex-shorthand"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "message": "PowerShell  -Enc abc"
-        }
-      },
-      {
-        "fields": {
-          "message": "powershell"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "all-fields-contains",
-    "query": "* contains 'evil.com'",
-    "covers": [
-      "operator::all-fields"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "url.address": "http://EVIL.com/x"
-        }
-      },
-      {
-        "fields": {
-          "url.address": "http://good"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "all-fields-matches",
-    "query": "* matches 'ev.l'",
-    "covers": [
-      "operator::all-fields",
-      "operator::matches"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "note": "an evil one"
-        }
-      },
-      {
-        "fields": {
-          "note": "good"
-        }
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "field-set-any",
-    "query": "any(src.process.name, tgt.process.name) = 'svchost.exe'",
-    "covers": [
-      "operator::field-set"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "svchost.exe",
-          "tgt.process.name": "a"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "a",
-          "tgt.process.name": "svchost.exe"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "a"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "b"
-    ]
-  },
-  {
-    "name": "field-set-all",
-    "query": "all(src.process.name, tgt.process.name) contains '.exe'",
-    "covers": [
-      "operator::field-set"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "a.exe",
-          "tgt.process.name": "b.EXE"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "a.exe",
-          "tgt.process.name": "b.sh"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "a.exe"
-        }
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "field-equals-field",
-    "query": "src.process.user = tgt.process.user",
-    "covers": [
-      "operator::field-to-field"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
-    "events": [
-      {
-        "fields": {
-          "src.process.user": "u",
-          "tgt.process.user": "u"
-        }
-      },
-      {
-        "fields": {
-          "src.process.user": "u",
-          "tgt.process.user": "v"
-        }
-      },
-      {
-        "fields": {}
-      },
-      {
-        "fields": {
-          "src.process.user": "u"
-        }
-      }
-    ],
-    "ids": [
-      "a",
-      "c"
-    ]
-  },
-  {
-    "name": "field-differs-from-field",
-    "query": "src.process.user != tgt.process.user",
-    "covers": [
-      "operator::field-to-field"
-    ],
-    "says": "hand",
-    "source": "The complement of equality.",
-    "events": [
-      {
-        "fields": {
-          "src.process.user": "u",
-          "tgt.process.user": "u"
-        }
-      },
-      {
-        "fields": {
-          "src.process.user": "u",
-          "tgt.process.user": "v"
-        }
-      },
-      {
-        "fields": {}
-      },
-      {
-        "fields": {
-          "src.process.user": "u"
-        }
-      }
-    ],
-    "ids": [
-      "b",
-      "d"
-    ]
-  },
-  {
-    "name": "or-and-precedence",
-    "query": "dst.port.number = 1 or src.process.pid = 2 && src.process.name = 'x'",
-    "covers": [
-      "operator::or",
-      "operator::and"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "dst.port.number": 1
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 2,
-          "src.process.name": "x"
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 2
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "b"
-    ]
-  },
-  {
-    "name": "adjacent-terms-are-and",
-    "query": "src.process.pid = 2 src.process.name = 'x'",
-    "covers": [
-      "operator::and"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "dst.port.number": 1
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 2,
-          "src.process.name": "x"
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 2
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "b"
-    ]
-  },
-  {
-    "name": "present",
-    "query": "src.process.name = *",
-    "covers": [
-      "operator::present"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "x"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": ""
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "b"
-    ]
-  },
-  {
-    "name": "present-negated",
-    "query": "!(src.process.name = *)",
-    "covers": [
-      "operator::present",
-      "operator::not"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/query-language",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "x"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": ""
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "c"
-    ]
-  },
-  {
-    "name": "not-null",
-    "query": "src.process.name != null",
-    "covers": [
-      "operator::!= null"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "x"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": ""
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "b"
-    ]
-  },
-  {
-    "name": "not-null-negated",
-    "query": "!(src.process.name != null)",
-    "covers": [
-      "operator::!= null",
-      "operator::not"
-    ],
-    "says": "hand",
-    "source": "The complement.",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "x"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": ""
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "c"
-    ]
-  },
-  {
-    "name": "plus",
-    "query": "dst.port.number + 1 = 444",
-    "covers": [
-      "operator::+"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
-    "events": [
-      {
-        "fields": {
-          "dst.port.number": 443
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 1
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "minus",
-    "query": "dst.port.number - 3 = 440",
-    "covers": [
-      "operator::-"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
-    "events": [
-      {
-        "fields": {
-          "dst.port.number": 443
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 1
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "times",
-    "query": "dst.port.number * 2 = 886",
-    "covers": [
-      "operator::*"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
-    "events": [
-      {
-        "fields": {
-          "dst.port.number": 443
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 1
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "divided",
-    "query": "src.process.pid / 2 > 10",
-    "covers": [
-      "operator::/"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
-    "events": [
-      {
-        "fields": {
-          "src.process.pid": 30
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 20
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "divided-by-zero",
-    "query": "src.process.pid / 0 = 'Infinity'",
-    "covers": [
-      "operator::/"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
-    "events": [
-      {
-        "fields": {
-          "src.process.pid": 5
-        }
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "divided-by-a-zero-field",
-    "query": "(src.process.pid / dst.port.number) = 'Infinity'",
-    "covers": [
-      "operator::/"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
-    "events": [
-      {
-        "fields": {
-          "src.process.pid": 5,
-          "dst.port.number": 0
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 5,
-          "dst.port.number": 5
-        }
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "remainder",
-    "query": "dst.port.number % 10 = 3",
-    "covers": [
-      "operator::%"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
-    "events": [
-      {
-        "fields": {
-          "dst.port.number": 443
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 440
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "plus-joins-a-text",
-    "query": "src.process.name + '!' = 'a!'",
-    "covers": [
-      "operator::+"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "a"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "b"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "ternary",
-    "query": "(dst.port.number > 100 ? 'high' : 'low') = 'high'",
-    "covers": [
-      "operator::ternary"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
-    "events": [
-      {
-        "fields": {
-          "dst.port.number": 443
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 22
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "ternary-on-a-number",
-    "query": "(dst.port.number ? 'y' : 'n') = 'n'",
-    "covers": [
-      "operator::ternary"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
-    "events": [
-      {
-        "fields": {
-          "dst.port.number": 0
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 5
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "c"
-    ]
-  },
-  {
-    "name": "abs",
-    "query": "abs(src.process.pid - 10) = 5",
-    "covers": [
-      "scalar::abs"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.pid": 5
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 15
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 10
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "b"
-    ]
-  },
-  {
-    "name": "ceiling",
-    "query": "ceiling(src.process.pid / 2) = 3",
-    "covers": [
-      "scalar::ceiling"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.pid": 5
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 4
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "floor",
-    "query": "floor(src.process.pid / 2) = 2",
-    "covers": [
-      "scalar::floor"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.pid": 5
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 4
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 6
-        }
-      }
-    ],
-    "ids": [
-      "a",
-      "b"
-    ]
-  },
-  {
-    "name": "sqrt",
-    "query": "sqrt(src.process.pid) = 3",
-    "covers": [
-      "scalar::sqrt"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.pid": 9
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 8
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "exp",
-    "query": "exp(src.process.pid) = 1",
-    "covers": [
-      "scalar::exp"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.pid": 0
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 1
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "ln",
-    "query": "ln(src.process.pid) = 0",
-    "covers": [
-      "scalar::ln"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.pid": 1
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 10
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "log-base-ten",
-    "query": "log(src.process.pid) > 1.5",
-    "covers": [
-      "scalar::log"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.pid": 100
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 10
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "log-of-a-base",
-    "query": "log(src.process.pid, 2) = 3",
-    "covers": [
-      "scalar::log"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.pid": 8
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 9
-        }
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "pow",
-    "query": "pow(src.process.pid, 2) = 9",
-    "covers": [
-      "scalar::pow"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.pid": 3
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 4
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "min",
-    "query": "min(src.process.pid, 10) = 5",
-    "covers": [
-      "scalar::min"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.pid": 5
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 20
-        }
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "max",
-    "query": "max(src.process.pid, 10) = 20",
-    "covers": [
-      "scalar::max"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.pid": 20
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 5
-        }
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "len",
-    "query": "len(src.process.name) = 3",
-    "covers": [
-      "scalar::len"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "abc"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "ab"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "len-method",
-    "query": "src.process.cmdline.len() > 3",
-    "covers": [
-      "scalar::len"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.cmdline": "abcd"
-        }
-      },
-      {
-        "fields": {
-          "src.process.cmdline": "abc"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "lower",
-    "query": "lower(src.process.name) = 'cmd.exe'",
-    "covers": [
-      "scalar::lower"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "cmd.exe"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "CMD.EXE"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "b"
-    ]
-  },
-  {
-    "name": "upper",
-    "query": "upper(src.process.name) = 'CMD.EXE'",
-    "covers": [
-      "scalar::upper"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "cmd.exe"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "CMD.EXE"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "b"
-    ]
-  },
-  {
-    "name": "string",
-    "query": "string(dst.port.number) = '443'",
-    "covers": [
-      "scalar::string"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "dst.port.number": 443
-        }
-      },
-      {
-        "fields": {
-          "dst.port.number": 80
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "number",
-    "query": "number(src.process.name) = 5",
-    "covers": [
-      "scalar::number"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "5"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "x"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "number-of-absent-is-zero",
-    "query": "number(src.process.name) = 0",
-    "covers": [
-      "scalar::number"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "5"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "x"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "c"
-    ]
-  },
-  {
-    "name": "isempty",
-    "query": "isempty(src.process.name)",
-    "covers": [
-      "scalar::isempty"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": ""
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "x"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "c"
-    ]
-  },
-  {
-    "name": "isempty-negated",
-    "query": "!isempty(src.process.name)",
-    "covers": [
-      "scalar::isempty",
-      "operator::not"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": ""
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "x"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "b"
-    ]
-  },
-  {
-    "name": "isblank",
-    "query": "isblank(src.process.name)",
-    "covers": [
-      "scalar::isblank"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": " \t "
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": " x"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "c"
-    ]
-  },
-  {
-    "name": "bool",
-    "query": "bool(src.process.pid)",
-    "covers": [
-      "scalar::bool"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.pid": 0
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 3
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "b"
-    ]
-  },
-  {
-    "name": "bool-negated",
-    "query": "!bool(src.process.pid)",
-    "covers": [
-      "scalar::bool",
-      "operator::not"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.pid": 0
-        }
-      },
-      {
-        "fields": {
-          "src.process.pid": 3
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "c"
-    ]
-  },
-  {
-    "name": "trim",
-    "query": "trim(src.process.name) = 'a'",
-    "covers": [
-      "scalar::trim"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "  a "
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "a"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "x a"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "b"
-    ]
-  },
-  {
-    "name": "ltrim-characters",
-    "query": "ltrim(src.process.name, 'ab') = 'ca'",
-    "covers": [
-      "scalar::ltrim"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "abbabca"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "xabca"
-        }
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "rtrim",
-    "query": "rtrim(src.process.name) = ' a'",
-    "covers": [
-      "scalar::rtrim"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": " a  "
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "a "
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "substr-drops",
-    "query": "substr(src.process.name, 2) = 'cd'",
-    "covers": [
-      "scalar::substr"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "abcd"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "cd"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "substr-takes",
-    "query": "substr(src.process.name, 1, 2) = 'bc'",
-    "covers": [
-      "scalar::substr"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "abcd"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "bc"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "replace-any-case",
-    "query": "replace(src.process.name, 'A+', 'x') = 'xb'",
-    "covers": [
-      "scalar::replace"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "src.process.name": "aaab"
-        }
-      },
-      {
-        "fields": {
-          "src.process.name": "cb"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "timebucket",
-    "query": "timebucket('1m') = 1767225600000000000",
-    "covers": [
-      "scalar::timebucket"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#timestampfx",
-    "events": [
-      {
-        "fields": {}
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "b"
-    ]
-  },
-  {
-    "name": "net-ip",
-    "query": "net_ip(dst.ip.address)",
-    "covers": [
-      "scalar::net_ip"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "dst.ip.address": "10.1.1.1"
-        }
-      },
-      {
-        "fields": {
-          "dst.ip.address": "fe80::1"
-        }
-      },
-      {
-        "fields": {
-          "dst.ip.address": "abc"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "b"
-    ]
-  },
-  {
-    "name": "net-ipv4",
-    "query": "net_ipv4(dst.ip.address)",
-    "covers": [
-      "scalar::net_ipv4"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "dst.ip.address": "10.1.1.1"
-        }
-      },
-      {
-        "fields": {
-          "dst.ip.address": "fe80::1"
-        }
-      },
-      {
-        "fields": {
-          "dst.ip.address": "abc"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "net-ipv6",
-    "query": "net_ipv6(dst.ip.address)",
-    "covers": [
-      "scalar::net_ipv6"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "dst.ip.address": "10.1.1.1"
-        }
-      },
-      {
-        "fields": {
-          "dst.ip.address": "fe80::1"
-        }
-      },
-      {
-        "fields": {
-          "dst.ip.address": "abc"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "b"
-    ]
-  },
-  {
-    "name": "net-ipsubnet",
-    "query": "net_ipsubnet(dst.ip.address, '10.0.0.0/8')",
-    "covers": [
-      "scalar::net_ipsubnet"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "dst.ip.address": "10.255.255.255"
-        }
-      },
-      {
-        "fields": {
-          "dst.ip.address": "11.0.0.0"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
-  {
-    "name": "net-rfc1918",
-    "query": "net_rfc1918(dst.ip.address)",
-    "covers": [
-      "scalar::net_rfc1918"
-    ],
-    "says": "documented",
-    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/functions-reference.md",
-    "events": [
-      {
-        "fields": {
-          "dst.ip.address": "10.1.1.1"
-        }
-      },
-      {
-        "fields": {
-          "dst.ip.address": "8.8.8.8"
-        }
-      },
-      {
-        "fields": {
-          "dst.ip.address": "127.0.0.1"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a",
-      "c"
-    ]
-  },
-  {
-    "name": "net-rfc1918-negated-keeps-absent",
-    "query": "!net_rfc1918(dst.ip.address)",
-    "covers": [
-      "scalar::net_rfc1918",
-      "operator::not"
-    ],
-    "says": "hand",
-    "source": "The function is false on an absent field.",
-    "events": [
-      {
-        "fields": {
-          "dst.ip.address": "10.1.1.1"
-        }
-      },
-      {
-        "fields": {
-          "dst.ip.address": "8.8.8.8"
-        }
-      },
-      {
-        "fields": {
-          "dst.ip.address": "127.0.0.1"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "b",
-      "d"
-    ]
-  },
-  {
-    "name": "net-rfc4193",
-    "query": "net_rfc4193(dst.ip.address)",
-    "covers": [
-      "scalar::net_rfc4193"
-    ],
-    "says": "documented",
-    "source": "https://app.scalyr.com/help/power-queries#functions",
-    "events": [
-      {
-        "fields": {
-          "dst.ip.address": "fd00::1"
-        }
-      },
-      {
-        "fields": {
-          "dst.ip.address": "fe80::1"
-        }
-      },
-      {
-        "fields": {}
-      }
-    ],
-    "ids": [
-      "a"
-    ]
-  },
+   },
+   {
+    "fields": {
+     "src.process.name": "CMD.EXE"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "equals-negated-keeps-absent",
+  "query": "!(src.process.name = 'cmd.exe')",
+  "covers": [
+   "operator::=",
+   "operator::not"
+  ],
+  "says": "hand",
+  "source": "A comparison is false on an absent field and not is two-valued.",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "cmd.exe"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "CMD.EXE"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "double-equals",
+  "query": "src.process.name == 'cmd.exe'",
+  "covers": [
+   "operator::=="
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "cmd.exe"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "CMD.EXE"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "not-equals-keeps-absent",
+  "query": "src.process.name != 'cmd.exe'",
+  "covers": [
+   "operator::!="
+  ],
+  "says": "measured",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/tests/live/pq_live_cases.json",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "cmd.exe"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "CMD.EXE"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "not-of-not-equals",
+  "query": "not (src.process.name != 'cmd.exe')",
+  "covers": [
+   "operator::!=",
+   "operator::not"
+  ],
+  "says": "hand",
+  "source": "The complement of the case above.",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "cmd.exe"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "CMD.EXE"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "less-than-the-edge",
+  "query": "dst.port.number < 80",
+  "covers": [
+   "operator::<"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "dst.port.number": 22
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 80
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 443
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "at-most-the-edge",
+  "query": "dst.port.number <= 80",
+  "covers": [
+   "operator::<="
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "dst.port.number": 22
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 80
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 443
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "greater-than-the-edge",
+  "query": "dst.port.number > 80",
+  "covers": [
+   "operator::>"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "dst.port.number": 22
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 80
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 443
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "c"
+  ]
+ },
+ {
+  "name": "at-least-the-edge",
+  "query": "dst.port.number >= 80",
+  "covers": [
+   "operator::>="
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "dst.port.number": 22
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 80
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 443
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "not-without-parentheses-negates-the-field",
+  "query": "not dst.port.number > 80",
+  "covers": [
+   "operator::negated-field",
+   "operator::>"
+  ],
+  "says": "measured",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/pitfalls.md",
+  "events": [
+   {
+    "fields": {
+     "dst.port.number": 22
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 80
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 443
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": []
+ },
+ {
+  "name": "not-greater-keeps-absent",
+  "query": "not (dst.port.number > 80)",
+  "covers": [
+   "operator::>",
+   "operator::not"
+  ],
+  "says": "hand",
+  "source": "No page says what an order of an absent field is; the row reads it as false.",
+  "events": [
+   {
+    "fields": {
+     "dst.port.number": 22
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 80
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 443
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "d"
+  ]
+ },
+ {
+  "name": "quoted-number-against-numeric-field",
+  "query": "dst.port.number = '443'",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "dst.port.number": 443
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 80
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "number-against-unknown-field-number",
+  "query": "custom.count = 5",
+  "covers": [
+   "operator::="
+  ],
+  "says": "hand",
+  "source": "The same number.",
+  "events": [
+   {
+    "fields": {
+     "custom.count": 5
+    }
+   },
+   {
+    "fields": {
+     "custom.count": 6
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "number-against-unknown-field-text",
+  "query": "custom.count = 5",
+  "covers": [
+   "operator::="
+  ],
+  "says": "hand",
+  "source": "A text that holds the number matches under one candidate only.",
+  "events": [
+   {
+    "fields": {
+     "custom.count": 5
+    }
+   },
+   {
+    "fields": {
+     "custom.count": "5"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "s1ql:number-against-text": 1
+   }
+  }
+ },
+ {
+  "name": "in-exact-case",
+  "query": "src.process.name in ('cmd.exe', 'sh')",
+  "covers": [
+   "operator::in"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "cmd.exe"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "CMD.EXE"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "in-negated-keeps-absent",
+  "query": "!(src.process.name in ('cmd.exe', 'sh'))",
+  "covers": [
+   "operator::in",
+   "operator::not"
+  ],
+  "says": "measured",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/tests/live/pq_live_cases.json",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "cmd.exe"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "CMD.EXE"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "in-anycase",
+  "query": "src.process.name in:anycase ('Cmd.Exe')",
+  "covers": [
+   "operator::in"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "cmd.exe"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "CMD.EXE"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "not-in-one-value",
+  "query": "src.process.name not in ('cmd.exe')",
+  "covers": [
+   "operator::not in"
+  ],
+  "says": "measured",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/pitfalls.md",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "cmd.exe"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "sh"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": []
+ },
+ {
+  "name": "legacy-operator",
+  "query": "src.process.cmdline ContainsCIS 'enc'",
+  "covers": [
+   "operator::legacy"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "src.process.cmdline": "a -enc b"
+    }
+   },
+   {
+    "fields": {
+     "src.process.cmdline": "x"
+    }
+   }
+  ],
+  "ids": []
+ },
+ {
+  "name": "contains-any-case",
+  "query": "src.process.cmdline contains 'enc'",
+  "covers": [
+   "operator::contains"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "src.process.cmdline": "a -ENC b"
+    }
+   },
+   {
+    "fields": {
+     "src.process.cmdline": "a -enc b"
+    }
+   },
+   {
+    "fields": {
+     "src.process.cmdline": "none"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "contains-matchcase",
+  "query": "src.process.cmdline contains:matchcase 'enc'",
+  "covers": [
+   "operator::contains"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "src.process.cmdline": "a -ENC b"
+    }
+   },
+   {
+    "fields": {
+     "src.process.cmdline": "a -enc b"
+    }
+   },
+   {
+    "fields": {
+     "src.process.cmdline": "none"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "contains-negated-keeps-absent",
+  "query": "!(src.process.cmdline contains 'enc')",
+  "covers": [
+   "operator::contains",
+   "operator::not"
+  ],
+  "says": "hand",
+  "source": "A text operator is false on an absent field and not is two-valued.",
+  "events": [
+   {
+    "fields": {
+     "src.process.cmdline": "a -ENC b"
+    }
+   },
+   {
+    "fields": {
+     "src.process.cmdline": "a -enc b"
+    }
+   },
+   {
+    "fields": {
+     "src.process.cmdline": "none"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "contains-list",
+  "query": "src.process.cmdline contains ('foo', 'bar')",
+  "covers": [
+   "operator::contains"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "src.process.cmdline": "xfoo"
+    }
+   },
+   {
+    "fields": {
+     "src.process.cmdline": "BARx"
+    }
+   },
+   {
+    "fields": {
+     "src.process.cmdline": "baz"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "contains-does-not-read-numbers",
+  "query": "dst.port.number contains '44'",
+  "covers": [
+   "operator::contains"
+  ],
+  "says": "hand",
+  "source": "The specification gives a number no text.",
+  "events": [
+   {
+    "fields": {
+     "dst.port.number": 443
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 44
+    }
+   }
+  ],
+  "ids": []
+ },
+ {
+  "name": "matches-part-any-case",
+  "query": "src.process.cmdline matches 'pow.r'",
+  "covers": [
+   "operator::matches"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/regex",
+  "events": [
+   {
+    "fields": {
+     "src.process.cmdline": "PoWeRshell -x"
+    }
+   },
+   {
+    "fields": {
+     "src.process.cmdline": "powershell"
+    }
+   },
+   {
+    "fields": {
+     "src.process.cmdline": "pwsh"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "matches-matchcase",
+  "query": "src.process.cmdline matches:matchcase 'pow.r'",
+  "covers": [
+   "operator::matches"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/regex",
+  "events": [
+   {
+    "fields": {
+     "src.process.cmdline": "PoWeRshell -x"
+    }
+   },
+   {
+    "fields": {
+     "src.process.cmdline": "powershell"
+    }
+   },
+   {
+    "fields": {
+     "src.process.cmdline": "pwsh"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "starts-with",
+  "query": "src.process.name starts_with 'power'",
+  "covers": [
+   "operator::starts_with"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "PowerShell.exe"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "xpowershell"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "starts-with-matchcase",
+  "query": "src.process.name starts_with:matchcase 'power'",
+  "covers": [
+   "operator::starts_with"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "PowerShell.exe"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "xpowershell"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": []
+ },
+ {
+  "name": "ends-with",
+  "query": "src.process.name ends_with '.exe'",
+  "covers": [
+   "operator::ends_with"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "a.EXE"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "a.exe.txt"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "ends-with-matchcase",
+  "query": "src.process.name ends_with:matchcase '.exe'",
+  "covers": [
+   "operator::ends_with"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "a.EXE"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "a.exe.txt"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": []
+ },
+ {
+  "name": "quoted-text-searches-message",
+  "query": "'mimikatz'",
+  "covers": [
+   "operator::text-search"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "message": "ran MIMIKATZ now"
+    }
+   },
+   {
+    "fields": {
+     "message": "nothing"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "bare-word-searches-message",
+  "query": "mimikatz",
+  "covers": [
+   "operator::text-search"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "message": "ran MIMIKATZ now"
+    }
+   },
+   {
+    "fields": {
+     "message": "nothing"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "bang-bare-word",
+  "query": "!mimikatz",
+  "covers": [
+   "operator::text-search",
+   "operator::not"
+  ],
+  "says": "hand",
+  "source": "The negation of the search.",
+  "events": [
+   {
+    "fields": {
+     "message": "ran MIMIKATZ now"
+    }
+   },
+   {
+    "fields": {
+     "message": "nothing"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "bang-bare-field-matches-the-rest",
+  "query": "!src.process.name",
+  "covers": [
+   "operator::text-search",
+   "operator::not"
+  ],
+  "says": "measured",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/tests/live/pq_live_cases.json",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "x",
+     "message": "hello"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "bang-field-before-a-comparison",
+  "query": "!src.process.name contains 'x'",
+  "covers": [
+   "operator::negated-field",
+   "operator::contains"
+  ],
+  "says": "measured",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/pitfalls.md",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "x"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "y"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": []
+ },
+ {
+  "name": "regex-shorthand",
+  "query": "$\"powershell\\s+-enc\"",
+  "covers": [
+   "operator::regex-shorthand"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "message": "PowerShell  -Enc abc"
+    }
+   },
+   {
+    "fields": {
+     "message": "powershell"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "all-fields-contains",
+  "query": "* contains 'evil.com'",
+  "covers": [
+   "operator::all-fields"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "url.address": "http://EVIL.com/x"
+    }
+   },
+   {
+    "fields": {
+     "url.address": "http://good"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "all-fields-matches",
+  "query": "* matches 'ev.l'",
+  "covers": [
+   "operator::all-fields",
+   "operator::matches"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "note": "an evil one"
+    }
+   },
+   {
+    "fields": {
+     "note": "good"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "field-set-any",
+  "query": "any(src.process.name, tgt.process.name) = 'svchost.exe'",
+  "covers": [
+   "operator::field-set"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "svchost.exe",
+     "tgt.process.name": "a"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "a",
+     "tgt.process.name": "svchost.exe"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "a"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "field-set-all",
+  "query": "all(src.process.name, tgt.process.name) contains '.exe'",
+  "covers": [
+   "operator::field-set"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "a.exe",
+     "tgt.process.name": "b.EXE"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "a.exe",
+     "tgt.process.name": "b.sh"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "a.exe"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "field-equals-field",
+  "query": "src.process.user = tgt.process.user",
+  "covers": [
+   "operator::field-to-field"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "src.process.user": "u",
+     "tgt.process.user": "u"
+    }
+   },
+   {
+    "fields": {
+     "src.process.user": "u",
+     "tgt.process.user": "v"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "src.process.user": "u"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "field-differs-from-field",
+  "query": "src.process.user != tgt.process.user",
+  "covers": [
+   "operator::field-to-field"
+  ],
+  "says": "hand",
+  "source": "The complement of equality.",
+  "events": [
+   {
+    "fields": {
+     "src.process.user": "u",
+     "tgt.process.user": "u"
+    }
+   },
+   {
+    "fields": {
+     "src.process.user": "u",
+     "tgt.process.user": "v"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "src.process.user": "u"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "d"
+  ]
+ },
+ {
+  "name": "or-and-precedence",
+  "query": "dst.port.number = 1 or src.process.pid = 2 && src.process.name = 'x'",
+  "covers": [
+   "operator::or",
+   "operator::and"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "dst.port.number": 1
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 2,
+     "src.process.name": "x"
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 2
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "adjacent-terms-are-and",
+  "query": "src.process.pid = 2 src.process.name = 'x'",
+  "covers": [
+   "operator::and"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "dst.port.number": 1
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 2,
+     "src.process.name": "x"
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 2
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "present",
+  "query": "src.process.name = *",
+  "covers": [
+   "operator::present"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "x"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": ""
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "present-negated",
+  "query": "!(src.process.name = *)",
+  "covers": [
+   "operator::present",
+   "operator::not"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/query-language",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "x"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": ""
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "c"
+  ]
+ },
+ {
+  "name": "not-null",
+  "query": "src.process.name != null",
+  "covers": [
+   "operator::!= null"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "x"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": ""
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "not-null-negated",
+  "query": "!(src.process.name != null)",
+  "covers": [
+   "operator::!= null",
+   "operator::not"
+  ],
+  "says": "hand",
+  "source": "The complement.",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "x"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": ""
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "c"
+  ]
+ },
+ {
+  "name": "plus",
+  "query": "dst.port.number + 1 = 444",
+  "covers": [
+   "operator::+"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "dst.port.number": 443
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 1
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "minus",
+  "query": "dst.port.number - 3 = 440",
+  "covers": [
+   "operator::-"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "dst.port.number": 443
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 1
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "times",
+  "query": "dst.port.number * 2 = 886",
+  "covers": [
+   "operator::*"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "dst.port.number": 443
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 1
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "divided",
+  "query": "src.process.pid / 2 > 10",
+  "covers": [
+   "operator::/"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "src.process.pid": 30
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 20
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "divided-by-zero",
+  "query": "src.process.pid / 0 = 'Infinity'",
+  "covers": [
+   "operator::/"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "src.process.pid": 5
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "divided-by-a-zero-field",
+  "query": "(src.process.pid / dst.port.number) = 'Infinity'",
+  "covers": [
+   "operator::/"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "src.process.pid": 5,
+     "dst.port.number": 0
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 5,
+     "dst.port.number": 5
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "remainder",
+  "query": "dst.port.number % 10 = 3",
+  "covers": [
+   "operator::%"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "dst.port.number": 443
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 440
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "plus-joins-a-text",
+  "query": "src.process.name + '!' = 'a!'",
+  "covers": [
+   "operator::+"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "a"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "b"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "ternary",
+  "query": "(dst.port.number > 100 ? 'high' : 'low') = 'high'",
+  "covers": [
+   "operator::ternary"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "dst.port.number": 443
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 22
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "ternary-on-a-number",
+  "query": "(dst.port.number ? 'y' : 'n') = 'n'",
+  "covers": [
+   "operator::ternary"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "dst.port.number": 0
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 5
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "abs",
+  "query": "abs(src.process.pid - 10) = 5",
+  "covers": [
+   "scalar::abs"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.pid": 5
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 15
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 10
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "ceiling",
+  "query": "ceiling(src.process.pid / 2) = 3",
+  "covers": [
+   "scalar::ceiling"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.pid": 5
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 4
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "floor",
+  "query": "floor(src.process.pid / 2) = 2",
+  "covers": [
+   "scalar::floor"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.pid": 5
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 4
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 6
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "sqrt",
+  "query": "sqrt(src.process.pid) = 3",
+  "covers": [
+   "scalar::sqrt"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.pid": 9
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 8
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "exp",
+  "query": "exp(src.process.pid) = 1",
+  "covers": [
+   "scalar::exp"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.pid": 0
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 1
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "ln",
+  "query": "ln(src.process.pid) = 0",
+  "covers": [
+   "scalar::ln"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.pid": 1
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 10
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "log-base-ten",
+  "query": "log(src.process.pid) > 1.5",
+  "covers": [
+   "scalar::log"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.pid": 100
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 10
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "log-of-a-base",
+  "query": "log(src.process.pid, 2) = 3",
+  "covers": [
+   "scalar::log"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.pid": 8
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 9
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "pow",
+  "query": "pow(src.process.pid, 2) = 9",
+  "covers": [
+   "scalar::pow"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.pid": 3
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 4
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "min",
+  "query": "min(src.process.pid, 10) = 5",
+  "covers": [
+   "scalar::min"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.pid": 5
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 20
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "max",
+  "query": "max(src.process.pid, 10) = 20",
+  "covers": [
+   "scalar::max"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.pid": 20
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 5
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "len",
+  "query": "len(src.process.name) = 3",
+  "covers": [
+   "scalar::len"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "abc"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "ab"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "len-method",
+  "query": "src.process.cmdline.len() > 3",
+  "covers": [
+   "scalar::len"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.cmdline": "abcd"
+    }
+   },
+   {
+    "fields": {
+     "src.process.cmdline": "abc"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "lower",
+  "query": "lower(src.process.name) = 'cmd.exe'",
+  "covers": [
+   "scalar::lower"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "cmd.exe"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "CMD.EXE"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "upper",
+  "query": "upper(src.process.name) = 'CMD.EXE'",
+  "covers": [
+   "scalar::upper"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "cmd.exe"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "CMD.EXE"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "string",
+  "query": "string(dst.port.number) = '443'",
+  "covers": [
+   "scalar::string"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "dst.port.number": 443
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 80
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "number",
+  "query": "number(src.process.name) = 5",
+  "covers": [
+   "scalar::number"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "5"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "x"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "number-of-absent-is-zero",
+  "query": "number(src.process.name) = 0",
+  "covers": [
+   "scalar::number"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "5"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "x"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "c"
+  ]
+ },
+ {
+  "name": "isempty",
+  "query": "isempty(src.process.name)",
+  "covers": [
+   "scalar::isempty"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": ""
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "x"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "isempty-negated",
+  "query": "!isempty(src.process.name)",
+  "covers": [
+   "scalar::isempty",
+   "operator::not"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": ""
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "x"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "isblank",
+  "query": "isblank(src.process.name)",
+  "covers": [
+   "scalar::isblank"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": " \t "
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": " x"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "bool",
+  "query": "bool(src.process.pid)",
+  "covers": [
+   "scalar::bool"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.pid": 0
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 3
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "bool-negated",
+  "query": "!bool(src.process.pid)",
+  "covers": [
+   "scalar::bool",
+   "operator::not"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.pid": 0
+    }
+   },
+   {
+    "fields": {
+     "src.process.pid": 3
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "trim",
+  "query": "trim(src.process.name) = 'a'",
+  "covers": [
+   "scalar::trim"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "  a "
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "a"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "x a"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "ltrim-characters",
+  "query": "ltrim(src.process.name, 'ab') = 'ca'",
+  "covers": [
+   "scalar::ltrim"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "abbabca"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "xabca"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "rtrim",
+  "query": "rtrim(src.process.name) = ' a'",
+  "covers": [
+   "scalar::rtrim"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": " a  "
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "a "
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "substr-drops",
+  "query": "substr(src.process.name, 2) = 'cd'",
+  "covers": [
+   "scalar::substr"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "abcd"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "cd"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "substr-takes",
+  "query": "substr(src.process.name, 1, 2) = 'bc'",
+  "covers": [
+   "scalar::substr"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "abcd"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "bc"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "replace-any-case",
+  "query": "replace(src.process.name, 'A+', 'x') = 'xb'",
+  "covers": [
+   "scalar::replace"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "aaab"
+    }
+   },
+   {
+    "fields": {
+     "src.process.name": "cb"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "timebucket",
+  "query": "timebucket('1m') = 1767225600000000000",
+  "covers": [
+   "scalar::timebucket"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#timestampfx",
+  "events": [
+   {
+    "fields": {}
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "net-ip",
+  "query": "net_ip(dst.ip.address)",
+  "covers": [
+   "scalar::net_ip"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "dst.ip.address": "10.1.1.1"
+    }
+   },
+   {
+    "fields": {
+     "dst.ip.address": "fe80::1"
+    }
+   },
+   {
+    "fields": {
+     "dst.ip.address": "abc"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "net-ipv4",
+  "query": "net_ipv4(dst.ip.address)",
+  "covers": [
+   "scalar::net_ipv4"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "dst.ip.address": "10.1.1.1"
+    }
+   },
+   {
+    "fields": {
+     "dst.ip.address": "fe80::1"
+    }
+   },
+   {
+    "fields": {
+     "dst.ip.address": "abc"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "net-ipv6",
+  "query": "net_ipv6(dst.ip.address)",
+  "covers": [
+   "scalar::net_ipv6"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "dst.ip.address": "10.1.1.1"
+    }
+   },
+   {
+    "fields": {
+     "dst.ip.address": "fe80::1"
+    }
+   },
+   {
+    "fields": {
+     "dst.ip.address": "abc"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "net-ipsubnet",
+  "query": "net_ipsubnet(dst.ip.address, '10.0.0.0/8')",
+  "covers": [
+   "scalar::net_ipsubnet"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "dst.ip.address": "10.255.255.255"
+    }
+   },
+   {
+    "fields": {
+     "dst.ip.address": "11.0.0.0"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "net-rfc1918",
+  "query": "net_rfc1918(dst.ip.address)",
+  "covers": [
+   "scalar::net_rfc1918"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/functions-reference.md",
+  "events": [
+   {
+    "fields": {
+     "dst.ip.address": "10.1.1.1"
+    }
+   },
+   {
+    "fields": {
+     "dst.ip.address": "8.8.8.8"
+    }
+   },
+   {
+    "fields": {
+     "dst.ip.address": "127.0.0.1"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "net-rfc1918-negated-keeps-absent",
+  "query": "!net_rfc1918(dst.ip.address)",
+  "covers": [
+   "scalar::net_rfc1918",
+   "operator::not"
+  ],
+  "says": "hand",
+  "source": "The function is false on an absent field.",
+  "events": [
+   {
+    "fields": {
+     "dst.ip.address": "10.1.1.1"
+    }
+   },
+   {
+    "fields": {
+     "dst.ip.address": "8.8.8.8"
+    }
+   },
+   {
+    "fields": {
+     "dst.ip.address": "127.0.0.1"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b",
+   "d"
+  ]
+ },
+ {
+  "name": "net-rfc4193",
+  "query": "net_rfc4193(dst.ip.address)",
+  "covers": [
+   "scalar::net_rfc4193"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "dst.ip.address": "fd00::1"
+    }
+   },
+   {
+    "fields": {
+     "dst.ip.address": "fe80::1"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
   {
     "name": "time-as-a-text-is-its-nanoseconds",
     "query": "string(timestamp) = '1767225600000000000'",
