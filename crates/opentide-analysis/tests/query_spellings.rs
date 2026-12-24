@@ -399,3 +399,20 @@ fn a_value_an_assembled_rule_reads_twice_is_coloured_once() {
     spans.dedup();
     assert_eq!(spans.len(), count);
 }
+
+/// A query an alias names is fixed where it is written, in a block scalar as in a plain one.
+#[test]
+fn a_fix_goes_into_the_block_scalar_an_alias_names() {
+    for written in [
+        "|\n  SecurityEvent | wher x == 1",
+        "SecurityEvent | wher x == 1",
+    ] {
+        let source =
+            format!("{HEAD}x: &q {written}\nconfigurations:\n  sentinel:\n    query: *q\n");
+        let found = analyze_queries(&source, &[]);
+        let [d] = found[0].diagnostics.as_slice() else {
+            panic!("{found:?}")
+        };
+        assert_eq!(d.suggestion.as_deref(), Some("where"), "{source}");
+    }
+}

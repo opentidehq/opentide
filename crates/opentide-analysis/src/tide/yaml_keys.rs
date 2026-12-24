@@ -159,7 +159,9 @@ impl YamlKey {
             start: self.scalar?,
             end: scalar.end(),
             indent: scalar.indent().unwrap_or(self.column),
-            flow: self.loaded.as_ref().is_some_and(|loaded| loaded.flow),
+            // A block scalar, which alone has an indentation, is in no flow collection.
+            flow: scalar.indent().is_none()
+                && self.loaded.as_ref().is_some_and(|loaded| loaded.flow),
         })
     }
 
@@ -290,7 +292,7 @@ impl Walk<'_> {
                     let (start, end) = self.span(item);
                     let token = Token {
                         start,
-                        end,
+                        end: scalar_end(self.source, start, end),
                         column: column(node),
                         item: true,
                     };
@@ -379,7 +381,7 @@ mod tests {
     /// holds the same characters: an item's name is its index.
     #[test]
     fn a_finding_stands_on_the_key_or_the_item_itself() {
-        let source = "a:\n  - x y # c\n  - 'é 1'\n'b': 01\n\"\\x63\": c\n";
+        let source = "a:\n  - x y # c\n  - 'é 1'   # é\n'b': 01\n\"\\x63\": c\n";
         for (path, token) in [
             ("a", "a"),
             ("a.0", "x y"),
@@ -418,11 +420,16 @@ mod tests {
     /// not its text, and nothing is counted as a decoder's bug.
     #[test]
     fn an_empty_anchored_block_scalar_reads_as_empty() {
-        let source = "x:\n          -  y: &q |\n           # c\nz: *q\n";
-        let before = thread_repairs();
-        let scalar = key(source, "z").read(source);
-        assert_eq!(scalar.map(Scalar::into_text).as_deref(), Some(""));
-        assert_eq!(thread_repairs(), before);
+        for source in [
+            "x:\n          -  y: &q |\n           # c\nz: *q\n",
+            "é:\n   a: &q >2+ # c\n   ? h\n   : ~ # c\nz: *q\n",
+        ] {
+            let before = thread_repairs();
+            let scalar = key(source, "z").read(source).unwrap();
+            assert_eq!(scalar.text(), "");
+            assert!(scalar.is_placed());
+            assert_eq!(thread_repairs(), before);
+        }
     }
 
     /// A loaded value that does not read back in place keeps its text, on its key, and is

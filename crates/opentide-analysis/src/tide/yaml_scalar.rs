@@ -411,6 +411,10 @@ pub(crate) fn decode_loaded(
     match tail.chars().next()? {
         '|' | '>' => {
             let text = text.map(|text| text.trim_end_matches('\n'));
+            // Nothing is written: no line to read, under any indentation.
+            if text == Some("") {
+                return Some(Scalar::new(at, tail));
+            }
             // Under the key's column; under the indentation its digit counts from; under none,
             // for an anchor held by a key further left than its alias's.
             [Some(column), explicit_indent(tail, text), Some(0)]
