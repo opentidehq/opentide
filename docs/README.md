@@ -97,6 +97,8 @@ A sample of a failure the finished tutorial does not produce names the edit it n
 
 The edits live in `REPO_STATES` in the golden test. Add one there instead of leaving a failure sample unchecked.
 
+A `bash` fence that shows a mistake, such as a misspelt option, is marked ```` ```bash exit=2 ````: its command must be one the command line refuses.
+
 Pairing is required, not optional, for anything that reads like CLI output. Under `cli/` and `usage/`, a `text`, `json`, or unlabelled fence that holds a result-envelope key (`"ok"` or `"status"`), or a line starting with an outcome glyph (`✓ `, `✗ `, `! `, `→ `), `error: `, `warning: `, `Skipped: `, `DEPRECATED `, `== … ==`, or a label older releases printed (`OK `, `SKIPPED `, `WARNING `, `FATAL`), must carry `output-of=`. If no command the harness runs can print it, mark it `illustrative` instead and say in the prose that it is not captured output:
 
 ````markdown

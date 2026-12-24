@@ -18,6 +18,10 @@ use std::ops::Range;
 /// a query, and a vendor's whole answer is not worth a parse.
 const MAX_SNIPPET: usize = 4096;
 
+/// The longest message searched for code, in bytes: each mark with no partner
+/// reads to the end of its line, which a vendor's answer can make very long.
+const MAX_MESSAGE: usize = 16 * 1024;
+
 /// A HighlightSpec capture's style in a terminal. A capture not listed
 /// (variables, a query's fields, brackets) keeps the terminal's colour.
 pub fn capture_style(capture: &str) -> Option<Style> {
@@ -250,6 +254,10 @@ pub fn append_snippet(line: &mut Text, code: &str, base: &Style, hint: Option<La
 /// `` `code` `` in `hint`'s language (else as YAML where it reads as YAML),
 /// and `'value'` or `"value"` as a string.
 pub fn append_message(line: &mut Text, message: &str, base: &Style, hint: Option<LanguageId>) {
+    if message.len() > MAX_MESSAGE {
+        line.append(message, base);
+        return;
+    }
     let mut at = 0;
     while let Some((open, mark)) = next_open(message, at) {
         let inside = open + 1;
@@ -395,6 +403,17 @@ mod tests {
         );
         // A span never crosses a line.
         assert_eq!(marked("a 'b\nc' d", None), "a 'b\nc' d");
+    }
+
+    #[test]
+    fn a_very_long_message_is_not_searched_for_code() {
+        let long = " \"a".repeat(MAX_MESSAGE / 3 + 1);
+        assert_eq!(marked(&format!("{long} 'x'"), None), format!("{long} 'x'"));
+        let fits = "a".repeat(MAX_MESSAGE - 4);
+        assert_eq!(
+            marked(&format!("{fits} 'x'"), None),
+            format!("{fits} ⟨str|'x'⟩")
+        );
     }
 
     #[test]

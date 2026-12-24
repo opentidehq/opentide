@@ -13530,7 +13530,7 @@ Exit 2, as `failure.code`. The message says why, for example a removed option su
 
 ### Example
 
-```bash
+```bash exit=2
 opentide deploy --plan plan.json
 ```
 
@@ -13594,7 +13594,7 @@ Exit 2, as `failure.code`. `failure.suggestion` names the closest command.
 
 ### Example
 
-```bash
+```bash exit=2
 opentide valdiate
 ```
 
@@ -13610,7 +13610,7 @@ Exit 2, as `failure.code`. `failure.argument` is the option; `failure.suggestion
 
 ### Example
 
-```bash
+```bash exit=2
 opentide validate --strictt
 ```
 

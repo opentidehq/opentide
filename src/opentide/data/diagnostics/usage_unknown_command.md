@@ -6,7 +6,7 @@ Exit 2, as `failure.code`. `failure.suggestion` names the closest command.
 
 ## Example
 
-```bash
+```bash exit=2
 opentide valdiate
 ```
 

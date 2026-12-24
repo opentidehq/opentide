@@ -542,6 +542,13 @@ def test_every_documented_command_resolves(command: DocCommand) -> None:
     assert not problems, f"{command}\n  " + "\n  ".join(problems)
 
 
+def test_a_command_shown_as_a_mistake_is_one() -> None:
+    """``exit=2`` on a ``bash`` fence exempts no command that the CLI takes."""
+    refused = documented_commands(refused=True)
+    assert refused
+    assert not [str(command) for command in refused if not resolve(command.argv)]
+
+
 @pytest.mark.parametrize(
     "argv",
     [
