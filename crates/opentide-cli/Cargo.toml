@@ -222,8 +222,11 @@ portable-pty = "0.9"
 insta.workspace = true
 # The command-line cases (tests/cli.rs, crates/testdata/cmd_cases.rs).
 snapbox.workspace = true
-# Any text in a HarfangLab YARA rule's fields (tests/harfanglab_yara_assembly.rs).
+# Any text in a HarfangLab YARA rule's fields (tests/harfanglab_yara_assembly.rs), and any
+# selections of a Sigma rule (tests/harfanglab_sigma_assembly.rs).
 proptest.workspace = true
+# The YAML writer the Sigma document is held to (tests/harfanglab_sigma_assembly.rs).
+serde-saphyr.workspace = true
 
 # `cargo xtask verify` proves this crate's `verus!` modules (xtask/verus.toml).
 [package.metadata.verus]
