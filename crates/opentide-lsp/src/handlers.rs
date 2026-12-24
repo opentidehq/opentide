@@ -334,8 +334,61 @@ impl Dispatcher<'_> {
     }
 }
 
+/// The name of the one member a workspace pull is answered from.
+const PREVIOUS_RESULT_IDS: &str = "previousResultIds";
+
 /// Answer one request.
 pub(crate) fn request(session: &mut Session, request: &Request) -> Reply {
+    if request.method != <WorkspacePull as lsp::request::Request>::METHOD {
+        return dispatch(session, request);
+    }
+    if let Some(reply) = repeated_pull(session, request) {
+        return reply;
+    }
+    let hits = session.workspace_report_hits.get();
+    let reply = dispatch(session, request);
+    // Kept once the report itself is: a pull after a change is answered with
+    // other ids, and is not repeated.
+    if session.workspace_report_hits.get() > hits
+        && let Ok(result) = &reply.result
+        && let Some(previous) = request.params.get(PREVIOUS_RESULT_IDS)
+    {
+        *session.answered_pull.borrow_mut() = Some(crate::session::AnsweredPull {
+            key: session.state_key(),
+            previous: previous.clone(),
+            result: result.clone(),
+        });
+    }
+    reply
+}
+
+/// The answer to a workspace pull that asks what the last one did, of a
+/// workspace that did not change.
+fn repeated_pull(session: &Session, request: &Request) -> Option<Reply> {
+    if !session.caps.watch_files || session.answered_pull.borrow().is_none() {
+        return None;
+    }
+    // What a pull reads first (`handle_workspace_diagnostics`): it may move
+    // the state key.
+    for root in 0..session.roots.len() {
+        let _ = session.host(Some(root));
+    }
+    let answered = session.answered_pull.borrow();
+    let answered = answered.as_ref().filter(|answered| {
+        answered.key == session.state_key()
+            && request.params.get(PREVIOUS_RESULT_IDS) == Some(&answered.previous)
+    })?;
+    session.repeated_pulls.set(session.repeated_pulls.get() + 1);
+    let hits = &session.workspace_report_hits;
+    hits.set(hits.get() + 1);
+    Some(Reply {
+        id: request.id.clone(),
+        result: Ok(answered.result.clone()),
+    })
+}
+
+/// [`request`], by the handler of its method.
+fn dispatch(session: &mut Session, request: &Request) -> Reply {
     // `allow`, not `expect`: clippy's glob-import lints never fulfil an expectation.
     #[allow(
         clippy::wildcard_imports,
@@ -480,6 +533,7 @@ fn debug_stats(s: &Session) -> Value {
         "catalogInstalled": opentide_analysis::catalog_is_workspace(),
         "closedAnalyses": s.closed_analyses.get(),
         "workspaceReportHits": s.workspace_report_hits.get(),
+        "repeatedPulls": s.repeated_pulls.get(),
         "filesVisited": s.files_visited.get(),
         "pullYields": s.pull_yields.get(),
         "validateStops": s.validate_stops(),
