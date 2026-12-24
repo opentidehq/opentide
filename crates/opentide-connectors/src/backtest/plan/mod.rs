@@ -31,6 +31,7 @@ use super::{
 use crate::connector::TimeWindow;
 
 mod chunk;
+mod grid;
 mod phase;
 mod sample;
 
@@ -603,25 +604,25 @@ fn bin_width(
 }
 
 /// The widest bin that divides a day and has every read of `runs` start and end
-/// on its grid, which starts at the epoch; `None` for no run, or for a read that
-/// is not on a whole second (a bin is whole seconds).
+/// on its grid, which starts at the epoch ([`grid::widest`]); `None` for no run,
+/// or for a read that is not on a whole second (a bin is whole seconds).
 fn cron_bin(runs: &[Run]) -> Option<Duration> {
     const DAY: i64 = 86_400;
     if runs.is_empty() {
         return None;
     }
-    let mut width = DAY;
-    for edge in runs.iter().flat_map(|run| [run.read_from, run.read_to]) {
-        if edge.subsec_nanosecond() != 0 {
-            return None;
-        }
-        // Euclid's: the largest width that divides both.
-        let mut rest = edge.as_second().rem_euclid(DAY);
-        while rest != 0 {
-            (width, rest) = (rest, width % rest);
-        }
-    }
-    u64::try_from(width).ok().map(Duration::from_secs)
+    let edges = runs
+        .iter()
+        .flat_map(|run| [run.read_from, run.read_to])
+        .map(|edge| {
+            let second = u64::try_from(edge.as_second().rem_euclid(DAY)).ok()?;
+            (edge.subsec_nanosecond() == 0).then_some(second)
+        })
+        .collect::<Option<Vec<u64>>>()?;
+    Some(Duration::from_secs(grid::widest(
+        DAY.unsigned_abs(),
+        &edges,
+    )))
 }
 
 /// A request's chunk length: the platform's `max_span`, a whole number of bins
