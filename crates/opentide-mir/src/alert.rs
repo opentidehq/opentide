@@ -147,7 +147,7 @@ flat! {
                 return Ok(at);
             }
         }
-        Err(wrong(j, "a time in UTC is expected, such as `2026-01-01T09:00:00Z`"))
+        Err(wrong(j, "a time in UTC between the years 1677 and 2262 is expected, such as `2026-01-01T09:00:00Z`"))
     }
 }
 
