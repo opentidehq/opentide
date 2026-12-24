@@ -8,16 +8,24 @@
 //! makes is checked by `crate::seal`
 
 mod args;
+mod array;
 mod branch;
+mod buckets;
 mod call;
+mod correlate;
 mod expr;
 mod filter;
+mod format;
 mod join;
+mod json;
+mod sequences;
 mod stats;
 mod text;
 mod transform;
 mod values;
+mod wide;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
@@ -27,13 +35,11 @@ use opentide_cql::{SyntaxKind, SyntaxNode};
 use opentide_mir::Kind as Is;
 use opentide_parse::ast::AstNode;
 
-use crate::form::{
-    Aggregate, Argument, Boxed, From, Json, Keys, Limit, Order, Plan, Predicate, Term, Why,
-};
+use crate::form::{Aggregate, Argument, Boxed, From, Json, Limit, Plan, Predicate, Term, Why};
 use crate::profile::{Profile, Wrong};
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
-use crate::words::{BoxRows, Dir, Place};
+use crate::words::BoxRows;
 
 /// How deep filters, expressions, branches and subqueries are read before the
 /// rest is one box. A module may nest 400 deep, but a debug build checks a
@@ -45,7 +51,7 @@ const PLANS: usize = 20;
 /// The events a search reads.
 const SOURCE: &str = "events";
 
-/// How many events a query without an aggregate function gives.
+/// How many events a search without an aggregate function shows.
 const TAIL: u32 = 200;
 
 static PROFILE: LazyLock<Result<Profile, Wrong>> = LazyLock::new(|| {
@@ -84,23 +90,15 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
         return Err(Refused::Empty);
     }
     let profile = profile().map_err(|wrong| Refused::Syntax(None, wrong.to_string()))?;
-    let mut of = Lowerer {
-        s: Session::new(profile, query),
-        query,
-        profile,
-        depth: 0,
-        tables: BTreeMap::new(),
-        names: 0,
+    let mut of = Lowerer::new(profile, query, None);
+    let done = of.read_query(&tree, &pipeline);
+    // A stage that adds all columns of a file was met. What the query reads of
+    // them is known now, so it is lowered again with that.
+    let files = match of.reads.into_inner() {
+        reads if reads.open.is_empty() => return done,
+        reads => reads.files(),
     };
-    outline(&mut of.s, &tree);
-    let mut flow = Flow::new(Plan::source(&[SOURCE.to_owned()]));
-    of.pipeline(&pipeline, &mut flow);
-    for table in std::mem::take(&mut of.tables).into_values() {
-        of.unread(&table);
-    }
-    let at = text::span(pipeline.syntax());
-    let main = of.tail(flow, at);
-    of.s.finish(main)
+    Lowerer::new(profile, query, Some(files)).read_query(&tree, &pipeline)
 }
 
 /// Whether more than [`PLANS`] plans nest, by the inputs of the nodes.
@@ -126,6 +124,33 @@ fn deep(plan: &Json) -> bool {
         level = below;
     }
     true
+}
+
+/// Whether a stage has a search that names no field.
+fn searches(step: &ast::Step, query: &str) -> bool {
+    step.syntax().descendants().any(|n| match n.kind() {
+        SyntaxKind::FREE_TEXT => true,
+        SyntaxKind::FUNCTION_CALL => ast::FunctionCall::cast(n).is_some_and(|c| {
+            let call = args::Call::read(query, &c);
+            call.name == "wildcard" && call.get("field").is_none()
+        }),
+        _ => false,
+    })
+}
+
+/// Whether a stage makes rows of its own, which are then the events.
+fn makes_events(step: &ast::Step, query: &str) -> bool {
+    let ast::Step::FunctionCall(call) = step else {
+        return false;
+    };
+    let call = args::Call::read(query, call);
+    matches!(call.name.as_str(), "createEvents" | "readFile")
+}
+
+/// Whether a filter adds columns: those of the named groups of an expression.
+fn names_groups(step: &ast::Step) -> bool {
+    let text = step.syntax().text().to_string();
+    text.contains("(?<") || text.contains("(?P<")
 }
 
 /// Tells the session what the tree has, before anything is made of it.
@@ -203,7 +228,29 @@ struct Lowerer<'q> {
     tables: BTreeMap<String, join::Table>,
     /// How many names were made up.
     names: usize,
+    /// Whether the module says how many elements of an array it reads.
+    arrays: bool,
+    /// What is read after each stage that adds all columns of a file.
+    reads: RefCell<wide::Reads>,
+    /// The columns of those files that the query reads, once that is known.
+    files: Option<wide::Files>,
 }
+
+/// Where the event a row was made from is: a free-text search reads no field
+/// that the pipeline added, and those it removed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Event {
+    /// The row is still the event.
+    #[default]
+    Row,
+    /// Its values are in the column [`KEPT`].
+    Kept,
+    /// Nowhere: a stage made other rows.
+    Lost,
+}
+
+/// The column that keeps the values of an event for a later free-text search.
+const KEPT: &str = "$event";
 
 /// What the lowering knows of the columns a pipeline has made.
 #[derive(Debug, Clone, Default)]
@@ -219,15 +266,28 @@ struct Columns {
     changed: bool,
     /// Whether the query dropped `@timestamp`.
     no_time: bool,
+    /// Where the event is as it was sent, which free text searches.
+    event: Event,
+    /// Those that every row has.
+    present: BTreeSet<String>,
+    /// The names that stand for the element a list function looks at.
+    elements: BTreeMap<String, String>,
     /// What the rows are ordered by.
     sorted: Vec<transform::SortKey>,
+    /// The stages that added all columns of a file, by where they start, and
+    /// the columns set since.
+    open: BTreeMap<usize, BTreeSet<String>>,
 }
 
 impl Columns {
     /// A column the query writes.
     fn set(&mut self, name: &str, numeric: bool) {
         self.made.insert(name.to_owned());
+        for since in self.open.values_mut() {
+            since.insert(name.to_owned());
+        }
         self.lists.remove(name);
+        self.present.remove(name);
         if numeric {
             self.numbers.insert(name.to_owned());
         } else {
@@ -277,7 +337,39 @@ macro_rules! located {
 
 located!(Term, Predicate, Plan, Aggregate);
 
-impl Lowerer<'_> {
+impl<'q> Lowerer<'q> {
+    fn new(profile: &'static Profile, query: &'q str, files: Option<wide::Files>) -> Self {
+        Self {
+            s: Session::new(profile, query),
+            query,
+            profile,
+            depth: 0,
+            tables: BTreeMap::new(),
+            names: 0,
+            arrays: false,
+            reads: RefCell::default(),
+            files,
+        }
+    }
+
+    /// The whole query, once.
+    fn read_query(
+        &mut self,
+        tree: &SyntaxNode,
+        pipeline: &ast::Pipeline,
+    ) -> Result<Lowered, Refused> {
+        outline(&mut self.s, tree);
+        let mut flow = Flow::new(Plan::source(&[SOURCE.to_owned()]));
+        self.pipeline(pipeline, &mut flow);
+        for table in std::mem::take(&mut self.tables).into_values() {
+            self.unread(&table);
+        }
+        self.everything(&flow.cols);
+        let main = self.tail(flow);
+        let session = std::mem::replace(&mut self.s, Session::new(self.profile, self.query));
+        session.finish(main)
+    }
+
     /// A part with its place.
     fn at<P: Located>(&self, part: P, at: ByteSpan) -> P {
         part.located(&self.s, at)
@@ -295,8 +387,31 @@ impl Lowerer<'_> {
     }
 
     fn pipeline(&mut self, of: &ast::Pipeline, flow: &mut Flow) {
-        for step in of.steps() {
-            self.step(&step, flow);
+        let steps: Vec<ast::Step> = of.steps().collect();
+        self.stages(&steps, flow);
+    }
+
+    /// The stages of a pipeline, one after another.
+    fn stages(&mut self, steps: &[ast::Step], flow: &mut Flow) {
+        for (i, step) in steps.iter().enumerate() {
+            let changes = match step {
+                ast::Step::Filter(_) => names_groups(step),
+                _ => !makes_events(step, self.query),
+            };
+            if changes && flow.cols.event == Event::Row {
+                let after = steps.get(i + 1..).unwrap_or_default();
+                if after.iter().any(|s| searches(s, self.query)) {
+                    let at = text::span(step.syntax());
+                    self.everything(&flow.cols);
+                    let row = self.at(Term::row(), at);
+                    self.node(flow, at, |plan| plan.map(vec![(KEPT.to_owned(), row)]));
+                    flow.cols.event = Event::Kept;
+                }
+            }
+            self.step(step, flow);
+            if changes && flow.cols.event == Event::Row {
+                flow.cols.event = Event::Lost;
+            }
             self.eased(flow);
         }
     }
@@ -338,19 +453,26 @@ impl Lowerer<'_> {
 
     /// A stage that is a box.
     fn boxed_step(&mut self, flow: &mut Flow, at: ByteSpan, of: Boxed, rows: BoxRows) {
+        if matches!(rows, BoxRows::Any) {
+            self.everything(&flow.cols);
+        }
         self.node(flow, at, |plan| Plan::boxed(of, vec![plan], rows));
         flow.cols.changed = true;
+        if flow.cols.event == Event::Row {
+            flow.cols.event = Event::Lost;
+        }
     }
 
-    /// What the platform does to the events of a query without an aggregate
-    /// function: it gives the newest ones.
-    fn tail(&mut self, mut flow: Flow, at: ByteSpan) -> Plan {
+    /// A search without an aggregate function shows its newest events, as if
+    /// `tail(200)` ended it. A filter alert raises every event all the same, so
+    /// it is of the way the query is run: a bound says it, not a node.
+    fn tail(&mut self, flow: Flow) -> Plan {
         if !flow.aggregated {
-            let time = self.at(Term::field("$time", None), at);
-            let order = Order(vec![(time, Dir::Desc.into(), Place::Last.into())]);
-            self.node(&mut flow, at, |plan| {
-                plan.keep(Limit::by(From::Default, TAIL), Keys::None, order)
-            });
+            self.s.bound(
+                "events of a search",
+                Limit::by(From::Default, TAIL),
+                "A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event.",
+            );
         }
         flow.plan
     }

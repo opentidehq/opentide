@@ -19,10 +19,13 @@ use super::filter::regexp;
 use super::{Columns, Lowerer};
 
 /// The column an event's time is in, as the vendor names it.
-const TIMESTAMP: &str = "@timestamp";
+pub(super) const TIMESTAMP: &str = "@timestamp";
 
 /// The default format of `parseTimestamp()`.
 const ISO: &str = "yyyy-MM-dd'T'HH:mm:ss[.SSSSSSSSS]XXXXX";
+
+/// The texts it reads: up to nine digits of a second, and a zone.
+const ISO_TEXT: &str = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$";
 
 impl Lowerer<'_> {
     /// The value a call gives.
@@ -41,16 +44,20 @@ impl Lowerer<'_> {
             "format" => self.format(call, cols)?,
             "replace" => self.replace(call, cols)?,
             "round" => self.round(call, cols)?,
+            // Both are rounded down first.
             "math:mod" => (
-                self.two_numbers(call, cols, "modulo", "field", "divisor")?
+                self.two_numbers(call, cols, "modulo", "field", "divisor", true)?
                     .with("result", "floor"),
                 Ty::Num,
             ),
             "math:pow" => (
-                self.two_numbers(call, cols, "pow", "field", "exponent")?,
+                self.two_numbers(call, cols, "pow", "field", "exponent", false)?,
                 Ty::Num,
             ),
-            "math:arctan2" => (self.two_numbers(call, cols, "atan2", "y", "x")?, Ty::Num),
+            "math:arctan2" => (
+                self.two_numbers(call, cols, "atan2", "y", "x", false)?,
+                Ty::Num,
+            ),
             "base64Decode" => self.decode(call, cols, "base64_decode")?,
             "parseHexString" => self.decode(call, cols, "hex_decode")?,
             "parseInt" => self.parse_int(call, cols)?,
@@ -63,6 +70,8 @@ impl Lowerer<'_> {
                 let of = call.literal(self.query, "duration")?;
                 (self.constant_millis(&of, call.at)?, Ty::Num)
             }
+            "array:length" => self.array_length(call, cols)?,
+            "concatArray" => self.concat_array(call, cols)?,
             "formatTime" => self.format_time(call, cols)?,
             "parseTimestamp" => self.parse_timestamp(call, cols)?,
             "splitString" => self.split_part(call, cols)?,
@@ -99,22 +108,15 @@ impl Lowerer<'_> {
         if !call.only(&names) {
             return None;
         }
-        let given = match &primary {
-            Some(primary) => {
-                let mut value = call.get(primary)?.clone();
-                // A list of one field is that field.
-                if matches!(value.expr, Some(ast::Expr::Array(_))) {
-                    let mut elements = value.elements();
-                    if elements.len() != 1 {
-                        return None;
-                    }
-                    value = elements.remove(0);
-                }
+        let mut given = Vec::new();
+        if let Some(primary) = &primary {
+            // A list of one field is that field. More than one is for a row
+            // that reads them all, or it does not fill.
+            for value in call.get(primary)?.elements() {
                 let term = self.field_or_value(&value, cols, primary);
-                vec![Given { term, test: None }]
+                given.push(Given { term, test: None });
             }
-            None => Vec::new(),
-        };
+        }
         let filled: Json = row.fill(&given)?;
         let ty = match call.name.as_str() {
             "lower" | "upper" | "urlDecode" | "crypto:md5" | "crypto:sha1" | "crypto:sha256" => {
@@ -135,7 +137,7 @@ impl Lowerer<'_> {
     }
 
     /// The value of a parameter that names a field, or is an expression.
-    fn input(&mut self, call: &Call, cols: &Columns, parameter: &str) -> Option<Term> {
+    pub(super) fn input(&mut self, call: &Call, cols: &Columns, parameter: &str) -> Option<Term> {
         let value = call.get(parameter)?.clone();
         Some(self.field_or_value(&value, cols, parameter))
     }
@@ -190,58 +192,19 @@ impl Lowerer<'_> {
             return None;
         }
         let terms: Vec<Term> = parts.iter().map(|p| self.arg_value(p, cols).0).collect();
-        Some((self.joined_text(terms, call.at), Ty::Str))
-    }
-
-    /// Texts put one after another. What a missing one prints is not said, so
-    /// the term is one of two.
-    fn joined_text(&self, parts: Vec<Term>, at: ByteSpan) -> Term {
-        let again: Vec<Term> = parts.iter().map(Term::again).collect();
-        let spread = self.at(Term::call("concat", parts), at);
-        let empty = self.at(Term::call("concat", again).with("missing", ""), at);
-        Term::open(&self.profile.unknown("concat_missing"), spread, empty)
-    }
-
-    /// `format()` with `%s` and `%%` alone.
-    fn format(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["format", "field", "as"]) {
-            return None;
+        // A missing part prints nothing, and with no part there is no field.
+        let there: Vec<Predicate> = terms
+            .iter()
+            .map(|t| self.at(Predicate::present(t.again()), call.at))
+            .collect();
+        let known = terms.iter().any(|t| t.as_constant().is_some());
+        let all = Term::call("concat", terms).with("missing", "");
+        if known {
+            return Some((all, Ty::Str));
         }
-        let format = call.literal(self.query, "format")?;
-        let fields = call.all("field");
-        let mut fields = fields.iter();
-        let mut parts = Vec::new();
-        let mut plain = String::new();
-        let mut chars = format.chars();
-        while let Some(c) = chars.next() {
-            if c != '%' {
-                plain.push(c);
-                continue;
-            }
-            match chars.next()? {
-                '%' => plain.push('%'),
-                's' => {
-                    if !plain.is_empty() {
-                        parts.push(self.at(Term::text(&plain), call.at));
-                        plain.clear();
-                    }
-                    let field = fields.next()?;
-                    let name = field.literal(self.query)?;
-                    parts.push(self.read(&name, cols, field.at()).0);
-                }
-                _ => return None,
-            }
-        }
-        if fields.next().is_some() {
-            return None;
-        }
-        if !plain.is_empty() || parts.is_empty() {
-            parts.push(self.at(Term::text(&plain), call.at));
-        }
-        if !call.all("field").iter().all(simple) {
-            return None;
-        }
-        Some((self.joined_text(parts, call.at), Ty::Str))
+        let some = self.at(Predicate::some_of(there), call.at);
+        let all = self.at(all, call.at);
+        Some((Term::choose(vec![(some, all)], None), Ty::Str))
     }
 
     fn replace(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
@@ -295,7 +258,7 @@ impl Lowerer<'_> {
                 Choice::open(&self.profile.unknown("round_half"), "up", "away"),
             ),
             "floor" => Term::call("floor", vec![value]),
-            "ceiling" => Term::call("ceil", vec![value]),
+            "ceil" => Term::call("ceil", vec![value]),
             _ => return None,
         };
         Some((term, Ty::Num))
@@ -308,6 +271,7 @@ impl Lowerer<'_> {
         function: &str,
         first: &str,
         second: &str,
+        down: bool,
     ) -> Option<Term> {
         if !call.only(&[first, second, "as"]) {
             return None;
@@ -315,7 +279,12 @@ impl Lowerer<'_> {
         let mut terms = Vec::new();
         for parameter in [first, second] {
             let value = self.input(call, cols, parameter)?;
-            terms.push(self.numeric(value, Ty::Any, call.at));
+            let value = self.numeric(value, Ty::Any, call.at);
+            terms.push(if down {
+                self.at(Term::call("floor", vec![value]), call.at)
+            } else {
+                value
+            });
         }
         Some(Term::call(function, terms))
     }
@@ -333,23 +302,137 @@ impl Lowerer<'_> {
         Some((term, Ty::Str))
     }
 
-    /// `parseInt()` in base 10, which gives nothing for any other text.
+    /// `parseInt()` in base 10. A module has no function that reads the digits
+    /// of another base, and 16 is the default.
     fn parse_int(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["field", "radix", "as"]) || call.literal(self.query, "radix")? != "10" {
+        let radix = match call.get("radix") {
+            None => 16,
+            Some(radix) => radix.literal(self.query)?.parse::<u8>().ok()?,
+        };
+        let little = match call.get("endian") {
+            None => false,
+            Some(endian) => match endian.literal(self.query)?.as_str() {
+                "little" => true,
+                "big" => false,
+                _ => return None,
+            },
+        };
+        if !call.only(&["field", "radix", "as", "endian"]) || (little && radix != 16) {
             return None;
         }
-        let tested = self.input(call, cols, "field")?;
-        let value = self.input(call, cols, "field")?;
-        let digits = self.at(Term::text("^-?[0-9]+$"), call.at);
+        if radix != 10 {
+            return self.digits(call, cols, radix, little).map(|t| (t, Ty::Num));
+        }
+        let mut cases = Vec::new();
+        for (pattern, signed) in [("^[0-9]+$", false), ("^-[0-9]+$", true)] {
+            let tested = self.input(call, cols, "field")?;
+            let value = self.input(call, cols, "field")?;
+            let test = self.matches(tested, pattern, call.at);
+            let cast = self.at(Term::call("cast", vec![value]).with("to", "int"), call.at);
+            let cast = if signed {
+                let none = self.at(Term::constant(Constant::Missing), call.at);
+                let either = Term::open(&self.profile.unknown("parse_int_sign"), none, cast);
+                self.at(either, call.at)
+            } else {
+                cast
+            };
+            cases.push((test, cast));
+        }
+        Some((Term::choose(cases, None), Ty::Num))
+    }
+
+    /// Whether a value has the form of an exact expression.
+    /// The number that digits of another base than 10 write: the sum of each
+    /// digit's place in the alphabet times the weight of where it stands.
+    fn digits(&mut self, call: &Call, cols: &Columns, radix: u8, little: bool) -> Option<Term> {
+        let at = call.at;
+        let alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
+        let (alphabet, _) = alphabet
+            .split_at_checked(usize::from(radix))
+            .filter(|_| radix >= 2)?;
+        let last = alphabet.chars().next_back()?;
+        let class = if last.is_ascii_digit() {
+            format!("[0-{last}]")
+        } else {
+            format!("[0-9a-{last}A-{}]", last.to_ascii_uppercase())
+        };
+        // The weights that fit a number, from the last digit on.
+        let mut weights = vec![1_i64];
+        while let Some(more) = weights
+            .last()
+            .and_then(|w| w.checked_mul(i64::from(radix) * i64::from(radix)))
+            .map(|w| w / i64::from(radix))
+        {
+            weights.push(more);
+        }
+        let prefix = if radix == 16 { "(?:0x|16#)?" } else { "" };
+        let pattern = if little {
+            // Pairs of digits, the last first; a digit that is not of a pair
+            // has no place the page says.
+            weights.truncate(weights.len() / 2 * 2);
+            for pair in weights.chunks_mut(2) {
+                pair.reverse();
+            }
+            format!("^{prefix}((?:{class}{{2}}){{1,{}}})$", weights.len() / 2)
+        } else {
+            format!("^{prefix}0*({class}{{1,{}}})$", weights.len())
+        };
+        let mut text = || {
+            let read = self.input(call, cols, "field")?;
+            Some(self.at(Term::call("cast", vec![read]).with("to", "string"), at))
+        };
+        let (tested, taken, rest) = (text()?, text()?, text()?);
+        let captured = Term::call("capture", vec![taken])
+            .with("pattern", pattern.as_str())
+            .with("dialect", "java")
+            .with("group", 1_u32)
+            .with("case", "exact");
+        let lower = Term::call("lower", vec![self.at(captured, at)]).with("case", "ascii");
+        let mut digits = self.at(lower, at);
+        if !little {
+            digits = self.at(Term::call("reverse", vec![digits]), at);
+        }
+        let element = "$place";
+        let of = |i: i64| {
+            let index = self.whole(i, at);
+            let element = self.at(Term::element(element), at);
+            self.at(Term::call("get", vec![element, index]), at)
+        };
+        let one = self.whole(1, at);
+        let digit = self.at(
+            Term::call("substring", vec![digits, of(0), one]).with("unit", "char"),
+            at,
+        );
+        let alphabet = self.at(Term::text(alphabet), at);
+        let digit = self.at(Term::call("index_of", vec![alphabet, digit]), at);
+        let value = self.at(Term::call("multiply", vec![digit, of(1)]), at);
+        let places = (0_i64..)
+            .zip(&weights)
+            .map(|(i, w)| {
+                let pair = vec![self.whole(i, at), self.whole(*w, at)];
+                self.at(Term::call("list", pair), at)
+            })
+            .collect();
+        let places = self.at(Term::call("list", places), at);
+        let values = Term::call("list_map", vec![places])
+            .with("as", element)
+            .with("do", value);
+        let sum = self.at(Term::call("list_sum", vec![self.at(values, at)]), at);
+        // The engine's numbers may not hold more digits exactly.
+        let short = self.matches(tested, &pattern, at);
+        let other = self.matches(rest, &format!("^-?{prefix}{class}+$"), at);
+        let unsaid = self.at(Term::any(&self.profile.unknown("parse_int_range")), at);
+        Some(Term::choose(vec![(short, sum), (other, unsaid)], None))
+    }
+
+    fn matches(&self, value: Term, pattern: &str, at: ByteSpan) -> Predicate {
         let test = Predicate::test(
-            tested,
+            value,
             Op::Regex(Case::Exact.into(), Dialect::Java, "", Span::Part),
-            vec![digits],
+            vec![self.at(Term::text(pattern), at)],
             Truth::False,
         );
-        let test = self.at(test, call.at);
-        let cast = self.at(Term::call("cast", vec![value]).with("to", "int"), call.at);
-        Some((Term::choose(vec![(test, cast)], None), Ty::Num))
+        self.at(test, at)
     }
 
     /// `text:substring()` between two written places.
@@ -446,53 +529,16 @@ impl Lowerer<'_> {
         Some((term, Ty::Num))
     }
 
-    fn format_time(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["format", "field", "timezone", "locale", "as"])
-            || call
-                .get("locale")
-                .is_some_and(|l| !matches!(l.literal(self.query).as_deref(), Some("en_US")))
-        {
-            return None;
-        }
-        let format = call.literal(self.query, "format")?;
-        let mut chars = format.chars();
-        let mut out = String::new();
-        while let Some(c) = chars.next() {
-            if c != '%' {
-                out.push(c);
-                continue;
-            }
-            match chars.next()? {
-                'F' => out.push_str("%Y-%m-%d"),
-                'T' => out.push_str("%H:%M:%S"),
-                'R' => out.push_str("%H:%M"),
-                'L' => out.push_str("%3f"),
-                of @ ('Y' | 'm' | 'd' | 'H' | 'M' | 'S' | 'y' | 'j' | 'B' | 'b' | 'A' | 'a'
-                | 'z' | '%') => {
-                    out.push('%');
-                    out.push(of);
-                }
-                _ => return None,
-            }
-        }
-        // The function's time zone is UTC unless it names one.
-        let zone = match call.get("timezone") {
-            None => "UTC".to_owned(),
-            Some(zone) => match zone.literal(self.query)? {
-                zone if zone == "Z" => "UTC".to_owned(),
-                zone => zone,
-            },
-        };
-        let time = self.time_of(call, cols)?;
-        let term = Term::call("format_time", vec![time])
-            .with("format", out.as_str())
-            .with("zone", zone.as_str());
-        Some((term, Ty::Str))
-    }
-
     /// `parseTimestamp()`, which gives milliseconds since the epoch.
     fn parse_timestamp(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["field", "format", "timezone", "as"]) {
+        // It also writes `@timezone`, and `@error` where it fails, which this
+        // leaves out: a query that names one of them gets the box.
+        if !call.only(&["field", "format", "timezone", "as", "caseSensitive"])
+            || ["@timezone", "@error"]
+                .iter()
+                .any(|n| self.query.contains(n))
+            || !call.flag(self.query, "caseSensitive", true)?
+        {
             return None;
         }
         let format = match call.get("format") {
@@ -500,23 +546,35 @@ impl Lowerer<'_> {
             None => ISO.to_owned(),
         };
         let value = self.input(call, cols, "field")?;
-        let time = match format.as_str() {
-            ISO => Term::call("cast", vec![value]).with("to", "time"),
-            "seconds" | "unixtime" | "millis" | "milliseconds" | "unixTimeMillis"
-            | "unixtimeMillis" => {
-                let unit = if matches!(format.as_str(), "seconds" | "unixtime") {
-                    "1s"
-                } else {
-                    "1ms"
+        let word = format.to_ascii_lowercase();
+        let time = match word.as_str() {
+            "seconds" | "unixtime" | "unixtimeseconds" | "millis" | "milliseconds"
+            | "unixtimemillis" | "nanos" => {
+                let unit = match word.as_str() {
+                    "seconds" | "unixtime" | "unixtimeseconds" => "1s",
+                    "nanos" => "1ns",
+                    _ => "1ms",
                 };
                 let number = self.numeric(value, Ty::Any, call.at);
                 Term::call("cast", vec![number])
                     .with("to", "time")
                     .with("unit", unit)
             }
+            // The text has its own zone, which a `timezone` would replace.
+            _ if format == ISO => {
+                if call.get("timezone").is_some() {
+                    return None;
+                }
+                let tested = value.again();
+                let test = self.matches(tested, ISO_TEXT, call.at);
+                let time = self.at(Term::call("cast", vec![value]).with("to", "time"), call.at);
+                Term::choose(vec![(test, time)], None)
+            }
             _ => {
+                // Without a zone in the text or the call there is no time.
                 let format = strftime(&format)?;
-                let zone = self.zone(call)?;
+                let zone = call.literal(self.query, "timezone")?;
+                let zone = if zone == "Z" { "UTC" } else { zone.as_str() };
                 Term::call("parse_time", vec![value])
                     .with("format", format.as_str())
                     .with("zone", zone)
@@ -550,7 +608,7 @@ impl Lowerer<'_> {
 
 /// Whether an argument is a field or a literal, which may be written twice:
 /// a call in a call would double with each level.
-fn simple(arg: &Arg) -> bool {
+pub(super) fn simple(arg: &Arg) -> bool {
     matches!(
         arg.expr,
         Some(

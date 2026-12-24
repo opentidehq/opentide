@@ -43,12 +43,16 @@ fn operators(of: &SyntaxNode) -> Vec<SyntaxToken> {
 impl Lowerer<'_> {
     /// A column by its name, and whether it holds a number.
     pub(super) fn read(&self, name: &str, cols: &Columns, at: ByteSpan) -> (Term, bool) {
+        self.wants(name, cols);
         let millis = |column: &str| {
             let from = self.at(Term::field(column, None), at);
             Term::call("cast", vec![from])
                 .with("to", "int")
                 .with("unit", "1ms")
         };
+        if let Some(element) = cols.elements.get(name) {
+            return (self.at(Term::element(element), at), false);
+        }
         let made = cols.made.contains(name);
         let element = name
             .strip_suffix(']')
