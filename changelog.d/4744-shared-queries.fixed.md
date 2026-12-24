@@ -1,0 +1,1 @@
+- **A long query shared by many hunts is checked once** ([#4744](https://github.com/opentidehq/opentide/issues/4744)). `opentide validate` and the editor copied and analysed it again for each entry that named it by an alias, so a small file could take most of a gigabyte of memory. Each entry is still reported as a query of its own.

@@ -52,6 +52,7 @@ use opentide_schema::platforms::PlatformId;
 pub(crate) fn injections_of(source: &str, root: Option<Node<'_>>) -> Vec<InjectedQuery> {
     let keys = keys_of(source, root);
     let first = FirstKeys::new(&keys);
+    let mut read = HashMap::new();
     let mut out: Vec<InjectedQuery> = keys
         .iter()
         .filter_map(|key| {
@@ -68,7 +69,7 @@ pub(crate) fn injections_of(source: &str, root: Option<Node<'_>>) -> Vec<Injecte
             {
                 return None;
             }
-            injected(source, key, language, platform)
+            injected(source, key, &mut read, language, platform)
         })
         .collect();
     out.extend(crate::tide::yara::decomposed_injection(source, &keys, root));
@@ -178,7 +179,7 @@ fn query_language(
             let sibling = |name: &str| value(&["response", "procedure", "searches", item, name]);
             let system = sibling("system")?;
             let language = hunt_query_language(&system, sibling("language").as_deref())?;
-            Some((language, system))
+            Some((language, system.into_owned()))
         }
         _ => None,
     }
@@ -189,13 +190,24 @@ fn is_index(segment: &str) -> bool {
 }
 
 /// The query `key` holds as an injection: its value, without the line breaks
-/// around it, mapped back onto the source.
+/// around it, mapped back onto the source. `read` holds the queries read before by where their
+/// scalar starts: one an alias names again is that one, at another path.
 fn injected(
     source: &str,
     key: &YamlKey,
+    read: &mut HashMap<usize, InjectedQuery>,
     language: LanguageId,
     platform: String,
 ) -> Option<InjectedQuery> {
+    let at = key.scalar?;
+    if let Some(query) = read.get(&at) {
+        return Some(InjectedQuery {
+            language,
+            platform,
+            field_path: key.path.clone(),
+            ..query.clone()
+        });
+    }
     let style = key.style(source)?;
     let scalar = key.read(source)?;
     let text = scalar.text();
@@ -214,18 +226,23 @@ fn injected(
             span,
         },
     ) = scalar.query(lead, trail)?;
-    Some(InjectedQuery {
+    let query = InjectedQuery {
         language,
         platform,
         field_path: key.path.clone(),
-        inner,
-        host_map,
-        escapes,
+        inner: inner.into(),
+        host_map: host_map.into(),
+        escapes: escapes.into(),
         host_span: span,
         parts: Vec::new(),
         style,
         place: key.place(&scalar),
-    })
+    };
+    // A query with no place of its own stands on its key, which no other shares.
+    if query.is_placed() {
+        read.insert(at, query.clone());
+    }
+    Some(query)
 }
 
 #[cfg(test)]
@@ -242,7 +259,12 @@ mod tests {
             .into_iter()
             .map(|q| {
                 assert_eq!(q.host_map.len(), q.inner.len(), "{source}");
-                (q.field_path.join("."), q.language, q.platform, q.inner)
+                (
+                    q.field_path.join("."),
+                    q.language,
+                    q.platform,
+                    q.inner.to_string(),
+                )
             })
             .collect()
     }
@@ -1058,7 +1080,7 @@ objective:
         let [inj] = found.as_slice() else {
             panic!("{found:?}")
         };
-        assert_eq!(inj.inner, "ab\ncd");
+        assert_eq!(&*inj.inner, "ab\ncd");
         let lines = LineIndex::new(&source);
         let inner = LineIndex::new(&inj.inner);
         let remap = |from: (u32, u32), to: (u32, u32)| {

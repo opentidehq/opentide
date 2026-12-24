@@ -126,6 +126,17 @@ impl YamlKey {
         })
     }
 
+    /// The text [`Self::read`] gives, when the loader has it and the value is a scalar.
+    pub(super) fn loaded_text(&self, source: &str) -> Option<&str> {
+        self.scalar?;
+        let text = self.loaded.as_ref()?.text()?;
+        Some(if self.style(source)? == ScalarStyle::Block {
+            text.trim_end_matches('\n')
+        } else {
+            text
+        })
+    }
+
     /// The value as deploy has it, with the line breaks that end a block scalar, and the source
     /// byte of each of its bytes.
     pub(crate) fn deployed(&self, source: &str) -> Option<(String, Vec<usize>)> {
@@ -343,6 +354,25 @@ mod tests {
             .into_iter()
             .find(|key| key.path.join(".") == path)
             .unwrap_or_else(|| panic!("{path}: {source}"))
+    }
+
+    /// The text taken from the loader alone is the one read in place.
+    #[test]
+    fn a_text_is_the_same_read_in_place_or_not() {
+        let source = "a: |\n  x\n\n\nb: \"y\\n\"\nc: 012\nd: >-\n  p\n  q\ne: 'é'\nf: [|\n  t]\n";
+        for (path, text) in [
+            ("a", "x"),
+            ("b", "y\n"),
+            ("c", "012"),
+            ("d", "p q"),
+            ("e", "é"),
+            ("f.0", "| t"),
+        ] {
+            let key = key(source, path);
+            assert_eq!(key.loaded_text(source), Some(text), "{path}");
+            assert_eq!(key.read(source).unwrap().text(), text, "{path}");
+        }
+        assert_eq!(key(source, "f").loaded_text(source), None);
     }
 
     /// A finding on a key or an item is on what is written there, not on the next place that

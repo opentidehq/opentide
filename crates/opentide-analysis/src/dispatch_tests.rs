@@ -291,7 +291,7 @@ fn tide_blocks_answer_as_before() {
             let old_completions = crate::tide::injection_typed_at(&doc, offset).map_or_else(
                 || crate::tide::completions_tide(&doc, offset, &workspace_index(&host)),
                 |(inj, inner, typed)| {
-                    let mut query = inj.inner.clone();
+                    let mut query = inj.inner.to_string();
                     query.insert_str(inner, &typed);
                     old_query_completions(inj.language, &query, inner + typed.len(), &inj.platform)
                 },
