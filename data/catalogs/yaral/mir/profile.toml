@@ -1,0 +1,377 @@
+# The lowering of YARA-L 2.0 to the MIR (specs/mir.md, "Profiles"): the ten
+# answers, the open values, and a row for each operator, window, section and
+# option. The functions are in functions.toml beside this file.
+#
+# A row is `documented` when the page at `source` says it, and `open` when no
+# page read for this profile says it. Every page is under
+# https://docs.cloud.google.com/chronicle/docs/ and was read on 2026-12-24.
+# Nothing here was measured: no one asked a Google SecOps tenant.
+
+profile = "yaral/1"
+language = "yaral"
+
+[[answer]]
+to = "letter case"
+says = "A rule compares text with its letter case. `nocase` ignores case in a string or regular expression comparison and not in an enum comparison. Keywords ignore case. A map key is read as written. Which case folding `nocase` uses is open. Whether Search compares case-sensitively depends on a setting of the screen, so its comparisons are open."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions; https://docs.cloud.google.com/chronicle/docs/detection/yara-l-issues"
+
+[[answer]]
+to = "missing"
+says = "An absent field reads as the zero value of its type: \"\" for text, 0 for a number, false for a boolean, and the first value of an enum. A test therefore never sees a missing value, so `and`, `or` and `not` are two-valued. A rule drops a detection whose match variable has a zero value, unless `allow_zero_values` is on or the variable is assigned from a function; Search does not."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax; https://docs.cloud.google.com/chronicle/docs/detection/yara-l-best-practices"
+
+[[answer]]
+to = "lists"
+says = "A repeated field gives one copy of the event for each element, and every test that does not say `any` or `all` must hold on the same copy. A nested repeated field unnests level by level. `any` and `all` test the list of the original event. `[n]` reads one element and gives the zero value out of bounds. What `any` or `all` give on an empty list is open."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields; https://docs.cloud.google.com/chronicle/docs/detection/yara-l-issues"
+
+[[answer]]
+to = "conversion"
+says = "Fields have the types of the UDM schema. An enum compares by its name. `timestamp.seconds` is a number of seconds. The `cast` functions convert, and each failed conversion gives the zero value of the result."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions; https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
+
+[[answer]]
+to = "order"
+says = "A rule states no order. `order` sorts Search and dashboard results, and `limit` cuts them. An array keeps elements the engine picks past its cap."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax"
+
+[[answer]]
+to = "limits"
+says = "`array` and `array_distinct` keep 25 elements picked at random in a rule or dashboard and 1,000 in Search, after removing repeats. A rule keeps at most 10,000 detections a day for each rule version, which limits alerts and not rows, and is not in the module."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax; https://docs.cloud.google.com/chronicle/docs/detection/detection-limits"
+
+[[answer]]
+to = "time"
+says = "An event's time is `metadata.event_timestamp`. `match` with `over` makes hop windows whose step the system defines, with `by` it makes tumbling windows, and with `before` or `after` it makes windows around a pivot event. Which of a window's ends is included, and where the grid starts, is open. Zones are GMT unless a function names one."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic; https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[answer]]
+to = "empty input"
+says = "A rule with a `match` section gives a row only for a group of events. A rule without one gives a row for each event that meets the condition. An event variable that the condition says may be absent is bounded by another that must be there."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
+
+[[answer]]
+to = "words"
+says = "YARA-L has no word test. `=` compares the whole value and a `/regex/` matches anywhere in it."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
+
+[[answer]]
+to = "fields"
+says = "Events have the UDM schema, whose types `data/catalogs/yaral/udm.toml` holds. `metadata.id` is the event's id and `metadata.event_timestamp` its time. The entity graph (`graph.`) is a table whose rows hold for an interval. Detections read through `detection.` come from another source."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/detection/context-aware-analytics; https://docs.cloud.google.com/chronicle/docs/detection/composite-detections"
+
+# Open values. Each is something no page read for this profile says.
+
+[[open]]
+name = "case_folding"
+reason = "No page says whether `nocase` and the case functions fold only A to Z or all of Unicode."
+
+[[open]]
+name = "search_case"
+reason = "Search compares case-insensitively by default on one page and case-sensitively on another, and a setting of the screen changes it."
+
+[[open]]
+name = "enum_zero"
+reason = "The zero value of an enum is its first value, and no page says it for an enum that has no unspecified or unknown value."
+
+[[open]]
+name = "uncatalogued_type"
+reason = "The catalogue of UDM fields does not have this field, so its zero value is not known."
+
+[[open]]
+name = "empty_list"
+reason = "No page says what `any` and `all` give on a repeated field with no element."
+
+[[open]]
+name = "hop_step"
+reason = "The system defines how far apart hop windows start; no page gives the number."
+
+[[open]]
+name = "hop_origin"
+reason = "No page says where the grid of hop windows starts."
+
+[[open]]
+name = "tumbling_origin"
+reason = "No page says where the grid of tumbling windows starts."
+
+[[open]]
+name = "window_edges"
+reason = "No page says whether an event exactly at the end of a sliding window is inside it."
+
+[[open]]
+name = "interval_edges"
+reason = "An entity applies within its interval, and no page says whether the ends are in it."
+
+[[open]]
+name = "log_domain"
+reason = "No page says what `math.log` gives for zero or a negative number."
+
+[[open]]
+name = "int_fraction"
+reason = "`cast.as_int` gives 2 for 2.012, and no page says whether it cuts or rounds."
+
+[[open]]
+name = "float_precision"
+reason = "`cast.as_float` keeps up to seven decimal digits, and no page says how the others are dropped."
+
+[[open]]
+name = "stdev_over"
+reason = "No page says whether the deviation is of a sample or of the whole population."
+
+[[open]]
+name = "median_method"
+reason = "No page says which value `window.median` gives for an even number of values."
+
+[[open]]
+name = "round_half"
+reason = "No page says which way `math.round` takes a half."
+
+[[open]]
+name = "default_arrays"
+reason = "Past its cap an array keeps elements picked at random."
+
+[[open]]
+name = "default_limit"
+reason = "No page gives the number of rows a Search query keeps when it states no limit."
+
+# Operators.
+
+[[row]]
+of = "operator"
+names = ["=", "!=", "<", "<=", ">", ">="]
+code = "A test of the two sides; an absent field has its zero value by then."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
+
+[[row]]
+of = "operator"
+names = ["nocase"]
+code = "The test ignores letter case."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
+
+[[row]]
+of = "operator"
+names = ["/regex/"]
+code = "An RE2 test that matches anywhere in the value."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
+
+[[row]]
+of = "operator"
+names = ["in %list", "in regex %list", "in cidr %list"]
+code = "A semi-join with the reference list, on equality, a pattern or a network."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/reference-list-syntax; https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
+
+[[row]]
+of = "operator"
+names = ["and", "or", "not"]
+code = "`all`, `any` and `not`, in the shape the query writes."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
+
+[[row]]
+of = "operator"
+names = ["any", "all"]
+code = "`some` or `every` over the list of the event."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields"
+
+[[row]]
+of = "operator"
+names = ["[n]"]
+code = "The element at that place, or the zero value out of bounds."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields"
+
+[[row]]
+of = "operator"
+names = ["[\"key\"]"]
+code = "The value of that key in a map, or of the entry with that key in a list of labels."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
+
+[[row]]
+of = "operator"
+names = ["+ - * / %"]
+code = "The core arithmetic functions."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax"
+
+[[row]]
+of = "operator"
+names = ["if"]
+code = "`choose`, with the zero value where there is no `else`."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax; https://docs.cloud.google.com/chronicle/docs/yara-l/nested-if"
+
+[[row]]
+of = "operator"
+names = ["placeholder"]
+code = "Events that share a variable are joined on equality of its values."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax"
+
+[[row]]
+of = "operator"
+names = ["event exists"]
+code = "An event variable named in the condition is what an inner join says."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
+
+[[row]]
+of = "operator"
+names = ["event absent"]
+code = "A left join, then a count of zero events."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
+
+[[row]]
+of = "operator"
+names = ["event count"]
+code = "The number of different events of the variable in the group."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
+
+[[row]]
+of = "operator"
+names = ["any of [..]"]
+box = { why = "unsupported" }
+status = "open"
+source = "The parser reads it; no page read for this profile says what it means."
+
+# Windows of `match`.
+
+[[row]]
+of = "window"
+names = ["over"]
+code = "A hop window: its size is stated and its step and grid are open."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic"
+
+[[row]]
+of = "window"
+names = ["by"]
+code = "A tumbling window: the start of the block is a group key."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic"
+
+[[row]]
+of = "window"
+names = ["before", "after"]
+code = "A time condition between an event and the pivot."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic"
+
+# Sections.
+
+[[row]]
+of = "section"
+names = ["meta"]
+nothing = "Text about the rule; it changes no row."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/meta-syntax"
+
+[[row]]
+of = "section"
+names = ["events"]
+code = "Filters, joins and the columns the condition reads."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax"
+
+[[row]]
+of = "section"
+names = ["match"]
+code = "A group by the match variables and the window."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax"
+
+[[row]]
+of = "section"
+names = ["outcome"]
+code = "Aggregates of the group, or columns of the event."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax"
+
+[[row]]
+of = "section"
+names = ["condition"]
+code = "A filter above the group."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
+
+[[row]]
+of = "section"
+names = ["options"]
+code = "`allow_zero_values` changes the match; `suppression_window` is a box."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/options-syntax"
+
+[[row]]
+of = "section"
+names = ["export"]
+code = "A `write` to the table."
+status = "open"
+source = "No page read for this profile describes `export`; the parser reads `write_row` calls."
+
+[[row]]
+of = "section"
+names = ["dedup"]
+code = "One row for each value of the fields, in an order the engine picks."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started"
+
+[[row]]
+of = "section"
+names = ["order"]
+code = "The order of the `keep` that `limit` writes; without `limit` it is left out."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search"
+
+[[row]]
+of = "section"
+names = ["limit"]
+code = "A `keep` of the first rows."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search"
+
+[[row]]
+of = "section"
+names = ["select", "unselect"]
+code = "The columns of the result."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started"
+
+[[row]]
+of = "section"
+names = ["setup", "stage", "cross join"]
+code = "Stages are named plans that later variables read; a cross join is a join with no keys; `setup` options that only tune the graph change no rows."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/multi-stage-yaral"
+
+# Options.
+
+[[row]]
+of = "option"
+names = ["allow_zero_values"]
+code = "Turns off the zero-value filter of the match variables."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/options-syntax"
+
+[[row]]
+of = "option"
+names = ["suppression_window"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/options-syntax"

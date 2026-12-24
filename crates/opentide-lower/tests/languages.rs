@@ -55,3 +55,110 @@ mod runner {
         }
     }
 }
+
+mod yaral {
+    use opentide_lower::yaral::{lower, profile};
+    use opentide_yaral::catalog::Functions;
+
+    use crate::common::{self, root};
+
+    /// What the profile has a row for beside the functions.
+    const OTHERS: &[(&str, &[&str])] = &[
+        (
+            "operator",
+            &[
+                "=",
+                "!=",
+                "<",
+                "<=",
+                ">",
+                ">=",
+                "nocase",
+                "/regex/",
+                "in %list",
+                "in regex %list",
+                "in cidr %list",
+                "and",
+                "or",
+                "not",
+                "any",
+                "all",
+                "[n]",
+                "[\"key\"]",
+                "+ - * / %",
+                "if",
+                "placeholder",
+                "event exists",
+                "event absent",
+                "event count",
+                "any of [..]",
+            ],
+        ),
+        ("window", &["over", "by", "before", "after"]),
+        (
+            "section",
+            &[
+                "meta",
+                "events",
+                "match",
+                "outcome",
+                "condition",
+                "options",
+                "export",
+                "dedup",
+                "order",
+                "limit",
+                "select",
+                "unselect",
+                "setup",
+                "stage",
+                "cross join",
+            ],
+        ),
+        ("option", &["allow_zero_values", "suppression_window"]),
+    ];
+
+    #[test]
+    fn census() {
+        let functions = Functions::cached()
+            .all()
+            .map(|f| ("function", f.name.clone()));
+        let others = OTHERS
+            .iter()
+            .flat_map(|(of, names)| names.iter().map(|n| (*of, (*n).to_owned())));
+        common::census(profile().unwrap(), functions.chain(others), &[]);
+    }
+
+    #[test]
+    fn cases() {
+        common::cases(profile().unwrap(), |case| lower(&case.query));
+    }
+
+    #[test]
+    fn corpus() {
+        let mut queries = Vec::new();
+        for dir in [
+            "crates/testdata/corpus/yaral",
+            "crates/testdata/conformance/external/yaral",
+            "crates/testdata/conformance/google-yaral",
+        ] {
+            let mut paths: Vec<_> = std::fs::read_dir(root().join(dir))
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .collect();
+            paths.sort();
+            for path in paths {
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                let query = path
+                    .extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("yaral"))
+                    && !name.contains(".broken.")
+                    && !name.contains("__invalid.");
+                if query {
+                    queries.push((name, std::fs::read_to_string(&path).unwrap()));
+                }
+            }
+        }
+        common::corpus(profile().unwrap(), &queries, lower);
+    }
+}

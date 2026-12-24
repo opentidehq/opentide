@@ -13,3 +13,4 @@ pub mod profile;
 pub mod seal;
 pub mod session;
 pub mod words;
+pub mod yaral;

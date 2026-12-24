@@ -1,0 +1,501 @@
+# The lowering of YARA-L's functions; see profile.toml.
+
+profile = "yaral/1"
+language = "yaral"
+
+[[row]]
+of = "function"
+names = ["array"]
+code = "A `list` of the values, at most 25 in a rule and 1,000 in Search."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax"
+
+[[row]]
+of = "function"
+names = ["array_distinct"]
+code = "A `set` of the values, at most 25 in a rule and 1,000 in Search."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax"
+
+[[row]]
+of = "function"
+names = ["count"]
+code = "A `count` of the values, one for each row of the group."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax"
+
+[[row]]
+of = "function"
+names = ["count_distinct"]
+code = "A `distinct` of the values."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax"
+
+[[row]]
+of = "function"
+names = ["sum", "max", "min"]
+code = "The aggregate of that name."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax"
+
+[[row]]
+of = "function"
+names = ["avg"]
+code = "An `avg`."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search"
+
+[[row]]
+of = "function"
+names = ["stddev"]
+code = "A `stdev`, of a sample or a population."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search"
+
+[[row]]
+of = "function"
+names = ["earliest", "latest"]
+code = "The `min` or `max` of the times."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search"
+
+[[row]]
+of = "function"
+names = ["window.avg"]
+code = "An `avg`, which skips zeros where asked."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["window.first", "window.last"]
+code = "A `first` of the second argument, ordered by the first."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["window.median"]
+code = "A `percentile` at 50."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["window.stddev"]
+code = "A `stdev`."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["window.variance"]
+code = "A `variance`."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["window.mode"]
+box = { why = "unsupported", reads = "group" }
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["window.range"]
+box = { why = "unsupported", reads = "group" }
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["group"]
+box = { why = "unsupported", reads = "args" }
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search"
+
+[[row]]
+of = "function"
+names = ["arrays.concat"]
+term = '{"call": "list_concat", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["arrays.contains"]
+test = '{"some": {"arg": 0}, "as": "$item", "where": {"test": {"element": "$item"}, "op": "eq", "values": [{"arg": 1}], "missing": false}}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["arrays.index_to_str"]
+term = '{"call": "coalesce", "args": [{"call": "get", "args": [{"arg": 0}, {"arg": 1}]}, {"const": ""}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["arrays.index_to_int"]
+term = '{"call": "coalesce", "args": [{"call": "cast", "args": [{"call": "get", "args": [{"arg": 0}, {"arg": 1}]}], "to": "int"}, {"const": 0}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["arrays.index_to_float"]
+term = '{"call": "coalesce", "args": [{"call": "cast", "args": [{"call": "get", "args": [{"arg": 0}, {"arg": 1}]}], "to": "real"}, {"const": 0}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["arrays.join_string"]
+code = "`join` with the delimiter, or \"\" without one."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["arrays.length", "arrays.size"]
+term = '{"call": "coalesce", "args": [{"call": "size", "args": [{"arg": 0}]}, {"const": 0}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["arrays.max"]
+term = '{"call": "coalesce", "args": [{"call": "get", "args": [{"call": "list_sort", "args": [{"arg": 0}]}, {"const": -1}]}, {"const": 0}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["arrays.min"]
+code = "The first element of the sorted list, without the zeros where asked."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["cast.as_bool"]
+test = '{"any": [{"test": {"arg": 0}, "op": "eq", "values": [{"const": 1}], "missing": false}, {"test": {"arg": 0}, "op": "eq", "values": [{"const": "true"}], "missing": false, "case": "ascii"}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["cast.as_float"]
+term = '{"call": "coalesce", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}, {"const": 0}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["cast.as_int"]
+term = '{"call": "coalesce", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "int", "fraction": {"open": ["cut", "round"], "id": "yaral:int_fraction", "reason": "`cast.as_int` gives 2 for 2.012, and no page says whether it cuts or rounds."}}, {"const": 0}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["cast.as_string"]
+code = "A `cast` to a text, or the default given, else \"\"."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["cast.as_uint"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["hash.sha256"]
+term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "sha256"}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["hash.fingerprint2011"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["bytes.to_base64"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["strings.from_base64", "strings.from_hex"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["strings.base64_decode"]
+term = '{"call": "coalesce", "args": [{"call": "base64_decode", "args": [{"arg": 0}]}, {"arg": 0}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["strings.url_decode"]
+term = '{"call": "coalesce", "args": [{"call": "url_decode", "args": [{"arg": 0}], "plus": "keep"}, {"const": ""}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["strings.extract_domain", "strings.extract_hostname"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["math.abs"]
+term = '{"call": "coalesce", "args": [{"call": "abs", "args": [{"arg": 0}]}, {"const": 0}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["math.ceil"]
+term = '{"call": "coalesce", "args": [{"call": "ceil", "args": [{"arg": 0}]}, {"const": 0}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["math.floor"]
+term = '{"call": "coalesce", "args": [{"call": "floor", "args": [{"arg": 0}]}, {"const": 0}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["math.sqrt"]
+term = '{"choose": [[{"test": {"arg": 0}, "op": "lt", "values": [{"const": 0}], "missing": false}, {"const": 0}]], "else": {"call": "coalesce", "args": [{"call": "sqrt", "args": [{"arg": 0}]}, {"const": 0}]}}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["math.log"]
+term = '{"call": "coalesce", "args": [{"call": "log", "args": [{"arg": 0}]}, {"open": "any", "id": "yaral:log_domain", "reason": "No page says what `math.log` gives for zero or a negative number."}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["math.pow"]
+term = '{"call": "coalesce", "args": [{"call": "pow", "args": [{"arg": 0}, {"arg": 1}]}, {"const": 0}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["math.round"]
+code = "A `round` to the digits given, or none."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["math.is_increasing"]
+test = '{"all": [{"test": {"arg": 0}, "op": "lt", "values": [{"arg": 1}], "missing": false}, {"test": {"arg": 1}, "op": "lt", "values": [{"arg": 2}], "missing": false}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["math.random"]
+box = { why = "closed" }
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["math.geo_distance"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["optimization.sample_rate"]
+box = { why = "unsupported", reads = "args" }
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["net.ip_in_range_cidr"]
+test = '{"test": {"arg": 0}, "op": "cidr", "values": [{"arg": 1}], "missing": false}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["re.regex"]
+test = '{"test": {"arg": 0}, "op": "regex", "values": [{"arg": 1}], "missing": false, "case": "exact", "dialect": "re2", "span": "part"}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["re.capture"]
+code = "The first match, or the first group, as a `capture` that gives \"\" without one."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["re.capture_all"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["re.replace"]
+code = "A `replace` with the RE2 pattern; `\\1` in the new text is `$1`."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["strings.contains"]
+test = '{"test": {"arg": 0}, "op": "contains", "values": [{"arg": 1}], "missing": false, "case": "exact"}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["strings.starts_with"]
+test = '{"all": [{"not": {"test": {"arg": 0}, "op": "eq", "values": [{"const": ""}], "missing": false}}, {"not": {"test": {"arg": 1}, "op": "eq", "values": [{"const": ""}], "missing": false}}, {"test": {"arg": 0}, "op": "prefix", "values": [{"arg": 1}], "missing": false, "case": "exact"}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["strings.ends_with"]
+test = '{"all": [{"not": {"test": {"arg": 0}, "op": "eq", "values": [{"const": ""}], "missing": false}}, {"not": {"test": {"arg": 1}, "op": "eq", "values": [{"const": ""}], "missing": false}}, {"test": {"arg": 0}, "op": "suffix", "values": [{"arg": 1}], "missing": false, "case": "exact"}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["strings.to_lower"]
+term = '{"call": "lower", "args": [{"arg": 0}], "case": {"open": ["ascii", "simple"], "id": "yaral:case_folding", "reason": "No page says whether `nocase` and the case functions fold only A to Z or all of Unicode."}}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["strings.to_upper"]
+term = '{"call": "upper", "args": [{"arg": 0}], "case": {"open": ["ascii", "simple"], "id": "yaral:case_folding", "reason": "No page says whether `nocase` and the case functions fold only A to Z or all of Unicode."}}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["strings.length"]
+term = '{"call": "length", "args": [{"arg": 0}], "unit": "char"}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["strings.reverse"]
+term = '{"call": "reverse", "args": [{"arg": 0}]}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["strings.trim"]
+term = '{"call": "trim", "args": [{"arg": 0}], "chars": {"bare": 1}, "side": "both"}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["strings.ltrim"]
+term = '{"call": "trim", "args": [{"arg": 0}], "chars": {"bare": 1}, "side": "start"}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["strings.rtrim"]
+term = '{"call": "trim", "args": [{"arg": 0}], "chars": {"bare": 1}, "side": "end"}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["strings.count_substrings"]
+term = '{"choose": [[{"test": {"arg": 1}, "op": "eq", "values": [{"const": ""}], "missing": false}, {"const": 0}]], "else": {"call": "subtract", "args": [{"call": "size", "args": [{"call": "split", "args": [{"arg": 0}, {"arg": 1}]}]}, {"const": 1}]}}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["strings.coalesce"]
+code = "The first argument that is not \"\", else \"\"."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["strings.concat"]
+code = "`concat` of the arguments, numbers written as texts."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["strings.split"]
+code = "`split` by the delimiter, a comma when none; an empty one cuts into characters."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["timestamp.get_date", "timestamp.get_day_of_week", "timestamp.get_hour", "timestamp.get_minute", "timestamp.get_week", "timestamp.get_timestamp"]
+code = "The seconds as a time, then the part or the text of it in the zone, GMT when none."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["timestamp.as_unix_seconds"]
+code = "`parse_time` of `%F %T`, then seconds."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["timestamp.current_seconds", "timestamp.now"]
+term = '{"call": "cast", "args": [{"run": "now"}], "to": "int", "unit": "1s"}'
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["metrics.alert_event_name_count", "metrics.auth_attempts_fail", "metrics.auth_attempts_success", "metrics.auth_attempts_total", "metrics.dns_bytes_outbound", "metrics.dns_queries_fail", "metrics.dns_queries_success", "metrics.dns_queries_total", "metrics.file_executions_fail", "metrics.file_executions_success", "metrics.file_executions_total", "metrics.http_queries_fail", "metrics.http_queries_success", "metrics.http_queries_total", "metrics.network_bytes_inbound", "metrics.network_bytes_outbound", "metrics.network_bytes_total", "metrics.resource_creation_success", "metrics.resource_creation_total", "metrics.resource_deletion_success", "metrics.resource_read_fail", "metrics.resource_read_success"]
+box = { why = "closed" }
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/detection/metrics-functions"
