@@ -436,7 +436,8 @@ fn expression_list(p: &mut P<'_>) {
                 tabular::tabular_expression(p);
                 p.exit();
             }
-        } else if p.current() != K::R_PAREN {
+        } else {
+            // `in ()` is an error in Kusto: a set has at least one value.
             loop {
                 expr(p);
                 if !p.eat(K::COMMA) {

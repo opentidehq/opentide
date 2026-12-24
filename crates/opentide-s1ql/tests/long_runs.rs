@@ -84,7 +84,7 @@ fn grows_linearly_run(name: &str, run: Run, build: impl Fn(usize) -> String) {
 
 #[test]
 fn broken_inputs_are_linear() {
-    let cases: [Case; 20] = [
+    let cases: [Case; 21] = [
         ("unclosed single quotes", |n| "a = 'x ".repeat(n)),
         ("unclosed double quotes", |n| "a = \"x ".repeat(n)),
         ("unclosed triple quotes", |n| "a = \"\"\"x ".repeat(n)),
@@ -105,6 +105,10 @@ fn broken_inputs_are_linear() {
         ("bad modifiers", |n| "a matches:anycase 'x' ".repeat(n)),
         ("stray characters", |n| "a @ b ; c ".repeat(n)),
         ("backticks", |n| "`a ".repeat(n)),
+        // Far more line than backticks: a scan to its end from each one outweighs the parse.
+        ("backticks before a long comment", |n| {
+            format!("{}// {}", "`a ".repeat(n), "x".repeat(60 * n))
+        }),
     ];
     for (name, build) in cases {
         grows_linearly(name, build);

@@ -1475,10 +1475,12 @@ def test_the_wheel_is_built_from_the_commit_the_python_tests_check_out() -> None
     )
 
 
-def test_every_release_build_runs_the_extension_browser_tests_on_its_assets() -> None:
+def test_every_release_build_runs_the_extension_tests_on_its_assets() -> None:
     """1.4.0's browser engine trapped on workspace/diagnostic and only vscode-extension's
-    browser tests, run after the release, caught it (#4099): every release build runs them on
-    its own assets, before anything publishes, against the extension's main."""
+    browser tests, run after the release, caught it (#4099); 1.5.0's language server hung under
+    one of the extension's two WASI hosts, and again only its tests did (#4885). Every release
+    build runs them on its own assets, under every host, before anything publishes, against the
+    extension's main."""
     pipeline = load(WORKFLOWS / "release-pipeline.yml")["jobs"]
     job = pipeline["vscode-extension"]
     assert set(job["needs"]) == {"plan", "assemble"}
@@ -1492,8 +1494,19 @@ def test_every_release_build_runs_the_extension_browser_tests_on_its_assets() ->
     runs = [str(s.get("run", "")) for s in job["steps"]]
     prepare = next(i for i, r in enumerate(runs) if "check-vscode-extension.mjs" in r)
     install = next(i for i, r in enumerate(runs) if r.strip() == "npm ci")
-    tests = next(i for i, r in enumerate(runs) if r.strip() == "npm run test:web")
+    tests = next(i for i, r in enumerate(runs) if 'npm run "${SUITE}"' in r)
     assert install < prepare < tests
+    assert job["strategy"]["matrix"]["suite"] == [
+        "test:web",
+        "test:wasi",
+        "test:wasi-launcher",
+        "test:engine",
+    ]
+    assert job["steps"][tests]["env"] == {"OPENTIDE_PERF": "1", "SUITE": "${{ matrix.suite }}"}
+    # A server that hangs fails the job: neither it nor its tests may be let through.
+    assert job["timeout-minutes"] <= 20
+    assert "continue-on-error" not in job
+    assert all("continue-on-error" not in step for step in job["steps"])
     assert "needs.plan.outputs.tag" in str(job["steps"][prepare].get("env", {}))
     # publish.yml publishes only after the whole pipeline passed: this job gates it.
     publish = load(WORKFLOWS / "publish.yml")["jobs"]

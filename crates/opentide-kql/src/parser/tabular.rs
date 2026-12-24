@@ -370,8 +370,9 @@ fn top_operator(p: &mut P<'_>) -> K {
         expr::expr(p);
     }
     // Kusto requires the `by`: `top 10` alone is an error.
+    // It takes one sort key: `top 1 by a, b` is an error too.
     if p.expect(K::BY_KW) {
-        list(p, sort_item);
+        sort_item(p);
     }
     K::TOP_OPERATOR
 }

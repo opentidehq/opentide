@@ -4,7 +4,7 @@ use super::commands::{COMMAND_END, at_end, identifier, index_pattern, keyword, u
 use super::expressions::{
     constant, expr, map_expression, name_part, name_pattern, primary, qualified_name,
 };
-use super::{at_kw, comma_list, eat_kw, expect_kw, token_node};
+use super::{at_kw, comma_list, eat_kw, expect_kw, nth_kw, token_node};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::Parser;
 
@@ -111,7 +111,7 @@ fn field(p: &mut Parser<'_>, node: K, filter: bool) {
 }
 
 fn names(p: &mut Parser<'_>) {
-    comma_list(p, name_pattern);
+    comma_list(p, |p| name_pattern(p, None));
 }
 
 fn string(p: &mut Parser<'_>) {
@@ -124,9 +124,9 @@ fn string(p: &mut Parser<'_>) {
 
 fn rename_clause(p: &mut Parser<'_>) {
     let m = p.start();
-    name_pattern(p);
+    name_pattern(p, Some(K::AS_KW));
     if eat_kw(p, K::AS_KW) || p.eat(K::EQ.raw()) {
-        name_pattern(p);
+        name_pattern(p, Some(K::AS_KW));
     } else {
         p.error("expected `as` or `=`");
     }
@@ -192,6 +192,9 @@ fn enrich(p: &mut Parser<'_>) {
     let m = p.start();
     if p.at(K::STRING_LIT.raw()) {
         string(p);
+    } else if nth_kw(p, 0, K::ON_KW) && p.nth(1) != K::COLON.raw() {
+        // `ENRICH ON a`: the policy is missing, not named `on`.
+        p.error("expected an enrich policy");
     } else if p.at(K::POLICY_PART.raw()) {
         if p.nth(1) == K::COLON.raw() {
             token_node(p, K::POLICY_PART, K::ENRICH_MODE);
@@ -203,14 +206,14 @@ fn enrich(p: &mut Parser<'_>) {
     }
     m.complete(p, K::ENRICH_POLICY.raw());
     if eat_kw(p, K::ON_KW) {
-        name_pattern(p);
+        name_pattern(p, Some(K::WITH_KW));
     }
     if eat_kw(p, K::WITH_KW) {
         comma_list(p, |p| {
             let clause = p.start();
-            name_pattern(p);
+            name_pattern(p, Some(K::WITH_KW));
             if p.eat(K::EQ.raw()) {
-                name_pattern(p);
+                name_pattern(p, Some(K::WITH_KW));
             }
             clause.complete(p, K::ENRICH_WITH_CLAUSE.raw());
         });

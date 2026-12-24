@@ -4310,6 +4310,7 @@ dependencies = [
  "proptest",
  "rayon",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "similar 3.3.0",

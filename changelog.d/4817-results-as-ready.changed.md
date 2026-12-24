@@ -1,0 +1,1 @@
+- **The first errors in a large workspace show up sooner** ([#4817](https://github.com/opentidehq/opentide/issues/4817)). `opentide lsp` sends an editor that asks for it (VS Code and Zed do) the first files' errors and warnings while the others are still being checked.
