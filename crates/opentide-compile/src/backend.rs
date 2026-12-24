@@ -29,8 +29,8 @@ use crate::git::Env;
 use crate::plan;
 use crate::strategy::StatusStrategy;
 
-/// A tenant that accepts `RELEASE` and is, or may be, of the backend asked
-/// about.
+/// A tenant that is, or may be, of the backend asked about; one that accepts
+/// `RELEASE`, but for [`backend_peers`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Peer {
     /// Its name.
@@ -146,6 +146,27 @@ pub fn release_peers(
     holds: Holds,
     env: Env<'_>,
 ) -> Vec<Peer> {
+    peers(config, platform, tenant, holds, env, accepts_release)
+}
+
+/// The tenants of *platform* that are, or may be, of one backend with
+/// *tenant*, whatever strategies they accept, for their rules: a delete of a
+/// rule on *tenant* deletes it on those that are. In [`release_peers`]' order,
+/// and empty where it is for want of a key.
+#[must_use]
+pub fn backend_peers(config: &Config, platform: &str, tenant: &str, env: Env<'_>) -> Vec<Peer> {
+    peers(config, platform, tenant, Holds::Rules, env, |_| true)
+}
+
+/// [`release_peers`], of the tenants *wanted* takes.
+fn peers(
+    config: &Config,
+    platform: &str,
+    tenant: &str,
+    holds: Holds,
+    env: Env<'_>,
+    wanted: fn(&Tenant) -> bool,
+) -> Vec<Peer> {
     let Some(id) = PlatformId::parse(platform) else {
         return Vec::new();
     };
@@ -156,7 +177,7 @@ pub fn release_peers(
     };
     let mut peers: Vec<Peer> = tables
         .iter()
-        .filter(|table| table.name.trim() != tenant && accepts_release(table))
+        .filter(|table| table.name.trim() != tenant && wanted(table))
         .filter_map(|table| {
             let parts = key(id)
                 .iter()

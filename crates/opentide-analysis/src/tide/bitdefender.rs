@@ -379,7 +379,7 @@ fn criteria_fields(source: &str) -> Vec<String> {
             })
             .unwrap_or_default();
     }
-    crate::tide::yaml_scalar::mapping_keys(source)
+    crate::tide::yaml_scalar::line_keys(source)
         .iter()
         .filter(|key| {
             key.path.len() == 6

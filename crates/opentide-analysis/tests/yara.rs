@@ -435,7 +435,7 @@ fn decomposed_assembly_is_what_deploy_writes() {
         .find(|q| q.language == opentide_core::LanguageId::Yara)
         .expect("a YARA injection");
     assert_eq!(
-        injected.inner,
+        &*injected.inner,
         "import \"pe\"\n\nrule cmd_string {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"Cmd String\"\n        description = \"Finds \\\"cmd.exe\\\".\\n\"\n        author = \"Jane \\\"J\\\" Doe\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        references = \"https://example.com/a\\nhttps://example.com/b\"\n        tags = \"attack.t1059;cmd\"\n        context = \"file.pe,memory\"\n        os = \"Windows\"\n        arch = \"x86,x64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"strong\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a and pe.is_dll()\n}"
     );
     assert_eq!(yara(DEPLOYED_RULE), []);
@@ -805,7 +805,7 @@ fn decomposed_assembly_decodes_yaml_as_deploy_does() {
             .into_iter()
             .find(|q| q.language == opentide_core::LanguageId::Yara)
             .expect("a YARA injection");
-        assert_eq!(&injected.inner, expected, "{name}");
+        assert_eq!(&*injected.inner, *expected, "{name}");
     }
     // `"a\"b"` is escaped as deploy escapes it (#4721), so the rule parses.
     let source = DEPLOYED_RULE.replace(DEPLOY_VARIANTS[0].1, DEPLOY_VARIANTS[0].2);
@@ -866,7 +866,7 @@ fn a_quote_in_a_meta_value_is_escaped() {
             .into_iter()
             .find(|q| q.language == opentide_core::LanguageId::Yara)
             .expect("a YARA injection");
-        assert_eq!(&injected.inner, expected, "{name}");
+        assert_eq!(&*injected.inner, *expected, "{name}");
         // The quote's escape is on the byte the author wrote.
         let quote = source.find(new).unwrap() + new.find("\"b").or(new.find('"')).unwrap();
         let escape = injected.inner.find("\\\"").unwrap();

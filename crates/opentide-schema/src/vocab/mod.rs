@@ -131,6 +131,17 @@ impl Vocabularies {
         self
     }
 
+    /// Gives the entry `key` of the vocabulary `field` another `name`, if this
+    /// set holds the vocabulary itself (a bundled one is not renamed in).
+    pub fn rename(&mut self, field: &str, key: &str, name: String) {
+        if let Some(vocabulary) = self.own.get_mut(field)
+            && let Some(entry) = Arc::make_mut(vocabulary).entries.get_mut(key)
+        {
+            entry.name = name;
+            self.memo = Memo::default();
+        }
+    }
+
     /// A value `make` builds from these vocabularies, made once for each
     /// `key` and kept until a vocabulary is added: the catalog of every
     /// revision of every object asks for the same few hundred ATT&CK values

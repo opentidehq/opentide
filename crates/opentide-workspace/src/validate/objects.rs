@@ -63,7 +63,8 @@ pub struct Graph<'a> {
     resolved: std::sync::Mutex<HashMap<Selector, std::sync::Arc<Resolved>>>,
 }
 
-fn object_name(object: &Object) -> String {
+/// The name of `object`, or its UUID when it has none.
+pub(crate) fn object_name(object: &Object) -> String {
     object
         .root()
         .and_then(|root| root.get("name"))

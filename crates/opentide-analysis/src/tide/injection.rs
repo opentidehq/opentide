@@ -1,7 +1,7 @@
 //! Which values of a Tide object are queries, and in which language.
 //!
 //! A key is a query only at a path opentide models as one, read from the
-//! YAML structure ([`crate::tide::yaml_scalar`]), never from a line that happens to
+//! YAML structure ([`crate::tide::yaml_keys`]), never from a line that happens to
 //! say `query:` or `search:`:
 //!
 //! | Path | Language | Platform |
@@ -40,33 +40,46 @@ use std::collections::HashMap;
 
 use crate::tide::elastic::{elastic_query_language, elastic_search_language};
 use crate::tide::span_map::QueryMap;
-use crate::tide::yaml_scalar::{YamlKey, mapping_keys, scalar_at, scalar_text};
-use crate::tide::{
-    InjectedQuery, ScalarPlace, ScalarStyle, language_for_field_path, platform_field_language,
-};
+use crate::tide::yaml_keys::{YamlKey, keys_of};
+use crate::tide::yaml_scalar::scalar_text;
+use crate::tide::{InjectedQuery, language_for_field_path, platform_field_language};
 use opentide_core::LanguageId;
+use opentide_core::tree::Node;
 use opentide_schema::platforms::PlatformId;
 
-/// Every query a Tide object carries, in source order.
-pub(crate) fn extract_injections(source: &str) -> Vec<InjectedQuery> {
-    let keys = mapping_keys(source);
+/// Every query a Tide object carries, in source order: `source` loads as `root`, `None` when it
+/// does not load.
+pub(crate) fn injections_of(source: &str, root: Option<Node<'_>>) -> Vec<InjectedQuery> {
+    let keys = keys_of(source, root);
     let first = FirstKeys::new(&keys);
+    let mut read = HashMap::new();
     let mut out: Vec<InjectedQuery> = keys
         .iter()
         .filter_map(|key| {
             let (language, platform) = query_language(source, &first, key)?;
-            injected(source, key, language, platform)
+            // What a YARA `signature` or a Google SecOps section deploys is written in the
+            // block: an alias is the block's own error (`yara_signature_alias`,
+            // `yaral_section_alias`), and its text is not checked.
+            if key.is_alias()
+                && matches!(language, LanguageId::Yara | LanguageId::Yaral)
+                && key
+                    .path
+                    .first()
+                    .is_some_and(|step| step == "configurations")
+            {
+                return None;
+            }
+            injected(source, key, &mut read, language, platform)
         })
         .collect();
-    out.extend(crate::tide::yara::decomposed_injection(source, &keys));
+    out.extend(crate::tide::yara::decomposed_injection(source, &keys, root));
     out.extend(crate::tide::harfanglab_sigma::assembled_injection(
-        source, &keys,
+        source, &keys, root,
     ));
     // A Google SecOps block the engine does not check (no `events` text, or
     // a section text with a label or a header) has no queries: its sections
     // are not one rule.
-    if out.iter().any(crate::tide::is_secops_section)
-        && !crate::tide::google_secops::checked(source)
+    if out.iter().any(crate::tide::is_secops_section) && !crate::tide::google_secops::checked(root)
     {
         out.retain(|query| !crate::tide::is_secops_section(query));
     }
@@ -166,7 +179,7 @@ fn query_language(
             let sibling = |name: &str| value(&["response", "procedure", "searches", item, name]);
             let system = sibling("system")?;
             let language = hunt_query_language(&system, sibling("language").as_deref())?;
-            Some((language, system))
+            Some((language, system.into_owned()))
         }
         _ => None,
     }
@@ -177,15 +190,26 @@ fn is_index(segment: &str) -> bool {
 }
 
 /// The query `key` holds as an injection: its value, without the line breaks
-/// around it, mapped back onto the source.
+/// around it, mapped back onto the source. `read` holds the queries read before by where their
+/// scalar starts: one an alias names again is that one, at another path.
 fn injected(
     source: &str,
     key: &YamlKey,
+    read: &mut HashMap<usize, InjectedQuery>,
     language: LanguageId,
     platform: String,
 ) -> Option<InjectedQuery> {
-    let style = ScalarStyle::of(source.get(key.scalar?..)?.chars().next()?);
-    let scalar = scalar_at(source, key.scalar?, key.column)?;
+    let at = key.scalar?;
+    if let Some(query) = read.get(&at) {
+        return Some(InjectedQuery {
+            language,
+            platform,
+            field_path: key.path.clone(),
+            ..query.clone()
+        });
+    }
+    let style = key.style(source)?;
+    let scalar = key.read(source)?;
     let text = scalar.text();
     let lead = text.len() - text.trim_start_matches(['\n', '\r']).len();
     let trail = text.len() - text.trim_end_matches(['\n', '\r']).len();
@@ -202,18 +226,23 @@ fn injected(
             span,
         },
     ) = scalar.query(lead, trail)?;
-    Some(InjectedQuery {
+    let query = InjectedQuery {
         language,
         platform,
         field_path: key.path.clone(),
-        inner,
-        host_map,
-        escapes,
+        inner: inner.into(),
+        host_map: host_map.into(),
+        escapes: escapes.into(),
         host_span: span,
         parts: Vec::new(),
         style,
-        place: ScalarPlace::of(source, key),
-    })
+        place: key.place(&scalar),
+    };
+    // A query with no place of its own stands on its key, which no other shares.
+    if query.is_placed() {
+        read.insert(at, query.clone());
+    }
+    Some(query)
 }
 
 #[cfg(test)]
@@ -226,11 +255,16 @@ mod tests {
 
     /// `(field path, language, platform, inner text)` of each query.
     fn queries(source: &str) -> Vec<(String, LanguageId, String, String)> {
-        extract_injections(source)
+        crate::tide::extract_injections(source)
             .into_iter()
             .map(|q| {
                 assert_eq!(q.host_map.len(), q.inner.len(), "{source}");
-                (q.field_path.join("."), q.language, q.platform, q.inner)
+                (
+                    q.field_path.join("."),
+                    q.language,
+                    q.platform,
+                    q.inner.to_string(),
+                )
             })
             .collect()
     }
@@ -790,7 +824,7 @@ objective:
             let at = template.find('@').unwrap();
             let source = template.replacen('@', "", 1);
             let at_start = source.get(..at).is_some_and(|b| b.ends_with("q: "));
-            let key = crate::tide::yaml_scalar::mapping_keys(&source)
+            let key = crate::tide::yaml_keys::mapping_keys(&source)
                 .into_iter()
                 .find(|k| k.path_is(&["q"]))
                 .unwrap();
@@ -972,7 +1006,7 @@ objective:
     fn a_read_back_takes_the_bytes_it_parsed_from_its_budget() {
         use super::super::{ReadBack, ScalarPlace, reads_back};
         let source = "q: pre post\n";
-        let key = crate::tide::yaml_scalar::mapping_keys(source)
+        let key = crate::tide::yaml_keys::mapping_keys(source)
             .into_iter()
             .find(|k| k.path_is(&["q"]))
             .unwrap();
@@ -1042,11 +1076,11 @@ objective:
         use opentide_core::{LineIndex, Position, Range};
         let source =
             format!("{HEAD}configurations:\n  sentinel:\n    query: |\n      ab\n      cd\n");
-        let found = extract_injections(&source);
+        let found = crate::tide::extract_injections(&source);
         let [inj] = found.as_slice() else {
             panic!("{found:?}")
         };
-        assert_eq!(inj.inner, "ab\ncd");
+        assert_eq!(&*inj.inner, "ab\ncd");
         let lines = LineIndex::new(&source);
         let inner = LineIndex::new(&inj.inner);
         let remap = |from: (u32, u32), to: (u32, u32)| {

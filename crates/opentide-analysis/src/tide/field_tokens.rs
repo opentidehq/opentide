@@ -14,8 +14,10 @@
 //! `None`.
 
 use crate::tide::span_map::host_escape_end;
-use crate::tide::yaml_scalar::{Scalar, mapping_keys, scalar_at};
+use crate::tide::yaml_keys::keys_of;
+use crate::tide::yaml_scalar::Scalar;
 use opentide_core::ByteSpan;
+use opentide_core::tree::Node;
 use opentide_highlight::Capture;
 use opentide_schema::objects::platform::{datadog, graylog};
 use opentide_schema::platforms::PlatformId;
@@ -75,13 +77,14 @@ pub(crate) struct FieldTokens {
     pub spans: Vec<(ByteSpan, &'static str)>,
 }
 
-/// The tokens of every field of `source` that [`platform_field_syntax`] names, in source order.
-pub(crate) fn field_spans(source: &str) -> Vec<FieldTokens> {
+/// The tokens of every field of `source`, which loads as `root`, that [`platform_field_syntax`]
+/// names, in source order. A value whose place is not known has none.
+pub(crate) fn field_spans(source: &str, root: Node<'_>) -> Vec<FieldTokens> {
     // Only these platforms' blocks hold such a field: any other document skips the key pass.
     if !source.contains("datadog") && !source.contains("graylog") {
         return Vec::new();
     }
-    mapping_keys(source)
+    keys_of(source, Some(root))
         .iter()
         .filter_map(|key| {
             let path: Vec<&str> = key.path.iter().map(String::as_str).collect();
@@ -89,7 +92,7 @@ pub(crate) fn field_spans(source: &str) -> Vec<FieldTokens> {
                 return None;
             };
             let syntax = platform_field_syntax(PlatformId::parse(platform)?, field)?;
-            let scalar = scalar_at(source, key.scalar?, key.column)?;
+            let scalar = key.read(source).filter(Scalar::is_placed)?;
             tokens_of(&scalar, syntax)
         })
         .collect()
@@ -224,7 +227,8 @@ mod tests {
         "configurations:\n  datadog:\n    cases:\n      - condition: failed > 10 && ok < 3\n";
 
     fn named(source: &str) -> Vec<(&str, &'static str)> {
-        field_spans(source)
+        let root = crate::tide::yaml::parse(source).unwrap();
+        field_spans(source, root.node())
             .into_iter()
             .flat_map(|f| f.spans)
             .map(|(span, capture)| (source.get(span.start..span.end).unwrap_or(""), capture))

@@ -26,6 +26,7 @@
 //! [`Severity::Info`]: the JSON says `info`, the frame says `note`. A note
 //! (a missing optional field) never fails a run, `--strict` included.
 
+mod expected;
 pub mod stems;
 
 use std::path::{Path, PathBuf};
@@ -47,6 +48,7 @@ use crate::validate::Selection;
 use crate::validate::annotate::Sources;
 use crate::validate::scope::Scope;
 
+use expected::{Claim, Stems};
 pub use stems::{
     device_safe, expected_stem, is_windows_device, object_stem, slugify, split_object_name,
     with_object_stem,
@@ -666,7 +668,6 @@ struct Record {
     schema: Option<String>,
     parse_error: Option<String>,
     parse_position: Option<(usize, usize)>,
-    expected_stem: Option<String>,
     key_lines: IndexMap<String, usize>,
     placeholders: Vec<Marked>,
     text: Option<String>,
@@ -771,14 +772,11 @@ pub struct RecordCache {
     /// The stem each object file is expected to have, as last assigned: while
     /// no file came or went and no object's name or UUID changed, they are the
     /// ones a run would assign again ([`forget_stems`](Self::forget_stems)).
-    stems: std::sync::Mutex<Option<std::sync::Arc<StemMap>>>,
+    stems: std::sync::Mutex<Option<std::sync::Arc<Stems>>>,
 }
 
 /// The object files `lint` lists, and the YAML files in their subfolders.
 type Listing = (Vec<PathBuf>, Vec<PathBuf>);
-
-/// The stem each object file of a run is expected to have.
-type StemMap = std::collections::HashMap<PathBuf, Option<String>>;
 
 impl std::fmt::Debug for RecordCache {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -850,17 +848,23 @@ impl RecordCache {
         }
     }
 
-    fn kept_stems(&self) -> Option<std::sync::Arc<StemMap>> {
+    /// The object at `path` is called `name` now, and nothing else a stem is
+    /// made of changed: the kept stems are the ones a run would assign again.
+    /// Returns the files whose stem is another than it was; `None` when no
+    /// stems are kept.
+    fn rename(&self, path: &Path, name: Option<&str>) -> Option<Vec<PathBuf>> {
+        let mut held = self.stems.lock().ok()?;
+        let stems = std::sync::Arc::make_mut(held.as_mut()?);
+        Some(stems.rename(path, name))
+    }
+
+    fn kept_stems(&self) -> Option<std::sync::Arc<Stems>> {
         self.stems.lock().ok().and_then(|held| held.clone())
     }
 
-    fn keep_stems(&self, records: &[Record]) {
-        let stems: StemMap = records
-            .iter()
-            .map(|record| (record.path.clone(), record.expected_stem.clone()))
-            .collect();
+    fn keep_stems(&self, stems: std::sync::Arc<Stems>) {
         if let Ok(mut held) = self.stems.lock() {
-            *held = Some(std::sync::Arc::new(stems));
+            *held = Some(stems);
         }
     }
 }
@@ -923,7 +927,7 @@ fn lint_with(
         recommended,
         in_scope: &in_scope,
     };
-    let (mut records, mut checked, missing) = loading.load(&candidates);
+    let (records, mut checked, missing) = loading.load(&candidates);
     let queried = match query_file_checks(fs, &target, options, query_check, &mut checked) {
         Ok(queried) => queried,
         Err(refused) => return refused_with_warnings(*refused, selected, config),
@@ -948,11 +952,13 @@ fn lint_with(
     let engine_at = findings.len();
     if selected.contains(&LintCheck::Filenames) {
         let reported_set = reported.cloned();
-        if let Some(stems) = &kept_stems {
-            for record in &mut records {
-                record.expected_stem = stems.get(&record.path).cloned().flatten();
+        let stems = kept_stems.unwrap_or_else(|| {
+            let stems = std::sync::Arc::new(stems_of(&records, &config.filenames));
+            if let Some(cache) = cache {
+                cache.keep_stems(std::sync::Arc::clone(&stems));
             }
-        }
+            stems
+        });
         findings.extend(filename_findings(
             fs,
             // `off` means off: a mismatch lint.toml drops is not renamed either.
@@ -961,16 +967,11 @@ fn lint_with(
                     && code_level(config, LintCheck::Filenames, codes::FILENAME) != Some(CODE_OFF)
             }),
             &target,
-            &mut records,
+            &records,
+            &stems,
             &config.filenames,
             reported_set.as_ref(),
-            kept_stems.is_some(),
         ));
-        if let Some(cache) = cache
-            && kept_stems.is_none()
-        {
-            cache.keep_stems(&records);
-        }
         rewrite_renamed_paths(&mut findings);
         findings.extend(
             nested
@@ -1115,12 +1116,12 @@ fn usable_stems(
     cache: Option<&RecordCache>,
     object_files: &[PathBuf],
     in_scope: &dyn Fn(&Path) -> bool,
-) -> Option<std::sync::Arc<StemMap>> {
+) -> Option<std::sync::Arc<Stems>> {
     cache.and_then(RecordCache::kept_stems).filter(|stems| {
         object_files
             .iter()
             .filter(|path| in_scope(path))
-            .all(|path| stems.contains_key(path))
+            .all(|path| stems.holds(path))
     })
 }
 
@@ -1611,6 +1612,12 @@ fn lines(text: &str) -> Vec<&str> {
 }
 
 /// A trimmed string with something in it.
+/// The text of an object's `name` that its file's expected name is made of:
+/// `None` for a name that is no text (a number), and for a blank one.
+pub(crate) fn filed_name(name: Option<Node<'_>>) -> Option<String> {
+    as_str(name)
+}
+
 fn as_str(node: Option<Node<'_>>) -> Option<String> {
     node.and_then(Node::as_str)
         .map(str::trim)
@@ -1700,7 +1707,7 @@ fn read_parsed(mut record: Record, document: &std::sync::Arc<node::Document>) ->
         return record;
     };
     record.root = Some(root_node.to_ref());
-    record.name = as_str(root_node.get("name"));
+    record.name = filed_name(root_node.get("name"));
     if let Some(metadata) = root_node.get("metadata")
         && matches!(metadata.value(), Value::Map(_))
     {
@@ -2249,90 +2256,19 @@ fn placeholder_findings<'r>(records: impl Iterator<Item = &'r Record>) -> Vec<Dr
     findings
 }
 
-/// What a stem claims in its folder: debug or not, and the stem whatever its
-/// case.
-fn stem_key(path: &Path, stem: &str) -> (bool, String) {
-    (stems::is_debug_path(path), stem.to_lowercase())
-}
-
-/// Gives each named object the stem its file should have, unique within its
-/// folder: a stem already in use claims itself first; another object that
-/// wants it gets `-{uuid[:8]}`.
-fn assign_expected_stems(records: &mut [Record], filenames: &FilenameConfig) {
-    let mut groups: IndexMap<PathBuf, Vec<usize>> = IndexMap::new();
-    for (index, record) in records.iter().enumerate() {
-        if record.parse_error.is_some() {
-            continue;
-        }
-        let parent = record
-            .path
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_default();
-        groups.entry(parent).or_default().push(index);
-    }
-    for group in groups.values() {
-        let mut taken: std::collections::HashSet<(bool, String)> = std::collections::HashSet::new();
-        let config = stems::for_kind(filenames, records[group[0]].kind);
-        for &index in group {
-            let record = &mut records[index];
-            let stem = object_stem(&record.path);
-            if let Some(name) = &record.name
-                && expected_stem(name, &config.style).as_deref() == Some(stem.as_str())
-            {
-                taken.insert(stem_key(&record.path, &stem));
-                record.expected_stem = Some(stem);
-            }
-        }
-        for &index in group {
-            let record = &mut records[index];
-            if record.expected_stem.is_some() {
-                continue;
-            }
-            let Some(name) = &record.name else {
-                continue;
-            };
-            let Some(stem) = expected_stem(name, &config.style) else {
-                continue;
-            };
-            if !taken.contains(&stem_key(&record.path, &stem)) {
-                taken.insert(stem_key(&record.path, &stem));
-                record.expected_stem = Some(stem);
-                continue;
-            }
-            let suffix: String = record
-                .uuid
-                .as_deref()
-                .unwrap_or("object")
-                .chars()
-                .take(8)
-                .collect();
-            // A file that already has the name a collision gives it keeps it:
-            // `--fix` renamed it there, and the next run must not hand the
-            // collision names out again in the order the files now sort in.
-            let current = object_stem(&record.path);
-            let held = format!("{stem}-{suffix}");
-            let in_place = current == held
-                || current
-                    .strip_prefix(&format!("{held}-"))
-                    .is_some_and(|rest| {
-                        !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())
-                    });
-            if in_place && !taken.contains(&stem_key(&record.path, &current)) {
-                taken.insert(stem_key(&record.path, &current));
-                record.expected_stem = Some(current);
-                continue;
-            }
-            let mut candidate = format!("{stem}-{suffix}");
-            let mut counter = 1;
-            while taken.contains(&stem_key(&record.path, &candidate)) {
-                candidate = format!("{stem}-{suffix}-{counter}");
-                counter += 1;
-            }
-            taken.insert(stem_key(&record.path, &candidate));
-            record.expected_stem = Some(candidate);
-        }
-    }
+/// The stems of `records`' files. One that did not parse claims none, but is
+/// one of the files they are made for.
+fn stems_of(records: &[Record], filenames: &FilenameConfig) -> Stems {
+    Stems::new(records.iter().map(|record| {
+        let name = record.name.as_deref();
+        Claim::new(
+            &record.path,
+            record.kind,
+            name,
+            record.uuid.as_deref(),
+            filenames,
+        )
+    }))
 }
 
 fn relative(root: &Path, path: &Path) -> String {
@@ -2349,17 +2285,14 @@ fn filename_findings(
     fs: &dyn FileSystem,
     writer: Option<&dyn WriteFs>,
     root: &Path,
-    records: &mut [Record],
+    records: &[Record],
+    stems: &Stems,
     filenames: &FilenameConfig,
     reported: Option<&Vec<PathBuf>>,
-    assigned: bool,
 ) -> Vec<Draft> {
     let mut findings = Vec::new();
-    if !assigned {
-        assign_expected_stems(records, filenames);
-    }
     let reported_paths = reported.map(crate::paths::needles);
-    for record in records.iter() {
+    for record in records {
         if reported_paths
             .as_deref()
             .is_some_and(|files| !crate::paths::any_is(files, &record.path))
@@ -2383,8 +2316,8 @@ fn filename_findings(
                 Some("name"),
                 record.key_lines.get("name").copied(),
             ));
-        } else if let Some(expected) = &record.expected_stem
-            && *expected != object_stem(&record.path)
+        } else if let Some(expected) = stems.expected(&record.path)
+            && expected != object_stem(&record.path)
         {
             let (draft, renamed) = mismatch_draft(fs, writer, root, record, config, expected);
             if let Some(renamed) = renamed {
@@ -2708,6 +2641,25 @@ fn report(
 }
 
 impl crate::Workspace {
+    /// The object in the file at `path`, whose parse the index holds, has
+    /// another name and is otherwise the object it was: returns the files
+    /// whose expected stem that changes, which `filename_mismatch` reads.
+    /// `None` when that cannot be told: no run assigned the stems since they
+    /// were forgotten.
+    pub(crate) fn restemmed(&self, path: &Path, name: Option<Node<'_>>) -> Option<Vec<PathBuf>> {
+        self.lint_records
+            .rename(path, filed_name(name).as_deref())
+            .or_else(|| (!self.checks_filenames()).then(Vec::new))
+    }
+
+    /// Whether `lint.toml` has the editor check file names.
+    fn checks_filenames(&self) -> bool {
+        opentide_schema::configuration::lint::parse_lint_config(
+            self.configuration().resolved.get("lint"),
+        )
+        .is_ok_and(|config| enabled_checks(&config).contains(&LintCheck::Filenames))
+    }
+
     /// [`lint_file`] on each of `files`, or on every object file for
     /// `None`, with this workspace's resolved `lint.toml`, in one run that
     /// reads the object files from this workspace's parse: what the language

@@ -327,24 +327,27 @@ pub(super) fn sysdig_own(rule: &Object) -> bool {
 /// The ids of the rules of a rule-name answer that deploy may adopt for the
 /// block named *name* whose marker tag is *marker* (sysdig-1.1, Pull-request
 /// staging, "What is adopted"), in answer order: named exactly as the block
-/// (case and white space included), carrying the marker, not Sysdig's own
-/// (`origin`), not a tuning (`details.append`), and not bound to another rule
-/// (*elsewhere*, the ids bound on the tenant in any shard or record).
+/// (case and white space included), carrying the marker or in *displaced* (the
+/// rule's own ids, by its record), not Sysdig's own (`origin`), not a tuning
+/// (`details.append`), and not bound to another rule (*elsewhere*, the ids
+/// bound on the tenant in any shard or record).
 pub(super) fn candidates(
     rules: &[&Object],
     name: &str,
     marker: &str,
+    displaced: &BTreeSet<&str>,
     elsewhere: &BTreeSet<String>,
 ) -> Vec<String> {
     rules
         .iter()
         .filter(|rule| {
             rule.get("name").and_then(Json::as_str) == Some(name)
-                && carries(rule, marker)
                 && !sysdig_own(rule)
                 && !appends(rule)
         })
-        .filter_map(|rule| rule.get("id").map(Json::to_text))
+        .filter_map(|rule| Some((rule, rule.get("id")?.to_text())))
+        .filter(|(rule, id)| carries(rule, marker) || displaced.contains(id.as_str()))
+        .map(|(_, id)| id)
         .filter(|id| !elsewhere.contains(id))
         .collect()
 }
@@ -516,7 +519,7 @@ mod tests {
         let owned = rules(value);
         let refs: Vec<&Object> = owned.iter().collect();
         let bound = elsewhere.iter().map(|id| (*id).to_owned()).collect();
-        candidates(&refs, "r", MARK, &bound)
+        candidates(&refs, "r", MARK, &BTreeSet::new(), &bound)
     }
 
     /// The preflight of a tuning of `r` in *value*: the ids it names, if it
@@ -585,6 +588,25 @@ mod tests {
         assert_eq!(adoptable(listed.clone(), &["1"]), ["2"]);
         assert!(adoptable(listed.clone(), &["1", "2"]).is_empty());
         assert_eq!(adoptable(listed, &["9"]), ["1", "2"]);
+    }
+
+    /// A displaced rule needs no marker, and passes every other test.
+    #[test]
+    fn a_displaced_rule_is_a_candidate_without_its_marker() {
+        let owned = rules(serde_json::json!([
+            {"id": 1, "name": "r", "tags": []},
+            {"id": 2, "name": "r", "tags": []},
+            {"id": 3, "name": "r2", "tags": []},
+            {"id": 4, "name": "r", "origin": "Sysdig", "tags": []},
+            {"id": 5, "name": "r", "details": {"append": true}, "tags": []},
+            {"id": 6, "name": "r", "tags": []},
+            {"id": 7, "name": "r", "tags": [MARK]},
+        ]));
+        let refs: Vec<&Object> = owned.iter().collect();
+        let displaced = BTreeSet::from(["1", "3", "4", "5", "6"]);
+        let elsewhere = BTreeSet::from(["6".to_owned()]);
+        let found = candidates(&refs, "r", MARK, &displaced, &elsewhere);
+        assert_eq!(found, ["1", "7"]);
     }
 
     #[test]

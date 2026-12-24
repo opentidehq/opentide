@@ -248,6 +248,13 @@ pub struct DeployRequest {
     /// (deployment-state 1.39) by this list and the name the tenant holds it
     /// under. Empty on any other platform.
     pub tunings_listed: Vec<(String, String)>,
+    /// The Sysdig rules that are no tuning which this rule's own inflight id
+    /// record lists under `displaced` on the tenant, each as its id and what
+    /// the list records of it: the shard it came from proved it the rule's, so
+    /// the rule takes one back by its name, with or without its marker, out of
+    /// the policies recorded that it no longer wants (deployment-state, "An id
+    /// taken back", #4702). Empty on any other platform.
+    pub rules_displaced: Vec<(String, opentide_workspace::state::sysdig::Recorded)>,
     /// Whether a delete whose recorded rule the tenant answers gone is done
     /// there, without the lookup by marker row 3b makes otherwise
     /// ([`crate::deploy::adopt`]): `opentide deploy` sets it on a run that
@@ -280,13 +287,6 @@ pub struct DeployRequest {
     /// #1657): every one, unless the run cannot persist state
     /// (deployment 1.21, #4587).
     pub rename_cleanup: RenameCleanup,
-    /// Whether a delete by a name (a Splunk saved search) removes it only
-    /// when it carries this rule's marker: `opentide deploy --prune` sets it
-    /// on a tenant the rule may never have reached (#4709), where an
-    /// unmarked one is a person's. One that carries another rule's marker is
-    /// not deleted, whatever this says. A delete whose body names no rule
-    /// deletes by the name alone.
-    pub only_marked: bool,
     /// The id the inflight id record binds on this tenant, whatever the shard
     /// binds: the rule the changes of [`DeployRequest::shared_with`] hold.
     /// `None` when not known.
@@ -325,11 +325,11 @@ impl DeployRequest {
             retiring: Vec::new(),
             tunings_bound: Vec::new(),
             tunings_listed: Vec::new(),
+            rules_displaced: Vec::new(),
             keep_bound: None,
             shard_bound: None,
             shard_replaces: None,
             rename_cleanup: RenameCleanup::All,
-            only_marked: false,
             record_bound: None,
             shared_with: Vec::new(),
             state: TenantState::none(),
@@ -378,6 +378,17 @@ impl DeployRequest {
         self
     }
 
+    /// The same request with the displaced rules its rule may take back
+    /// ([`DeployRequest::rules_displaced`]).
+    #[must_use]
+    pub fn with_rules_displaced(
+        mut self,
+        rules: Vec<(String, opentide_workspace::state::sysdig::Recorded)>,
+    ) -> Self {
+        self.rules_displaced = rules;
+        self
+    }
+
     /// The same request, its [`DeployRequest::bound_elsewhere`] not known to
     /// be whole, for *why* ([`DeployRequest::bound_unknown`]).
     #[must_use]
@@ -391,14 +402,6 @@ impl DeployRequest {
     #[must_use]
     pub fn keeping_bound(mut self, warning: DeployWarning) -> Self {
         self.keep_bound = Some(warning);
-        self
-    }
-
-    /// The same request, deleting by name only what carries the rule's marker
-    /// ([`DeployRequest::only_marked`]).
-    #[must_use]
-    pub fn only_marked(mut self) -> Self {
-        self.only_marked = true;
         self
     }
 

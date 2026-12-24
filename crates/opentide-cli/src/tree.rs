@@ -1534,7 +1534,7 @@ pub struct DeployArgs {
     pub allow_bulk: bool,
     #[arg(
         long = "prune",
-        help = "With --strategy RELEASE: retire (delete) the rules deployed earlier whose rule file is gone: those the run's diff deleted, or with --all those deployment state records and no file holds. Without it, deploy only warns about them"
+        help = "With --strategy RELEASE: retire (delete) the rules deployed earlier whose rule file is gone, or no longer selects a tenant they were deployed to: those the run's diff deleted or changed, or with --all those deployment state records. Without it, deploy only warns about them"
     )]
     pub prune: bool,
     #[arg(

@@ -276,6 +276,11 @@ pub struct NameTable {
     by_name: BTreeMap<String, Vec<String>>,
 }
 
+/// What two YARA-L rule names are compared by, without regard to case.
+pub fn name_key(name: &str) -> String {
+    name.to_lowercase()
+}
+
 impl NameTable {
     /// Groups `rules` (UUID and document) by their enabled block's rule name.
     pub fn new<'a>(rules: impl IntoIterator<Item = (&'a str, Node<'a>)>) -> Self {
@@ -284,7 +289,7 @@ impl NameTable {
             if let Some(name) = enabled_rule_name(rule) {
                 table
                     .by_name
-                    .entry(name.to_lowercase())
+                    .entry(name_key(&name))
                     .or_default()
                     .push(uuid.to_owned());
                 table.names.insert(uuid.to_owned(), name);
@@ -305,7 +310,7 @@ impl NameTable {
             };
             let mut others: Vec<String> = self
                 .by_name
-                .get(&name.to_lowercase())
+                .get(&name_key(name))
                 .into_iter()
                 .flatten()
                 .filter(|other| *other != uuid)

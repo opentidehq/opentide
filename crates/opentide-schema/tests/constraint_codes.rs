@@ -65,6 +65,7 @@ fn constraint_codes_read_every_model_that_reports_one() {
             "objects/platform/microsoft_defender.rs",
             "objects/platform/mod.rs",
             "objects/platform/sentinel.rs",
+            "objects/platform/splunk.rs",
             "objects/platform/sysdig.rs",
             "objects/response.rs",
         ],

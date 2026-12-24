@@ -11076,8 +11076,8 @@ class SplunkSchedule:
     @property
     def frequency(self, /) -> str | None:
         """
-        `Nm`, `Nh`, or `Nd` (`5m`, `1h`, `1d`). Expected ranges are 1–59 minutes, 1–23 hours, 1–30
-        days. A whole number of 1 or more outside the range still converts, with no warning.
+        `Nm`, `Nh`, or `Nd` (`5m`, `1h`, `1d`), at most `60m`, `24h` or `30d`. A cron step starts
+        again with each hour, day or month, so `45m` or `7d` does not run evenly: use `cron`.
         """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SplunkSchedule:
         """
@@ -11178,8 +11178,8 @@ class SplunkScheduling:
     @property
     def type(self, /) -> str | None:
         """
-        `Real Time` deploys `dispatch.earliest_time` and `dispatch.latest_time` as `rt`. Any other
-        non-empty value, or a `schedule` with no `type`, deploys `is_scheduled = 1`.
+        `Real Time` deploys a real-time search, which Splunk starts by `schedule` (every minute
+        when there is none) and keeps running over `timerange.lookback`. Any other non-empty value, or a `schedule` with no `type`, deploys `is_scheduled = 1`.
         """
 
 @final

@@ -15,8 +15,10 @@
 //! the caller's thread and batches only the frames already buffered: the
 //! library's [`serve`](crate::serve) and wasip1, which has no threads.
 
+use crate::reply::Reply;
 use crate::session::Session;
-use lsp_server::{ErrorCode, Message, Notification, Request, RequestId, Response};
+use lsp_server::{ErrorCode, Message, Notification, Request, RequestId};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -47,7 +49,11 @@ pub(crate) fn read_frame(reader: &mut dyn BufRead) -> io::Result<Option<Frame>> 
     let (raw, start) = read_raw_frame(reader)?;
     // The body of a whole frame: after the blank line its header ends with.
     let body = start.and_then(|start| raw.get(start..));
-    match Message::read(&mut io::Cursor::new(&raw[..])) {
+    let parsed = match body.and_then(call_of) {
+        Some(call) => Ok(Some(call)),
+        None => Message::read(&mut io::Cursor::new(&raw[..])),
+    };
+    match parsed {
         // `lsp-server` reads `"id": null` as a notification; it is a request
         // whose id is not valid, and is answered with `id: null`.
         Ok(Some(Message::Notification(n))) if body.is_some_and(names_an_id) => {
@@ -68,6 +74,29 @@ pub(crate) fn read_frame(reader: &mut dyn BufRead) -> io::Result<Option<Frame>> 
         },
         Err(err) => Err(err),
     }
+}
+
+/// A request or a notification, as a client writes nearly every message.
+#[derive(Deserialize)]
+struct Call {
+    id: Option<RequestId>,
+    method: String,
+    #[serde(default)]
+    params: Value,
+}
+
+/// The request or notification `body` holds, read in one pass; `None` for
+/// anything else, which `lsp-server` reads. `lsp-server` tries the body as a
+/// request, a response and a notification in turn, over a copy of it as a
+/// tree: a quarter of what a pull of the workspace cost, whose params name
+/// every file.
+fn call_of(body: &[u8]) -> Option<Message> {
+    let text = std::str::from_utf8(body).ok()?;
+    let Call { id, method, params } = serde_json::from_str(text).ok()?;
+    Some(match id {
+        Some(id) => Message::Request(Request { id, method, params }),
+        None => Message::Notification(Notification { method, params }),
+    })
 }
 
 /// The bytes of the next frame, header and body, read as `lsp-server`'s
@@ -540,12 +569,11 @@ impl Driver {
                         self.answer_deferred(session, writer, &mut deferred, &cancelled, false)?;
                     }
                     let staled_by = &edited_after[i + 1];
-                    let response =
-                        respond(session, &mut self.state, request, &cancelled, staled_by);
+                    let reply = respond(session, &mut self.state, &request, &cancelled, staled_by);
                     // What the handler queued (a publish before `shutdown`)
                     // goes first.
                     write_outbox(session, writer)?;
-                    write(writer, &Message::Response(response))?;
+                    reply.write(writer)?;
                 }
             }
             write_outbox(session, writer)?;
@@ -586,21 +614,20 @@ impl Driver {
                 && !cancelled.contains(&request.id);
             if yields {
                 let first = session.begin_yieldable(first);
-                let kept = request.clone();
-                let response = respond(session, &mut self.state, request, cancelled, &staled_by);
+                let reply = respond(session, &mut self.state, &request, cancelled, &staled_by);
                 if session.end_yieldable() {
                     // A yielded pull is not answered; what its handler
                     // queued (a log, a refresh) goes out with the batch.
-                    self.carried.push((kept, staled_by, first));
+                    self.carried.push((request, staled_by, first));
                     continue;
                 }
                 write_outbox(session, writer)?;
-                write(writer, &Message::Response(response))?;
+                reply.write(writer)?;
                 continue;
             }
-            let response = respond(session, &mut self.state, request, cancelled, &staled_by);
+            let reply = respond(session, &mut self.state, &request, cancelled, &staled_by);
             write_outbox(session, writer)?;
-            write(writer, &Message::Response(response))?;
+            reply.write(writer)?;
         }
         Ok(())
     }
@@ -655,10 +682,10 @@ pub(crate) fn frame_bodies(mut bytes: &[u8]) -> Vec<String> {
 fn respond(
     session: &mut Session,
     state: &mut Lifecycle,
-    request: Request,
+    request: &Request,
     cancelled: &HashSet<RequestId>,
     staled_by: &HashSet<String>,
-) -> Response {
+) -> Reply {
     let refusal = match (*state, request.method.as_str()) {
         (Lifecycle::Uninitialized, "initialize") => None,
         (Lifecycle::Uninitialized, _) => Some((
@@ -675,22 +702,22 @@ fn respond(
         }
     };
     if let Some((code, message)) = refusal {
-        return Response::new_err(request.id, code as i32, message.to_string());
+        return Reply::err(request.id.clone(), code, message);
     }
     if cancelled.contains(&request.id) {
-        return Response::new_err(
-            request.id,
-            ErrorCode::RequestCanceled as i32,
-            "the request was cancelled".to_string(),
+        return Reply::err(
+            request.id.clone(),
+            ErrorCode::RequestCanceled,
+            "the request was cancelled",
         );
     }
     if DOCUMENT_STATE.contains(&request.method.as_str())
         && document_uri(&request.params).is_some_and(|uri| staled_by.contains(&uri))
     {
-        return Response::new_err(
-            request.id,
-            ErrorCode::ContentModified as i32,
-            "the document changed".to_string(),
+        return Reply::err(
+            request.id.clone(),
+            ErrorCode::ContentModified,
+            "the document changed",
         );
     }
     if request.method == "shutdown" {
@@ -698,32 +725,31 @@ fn respond(
         // nothing is after it.
         session.flush_publishes();
     }
-    let method = request.method.clone();
-    let id = request.id.clone();
-    let _span = crate::timing::Span::named("request ", &method);
+    let method = request.method.as_str();
+    let _span = crate::timing::Span::named("request ", method);
     let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         crate::handlers::request(session, request)
     }));
-    let response = match handled {
-        Ok(response) => response,
+    let reply = match handled {
+        Ok(reply) => reply,
         Err(panic) => {
             let what = panic_text(&panic);
             eprintln!("opentide-lsp: handling {method:?} failed: {what}");
-            Response::new_err(
-                id,
-                ErrorCode::InternalError as i32,
+            Reply::err(
+                request.id.clone(),
+                ErrorCode::InternalError,
                 format!("internal error: {what}"),
             )
         }
     };
-    if response.response_result.is_ok() {
-        match method.as_str() {
+    if reply.result.is_ok() {
+        match method {
             "initialize" => *state = Lifecycle::Running,
             "shutdown" => *state = Lifecycle::ShuttingDown,
             _ => {}
         }
     }
-    response
+    reply
 }
 
 fn handle_notification(session: &mut Session, notification: Notification) {
@@ -808,14 +834,14 @@ fn flush(session: &mut Session, writer: &mut dyn Write, state: Lifecycle) -> io:
 
 fn write_outbox(session: &mut Session, writer: &mut dyn Write) -> io::Result<()> {
     for message in session.take_outbox() {
-        write(writer, &message)?;
+        write(writer, message)?;
     }
     Ok(())
 }
 
-pub(crate) fn write(writer: &mut dyn Write, message: &Message) -> io::Result<()> {
+pub(crate) fn write(writer: &mut dyn Write, message: Message) -> io::Result<()> {
     let mut buffer = Vec::new();
-    message.clone().write(&mut buffer)?;
+    message.write(&mut buffer)?;
     writer.write_all(&buffer)?;
     writer.flush()
 }
@@ -1028,7 +1054,7 @@ mod tests {
         let mut buf = Vec::new();
         write(
             &mut buf,
-            &Message::Notification(Notification::new("a".into(), json!("é😀"))),
+            Message::Notification(Notification::new("a".into(), json!("é😀"))),
         )
         .unwrap();
         write_raw(
@@ -1063,6 +1089,45 @@ mod tests {
         let (id, code) = invalid(frame_of(r#"{"jsonrpc":"2.0","id":3}"#));
         assert_eq!((id, code), (json!(3), ErrorCode::InvalidRequest as i32));
         assert!(matches!(frame_of(""), Frame::Invalid { .. }));
+    }
+
+    /// Read in one pass, a message is the one `lsp-server` reads, and what is
+    /// no request or notification is left to it.
+    #[test]
+    fn a_call_is_the_message_lsp_server_reads() {
+        for (body, read) in [
+            (
+                r#"{"jsonrpc":"2.0","id":1,"method":"m","params":{"a":[1.5,-2,null,"é"]}}"#,
+                true,
+            ),
+            (r#"{"id":"x","method":"m"}"#, true),
+            (r#"{"method":"m","params":null,"extra":[{}]}"#, true),
+            (r#"{"method":"m","id":null}"#, true),
+            (
+                r#"{"params":18446744073709551615,"method":"m","result":1}"#,
+                true,
+            ),
+            (r#"{"id":1,"method":"m","result":1}"#, true),
+            (r#"{"id":1.5,"method":"m"}"#, false),
+            (r#"{"id":4294967296,"method":"m"}"#, false),
+            (r#"{"id":1,"result":null}"#, false),
+            (r#"{"id":1,"method":"m","method":"n"}"#, false),
+            (r#"{"method":1}"#, false),
+            (r#"[{"method":"m"}]"#, false),
+            ("{", false),
+        ] {
+            let call = call_of(body.as_bytes());
+            assert_eq!(call.is_some(), read, "{body}");
+            if let Some(call) = call {
+                let theirs = Message::read(&mut io::Cursor::new(framed(body))).unwrap();
+                assert_eq!(
+                    serde_json::to_value(&call).unwrap(),
+                    serde_json::to_value(theirs.unwrap()).unwrap(),
+                    "{body}"
+                );
+            }
+        }
+        assert!(call_of(b"{\"method\":\"m\",\"x\":\"\xff\"}").is_none());
     }
 
     #[test]
