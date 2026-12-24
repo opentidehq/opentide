@@ -1,0 +1,30 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "activity_type:null AND outcome:\"/fail/\"",
+    "diagnostics": [
+      {
+        "code": "exabeam_legacy_regex",
+        "severity": "warning",
+        "range": "0:31-0:39",
+        "message": "a value between slashes may be read as a regular expression: write RGX(\"…\") for a pattern, or drop the slashes for a path"
+      }
+    ],
+    "tokens": [
+      "0:0-0:13 property",
+      "0:13-0:14 operator",
+      "0:14-0:18 constant",
+      "0:19-0:22 keyword",
+      "0:23-0:30 property",
+      "0:30-0:31 operator",
+      "0:31-0:39 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

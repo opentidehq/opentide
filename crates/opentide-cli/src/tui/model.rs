@@ -865,8 +865,7 @@ fn check_files(
     let mut findings = HashMap::new();
     for (path, text) in &host.files[..objects_read] {
         let file = Path::new(path);
-        let mut found: Vec<opentide_core::Diagnostic> = objects.for_file(file, text);
-        found.extend(
+        let analysis =
             opentide_analysis::tide::with_sysdig_tenants(profiles.sysdig_tenants.clone(), || {
                 opentide_analysis::analyze(
                     host.as_ref(),
@@ -877,8 +876,8 @@ fn check_files(
                     },
                 )
             })
-            .diagnostics,
-        );
+            .diagnostics;
+        let found = objects.for_file(file, text, &analysis);
         let lines = LineStarts::new(text);
         let styles = opentide_analysis::tide::ShownStyles::new(text);
         let placed = found
