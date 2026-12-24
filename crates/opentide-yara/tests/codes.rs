@@ -1816,7 +1816,7 @@ fn a_shift_of_64_or_more_gives_zero_also_for_a_negative_number() {
 
 /// libyara splits a hex string at a jump whose upper bound is above 200, not
 /// whose span is, and then wants an atom on both sides (#4761). The verdicts
-/// are libyara's (yara-python's "may slow down scanning").
+/// are libyara's own (its warning "may slow down scanning").
 #[test]
 fn a_hex_jump_splits_the_string_by_its_upper_bound() {
     for (jump, warns) in [
