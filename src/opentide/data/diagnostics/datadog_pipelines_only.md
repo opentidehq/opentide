@@ -8,7 +8,7 @@ Observability Pipelines (VRL) has its own search dialect. In log search, existen
 
 ## Example
 
-```text
+```datadog
 _exists_:service
 "service.status":disabled
 ```

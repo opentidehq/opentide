@@ -8,7 +8,7 @@ Datadog's search syntax page documents `*:term` for Log Management's searches, a
 
 ## Example
 
-```text
+```datadog
 *:mimikatz
 ```
 

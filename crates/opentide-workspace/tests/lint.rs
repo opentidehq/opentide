@@ -1671,7 +1671,21 @@ mod lint {
             shown(&workspace.editor_lint(Some(std::slice::from_ref(&v2)))),
             expected
         );
-        assert_eq!(shown(&workspace.editor_lint(None)), expected);
+        // A run over every file places its findings in the parse's text: no
+        // object file is read again, not even one with a finding (#4816).
+        fs.reset_reads();
+        let every = workspace.editor_lint(None);
+        assert_eq!(shown(&every), expected);
+        assert!(
+            every.iter().any(|found| found.diagnostic.line.is_some()),
+            "{every:?}"
+        );
+        let objects: Vec<PathBuf> = fs
+            .reads()
+            .into_keys()
+            .filter(|path| path.starts_with("/ws/objects"))
+            .collect();
+        assert!(objects.is_empty(), "read again: {objects:?}");
         assert!(workspace.editor_lint(Some(&[])).is_empty());
         // The file fixed on disk, the workspace not told: lint reads it
         // from the disk, the editor's from the workspace's parse.

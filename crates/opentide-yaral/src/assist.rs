@@ -3,7 +3,9 @@
 //! signature help. Offsets are bytes; the host converts editor positions.
 
 use crate::catalog::{Field, Function, Functions, Segment, TypeKind, Udm, is_keyword};
-use opentide_core::{CompletionItem, ParameterInformation, SignatureHelp, SignatureInformation};
+use opentide_core::{
+    CompletionItem, CompletionKind, ParameterInformation, SignatureHelp, SignatureInformation,
+};
 
 /// Outcome names Google gives a meaning (yara-l-1.0 "outcome").
 const PLATFORM_OUTCOMES: &[(&str, &str)] = &[
@@ -250,8 +252,8 @@ fn typed_path(before: &str) -> Option<Typed> {
 }
 
 fn field_item(udm: &Udm, field: &Field) -> CompletionItem {
-    let mut item =
-        CompletionItem::new(field.name.clone(), "field").with_detail(type_label(udm, field));
+    let mut item = CompletionItem::new(field.name.clone(), CompletionKind::Field)
+        .with_detail(type_label(udm, field));
     if let Some(doc) = field.doc.as_deref().filter(|d| !d.is_empty()) {
         item = item.with_docs(doc.to_string());
     }
@@ -283,7 +285,7 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
             return functions
                 .in_namespace(&typed.root)
                 .map(|f| {
-                    CompletionItem::new(f.short_name().to_string(), "function")
+                    CompletionItem::new(f.short_name().to_string(), CompletionKind::Function)
                         .with_detail(f.signature.clone())
                         .with_docs(function_markdown(f))
                 })
@@ -292,7 +294,9 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
         let mut items = Vec::new();
         if typed.segments.is_empty() {
             for (name, doc) in Udm::SOURCES {
-                items.push(CompletionItem::new(*name, "module").with_detail(doc.to_string()));
+                items.push(
+                    CompletionItem::new(*name, CompletionKind::Module).with_detail(doc.to_string()),
+                );
             }
         }
         if let Some(message) = udm.members(&typed.segments) {
@@ -311,14 +315,17 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
         .all(|c| c.is_ascii_alphanumeric() || c == '_');
     if at_line_start {
         for s in SECTIONS {
-            items.push(CompletionItem::new(format!("{s}:"), "keyword"));
+            items.push(CompletionItem::new(
+                format!("{s}:"),
+                CompletionKind::Keyword,
+            ));
         }
     }
     for kw in [
         "and", "or", "not", "nocase", "in", "regex", "cidr", "any", "all", "over", "by", "before",
         "after", "if", "of", "true", "false",
     ] {
-        items.push(CompletionItem::new(kw, "keyword"));
+        items.push(CompletionItem::new(kw, CompletionKind::Keyword));
     }
     let mut namespaces: Vec<&str> = functions
         .all()
@@ -327,11 +334,14 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
     namespaces.sort_unstable();
     namespaces.dedup();
     for ns in namespaces {
-        items.push(CompletionItem::new(ns, "module").with_detail("YARA-L function namespace"));
+        items.push(
+            CompletionItem::new(ns, CompletionKind::Module)
+                .with_detail("YARA-L function namespace"),
+        );
     }
     for f in functions.all().filter(|f| f.namespace.is_none()) {
         items.push(
-            CompletionItem::new(f.name.clone(), "function")
+            CompletionItem::new(f.name.clone(), CompletionKind::Function)
                 .with_detail(f.signature.clone())
                 .with_docs(function_markdown(f)),
         );
@@ -342,7 +352,7 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
             .strip_prefix('$')
             .is_some_and(|name| !name.is_empty() && !is_keyword(name));
         if variable && seen.insert(word) {
-            items.push(CompletionItem::new(word, "variable"));
+            items.push(CompletionItem::new(word, CompletionKind::Variable));
         }
     }
     items
@@ -378,7 +388,7 @@ fn enum_values(line: &str) -> Option<Vec<CompletionItem>> {
                 } else {
                     format!("\"{v}\"")
                 };
-                CompletionItem::new(label, "enum").with_detail(name.to_string())
+                CompletionItem::new(label, CompletionKind::Enum).with_detail(name.to_string())
             })
             .collect(),
     )

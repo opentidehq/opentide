@@ -11601,6 +11601,25 @@ esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id
 19..20 operator.pipe
 20..25 keyword
 26..27 number
+== oracles/esql/enrich_no_policy.broken.esql
+esql_parse_error error 0:19-0:21 ES|QL syntax error near `ON`: expected an enrich policy
+esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)
+0..4 keyword
+5..9 type
+10..11 operator.pipe
+12..18 keyword
+19..21 keyword
+== oracles/esql/enrich_with_with.broken.esql
+esql_parse_error error 0:31-0:35 ES|QL syntax error near `with`: `with` is a keyword here; quote a field with that name as `` `with` ``
+esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)
+0..4 keyword
+5..9 type
+10..11 operator.pipe
+12..18 keyword
+19..20 type
+21..23 keyword
+24..25 property
+26..30 keyword
 == oracles/esql/index_no_break_space.esql
 esql_parse_error warning 0:5-0:10 this index name holds a no-break space (U+00A0), which is no white space to Elasticsearch: replace it with a plain space
 esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)
@@ -11618,6 +11637,24 @@ esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id
 12..17 keyword
 18..19 property
 21..23 operator
+== oracles/esql/rename_as.broken.esql
+esql_parse_error error 0:24-0:26 ES|QL syntax error near `as`: `as` is a keyword here; quote a field with that name as `` `as` ``
+esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)
+0..4 keyword
+5..9 type
+10..11 operator.pipe
+12..18 keyword
+19..20 property
+21..23 keyword
+== oracles/esql/rename_quoted_as.esql
+esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)
+0..4 keyword
+5..9 type
+10..11 operator.pipe
+12..18 keyword
+19..20 property
+21..23 keyword
+24..28 property
 == oracles/esql/vertical_tab.broken.esql
 esql_unknown_command error 0:11-0:17 this ES|QL command's name holds a vertical tab (U+000B), which is no white space to Elasticsearch: replace it with a plain space
 esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)

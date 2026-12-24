@@ -56,7 +56,7 @@ print(not validation.failed, validation.report["issues"])
 
 <Tab value="MCP">
 
-```text
+```python
 validation_report(uuid="00000000-0000-4000-8003-000000000001")
 ```
 

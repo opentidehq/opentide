@@ -31,6 +31,13 @@
 # are checked against it.
 "oracle.kql.semantic" = 7 # 9
 
+# Every short query (scripts/engine/oracles/short.py): the queries short.toml writes out.
+"oracle.kql.short" = 272000 # 340750
+"oracle.kuery.short" = 537000 # 671801
+"oracle.lucene.short" = 198000 # 248368
+"oracle.esql.short" = 253000 # 316753
+"oracle.eql.short" = 361000 # 452142
+
 # Lucene regexps (elastic/regexp.py): bodies given a verdict, per Lucene.
 "oracle.regexp" = 16000 # 20061
 

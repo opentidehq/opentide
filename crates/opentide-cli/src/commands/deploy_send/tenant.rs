@@ -178,8 +178,10 @@ impl<R: Ruled> Run<'_, '_, '_, '_, '_, R> {
     }
 
     /// The Sysdig rule of *uuid* that production may have here while no shard
-    /// says so: the one the inflight id record's binding `replaces` (this
-    /// change made the binding's own), else the one it binds.
+    /// says so: the one the inflight id record's binding `replaces`, else the
+    /// one it binds. A binding has a `replaces` then only when this change
+    /// created its own rule: beside one found by its marker, none is recorded
+    /// (#4883).
     fn unwritten_bound(&self, uuid: &str) -> Option<String> {
         if self.platform != opentide_workspace::state::sysdig::PLATFORM {
             return None;
@@ -273,12 +275,9 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
                     .with_shared_with(self.shared_with(uuid, change.as_ref()))
                     .with_record_bound(self.record_bound(uuid))
                     .with_shard_replaces(self.shard_replaces(uuid));
-                match self
-                    .shard_bound(uuid)
-                    .or_else(|| self.unwritten_bound(uuid))
-                {
+                match self.shard_bound(uuid) {
                     Some(id) => request.with_shard_bound(id),
-                    None => request,
+                    None => request.with_unwritten_bound(self.unwritten_bound(uuid)),
                 }
             }
             None => out.request,

@@ -329,7 +329,7 @@ jobs:
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
         with:
-          tools: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.148
+          tools: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.154
       - name: LLVM tools
         run: rustup component add llvm-tools-preview
       - name: The merged corpus

@@ -8,7 +8,7 @@ PowerQuery writes the direction before the key: `-` sorts downwards, and nothing
 
 ## Example
 
-```text
+```s1ql
 event.type = 'Login'
 | group logins = count() by src.process.user
 | sort logins desc

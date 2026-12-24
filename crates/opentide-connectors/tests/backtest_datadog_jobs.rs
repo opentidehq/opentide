@@ -848,6 +848,28 @@ async fn a_signal_page_that_is_cut_keeps_the_pages_before_it_and_the_first_alone
 }
 
 #[tokio::test]
+async fn a_cursor_that_cannot_be_read_is_refused_never_the_last_page() {
+    let stand = Stand::new().await;
+    stand.on("POST", JOBS, answer("job_created")).await;
+    stand.on("GET", JOB, answer("job_completed")).await;
+    let page = serde_json::json!({
+        "data": [],
+        "meta": {"status": "done", "page": {"after": 7}},
+    });
+    stand
+        .on(
+            "GET",
+            SIGNALS,
+            ResponseTemplate::new(200).set_body_json(page),
+        )
+        .await;
+    stand.on("DELETE", JOB, ResponseTemplate::new(204)).await;
+    let error = stand.native(&day()).await.unwrap_err();
+    assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+    assert_fixed(&error);
+}
+
+#[tokio::test]
 async fn signals_that_cannot_be_read_are_refused_never_a_zero() {
     for name in ["signals_no_data", "signals_bad_time"] {
         let stand = Stand::new().await;

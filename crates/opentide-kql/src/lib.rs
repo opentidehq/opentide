@@ -1947,6 +1947,7 @@ mod tests {
     }
 
     use super::*;
+    use opentide_core::CompletionKind;
 
     /// What a stage may follow (#2981, #2983).
     #[test]
@@ -4174,7 +4175,7 @@ mod tests {
             "join options stay available: {items:?}"
         );
         assert!(
-            items.iter().any(|i| i.kind == "table"),
+            items.iter().any(|i| i.kind == CompletionKind::Table),
             "join must still offer tables, got {:?}",
             items
                 .iter()

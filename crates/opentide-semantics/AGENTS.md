@@ -1,0 +1,57 @@
+# opentide-semantics — agent guide
+
+What a detection query means: the formal definition of the detection MIR (#4515, epic #4526),
+[`specs/mir.md`](https://github.com/opentidehq/specifications/blob/main/specs/mir.md), written as
+Verus `spec` functions. The crate `opentide-mir` (#4515), which comes next, is proved against it, and other specifications state their
+theorems with its names. How proofs are written, run and reviewed:
+[`.agents/skills/verus/SKILL.md`](../../.agents/skills/verus/SKILL.md).
+
+## Place
+
+specification, the bottom layer, beside `opentide-spec`: depends only on `vstd`
+(`xtask/layers.toml`). It stays so: a definition that used an implementation's code could change
+with it.
+
+## Where things are
+
+| Module | Holds |
+| --- | --- |
+| `alert` | the entry: `meaning`, `rows`, `runs`, `eval_term`, `eval_pred`, and the alert level |
+| `meaning`, `nodes`, `sequence`, `aggregate`, `keys` | what a plan, predicate and term give |
+| `function`, `test`, `number`, `text`, `value`, `truth` | the functions, tests and values |
+| `env` | traces, environments, runs, scopes, and what stops a row or a run |
+| `module`, `words` | a module, with every default filled in |
+| `part`, `given`, `formed` | the parts of a module: `position`, `well_formed` (every name a term reads is given), `admits`, `extends` |
+| `spent`, `unfilled`, `strict` | the theorem that an empty position is strict: `position_is_strict` (M7) |
+| `each`, `backed`, `filled`, `brought`, `provenance` | the sources whose events may stand behind a plan's rows, `provenance`, and the theorem that no others do, `provenance_is_right` (M5) |
+| `missing` | what happens to a filter's row when a tested value is missing, `missing_in_place`, and the theorem that it does, `missing_in_place_is_right` (M8) |
+| `demand`, `lineage` | which columns a part asks of a row, `asks`; what a plan asks of its inputs, `need`, and so of its sources, `agree` (M6) |
+| `equation`, `reading`, `near`, `depends`, `smaller` | the proof that a plan gives the same in two runs whose sources agree: one equation for each node, its terms, and the induction |
+| `heeds`, `owned`, `kept_columns`, `merged_near`, `nodes_near`, `groups_near`, `windows_near`, `joins_near` | what the induction rests on: a term reads only the columns it asks for, and each node gives the same, in some columns, from tables that are the same in what `need` says |
+| `sources`, `alerts_near`, `alerts_alike` | the same from a trace to its alerts: what a plan asks of the events of a source, `asks_source`; what each part of a rule makes of rows that are near; and `module_asks`, with the theorem that two traces that agree on it have the same `meaning` (`lemma_reads`) |
+| `followed` | what a plan asks of its sources one step at a time, so that a program finds it by going through each plan once |
+| `traced` | `lineage`, `decides` and `reads` as sets of what is taken of each source, and M6 of them (`reads_is_right`, `reads_is_all`, `lineage_is_right`, `decides_is_right`) |
+| `grammar`, `json`, `form`, `canonical`, `ordered` | the JSON a text writes, the module it is, its canonical form and the order of names in it |
+| `defaults`, `address`, `explained` | defaults that are words, addresses as text, and whether a module says why its values are open |
+| `written`, `kept`, `still`, `alike`, `records`, `same` and the `same_*` modules | the theorems of the JSON form: what is written reads back (M2), a canonical form is its own and means the same module (M4) |
+| `spelled`, `stood` | what an evaluator is proved with: a term made of several parts as an equation over them, and that tied keys are one |
+
+## Invariants
+
+- Specifications and lemmas only: no `exec` function, `assume`, `admit` or `external_body`.
+- `specs/mir.md` decides. Each definition quotes the sentences it writes down; where the text is
+  wrong or silent, change the text first, with a fixture, and then the definition.
+- What a term, a predicate and a plan give (`meaning`), the nodes and `sequence`, `test`, `call` and
+  `column` are `#[verifier::opaque_outside_module]`: a proof elsewhere names with `reveal(..)` each
+  one it opens. Don't leave them open and `hide(..)` them instead: each `hide` of a proof makes it
+  dearer, and the lists of 30 this crate had cost a proof 10 to 30 s. A proof about a plan node
+  starts from its equation in `equation`, not from `table`.
+- A function whose definition nobody has written yet (a regular expression dialect, a time zone, a
+  hash, a double's arithmetic) is `uninterp`, and its doc comment says what it stands for.
+
+## Test
+
+```bash
+cargo xtask verify -p opentide-semantics
+cargo clippy -p opentide-semantics --all-targets -- -D warnings
+```

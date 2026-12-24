@@ -899,10 +899,25 @@ fn fuzziness(
     out: &mut Vec<Diagnostic>,
 ) {
     let source = cx.source;
-    if ancestors.last().is_some_and(|p| p.kind() == K::RegexpQuery) {
+    // QueryParser reads neither's `~`, whatever follows it: `a*~x` runs on Elasticsearch 9.5.5.
+    let ignored = match ancestors.last() {
+        Some(p) if p.kind() == K::RegexpQuery => Some(
+            "Lucene ignores a `~` after a regular expression: only what matches `/.../` is found",
+        ),
+        Some(p)
+            if p.term()
+                .is_some_and(|term| matches!(term.kind(), K::Star | K::WildcardTerm)) =>
+        {
+            Some(
+                "Lucene ignores a `~` after a wildcard term: only what matches the wildcard is found",
+            )
+        }
+        _ => None,
+    };
+    if let Some(message) = ignored {
         out.push(Diagnostic::warning(
             codes::LUCENE_FUZZY,
-            "Lucene ignores a `~` after a regular expression: only what matches `/.../` is found",
+            message,
             cx.range(node.span()),
         ));
         return;

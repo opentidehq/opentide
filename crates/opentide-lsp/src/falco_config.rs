@@ -26,7 +26,9 @@ use std::path::Path;
 
 use opentide_analysis::sysdig_falco::diagnostics as file_diagnostics;
 use opentide_core::sysdig::Tenants;
-use opentide_core::{ByteSpan, CompletionItem, Diagnostic, Severity, span_to_range};
+use opentide_core::{
+    ByteSpan, CompletionItem, CompletionKind, Diagnostic, Severity, span_to_range,
+};
 use opentide_schema::configuration::checks::{MOVED_FALCO_FILE_MESSAGE, configured_sysdig_tenants};
 use opentide_workspace::MemoryFs;
 use opentide_workspace::config;
@@ -328,7 +330,7 @@ pub(crate) fn completions(text: &str, offset: usize) -> Option<Vec<CompletionIte
                     }
                     None => format!("\"{escaped}\""),
                 };
-                CompletionItem::new(tenant, "value")
+                CompletionItem::new(tenant, CompletionKind::Value)
                     .with_detail("Sysdig tenant")
                     .with_insert_text(insert)
             })

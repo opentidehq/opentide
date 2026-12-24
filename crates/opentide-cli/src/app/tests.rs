@@ -362,8 +362,10 @@ fn framework_logging_never_writes_stdout_and_follows_the_mode() {
                     "Registry loaded · path: x",
                 )
             };
-            assert!(result.stderr.contains(warned), "{line}: {}", result.stderr);
-            assert_eq!(result.stderr.contains(loaded), debug, "{line}");
+            // The same words with colours or without.
+            let stderr = anstream::adapter::strip_str(&result.stderr).to_string();
+            assert!(stderr.contains(warned), "{line}: {}", result.stderr);
+            assert_eq!(stderr.contains(loaded), debug, "{line}");
         }
     }
     let quiet = ran("--quiet x", &[], false, |_, _, _| {

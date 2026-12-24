@@ -1,0 +1,1 @@
+- **HarfangLab checks read exactly what deploy sends.** `validate` and the editor check the Sigma rule and decomposed YARA rule deploy writes, built by the same code. A YARA rule name too long once written is now reported ([#4757](https://github.com/opentidehq/opentide/issues/4757)).

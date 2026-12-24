@@ -6,7 +6,7 @@ Exit 3, as `failure.code`. Each record in the document says what happened to its
 
 ## Example
 
-```text
+```bash
 opentide share push
 ```
 
