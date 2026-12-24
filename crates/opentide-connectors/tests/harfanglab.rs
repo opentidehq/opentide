@@ -324,7 +324,7 @@ fn telemetry_searches_read_their_rows(run: Run<'_>) {
         first.warnings,
         [
             "HarfangLab did not list the processes telemetry's filters on hl: process_name, \
-             commandline, image_name, parent_name could not be confirmed, and \
+             commandline__exact, image_name, parent_name could not be confirmed, and \
              HarfangLab answers rows unfiltered by a filter it does not know"
         ]
     );
