@@ -274,11 +274,15 @@ impl Scanned {
 /// Proved (`scans_ok`): every scan starts on a backtick, is non-empty and
 /// ends inside the text, both ends on char boundaries, and each starts at or
 /// after the end of the one before; a call ends on a backtick too and its
-/// name lies between its backticks.
+/// name lies between its backticks. And none is missed (`scans_are`): they are
+/// those of the reference scan `calls_from`, in its order, each a call with
+/// the name and the arguments [`read_call`] reads between its backticks, or
+/// malformed when it reads none there.
 #[must_use]
 #[verus_spec(out =>
     ensures
         scans_ok(text.spec_bytes(), out@),
+        scans_are(text.spec_bytes(), out@, calls_from(text.spec_bytes(), 0, false)),
 )]
 pub fn calls(text: &str) -> Vec<Scanned> {
     let bytes = text.as_bytes();
@@ -292,6 +296,8 @@ pub fn calls(text: &str) -> Vec<Scanned> {
     )]
     let tick = [b'`'];
     proof! { assert(tick@ =~= seq![96u8]); }
+    proof_decl! { let ghost mut done = Seq::<Placed>::empty(); }
+    proof! { assert(done + calls_from(bytes@, 0, false) =~= calls_from(bytes@, 0, false)); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             at <= bytes@.len(),
@@ -300,11 +306,20 @@ pub fn calls(text: &str) -> Vec<Scanned> {
             bytes@ == text.spec_bytes(),
             scans_ok(bytes@, out@),
             ends_by(out@, at as int),
+            scans_are(bytes@, out@, done),
+            calls_from(bytes@, 0, false) == done + calls_from(bytes@, at as int, quoted),
         decreases bytes@.len() - at,
     ))]
     while at < bytes.len() {
         let byte = bytes[at];
         if byte == b'\\' {
+            proof! {
+                assert(calls_from(bytes@, at + 2, quoted) == calls_from(
+                    bytes@,
+                    if at + 2 < bytes@.len() { at + 2 } else { bytes@.len() as int },
+                    quoted,
+                ));
+            }
             // Two bytes on, or to the end.
             at = if bytes.len() - at > 1 {
                 at + 2
@@ -322,6 +337,7 @@ pub fn calls(text: &str) -> Vec<Scanned> {
                     reason = "Verus does not read byte-string literals"
                 )]
                 let ticks = [b'`', b'`', b'`'];
+                proof! { assert(ticks@ =~= seq![96u8, 96u8, 96u8]); }
                 at = match find_from(bytes, at + 3, ticks.as_slice()) {
                     Some(end) => end + 3,
                     None => bytes.len(),
@@ -329,6 +345,12 @@ pub fn calls(text: &str) -> Vec<Scanned> {
             } else if let Some(close) = closing_backtick(bytes, at + 1) {
                 proof! { lemma_backticks(bytes@, at as int, close as int); }
                 out.push(call_at(text, at, close));
+                proof! {
+                    let one: Placed = (at as int, close + 1, true);
+                    let rest = calls_from(bytes@, close + 1, false);
+                    assert(done + (seq![one] + rest) =~= done.push(one) + rest);
+                    done = done.push(one);
+                }
                 at = close + 1;
             } else if let Some(close) = find_from(bytes, at + 1, tick.as_slice()) {
                 // A quote in the call that is never closed hides its closing
@@ -344,6 +366,12 @@ pub fn calls(text: &str) -> Vec<Scanned> {
                     },
                     message: "the call's quotes are not balanced".to_owned(),
                 });
+                proof! {
+                    let one: Placed = (at as int, close + 1, false);
+                    let rest = calls_from(bytes@, close + 1, false);
+                    assert(done + (seq![one] + rest) =~= done.push(one) + rest);
+                    done = done.push(one);
+                }
                 at = close + 1;
             } else {
                 proof! {
@@ -357,12 +385,19 @@ pub fn calls(text: &str) -> Vec<Scanned> {
                     },
                     message: "this backtick is never closed".to_owned(),
                 });
+                proof! {
+                    let one: Placed = (at as int, bytes@.len() as int, false);
+                    let rest = calls_from(bytes@, bytes@.len() as int, false);
+                    assert(done + seq![one] =~= done.push(one) + rest);
+                    done = done.push(one);
+                }
                 at = bytes.len();
             }
         } else {
             at += 1;
         }
     }
+    proof! { assert(done + calls_from(bytes@, at as int, quoted) =~= done); }
     out
 }
 
@@ -371,20 +406,41 @@ pub fn calls(text: &str) -> Vec<Scanned> {
 #[verus_spec(r =>
     requires
         from <= bytes@.len(),
+        needle@.len() > 0,
     ensures
         r is Some ==> from <= r->Some_0 && occurs_at(bytes@, needle@, r->Some_0 as int),
+        (r is Some) == (next_of(bytes@, needle@, from as int) is Some),
+        r is Some ==> next_of(bytes@, needle@, from as int) == Some(r->Some_0 as int),
 )]
 #[expect(clippy::manual_map, reason = "the proof steps sit in the arm")]
 fn find_from(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
     let rest = vstd::slice::slice_subrange(bytes, from, bytes.len());
-    match crate::datasets::find(rest, needle) {
-        Some(k) => {
-            proof! {
-                assert(rest@ == bytes@.subrange(from as int, bytes@.len() as int));
-                assert(bytes@.subrange(from + k, from + k + needle@.len()) =~= rest@.subrange(k as int, k + needle@.len()));
-            }
-            Some(from + k)
+    let found = crate::datasets::find(rest, needle);
+    proof! {
+        assert(rest@ == bytes@.subrange(from as int, bytes@.len() as int));
+        // An occurrence in the rest is one in the text, `from` bytes on.
+        assert forall|j: int| from <= j && #[trigger] occurs_at(bytes@, needle@, j) implies occurs_at(
+            rest@,
+            needle@,
+            j - from,
+        ) by {
+            assert(bytes@.subrange(j, j + needle@.len()) =~= rest@.subrange(
+                j - from,
+                j - from + needle@.len(),
+            ));
         }
+        if let Some(k) = found {
+            assert(bytes@.subrange(from + k, from + k + needle@.len()) =~= rest@.subrange(
+                k as int,
+                k + needle@.len(),
+            ));
+            lemma_next_of(bytes@, needle@, from as int, Some(from + k));
+        } else {
+            lemma_next_of(bytes@, needle@, from as int, None);
+        }
+    }
+    match found {
+        Some(k) => Some(from + k),
         None => None,
     }
 }
@@ -396,6 +452,8 @@ fn find_from(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
         from <= bytes@.len(),
     ensures
         r is Some ==> from <= r->Some_0 < bytes@.len() && bytes@[r->Some_0 as int] == 96u8,
+        (r is Some) == (closing_from(bytes@, from as int, false) is Some),
+        r is Some ==> closing_from(bytes@, from as int, false) == Some(r->Some_0 as int),
 )]
 fn closing_backtick(bytes: &[u8], from: usize) -> Option<usize> {
     let mut quoted = false;
@@ -403,11 +461,19 @@ fn closing_backtick(bytes: &[u8], from: usize) -> Option<usize> {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             from <= at <= bytes@.len(),
+            closing_from(bytes@, from as int, false) == closing_from(bytes@, at as int, quoted),
         decreases bytes@.len() - at,
     ))]
     while at < bytes.len() {
         let byte = bytes[at];
         if byte == b'\\' {
+            proof! {
+                assert(closing_from(bytes@, at + 2, quoted) == closing_from(
+                    bytes@,
+                    if at + 2 < bytes@.len() { at + 2 } else { bytes@.len() as int },
+                    quoted,
+                ));
+            }
             // Two bytes on, or to the end.
             at = if bytes.len() - at > 1 {
                 at + 2
@@ -440,13 +506,17 @@ struct Read {
 /// The name and arguments of the call whose backticks hold `inner`, or what
 /// is wrong with it. Trusted (docs/internal/proofs.md): the trimming, the
 /// name's end and the argument split read characters, which Verus has no
-/// reading of. Its one claim is that the name lies in `inner`, after `lead`
-/// bytes.
+/// reading of. It claims that the name lies in `inner`, after `lead` bytes,
+/// and that what it reads is a function of the text (`read_of`).
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r is Ok ==> r->Ok_0.lead + vstd::utf8::encode_utf8(r->Ok_0.name@).len()
             <= inner.spec_bytes().len(),
+        r is Err ==> read_of(inner.spec_bytes()) is None,
+        r is Ok ==> read_of(inner.spec_bytes()) == Some(
+            (r->Ok_0.lead as int, r->Ok_0.name@, texts(r->Ok_0.args@)),
+        ),
 )]
 fn read_call(inner: &str) -> Result<Read, &'static str> {
     let lead = inner.len() - inner.trim_start().len();
@@ -490,6 +560,7 @@ fn read_call(inner: &str) -> Result<Read, &'static str> {
         scan_start(r) == open,
         scan_end(r) == close + 1,
         scan_ok(text.spec_bytes(), r),
+        scan_is(text.spec_bytes(), r, (open as int, close + 1, true)),
 )]
 fn call_at(text: &str, open: usize, close: usize) -> Scanned {
     proof! {
@@ -2351,6 +2422,140 @@ pub open spec fn scans_ok(bytes: Seq<u8>, v: Seq<Scanned>) -> bool {
 /// Every scan ends at or before `at`.
 pub open spec fn ends_by(v: Seq<Scanned>, at: int) -> bool {
     forall|i: int| 0 <= i < v.len() ==> scan_end(#[trigger] v[i]) <= at
+}
+
+/// The first place at or after `from` where `needle` occurs.
+pub open spec fn next_of(bytes: Seq<u8>, needle: Seq<u8>, from: int) -> Option<int>
+    decreases bytes.len() - from,
+{
+    if from >= bytes.len() {
+        None
+    } else if occurs_at(bytes, needle, from) {
+        Some(from)
+    } else {
+        next_of(bytes, needle, from + 1)
+    }
+}
+
+/// `next_of` is the leftmost occurrence.
+proof fn lemma_next_of(bytes: Seq<u8>, needle: Seq<u8>, from: int, found: Option<int>)
+    requires
+        0 <= from,
+        needle.len() > 0,
+        match found {
+            Some(k) => from <= k && occurs_at(bytes, needle, k) && forall|j: int|
+                from <= j < k ==> !#[trigger] occurs_at(bytes, needle, j),
+            None => forall|j: int| from <= j ==> !#[trigger] occurs_at(bytes, needle, j),
+        },
+    ensures
+        next_of(bytes, needle, from) == found,
+    decreases bytes.len() - from,
+{
+    if from < bytes.len() && !occurs_at(bytes, needle, from) {
+        lemma_next_of(bytes, needle, from + 1, found);
+    }
+}
+
+/// How many bytes are left from `at`, none past the end (an escape at the end
+/// steps over it).
+pub open spec fn left(bytes: Seq<u8>, at: int) -> int {
+    if at < bytes.len() {
+        bytes.len() - at
+    } else {
+        0
+    }
+}
+
+/// The backtick that closes a call, read from `at` (`quoted`: inside a
+/// double-quoted argument): the first outside quotes, a backslash escaping the
+/// byte after it.
+pub open spec fn closing_from(bytes: Seq<u8>, at: int, quoted: bool) -> Option<int>
+    decreases left(bytes, at),
+{
+    if at < 0 || at >= bytes.len() {
+        None
+    } else if bytes[at] == 92u8 {
+        closing_from(bytes, at + 2, quoted)
+    } else if bytes[at] == 34u8 {
+        closing_from(bytes, at + 1, !quoted)
+    } else if bytes[at] == 96u8 && !quoted {
+        Some(at)
+    } else {
+        closing_from(bytes, at + 1, quoted)
+    }
+}
+
+/// Where the reference scan places something: its first byte, one past its
+/// last, and whether a backtick closes it as a call's.
+pub type Placed = (int, int, bool);
+
+/// The reference scan of `calls`, from `at` (`quoted`: inside a double-quoted
+/// value). A backslash escapes the byte after it; three backticks outside a
+/// quoted value open a comment, to the next three or the end; any other
+/// backtick there opens a call, to its closing one (`closing_from`), else, not
+/// closed as a call, to the next backtick of any kind, else to the end.
+pub open spec fn calls_from(bytes: Seq<u8>, at: int, quoted: bool) -> Seq<Placed>
+    decreases left(bytes, at),
+{
+    if at < 0 || at >= bytes.len() {
+        Seq::empty()
+    } else if bytes[at] == 92u8 {
+        calls_from(bytes, at + 2, quoted)
+    } else if bytes[at] == 34u8 {
+        calls_from(bytes, at + 1, !quoted)
+    } else if bytes[at] != 96u8 || quoted {
+        calls_from(bytes, at + 1, quoted)
+    } else if at + 2 < bytes.len() && bytes[at + 1] == 96u8 && bytes[at + 2] == 96u8 {
+        match next_of(bytes, seq![96u8, 96u8, 96u8], at + 3) {
+            Some(end) if end > at => calls_from(bytes, end + 3, quoted),
+            _ => Seq::empty(),
+        }
+    } else {
+        match closing_from(bytes, at + 1, false) {
+            Some(close) if close > at => seq![(at, close + 1, true)] + calls_from(
+                bytes,
+                close + 1,
+                quoted,
+            ),
+            _ => match next_of(bytes, seq![96u8], at + 1) {
+                Some(close) if close > at => seq![(at, close + 1, false)] + calls_from(
+                    bytes,
+                    close + 1,
+                    quoted,
+                ),
+                _ => seq![(at, bytes.len() as int, false)],
+            },
+        }
+    }
+}
+
+/// What `read_call` reads in the bytes between a call's backticks: the white
+/// space before the name, the name and the arguments, or nothing.
+pub uninterp spec fn read_of(inner: Seq<u8>) -> Option<(int, Seq<char>, Seq<Seq<char>>)>;
+
+/// The strings as char sequences.
+pub open spec fn texts(v: Seq<String>) -> Seq<Seq<char>> {
+    Seq::new(v.len(), |i: int| v[i]@)
+}
+
+/// `s` is what the reference scan placed at `p`: a call when a backtick closes
+/// it and `read_call` reads one there, with that name and those arguments,
+/// else malformed.
+pub open spec fn scan_is(bytes: Seq<u8>, s: Scanned, p: Placed) -> bool {
+    &&& scan_start(s) == p.0
+    &&& scan_end(s) == p.1
+    &&& match s {
+        Scanned::Call(call) => p.2 && read_of(bytes.subrange(p.0 + 1, p.1 - 1)) == Some(
+            (call.name_span.start - p.0 - 1, call.name@, texts(call.args@)),
+        ),
+        Scanned::Malformed { .. } => p.2 ==> read_of(bytes.subrange(p.0 + 1, p.1 - 1)) is None,
+    }
+}
+
+/// The scans are the reference's, one for one and in order.
+pub open spec fn scans_are(bytes: Seq<u8>, v: Seq<Scanned>, placed: Seq<Placed>) -> bool {
+    &&& v.len() == placed.len()
+    &&& forall|i: int| 0 <= i < v.len() ==> scan_is(bytes, #[trigger] v[i], placed[i])
 }
 
 /// Two backticks of a text of valid UTF-8 are char boundaries, and so are the
