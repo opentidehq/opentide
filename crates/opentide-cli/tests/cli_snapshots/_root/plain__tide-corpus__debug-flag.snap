@@ -14,7 +14,7 @@ platforms  Microsoft Sentinel          enabled · deploy, validate, query, exclu
            CrowdStrike Falcon          enabled · deploy, query
            HarfangLab                  enabled · deploy, query
            Carbon Black Cloud          enabled · deploy, validate, query, exclusions
-           Elastic Security            enabled · deploy, validate, query
+           Elastic Security            enabled · deploy, validate, query, exclusions
            Sysdig Secure               enabled · deploy
            Bitdefender GravityZone     disabled · deploy
            Graylog                     disabled · deploy, validate, query, exclusions

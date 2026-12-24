@@ -205,7 +205,7 @@ capability there, not in a list of names.
 | `crowdstrike` | CrowdStrike Falcon | ✅ | — | `supported: false` | CQL | CQL | available (replayed) | no (target: inline) |
 | `harfanglab` | HarfangLab | ✅ | — | `supported: false` | YARA (HarfangLab profile; `.yar`, `.yara`), Sigma (HarfangLab dialect; `.sigma`, `.yml`, `.yaml`) | telemetry search | no | no (target: inline) |
 | `carbon_black_cloud` | Carbon Black Cloud | ✅ | — | ✅ | Lucene (Carbon Black dialect) | Lucene | available (estimated) | available (inline) |
-| `elastic` | Elastic Security | ✅ | ✅ | ✅ | ES\|QL, EQL, Kibana KQL, Lucene | ES\|QL, EQL, Kibana KQL, Lucene | available (native) | no (target: inline) |
+| `elastic` | Elastic Security | ✅ | ✅ | ✅ | ES\|QL, EQL, Kibana KQL, Lucene | ES\|QL, EQL, Kibana KQL, Lucene | available (native) | available (inline) |
 | `sysdig` | Sysdig Secure | ✅ | ✅ | `supported: false` | Falco | — | no | no (target: native) |
 | `bitdefender` | Bitdefender GravityZone | ✅ | ✅ | `supported: false` | YARA (Bitdefender profile; `.yar`, `.yara`) | — | no | no |
 | `graylog` | Graylog | ✅ | ✅ | ✅ | Lucene (Graylog dialect) | Lucene | available (replayed) | available (inline) |
@@ -213,7 +213,7 @@ capability there, not in a list of names.
 | `google_secops` | Google Security Operations | ✅ | ✅ | ✅ | YARA-L 2.0 (`.yaral`, `.yl2`) | YARA-L 2.0 | available (native) | no (target: inline) |
 | `datadog` | Datadog Cloud SIEM | ✅ | ✅ | ✅ | Datadog search syntax (`.datadog`) | Datadog search syntax (Logs Search) | available (estimated) | available (inline) |
 
-All 14 deploy; 10 have a tenant check, 14 an offline engine, 12 `opentide query`, 11 `opentide backtest` (0 pending). 6 compile exclusions (7 pending, 1 takes none). A check a platform
+All 14 deploy; 10 have a tenant check, 14 an offline engine, 12 `opentide query`, 11 `opentide backtest` (0 pending). 7 compile exclusions (6 pending, 1 takes none). A check a platform
 does not have is `supported: false`, never a fake pass. **Exclusions** is the registry's `exclusions`: an entry
 that applies on a platform that does not compile them (pending or none) is `exclusion_unsupported`, never dropped.
 HarfangLab's mode is its Sigma rules' (YARA rules take none), Elastic's every rule's but `machine_learning`.

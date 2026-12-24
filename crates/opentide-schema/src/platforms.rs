@@ -624,7 +624,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["esql", "eql", "kuery", "lucene"],
             query_file_suffixes: &["esql", "eql", "kuery", "lucene"],
             backtest: BacktestSupport::Available(Fidelity::Native),
-            exclusions: ExclusionSupport::Pending(ExclusionMode::Inline),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
         Platform {
             id: "sysdig",

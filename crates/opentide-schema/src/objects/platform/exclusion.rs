@@ -722,6 +722,8 @@ pub(crate) fn field_fault(platform: &str, condition: &Condition) -> Option<Strin
         _ if is_kql(platform) => ("a KQL", is_kql_field(field)),
         "splunk" => ("an SPL", is_spl_field(field)),
         "graylog" | "carbon_black_cloud" => ("a Lucene", is_lucene_field(field)),
+        // One form for the ES|QL text and the `filters` of the other rules.
+        "elastic" => ("an ES|QL", is_esql_field(field)),
         "datadog" => {
             if matches!(condition.operator, Operator::Cidr(_)) && !field.starts_with('@') {
                 return Some(format!(
@@ -750,6 +752,16 @@ fn is_lucene_field(field: &str) -> bool {
         && field
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '@' | '-'))
+}
+
+/// `[A-Za-z_@][\w@]*(\.[A-Za-z_@][\w@]*)*`.
+fn is_esql_field(field: &str) -> bool {
+    field.split('.').all(|part| {
+        part.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '_' | '@'))
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '@'))
+    })
 }
 
 /// `@?[A-Za-z_][\w-]*(\.[\w-]+)*`: a tag, or an `@` attribute.

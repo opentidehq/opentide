@@ -8,7 +8,7 @@
     reason = "a golden file that does not read fails the test"
 )]
 
-use opentide_compile::exclusions::compile_written;
+use opentide_compile::exclusions::{Finding, Target, compile_written};
 use opentide_compile::json::Json;
 use opentide_schema::platforms::PlatformId;
 
@@ -18,6 +18,7 @@ const SPLUNK: &str = include_str!("fixtures/exclusions/splunk.yaml");
 const GRAYLOG: &str = include_str!("fixtures/exclusions/graylog.yaml");
 const CARBON_BLACK: &str = include_str!("fixtures/exclusions/carbon_black_cloud.yaml");
 const DATADOG: &str = include_str!("fixtures/exclusions/datadog.yaml");
+const ELASTIC: &str = include_str!("fixtures/exclusions/elastic.yaml");
 
 fn text<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(serde_json::Value::as_str)
@@ -31,50 +32,113 @@ fn mismatches(file: &str, platform: PlatformId, cases: usize) -> Vec<String> {
     let base = text(&goldens, "base").unwrap();
     let written = goldens["cases"].as_array().unwrap();
     assert_eq!(written.len(), cases, "{}", platform.as_str());
-    let date = jiff::civil::date(2026, 12, 23);
     written
         .iter()
         .filter_map(|case| {
-            let mut entries = case["exclusions"].clone();
-            // A golden lists its entries in composition order, which is name
-            // order.
-            let names: Vec<&str> = entries
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|entry| entry["name"].as_str().unwrap())
-                .collect();
-            assert!(names.is_sorted(), "{}: {names:?}", platform.as_str());
-            // A golden entry holds what compiles: every entry also has these.
-            for entry in entries.as_array_mut().unwrap() {
-                entry["reason"] = "r".into();
-                entry["owner"] = "o".into();
-            }
-            let entries = Json::from(&entries);
-            let found = compile_written(base, Some(&entries), platform, "contoso", date);
+            let found = compiled(case, platform, base, platform.into());
             let expected = match (text(case, "compiled"), text(case, "refused")) {
                 (Some(compiled), None) => Ok(compiled.to_owned()),
                 (None, Some(code)) => Err(vec![code.to_owned()]),
                 _ => panic!("a case has `compiled` or `refused`: {case}"),
             };
-            // A golden names the code once; the compiler reports each entry.
-            let found = found.map_err(|findings| {
-                let mut codes: Vec<String> = findings
-                    .iter()
-                    .map(|finding| finding.code.to_owned())
-                    .collect();
-                codes.dedup();
-                codes
-            });
-            (found != expected).then(|| {
-                format!(
-                    "{}/{}:\n  expected {expected:?}\n  found    {found:?}",
-                    platform.as_str(),
-                    case["name"]
-                )
-            })
+            (found != expected).then(|| mismatch(platform, case, &expected, &found))
         })
         .collect()
+}
+
+fn mismatch<T: std::fmt::Debug>(
+    platform: PlatformId,
+    case: &serde_json::Value,
+    expected: &T,
+    found: &T,
+) -> String {
+    format!(
+        "{}/{}:\n  expected {expected:?}\n  found    {found:?}",
+        platform.as_str(),
+        case["name"]
+    )
+}
+
+/// What `case` compiles to on `base`, or the codes that refuse it.
+fn compiled(
+    case: &serde_json::Value,
+    platform: PlatformId,
+    base: &str,
+    target: Target,
+) -> Result<String, Vec<String>> {
+    let mut entries = case["exclusions"].clone();
+    // A golden lists its entries in composition order, which is name order.
+    let names: Vec<&str> = entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    assert!(names.is_sorted(), "{}: {names:?}", platform.as_str());
+    // A golden entry holds what compiles: every entry also has these.
+    for entry in entries.as_array_mut().unwrap() {
+        entry["reason"] = "r".into();
+        entry["owner"] = "o".into();
+    }
+    let entries = Json::from(&entries);
+    let date = jiff::civil::date(2026, 12, 23);
+    // A golden names the code once; the compiler reports each entry.
+    compile_written(base, Some(&entries), target, "contoso", date).map_err(
+        |findings: Vec<Finding>| {
+            let mut codes: Vec<String> = findings
+                .iter()
+                .map(|finding| finding.code.to_owned())
+                .collect();
+            codes.dedup();
+            codes
+        },
+    )
+}
+
+/// Elastic's goldens are by the part of the body an entry goes into: the
+/// `filters` of a rule (no `part`), an `esql` rule's query, or none
+/// (`machine_learning`).
+#[test]
+fn elastic_goldens() {
+    let document = opentide_schema::node::load(ELASTIC).unwrap();
+    let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
+    assert_eq!(text(&goldens, "platform"), Some("elastic"));
+    let cases = goldens["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 32);
+    let elastic = PlatformId::Elastic;
+    let found: Vec<String> = cases
+        .iter()
+        .filter_map(|case| {
+            let refused = text(case, "refused").map(|code| vec![code.to_owned()]);
+            let (base, target) = match text(case, "part") {
+                None => ("", Target::elastic_filters()),
+                Some("esql") => (text(case, "base").unwrap(), elastic.into()),
+                Some(kind) => {
+                    let block = Json::object([("type", Json::str(kind))]);
+                    ("", Target::of(elastic, Some(&block)))
+                }
+            };
+            let found = compiled(case, elastic, base, target);
+            let expected = match refused {
+                Some(codes) => Err(codes),
+                None if target.is_filters() => {
+                    // The deployed `filters`: the base's, then the one filter.
+                    let mut filters = case["base"].as_array().unwrap().clone();
+                    filters.push(case["compiled"].as_array().unwrap().last().unwrap().clone());
+                    assert_eq!(filters, *case["compiled"].as_array().unwrap(), "{case}");
+                    let found = found
+                        .clone()
+                        .map(|filter| serde_json::from_str::<serde_json::Value>(&filter).unwrap());
+                    let filter = filters.pop().unwrap();
+                    return (found.as_ref() != Ok(&filter))
+                        .then(|| mismatch(elastic, case, &Ok(filter), &found));
+                }
+                None => Ok(text(case, "compiled").unwrap().to_owned()),
+            };
+            (found != expected).then(|| mismatch(elastic, case, &expected, &found))
+        })
+        .collect();
+    assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
 #[test]
@@ -152,6 +216,22 @@ fn compiled_cases(file: &str) -> Vec<String> {
         .iter()
         .filter_map(|case| case.get("compiled")?.as_str().map(str::to_owned))
         .collect()
+}
+
+/// Each compiled ES|QL query passes its check (#4461).
+#[test]
+fn every_compiled_esql_golden_passes_its_check() {
+    let compiled = compiled_cases(ELASTIC);
+    assert_eq!(compiled.len(), 14);
+    for query in compiled {
+        let errors: Vec<String> = opentide_esql::analyze(&query)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.severity == opentide_core::Severity::Error)
+            .map(|d| d.message)
+            .collect();
+        assert!(errors.is_empty(), "{query}: {errors:?}");
+    }
 }
 
 /// Each compiled search passes the SPL check (#4459).

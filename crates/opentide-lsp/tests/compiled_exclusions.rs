@@ -447,3 +447,58 @@ fn datadog_shows_every_query_with_its_entries() {
         ]
     );
 }
+
+/// An Elastic rule's variants show the filter its entries add; an `esql`
+/// rule's show the query with them.
+#[test]
+fn elastic_shows_its_filter_or_its_esql() {
+    let entries = format!(
+        "    exclusions:\n{}",
+        entry("fine", "alpha", "match: [{field: host.name, is: b}]"),
+    );
+    for (name, block, expected) in [
+        (
+            "elastic-filter",
+            "    type: query\n    query: 'a: b'\n",
+            [
+                r#"{"meta":{"alias":"opentide exclusions","disabled":false,"negate":true,"type":"custom"},"query":{"bool":{"should":[{"bool":{"filter":[{"term":{"host.name":{"value":"b","case_insensitive":true}}}]}}],"minimum_should_match":1}}}"#,
+                "a: b",
+            ],
+        ),
+        (
+            "elastic-esql",
+            "    type: esql\n    query: FROM logs-*\n",
+            [
+                "FROM logs-*\n| WHERE NOT COALESCE((TO_LOWER(TO_STRING(host.name)) == \"b\"), false)",
+                "FROM logs-*",
+            ],
+        ),
+    ] {
+        let text = format!(
+            "name: A\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\nconfigurations:\n  \
+             elastic:\n    status: PRODUCTION\n{block}{entries}"
+        );
+        let fixture = Fixture::new(name, &text);
+        std::fs::write(
+            fixture
+                .root
+                .join(".opentide/configurations/platforms/elastic.toml"),
+            TENANTS,
+        )
+        .unwrap();
+        let mut lsp = fixture.start();
+        let published = open(&mut lsp, &fixture.rule(), "opentide-yaml", &text);
+        assert!(exclusion(&published).is_empty(), "{published:?}");
+        let answer = lsp.request(
+            "opentide/compiledExclusions",
+            json!({ "uri": file_uri(&fixture.rule()), "platform": "elastic" }),
+        );
+        let compiled: Vec<&str> = answer["result"]["variants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|variant| variant["compiled"].as_str().unwrap())
+            .collect();
+        assert_eq!(compiled, expected, "{name}");
+    }
+}

@@ -620,7 +620,10 @@ pub fn compiled_block(
     );
     let variants = bases
         .iter()
-        .map(|base| compiler::variants(base, &own, &shared, platform, &tenants, context.today))
+        .map(|base| {
+            let target = compiler::Target::of(platform, Some(&block));
+            compiler::variants(base, &own, &shared, target, &tenants, context.today)
+        })
         .reduce(joined)?;
     Some(CompiledBlock {
         base: bases.join("\n"),
@@ -808,6 +811,7 @@ pub(super) fn compiled_issues(
                 .file(subject.path)
                 .at(path)
         };
+        let target = compiler::Target::of(platform, Some(&Json::from_node(block)));
         let declared = filters::declared_lets(&compiled.base);
         let mut always = Vec::new();
         for Entry { index, exclusion } in &compiled.entries {
@@ -823,7 +827,7 @@ pub(super) fn compiled_issues(
             if let Some((code, fault)) = exclusion
                 .raw
                 .as_deref()
-                .and_then(|raw| compiler::raw_fault(platform, raw))
+                .and_then(|raw| compiler::raw_fault(target, raw))
             {
                 always.push(diagnostic(
                     code,

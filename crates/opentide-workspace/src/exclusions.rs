@@ -24,6 +24,8 @@ use opentide_schema::platforms::{self, ExclusionSupport, PlatformId};
 use crate::validate::exclusions::{let_faults, let_literal};
 
 mod datadog;
+mod elastic;
+mod esql;
 mod kql;
 mod lucene;
 mod spl;
@@ -93,8 +95,66 @@ pub fn refusal(platform: &str, block: Option<&Json>) -> Option<String> {
 
 /// Why `raw` is no filter of the language `platform` is written in: a code
 /// and what follows "`raw`". `None` for a platform that compiles none.
-pub fn raw_fault(platform: PlatformId, raw: &str) -> Option<(&'static str, String)> {
-    Language::of(platform)?.raw_fault(raw)
+pub fn raw_fault(target: impl Into<Target>, raw: &str) -> Option<(&'static str, String)> {
+    Language::of(target.into())?.raw_fault(raw)
+}
+
+/// What a block's entries compile into: its query, or, for an Elastic rule
+/// that is not `esql`, its `filters`. A [`PlatformId`] alone is its query.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Target {
+    platform: PlatformId,
+    part: Part,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Query,
+    Filters,
+    /// The rule takes no exclusion (Elastic `machine_learning`).
+    Nothing,
+}
+
+impl Target {
+    /// What the `platform` block `block` takes its entries in.
+    pub fn of(platform: PlatformId, block: Option<&Json>) -> Self {
+        let kind = block.and_then(|block| block.get("type")?.as_str());
+        let part = match (platform, kind) {
+            (PlatformId::Elastic, Some("esql")) => Part::Query,
+            (PlatformId::Elastic, Some("machine_learning")) => Part::Nothing,
+            (PlatformId::Elastic, _) => Part::Filters,
+            _ => Part::Query,
+        };
+        Self { platform, part }
+    }
+
+    /// The `filters` of an Elastic rule: the compiled text is the JSON of
+    /// the one filter deploy adds to them.
+    pub const fn elastic_filters() -> Self {
+        Self {
+            platform: PlatformId::Elastic,
+            part: Part::Filters,
+        }
+    }
+
+    /// The platform.
+    pub const fn platform(self) -> PlatformId {
+        self.platform
+    }
+
+    /// Whether the entries go into the rule's `filters`, not its query.
+    pub fn is_filters(self) -> bool {
+        self.part == Part::Filters
+    }
+}
+
+impl From<PlatformId> for Target {
+    fn from(platform: PlatformId) -> Self {
+        Self {
+            platform,
+            part: Part::Query,
+        }
+    }
 }
 
 /// What an entry does for a tenant on a date.
@@ -250,12 +310,13 @@ pub fn read(written: Option<&Json>, platform: PlatformId) -> Result<Vec<Exclusio
 pub fn compile_written(
     base: &str,
     written: Option<&Json>,
-    platform: PlatformId,
+    target: impl Into<Target>,
     tenant: &str,
     date: jiff::civil::Date,
 ) -> Result<String, Vec<Finding>> {
-    let entries = read(written, platform)?;
-    compile(base, &entries, platform, tenant, date)
+    let target = target.into();
+    let entries = read(written, target.platform)?;
+    compile(base, &entries, target, tenant, date)
 }
 
 /// The query `base` of a `platform` block with the entries of `exclusions` that apply to
@@ -270,11 +331,11 @@ pub fn compile_written(
 pub fn compile(
     base: &str,
     exclusions: &[Exclusion],
-    platform: PlatformId,
+    target: impl Into<Target>,
     tenant: &str,
     date: jiff::civil::Date,
 ) -> Result<String, Vec<Finding>> {
-    compile_with(base, exclusions, &[], platform, tenant, date)
+    compile_with(base, exclusions, &[], target, tenant, date)
 }
 
 /// [`compile`] with the entries of `exclusions.toml` that target the block
@@ -288,7 +349,7 @@ pub fn compile_with(
     base: &str,
     exclusions: &[Exclusion],
     shared: &[Exclusion],
-    platform: PlatformId,
+    target: impl Into<Target>,
     tenant: &str,
     date: jiff::civil::Date,
 ) -> Result<String, Vec<Finding>> {
@@ -296,7 +357,7 @@ pub fn compile_with(
     if !twice.is_empty() {
         return Err(twice);
     }
-    let assembled = assembled(base, exclusions, shared, platform, tenant, date);
+    let assembled = assembled(base, exclusions, shared, target.into(), tenant, date);
     if assembled.faults.is_empty() {
         Ok(assembled.compiled)
     } else {
@@ -345,7 +406,7 @@ fn assembled(
     base: &str,
     exclusions: &[Exclusion],
     shared: &[Exclusion],
-    platform: PlatformId,
+    target: Target,
     tenant: &str,
     date: jiff::civil::Date,
 ) -> Assembled {
@@ -356,8 +417,16 @@ fn assembled(
             faults: Vec::new(),
         };
     }
-    let Some(language) = Language::of(platform) else {
-        let why = refusal(platform.as_str(), None).unwrap_or_default();
+    let platform = target.platform;
+    let Some(language) = Language::of(target) else {
+        let why = if target.part == Part::Nothing {
+            format!(
+                "a machine_learning rule of {} cannot take exclusions",
+                platform.as_str()
+            )
+        } else {
+            refusal(platform.as_str(), None).unwrap_or_default()
+        };
         return Assembled {
             compiled: String::new(),
             faults: vec![Fault {
@@ -439,6 +508,8 @@ enum Term<'e> {
     Matched(String),
     /// Its `raw`, as written.
     Raw(&'e str),
+    /// Its `match`, one clause of an Elastic filter.
+    Clause(Json),
 }
 
 /// Why a platform cannot write a condition.
@@ -464,12 +535,18 @@ enum Language {
     Spl,
     Lucene(PlatformId),
     Datadog,
+    Esql,
+    ElasticFilters,
 }
 
 impl Language {
     /// `None` for a platform this opentide compiles no exclusion of.
-    fn of(platform: PlatformId) -> Option<Self> {
+    fn of(target: Target) -> Option<Self> {
+        let platform = target.platform;
         match platform {
+            _ if target.part == Part::Nothing => None,
+            PlatformId::Elastic if target.part == Part::Filters => Some(Self::ElasticFilters),
+            PlatformId::Elastic => Some(Self::Esql),
             PlatformId::Sentinel | PlatformId::MicrosoftDefender => Some(Self::Kql(platform)),
             PlatformId::Splunk => Some(Self::Spl),
             PlatformId::Graylog | PlatformId::CarbonBlackCloud => Some(Self::Lucene(platform)),
@@ -484,12 +561,22 @@ impl Language {
             Self::Spl => "SPL",
             Self::Lucene(_) => "Lucene",
             Self::Datadog => "Datadog search",
+            Self::Esql => "ES|QL",
+            Self::ElasticFilters => "Elastic filter",
         }
     }
 
     /// `entry` as a term of the filter: `None` when it has neither `match`
     /// nor `raw`. The error names the condition that cannot be written.
     fn term(self, entry: &Exclusion) -> Result<Option<Term<'_>>, (usize, Refusal)> {
+        if let (Self::ElasticFilters, Some(conditions)) = (self, entry.r#match.as_deref()) {
+            let clauses = conditions
+                .iter()
+                .enumerate()
+                .map(|(at, condition)| elastic::clause(condition).map_err(|why| (at, why)))
+                .collect::<Result<Vec<_>, _>>()?;
+            return Ok(Some(Term::Clause(elastic::entry(clauses))));
+        }
         if let Some(conditions) = entry.r#match.as_deref() {
             let written = conditions
                 .iter()
@@ -498,7 +585,9 @@ impl Language {
                 .collect::<Result<Vec<_>, _>>()?;
             let and = match self {
                 Self::Kql(_) => " and ",
-                Self::Spl | Self::Lucene(_) | Self::Datadog => " AND ",
+                Self::Spl | Self::Lucene(_) | Self::Datadog | Self::Esql | Self::ElasticFilters => {
+                    " AND "
+                }
             };
             return Ok(Some(Term::Matched(format!("({})", written.join(and)))));
         }
@@ -511,6 +600,9 @@ impl Language {
             Self::Spl => spl::predicate(condition),
             Self::Lucene(platform) => lucene::predicate(platform, condition),
             Self::Datadog => datadog::predicate(condition),
+            Self::Esql => esql::predicate(condition),
+            // `term` builds its clauses itself.
+            Self::ElasticFilters => Ok(String::new()),
         }
     }
 
@@ -521,6 +613,8 @@ impl Language {
             Self::Spl => spl::assemble(base, terms),
             Self::Lucene(_) => lucene::assemble(base, terms),
             Self::Datadog => datadog::assemble(base, terms),
+            Self::Esql => esql::assemble(base, terms),
+            Self::ElasticFilters => elastic::assemble(terms),
         }
     }
 
@@ -533,6 +627,12 @@ impl Language {
             Self::Spl => spl::raw_fault(raw),
             Self::Lucene(_) => lucene::raw_fault(raw),
             Self::Datadog => datadog::raw_fault(raw),
+            Self::Esql => esql::raw_fault(raw),
+            Self::ElasticFilters => Some((
+                codes::EXCLUSION_OPERATOR_UNSUPPORTED,
+                "is taken only by an `esql` rule: the `filters` of any other are a structure"
+                    .to_owned(),
+            )),
         }
     }
 
@@ -543,6 +643,9 @@ impl Language {
             Self::Spl => spl::errors(query),
             Self::Lucene(platform) => lucene::errors(query, platform),
             Self::Datadog => datadog::errors(query),
+            Self::Esql => esql::errors(query),
+            // Built as a structure, which has no query text to check.
+            Self::ElasticFilters => Vec::new(),
         }
     }
 }
@@ -554,7 +657,7 @@ fn stages(query: &mut String, head: &str, or: &str, terms: &[Term<'_>]) {
         .iter()
         .filter_map(|term| match term {
             Term::Matched(text) => Some(text.as_str()),
-            Term::Raw(_) => None,
+            Term::Raw(_) | Term::Clause(_) => None,
         })
         .collect();
     if !matched.is_empty() {
@@ -576,6 +679,7 @@ fn expression(base: &str, negation: &str, terms: &[Term<'_>]) -> String {
         .map(|term| match term {
             Term::Matched(text) => text.clone(),
             Term::Raw(raw) => format!("({})", raw.trim()),
+            Term::Clause(clause) => clause.to_compact(),
         })
         .collect();
     format!("({}) {negation}{})", base.trim(), groups.join(" OR "))
@@ -674,10 +778,11 @@ pub fn variants(
     base: &str,
     exclusions: &[Exclusion],
     shared: &[Exclusion],
-    platform: PlatformId,
+    target: impl Into<Target>,
     tenants: &[String],
     date: jiff::civil::Date,
 ) -> Vec<Variant> {
+    let target = target.into();
     let none = [String::new()];
     let tenants = if tenants.is_empty() {
         &none[..]
@@ -705,7 +810,7 @@ pub fn variants(
                         .map(|entry| (WORKSPACE_SOURCE, (*entry).clone())),
                 )
                 .collect();
-            let assembled = assembled(base, exclusions, shared, platform, tenant, date);
+            let assembled = assembled(base, exclusions, shared, target, tenant, date);
             Variant {
                 tenants: members
                     .into_iter()

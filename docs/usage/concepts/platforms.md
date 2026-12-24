@@ -237,7 +237,7 @@ Deploy keeps Graylog's event definition id in [deployment state](deployment-stat
 
 ## Exclusions
 
-A Microsoft Sentinel, Defender, Splunk, Graylog, Carbon Black Cloud or Datadog block takes `exclusions`: matches the query leaves out, for a stated reason, on some tenants or all, until a date.
+A Microsoft Sentinel, Defender, Splunk, Graylog, Carbon Black Cloud, Elastic or Datadog block takes `exclusions`: matches the query leaves out, for a stated reason, on some tenants or all, until a date.
 
 ```yaml
 configurations:
@@ -287,6 +287,7 @@ Deploy, the dry run and `opentide query --rule` compile the entries that apply t
 | `splunk` | The query, `\| search NOT ((E1) OR (E2))`, then each `raw` text, in the saved search's `search`. No other setting changes | SPL stages: `search`, `where`, `regex` | IPv6 `cidr`; a value with `*` or a backtick, which `search` cannot escape |
 | `graylog` | `(<query>) AND NOT ((E1) OR (E2))`, a `raw` expression one more bracketed term. A string is a regular expression with both cases of each letter | a Lucene expression | `cidr`; `message` and `full_message`; a value whose expression is longer than 1,000 characters |
 | `carbon_black_cloud` | `(<query>) AND NOT ((E1) OR (E2))` in the report's query | a Lucene expression, which is how a string is excluded | every string comparison; `cidr`. Numbers and booleans compile |
+| `elastic` | On an `esql` rule, the query, then `\| WHERE NOT COALESCE((E1) OR (E2), false)`. On every other rule, one negated filter after the block's `filters`, named `opentide exclusions`, a `bool` with one clause per entry; strings are `term` or `wildcard` with `case_insensitive`. No exception item is written | on `esql` rules, `\| WHERE` stages; on the others, none | on the others, a field ECS types as `text` or `match_only_text`. A `machine_learning` rule takes no exclusion |
 | `datadog` | `(<query>) -((E1) OR (E2))` in every query of the rule | a search expression, with the case you write | a string that has a letter; `cidr` on a tag (it needs an `@` attribute) |
 
 After `stats` or `table`, only the columns the search returns can be excluded on.
@@ -297,8 +298,8 @@ Each platform has one mode, which [`opentide info --json`](../../cli/info.md) pr
 
 | Platform | Mode | Compiled by this opentide |
 |----------|------|---------------------------|
-| `sentinel`, `microsoft_defender`, `splunk`, `graylog`, `carbon_black_cloud`, `datadog` | `inline` | yes (`state: available`) |
-| `sentinel_one`, `crowdstrike`, `elastic`, `exabeam`, `google_secops` | `inline` | not yet (`pending`) |
+| `sentinel`, `microsoft_defender`, `splunk`, `graylog`, `carbon_black_cloud`, `elastic`, `datadog` | `inline` | yes (`state: available`); Elastic's `machine_learning` rules take none |
+| `sentinel_one`, `crowdstrike`, `exabeam`, `google_secops` | `inline` | not yet (`pending`) |
 | `harfanglab` | `inline` for Sigma rules; YARA rules take none | not yet (`pending`) |
 | `sysdig` | `native` (Falco `exceptions`) | not yet (`pending`) |
 | `bitdefender` | `unsupported` | never |

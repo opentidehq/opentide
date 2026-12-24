@@ -4782,6 +4782,82 @@ configurations:
         assert_eq!(exclusion_codes(&validation), []);
     }
 
+    /// elastic-1.0, "Exclusions": what an Elastic rule cannot take depends
+    /// on whether it is `esql`, and each fault is on the entry.
+    #[test]
+    fn what_elastic_cannot_compile_is_found_where_it_is_written() {
+        const AT: &str = "configurations.elastic.exclusions.0";
+        let excluding = |block: &str, filter: &str| {
+            let fs = excluding(
+                "elastic",
+                &format!(
+                    "      - name: a\n        reason: r\n        owner: o\n        {filter}\n"
+                ),
+            );
+            fs.write(
+                "/ws/objects/rules/a.yaml",
+                format!(
+                    "{}configurations:\n  elastic:\n    status: X\n{block}    exclusions:\n      \
+                     - name: a\n        reason: r\n        owner: o\n        {filter}\n",
+                    rule(U1, "A")
+                ),
+            );
+            fs
+        };
+        let kuery = "    type: query\n    query: 'a: b'\n";
+        let esql = "    type: esql\n    query: FROM logs-*\n";
+        for (block, filter, code, key) in [
+            (
+                kuery,
+                "raw: '| where host.name == \"x\"'",
+                "exclusion_operator_unsupported",
+                "raw",
+            ),
+            (
+                kuery,
+                "match: [{field: host.name, is: b}, {field: message, contains: b}]",
+                "exclusion_operator_unsupported",
+                "match.1",
+            ),
+            (
+                kuery,
+                "match: [{field: 'a b', is: b}]",
+                "exclusion_field",
+                "match.0.field",
+            ),
+            (esql, "raw: '| LIMIT 1'", "exclusion_not_a_filter", "raw"),
+            (
+                esql,
+                "raw: 'host.name == \"x\"'",
+                "exclusion_not_a_filter",
+                "raw",
+            ),
+            (esql, "raw: '| WHERE ('", "exclusion_query", "raw"),
+        ] {
+            let validation = on_pinned_day(&excluding(block, filter));
+            assert_eq!(
+                exclusion_codes(&validation),
+                [(code, Severity::Error, format!("{AT}.{key}"))],
+                "{filter}"
+            );
+        }
+        for (block, filter) in [
+            (kuery, "match: [{field: host.name, is: b}]"),
+            // ES|QL compares the whole value of a text field.
+            (esql, "match: [{field: host.name, is: b}]"),
+            (esql, "raw: '| WHERE host.name != \"x\" | where true'"),
+        ] {
+            let validation = on_pinned_day(&excluding(block, filter));
+            assert_eq!(exclusion_codes(&validation), [], "{filter}");
+        }
+        let ml = "    type: machine_learning\n";
+        let validation = on_pinned_day(&excluding(ml, "match: [{field: host.name, is: b}]"));
+        assert_eq!(
+            exclusion_codes(&validation),
+            [("exclusion_unsupported", Severity::Error, AT.to_owned())]
+        );
+    }
+
     /// exclusions 1.0: the same for the two Lucene dialects.
     #[test]
     fn what_lucene_cannot_compile_is_found_where_it_is_written() {

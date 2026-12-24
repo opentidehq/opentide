@@ -270,7 +270,7 @@ When no rule the run read has a status mapping to its strategies, the command re
 
 ### Exclusions
 
-A rule block's `exclusions`, and the entries of [`exclusions.toml`](../usage/configuration.md#exclusions) that target the block, are compiled into the query on Microsoft Sentinel, Microsoft Defender, Splunk, Graylog, Carbon Black Cloud and Datadog ([what each compiles](../usage/concepts/platforms.md#what-each-platform-compiles)): the rule's in name order, then the file's. An entry applies through its `expires` date, inclusive, in UTC: deploy reads the date once, at the start of the run. An entry with `enabled: false`, or scoped by `tenants` to other tenants, is left out of the query.
+A rule block's `exclusions`, and the entries of [`exclusions.toml`](../usage/configuration.md#exclusions) that target the block, are compiled into the query on Microsoft Sentinel, Microsoft Defender, Splunk, Graylog, Carbon Black Cloud and Datadog, and into the query or the `filters` on Elastic Security ([what each compiles](../usage/concepts/platforms.md#what-each-platform-compiles)): the rule's in name order, then the file's. An entry applies through its `expires` date, inclusive, in UTC: deploy reads the date once, at the start of the run. An entry with `enabled: false`, or scoped by `tenants` to other tenants, is left out of the query.
 
 An entry of the file that applies to a rule on a platform that compiles none fails that rule on that tenant (`exclusion_unsupported`), and nothing is sent for it. A rule to delete is not held back.
 

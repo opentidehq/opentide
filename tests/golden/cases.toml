@@ -384,6 +384,15 @@ source = "tests/golden/fixtures/deploy-tenants"
 about = "`deploy-tenants` whose Carbon Black Cloud rule holds two exclusions that apply, on numbers, which with booleans is all it can compare (carbon-black-cloud-1.0, \"Exclusions\")"
 edits = [{ path = "objects/rules/carbon-black-a-retire.yaml", find = "    status: REMOVED\n    query: process_name:cmd.exe\n", replace = "    status: PRODUCTION\n    query: process_name:cmd.exe\n    exclusions:\n      - name: tls-port\n        reason: The proxy\n        owner: soc\n        match: [{field: netconn_port, is: 443}]\n      - name: web-ports\n        reason: The web ports\n        owner: soc\n        match: [{field: netconn_port, is: [80, 8080]}]\n" }]
 
+[fixtures.deploy-exclusions-elastic]
+kind = "dir"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` with exclusions on two Elastic rules: a `query` rule, whose entries are one negated filter, and an `esql` rule, whose entries are in its query (elastic-1.0, \"Exclusions\")"
+edits = [
+    { path = "objects/rules/elastic-a-create.yaml", find = "    status: STAGING\n", replace = "    status: STAGING\n    exclusions:\n      - name: build-hosts\n        reason: The build agents\n        owner: soc\n        match: [{field: host.name, starts_with: build-}]\n      - name: scan-network\n        reason: The scan network\n        owner: soc\n        match: [{field: source.ip, cidr: 10.20.0.0/24}]\n" },
+    { path = "objects/rules/elastic-b-update.yaml", find = "    type: query\n    language: kuery\n    query: |\n      process.name: \"powershell.exe\"\n", replace = "    type: esql\n    query: |\n      FROM logs-* METADATA _id\n    exclusions:\n      - name: build-hosts\n        reason: The build agents\n        owner: soc\n        match: [{field: host.name, starts_with: build-}]\n" },
+]
+
 [fixtures.deploy-exclusions-graylog]
 kind = "dir"
 source = "tests/golden/fixtures/deploy-tenants"
@@ -2988,6 +2997,12 @@ command = "deploy"
 variant = "dry-run-exclusions-carbon-black"
 args = ["deploy", "--dry-run", "--platform", "carbon_black_cloud", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-000000000061"]
 fixtures = ["deploy-exclusions-carbon-black"]
+
+[[case]]
+command = "deploy"
+variant = "dry-run-exclusions-elastic"
+args = ["deploy", "--dry-run", "--platform", "elastic", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0001", "--uuid", "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0002"]
+fixtures = ["deploy-exclusions-elastic"]
 
 [[case]]
 command = "deploy"

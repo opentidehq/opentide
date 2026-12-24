@@ -83,6 +83,7 @@ fn elastic_extraction_and_deploy_read_the_same_index() {
         index: Some(vec!["tenant-*".to_owned()]),
         tags: Vec::new(),
         suppression: true,
+        tenant: String::new(),
     };
     // The block names an index: both are it.
     let (scope, body) = elastic_sides(

@@ -144,7 +144,7 @@ exit: 0
       "enabled": false,
       "exclusions": {
         "mode": "inline",
-        "state": "pending"
+        "state": "available"
       },
       "name": "elastic",
       "tenants": []

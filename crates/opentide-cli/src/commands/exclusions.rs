@@ -552,7 +552,7 @@ fn explain_platform(
         .into_iter()
         .map(|mut query| {
             query.share(&owned.config.exclusions, rule, name);
-            let compiled = match query.text_for(tenant, owned.today) {
+            let compiled = match query.compiled_for(tenant, owned.today) {
                 Ok(text) => Json::Str(text),
                 Err(findings) => {
                     error = Some(compiled::described(&findings));

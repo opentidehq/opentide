@@ -16,8 +16,8 @@ use opentide_workspace::FileSystem;
 use opentide_workspace::state::exclusions::{self as state, Applied, Record};
 
 pub use opentide_workspace::exclusions::{
-    FileEntry, Finding, RULE_SOURCE, Status, WORKSPACE_SOURCE, applies, compile, compile_with,
-    compile_written, compiles, described, read, refusal, status, targeting,
+    FileEntry, Finding, RULE_SOURCE, Status, Target, WORKSPACE_SOURCE, applies, compile,
+    compile_with, compile_written, compiles, described, read, refusal, status, targeting,
 };
 
 use crate::json::{Json, Object};
@@ -341,7 +341,8 @@ pub(crate) fn compile_block(
         .into_iter()
         .map(|entry| entry.exclusion)
         .collect();
-    compile_with(base, &entries, &shared, platform, tenant, cx.today)
+    let target = Target::of(platform, rule.block(platform.as_str()));
+    compile_with(base, &entries, &shared, target, tenant, cx.today)
 }
 
 /// The compile failure of `findings` for the `platform` block, at the first

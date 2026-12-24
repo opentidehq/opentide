@@ -124,6 +124,7 @@ pub const FIXTURES: &[&str] = &[
     "deploy-exclusions-unsupported",
     "deploy-exclusions-splunk",
     "deploy-exclusions-carbon-black",
+    "deploy-exclusions-elastic",
     "deploy-exclusions-graylog",
     "deploy-exclusions-datadog",
     "tide-corpus-harfanglab-sigma",
@@ -379,6 +380,7 @@ fn fixture_edited(name: &str, ws: &Path) {
         | "deploy-exclusions-unsupported"
         | "deploy-exclusions-splunk"
         | "deploy-exclusions-carbon-black"
+        | "deploy-exclusions-elastic"
         | "deploy-exclusions-graylog"
         | "deploy-sysdig-renamed"
         | "drift-not-compiled" => {
