@@ -3684,7 +3684,6 @@ dependencies = [
  "uuid",
  "vstd",
  "vt100",
- "walkdir",
  "which",
  "wiremock",
 ]

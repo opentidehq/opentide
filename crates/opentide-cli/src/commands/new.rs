@@ -292,12 +292,9 @@ fn is_workspace_root(path: &Path) -> bool {
 /// The `.yaml` and `.yml` files under `root`, in path order. A link to a
 /// folder is not entered, so a link that points back up ends.
 fn object_files(root: &Path) -> Vec<PathBuf> {
-    walkdir::WalkDir::new(root)
-        .min_depth(1)
-        .sort_by_file_name()
+    opentide_workspace::fs::walk(root)
         .into_iter()
-        .filter_map(Result::ok)
-        .map(walkdir::DirEntry::into_path)
+        .map(opentide_workspace::fs::Listed::into_path)
         .filter(|path| {
             path.extension()
                 .is_some_and(|ext| ext == "yaml" || ext == "yml")
@@ -524,10 +521,10 @@ fn for_kind<'c>(config: &'c FilenameConfig, kind: &str) -> &'c FilenameConfig {
 /// the stem.
 fn stem_taken(folder: &Path, stem: &str) -> bool {
     let wanted = stem.to_lowercase();
-    let Ok(entries) = std::fs::read_dir(folder) else {
+    let Ok(entries) = opentide_workspace::fs::list(folder) else {
         return false;
     };
-    entries.flatten().any(|entry| {
+    entries.into_iter().any(|entry| {
         let (entry_stem, suffix) = split_object_name(&entry.file_name().to_string_lossy());
         (suffix == ".yaml" || suffix == ".yml") && entry_stem.to_lowercase() == wanted
     })

@@ -377,13 +377,13 @@ pub fn load(refresh: bool, network: Network<'_>) -> Result<Manifest, String> {
 
 /// The slugs installed under `repo/.agents/skills/` (a folder with a `SKILL.md`).
 pub fn installed(repo: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(repo.join(".agents").join("skills")) else {
+    let Ok(entries) = opentide_workspace::fs::list(&repo.join(".agents").join("skills")) else {
         return Vec::new();
     };
     let mut slugs: Vec<String> = entries
-        .flatten()
+        .into_iter()
         .filter(|entry| entry.path().is_dir() && entry.path().join("SKILL.md").is_file())
-        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
         .collect();
     slugs.sort();
     slugs

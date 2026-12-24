@@ -305,7 +305,7 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
     ),
     # xtask's tests that read files of the tree xtask is not built from (WIRING_TESTS), when xtask
     # is not affected itself: every crate's Rust (`unsafe_listing`, `engine_vocabulary`,
-    # `lint_policy`, `masking`; xtask does not depend on opentide-fuzz-engine, say), and the
+    # `folder_listings`, `lint_policy`, `masking`; xtask does not depend on opentide-fuzz-engine, say), and the
     # places each query language must be in, outside a crate (`language_wiring`).
     "wiring": (
         "*.rs",
@@ -431,6 +431,7 @@ def shard_crates(
 WIRING_TESTS = (
     "duties",
     "engine_vocabulary",
+    "folder_listings",
     "language_wiring",
     "lint_policy",
     "masking",

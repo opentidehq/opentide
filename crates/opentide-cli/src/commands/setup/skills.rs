@@ -510,22 +510,18 @@ fn replace_tree(stage: &mut Stage, dest: &Path, files: &[(String, Vec<u8>)]) -> 
 
 /// Every folder under `dir` on disk, links to folders not followed.
 fn folders_below(dir: &Path) -> Vec<PathBuf> {
-    walkdir::WalkDir::new(dir)
-        .min_depth(1)
+    opentide_workspace::fs::walk(dir)
         .into_iter()
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_dir())
-        .map(walkdir::DirEntry::into_path)
+        .filter(opentide_workspace::fs::Listed::is_dir)
+        .map(opentide_workspace::fs::Listed::into_path)
         .collect()
 }
 
 /// Removes every link under `dir`, links to folders included, unfollowed.
 fn unlink_below(stage: &mut Stage, dir: &Path) {
-    for entry in walkdir::WalkDir::new(dir)
-        .min_depth(1)
+    for entry in opentide_workspace::fs::walk(dir)
         .into_iter()
-        .filter_map(Result::ok)
-        .filter(walkdir::DirEntry::path_is_symlink)
+        .filter(opentide_workspace::fs::Listed::is_symlink)
     {
         stage.unlink(entry.path());
     }
