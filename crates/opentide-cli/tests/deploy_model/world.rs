@@ -311,10 +311,13 @@ impl World {
     }
 
     /// Notes what the staging job of the pull request *number* did to
-    /// *letter*'s copy on *tenant*. It deploys a rule in `DEVELOPMENT`, but
-    /// for one whose new name moves a copy another open pull request deployed
-    /// too: that copy stays as it was (docs/cli/deploy.md, "Splunk's renamed
-    /// rules").
+    /// *letter*'s copy on *tenant*. It deploys a rule in `DEVELOPMENT`. A new
+    /// name moves a copy another open pull request deployed too. Where only
+    /// previews go, that copy stays as it was (docs/cli/deploy.md, "Splunk's
+    /// renamed rules"). Where releases go too, the record lists this pull
+    /// request alone on the new name, and a cleanup deletes the old one: the
+    /// other "binds its own again on its next run" (the same page, "Pull-request
+    /// runs: the inflight id record").
     fn note_preview(&mut self, tenant: Tenant, number: u64, letter: Letter, settled: bool) {
         let Some(rule) = self.previewed(number, letter).cloned() else {
             return;
@@ -330,6 +333,9 @@ impl World {
             (Address::Derived(address), Some(held)) => Some(address(held) != address(&rule)),
             (Address::Derived(_), None) => None,
         };
+        if settled && moves == Some(true) && tenant.takes_releases() {
+            staged.listed.clear();
+        }
         let mut others = staged.listed.iter().filter(|(other, _)| **other != number);
         let shared = others.clone().next().is_some();
         let surely_shared = others.any(|(_, surely)| *surely);
