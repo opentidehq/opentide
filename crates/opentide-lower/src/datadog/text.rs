@@ -8,8 +8,8 @@ use opentide_core::ByteSpan;
 use crate::form::{Choice, Op, Predicate, Term, Why};
 use crate::words::{Case, Dialect, Span, Truth, Wildcards, WordPart};
 
-use super::Lowering;
 use super::scan::{self, Written};
+use super::{Lowering, one_of};
 
 /// What a search of words reads.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -27,6 +27,14 @@ impl Lowering<'_> {
     pub(super) fn free(&self, written: &Written, phrase: bool, at: ByteSpan) -> Predicate {
         if written.stars {
             return self.at(Predicate::literal(Truth::True), at);
+        }
+        if !phrase && written.kept.is_some() {
+            // Quotes glued to a term group its text, or separate its words as
+            // other punctuation does.
+            let why = self.unknown("glued_quotes", None);
+            let without = self.free(&written.without_quotes(), false, at);
+            let with = self.free(&written.with_quotes(), false, at);
+            return self.at(Predicate::open(&why, without, with), at);
         }
         if written.fuzzy {
             return self.boxed("~", Why::Closed, at);
@@ -61,16 +69,13 @@ impl Lowering<'_> {
     }
 
     fn free_bang(&self, written: &Written, at: ByteSpan) -> Predicate {
-        let parts: Vec<&str> = written.text.split('!').collect();
-        match parts.as_slice() {
-            [value, rest] if !value.is_empty() && !rest.is_empty() && !written.wild => {
-                let has = self.words(Reads::Text, &scan::written(value), at);
-                let other = self.words(Reads::Text, &scan::written(rest), at);
-                let not = self.not(other, at);
-                self.at(Predicate::all(vec![has, not]), at)
-            }
-            _ => self.boxed("!", Why::Closed, at),
-        }
+        let Some((value, rest)) = scan::around_bang(written) else {
+            return self.boxed("!", Why::Closed, at);
+        };
+        let has = self.free(&value, false, at);
+        let other = self.free(&rest, false, at);
+        let not = self.not(other, at);
+        self.at(Predicate::all(vec![has, not]), at)
     }
 
     /// The letter case of a search: ignored, beyond ASCII as far as nobody
@@ -156,7 +161,10 @@ impl Lowering<'_> {
     /// The text that a pattern reads, whole.
     fn whole(&self, reads: Reads, at: ByteSpan) -> Term {
         let of = if reads == Reads::All {
-            Term::row()
+            // A number is searched as its text.
+            Term::call("cast", vec![Term::row()])
+                .with("to", "string")
+                .with("lists", "each")
         } else {
             Term::field("message", None)
         };
@@ -192,11 +200,13 @@ impl Lowering<'_> {
 
     /// What a pattern's `*` and `?` match, `?` being any character.
     fn wildcards(&self, reads: Reads, written: &Written, at: ByteSpan) -> Predicate {
+        // An escaped space joins words; the query's own spaces ended the term.
         let segments: Vec<&str> = written
             .pattern
             .split(' ')
             .filter(|s| !s.is_empty())
             .collect();
+        let read: Vec<(Vec<String>, bool)> = segments.iter().map(|s| scan::pieces(s)).collect();
         // The pattern anywhere in the whole text.
         let anywhere = || {
             let pattern = format!("*{}*", written.pattern);
@@ -210,26 +220,54 @@ impl Lowering<'_> {
             let anywhere = anywhere();
             return self.at(Predicate::open(&why, anywhere, at_words), at);
         }
-        let by_words = match segments.as_slice() {
-            [] => return anywhere(),
-            [one] => self.glob(self.each_word(reads, at), one, written, at),
-            several => {
-                let each: Vec<String> = several
-                    .iter()
-                    .map(|s| scan::regex(s, "[^ ]*", "[^ ]"))
-                    .collect();
-                let pattern = format!("(?:^| ){}(?: |$)", each.join(" "));
-                let joined = Term::call("join", vec![self.each_word(reads, at), Term::text(" ")]);
-                let joined = self.term_at(joined, at);
-                self.regex(joined, &pattern, written, at)
-            }
-        };
-        if segments.iter().all(|s| scan::one_word(s)) {
+        if segments.is_empty() {
+            return anywhere();
+        }
+        let by_words = self.in_a_row(reads, &segments, written, at);
+        if read.iter().all(|(_, whole)| *whole) {
             return by_words;
+        }
+        // The pattern is one of a word as it stands, or is cut at its
+        // separators as the page says of a query, or is one of the whole text.
+        let mut pieces: Vec<String> = read.into_iter().flat_map(|(pieces, _)| pieces).collect();
+        let lone = |piece: Option<&String>| piece.is_some_and(|p| p == "*");
+        // A `*` alone at an end asks for nothing.
+        while lone(pieces.last()) {
+            pieces.pop();
+        }
+        while lone(pieces.first()) {
+            pieces.remove(0);
         }
         let why = self.unknown("wildcard_separators", None);
         let anywhere = anywhere();
-        self.at(Predicate::open(&why, by_words, anywhere), at)
+        if pieces.is_empty() {
+            let nothing = by_words.again();
+            return self.at(one_of(&why, vec![by_words, nothing, anywhere]), at);
+        }
+        let pieces: Vec<&str> = pieces.iter().map(String::as_str).collect();
+        let cut = self.in_a_row(reads, &pieces, written, at);
+        self.at(one_of(&why, vec![by_words, cut, anywhere]), at)
+    }
+
+    /// Words that follow each other, each matching its pattern.
+    fn in_a_row(
+        &self,
+        reads: Reads,
+        patterns: &[&str],
+        written: &Written,
+        at: ByteSpan,
+    ) -> Predicate {
+        if let [one] = patterns {
+            return self.glob(self.each_word(reads, at), one, written, at);
+        }
+        let each: Vec<String> = patterns
+            .iter()
+            .map(|s| scan::regex(s, "[^ ]*", "[^ ]"))
+            .collect();
+        let pattern = format!("(?:^| ){}(?: |$)", each.join(" "));
+        let joined = Term::call("join", vec![self.each_word(reads, at), Term::text(" ")]);
+        let joined = self.term_at(joined, at);
+        self.regex(joined, &pattern, written, at)
     }
 
     fn glob(&self, of: Term, pattern: &str, written: &Written, at: ByteSpan) -> Predicate {
