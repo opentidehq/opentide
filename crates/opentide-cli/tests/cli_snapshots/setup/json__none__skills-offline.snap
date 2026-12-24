@@ -20,7 +20,7 @@ exit: 0
   "steps": [],
   "summary": {},
   "warnings": [
-    "Agent skills skipped: Could not fetch skills catalogue from opentidehq/skills@main. Check network access and that the skills repository is publicly reachable."
+    "Agent skills skipped: Could not fetch skills catalogue from opentidehq/skills@main: no connection to raw.githubusercontent.com. Check network access and that the skills repository is publicly reachable."
   ]
 }
 
@@ -28,6 +28,7 @@ exit: 0
 {
   "event": "skills_manifest_remote_unavailable",
   "level": "error",
+  "reason": "no connection to raw.githubusercontent.com",
   "ref": "main",
   "source": "opentidehq/skills",
   "timestamp": "0000-00-00 00:00:00"

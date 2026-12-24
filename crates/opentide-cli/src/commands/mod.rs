@@ -16,6 +16,7 @@ pub(crate) mod deploy_bindings;
 pub mod deploy_change_states;
 pub(crate) mod deploy_definitions;
 pub(crate) mod deploy_macros;
+pub(crate) mod deploy_order;
 pub mod deploy_promote;
 pub(crate) mod deploy_read;
 pub(crate) mod deploy_replace;

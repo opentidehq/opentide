@@ -1,0 +1,1 @@
+- **A merged Sysdig tuning deploys after its job was killed** ([#4836](https://github.com/opentidehq/opentide/issues/4836)). When another open pull request had renamed that tuning in the meantime, production refused it with `sysdig_rule_name_taken` until the other pull request merged. Production now takes the tuning that the pull request's record says its own replaces.

@@ -38,6 +38,7 @@ members = [
     "crates/opentide-workspace",
     "crates/opentide-compile",
     "crates/opentide-analysis",
+    "crates/opentide-lower",
     "crates/opentide-lsp",
     "crates/opentide-wasm",
     "crates/opentide-cli",
@@ -79,6 +80,7 @@ opentide-falco = { path = "crates/opentide-falco", version = "=1.5.0" }
 opentide-cql = { path = "crates/opentide-cql", version = "=1.5.0" }
 opentide-exabeam = { path = "crates/opentide-exabeam", version = "=1.5.0" }
 opentide-ecs = { path = "crates/opentide-ecs", version = "=1.5.0" }
+opentide-lower = { path = "crates/opentide-lower", version = "=1.5.0" }
 opentide-mir = { path = "crates/opentide-mir", version = "=1.5.0" }
 opentide-real = { path = "crates/opentide-real", version = "=1.5.0" }
 opentide-ocsf = { path = "crates/opentide-ocsf", version = "=1.5.0" }

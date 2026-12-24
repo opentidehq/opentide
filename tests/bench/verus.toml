@@ -21,10 +21,10 @@
 factor = 2.0
 slack_s = 30.0
 
+# The median of the first five push runs of `development` with `opentide-mir` in (#4936), which
+# proves beside every other crate and slows each: 2026-12-24. `opentide-lower` is from its pull
+# request's run.
 [budget]
-# The medians of five push runs of `development` (2026-12-24, 22:01 to 22:13 UTC), all with
-# `opentide-semantics` and `opentide-mir`: both prove beside every other crate on the same four
-# processors, so the other crates take longer than they did alone.
 opentide-analysis = 6.3
 opentide-cassette = 4.1
 opentide-cli = 30.5
@@ -43,14 +43,15 @@ opentide-highlight = 5.7
 opentide-kql = 21.3
 opentide-kuery = 40.0
 opentide-lsp = 14.1
+opentide-lower = 2.4
 opentide-lucene = 18.5
-opentide-mir = 200.6
 opentide-parse = 31.7
-opentide-real = 1.1
 opentide-s1ql = 11.4
 opentide-schema = 56.6
-opentide-semantics = 269.5
 opentide-sigma = 4.9
+opentide-semantics = 269.5
+opentide-mir = 200.6
+opentide-real = 1.1
 opentide-spec = 7.0
 opentide-spl = 47.7
 opentide-workspace = 27.9

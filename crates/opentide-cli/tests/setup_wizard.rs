@@ -476,7 +476,7 @@ fn the_skills_wizard_fails_without_the_catalogue() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = spawn(dir.path(), &["setup", "skills"]);
     answer(&mut session, "Agent environments", &[SPACE, ENTER]);
-    let (printed, code) = finish(session, "publicly reachable");
+    let (printed, code) = finish(session, "reachable.");
     assert_eq!(code, 1, "{printed}");
     assert!(
         printed.contains("Could not fetch skills catalogue from opentidehq/skills@main"),

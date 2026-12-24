@@ -749,6 +749,14 @@ impl DeployOutcome {
         }
     }
 
+    /// What a run that took the shard's Sysdig rule back knows of it, for the
+    /// inflight record's `joined`: the policies it joined the rule to, and
+    /// those deployment state named that still hold it.
+    #[must_use]
+    pub fn sysdig_beside(&self) -> Option<&opentide_workspace::state::sysdig::SysdigBinding> {
+        self.sysdig_beside.as_deref()
+    }
+
     /// The Sysdig binding the deploy leaves, which deployment state records
     /// beside the id (#3448): the rule id, its name and the policies that
     /// hold it as deploy recorded them. `None` for the other platforms, and
