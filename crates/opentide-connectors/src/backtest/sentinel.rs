@@ -636,7 +636,7 @@ impl Reply {
     fn cut(&self) -> Cut {
         let error = self.error.as_ref().filter(|error| !error.is_null());
         Cut {
-            partial: error.is_some(),
+            partial: !crate::completeness::error_beside_rows(error).is_complete(),
             truncated: self.gateway_cut
                 || error.is_some_and(|error| error_codes(error).iter().any(|c| limits_rows(c))),
         }

@@ -1418,7 +1418,10 @@ fn a_search_answered_503_is_sent_again() {
             .await;
         Mock::given(method("POST"))
             .and(path("/api/search/messages"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"schema": [], "datarows": []})),
+            )
             .with_priority(2)
             .mount(&server)
             .await;
@@ -1457,7 +1460,10 @@ fn before_7_2_a_search_asks_for_the_fields_the_query_names() {
             .await;
         Mock::given(method("POST"))
             .and(path("/api/search/messages"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"schema": [], "datarows": []})),
+            )
             .mount(&server)
             .await;
     });
@@ -1512,7 +1518,10 @@ fn an_unknown_stream_alias_refuses_the_query() {
             .mount(&server)
             .await;
         Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"schema": [], "datarows": []})),
+            )
             .mount(&server)
             .await;
     });
