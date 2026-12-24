@@ -55,3 +55,101 @@ mod runner {
         }
     }
 }
+
+/// The files of a directory of `crates/testdata` with their texts, those whose
+/// name ends as asked.
+fn queries(directory: &str, wanted: impl Fn(&str) -> bool) -> Vec<(String, String)> {
+    let path = common::root().join("crates/testdata").join(directory);
+    let mut names: Vec<String> = std::fs::read_dir(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| wanted(name))
+        .collect();
+    names.sort();
+    names
+        .into_iter()
+        .map(|name| {
+            let text =
+                std::fs::read_to_string(path.join(&name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            (name, text)
+        })
+        .collect()
+}
+
+mod s1ql {
+    use opentide_lower::s1ql::{lower, profile};
+    use opentide_s1ql::catalog::{Catalog, FunctionKind};
+
+    use crate::common;
+
+    #[test]
+    fn census() {
+        let catalog = Catalog::cached();
+        let operators = catalog
+            .operators
+            .iter()
+            .map(|o| ("operator", o.name.clone()));
+        let functions = catalog
+            .functions
+            .iter()
+            .filter(|f| f.kind == FunctionKind::Scalar)
+            .map(|f| ("scalar", f.name.clone()));
+        let shortcuts = catalog
+            .shortcuts
+            .iter()
+            .map(|s| ("shortcut", s.name.clone()));
+        common::census(
+            profile().unwrap(),
+            operators.chain(functions).chain(shortcuts),
+            &[],
+        );
+    }
+
+    #[test]
+    fn cases() {
+        common::cases(profile().unwrap(), |case| lower(&case.query));
+    }
+
+    #[test]
+    fn corpus() {
+        let mut queries = crate::queries("corpus/s1ql", |name| {
+            name.strip_suffix(".s1ql")
+                .is_some_and(|stem| stem.ends_with("__valid"))
+        });
+        queries.extend(crate::queries("conformance/external/s1ql", |name| {
+            let stem = name.strip_suffix(".s1ql");
+            stem.is_some_and(|stem| !stem.ends_with(".broken"))
+        }));
+        common::corpus(profile().unwrap(), &queries, lower);
+    }
+
+    /// The parser allows 1,000 levels, and a thread may have 1 MB of stack.
+    #[test]
+    fn deep_queries_survive_a_small_stack() {
+        let nested = |open: &str, inner: &str, close: &str, levels: usize| {
+            format!("{}{inner}{}", open.repeat(levels), close.repeat(levels))
+        };
+        let queries = [
+            nested("(", "a = 1", ")", 990),
+            nested("!", "a", "", 990),
+            nested("not ", "(a = 1)", "", 990),
+            nested("(a = 1 and (b = 2 or ", "c", "))", 400),
+            nested("(y ? ", "1", " : 0)", 300),
+            nested("min(", "y", ", 1)", 300),
+            nested("bool(", "y", ")", 900),
+            format!("{} = 1", vec!["a"; 5000].join(" + ")),
+        ];
+        std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(move || {
+                for query in &queries {
+                    let lowered = lower(query).unwrap();
+                    assert_eq!(lowered.gave_up, None, "{query}");
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}

@@ -1,0 +1,130 @@
+//! S1QL 2.0 and SentinelOne's `PowerQuery`, lowered to the detection MIR.
+//!
+//! A STAR custom rule's body (`s1ql`, [`lower`]) is one filter over single
+//! events: `PowerQuery`'s initial filter. A hunt (`powerquery`,
+//! [`lower_search`]) is that filter and `| command` stages. Both read the same
+//! tree and share the filter's expressions (`expr`), and each has a profile of
+//! its own, which `data/catalogs/s1ql/mir/` writes.
+//!
+//! Verus: out of scope (rule 4): the lowering is driven from `rowan` trees, and
+//! what it gives is what `crate::seal`, which is proved, lets through
+
+mod call;
+mod compare;
+mod expr;
+mod literal;
+
+use std::sync::LazyLock;
+
+use opentide_core::ByteSpan;
+use opentide_parse::ast::AstNode;
+use opentide_s1ql::{SyntaxKind, SyntaxNode, ast};
+
+use crate::form::Plan;
+use crate::profile::{Profile, Wrong};
+use crate::seal::Connective;
+use crate::session::{Lowered, Refused, Session};
+
+use expr::{Ctx, Lower, spanned, strip};
+
+/// The source of a rule or a hunt that names none.
+const SOURCE: &str = "events";
+
+/// A profile's own text and the texts it shares, each with the header that
+/// names the profile, and `$` in the ids of open values written out.
+fn read(name: &str, language: &str, own: &str) -> Result<Profile, Wrong> {
+    let header = format!("profile = \"{name}\"\nlanguage = \"{language}\"\n");
+    let shared = [
+        opentide_dataset::text!("data/catalogs/s1ql/mir/operators.toml"),
+        opentide_dataset::text!("data/catalogs/s1ql/mir/functions.toml"),
+    ]
+    .map(|text| format!("{header}{text}").replace("\"$:", &format!("\"{language}:")));
+    Profile::read(&[own, &shared[0], &shared[1]])
+}
+
+static S1QL: LazyLock<Result<Profile, Wrong>> = LazyLock::new(|| {
+    read(
+        "s1ql/1",
+        "s1ql",
+        opentide_dataset::text!("data/catalogs/s1ql/mir/profile.toml"),
+    )
+});
+
+/// The profile `s1ql/1`: a rule body.
+///
+/// # Errors
+///
+/// What is wrong with its text, which a test finds.
+pub fn profile() -> Result<&'static Profile, &'static Wrong> {
+    S1QL.as_ref()
+}
+
+/// The module of a rule body: the events the filter keeps.
+///
+/// # Errors
+///
+/// A query that does not parse, or has no expression.
+pub fn lower(query: &str) -> Result<Lowered, Refused> {
+    let profile = profile().map_err(|wrong| Refused::Syntax(None, wrong.0.clone()))?;
+    let (root, error) = opentide_s1ql::tree(query, false);
+    if let Some((_, says, at)) = error {
+        return Err(Refused::Syntax(Some(at), says));
+    }
+    let Some(filter) = ast::Query::cast(root.clone()).and_then(|query| query.expr()) else {
+        return Err(Refused::Empty);
+    };
+    let mut lower = Lower::new(Session::new(profile, query), query, false);
+    outline(&root, &mut lower.session);
+    let filter = strip(filter);
+    let at = spanned(filter.syntax());
+    let meets = lower.pred(&filter, Ctx::Filter);
+    let main = Plan::source(&[SOURCE.to_owned()]).filter(meets).at(at, &[]);
+    lower.session.finish(main)
+}
+
+/// Tells the session every connective the query writes, from the tree and
+/// before anything is made of it: a chain of one connective is one, whatever
+/// its parentheses.
+fn outline(root: &SyntaxNode, session: &mut Session<'_>) {
+    for node in root.descendants() {
+        let Some(expr) = ast::Expr::cast(node.clone()) else {
+            continue;
+        };
+        match &expr {
+            ast::Expr::AndExpr(_) | ast::Expr::OrExpr(_) => {
+                if continues(&node) {
+                    continue;
+                }
+                let what = if node.kind() == SyntaxKind::AND_EXPR {
+                    Connective::All
+                } else {
+                    Connective::Any
+                };
+                let parts: Vec<ByteSpan> = expr::operands(&expr)
+                    .iter()
+                    .map(|part| spanned(part.syntax()))
+                    .collect();
+                session.connective(spanned(&node), what, &parts);
+            }
+            ast::Expr::PrefixExpr(prefix) if expr::negates(prefix) => {
+                if let Some(operand) = prefix.operand() {
+                    let of = spanned(strip(operand).syntax());
+                    session.connective(spanned(&node), Connective::Not, &[of]);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether a chain's node is a part of a chain of the same connective.
+fn continues(node: &SyntaxNode) -> bool {
+    let mut above = node.parent();
+    while let Some(parent) = above {
+        if parent.kind() != SyntaxKind::PAREN_EXPR {
+            return parent.kind() == node.kind();
+        }
+        above = parent.parent();
+    }
+    false
+}
