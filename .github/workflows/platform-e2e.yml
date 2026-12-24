@@ -282,3 +282,9 @@ jobs:
             gh issue close "${issue}" --reason completed \
               --comment "$(printf 'The platform end-to-end tier on %s (%s) passed: %s\n' "${REF}" "${SHA:0:12}" "${RUN_URL}")"
           fi
+      - name: Fail when the tier did
+        # A target that left no report has no failed job of its own: the night's report reads this one.
+        if: steps.merge.outputs.failing == 'true'
+        run: |
+          echo "::error::the platform end-to-end tier failed: see the summary"
+          exit 1

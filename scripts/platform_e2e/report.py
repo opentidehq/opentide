@@ -95,6 +95,8 @@ def analyse(
             continue
         if target.get("error"):
             problems.append(f"`{name}` could not run: `{headline(target['error'])}`")
+        elif not target.get("steps"):
+            problems.append(f"`{name}` reported no step: nothing was checked")
         for step in target.get("steps", []):
             status = step["status"]
             if status == "failed":

@@ -1901,6 +1901,11 @@ impl<'a> Checker<'a> {
                 format!("invalid value in condition: the range lower bound {lo} is greater than its upper bound {hi}"),
                 at,
             ),
+            (None, Some(hi)) if hi < 0 => self.error(
+                codes::YARA_NUMBER_OUT_OF_RANGE,
+                "invalid value in condition: a range upper bound can not be negative".to_string(),
+                at,
+            ),
             _ => {}
         }
     }
@@ -3486,6 +3491,30 @@ mod tests {
             "A percentage in `for … in`",
         ),
     ];
+
+    /// A bound of a range is not negative, whatever is known of the other one.
+    #[test]
+    fn a_negative_range_bound_is_an_error_beside_an_unknown_one() {
+        let errors = |range: &str| {
+            let source = format!("rule r {{ strings: $a = \"abc\" condition: $a in ({range}) }}");
+            crate::diagnostics(&source, &crate::Context::default())
+                .into_iter()
+                .filter(|d| d.severity == opentide_core::Severity::Error)
+                .map(|d| d.code)
+                .collect::<Vec<_>>()
+        };
+        for out in [
+            "filesize..-1",
+            "filesize..(0-5)",
+            "(0-5)..filesize",
+            "-2..-1",
+        ] {
+            assert_eq!(errors(out), [codes::YARA_NUMBER_OUT_OF_RANGE], "{out}");
+        }
+        for fine in ["filesize..0", "0..filesize", "filesize..filesize"] {
+            assert!(errors(fine).is_empty(), "{fine}");
+        }
+    }
 
     /// A percentage out of range, literal or computed, is an error in every
     /// context; 0, which only YARA-X compiles, where the engine is libyara.

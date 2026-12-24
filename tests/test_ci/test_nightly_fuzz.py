@@ -775,6 +775,9 @@ def test_a_target_that_fuzzed_for_0_seconds_fails(
     assert nf.throughput(argparse.Namespace(stats=stats, plan=plan)) == 1
     out = capsys.readouterr().out
     assert "::error title=Fuzz target not fuzzed::cli fuzzed for 0 seconds" in out
+    # One that crashed while loading has its crash filed: not a second failure.
+    stats_file(stats, "cli", ended="restarts", **figures)
+    assert nf.throughput(argparse.Namespace(stats=stats, plan=plan)) == 0
     assert "not fuzzed::kql" not in out
 
 

@@ -708,6 +708,8 @@ def throughput(args: argparse.Namespace) -> int:
         f"{row.target} fuzzed for 0 seconds"
         for row in rows
         if (row.seconds if row.fuzz_seconds is None else row.fuzz_seconds) <= 0
+        # A crash while loading uses the restarts up: `report` files that crash.
+        and row.ended != "restarts"
     ]
     if not rows and not planned:
         failed.append("no figures from any target")

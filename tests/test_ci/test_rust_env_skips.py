@@ -106,6 +106,8 @@ RUNS_IGNORED = re.compile(
     r"\bcargo (?:test|nextest run)(?P<arguments>(?: (?!cargo )\S+){0,30}?)"
     r" (?:-- (?:\S+ )*?)?(?:--ignored|--include-ignored|--run-ignored)\b"
 )
+#: The options of cargo whose value is the next word.
+VALUED = {"-p", "--package", "--test", "--features", "--profile", "--target", "-j", "-E"}
 ENV_READ = r"\b(?:env::var(?:_os)?|var_os)\s*\("
 LET_ELSE = re.compile(r"\blet\s+(?:Ok|Some)\s*\([^=;]*=(?P<value>[^;]*?)\belse\s*\{")
 IF = re.compile(r"\bif\s+(?P<condition>[^{};]+)\{")
@@ -260,10 +262,15 @@ def ignored_runs(script: str, *, python: bool = False) -> list[tuple[str, str | 
     found = []
     for line in text.splitlines():
         for command in RUNS_IGNORED.finditer(" ".join(line.split())):
-            arguments = command["arguments"].split()
+            arguments = command["arguments"].replace("--package=", "-p ").split()
             options = dict(pairwise(arguments))
             package = options.get("-p") or options.get("--package")
-            if package:
+            # A bare word is a filter by test name: which tests it runs is not known here.
+            valued = {i + 1 for i, a in enumerate(arguments) if a in VALUED}
+            filtered = any(
+                not a.startswith("-") and i not in valued for i, a in enumerate(arguments)
+            )
+            if package and not filtered:
                 found.append((package, options.get("--test")))
     return found
 
@@ -448,3 +455,8 @@ def test_the_guard_accepts_the_child_of_a_test_that_runs_itself() -> None:
         PARENT.replace("tests::child", "tests::other"),
     ):
         assert skips(CHILD + broken) == [(3, "child")], broken
+
+
+def test_a_command_with_a_test_name_is_not_a_run_of_the_whole_package() -> None:
+    assert ignored_runs("cargo test -p a one_test -- --ignored") == []
+    assert ignored_runs("cargo test --package=a --test b -- --ignored") == [("a", "b")]

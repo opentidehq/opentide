@@ -23,7 +23,7 @@ name: Engine fuzz
 #
 # `throughput` writes each target's inputs a second against its class's floor
 # (xtask/fuzz.toml `floor_inputs`) to the step summary and warns for a target
-# below it; it never fails the night.
+# below it. It fails for a planned target that left no figures or never got to fuzz.
 #
 # `reach` replays the merged corpus under cargo llvm-cov on one runner
 # (`cargo xtask coverage fuzz`, #2763), holds each crate's reach to the floors and

@@ -10,8 +10,8 @@ the engine to YARA-X on each:
 - each expression it calls always true matches an empty scan in YARA-X, and each
   it calls always false does not.
 
-Percentages (`n% of them`, `n` written or computed) are among the conditions, so
-their range is held by the first of the two.
+Percentages (`n% of them`) and ranges (`in (a..b)`), written or computed, are among
+the conditions, so their bounds are held by the first of the two.
 
 Saying nothing is no disagreement, so the share of plain comparisons it decides is
 held to `DECIDED_SHARE`. Floats are left out: the engine does not fold them.
@@ -32,6 +32,7 @@ SEED = 4760
 COMPARISONS = 3000
 COMBINED = 1000
 PERCENTAGES = 500
+RANGES = 500
 #: Of the plain comparisons YARA-X compiles, the least share the engine must call
 #: always true or always false: 87% with the default seed. The rest hold a
 #: division by zero, or compare an unsigned value above `i64::MAX`.
@@ -153,8 +154,22 @@ def percentage(rng: random.Random) -> str:
     return f"{text}% of them"
 
 
+def range_(rng: random.Random) -> str:
+    """`any of them in (a..b)`, a bound constant, often next to 0, or known only at a scan."""
+
+    def bound() -> str:
+        if rng.random() < 0.3:
+            return "filesize"
+        text, value = integer(rng, 1)
+        if value is None or abs(value) > 2**32 or rng.random() < 0.3:
+            return f"({text})"
+        return f"(({text}) + ({rng.choice([-1, 0, 1, 10]) - value}))"
+
+    return f"any of them in ({bound()}..{bound()})"
+
+
 def rule(i: int, condition: str) -> str:
-    strings = 'strings: $a = "abc" $b = "abd" ' if condition.endswith("of them") else ""
+    strings = 'strings: $a = "abc" $b = "abd" ' if "of them" in condition else ""
     return f"rule r{i} {{ {strings}condition: {condition} }}"
 
 
@@ -183,6 +198,7 @@ def check(analyze: Callable[[pathlib.Path], list[dict]], seed: int = SEED) -> tu
     plain = [comparison(rng) for _ in range(COMPARISONS)]
     conditions = plain + [combined(rng, plain, 2) for _ in range(COMBINED)]
     conditions += [percentage(rng) for _ in range(PERCENTAGES)]
+    conditions += [range_(rng) for _ in range(RANGES)]
     lines = [rule(i, c) for i, c in enumerate(conditions)]
     with tempfile.TemporaryDirectory() as tmp:
         path = pathlib.Path(tmp) / "constants.yar"

@@ -6,6 +6,7 @@ compared; minimums.toml holds the least of each, and every entry is used.
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import re
 import subprocess
@@ -86,8 +87,20 @@ def scripts() -> set[Path]:
     return {ROOT / name for name in named} | {ORACLES / name for name in by_hand}
 
 
+def calls(path: Path) -> list[ast.Call]:
+    """The calls of `compared` in *path*: code, so not one in a comment or a string."""
+    return [
+        node
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "compared"
+    ]
+
+
 def literal_checks(path: Path) -> set[str]:
-    return set(re.findall(r'\bcompared\(\s*"([^"]+)"', path.read_text(encoding="utf-8")))
+    first = [call.args[0] for call in calls(path)]
+    return {a.value for a in first if isinstance(a, ast.Constant) and isinstance(a.value, str)}
 
 
 def test_every_oracle_of_ci_oracle_has_a_minimum_and_states_its_count() -> None:
@@ -106,7 +119,7 @@ def test_every_oracle_script_a_workflow_runs_states_its_count() -> None:
     found = scripts()
     assert len(found) >= 10, found
     for script in found:
-        assert "compared(" in script.read_text(encoding="utf-8"), script.name
+        assert calls(script), script.name
 
 
 def test_every_entry_is_used_and_every_check_has_one() -> None:

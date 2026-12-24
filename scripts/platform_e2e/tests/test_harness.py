@@ -333,7 +333,10 @@ class ReportTests(unittest.TestCase):
         self.assertEqual((problems, len(skipped)), ([], 1))
 
     def test_a_planned_target_without_a_report_fails_the_night(self) -> None:
-        document = self.document([], "passed")
+        empty = self.document([], "passed")
+        problems, _, _ = self.analyse(empty, {"plan": planned("graylog-6.3")})
+        self.assertEqual(problems, ["`graylog-6.3` reported no step: nothing was checked"])
+        document = self.document([{"name": "deploy", "status": "passed"}], "passed")
         problems, _, _ = self.analyse(document, {"plan": planned("graylog-6.3")})
         self.assertEqual(problems, [])
         problems, _, _ = self.analyse(document, {"plan": planned("graylog-6.3", "splunk-10.6")})

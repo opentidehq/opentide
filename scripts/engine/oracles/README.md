@@ -29,7 +29,8 @@ Tide YAML's oracle is the Pydantic models of `opentide-schema`'s table tests (th
 
 Each check states how much it compared (`scripts/ci/compared.py`) and fails below its minimum in
 `scripts/ci/minimums.toml`: per language and source (the repository, `elastic/detection-rules`,
-SigmaHQ), so a source that vanishes fails. The weekly feed is not held to them.
+SigmaHQ), so a source that vanishes fails. The repository is one source: a small folder of it can go
+unnoticed here, and is a deletion for the review of the change that makes it. The weekly feed is not held to them.
 
 `oracle.py` gathers every query in the corpus:
 

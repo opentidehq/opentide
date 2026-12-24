@@ -7,14 +7,7 @@
       "profile": "file"
     },
     "text": "search CASE(`m`)",
-    "diagnostics": [
-      {
-        "code": "spl_parse_error",
-        "severity": "error",
-        "range": "0:15-0:16",
-        "message": "SPL syntax error: unexpected ')'"
-      }
-    ],
+    "diagnostics": [],
     "tokens": [
       "0:0-0:6 keyword",
       "0:7-0:11 function.builtin",

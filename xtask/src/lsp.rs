@@ -21,13 +21,13 @@
 //! converted here to LSP's 0-based lines and UTF-16 columns. For a
 //! configuration file only the start line is compared: the two sides place
 //! the columns differently. The editor may show more of the engine's own
-//! analysis of the text than `validate` reports (advisories), which is taken
-//! out. The platform blocks are not taken out of either side (UC-2.6, #821):
+//! analysis of the text than `validate` reports, which is taken out for the
+//! codes `EDITOR_ONLY` lists and for no other. The platform blocks are not taken out of either side (UC-2.6, #821):
 //! the editor has no check of its own on them, so a server that published
 //! them fails the run, as does any other difference.
 //!
 //! A run that compares nothing is not a pass: a kind with no finding on
-//! either side fails unless [`NO_FINDING`] lists it, as does a listed kind
+//! either side fails unless `NO_FINDING` lists it, as does a listed kind
 //! that has one; a workspace that cannot be opened and a file the server does
 //! not answer for are errors.
 
@@ -400,8 +400,17 @@ fn line_only((code, severity, start, _): Key) -> Key {
     (code, severity, (start.0, 0), (start.0, 0))
 }
 
+/// The codes the editor shows and `validate` does not. Any other finding of
+/// the server alone is a difference: `validate` may have lost it.
+const EDITOR_ONLY: &[&str] = &[
+    // Advice on a query that is valid.
+    "microsoft_defender_unprojected_output",
+    // A warning on the text of a Falco rule's output.
+    "falco_output_syntax",
+];
+
 /// Takes out of `got` what the server shows beyond `want` that is the
-/// engine's own analysis (`own`).
+/// engine's own analysis (`own`), for the [`EDITOR_ONLY`] codes.
 fn without_own(got: &mut Vec<Key>, want: &[Key], mut own: Vec<Key>) {
     let take = |keys: &mut Vec<Key>, key: &Key| {
         keys.iter().position(|k| k == key).map(|at| keys.remove(at))
@@ -411,7 +420,10 @@ fn without_own(got: &mut Vec<Key>, want: &[Key], mut own: Vec<Key>) {
         take(&mut own, found);
     }
     for found in got.clone() {
-        if !want.contains(&found) && take(&mut own, &found).is_some() {
+        if EDITOR_ONLY.contains(&found.0.as_str())
+            && !want.contains(&found)
+            && take(&mut own, &found).is_some()
+        {
             take(got, &found);
         }
     }
