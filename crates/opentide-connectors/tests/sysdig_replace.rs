@@ -2367,7 +2367,7 @@ fn sysdig_a_kept_rename_taken_back_joins_the_changes_rule_to_nothing() {
 
 /// #4855: another open change put the shard's rule 42 in policy 9. Taken back
 /// for policy 7, it leaves 9 as an update would; a membership no state knows of
-/// stays. The run reports 7 as its own only when it joined it: a person's is
+/// stays, and the run says so. The run reports 7 as its own only when it joined it: a person's is
 /// production's to adopt.
 #[test]
 fn sysdig_a_kept_rename_taken_back_leaves_another_changes_policy() {
@@ -2392,9 +2392,43 @@ fn sysdig_a_kept_rename_taken_back_leaves_another_changes_policy() {
         released(&done);
         assert_eq!(stand.names(7), json!([OLD]), "{sent:?}");
         assert_eq!(stand.names(9), nine, "{sent:?}");
+        let codes: Vec<&str> = (done.warnings.iter()).map(|it| it.code.as_str()).collect();
+        let unsaid = [sysdig::POLICY_UNRECORDED];
+        assert_eq!(codes, if known { &[][..] } else { &unsaid[..] });
         let beside = done.sysdig_beside();
         assert!(beside.is_none_or(|beside| beside.id == "42"));
         assert_eq!(beside.map(|beside| beside.recorded.policies.clone()), own);
+    }
+}
+
+/// #4855: the same while no shard binds the rule. Nothing else would name 42
+/// or the policies it is in, so the record binds it in the place of 43, which
+/// is gone, with those it is in and no replacement pending.
+#[test]
+fn sysdig_a_kept_rename_taken_back_with_no_shard_binds_the_rule() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    for (seven, known, own) in [
+        (&[NEW][..], vec![9], vec![7]),
+        (&[NEW, OLD], vec![7, 9], vec![7]),
+        (&[NEW, OLD], vec![9], vec![]),
+    ] {
+        let stand = Stand::new(seven, &[OLD]);
+        stand.hold(42, OLD, false).hold(43, NEW, false);
+        let request = taken_back(None)
+            .with_unwritten_bound(Some("42".to_owned()))
+            .with_policies_known(vec![("42".to_owned(), Recorded::new(OLD, known))]);
+        let (done, sent) = deploy_with(&stand, |cx| {
+            block_on(deployer.deploy(cx, &request)).unwrap()
+        });
+        let done = done.unwrap();
+        assert_eq!(done.remote_id.as_deref(), Some("42"));
+        let binding = done.sysdig().expect("a binding");
+        assert_eq!(binding.id, "42", "{sent:?}");
+        assert_eq!(binding.recorded, Recorded::new(OLD, own), "{sent:?}");
+        assert!(done.sysdig_ended().is_some_and(|ended| ended.holds("43")));
+        assert!(done.sysdig_beside().is_none());
+        assert_eq!(stand.names(9), json!([]));
     }
 }
 

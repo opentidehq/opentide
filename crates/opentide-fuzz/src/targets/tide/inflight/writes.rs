@@ -596,6 +596,11 @@ fn joined_left(call: &Call<'_>, was: &State, now: &State) -> Verdict {
                         expected.entry(id).or_default().extend(left);
                     }
                 }
+                // With no shard that names the rule bound, its binding says
+                // them all.
+                if !on_a_shard(&given.id) {
+                    expected.remove(&given.id);
+                }
             } else if bound(&given.id) {
                 let left = beside(&given.id, &given.recorded.policies);
                 expected.insert(given.id, left);

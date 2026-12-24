@@ -2649,6 +2649,44 @@ mod inflight_tests {
         assert!(!settle(&["other", "lab"], "50"));
     }
 
+    /// #4855: a run that takes production's rule 42 back while no shard binds
+    /// it leaves one binding, with every policy it is in: the rule it had made
+    /// is gone, and `joined` says nothing beside. Where a shard names 42, on
+    /// whatever tenant, `joined` stays for production to settle.
+    #[test]
+    fn a_rule_bound_with_no_shard_leaves_nothing_joined_beside() {
+        for shard in [None, Some("lab"), Some("other")] {
+            let dir = tempfile::tempdir().unwrap();
+            let ws = dir.path();
+            let of = |id: &str, name: &str, policies: Vec<i64>| {
+                SysdigBinding::new(id, Recorded::new(name, policies))
+            };
+            if let Some(tenant) = shard {
+                super::record_sysdig(&OsFs, ws, UUID, tenant, &of("42", "Old", vec![7])).unwrap();
+            }
+            let bind = |binding: &SysdigBinding, ended: &OffTenant| {
+                super::inflight_sysdig(&OsFs, ws, UUID, "lab", binding, ended, &change(41))
+                    .unwrap();
+                DeploymentRecord::load(&OsFs, ws, UUID).unwrap()
+            };
+            let mut own = of("43", "New", vec![7]);
+            own.recorded = own.recorded.replacing(Some(Replaced::new("42", "Old")));
+            bind(&own, &OffTenant::default());
+            super::inflight_joined(&OsFs, ws, UUID, "lab", &of("42", "Old", vec![7, 8])).unwrap();
+            let ended = OffTenant {
+                retired: vec!["43".to_owned()],
+                ..OffTenant::default()
+            };
+            let record = bind(&of("42", "Old", vec![7, 8]), &ended);
+            assert_eq!(
+                record.sysdig_binding("lab"),
+                Some(of("42", "Old", vec![7, 8]))
+            );
+            assert!(record.duplicates.is_empty(), "{shard:?}");
+            assert_eq!(record.joined.is_empty(), shard.is_none(), "{shard:?}");
+        }
+    }
+
     /// #4780: where two tenants of the workspace are one backend, the shard
     /// binds the rule a pull request's run went by for the other tenant.
     #[test]

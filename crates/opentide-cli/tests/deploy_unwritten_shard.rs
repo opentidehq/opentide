@@ -708,7 +708,8 @@ fn a_sysdig_removal_keeps_productions_rule_while_its_shard_is_not_written() {
 
 /// After a rename beside production's rule 42, `--prune` deletes the change's
 /// own rule alone, as where the shard binds 42, and a `DELETION` status sends
-/// nothing, as there too.
+/// nothing, as there too. The record then says only which policies the change
+/// put 42 in, for production's next run (#4855).
 #[test]
 fn a_sysdig_removal_after_a_rename_keeps_productions_rule() {
     for removal in [Removal::Status, Removal::Prune] {
@@ -740,7 +741,11 @@ fn a_sysdig_removal_after_a_rename_keeps_productions_rule() {
             if prune { vec![42] } else { vec![42, 43] },
             "{removal:?}: {calls:?}"
         );
-        assert_eq!(record(ws) == Value::Null, prune, "{removal:?}");
+        let left = record(ws);
+        assert_eq!(left["platforms"]["sysdig"].is_null(), prune, "{left}");
+        let joined = &left["joined"]["sysdig"]["lab"];
+        assert_eq!(joined.as_array().map(Vec::len), Some(1), "{left}");
+        assert_eq!(joined[0]["id"], "42", "{left}");
     }
 }
 
