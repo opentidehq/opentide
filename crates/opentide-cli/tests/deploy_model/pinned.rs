@@ -22,7 +22,7 @@ pub struct Known {
 
 /// The bugs the model knows. When one is fixed its history keeps the laws,
 /// `known_failures_still_fail` fails, and the entry moves to [`FIXED`].
-pub const KNOWN: [Known; 4] = [
+pub const KNOWN: [Known; 5] = [
     Known {
         bug: "A deploy replaces a saved search a person made under the rule's name, and says it \
           updated it (#4653): Splunk is written by name, whoever's the search is \
@@ -47,6 +47,19 @@ pub const KNOWN: [Known; 4] = [
                   a person creates a on tenant 1
                   push 1: retire a
                   merge 1",
+        says: &["the rule a person made changed", "now:  gone"],
+    },
+    Known {
+        bug: "A production job run again deletes the saved search a person made under the name of a \
+              rule it had deleted (#4653, as above).",
+        platforms: &[&SPLUNK],
+        layout: Layout::Shared,
+        history: "push 1: new a
+                  merge 1
+                  push 1: delete file a
+                  merge 1
+                  a person creates a on tenant 0
+                  run again",
         says: &["the rule a person made changed", "now:  gone"],
     },
     Known {

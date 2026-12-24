@@ -397,7 +397,7 @@ fn the_report_says_what_changed(world: &World, ran: &Ran) -> Verdict {
                 copy.marker.is_none() && find(&ran.after[tenant.host], &copy.id).is_none()
             });
             let lie = rows.find(|row| {
-                !is_true(row, &before, &after) && !(row.action == "delete" && half_made_went)
+                !(is_true(row, &before, &after) || (row.action == "delete" && half_made_went))
             });
             require!(
                 told && lie.is_none(),
