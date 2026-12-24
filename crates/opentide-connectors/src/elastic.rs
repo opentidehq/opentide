@@ -2343,17 +2343,30 @@ impl Deployer for Elastic {
 const RETIRE_MARKER_TAG: &str = "opentide";
 
 /// The warning of the rule of *request* that stays on *tenant* as it is, for
-/// *why* ([`Deployed::Kept`]).
+/// *why* ([`Deployed::Kept`]): a type change held for production's run says so
+/// (platform-elastic 1.11).
 fn kept_rule(request: &DeployRequest, tenant: &str, why: delete::Refusal) -> DeployWarning {
     let id = request.rule_id.as_str();
-    let what = if request.operation == Operation::Delete {
-        format!("nothing was sent: rule {id}")
-    } else {
-        format!(
-            "nothing was sent: Elastic changes a rule's type only when the rule is deleted and \
-             created again, and rule {id}"
-        )
-    };
+    if request.operation == Operation::Delete {
+        return kept_undeleted(&format!("nothing was sent: rule {id}"), tenant, why);
+    }
+    if why == delete::Refusal::Production {
+        return DeployWarning::new(
+            opentide_compile::state_plan::SHARD_KEPT,
+            format!(
+                "the type change of rule {id} on tenant {:?} is held until the merge: Kibana \
+                 changes a rule's type only by deleting the rule and creating it again, the rule \
+                 is production's, or may be, and this run cannot persist state, so nothing was \
+                 sent. The production run (--strategy RELEASE on the default branch) makes the \
+                 change after the merge.",
+                tenant.trim()
+            ),
+        );
+    }
+    let what = format!(
+        "nothing was sent: Kibana changes a rule's type only by deleting the rule and creating it \
+         again, and rule {id}"
+    );
     kept_undeleted(&what, tenant, why)
 }
 

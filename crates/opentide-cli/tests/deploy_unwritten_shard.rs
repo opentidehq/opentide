@@ -1103,6 +1103,8 @@ fn a_pull_request_changing_an_elastic_rules_type_keeps_productions_rule() {
             assert_eq!(kibana.held().as_deref(), Some("query"), "{case}");
             assert_eq!(status, "skipped", "{case}");
             assert!(reason.contains("persist state"), "{case}");
+            assert!(reason.contains("type change"), "{case}");
+            assert!(reason.contains("held until the merge"), "{case}");
             assert_eq!(record(ws.path()), Value::Null, "{case}");
             write_rule(ws.path(), &elastic_rule("eql", "PRODUCTION"));
             commit(ws.path());
