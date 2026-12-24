@@ -652,7 +652,7 @@ mod tests {
                     // Every byte of the inner text maps back into the host.
                     assert_eq!(q.host_map.len(), q.inner.len());
                     assert!(q.host_map.iter().all(|&b| b < src.len()));
-                    q.inner
+                    q.inner.to_string()
                 })
                 .collect()
         };
@@ -914,7 +914,7 @@ ssl = true
         let inj = crate::tide::extract_injections(src);
         assert_eq!(inj.len(), 1);
         assert_eq!(inj[0].language, LanguageId::Esql);
-        assert_eq!(inj[0].inner, "FROM logs-* METADATA _id\n| LIMIT 1");
+        assert_eq!(&*inj[0].inner, "FROM logs-* METADATA _id\n| LIMIT 1");
     }
 
     #[test]
@@ -923,7 +923,7 @@ ssl = true
         let inj = crate::tide::extract_injections(src);
         assert_eq!(inj.len(), 1);
         assert_eq!(inj[0].language, LanguageId::Kuery);
-        assert_eq!(inj[0].inner, "event.category : \"process\" and x:'y'");
+        assert_eq!(&*inj[0].inner, "event.category : \"process\" and x:'y'");
         let at = inj[0].host_map[0];
         assert_eq!(src.get(at..at + 5).unwrap(), "event");
     }
@@ -986,7 +986,7 @@ response:
         let inj = crate::tide::extract_injections(src);
         let found: Vec<_> = inj
             .iter()
-            .map(|i| (i.field_path.join("."), i.language, i.inner.as_str()))
+            .map(|i| (i.field_path.join("."), i.language, &*i.inner))
             .collect();
         assert_eq!(
             found,

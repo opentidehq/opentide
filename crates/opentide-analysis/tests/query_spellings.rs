@@ -58,7 +58,7 @@ fn a_bad_query_is_an_error_in_every_spelling_of_its_key() {
         let source = format!("{HEAD}configurations:\n{block}");
         assert_eq!(codes(&source), expected, "{source}");
         let found = &analyze_queries(&source, &[])[0];
-        assert_eq!(found.query.inner, QUERY, "{source}");
+        assert_eq!(&*found.query.inner, QUERY, "{source}");
         let written = source.get(found.query.host_span.start..).unwrap();
         assert!(written.starts_with(QUERY), "{source}");
     }
@@ -96,7 +96,7 @@ fn a_good_query_under_an_anchor_of_its_own_line_is_no_error() {
     );
     let found = analyze_queries(&source, &[]);
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].query.inner, "SecurityEvent | take 5");
+    assert_eq!(&*found[0].query.inner, "SecurityEvent | take 5");
     assert!(
         found[0].diagnostics.is_empty(),
         "{:?}",
@@ -334,7 +334,7 @@ fn hold(source: &str) -> bool {
     let [query] = queries.as_slice() else {
         panic!("not extracted: {source:?}\nloaded {want:?}");
     };
-    assert_eq!(query.inner, want, "{source:?}");
+    assert_eq!(&*query.inner, want, "{source:?}");
     assert_eq!(query.host_map.len(), want.len(), "{source:?}");
     assert!(query.is_placed(), "not placed: {source:?}");
     // Each character stands on itself, on its escape or on the break folded into it.
@@ -398,4 +398,21 @@ fn a_value_an_assembled_rule_reads_twice_is_coloured_once() {
     spans.sort_unstable();
     spans.dedup();
     assert_eq!(spans.len(), count);
+}
+
+/// A query an alias names is fixed where it is written, in a block scalar as in a plain one.
+#[test]
+fn a_fix_goes_into_the_block_scalar_an_alias_names() {
+    for written in [
+        "|\n  SecurityEvent | wher x == 1",
+        "SecurityEvent | wher x == 1",
+    ] {
+        let source =
+            format!("{HEAD}x: &q {written}\nconfigurations:\n  sentinel:\n    query: *q\n");
+        let found = analyze_queries(&source, &[]);
+        let [d] = found[0].diagnostics.as_slice() else {
+            panic!("{found:?}")
+        };
+        assert_eq!(d.suggestion.as_deref(), Some("where"), "{source}");
+    }
 }
