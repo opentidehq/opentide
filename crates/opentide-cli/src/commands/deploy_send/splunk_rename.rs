@@ -201,7 +201,16 @@ impl Sender<'_, '_> {
             return request;
         }
         match self.splunk_rename(batch, &retirement.uuid, &request.rule_id, true) {
-            Rename::Send(cleanup) => request.with_rename_cleanup(cleanup),
+            Rename::Send(cleanup) => {
+                let cleanup = match (cleanup, retirement.spares.clone()) {
+                    (RenameCleanup::All, Some(copy)) => RenameCleanup::Except {
+                        name: copy.address,
+                        holder: copy.holder,
+                    },
+                    (cleanup, _) => cleanup,
+                };
+                request.with_rename_cleanup(cleanup)
+            }
             Rename::Shared(_) => request,
         }
     }
@@ -228,7 +237,7 @@ impl Sender<'_, '_> {
         // only when the tip says what production deploys, and not that name
         // (`derived_effect`).
         let staged =
-            |held: &str| !deleting && self.not_productions(PLATFORM, tenant, (address, held));
+            |held: &str| !deleting && self.not_productions(PLATFORM, tenant, (uuid, address, held));
         let mut rename = decide(
             leaves_production,
             record.as_ref().map(Result::as_ref),

@@ -1,0 +1,1 @@
+- **Redacted output masks identifiers that overlap** ([#4755](https://github.com/opentidehq/opentide/issues/4755)). With `corp.internal` and `acme.corp` to hide, `acme.corp.internal` was printed as `<redacted>.internal`. Both are now masked whole.
