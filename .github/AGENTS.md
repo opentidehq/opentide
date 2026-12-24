@@ -88,7 +88,7 @@ filter, or move it to the nightly.
 | `node` | Packages / Node | The npm addon for Linux, its generated files, `npm test` |
 | `wasm` | Packages / WebAssembly | The browser module, the WASI language server, the npm packs |
 | `wasm-cli` | Packages / WebAssembly command line | The module the VS Code extension runs |
-| `ts-packages` | Packages / TypeScript clients | The clients against the native, worker and WASI servers |
+| `ts-packages` | Packages / TypeScript clients | The clients against the native, worker and WASI servers. It also runs when the language server or the workspace changes: only here do they run without a disk |
 | `docs` | Docs | The docs' structure, their tests, [the website's check](#the-website-sync-guard) |
 | `deny` | Supply chain | `cargo deny` ([`supply-chain.md`](../docs/internal/supply-chain.md)) |
 | `throughput` | Throughput (not required) | Instruction and allocation counts against their budgets ([`THROUGHPUT.md`](../docs/engine/THROUGHPUT.md)): over fails, under is a notice to record the gain. Outside the gate because it is slow; it still fails visibly |

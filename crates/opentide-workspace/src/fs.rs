@@ -120,6 +120,8 @@ pub trait FileSystem: Send + Sync {
         match self.kind(path) {
             Ok(kind) => return Ok(Some(kind)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            // A host with no filesystem (the browser module) holds no file.
+            Err(error) if error.kind() == io::ErrorKind::Unsupported => return Ok(None),
             Err(error) => return Err(error),
         }
         for part in path.ancestors() {

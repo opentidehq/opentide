@@ -1440,8 +1440,9 @@ jobs:
           key: ${{ steps.sccache.outputs.key }}
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
-  # The TypeScript clients against the native, worker and WASI servers, when packages/ or the
-  # browser module change: they check the client, not the parser.
+  # The TypeScript clients against the native, worker and WASI servers, when packages/, the browser
+  # module, the language server or the workspace change: they check the client, and the server where
+  # there is no disk, not the parser.
   ts-packages:
     name: Packages / TypeScript clients
     needs: changes
