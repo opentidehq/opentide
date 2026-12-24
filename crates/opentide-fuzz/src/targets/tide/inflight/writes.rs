@@ -590,6 +590,8 @@ fn joined_left(call: &Call<'_>, was: &State, now: &State) -> Verdict {
         .filter_map(|tenant| was.shard.sysdig_binding(tenant))
         .collect();
     let bound = |id: &str| shards.iter().any(|shard| shard.id == id);
+    // The rule a binding still replaces stays on the tenant as the bound one.
+    let stays = |id: &str| shards.iter().any(|shard| names(Some(shard)).contains(id));
     let beside = |id: &str, policies: &[i64]| -> BTreeSet<i64> {
         let named = |policy: &i64| {
             (shards.iter()).any(|shard| shard.id == id && shard.recorded.policies.contains(policy))
@@ -608,7 +610,7 @@ fn joined_left(call: &Call<'_>, was: &State, now: &State) -> Verdict {
             if !by_shard {
                 let ended = call.ended();
                 for (id, held) in was.record.sysdig_known(tenant) {
-                    if bound(&id) && id != given.id && !ended.holds(&id) {
+                    if stays(&id) && id != given.id && !ended.holds(&id) {
                         let left = beside(&id, &held.policies);
                         expected.entry(id).or_default().extend(left);
                     }
