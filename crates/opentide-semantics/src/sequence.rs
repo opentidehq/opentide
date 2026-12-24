@@ -503,19 +503,42 @@ pub open spec fn every(x: Search, found: Found) -> Fate<Seq<Found>>
 /// step".
 pub type Waiting = Map<(Shared, int), Found>;
 
-/// A row, under one key, with the wanted slots it may fill.
-pub open spec fn at_slot(x: Search, row: Entry, n: int) -> Option<Entry> {
-    let rows = x.tables[x.slots[x.wanted[n]].step];
-    if exists|i: int|
-        0 <= i < rows.len() && (#[trigger] rows[i]).who == row.who && rows[i].key == row.key {
-        Some(
-            rows[choose|i: int|
-                0 <= i < rows.len() && (#[trigger] rows[i]).who == row.who && rows[i].key
-                    == row.key],
-        )
-    } else {
+/// A row under one key as some rows have it: "the last of them, where a step
+/// has the same row more than once".
+pub open spec fn last_of(rows: Seq<Entry>, row: Entry) -> Option<Entry>
+    decreases rows.len(),
+{
+    if rows.len() == 0 {
         None
+    } else if rows.last().who == row.who && rows.last().key == row.key {
+        Some(rows.last())
+    } else {
+        last_of(rows.drop_last(), row)
     }
+}
+
+/// It is one of them.
+pub proof fn lemma_last_of(rows: Seq<Entry>, row: Entry)
+    ensures
+        last_of(rows, row) matches Some(one) ==> one.who == row.who && one.key == row.key
+            && exists|k: int| 0 <= k < rows.len() && #[trigger] rows[k] == one,
+    decreases rows.len(),
+{
+    if rows.len() > 0 {
+        let front = rows.drop_last();
+        lemma_last_of(front, row);
+        if rows.last().who == row.who && rows.last().key == row.key {
+            assert(rows[rows.len() - 1] == rows.last());
+        } else if let Some(one) = last_of(front, row) {
+            let k = choose|k: int| 0 <= k < front.len() && #[trigger] front[k] == one;
+            assert(rows[k] == one);
+        }
+    }
+}
+
+/// A row, under one key, as the step of a wanted slot has it.
+pub open spec fn at_slot(x: Search, row: Entry, n: int) -> Option<Entry> {
+    last_of(x.tables[x.slots[x.wanted[n]].step], row)
 }
 
 /// What one row does "for the steps from the last to the first", those from
