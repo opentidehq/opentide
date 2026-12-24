@@ -640,7 +640,7 @@ fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
         .map_err(|message| ("change_states_invalid", message))?;
     forge_agrees(args, forge, &states)?;
     let (_, options) = super::placement(cx.repo, cx.env, cx.cwd);
-    let workspace = super::open(options).map_err(|message| (super::COMMAND_FAILED, message))?;
+    let workspace = super::open_coded(COMMAND, options)?;
     let root = workspace.root().to_path_buf();
     let lookup = |name: &str| cx.env.get(name).map(str::to_owned);
     let (_, rules_folder) = opentide_compile::dry_run::rules_folder(&workspace);

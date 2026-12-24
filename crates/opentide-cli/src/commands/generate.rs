@@ -232,9 +232,10 @@ fn workspace_in_step(
         let ran = run_phase(step, cx.cwd, cx.cwd, |_| Err(detail));
         let detail = ran.error.clone().unwrap_or_default();
         let mut report = phase_failed(command, phase, &detail, extra, vec![ran.step]);
-        // A TOML file that does not parse keeps its code and its place.
+        // A TOML file that does not parse keeps its code and its place, a
+        // retired one its code.
         if let Some(failure) = &opened.outcome.failure
-            && failure.code == super::CONFIG_PARSE
+            && failure.code != COMMAND_FAILED
             && let Some(own) = report.outcome.failure.as_mut()
         {
             own.code.clone_from(&failure.code);

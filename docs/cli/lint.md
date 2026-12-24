@@ -29,7 +29,7 @@ opentide lint --file objects/rules/example.yaml
 
 Default (no `--check`) runs every check that [`lint.toml`](#configuration) leaves enabled, which out of the box is all five. YAML formatting and orphan doc pages are not in this command yet. Vocabulary pins ship inside opentide, so lint does not check them: opentide's own CI checks the bundled pins against the specifications whenever they change.
 
-Lint reads the `.yaml` and `.yml` files directly in `objects/{threats,objectives,rules}/` and does not rebuild the object registry. A file in a subfolder is not an object: the `filenames` check reports it once as a `warning` with `code: nested_object_file` and checks nothing else in it. These findings do not depend on the filename convention: a catalogue with `style = "none"` still gets them.
+Lint reads the `.yaml` and `.yml` files directly in the object folders and does not rebuild the object registry. The folders are `objects/{threats,objectives,rules}/`, or the ones `[paths.objects]` sets in [`paths.toml`](../usage/configuration.md). A file in a subfolder is not an object: the `filenames` check reports it once as a `warning` with `code: nested_object_file` and checks nothing else in it. These findings do not depend on the filename convention: a catalogue with `style = "none"` still gets them.
 
 ## Flags
 
@@ -235,7 +235,7 @@ Unparsable files, objects without a `name` and files in subfolders are reported 
 
 #### A convention per object kind
 
-`[filenames.threats]`, `[filenames.objectives]` and `[filenames.rules]` set `style` and `pattern` for one kind of object, the files under `objects/threats/`, `objects/objectives/` or `objects/rules/`. A key a kind's table leaves unset is taken from `[filenames]`, and a kind with no table follows `[filenames]`. A catalogue whose rules are named after their name, and whose threats and objectives keep slugs:
+`[filenames.threats]`, `[filenames.objectives]` and `[filenames.rules]` set `style` and `pattern` for one kind of object, the files in its folder: `objects/threats/`, `objects/objectives/` or `objects/rules/`, unless `paths.toml` sets another. A key a kind's table leaves unset is taken from `[filenames]`, and a kind with no table follows `[filenames]`. A catalogue whose rules are named after their name, and whose threats and objectives keep slugs:
 
 ```toml
 # .opentide/configurations/lint.toml

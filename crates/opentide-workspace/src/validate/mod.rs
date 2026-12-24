@@ -6,7 +6,7 @@
 //! | --- | --- |
 //! | `id-uniqueness` | `duplicate_id` |
 //! | `uuid-format` | `invalid_uuid` |
-//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `carbon_black_report_removed`, `carbon_black_report_collision`, `carbon_black_tenant_watchlist_shared`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `chaining_relation_deprecated`, `platform_not_enabled` |
+//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `carbon_black_report_removed`, `carbon_black_report_collision`, `carbon_black_tenant_watchlist_shared`, `bitdefender_name_duplicate`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `chaining_relation_deprecated`, `platform_not_enabled` |
 //! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `modifier_legacy_syntax`, `modifier_invalid`, `backtest.toml`'s `backtest_unknown_key`, `backtest_invalid_value`, `backtest_missing_key`, `backtest_empty_conditions`, `backtest_duplicate_name`, `backtest_exception_incomplete`, `backtest_exception_too_long`, and, from the host's [`CompileCheck::backtest`], `backtest_unknown_selector`, `backtest_peak_below_mean`, `backtest_exception_overlap`; warnings `asset_unknown`, `backtest_exception_expired`, `backtest_exception_stale` |
 //! | `sharing-config` | `sharing.toml`'s codes |
 //! | `queries` | the query engines' codes, from the host's [`QueryCheck`] (UC-2.5, #820) |
@@ -132,6 +132,7 @@ impl Check {
                 opentide_schema::objects::platform::carbon_black::REPORT_REMOVED,
                 opentide_schema::objects::platform::carbon_black::REPORT_COLLISION,
                 opentide_schema::objects::platform::carbon_black::TENANT_WATCHLIST_SHARED,
+                opentide_schema::objects::platform::bitdefender::names::NAME_DUPLICATE,
                 "exabeam_name_duplicate",
                 "google_secops_name_duplicate",
                 "deployment_state_uuid_mismatch",
@@ -211,6 +212,7 @@ pub const VALIDATION_CODES: &[&str] = &[
     "api_key_literal",
     "asset_unknown",
     "binding_requires_1_1",
+    "bitdefender_name_duplicate",
     "carbon_black_report_collision",
     "carbon_black_report_removed",
     "carbon_black_tenant_watchlist_shared",
@@ -1242,6 +1244,37 @@ fn name_duplicates(index: &Index, groups: &NameGroups, work: &[Subject<'_>]) -> 
                 diagnostic.yaml_line = subject.document.locator().yaml_line(&diagnostic.field_path);
             }
             diagnostic
+        })
+        .collect()
+}
+
+/// `bitdefender_name_duplicate`: each rule in scope whose enabled Bitdefender
+/// block resolves to the GravityZone name of another rule's
+/// (`bitdefender::names::NameTable`, kept in `groups`), on the block's `name`,
+/// or on the block when the name is the rule's.
+fn gravityzone_name_duplicates(
+    index: &Index,
+    groups: &NameGroups,
+    work: &[Subject<'_>],
+) -> Vec<Diagnostic> {
+    use opentide_schema::objects::platform::bitdefender::names::{NAME_DUPLICATE, NameDuplicate};
+    if !index.objects.contains_key("rule") {
+        return Vec::new();
+    }
+    let mut seen = HashSet::new();
+    work.iter()
+        .filter(|subject| subject.family == "rule" && seen.insert(subject.uuid))
+        .filter_map(|subject| {
+            cross_rule_steps(1);
+            let duplicate = groups.bitdefender.duplicate(subject.uuid)?;
+            let mut diagnostic = Diagnostic::error(NAME_DUPLICATE, duplicate.message())
+                .object(subject.uuid, "rule")
+                .file(subject.path)
+                .at(duplicate.field_path())
+                .suggest(Some(NameDuplicate::SUGGESTION.to_owned()))
+                .with("value", duplicate.name.as_str());
+            diagnostic.yaml_line = subject.document.locator().yaml_line(&diagnostic.field_path);
+            Some(diagnostic)
         })
         .collect()
 }
@@ -2770,6 +2803,7 @@ impl<'a> Run<'a> {
             ));
             issues.extend(exabeam_names(index, groups, work, &displaced));
             issues.extend(name_duplicates(index, groups, work));
+            issues.extend(gravityzone_name_duplicates(index, groups, work));
             let platforms = self.ws.configuration().resolved.get("platforms");
             let tenants =
                 opentide_schema::objects::platform::carbon_black::configured_tenants(platforms);
@@ -3461,7 +3495,7 @@ mod tests {
                         "name: {name}\nmetadata:\n  uuid: 00000000-0000-4000-8000-{i:012}\n  \
                          schema: rule::1.1\nconfigurations:\n  graylog:\n    enabled: true\n  \
                          exabeam:\n    enabled: true\n  google_secops:\n    enabled: true\n  \
-                         carbon_black_cloud:\n    query: q\n"
+                         carbon_black_cloud:\n    query: q\n  bitdefender:\n    enabled: true\n"
                     ),
                 );
             }
@@ -3491,6 +3525,7 @@ mod tests {
             assert_eq!(found("exabeam_name_duplicate"), n / 10 * 2);
             assert_eq!(found("google_secops_name_duplicate"), n / 10 * 2);
             assert_eq!(found("carbon_black_report_collision"), n / 10 * 2);
+            assert_eq!(found("bitdefender_name_duplicate"), n / 10 * 2);
             CROSS_RULE_STEPS.get() - before
         };
         let (small, large) = (steps(100), steps(400));
@@ -3628,7 +3663,8 @@ mod tests {
         const KEY_OBJECTIVE: &str = include_str!("../../../testdata/objects/objective-1.0.yaml");
         const KEY_BLOCKS: &str = "  graylog:\n    enabled: true\n  exabeam:\n    enabled: true\n  \
                                   google_secops:\n    enabled: true\n  carbon_black_cloud:\n    \
-                                  query: process_name:cmd.exe\n  harfanglab:\n    sigma: {}\n";
+                                  query: process_name:cmd.exe\n  harfanglab:\n    sigma: {}\n  \
+                                  bitdefender:\n    enabled: true\n";
 
         type Found = (Vec<Diagnostic>, Vec<Diagnostic>);
 
@@ -3769,12 +3805,12 @@ mod tests {
             let (_, found, steps) = k.edit("a keystroke in the open rule", &writes, &changes);
             assert_eq!(
                 (steps, key_codes(&found)),
-                (5, key_set(&[])),
+                (6, key_set(&[])),
                 "a keystroke in the open rule"
             );
             let (writes, changes) = key_write(1, key_rule(1).replace("typed", "typed é"));
             let (done, _, steps) = k.edit("a keystroke in another rule", &writes, &changes);
-            assert_eq!(steps, 5, "a keystroke in another rule");
+            assert_eq!(steps, 6, "a keystroke in another rule");
             assert!(!done.identity_changed && !done.cross_changed, "{done:?}");
         }
 
@@ -3787,6 +3823,7 @@ mod tests {
             assert_eq!(
                 key_codes(&found),
                 key_set(&[
+                    "bitdefender_name_duplicate",
                     "carbon_black_report_collision",
                     "exabeam_name_duplicate",
                     "google_secops_name_duplicate"
@@ -3818,6 +3855,19 @@ mod tests {
                 key_codes(&found),
                 key_set(&["google_secops_name_duplicate"])
             );
+            let bitdefender = KEY_BLOCKS.replace(
+                "  bitdefender:\n    enabled: true\n",
+                "  bitdefender:\n    enabled: true\n    name: Règle é😀 0\n",
+            );
+            let (writes, changes) = key_write(2, key_rule_with(2, "Règle é😀 2", &bitdefender));
+            let (_, found, _) = k.edit("a GravityZone name", &writes, &changes);
+            assert_eq!(key_codes(&found), key_set(&["bitdefender_name_duplicate"]));
+            // The same name, from the rule and then from its block: only
+            // where the finding is changes.
+            for blocks in [KEY_BLOCKS, &bitdefender, KEY_BLOCKS] {
+                let (writes, changes) = key_write(2, key_rule_with(2, "Règle é😀 0", blocks));
+                k.edit("a GravityZone name from elsewhere", &writes, &changes);
+            }
             let graylog = |enabled: bool| {
                 KEY_BLOCKS.replace(
                     "  graylog:\n    enabled: true\n",
@@ -3946,11 +3996,11 @@ mod tests {
                 )],
                 &[Change::changed(&objective)],
             );
-            assert_eq!(steps, 5, "an objective's edit groups no rule");
+            assert_eq!(steps, 6, "an objective's edit groups no rule");
             let held = k.ws.clone();
             let (writes, changes) = key_write(5, key_rule(5).replace("typed", "typed again"));
             let (_, _, steps) = k.edit("a keystroke while the index is held", &writes, &changes);
-            assert_eq!(steps, 5, "a keystroke while the index is held");
+            assert_eq!(steps, 6, "a keystroke while the index is held");
             drop(held);
         }
 
