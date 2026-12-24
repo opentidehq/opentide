@@ -216,6 +216,20 @@ pub(super) fn variables_of(node: &SyntaxNode, out: &mut Vec<(String, Option<Root
                 out.push((name, root));
             }
             K::BARE_FIELD => {
+                // The name of an argument, as `principal.asset.ip:$ip` of a
+                // metric, reads no event.
+                let names = |p: SyntaxNode| {
+                    ast::NamedArgument::cast(p)
+                        .and_then(|a| a.name())
+                        .is_some_and(|name| {
+                            name.syntax()
+                                .text_range()
+                                .contains_range(found.text_range())
+                        })
+                };
+                if found.ancestors().any(names) {
+                    continue;
+                }
                 let Some(field) = ast::BareField::cast(found) else {
                     continue;
                 };
@@ -320,12 +334,6 @@ impl Lowering<'_, '_> {
             let at = parts.at;
             self.inputs.push(fields::Input::new(&name, source, at));
         }
-        // A variable may have the name that the bare fields are shown under.
-        if self.inputs.iter().any(|i| i.var == "events")
-            && let Some(bare) = self.inputs.iter_mut().find(|i| i.var.is_empty())
-        {
-            "$events".clone_into(&mut bare.shown);
-        }
         if self.inputs.is_empty() {
             self.inputs
                 .push(fields::Input::new("", Source::Events, parts.at));
@@ -384,9 +392,27 @@ pub(super) fn bare_variable(expr: &Expr) -> Option<String> {
 pub(super) struct Stage {
     /// Its columns' types, by name.
     pub(super) columns: BTreeMap<String, Typed>,
-    /// Its window, if it has one: the seconds of a tumbling one, whose rows
-    /// are each inside one block of a longer one.
-    pub(super) window: Option<Option<i64>>,
+    /// Its window, if it has one.
+    pub(super) window: Option<Blocks>,
+}
+
+/// What a stage's window leaves of time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Blocks {
+    /// The seconds of a tumbling window, whose rows are each inside one block
+    /// of a longer one.
+    Apart(i64),
+    /// Windows that overlap.
+    Over,
+}
+
+impl Blocks {
+    pub(super) const fn seconds(self) -> Option<i64> {
+        match self {
+            Self::Apart(seconds) => Some(seconds),
+            Self::Over => None,
+        }
+    }
 }
 
 /// The plan of a query, whose parts `session` is told of as they are read, and
@@ -414,13 +440,19 @@ pub(super) fn assemble(l: &mut Lowering<'_, '_>, parts: &Parts) -> (Plan, Stage)
     let window = rest
         .window
         .as_ref()
-        .map(|w| (w.kind == WindowKind::Tumbling).then_some(w.seconds))
+        .map(|w| {
+            if w.kind == WindowKind::Tumbling {
+                Blocks::Apart(w.seconds)
+            } else {
+                Blocks::Over
+            }
+        })
         .or_else(|| {
             parts
                 .matched
                 .iter()
                 .any(|(_, m)| m.match_window().is_some())
-                .then_some(None)
+                .then_some(Blocks::Over)
         });
     let mut columns = l.defined.clone();
     for (name, expr) in &match_names {

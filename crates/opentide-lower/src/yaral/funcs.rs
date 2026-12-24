@@ -53,6 +53,14 @@ pub(super) fn arguments(call: &ast::FunctionCall) -> Vec<(Option<String>, Expr)>
         .collect()
 }
 
+/// Whether a call names an argument, which only a metric's does.
+fn names_arguments(call: &ast::FunctionCall) -> bool {
+    call.arguments().is_some_and(|all| {
+        all.arguments()
+            .any(|a| matches!(a, ast::Argument::NamedArgument(_)))
+    })
+}
+
 /// The text of a string literal.
 pub(super) fn string_of(expr: &Expr) -> Option<String> {
     let Expr::Literal(literal) = unparen(expr.clone()) else {
@@ -150,13 +158,16 @@ impl Lowering<'_, '_> {
     ) -> Term {
         let name = call_name(call);
         let at = span(expr.syntax());
-        if AGGREGATES.contains(&name.as_str()) {
+        if AGGREGATES.contains(&name.as_str()) && !names_arguments(call) {
             return self.aggregate(expr, &name, call, depth);
         }
         let Some(row) = self.profile.row("function", &name) else {
             return self.boxed_call(expr, &name, call, Why::Unresolved, ctx, depth);
         };
         match &row.lowers {
+            of if names_arguments(call) && !matches!(of, Lowers::Box(_)) => {
+                self.boxed_call(expr, &name, call, Why::Unsupported, ctx, depth)
+            }
             Lowers::Box(signature) => {
                 let args = self.box_arguments(call, ctx, depth);
                 let of = signature.of(&name, args);
@@ -213,6 +224,9 @@ impl Lowering<'_, '_> {
         let Lowers::Test(template) = &row.lowers else {
             return None;
         };
+        if names_arguments(call) {
+            return None;
+        }
         let at = span(expr.syntax());
         let nocase = call.nocase_token().is_some();
         let args = arguments(call);
@@ -273,26 +287,40 @@ impl Lowering<'_, '_> {
     }
 
     fn box_arguments(&mut self, call: &ast::FunctionCall, ctx: Ctx, depth: u32) -> Vec<Argument> {
-        arguments(call)
-            .iter()
+        let low = depth.max(NEST - 2) + 1;
+        let written = call.arguments().into_iter().flat_map(|all| {
+            let all: Vec<ast::Argument> = all.arguments().collect();
+            all
+        });
+        written
             .take(32)
-            .map(|(name, arg)| {
-                // These arguments of a metric are words of the language, not
-                // values of an event.
-                let term = if matches!(
-                    name.as_deref(),
-                    Some("period" | "window" | "metric" | "agg" | "filter")
-                ) {
-                    let at = span(arg.syntax());
-                    let text = arg.syntax().text().to_string();
-                    Term::text(text.trim()).at(self.session.place(at), &[])
-                } else {
-                    self.value(arg, ctx, depth.max(NEST - 2) + 1)
+            .map(|argument| {
+                let (name, arg) = match argument {
+                    ast::Argument::Expr(e) => return Argument::Of(self.value(&e, ctx, low)),
+                    ast::Argument::NamedArgument(n) => {
+                        let name = n.name().map(|x| x.syntax().text().to_string());
+                        let whole = n.syntax().clone();
+                        (name.unwrap_or_default(), n.value().ok_or(whole))
+                    }
                 };
-                match name {
-                    Some(name) => Argument::Named(name.clone(), term),
-                    None => Argument::Of(term),
-                }
+                // These arguments of a metric are words of the language, not
+                // values of an event, and `*` is any value.
+                let term = match &arg {
+                    Ok(arg)
+                        if !matches!(
+                            name.as_str(),
+                            "period" | "window" | "metric" | "agg" | "filter"
+                        ) =>
+                    {
+                        self.value(arg, ctx, low)
+                    }
+                    Ok(arg) => {
+                        let at = self.session.place(span(arg.syntax()));
+                        Term::text(arg.syntax().text().to_string().trim()).at(at, &[])
+                    }
+                    Err(whole) => Term::text("*").at(self.session.place(span(whole)), &[]),
+                };
+                Argument::Named(name, term)
             })
             .collect()
     }
@@ -680,10 +708,13 @@ impl Lowering<'_, '_> {
                     let day = Term::constant(Constant::Duration(Duration::seconds(86_400)));
                     let days =
                         call_of("modulo", vec![part("weekday"), int(7)]).with("result", "truncate");
-                    let past = call_of("multiply", vec![days, day.at(place, &[])]);
-                    call_of("format_time", vec![call_of("subtract", vec![time, past])])
-                        .with("format", "%F")
-                        .with("zone", zone.as_str())
+                    let whole_days = call_of("multiply", vec![days, day.at(place, &[])]);
+                    call_of(
+                        "format_time",
+                        vec![call_of("subtract", vec![time, whole_days])],
+                    )
+                    .with("format", "%F")
+                    .with("zone", zone.as_str())
                 }
                 other if plain_format(other) => written(other),
                 _ => return None,

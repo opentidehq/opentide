@@ -16,6 +16,7 @@ const OTHERS: &[(&str, &[&str])] = &[
             "<=",
             ">",
             ">=",
+            "bare field beside an event variable",
             "enum order",
             "nocase",
             "/regex/",

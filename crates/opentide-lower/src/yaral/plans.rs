@@ -9,7 +9,7 @@ use opentide_core::ByteSpan;
 use super::exists::ROW;
 use super::fields::{self, Source};
 use super::funcs::duration;
-use super::query::{Conditions, Events, Outcomes, Parts, Rest, Window, WindowKind};
+use super::query::{Blocks, Conditions, Events, Outcomes, Parts, Rest, Window, WindowKind};
 use super::shape::{INPUTS, TALL, filtered, height, mapped, too_tall};
 use super::tail::is_true;
 use super::{Ctx, Lowering, Placeholder};
@@ -372,7 +372,6 @@ impl Lowering<'_, '_> {
         }
         let mut taken: Vec<usize> = Vec::new();
         let mut done_where = vec![false; events.wheres.len()];
-        let mut done_pairs = vec![false; events.pairs.len()];
         let mut result: Option<Plan> = None;
         for &input in order {
             let Some(plan) = plans.get_mut(input).and_then(Option::take) else {
@@ -384,22 +383,7 @@ impl Lowering<'_, '_> {
                 continue;
             };
             let mut keys = self.placeholder_keys(input, &taken, at);
-            for (n, pair) in events.pairs.iter().enumerate() {
-                let (a, b) = (pair.left, pair.right);
-                let terms = if b == input && taken.contains(&a) {
-                    Some((pair.terms.0.again(), pair.terms.1.again(), a))
-                } else if a == input && taken.contains(&b) {
-                    Some((pair.terms.1.again(), pair.terms.0.again(), b))
-                } else {
-                    None
-                };
-                if let Some((l, r, from)) = terms {
-                    let l = self.renamed_for_join(from, l);
-                    let r = self.renamed_for_join(input, r);
-                    keys.push((l, r));
-                    done_pairs[n] = true;
-                }
-            }
+            keys.extend(self.pair_keys(events, input, &taken));
             if let Some(window) = window
                 && matches!(window.kind, WindowKind::Tumbling | WindowKind::Hop)
                 && let (Some(&first), true) = (
@@ -476,6 +460,26 @@ impl Lowering<'_, '_> {
         result.unwrap_or_else(|| Plan::source(&["events".to_owned()]).at(at, &[]))
     }
 
+    /// The equalities between `input` and what is already joined.
+    fn pair_keys(&self, events: &Events, input: usize, taken: &[usize]) -> Vec<(Term, Term)> {
+        let mut keys = Vec::new();
+        for pair in &events.pairs {
+            let (a, b) = (pair.left, pair.right);
+            let (l, r, from) = if b == input && taken.contains(&a) {
+                (&pair.terms.0, &pair.terms.1, a)
+            } else if a == input && taken.contains(&b) {
+                (&pair.terms.1, &pair.terms.0, b)
+            } else {
+                continue;
+            };
+            keys.push((
+                self.renamed_for_join(from, l.again()),
+                self.renamed_for_join(input, r.again()),
+            ));
+        }
+        keys
+    }
+
     /// The variables `input` shares with what is already joined.
     fn placeholder_keys(&self, input: usize, taken: &[usize], at: ByteSpan) -> Vec<(Term, Term)> {
         let shared = |found: &Placeholder| {
@@ -516,12 +520,12 @@ impl Lowering<'_, '_> {
     pub(super) fn has_time(&self, input: usize) -> bool {
         self.inputs.get(input).is_some_and(|i| {
             matches!(i.source, Source::Events | Source::Detections)
-                || self.stage_window(i).flatten().is_some()
+                || self.stage_window(i).and_then(Blocks::seconds).is_some()
         })
     }
 
     /// The window of the stage an input reads, as [`super::query::Stage`] has it.
-    pub(super) fn stage_window(&self, input: &fields::Input) -> Option<Option<i64>> {
+    pub(super) fn stage_window(&self, input: &fields::Input) -> Option<Blocks> {
         match &input.source {
             Source::Stage(name) => self.stages.get(name)?.window,
             _ => None,
@@ -622,6 +626,33 @@ impl Lowering<'_, '_> {
             )
     }
 
+    /// The box a whole query is, where a part of it says what nothing here has.
+    fn refused(&self, parts: &Parts, events: &Events, window: Option<&Window>) -> Option<Plan> {
+        let pivot = match window.map(|w| &w.kind) {
+            Some(WindowKind::After(p) | WindowKind::Before(p)) => Some(*p),
+            _ => None,
+        };
+        let of_events =
+            |i: &&fields::Input| matches!(i.source, Source::Events | Source::Detections);
+        let mut read = self.inputs.iter().filter(of_events);
+        let (name, what) = if pivot.is_some_and(|p| self.optional.contains(&p))
+            || (self.all_optional() && !self.joins_either(events, window))
+        {
+            ("yaral.condition", "an event absent in one branch")
+        } else if self.inputs.iter().filter(of_events).count() > 1 && read.any(|i| i.var.is_empty())
+        {
+            // No page says whether a bare field is of the event a variable
+            // names or of one more.
+            ("yaral.bare_field", "fields with and without a variable")
+        } else if parts.matched.len() > 1 {
+            ("yaral.match", "several `match` sections")
+        } else {
+            return None;
+        };
+        let of = Boxed::new(name, Why::Unsupported, vec![Argument::Of(Term::text(what))]);
+        Some(Plan::boxed(of, Vec::new(), BoxRows::Any))
+    }
+
     /// Puts the whole query together.
     pub(super) fn materialize(
         &mut self,
@@ -634,24 +665,8 @@ impl Lowering<'_, '_> {
     ) -> Plan {
         let at = self.session.place(parts.at);
         let window = rest.window.clone();
-        let pivot = match window.as_ref().map(|w| &w.kind) {
-            Some(WindowKind::After(p) | WindowKind::Before(p)) => Some(*p),
-            _ => None,
-        };
-        if pivot.is_some_and(|p| self.optional.contains(&p))
-            || (self.all_optional() && !self.joins_either(&events, window.as_ref()))
-        {
-            let of = Boxed::new(
-                "yaral.condition",
-                Why::Unsupported,
-                vec![Argument::Of(Term::text("an event absent in one branch"))],
-            );
-            return Plan::boxed(of, Vec::new(), BoxRows::Any).at(at, &[]);
-        }
-        if parts.matched.len() > 1 {
-            let of = vec![Argument::Of(Term::text("several `match` sections"))];
-            let of = Boxed::new("yaral.match", Why::Unsupported, of);
-            return Plan::boxed(of, Vec::new(), BoxRows::Any).at(at, &[]);
+        if let Some(whole) = self.refused(parts, &events, window.as_ref()) {
+            return whole.at(at, &[]);
         }
         if self.inputs.len() > INPUTS {
             return too_tall(at);

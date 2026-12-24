@@ -179,6 +179,15 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
 
 # `>=` on an enum compares the numbers of its values (15000 to 15014 in the
 # page's example), which `data/catalogs/yaral/udm.toml` does not have.
+# The pages let a search leave the variable out, and do not say of which event
+# such a field is when another field has one.
+[[row]]
+of = "operator"
+names = ["bare field beside an event variable"]
+box = { why = "unsupported" }
+status = "open"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started"
+
 [[row]]
 of = "operator"
 names = ["enum order"]

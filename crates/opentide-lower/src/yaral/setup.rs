@@ -37,10 +37,11 @@ fn exclusion(of: &ast::GraphJoin) -> Option<(String, Vec<(String, String)>)> {
         if c.op()?.text() != "=" || c.nocase_token().is_some() {
             return None;
         }
-        let (field, column) = match (unparen(c.left()?), unparen(c.right()?)) {
-            (Expr::UdmField(f), Expr::DataTableColumn(t))
-            | (Expr::DataTableColumn(t), Expr::UdmField(f)) => (f, t),
-            _ => return None,
+        let ((Expr::UdmField(field), Expr::DataTableColumn(column))
+        | (Expr::DataTableColumn(column), Expr::UdmField(field))) =
+            (unparen(c.left()?), unparen(c.right()?))
+        else {
+            return None;
         };
         let raw = accessors(field.accessors());
         let (root, raw) = fields::root_of(&raw);

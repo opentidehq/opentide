@@ -17,6 +17,31 @@ use super::{Ctx, Lowering, span};
 use crate::form::{Agg, Aggregate, Argument, Boxed, Term, Why};
 use crate::seal::Connective;
 
+/// The length of a window, in seconds.
+fn seconds_in(window: &ast::MatchWindow) -> Option<i64> {
+    if let Some(duration) = window.duration_token() {
+        return seconds_of(duration.text());
+    }
+    let unit = window
+        .time_unit()?
+        .ident_token()?
+        .text()
+        .to_ascii_lowercase();
+    let unit = match unit.trim_end_matches('s') {
+        "second" => 1,
+        "minute" | "m" => 60,
+        "hour" | "h" => 3_600,
+        "day" | "d" => 86_400,
+        "week" | "w" => 604_800,
+        _ => return None,
+    };
+    let n: i64 = match window.integer_token() {
+        Some(t) => t.text().parse().ok()?,
+        None => 1,
+    };
+    n.checked_mul(unit)
+}
+
 impl Lowering<'_, '_> {
     /// The keys of `match`, and what its window puts on each input.
     pub(super) fn group_keys(
@@ -58,29 +83,7 @@ impl Lowering<'_, '_> {
             rest.keys.push((name.clone(), term));
         }
         if let Some(window) = clause.match_window() {
-            let number = window
-                .duration_token()
-                .and_then(|t| seconds_of(t.text()))
-                .or_else(|| {
-                    let unit = window
-                        .time_unit()?
-                        .ident_token()?
-                        .text()
-                        .to_ascii_lowercase();
-                    let unit = match unit.trim_end_matches('s') {
-                        "second" => 1,
-                        "minute" | "m" => 60,
-                        "hour" | "h" => 3_600,
-                        "day" | "d" => 86_400,
-                        "week" | "w" => 604_800,
-                        _ => return None,
-                    };
-                    let n: i64 = match window.integer_token() {
-                        Some(t) => t.text().parse().ok()?,
-                        None => 1,
-                    };
-                    n.checked_mul(unit)
-                });
+            let number = seconds_in(&window);
             let kind = window.kind().map(|t| t.text().to_ascii_lowercase());
             let pivot = window
                 .pivot()
@@ -106,8 +109,8 @@ impl Lowering<'_, '_> {
                 .iter()
                 .any(|input| match self.stage_window(input) {
                     None => false,
-                    Some(block) => {
-                        let inside = block.zip(number).is_some_and(|(block, n)| {
+                    Some(blocks) => {
+                        let inside = blocks.seconds().zip(number).is_some_and(|(block, n)| {
                             block > 0 && n % block == 0 && 86_400 % block == 0
                         });
                         !(inside && kind == Some(WindowKind::Tumbling))
