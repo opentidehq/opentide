@@ -116,7 +116,7 @@ fn the_editor_scopes_the_vocabularies_the_model_scopes() {
         let fields = opentide_highlight::tide_fields_of(schema);
         assert!(!fields.is_empty(), "{schema}");
         for field in fields {
-            let (references, is_scoped) = opentide_highlight::tide_field_vocab(field);
+            let (references, is_scoped) = opentide_highlight::tide_field_vocab(&field);
             for reference in references {
                 let vocabulary = vocabulary_of(reference).to_owned();
                 if is_scoped {

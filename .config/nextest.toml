@@ -124,7 +124,6 @@ not (
     | binary_id(opentide-falco::list_expansion)
     | (binary_id(opentide-falco::lowering) & test(=what_the_tree_reads_is_the_parse))
     | (binary_id(opentide-falco::tree_verdicts) & test(=the_tree_refuses_as_libsinsp_refuses))
-    | (binary_id(opentide-lsp::incremental_differential) & test(/^incremental_findings_equal_/))
     | test(/^lexer::tests::the_proved_/)
     | (binary_id(opentide-s1ql::parser_depth) & test(=nesting_past_the_limit_is_one_error))
     | (binary_id(opentide-spl) & test(/^lexer::tests::(name_tokens_lex_as_they_did|raw_text_lexes_as_it_did|the_guard_on_a_compound_start)/))
