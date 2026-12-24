@@ -23,7 +23,7 @@ use opentide_semantics::truth::Truth;
 use opentide_semantics::value::{Record, Text, Value as Means, over};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Clock;
-use opentide_semantics::words::Edges;
+use opentide_semantics::words::{DropKeep, Edges, Maps};
 
 use crate::asked::has_name;
 #[cfg(verus_keep_ghost)]
@@ -36,8 +36,9 @@ use crate::family::{
 use crate::given::{Ended, Lacks, Row, place_of};
 #[cfg(verus_keep_ghost)]
 use crate::given::{given_of, lemma_place};
+use crate::keyed::one;
 use crate::module::{Module, Plan, Predicate, Reach, Term};
-use crate::option::word;
+use crate::option::{span, word};
 use crate::rows;
 #[cfg(verus_keep_ghost)]
 use crate::rows::{lemma_no_rows, rows_give, to_table};
@@ -45,11 +46,15 @@ use crate::scope::{Bound, Here, Scope, Sides};
 #[cfg(verus_keep_ghost)]
 use crate::scope::{bound_of, scope_is, sides_of};
 #[cfg(verus_keep_ghost)]
-use crate::simple::{heads, laid, lemma_filter, lemma_map, lemma_written, mapped, passes};
+use crate::simple::{
+    heads, hopping, laid, lemma_filter, lemma_flat, lemma_hop, lemma_map, lemma_written, mapped,
+    passes,
+};
 use crate::source::{kept_fields, read_source};
+use crate::spread::{Grid, expand_row, hop_row};
 use crate::table::{Line, lay, same_ids, same_line, stay};
 #[cfg(verus_keep_ghost)]
-use crate::table::{ids_of, line_of, lines_of, names_if, paired};
+use crate::table::{ids_of, line_of, lines_of, names_if, paired, tag_of};
 #[cfg(verus_keep_ghost)]
 use crate::terms::{of_terms, to_value, to_values};
 use crate::terms::{pred, term, terms, time};
@@ -59,7 +64,7 @@ use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
 use crate::view::{
     chosen, columns_of, module_of, named, named_plans_of, names_of, plan_of, plans_of,
-    predicate_of, reach_of, rows_of, term_of, terms_of,
+    predicate_of, reach_of, renames_of, rows_of, span_of, term_of, terms_of,
 };
 
 verus! {
@@ -153,6 +158,8 @@ pub(crate) fn table(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, 
         Plan::Filter { .. } => filtered(w, p, at),
         Plan::Map { .. } => with_columns(w, p, at),
         Plan::Union { .. } => united(w, p, at),
+        Plan::Expand { .. } => expand(w, p, at),
+        Plan::Hop { .. } => hop(w, p, at),
         Plan::Write { .. } => written(w, p, at),
         _ => Err(Ended::Lacks(Lacks::Module)),
     }
@@ -231,8 +238,7 @@ pub(crate) proof fn lemma_node(
 
 /// `filter`.
 pub open(crate) spec fn filter_node(p: means::Predicate) -> Node {
-    |rows: Table|
-        |f: World, s: Sees| each_row(rows.len(), of_passing(p, rows)(f, s))
+    |rows: Table| |f: World, s: Sees| each_row(rows.len(), of_passing(p, rows)(f, s))
 }
 
 /// `map`.
@@ -241,8 +247,7 @@ pub open(crate) spec fn map_node(
     keep: Option<Seq<Text>>,
     drop: Seq<Text>,
 ) -> Node {
-    |rows: Table|
-        |f: World, s: Sees| each_row(rows.len(), of_mapped(set, keep, drop, rows)(f, s))
+    |rows: Table| |f: World, s: Sees| each_row(rows.len(), of_mapped(set, keep, drop, rows)(f, s))
 }
 
 /// It is one.
@@ -778,6 +783,459 @@ fn once(m: &Module, name: &str) -> bool {
     has_name(&m.once, name)
 }
 
+verus! {
+
+/// The options of an `expand`.
+#[cfg(verus_keep_ghost)]
+pub ghost struct Expands {
+    /// The list columns, and the names of their elements.
+    pub columns: Seq<(Text, Text)>,
+    /// The column of an element's place.
+    pub index: Option<Text>,
+    /// What it does when every column is missing.
+    pub missing: means::Choice<DropKeep>,
+    /// What an empty list does.
+    pub empty: means::Choice<DropKeep>,
+    /// What a map gives.
+    pub maps: means::Choice<Maps>,
+}
+
+/// The rows a row gives by its lists.
+pub open(crate) spec fn expanding(f: World, of: Expands) -> spec_fn(Tuple) -> Table {
+    |t: Tuple|
+        nodes::expanded(
+            t,
+            of.columns,
+            of.index,
+            taken(f.env, of.missing),
+            taken(f.env, of.empty),
+            taken(f.env, of.maps),
+        )
+}
+
+/// The rows of an `expand`.
+pub open(crate) spec fn of_expanded(of: Expands, rows: Table) -> Family<Table> {
+    |f: World, s: Sees| |i: int| Ok(expanding(f, of)(rows[i]))
+}
+
+/// `expand`.
+pub open(crate) spec fn expand_node(of: Expands) -> Node {
+    |rows: Table| |f: World, s: Sees| each_row(rows.len(), of_expanded(of, rows)(f, s))
+}
+
+/// It is one.
+#[verifier::spinoff_prover]
+proof fn lemma_expand_node(w: Here, at: Scope, p: means::Plan)
+    ensures
+        p matches means::Plan::Expand { input, columns, index, missing, empty, maps } ==> is_node(
+            w,
+            at,
+            p,
+            *input,
+            expand_node(Expands { columns, index, missing, empty, maps }),
+        ),
+{
+    if let means::Plan::Expand { input, columns, index, missing, empty, maps } = p {
+        let of = Expands { columns, index, missing, empty, maps };
+        assert forall|f: World, s: Sees| is_here(w, at, f, s) implies #[trigger] formal::table(
+            f,
+            p,
+            s,
+        ) == match formal::table(f, *input, s.part(0)) {
+            Err(stop) => Err(stop),
+            Ok(rows) => expand_node(of)(rows)(f, s),
+        } by {
+            expand_is(f, p, s);
+            if let Ok(rows) = formal::table(f, *input, s.part(0)) {
+                lemma_flat(rows.len(), rows, expanding(f, of));
+                assert(rows.take(rows.len() as int) =~= rows);
+                assert(rows.map_values(expanding(f, of)) =~= rows.map_values(
+                    |t: Tuple|
+                        nodes::expanded(
+                            t,
+                            columns,
+                            index,
+                            taken(f.env, missing),
+                            taken(f.env, empty),
+                            taken(f.env, maps),
+                        ),
+                ));
+            }
+        }
+    }
+}
+
+/// The options of a `hop`.
+#[cfg(verus_keep_ghost)]
+pub ghost struct Hops {
+    /// The time it goes by.
+    pub time: means::Term,
+    /// How long a window is.
+    pub size: means::Choice<int>,
+    /// How far apart the points are.
+    pub step: means::Choice<int>,
+    /// A point of the grid.
+    pub origin: Option<means::Term>,
+    /// Whether a window that reaches past what the run reads stays.
+    pub partial: means::Choice<DropKeep>,
+    /// The names of the columns of its start and its end.
+    pub names: (Text, Text),
+}
+
+/// A term that may not be there, to the definition.
+pub open(crate) spec fn term_if(of: Option<Term>) -> Option<means::Term> {
+    match of {
+        Some(of) => Some(term_of(of)),
+        None => None,
+    }
+}
+
+/// Where a grid is held.
+pub open(crate) spec fn origin_of(f: World, origin: Option<means::Term>, own: Sees) -> Fate<Means> {
+    match origin {
+        Some(origin) => formal::term(f, origin, own.part(0)),
+        None => Ok(Means::Time(0)),
+    }
+}
+
+/// The rows of a `hop` whose grid is held at a time.
+pub open(crate) spec fn of_hopped(of: Hops, origin: int, rows: Table) -> Family<Table> {
+    |f: World, s: Sees|
+        hopping(
+            f,
+            of.time,
+            (taken(f.env, of.size), taken(f.env, of.step), origin, taken(f.env, of.partial)),
+            of.names,
+            s.part(9).part(1),
+            rows,
+        )
+}
+
+/// `hop`.
+pub open(crate) spec fn hop_node(of: Hops) -> Node {
+    |rows: Table|
+        |f: World, s: Sees|
+            match origin_of(f, of.origin, s.part(9)) {
+                Err(stop) => Err(stop),
+                Ok(origin) => match opentide_semantics::value::one(origin) {
+                    Means::Time(origin) => each_row(rows.len(), of_hopped(of, origin, rows)(f, s)),
+                    _ => Ok(Seq::empty()),
+                },
+            }
+}
+
+/// It is one.
+#[verifier::spinoff_prover]
+proof fn lemma_hop_node(w: Here, at: Scope, p: means::Plan)
+    ensures
+        p matches means::Plan::Hop { input, time, size, step, origin, partial, start, end }
+            ==> is_node(
+            w,
+            at,
+            p,
+            *input,
+            hop_node(Hops { time, size, step, origin, partial, names: (start, end) }),
+        ),
+{
+    if let means::Plan::Hop { input, time, size, step, origin, partial, start, end } = p {
+        let of = Hops { time, size, step, origin, partial, names: (start, end) };
+        assert forall|f: World, s: Sees| is_here(w, at, f, s) implies #[trigger] formal::table(
+            f,
+            p,
+            s,
+        ) == match formal::table(f, *input, s.part(0)) {
+            Err(stop) => Err(stop),
+            Ok(rows) => hop_node(of)(rows)(f, s),
+        } by {
+            hop_is(f, p, s);
+            if let (Ok(rows), Ok(from)) = (
+                formal::table(f, *input, s.part(0)),
+                origin_of(f, origin, s.part(9)),
+            ) {
+                if let Means::Time(from) = opentide_semantics::value::one(from) {
+                    let grid = (
+                        taken(f.env, size),
+                        taken(f.env, step),
+                        from,
+                        taken(f.env, partial),
+                    );
+                    lemma_hop(f, time, grid, (start, end), s.part(9).part(1), rows);
+                }
+            }
+        }
+    }
+}
+
+} // verus!
+
+/// "One row per element of a list column."
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    requires
+        p is Expand,
+    ensures
+        is_table(*w, at, plan_of(*p), r),
+    decreases w.left, *p, 0nat,
+)]
+fn expand(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
+    let Plan::Expand {
+        input,
+        columns,
+        index,
+        missing,
+        empty,
+        maps,
+    } = p
+    else {
+        return Err(Ended::Lacks(Lacks::Module));
+    };
+    proof! { lemma_expand_node(*w, at, plan_of(*p)); }
+    proof_decl! {
+        let ghost of = Expands {
+            columns: renames_of(*columns),
+            index: tag_of(*index),
+            missing: chosen(*missing),
+            empty: chosen(*empty),
+            maps: chosen(*maps),
+        };
+    }
+    let (missing, empty, maps) = (
+        word(w.env, missing)?,
+        word(w.env, empty)?,
+        word(w.env, maps)?,
+    );
+    let rows = match table(w, input, at) {
+        Ok(rows) => rows,
+        Err(why) => {
+            proof! {
+                lemma_node(
+                    *w, at, plan_of(*p), plan_of(**input), expand_node(of), Err(why), Err(why));
+            }
+            return Err(why);
+        }
+    };
+    proof_with! { Ghost(*w), Ghost(at), Ghost(of) }
+    let r = expand_rows(&rows, columns, index, (missing, empty, maps));
+    proof! {
+        lemma_node(*w, at, plan_of(*p), plan_of(**input), expand_node(of), Ok(rows), r);
+    }
+    r
+}
+
+/// The same, over the rows.
+#[verus_spec(r =>
+    with
+        Ghost(w): Ghost<Here<'_>>,
+        Ghost(at): Ghost<Scope<'_>>,
+        Ghost(of): Ghost<Expands>,
+    requires
+        of.columns == renames_of(*columns),
+        of.index == tag_of(*index),
+        forall|f: World, s: Sees| #[trigger] is_here(w, at, f, s) ==> taken(f.env, of.missing) == how.0
+            && taken(f.env, of.empty) == how.1 && taken(f.env, of.maps) == how.2,
+    ensures
+        makes(w, at, expand_node(of), lines_of(rows@), r),
+)]
+fn expand_rows(
+    rows: &Vec<Line>,
+    columns: &Vec<(String, String)>,
+    index: &Option<String>,
+    how: (DropKeep, DropKeep, Maps),
+) -> Result<Vec<Line>, Ended> {
+    let mut out: Vec<Line> = Vec::new();
+    let mut i: usize = 0;
+    proof_decl! { let ghost each_one = of_expanded(of, lines_of(rows@)); }
+    proof! {
+        lemma_no_rows(w, at, each_one);
+        assert(lines_of(out@) =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= rows@.len(),
+            of.columns == renames_of(*columns),
+            of.index == tag_of(*index),
+            forall|f: World, s: Sees| #[trigger] is_here(w, at, f, s) ==> taken(f.env, of.missing)
+                == how.0 && taken(f.env, of.empty) == how.1 && taken(f.env, of.maps) == how.2,
+            each_one == of_expanded(of, lines_of(rows@)),
+            rows_give(w, at, each_one, i as nat, Ok(lines_of(out@))),
+        decreases rows@.len() - i,
+    ))]
+    while i < rows.len() {
+        let made = expand_row(&rows[i], columns, index, how.0, how.1, how.2);
+        proof! {
+            assert(lines_of(rows@)[i as int] == line_of(rows@[i as int]));
+            assert(gives(w, at, each_one, i as int, to_table(made)));
+        }
+        proof_with! { Ghost(w), Ghost(at), Ghost(each_one), Ghost(i as nat), Ghost(rows@.len()) }
+        rows::add_rows(&mut out, made)?;
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// "One row per window […] that holds the row's time."
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    requires
+        p is Hop,
+    ensures
+        is_table(*w, at, plan_of(*p), r),
+    decreases w.left, *p, 0nat,
+)]
+fn hop(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
+    let Plan::Hop {
+        input,
+        time,
+        size,
+        step,
+        origin,
+        partial,
+        start,
+        end,
+    } = p
+    else {
+        return Err(Ended::Lacks(Lacks::Module));
+    };
+    proof! { lemma_hop_node(*w, at, plan_of(*p)); }
+    proof_decl! {
+        let ghost of = Hops {
+            time: term_of(*time),
+            size: span_of(*size),
+            step: span_of(*step),
+            origin: term_if(*origin),
+            partial: chosen(*partial),
+            names: (start@, end@),
+        };
+    }
+    let (size, step, partial) = (
+        span(w.env, size)?,
+        span(w.env, step)?,
+        word(w.env, partial)?,
+    );
+    let rows = match table(w, input, at) {
+        Ok(rows) => rows,
+        Err(why) => {
+            proof! {
+                lemma_node(*w, at, plan_of(*p), plan_of(**input), hop_node(of), Err(why), Err(why));
+            }
+            return Err(why);
+        }
+    };
+    let held = match origin {
+        Some(origin) => term(w, origin, at),
+        None => Ok(Value::Time(0)),
+    };
+    let r = match held {
+        Err(why) => Err(why),
+        Ok(v) => match one(&v) {
+            Value::Time(origin) => {
+                let grid = Grid {
+                    size,
+                    step,
+                    origin: *origin,
+                    partial,
+                };
+                proof_with! { Ghost(of) }
+                hop_rows(w, time, &rows, grid, (start.as_str(), end.as_str()), at)
+            }
+            _ => {
+                let none: Vec<Line> = Vec::new();
+                proof! { assert(lines_of(none@) =~= Seq::empty()); }
+                Ok(none)
+            }
+        },
+    };
+    proof! {
+        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+            *w,
+            to_table(r),
+            #[trigger] hop_node(of)(lines_of(rows@))(f, s),
+        ) by {
+            assert(is_here(*w, at, f, s.part(9).part(0)));
+            assert(agrees(*w, to_value(held), origin_of(f, of.origin, s.part(9))));
+        }
+        lemma_node(*w, at, plan_of(*p), plan_of(**input), hop_node(of), Ok(rows), r);
+    }
+    r
+}
+
+/// The same, over the rows, on a grid.
+#[verus_spec(r =>
+    with
+        Ghost(of): Ghost<Hops>,
+    requires
+        of.time == term_of(*time),
+        of.names == (names.0@, names.1@),
+        forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) ==> taken(f.env, of.size)
+            == grid.size && taken(f.env, of.step) == grid.step && taken(f.env, of.partial)
+            == grid.partial,
+    ensures
+        rows_give(
+            *w,
+            at,
+            of_hopped(of, grid.origin as int, lines_of(rows@)),
+            rows@.len(),
+            to_table(r),
+        ),
+    decreases w.left, *time, 2nat,
+)]
+fn hop_rows(
+    w: &Here<'_>,
+    time: &Term,
+    rows: &Vec<Line>,
+    grid: Grid,
+    names: (&str, &str),
+    at: Scope<'_>,
+) -> Result<Vec<Line>, Ended> {
+    let mut out: Vec<Line> = Vec::new();
+    let mut i: usize = 0;
+    proof_decl! { let ghost each_one = of_hopped(of, grid.origin as int, lines_of(rows@)); }
+    proof! {
+        lemma_no_rows(*w, at, each_one);
+        assert(lines_of(out@) =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= rows@.len(),
+            of.time == term_of(*time),
+            of.names == (names.0@, names.1@),
+            forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) ==> taken(f.env, of.size)
+                == grid.size && taken(f.env, of.step) == grid.step && taken(f.env, of.partial)
+                == grid.partial,
+            each_one == of_hopped(of, grid.origin as int, lines_of(rows@)),
+            rows_give(*w, at, each_one, i as nat, Ok(lines_of(out@))),
+        decreases rows@.len() - i,
+    ))]
+    while i < rows.len() {
+        let on = Scope {
+            row: &rows[i].row,
+            ..at
+        };
+        let found = term(w, time, on);
+        proof_decl! { let ghost given = to_value(found); }
+        let made = match found {
+            Ok(v) => hop_row(&rows[i], &v, grid, w.times, names),
+            Err(why) => Err(why),
+        };
+        proof! {
+            assert(lines_of(rows@)[i as int] == line_of(rows@[i as int]));
+            assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+                *w,
+                to_table(made),
+                #[trigger] each_one(f, s)(i as int),
+            ) by {
+                let own = s.part(9).part(1).on(i as nat, record_of(rows@[i as int].row));
+                assert(is_here(*w, on, f, own));
+                assert(agrees(*w, given, formal::term(f, term_of(*time), own)));
+            }
+        }
+        proof_with! { Ghost(*w), Ghost(at), Ghost(each_one), Ghost(i as nat), Ghost(rows@.len()) }
+        rows::add_rows(&mut out, made)?;
+        i += 1;
+    }
+    Ok(out)
+}
+
 /// The rows of which a predicate is true.
 #[verus_spec(r =>
     ensures
@@ -847,7 +1305,11 @@ fn filter(
         r matches Ok(r) ==> r@.len() == set@.len(),
     decreases w.left, *set,
 )]
-fn set_values(w: &Here<'_>, set: &Vec<(String, Term)>, at: Scope<'_>) -> Result<Vec<Value>, Ended> {
+pub(crate) fn set_values(
+    w: &Here<'_>,
+    set: &Vec<(String, Term)>,
+    at: Scope<'_>,
+) -> Result<Vec<Value>, Ended> {
     let mut out: Vec<Value> = Vec::with_capacity(set.len());
     let mut i: usize = 0;
     proof_decl! { let ghost each_one = of_sets(columns_of(*set)); }
@@ -899,7 +1361,7 @@ fn set_values(w: &Here<'_>, set: &Vec<(String, Term)>, at: Scope<'_>) -> Result<
         r@.len() == set@.len(),
         names_of(r) == heads(columns_of(*set)),
 )]
-fn names_set(set: &Vec<(String, Term)>) -> Vec<String> {
+pub(crate) fn names_set(set: &Vec<(String, Term)>) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(set.len());
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1148,14 +1610,6 @@ spec fn tagged(rows: Table, i: int, tag: Option<Text>) -> Table {
     )
 }
 
-/// A name that may not be there, to the definition.
-spec fn tag_of(tag: Option<String>) -> Option<Text> {
-    match tag {
-        Some(name) => Some(name@),
-        None => None,
-    }
-}
-
 /// A `union` is the tables with their tags, one after the other.
 proof fn lemma_union_is(of: Seq<Table>, tag: Option<Text>)
     ensures
@@ -1185,7 +1639,11 @@ proof fn lemma_union_is(of: Seq<Table>, tag: Option<Text>)
 /// A `union` of one table more.
 proof fn lemma_union(of: Seq<Table>, last: Table, tag: Option<Text>)
     ensures
-        nodes::union(of.push(last), tag) == nodes::union(of, tag) + tagged(last, of.len() as int, tag),
+        nodes::union(of.push(last), tag) == nodes::union(of, tag) + tagged(
+            last,
+            of.len() as int,
+            tag,
+        ),
 {
     let parts = Seq::new(of.len(), |i: int| tagged(of[i], i, tag));
     let more = Seq::new(of.len() + 1, |i: int| tagged(of.push(last)[i], i, tag));
@@ -1202,7 +1660,7 @@ proof fn lemma_union(of: Seq<Table>, last: Table, tag: Option<Text>)
     ensures
         match r {
             Ok(r) => lines_of(r@) == nodes::union(tables_of(of@), tag_of(*tag)),
-            Err(why) => why == Ended::Lacks(Lacks::Module),
+            Err(why) => why == Ended::Lacks(Lacks::Range),
         },
 )]
 fn union(of: &Vec<Vec<Line>>, tag: &Option<String>) -> Result<Vec<Line>, Ended> {
@@ -1226,9 +1684,8 @@ fn union(of: &Vec<Vec<Line>>, tag: &Option<String>) -> Result<Vec<Line>, Ended> 
             assert(all.take(i + 1) =~= all.take(i as int).push(all[i as int]));
             lemma_union(all.take(i as int), all[i as int], tag_of(*tag));
         }
-        // No memory holds a module of so many inputs.
         let Ok(nth) = i64::try_from(i) else {
-            return Err(Ended::Lacks(Lacks::Module));
+            return Err(Ended::Lacks(Lacks::Range));
         };
         let mut more = tag_rows(&of[i], nth, tag);
         proof! { assert(lines_of(out@ + more@) =~= lines_of(out@) + lines_of(more@)); }
@@ -1261,12 +1718,7 @@ fn tag_rows(rows: &Vec<Line>, nth: i64, tag: &Option<String>) -> Vec<Line> {
     while i < rows.len() {
         let mut one = same_line(&rows[i]);
         if let Some(name) = tag {
-            #[expect(
-                clippy::cast_possible_wrap,
-                reason = "no list is longer than `isize::MAX`"
-            )]
-            let n = nth as i64;
-            set(&mut one.row, name.clone(), Value::Int(n));
+            set(&mut one.row, name.clone(), Value::Int(nth));
         }
         out.push(one);
         i += 1;

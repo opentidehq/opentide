@@ -32,7 +32,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::value_of;
 #[cfg(verus_keep_ghost)]
-use crate::view::{amount_of, chosen, limit_of, option_of};
+use crate::view::{amount_of, chosen, limit_of, option_of, span_of};
 use crate::words::Worded;
 
 /// One of an option's words.
@@ -69,6 +69,11 @@ pub(crate) fn word<T: Worded>(of: &Environment, c: &Choice<T>) -> Result<T, Ende
 }
 
 verus! {
+
+/// A duration, likewise.
+pub open(crate) spec fn as_whole(n: i64) -> int {
+    n as int
+}
 
 /// A limit as the definition has it.
 pub open(crate) spec fn as_nat(n: u64) -> nat {
@@ -166,4 +171,9 @@ valued! {
 valued! {
     /// A name.
     name(String) -> Text, option_of, v => v.clone(), as_name, Value::Str(v) => v
+}
+
+valued! {
+    /// A duration, in nanoseconds.
+    span(i64) -> int, span_of, v => *v, as_whole, Value::Duration(v) => v
 }

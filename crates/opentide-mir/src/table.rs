@@ -127,6 +127,14 @@ pub(crate) fn listed(names: &Vec<String>, name: &str) -> bool {
 
 verus! {
 
+/// A name that may not be there, to the definition.
+pub open(crate) spec fn tag_of(tag: Option<String>) -> Option<Text> {
+    match tag {
+        Some(name) => Some(name@),
+        None => None,
+    }
+}
+
 /// The names, where there are any.
 pub open(crate) spec fn names_if(of: Option<Vec<String>>) -> Option<Seq<Text>> {
     match of {

@@ -118,6 +118,8 @@ pub enum Lacks {
     Function(Kernel),
     /// A way to read a text as JSON that nests this deep, if it is JSON at all.
     Depth,
+    /// A time or a number that 64 bits hold: this one is past them.
+    Range,
     /// A module that [`check`](crate::check) accepts: this is none.
     Module,
 }
@@ -244,7 +246,7 @@ pub open spec fn lacking(of: Environment, what: Lacks) -> bool {
         Lacks::Reference(name) => !given_of(of).references.contains_key(name@),
         Lacks::Pick => of.pick is None,
         Lacks::Estimate => !of.exact,
-        Lacks::Function(_) | Lacks::Depth | Lacks::Module => true,
+        Lacks::Function(_) | Lacks::Depth | Lacks::Range | Lacks::Module => true,
     }
 }
 
@@ -559,6 +561,7 @@ impl Ended {
                 Lacks::Estimate => Lacks::Estimate,
                 Lacks::Function(kernel) => Lacks::Function(*kernel),
                 Lacks::Depth => Lacks::Depth,
+                Lacks::Range => Lacks::Range,
                 Lacks::Module => Lacks::Module,
             }),
         }

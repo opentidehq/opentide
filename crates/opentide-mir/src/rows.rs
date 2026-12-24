@@ -92,12 +92,17 @@ proof fn lemma_more_rows(
     } else {
         n
     };
-    assert forall|f: World, s: Sees|
-        is_here(w, at, f, s) implies agrees(w, r, #[trigger] each_row(m, of(f, s))) by {
+    assert forall|f: World, s: Sees| is_here(w, at, f, s) implies agrees(
+        w,
+        r,
+        #[trigger] each_row(m, of(f, s)),
+    ) by {
         assert(agrees(w, Ok(found), each_row(i, of(f, s))));
         assert(agrees(w, made, of(f, s)(i as int)));
         if r is Err && !(r->Err_0 is Lacks) {
-            assert(of(f, s)(i as int) is Err && of(f, s)(i as int) != Err::<Table, Stop>(Stop::Row));
+            assert(of(f, s)(i as int) is Err && of(f, s)(i as int) != Err::<Table, Stop>(
+                Stop::Row,
+            ));
             assert(each_row(i + 1, of(f, s)) is Err);
             lemma_rows_stop(n, of(f, s), i + 1);
         }

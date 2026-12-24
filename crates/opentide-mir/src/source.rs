@@ -410,10 +410,8 @@ pub(crate) fn read_source(
             let new = line(v);
             proof! { assert(lines_of(was.push(new)) =~= lines_of(was).push(line_of(new))); }
             out.push(new);
-            proof! { assert(lines_of(out@) =~= of(all.take(i + 1))); }
-        } else {
-            proof! { assert(lines_of(out@) =~= of(all.take(i + 1))); }
         }
+        proof! { assert(lines_of(out@) =~= of(all.take(i + 1))); }
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }

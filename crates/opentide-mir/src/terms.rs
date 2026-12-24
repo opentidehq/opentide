@@ -4,7 +4,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Ask, Fate, Reply, Scope as Sees, Stop, each};
+use opentide_semantics::env::{Ask, Crumb, Fate, Reply, Scope as Sees, Stop, Table, each, picked};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::saying;
 #[cfg(verus_keep_ghost)]
@@ -21,7 +21,7 @@ use opentide_semantics::module as means;
 use opentide_semantics::spelled::*;
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value as Means, listed};
+use opentide_semantics::value::{Text, Value as Means, column, listed, over};
 
 use crate::called::{Ready, call, ready, takes};
 #[cfg(verus_keep_ghost)]
@@ -31,7 +31,7 @@ use crate::columns::{column_of_row, columns, leaves};
 use crate::family::{
     Family, agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops,
 };
-use crate::given::{Ended, Kernel, Lacks};
+use crate::given::{Ended, Kernel, Lacks, Row};
 #[cfg(verus_keep_ghost)]
 use crate::given::{ends, given_of, is_fate, lacking};
 use crate::keyed::{again, one};
@@ -39,10 +39,19 @@ use crate::lists::present;
 use crate::members::elements;
 use crate::module::{Argument, Function, Opaque, Open, Predicate, Term, Test};
 use crate::option::word;
+use crate::picks::order;
+#[cfg(verus_keep_ghost)]
+use crate::plans::of_sets;
+use crate::plans::{names_set, set_values, table};
 use crate::read::characters;
 use crate::scope::{Bound, Here, Scope, named};
 #[cfg(verus_keep_ghost)]
 use crate::scope::{bound_of, scope_is, sides_of, suits};
+#[cfg(verus_keep_ghost)]
+use crate::simple::{heads, lemma_scalar};
+use crate::table::lay;
+#[cfg(verus_keep_ghost)]
+use crate::table::{lines_of, paired};
 use crate::taken::{every, some, testing};
 #[cfg(verus_keep_ghost)]
 use crate::taken::{lemma_list_filter, lemma_list_map, of_item};
@@ -52,8 +61,8 @@ use crate::value::Value;
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
 use crate::view::{
-    argument_of, arguments_of, cases_of, function_of, opaque_of, open_predicate_of, open_term_of,
-    predicate_of, predicates_of, term_of, terms_of, test_of,
+    argument_of, arguments_of, cases_of, columns_of, function_of, opaque_of, open_predicate_of,
+    open_term_of, plan_of, predicate_of, predicates_of, term_of, terms_of, test_of,
 };
 
 verus! {
@@ -167,7 +176,7 @@ pub(crate) fn term(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended
             Truth::False => Value::Bool(false),
             Truth::Unknown => Value::Missing,
         }),
-        Term::Scalar(..) => Err(Ended::Lacks(Lacks::Module)),
+        Term::Scalar(..) => scalar(w, x, at),
         Term::Now => Ok(Value::Time(w.times.now)),
         Term::Start => Ok(time(w.times.start)),
         Term::End => Ok(time(w.times.end)),
@@ -177,6 +186,92 @@ pub(crate) fn term(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended
         Term::Opaque(ask) => answer(w, ask, at),
         Term::Open(open) => open_term(w, open, at),
     }
+}
+
+/// "c of the plan's row", which the engine picks where there are several.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    ensures
+        x is Scalar ==> forall|f: World, s: Sees| is_here(*w, at, f, s) ==> is_fate(
+            *w.env,
+            r,
+            #[trigger] formal::term(f, term_of(*x), s),
+        ),
+    decreases w.left, *x, 0nat,
+)]
+fn scalar(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
+    let Term::Scalar(plan, name, params) = x else {
+        return Err(Ended::Lacks(Lacks::Module));
+    };
+    proof_decl! {
+        let ghost of = columns_of(*params);
+        let ghost given = |values: Seq<Means>| over(Seq::empty(), paired(heads(of), values));
+        let ghost inside = |s: Sees, values: Seq<Means>|
+            Sees { row: Seq::empty(), ..s.part(1).given(given(values)) };
+        let ghost row_of = |f: World, s: Sees, rows: Table| {
+            if rows.len() == 0 {
+                Means::Missing
+            } else {
+                let nth = picked(f.env, s.site.at(Crumb::Part(2)), rows.len())[0];
+                opentide_semantics::value::one(column(Means::Map(rows[nth].row), name@))
+            }
+        };
+    }
+    proof! {
+        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies #[trigger] formal::term(
+            f,
+            term_of(*x),
+            s,
+        ) == match each(params@.len(), of_sets(of)(f, s.part(0))) {
+            Err(stop) => Err(stop),
+            Ok(values) => match formal::table(f, plan_of(**plan), inside(s, values)) {
+                Err(stop) => Err(stop),
+                Ok(rows) => Ok(row_of(f, s, rows)),
+            },
+        } && is_here(*w, at, f, s.part(0)) by {
+            lemma_scalar(f, plan_of(**plan), name@, of, s);
+        }
+    }
+    let values = set_values(w, params, at)?;
+    let names = names_set(params);
+    let nothing: Row = Vec::new();
+    let mut more: Row = Vec::new();
+    proof! {
+        assert(record_of(nothing) =~= Seq::empty());
+        assert(record_of(more) =~= Seq::empty());
+    }
+    lay(&mut more, &names, &values);
+    let given_too = Bound::All(at.params, &more);
+    let within = Scope {
+        row: &nothing,
+        params: &given_too,
+        ..at
+    };
+    proof! {
+        assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies is_here(
+            *w,
+            within,
+            f,
+            inside(s, values_of(values)),
+        ) by {}
+    }
+    let rows = table(w, plan, within)?;
+    if rows.is_empty() {
+        return Ok(Value::Missing);
+    }
+    let first = order(w.env, rows.len())?[0];
+    proof! {
+        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies #[trigger] picked(
+            f.env,
+            s.site.at(Crumb::Part(2)),
+            rows@.len(),
+        )[0] == first by {}
+        assert(lines_of(rows@)[first as int].row == record_of(rows@[first as int].row));
+    }
+    Ok(again(one(&column_of_row(
+        &rows[first].row,
+        characters(name.as_str()).as_slice(),
+    ))))
 }
 
 /// A time that may not be there.

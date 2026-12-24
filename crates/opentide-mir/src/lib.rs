@@ -98,6 +98,7 @@ mod opened;
 mod option;
 mod order;
 mod part;
+mod picks;
 #[expect(dead_code, reason = "the runs, which come next, will use it")]
 mod plans;
 mod position;
@@ -118,6 +119,7 @@ mod simple;
 mod sized;
 #[expect(dead_code, reason = "the plans, which come next, will use it")]
 mod source;
+mod spread;
 mod stand;
 mod steps;
 mod sums;
