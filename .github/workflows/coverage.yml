@@ -42,10 +42,10 @@ jobs:
       INSTA_UPDATE: "no"
       # Three instrumented dependency trees with full debug info filled the
       # disk again on 2026-12-02 (ENOSPC while the Node addon built, run
-      # 46787500810; #1896 was the first). Coverage maps come from the
-      # instrumentation, not from DWARF, so the line tables the profiler
-      # symbolizes with are enough, as in ci.yml's other Rust jobs.
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      # 46787500810; #1896 was the first), and again with line tables only on
+      # 2026-12-24 (686 test binaries, run 51616855200). Coverage maps come from
+      # the instrumentation, not from DWARF, so no debug info is built.
+      CARGO_PROFILE_DEV_DEBUG: "0"
       # opentide-fuzz's `<target>_random` tests run arbtest for two seconds each
       # (#2760); coverage must not move with random inputs, so none runs here.
       # The saved inputs, which are the same on every run, still do.
@@ -108,7 +108,7 @@ jobs:
 
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.148
+          tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.154
 
       # maturin as in ci.yml's `native` job: its published wheel, at the
       # version pyproject.toml's build-system pins (#2395); uv is set up above.
@@ -155,18 +155,19 @@ jobs:
       # object writes a whole profile of it (13 MB for the CLI's `--version`).
       # The Python suite starts thousands (xdist workers, the E2E suite's
       # console scripts, all loading `_native`), and the runner's disk filled
-      # (#1751). `%4m` is LLVM's pool of four files per binary, which the
+      # (#1751). `%2m` is LLVM's pool of two files per binary, which the
       # profiler runtime merges into under a file lock; the report merges
       # every target/*.profraw whatever its name.
       - name: Instrumented tests (Rust, and Python through the binding)
         env:
-          LLVM_PROFILE_FILE_NAME: opentide-%4m.profraw
+          LLVM_PROFILE_FILE_NAME: opentide-%2m.profraw
         run: |
           eval "$(cargo llvm-cov show-env --sh)"
           cargo llvm-cov clean --workspace
           uv sync --group dev --no-install-project
           VIRTUAL_ENV="$PWD/.venv" maturin develop --uv --locked --profile dev
           cargo nextest run --workspace --locked --profile ci
+          df -h /
           uv run --no-sync pytest tests/ -q --no-cov -p no:cacheprovider -n 4 \
             -m "not gitlab_ci_lint"
           OPENTIDE_BUILD_VERSION="$(python3 scripts/engine/release.py version)"
@@ -194,6 +195,18 @@ jobs:
         run: |
           set -o pipefail
           cargo xtask coverage gate --report target/coverage.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The disk filled three times as the workspace grew, and each time the
+      # job died with no log. This fails while there is still room to say so.
+      - name: Room left on the disk
+        if: ${{ !cancelled() }}
+        run: |
+          df -h /
+          free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          if [ "${free}" -lt 10 ]; then
+            echo "::error::${free} GB of disk left, of 10 at least: make the instrumented build smaller"
+            exit 1
+          fi
 
       - name: Upload the LCOV report
         if: always()

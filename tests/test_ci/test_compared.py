@@ -33,6 +33,7 @@ def load(name: str, path: Path) -> ModuleType:
 
 compared = load("compared_under_test", COMPARED)
 oracle = load("oracle_under_test", ORACLES / "oracle.py")
+short = load("short_under_test", ORACLES / "short.py")
 
 
 def minimums_file(tmp_path: Path) -> Path:
@@ -124,6 +125,7 @@ def test_every_oracle_script_a_workflow_runs_states_its_count() -> None:
 
 def test_every_entry_is_used_and_every_check_has_one() -> None:
     used = {name for language in oracle.REFERENCE for name in oracle.sources(language)}
+    used |= {f"oracle.{language}.short" for language in short.LANGUAGES}
     for script in scripts():
         used |= literal_checks(script)
     assert used == set(compared.minimums())
