@@ -381,38 +381,59 @@ fn context(text: &str, max: usize) -> String {
     tail.into_iter().collect()
 }
 
-/// Runs `command`, echoing what it prints and returning it.
-pub(crate) fn tee(mut command: Command) -> Result<(std::process::ExitStatus, String)> {
+/// What a command printed.
+pub(crate) struct Printed {
+    /// Its standard output.
+    pub(crate) stdout: String,
+    /// Both its streams, in the order their lines came.
+    pub(crate) all: String,
+}
+
+/// Runs `command` and returns what it prints, echoing it as it comes: its standard output only
+/// if `echo_stdout`.
+pub(crate) fn tee(
+    mut command: Command,
+    echo_stdout: bool,
+) -> Result<(std::process::ExitStatus, Printed)> {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().context("spawn the command")?;
     let stdout = child.stdout.take().context("stdout")?;
     let stderr = child.stderr.take().context("stderr")?;
-    let (sender, receiver) = std::sync::mpsc::channel::<String>();
+    let (sender, receiver) = std::sync::mpsc::channel::<(bool, String)>();
     let mut threads = Vec::new();
-    for stream in [
-        Box::new(stdout) as Box<dyn std::io::Read + Send>,
-        Box::new(stderr) as Box<dyn std::io::Read + Send>,
+    for (is_stdout, stream) in [
+        (true, Box::new(stdout) as Box<dyn std::io::Read + Send>),
+        (false, Box::new(stderr) as Box<dyn std::io::Read + Send>),
     ] {
         let sender = sender.clone();
         threads.push(std::thread::spawn(move || {
             for line in BufReader::new(stream).lines().map_while(Result::ok) {
-                if sender.send(line).is_err() {
+                if sender.send((is_stdout, line)).is_err() {
                     break;
                 }
             }
         }));
     }
     drop(sender);
-    let mut all = String::new();
-    for line in receiver {
-        eprintln!("{line}");
-        all.push_str(&line);
-        all.push('\n');
+    let mut printed = Printed {
+        stdout: String::new(),
+        all: String::new(),
+    };
+    for (is_stdout, line) in receiver {
+        if echo_stdout || !is_stdout {
+            eprintln!("{line}");
+        }
+        if is_stdout {
+            printed.stdout.push_str(&line);
+            printed.stdout.push('\n');
+        }
+        printed.all.push_str(&line);
+        printed.all.push('\n');
     }
     for thread in threads {
         let _ = thread.join();
     }
-    Ok((child.wait()?, all))
+    Ok((child.wait()?, printed))
 }
 
 /// The proof count of `krate` in the tree at `tree`.
@@ -428,11 +449,11 @@ fn prove(tree: &Path, target: &Path, pin: &Pin, krate: &str) -> Result<Counts> {
         .args(["verus", "focus", "--locked", "-p", krate])
         .arg("--target-dir")
         .arg(target);
-    let (status, output) = tee(command)?;
+    let (status, output) = tee(command, true)?;
     if !status.success() {
         bail!("{krate}: Verus failed in {} ({status})", tree.display());
     }
-    parse_results(&output).with_context(|| format!("{krate} in {}", tree.display()))
+    parse_results(&output.all).with_context(|| format!("{krate} in {}", tree.display()))
 }
 
 /// The expansion of `krate`'s library under a normal build, in the tree at

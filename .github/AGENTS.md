@@ -127,7 +127,8 @@ writes the workspaces the CLI's snapshots read.
 
 A pull request proves the verified crates its change reaches. A push proves every one, and so does a
 change to the pin (`xtask/verus.toml`), the command or the budgets. Only third-party crates are cached:
-a proof runs every time. A crate past twice its budget plus 30 s (`tests/bench/verus.toml`) fails. The
+a proof runs every time. A crate fails when the solver works more than twice its budget plus 100 million
+units for it (`tests/bench/verus.toml`): a count, the same on every runner, not a time. The
 [`verus`](../.agents/skills/verus/SKILL.md) skill has the rest.
 
 ### A deliberate break of the facade's API
