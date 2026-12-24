@@ -61,6 +61,7 @@ mod aggregated;
 mod aggregates;
 mod alert;
 mod apart;
+mod apply;
 mod arithmetic;
 mod as_text;
 mod asked;
@@ -72,6 +73,7 @@ mod by_order;
 mod called;
 mod canonical;
 mod cast;
+mod chained;
 mod check;
 mod checked;
 #[expect(dead_code, reason = "the nodes that group rows come next")]
@@ -124,6 +126,7 @@ mod order;
 mod ordered;
 mod part;
 mod parted;
+mod path;
 mod picks;
 #[expect(dead_code, reason = "the runs, which come next, will use it")]
 mod plans;

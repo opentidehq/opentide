@@ -25,6 +25,7 @@ use opentide_semantics::value::{Record, Text, Value as Means, over};
 use opentide_semantics::words::Clock;
 use opentide_semantics::words::{DropKeep, Edges, Maps};
 
+use crate::apply::apply;
 use crate::asked::has_name;
 #[cfg(verus_keep_ghost)]
 use crate::asked::lists;
@@ -43,6 +44,7 @@ use crate::keep::keep;
 use crate::keyed::one;
 use crate::module::{Module, Plan, Predicate, Reach, Term};
 use crate::option::{span, word};
+use crate::path::path;
 use crate::rows;
 #[cfg(verus_keep_ghost)]
 use crate::rows::{lemma_no_rows, rows_give, to_table};
@@ -175,6 +177,8 @@ pub(crate) fn table(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, 
         Plan::Scan { .. } => scan(w, p, at),
         Plan::Fill { .. } => fill(w, p, at),
         Plan::Join { .. } => join(w, p, at),
+        Plan::Apply { .. } => apply(w, p, at),
+        Plan::Path { .. } => path(w, p, at),
         _ => Err(Ended::Lacks(Lacks::Module)),
     }
 }
