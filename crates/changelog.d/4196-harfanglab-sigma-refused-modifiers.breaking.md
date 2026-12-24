@@ -1,2 +1,0 @@
-#### `opentide-sigma`
-- **HarfangLab Sigma rules the tenant refuses now fail `opentide validate`** ([#4196](https://github.com/opentidehq/opentide/issues/4196)). Under the HarfangLab dialect, a modifier outside HarfangLab's list (`neq`, `i`, `m`, `s`, `minute`, `hour`, `day`, `week`, `month`, `year`) is `sigma_modifier_unsupported` as an error, and a Sigma 1 `| count()` after the condition is `sigma_aggregation` as an error; both were warnings, so `validate` passed rules HarfangLab would not store. Other aggregations stay warnings.

@@ -29,7 +29,10 @@
 //!   cleanup, unless this run took it out of its own record (it deleted it):
 //!   no id is forgotten;
 //! - an id this run added to `displaced` or `duplicates` is added there, one
-//!   it took out is taken out, and neither list holds the id its slot binds.
+//!   it took out is taken out, and neither list holds the id its slot binds;
+//! - an id, or a rule a Sysdig entry replaces, that this run's record or the
+//!   tip names and the merge above names nowhere is listed again, unless one
+//!   of the two dropped what *base* named (#4754).
 //!
 //! Every function here does no I/O: the caller reads the three sides and
 //! writes the tip.
@@ -42,7 +45,7 @@ use serde_json::Value;
 use super::inflight::{
     Change, DeploymentRecord, FalcoEntry, FalcoId, FalcoRecord, MacroEntry, MacrosRecord, union,
 };
-use super::retire::replaced;
+use super::retire::{lists_name, replaced};
 use super::shard::StateError;
 use super::sysdig;
 use crate::sysdig_falco::Key;
@@ -316,7 +319,7 @@ fn slots(record: &DeploymentRecord) -> BTreeSet<(String, String)> {
             out.insert((platform.clone(), tenant.clone()));
         }
     }
-    for held in [&record.displaced, &record.duplicates] {
+    for held in [&record.displaced, &record.duplicates, &record.joined] {
         for (platform, tenants) in held {
             for tenant in tenants.keys() {
                 out.insert((platform.clone(), tenant.clone()));
@@ -336,6 +339,59 @@ fn ids<'r>(
         .map_or(&[], Vec::as_slice)
 }
 
+/// `joined` merged, policy by policy: *tip*'s entries with the policies
+/// *ours* added since *base*, without those it took out. An entry left with
+/// no policy goes.
+fn merge_joined(base: &[Value], ours: &[Value], tip: &[Value]) -> Vec<Value> {
+    let pairs = |list: &[Value]| -> Vec<(String, i64, sysdig::Recorded)> {
+        list.iter()
+            .filter_map(|entry| sysdig::read(entry).ok())
+            .flat_map(|(id, recorded)| {
+                let of = recorded.clone();
+                (recorded.policies.into_iter()).map(move |policy| (id.clone(), policy, of.clone()))
+            })
+            .collect()
+    };
+    let merged = merge_ids(
+        &pairs(base),
+        &pairs(ours),
+        &pairs(tip),
+        |(id, policy, _)| (id.clone(), *policy),
+    );
+    let mut out: Vec<(String, sysdig::Recorded)> = Vec::new();
+    for (id, policy, recorded) in merged {
+        match out.last_mut() {
+            Some((held, entry)) if *held == id => entry.policies.push(policy),
+            _ => {
+                let entry = sysdig::Recorded::new(recorded.name, vec![policy]);
+                out.push((id, entry));
+            }
+        }
+    }
+    out.iter()
+        .map(|(id, recorded)| sysdig::object(id, recorded))
+        .collect()
+}
+
+/// *tip*'s `joined` on the tenant with what *ours* changed since *base*
+/// ([`merge_joined`]).
+fn replay_joined(
+    base: &DeploymentRecord,
+    ours: &DeploymentRecord,
+    tip: &mut DeploymentRecord,
+    (platform, tenant): (&str, &str),
+) -> Result<(), StateError> {
+    let joined = merge_joined(
+        ids(&base.joined, platform, tenant),
+        ids(&ours.joined, platform, tenant),
+        ids(&tip.joined, platform, tenant),
+    );
+    if joined != ids(&tip.joined, platform, tenant) {
+        tip.set_joined(tenant, joined)?;
+    }
+    Ok(())
+}
+
 /// Whether *record* binds or lists *id* on the tenant.
 fn names(record: &DeploymentRecord, platform: &str, tenant: &str, id: &str) -> bool {
     let lists = [&record.displaced, &record.duplicates];
@@ -344,6 +400,95 @@ fn names(record: &DeploymentRecord, platform: &str, tenant: &str, id: &str) -> b
             .iter()
             .flat_map(|held| ids(held, platform, tenant))
             .any(|item| id_of(item) == id)
+}
+
+/// Whether *record* says that *id* is on the tenant: it binds or lists it, or
+/// a Sysdig binding or entry of the record replaces it.
+fn tells_of(record: &DeploymentRecord, (platform, tenant, id): (&str, &str, &str)) -> bool {
+    bound(record, platform, tenant).is_some_and(|(value, _)| value.holds(id))
+        || lists_name(record, (platform, tenant, id))
+}
+
+/// Lists in *merged* each id that *ours* or *tip* tells of and *merged* does
+/// not, unless one of them dropped what *base* told of: a retire deleted it,
+/// or the fold moved it into the shard. One a side holds under `displaced`
+/// goes back there, any other under `duplicates` (#4754):
+///
+/// - the binding that replaced it lost its last change;
+/// - the id was listed twice, and each run took out another entry;
+/// - its replacement is told of by an entry the merge did not keep.
+fn list_lost(
+    base: &DeploymentRecord,
+    ours: &DeploymentRecord,
+    tip: &DeploymentRecord,
+    merged: &mut DeploymentRecord,
+    (platform, tenant): (&str, &str),
+) -> Result<(), StateError> {
+    let mut entries: Vec<(bool, Value)> = Vec::new();
+    for (displaced, side) in [(true, tip), (true, ours), (false, tip), (false, ours)] {
+        let section = if displaced {
+            &side.displaced
+        } else {
+            &side.duplicates
+        };
+        let list = ids(section, platform, tenant).iter().cloned();
+        entries.extend(list.map(|entry| (displaced, entry)));
+    }
+    for side in [tip, ours] {
+        if let Some((value, _)) = bound(side, platform, tenant) {
+            entries.push((false, value.duplicate()));
+            entries.extend((value.object.as_ref().and_then(replaced)).map(|(_, old)| (false, old)));
+        }
+    }
+    let olds: Vec<_> = entries
+        .iter()
+        .filter_map(|(displaced, entry)| Some((*displaced, replaced(entry)?.1)))
+        .collect();
+    entries.extend(olds);
+    for (displaced, entry) in entries {
+        let at = (platform, tenant, id_of(&entry));
+        let dropped = tells_of(base, at) && !(tells_of(ours, at) && tells_of(tip, at));
+        if dropped || tells_of(merged, at) {
+            continue;
+        }
+        let section = if displaced {
+            &merged.displaced
+        } else {
+            &merged.duplicates
+        };
+        let mut list = ids(section, platform, tenant).to_vec();
+        list.push(entry);
+        list.sort_by(|a, b| id_of(a).cmp(id_of(b)));
+        if displaced {
+            merged.set_displaced(platform, tenant, list)?;
+        } else {
+            merged.set_duplicates(platform, tenant, list)?;
+        }
+    }
+    Ok(())
+}
+
+/// Sets *tip*'s `displaced` and `duplicates` on the tenant, neither holding
+/// the id *tip* binds. Only a list that changed is set: a platform that keeps
+/// no id has no `displaced` to clear.
+fn set_lists(
+    tip: &mut DeploymentRecord,
+    (platform, tenant): (&str, &str),
+    displaced: Vec<Value>,
+    duplicates: Vec<Value>,
+) -> Result<(), StateError> {
+    let bound = tip.get(platform, tenant);
+    let displaced: Vec<Value> = displaced
+        .into_iter()
+        .filter(|item| Some(id_of(item)) != bound)
+        .collect();
+    if displaced != ids(&tip.displaced, platform, tenant) {
+        tip.set_displaced(platform, tenant, displaced)?;
+    }
+    if duplicates != ids(&tip.duplicates, platform, tenant) {
+        tip.set_duplicates(platform, tenant, duplicates)?;
+    }
+    Ok(())
 }
 
 /// The rule only the tip says the *kept* Sysdig rule replaces: this run bound
@@ -379,6 +524,7 @@ pub fn replay_deployment(
     path: &str,
 ) -> Result<Vec<String>, StateError> {
     let mut conflicts = Vec::new();
+    let before = tip.clone();
     let all: BTreeSet<_> = slots(base).into_iter().chain(slots(ours)).collect();
     for (platform, tenant) in &all {
         let sides = [base, ours, &*tip].map(|record| bound(record, platform, tenant));
@@ -404,9 +550,12 @@ pub fn replay_deployment(
         // not set aside again, whoever binds it at the tip.
         let retired =
             |id: &str| names(base, platform, tenant, id) && !names(ours, platform, tenant, id);
+        // A displaced id stays under `displaced`: one that a side holds there
+        // is no duplicate, and goes back below when the merge took it out.
         let listed = |duplicates: &[Value], id: &str| {
-            displaced
-                .iter()
+            (displaced.iter())
+                .chain(ids(&ours.displaced, platform, tenant))
+                .chain(ids(&before.displaced, platform, tenant))
                 .chain(duplicates)
                 .any(|item| id_of(item) == id)
         };
@@ -430,7 +579,6 @@ pub fn replay_deployment(
                         &aside.id,
                     ));
                 }
-                // A displaced id stays under `displaced`.
                 if !listed(&duplicates, &aside.id) {
                     duplicates.push(aside.duplicate());
                 }
@@ -465,19 +613,9 @@ pub fn replay_deployment(
                 tip.sysdig.insert(tenant.clone(), object.clone());
             }
         }
-        let bound_id = merged.slot.as_ref().map(|(value, _)| value.id.clone());
-        let displaced: Vec<Value> = displaced
-            .into_iter()
-            .filter(|item| Some(id_of(item)) != bound_id.as_deref())
-            .collect();
-        // Only a list that changed is set: a platform that keeps no id has
-        // no `displaced` to clear.
-        if displaced != ids(&tip.displaced, platform, tenant) {
-            tip.set_displaced(platform, tenant, displaced)?;
-        }
-        if duplicates != ids(&tip.duplicates, platform, tenant) {
-            tip.set_duplicates(platform, tenant, duplicates)?;
-        }
+        set_lists(tip, (platform, tenant), displaced, duplicates)?;
+        list_lost(base, ours, &before, tip, (platform, tenant))?;
+        replay_joined(base, ours, tip, (platform, tenant))?;
     }
     for (key, value) in &ours.extra {
         tip.extra
@@ -563,7 +701,7 @@ pub fn replay_falco(
     tip.entries.sort_by(|a, b| a.key.cmp(&b.key));
     let bound: BTreeSet<String> = tip.entries.iter().map(|entry| entry.id.clone()).collect();
     let falco_key = |item: &FalcoId| item.clone();
-    let displaced: Vec<FalcoId> =
+    let mut displaced: Vec<FalcoId> =
         merge_ids(&base.displaced, &ours.displaced, &tip.displaced, falco_key)
             .into_iter()
             .filter(|item| !bound.contains(&item.id))
@@ -580,6 +718,19 @@ pub fn replay_falco(
         }
     }
     duplicates.retain(|item| !bound.contains(&item.id));
+    // An id listed twice, of which each run took out another entry (#4754).
+    let twice = |item: &&FalcoId| {
+        let lists = |record: &FalcoRecord| {
+            record.displaced.contains(item) || record.duplicates.contains(item)
+        };
+        lists(ours) && lists(tip) && !bound.contains(&item.id)
+    };
+    for item in tip.displaced.iter().chain(&ours.displaced).filter(twice) {
+        if !displaced.contains(item) && !duplicates.contains(item) {
+            displaced.push(item.clone());
+        }
+    }
+    displaced.sort();
     duplicates.sort();
     tip.set_displaced(displaced)?;
     tip.set_duplicates(duplicates)?;

@@ -1,0 +1,26 @@
+{
+  "changes": {},
+  "joined": {
+    "sysdig": {
+      "sysdig-lab": [
+        {
+          "id": "20542",
+          "name": "B",
+          "policies": [
+            7
+          ]
+        },
+        {
+          "id": "20541",
+          "name": "A",
+          "policies": [
+            7
+          ]
+        }
+      ]
+    }
+  },
+  "object_uuid": "00000000-0000-4000-8003-000000000041",
+  "platforms": {},
+  "schema": "inflight.deployment::1.0"
+}

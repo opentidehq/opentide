@@ -567,6 +567,29 @@ fn a_run_that_leaves_production_deletes_no_earlier_name() {
     );
 }
 
+/// #4794: production retires a rule, and leaves the saved search that an open
+/// change staged under another name, which it says.
+#[test]
+fn a_retirement_leaves_the_copy_an_open_change_staged() {
+    let fake = holding(&[("New name", A), ("Old name", A), ("Older name", A)]);
+    let cleanup = RenameCleanup::Except {
+        name: "New name".to_owned(),
+        holder: "#7".to_owned(),
+    };
+    let retire = DeployRequest::new(
+        "Old name",
+        Operation::Delete,
+        body(Operation::Delete, A, "index=main"),
+    )
+    .with_rename_cleanup(cleanup);
+    let done = send_outcomes(&fake, &[retire]);
+    assert_eq!(names(&fake), ["New name"]);
+    assert_eq!(kept(&done[0]), ["New name"]);
+    let warnings = &done[0].as_ref().unwrap().warnings;
+    let left = (warnings.iter()).find(|warning| warning.code == "splunk_renamed_search_kept");
+    assert!(left.unwrap().message.contains("#7 staged"), "{warnings:?}");
+}
+
 /// #4587 on a `PREVIEW`-only tenant (splunk-1.0 1.10): only the earlier
 /// name the record binds for this change alone is deleted; any other is
 /// raised as `splunk_renamed_search_kept`. With none named, none is deleted.

@@ -11,7 +11,7 @@ use indexmap::IndexMap;
 use serde_json::Value;
 
 use super::inflight::{Change, DeploymentRecord, Forge, compare_instants};
-use super::retire::{replaced, shard_holds, without_replaces};
+use super::retire::{REPLACES, lists_name, replaced, shard_holds, without_replaces};
 use super::shard::{ExternalId, Shard, StateError};
 use super::stores_ids;
 use super::sysdig::{self, SysdigBinding};
@@ -181,7 +181,9 @@ pub(super) fn id_of(binding: &Value) -> &str {
 }
 
 /// *held*'s list for the tenant with *binding* added, sorted by id, one per
-/// id: an entry already there for its id is kept as it is.
+/// id: an entry already there for its id is kept, and takes the rule a
+/// Sysdig *binding* replaces when it names none, which nothing else may name
+/// (#4753).
 fn with_binding(
     held: &IndexMap<String, IndexMap<String, Vec<Value>>>,
     platform: &str,
@@ -193,8 +195,19 @@ fn with_binding(
         .and_then(|tenants| tenants.get(tenant))
         .cloned()
         .unwrap_or_default();
-    if let Err(at) = list.binary_search_by(|item| id_of(item).cmp(id_of(&binding))) {
-        list.insert(at, binding);
+    match list.binary_search_by(|item| id_of(item).cmp(id_of(&binding))) {
+        Err(at) => list.insert(at, binding),
+        Ok(at) => {
+            if let (Some(held), Some(new)) = (list[at].as_object_mut(), binding.as_object())
+                && !held.contains_key("replaces")
+            {
+                for key in REPLACES {
+                    if let Some(value) = new.get(key) {
+                        held.insert(key.to_owned(), value.clone());
+                    }
+                }
+            }
+        }
     }
     list
 }
@@ -256,19 +269,52 @@ fn without_id(
     })
 }
 
-/// Drops *id* from the record's `displaced` and `duplicates` on the tenant:
-/// the shard binds it now, and the staging cleanup must not delete it.
-fn release_bound(
+/// Keeps the policies that the record's binding, `displaced` and `duplicates`
+/// name for the Sysdig rule *id* and the shard, which binds it now, does not (#4780).
+fn keep_listed(
     record: &mut DeploymentRecord,
+    shard: &Shard,
     platform: &str,
     tenant: &str,
     id: &str,
 ) -> Result<(), StateError> {
+    if platform != sysdig::PLATFORM {
+        return Ok(());
+    }
+    for (listed, recorded) in record.sysdig_known(tenant) {
+        if listed == id {
+            record.keep_joined(tenant, (id, &recorded), &shard.sysdig)?;
+        }
+    }
+    Ok(())
+}
+
+/// Drops *id* from the record's `displaced` and `duplicates` on the tenant:
+/// the shard binds it now, and the staging cleanup must not delete it. The
+/// rule a Sysdig entry taken out was replacing is listed under `duplicates`
+/// unless the shard or another entry names it (#4753).
+fn release_bound(
+    record: &mut DeploymentRecord,
+    shard: &Shard,
+    platform: &str,
+    tenant: &str,
+    id: &str,
+) -> Result<(), StateError> {
+    let pending: Vec<_> = [&record.displaced, &record.duplicates]
+        .into_iter()
+        .filter_map(|section| section.get(platform)?.get(tenant))
+        .flatten()
+        .filter(|entry| id_of(entry) == id)
+        .filter_map(replaced)
+        .collect();
     if let Some(list) = without_id(&record.displaced, platform, tenant, id) {
         record.set_displaced(platform, tenant, list)?;
     }
     if let Some(list) = without_id(&record.duplicates, platform, tenant, id) {
         record.set_duplicates(platform, tenant, list)?;
+    }
+    for pending in pending {
+        list_unfinished(record, shard, platform, tenant, Some(pending))?;
     }
     Ok(())
 }
@@ -421,7 +467,7 @@ fn set_aside(
     list_replaced(record, shard, platform, tenant)?;
     // The shard keeps it: a rule production took back, or one an unfinished
     // save had displaced.
-    release_bound(record, platform, tenant, former)?;
+    release_bound(record, shard, platform, tenant, former)?;
     Ok(Outcome::Duplicate(own))
 }
 
@@ -446,7 +492,7 @@ fn undecided(record: &mut DeploymentRecord, platform: &str, tenant: &str, before
 /// former Sysdig binding was replacing, once the record's took its place with
 /// a `replaces` of its own: production had not retired it, and nothing else
 /// names it now (deployment-state 1.43). The entry, `None` when the shard
-/// still names the rule or `displaced` lists it.
+/// still names the rule, or an entry of the record's lists does.
 fn list_unfinished(
     record: &mut DeploymentRecord,
     shard: &Shard,
@@ -457,8 +503,7 @@ fn list_unfinished(
     let Some((old, entry)) = pending else {
         return Ok(None);
     };
-    if shard_holds(shard, (platform, tenant, &old))
-        || without_id(&record.displaced, platform, tenant, &old).is_some()
+    if shard_holds(shard, (platform, tenant, &old)) || lists_name(record, (platform, tenant, &old))
     {
         return Ok(None);
     }
@@ -542,7 +587,8 @@ fn into_shard(
         outcome,
         Outcome::Moved | Outcome::Confirmed | Outcome::Displaced(_)
     ) {
-        release_bound(record, platform, tenant, &id)?;
+        keep_listed(record, shard, platform, tenant, &id)?;
+        release_bound(record, shard, platform, tenant, &id)?;
     }
     record.unbind(platform, tenant);
     Ok(Some(outcome))
@@ -658,8 +704,9 @@ pub fn fold(
                 Outcome::Kept
             };
             // A displaced binding goes to `displaced` with its `replaces`,
-            // which the cleanup retires first.
-            let unfinished = if outcome == Outcome::Moved {
+            // which the cleanup retires first: listed only when the entry
+            // already there for its id replaces another rule.
+            let unfinished = if matches!(outcome, Outcome::Moved | Outcome::Displaced(_)) {
                 list_unfinished(&mut next, &next_shard, platform, tenant, pending)?
             } else {
                 None

@@ -119,7 +119,7 @@ impl Sender<'_, '_> {
                     && this_change(self.cx.env)
                         .is_some_and(|change| held_by(&record, PLATFORM, tenant, change))
             }))
-            && self.not_productions(PLATFORM, tenant, (uuid, uuid));
+            && self.not_productions(PLATFORM, tenant, (uuid, uuid, uuid));
         if own {
             return request;
         }

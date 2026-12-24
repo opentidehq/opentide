@@ -1,4 +1,0 @@
-- **Three vendor catalogues are current again** ([#4637](https://github.com/opentidehq/opentide/issues/4637)), so a correct rule no longer gets a false warning.
-  - **Google SecOps:** an entity's `metadata.threat` is no longer reported as deprecated. The two `structured_fields`, which Google now deprecates for `extracted`, are.
-  - **Microsoft Defender:** the `ActionReason` column of `DisruptionAndResponseEvents` is known.
-  - **Bitdefender:** the exclusion criteria `Email.ReturnPath` and `Email.SMTPMailFrom` are known.
