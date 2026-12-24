@@ -1081,7 +1081,7 @@ fn all_partitions(
         plain_of(r@) == groups_of(groups@),
         forall|n: int| all_within(groups@, n) ==> #[trigger] all_within(r@, n),
 )]
-fn last_first(groups: Vec<Gathered>) -> Vec<Gathered> {
+pub(crate) fn last_first(groups: Vec<Gathered>) -> Vec<Gathered> {
     let mut groups = groups;
     let mut out: Vec<Gathered> = Vec::with_capacity(groups.len());
     proof_decl! { let ghost all = groups@; }

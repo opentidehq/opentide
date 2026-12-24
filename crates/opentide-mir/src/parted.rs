@@ -19,9 +19,8 @@ use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use crate::family::{agrees, is_here};
 use crate::given::{Ended, Lacks};
-use crate::keyed::all_again;
 use crate::module::{Plan, Predicate};
-use crate::ordered::Stood;
+use crate::ordered::{Stood, stood_again};
 #[cfg(verus_keep_ghost)]
 use crate::ordered::{all_stand, all_stood, stood_of};
 use crate::scope::{Here, Scope};
@@ -215,25 +214,6 @@ fn borders(
             assert(is_here(*w, at, f, s.part(0)));
             assert(is_here(*w, at, f, s.part(1)));
         }
-    }
-    r
-}
-
-/// A row again.
-#[verus_spec(r =>
-    ensures
-        stood_of(r) == stood_of(*of),
-        r.row == of.row,
-        r.place@.len() == of.place@.len(),
-)]
-fn stood_again(of: &Stood) -> Stood {
-    let r = Stood {
-        row: of.row,
-        place: all_again(&of.place),
-    };
-    proof! {
-        assert(values_of(r.place).len() == r.place@.len());
-        assert(values_of(of.place).len() == of.place@.len());
     }
     r
 }

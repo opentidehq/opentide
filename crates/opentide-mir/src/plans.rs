@@ -37,12 +37,14 @@ use crate::given::{Ended, Lacks, Row, place_of};
 #[cfg(verus_keep_ghost)]
 use crate::given::{given_of, lemma_place};
 use crate::group::group;
+use crate::keep::keep;
 use crate::keyed::one;
 use crate::module::{Module, Plan, Predicate, Reach, Term};
 use crate::option::{span, word};
 use crate::rows;
 #[cfg(verus_keep_ghost)]
 use crate::rows::{lemma_no_rows, rows_give, to_table};
+use crate::scan::scan;
 use crate::scope::{Bound, Here, Scope, Sides};
 #[cfg(verus_keep_ghost)]
 use crate::scope::{bound_of, scope_is, sides_of};
@@ -167,6 +169,8 @@ pub(crate) fn table(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, 
         Plan::Group { .. } => group(w, p, at),
         Plan::Window { .. } => window(w, p, at),
         Plan::Session { .. } => session(w, p, at),
+        Plan::Keep { .. } => keep(w, p, at),
+        Plan::Scan { .. } => scan(w, p, at),
         _ => Err(Ended::Lacks(Lacks::Module)),
     }
 }

@@ -317,7 +317,7 @@ pub(crate) fn events_behind(table: &Vec<Line>, rows: &Vec<usize>) -> Vec<String>
     ensures
         ids_of(final(to)@) == ids_of(old(to)@).union(ids_of(more@)),
 )]
-fn add_ids(to: &mut Vec<String>, more: &Vec<String>) {
+pub(crate) fn add_ids(to: &mut Vec<String>, more: &Vec<String>) {
     let mut i: usize = 0;
     proof! {
         assert(more@.take(0).len() == 0);

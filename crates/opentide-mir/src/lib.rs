@@ -100,6 +100,7 @@ mod heights;
 #[expect(dead_code, reason = "the nodes that group rows come next")]
 mod items;
 mod json;
+mod keep;
 mod keyed;
 mod leftover;
 mod lineage;
@@ -132,6 +133,7 @@ mod remains;
 #[expect(dead_code, reason = "the plans, which come next, will use it")]
 mod rows;
 mod rules;
+mod scan;
 #[expect(dead_code, reason = "the plans, which come next, will use it")]
 mod scope;
 mod session;
@@ -149,8 +151,9 @@ mod stand;
 #[expect(dead_code, reason = "the nodes that group rows come next")]
 mod standing;
 mod steps;
-mod sums;
 #[expect(dead_code, reason = "the plans, which come next, will use it")]
+mod stirred;
+mod sums;
 mod table;
 mod taken;
 mod tall;

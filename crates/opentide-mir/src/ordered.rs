@@ -367,3 +367,22 @@ pub(crate) fn rows_ordered(
     }
     r
 }
+
+/// A row again.
+#[verus_spec(r =>
+    ensures
+        stood_of(r) == stood_of(*of),
+        r.row == of.row,
+        r.place@.len() == of.place@.len(),
+)]
+pub(crate) fn stood_again(of: &Stood) -> Stood {
+    let r = Stood {
+        row: of.row,
+        place: all_again(&of.place),
+    };
+    proof! {
+        assert(values_of(r.place).len() == r.place@.len());
+        assert(values_of(of.place).len() == of.place@.len());
+    }
+    r
+}
