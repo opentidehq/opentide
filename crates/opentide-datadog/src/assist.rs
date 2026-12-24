@@ -4,7 +4,7 @@
 use crate::ast;
 use crate::catalog::{self, Catalog, Source, Sources};
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
-use opentide_core::CompletionItem;
+use opentide_core::{CompletionItem, CompletionKind};
 use opentide_parse::ast::AstNode;
 use rowan::TextSize;
 
@@ -285,7 +285,7 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
             .names()
             .into_iter()
             .map(|name| {
-                let mut item = CompletionItem::new(name, "enum");
+                let mut item = CompletionItem::new(name, CompletionKind::Enum);
                 if let Some(source) = sources.source(name) {
                     item = item.with_detail(format!("{} pipeline", source.integration));
                 }
@@ -304,7 +304,7 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
             .attributes
             .iter()
             .map(|a| {
-                CompletionItem::new(format!("@{}", a.name), "property")
+                CompletionItem::new(format!("@{}", a.name), CompletionKind::Property)
                     .with_detail(format!("{} ({})", a.domain, a.ty))
             })
             .collect();
@@ -317,7 +317,7 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
                     .iter()
                     .filter(|path| catalog.attribute(path).is_none() && seen.insert(path.as_str()))
                     .map(|path| {
-                        CompletionItem::new(format!("@{path}"), "property")
+                        CompletionItem::new(format!("@{path}"), CompletionKind::Property)
                             .with_detail(format!("{} pipeline", source.integration))
                     }),
             );
@@ -328,15 +328,13 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
         .reserved
         .iter()
         .map(|a| {
-            CompletionItem::new(a.name.clone(), "property")
+            CompletionItem::new(a.name.clone(), CompletionKind::Property)
                 .with_detail(format!("reserved attribute ({})", a.ty))
         })
         .collect();
-    items.extend(
-        KEYWORDS
-            .iter()
-            .map(|(name, text)| CompletionItem::new(*name, "keyword").with_detail(*text)),
-    );
+    items.extend(KEYWORDS.iter().map(|(name, text)| {
+        CompletionItem::new(*name, CompletionKind::Keyword).with_detail(*text)
+    }));
     items
 }
 
@@ -385,7 +383,7 @@ mod tests {
         let items = completions("source:ng", 9);
         let nginx = items.iter().find(|i| i.label == "nginx").expect("nginx");
         assert_eq!(nginx.detail.as_deref(), Some("nginx pipeline"));
-        assert!(items.iter().all(|i| i.kind == "enum"));
+        assert!(items.iter().all(|i| i.kind == CompletionKind::Enum));
         assert!(items.iter().any(|i| i.label == "datadog-agent"));
         // After a space and in a group too; a key that merely ends in `source` is no source.
         assert!(!completions("a source:", 9).is_empty());

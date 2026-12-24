@@ -3,6 +3,7 @@
 //! where their scope differs.
 
 use super::*;
+use opentide_core::CompletionKind;
 
 /// The code, the severity and the text of each finding of the hunt `source`, in order.
 fn hunt(source: &str) -> Vec<(&'static str, Severity, &str)> {
@@ -1022,7 +1023,7 @@ fn completion_offers_what_a_stage_can_call() {
     let items = assist::completions_with("a = 1 | group ", 14, &Context::SEARCH);
     let mut labels: Vec<_> = items
         .iter()
-        .filter(|i| i.kind == "function")
+        .filter(|i| i.kind == CompletionKind::Function)
         .map(|i| i.label.as_str())
         .collect();
     let all = labels.len();
