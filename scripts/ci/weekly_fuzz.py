@@ -247,8 +247,10 @@ UNREACHED: tuple[Unreached, ...] = (
     ),
     Unreached(
         "crates/opentide-yara/src/lib.rs",
-        ("debug_parse", "debug_kinds", "debug_node_kinds"),
-        "the tree snapshots and the corpus gate",
+        ("debug_parse", "debug_kinds", "debug_node_kinds", "paren_pairs"),
+        "the tree snapshots and the corpus gate; `paren_pairs` is for the crate's own range and "
+        "long-run tests (the engine calls `cst::paren_pairs`, and the targets pair parentheses "
+        "themselves, apart from the code they check)",
     ),
 )
 

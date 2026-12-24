@@ -881,11 +881,11 @@ fn rule_hovers(text: &str, files: &[(String, String)], snapshots: Option<&Tenant
         let based = definitions
             .iter()
             .any(|d| d.kind == question.kind && d.name == name && !d.append);
-        if question.text.is_none() || !based {
+        if !based {
             continue;
         }
         let completed = ask(101 + 2 * n, "textDocument/completion", at + name.len());
-        if let Some(fault) = completion_fault(&completed, name, what) {
+        if let Some(fault) = offer_fault(&completed, name, what, question.text.is_some()) {
             known::fail(
                 "sysdig_falco_workspace_completion",
                 &format!(
@@ -944,6 +944,29 @@ fn expected_hover(question: &Question<'_>, what: &str) -> String {
             opentide_falco::tenants_shown(&question.tenants)
         ),
     }
+}
+
+/// [`completion_fault`] where the rule's tenants have the name (`defined`),
+/// [`lacking_fault`] where they lack it.
+fn offer_fault(result: &Value, name: &str, what: &str, defined: bool) -> Option<String> {
+    if defined {
+        completion_fault(result, name, what)
+    } else {
+        lacking_fault(result, name, what)
+    }
+}
+
+/// What a completion answer at the end of the workspace's `name`, a `what`
+/// some tenant of the rule lacks, says wrong: the name offered as the
+/// workspace's definition all the same.
+fn lacking_fault(result: &Value, name: &str, what: &str) -> Option<String> {
+    let items = result["items"].as_array().or_else(|| result.as_array());
+    let own = format!("{what} (workspace definition)");
+    items
+        .into_iter()
+        .flatten()
+        .any(|item| item["label"] == json!(name) && item["detail"] == json!(own))
+        .then(|| format!("an item `{own}`, which the rule's tenant has not"))
 }
 
 /// What a completion answer at the end of the workspace's `name`, a `what`
@@ -1220,6 +1243,18 @@ mod tests {
         );
         assert_eq!(text_everywhere(&definitions, Macro, "spawned"), None);
         assert_eq!(text_everywhere(&definitions, Macro, "shells"), None);
+    }
+
+    #[test]
+    fn completion_must_not_offer_a_name_the_tenant_lacks() {
+        let items =
+            json!({ "items": [{ "label": "shells", "detail": "list (workspace definition)" }] });
+        assert_eq!(
+            lacking_fault(&items, "shells", "list").as_deref(),
+            Some("an item `list (workspace definition)`, which the rule's tenant has not")
+        );
+        assert_eq!(lacking_fault(&items, "other", "list"), None);
+        assert_eq!(lacking_fault(&items, "shells", "macro"), None);
     }
 
     #[test]

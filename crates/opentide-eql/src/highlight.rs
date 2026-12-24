@@ -188,11 +188,11 @@ fn leaf_capture(leaf: &SyntaxNode) -> Option<&'static str> {
 #[verus_verify]
 #[derive(Clone, Copy)]
 pub(crate) enum DepthToken {
-    /// `(` outside a leaf: one level deeper.
+    /// `(`: one level deeper.
     Open,
-    /// `)` outside a leaf: one level up.
+    /// `)`: one level up.
     Close,
-    /// A prefix-capable `not`, `-` or `+` outside a leaf: the run grows.
+    /// A prefix-capable `not`, `-` or `+`: the run grows.
     Prefix,
     /// A comment: neither moves.
     Comment,
@@ -699,14 +699,13 @@ impl DepthScan {
 } // verus!
 
 /// What the pre-scan makes of a visible token (not whitespace, not empty): `(` and `)` move the
-/// depth and a prefix-capable `not`, `-` or `+` the run, outside a leaf; a comment does neither;
-/// any other token ends the run.
+/// depth and a prefix-capable `not`, `-` or `+` the run; a comment does neither; any other token
+/// ends the run. (A leaf node holds one word, string, number or marker, never one of these.)
 pub(crate) fn depth_class(token: &SyntaxToken) -> DepthToken {
-    let in_leaf = || token.parent().is_some_and(|p| is_leaf(p.kind()));
     match token.kind() {
-        K::L_PAREN if !in_leaf() => DepthToken::Open,
-        K::R_PAREN if !in_leaf() => DepthToken::Close,
-        K::NOT_KW | K::MINUS | K::PLUS if !in_leaf() => DepthToken::Prefix,
+        K::L_PAREN => DepthToken::Open,
+        K::R_PAREN => DepthToken::Close,
+        K::NOT_KW | K::MINUS | K::PLUS => DepthToken::Prefix,
         K::LINE_COMMENT | K::BLOCK_COMMENT => DepthToken::Comment,
         _ => DepthToken::Other,
     }
@@ -811,11 +810,10 @@ mod tests {
         out
     }
 
-    /// What the pre-scan makes of each kind of token: `(`, `)`, `not`, `-` and `+` count outside a
-    /// leaf node, and a token inside one (a tree the parser does not build, but the guard is for)
-    /// is only another token; a comment moves nothing.
+    /// What the pre-scan makes of each kind of token: `(`, `)`, `not`, `-` and `+` count, a
+    /// comment moves nothing, and any other token is only another token.
     #[test]
-    fn a_depth_token_is_read_by_its_kind_outside_a_leaf() {
+    fn a_depth_token_is_read_by_its_kind() {
         let kinds = [K::L_PAREN, K::R_PAREN, K::NOT_KW, K::MINUS, K::PLUS];
         let mut builder = rowan::GreenNodeBuilder::new();
         builder.start_node(K::EVENT_QUERY.raw());
@@ -825,17 +823,12 @@ mod tests {
         builder.token(K::LINE_COMMENT.raw(), "// c");
         builder.token(K::BLOCK_COMMENT.raw(), "/* c */");
         builder.token(K::WORD.raw(), "w");
-        builder.start_node(K::IDENTIFIER.raw());
-        for kind in kinds {
-            builder.token(kind.raw(), "x");
-        }
-        builder.finish_node();
         builder.finish_node();
         let root = SyntaxNode::new_root(builder.finish());
         let classes: Vec<DepthToken> = visible_tokens(&root)
             .map(|token| depth_class(&token))
             .collect();
-        assert_eq!(classes.len(), 13);
+        assert_eq!(classes.len(), 8);
         assert!(matches!(classes[0], DepthToken::Open));
         assert!(matches!(classes[1], DepthToken::Close));
         for class in &classes[2..5] {
@@ -844,9 +837,6 @@ mod tests {
         assert!(matches!(classes[5], DepthToken::Comment));
         assert!(matches!(classes[6], DepthToken::Comment));
         assert!(matches!(classes[7], DepthToken::Other));
-        for class in &classes[8..] {
-            assert!(matches!(class, DepthToken::Other));
-        }
     }
 
     /// The tree's tokens pass the scan's checks, so it reads them all; and a source with no

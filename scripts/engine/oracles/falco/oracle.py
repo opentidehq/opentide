@@ -51,6 +51,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "scripts" / "engine" / "oracles"))
 import feed  # noqa: E402  (the weekly feed: OPENTIDE_ORACLE_FEED)
 
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+from compared import compared  # noqa: E402
+
 CASES = ROOT / "crates" / "testdata" / "oracles" / "falco" / "cases.yaml"
 DEFAULT_CONDITIONS = ROOT / "crates" / "testdata" / "conformance" / "external" / "falco" / "syscall"
 
@@ -416,6 +419,10 @@ def main() -> int:
         f"{len(report) - disagreements} agree ({len(documented)} documented differences), "
         f"{disagreements} disagree"
     )
+    if not args.only:
+        defaults = sum(row["id"].startswith("default:") for row in report)
+        compared("oracle.falco.cases", len(report) - defaults)
+        compared("oracle.falco.default-conditions", defaults)
     return 1 if disagreements else 0
 
 

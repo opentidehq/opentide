@@ -47,6 +47,9 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 PUBLISHED = ROOT / "crates/testdata/conformance/external/datadog/published.jsonl"
 CORPUS = ROOT / "crates/testdata/corpus/datadog"
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+from compared import compared  # noqa: E402
+
 EXCEPTIONS = ROOT / "crates/testdata/oracles/exceptions.toml"
 
 #: vectordotdev/vrl v0.39.0. The grammar is the same at v0.29.0 (2025) and v0.39.0.
@@ -175,6 +178,9 @@ def main() -> int:
         for d in unlisted:
             print(f'  "{d["path"]}",')
         print("]")
+    published = sum("#" in path for path, _ in cases)
+    compared("oracle.datadog.published", published)
+    compared("oracle.datadog.corpus", len(cases) - published)
     return 1 if unlisted or stale else 0
 
 

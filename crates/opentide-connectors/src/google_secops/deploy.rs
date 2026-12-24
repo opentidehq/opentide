@@ -860,7 +860,10 @@ impl<'s> Lookup<'s> {
     pub fn created(&self, id: &str) {
         let marked = Marked {
             id: id.to_owned(),
-            uuids: vec![self.uuid.to_owned()],
+            uuids: marker::is_uuid(self.uuid)
+                .then(|| self.uuid.to_owned())
+                .into_iter()
+                .collect(),
         };
         self.marked.record(self.tenant, id, marked);
     }

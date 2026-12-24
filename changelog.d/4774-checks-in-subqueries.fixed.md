@@ -1,0 +1,7 @@
+- **Checks reach the queries inside a query** ([#4774](https://github.com/opentidehq/opentide/issues/4774), [#4775](https://github.com/opentidehq/opentide/issues/4775), [#4776](https://github.com/opentidehq/opentide/issues/4776), [#4809](https://github.com/opentidehq/opentide/issues/4809)). `opentide validate` and `opentide lint` missed these faults, so a rule that passed may now show one.
+  - KQL: an unknown column, a type mismatch, an unknown ASIM value, a late `where` or a wide `join` inside `fork`, `partition`, `mv-apply` or `facet`
+  - CQL: a misspelt field inside the subquery of `join`, `defineTable`, `correlate` or `selfJoin`, checked against the data that subquery reads
+  - ES|QL: a misspelt ECS field, a type mismatch or an unknown value in a `FORK` branch, or in a subquery of `FROM` or `IN`, and an index there that no log source declares (`elastic_dataset_not_declared`)
+  - SPL: a subsearch that starts with search terms, such as `append [ index=main ]`, which Splunk refuses (`spl_unknown_command`)
+- **`kql_where_not_first` leaves a `where` after `take`, `limit`, `top` or `sample` alone, and one that calls `prev()`, `next()` or `row_number()`.** Moved first, it would change the result.
+- **Two false ES|QL findings on nested queries are gone** ([#4810](https://github.com/opentidehq/opentide/issues/4810)). A misspelt command in a `FORK` branch or a subquery is no longer also an `esql_parse_error`, and `esql_metadata_id` accepts a query whose subqueries each ask for `_id`.

@@ -14,7 +14,7 @@ use opentide_compile::json::Object;
 use serde::Deserialize;
 
 use crate::connector::{
-    QueryColumn, QueryOutcome, QueryRequest, Row, TimeWindow, columns_of, flatten,
+    Completeness, QueryColumn, QueryOutcome, QueryRequest, Row, TimeWindow, columns_of, flatten,
 };
 use crate::reply::{Lenient, Member, Obj, lenient, object_or_none};
 
@@ -228,7 +228,11 @@ impl UdmSearch {
                 Vec::new()
             },
             language: Some("yaral".to_owned()),
-            ..QueryOutcome::default()
+            // `moreDataAvailable` and `tooManyResults` say rows were cut,
+            // which `truncated` says; no other signal is known.
+            completeness: Completeness::Complete,
+            vendor_query_id: None,
+            sent: None,
         }
     }
 

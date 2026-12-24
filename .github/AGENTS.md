@@ -254,8 +254,11 @@ pull request runs its release check before it is queued.
   engine-fuzz-weekly.yml has no such job. It also books the issues that jobs filed without a milestone
   on the next release's.
 - **A finding is an issue, not a failure.** A surviving mutant, a crash or a disagreement with another
-  parser is filed once, found again by a hidden key. A red run means the machinery broke or a floor
-  fell.
+  parser is filed once, found again by a hidden key. A red run means the machinery broke, a floor
+  fell, or a check compared too little.
+- **A check says how much it compared** (#4762). [`compared.py`](../scripts/ci/compared.py) fails it below
+  its minimum in [`minimums.toml`](../scripts/ci/minimums.toml); a new oracle needs an entry. A fuzz
+  target that never fuzzed fails its run. A check that lacks its secrets shows as skipped, never passed.
 - **Only the jobs that file have write access**, to issues alone. `WRITES` in
   `tests/test_ci/test_workflows.py` lists them. A job that runs a corpus's inputs holds no write token.
 - **State is an artifact, never a commit.** The next run finds it by name and branch, so renaming one

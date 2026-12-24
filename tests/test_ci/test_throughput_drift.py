@@ -219,6 +219,47 @@ def test_main_fails_on_drift_and_waits_for_enough_runs(
     assert throughput_drift.main([str(tmp_path / "ok")], run_gh=FakeGh(artifacts, ok)) == 0
 
 
+@pytest.mark.parametrize(
+    ("newest", "code", "said"),
+    [
+        (counts("3", {ESQL: (1_000, 1_000)}), 0, "1 counts compared"),
+        (counts("3", {ESQL: (1_000, 1_000)}, env="other"), 0, "environments differ"),
+        (counts("3", {}), 1, "no count in"),
+        (counts("3", {KQL: (1_000, 1_000)}), 1, "share no count"),
+        ({"schema": 1}, 1, "unreadable counts"),
+    ],
+)
+def test_a_run_that_could_not_compare_says_so(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    newest: dict,
+    code: int,
+    said: str,
+) -> None:
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    artifacts = [artifact(n, f"2026-12-0{n}T00:00:00Z") for n in (1, 2, 3)]
+    files = {str(n): counts(str(n), {ESQL: (1_000, 1_000)}) for n in (1, 2)}
+    fake = FakeGh(artifacts, {**files, "3": newest})
+    assert throughput_drift.main([str(tmp_path / "history")], run_gh=fake) == code
+    text = summary.read_text(encoding="utf-8")
+    assert said in text and said in capsys.readouterr().out
+    assert ("No throughput count" in text) == said.endswith("compared")
+
+
+def test_too_few_runs_is_a_warning_that_names_the_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    assert throughput_drift.main([str(tmp_path)], run_gh=FakeGh([], {})) == 0
+    out = capsys.readouterr().out
+    assert "::warning title=Throughput drift not checked::0 counted push(es) of 3 needed" in out
+    assert "No throughput count" not in out
+
+
 def test_main_fails_on_a_gain_nobody_recorded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
