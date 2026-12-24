@@ -378,7 +378,11 @@ Every release gets a tracking issue. Examples: [#285](https://github.com/opentid
 2. Attach every shipped issue as a sub-issue. With the GitHub MCP, use `sub_issue_write`, which takes the issue's database `id`, not its number.
 3. After Step 3, close shipped sub-issues that are still open, then close the tracking issue as completed. Link the GitHub Release and the PyPI page.
 
-Milestones are optional; `setup-cli-v1` is the only precedent. The Cursor GitHub App token gets 403 on milestone creation, so a maintainer must create `0.x.y` first; agents can then assign issues to it.
+Every issue is on the milestone of the release that ships it ([orchestration](../orchestration/SKILL.md) section 9). At a release:
+
+1. Before the notes PR, the release's milestone has no open issue left: each is fixed, or moved to a later release with a line that says why. A fix that merged without its issue on the milestone is added to it.
+2. Create the next release's milestone if it does not exist, titled with the bare version (`1.6.0`), so that new issues have one to go on.
+3. After Step 3, close the release's milestone. The nightly books the issues its jobs file on the lowest open one.
 
 ---
 
