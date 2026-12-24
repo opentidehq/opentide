@@ -222,7 +222,6 @@ pub fn scan(fs: &dyn FileSystem, workspace: &Path) -> Vec<StateError> {
     errors
 }
 
-/// Every file under `dir`, recursively; linked folders are not entered.
 /// What is there and cannot be read.
 fn unread(path: &Path, error: &std::io::Error) -> StateError {
     StateError::new(
@@ -232,6 +231,7 @@ fn unread(path: &Path, error: &std::io::Error) -> StateError {
     )
 }
 
+/// Every file under `dir`, recursively; linked folders are not entered.
 fn walk(fs: &dyn FileSystem, dir: &Path, out: &mut Vec<PathBuf>, errors: &mut Vec<StateError>) {
     let entries = match fs.read_dir(dir) {
         Ok(entries) => entries,
@@ -245,8 +245,11 @@ fn walk(fs: &dyn FileSystem, dir: &Path, out: &mut Vec<PathBuf>, errors: &mut Ve
         match entry.kind {
             EntryKind::File => out.push(path),
             EntryKind::Dir if !entry.symlink => walk(fs, &path, out, errors),
-            // A link to nothing: reading it says why it cannot be.
-            EntryKind::Other if fs.kind(&path).is_err() => out.push(path),
+            // A link to nothing: reading it says why it cannot be. `.#name` is
+            // an editor's lock, a link to nothing by design.
+            EntryKind::Other if !entry.name.starts_with(".#") && fs.kind(&path).is_err() => {
+                out.push(path);
+            }
             _ => {}
         }
     }

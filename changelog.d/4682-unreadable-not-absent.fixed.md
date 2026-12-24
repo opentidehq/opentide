@@ -2,4 +2,6 @@
   - A rule, threat or objective file, or its folder, is a load error: `validate` fails, `info` counts it, and `deploy --prune` retires nothing instead of planning to delete the rules
   - A platform's configuration file is a configuration error, not a disabled platform
   - `sharing.toml` and `backtest.toml` fail `validate`, and `share` refuses a sharing ledger it cannot read instead of planning every event as new
-  - A deployment state shard is `deployment_state_shape`, not a rule that was never deployed
+  - A folder with a platform file's name (Docker makes one for a file it cannot mount) is a configuration error too
+  - A subfolder of `objects/` that cannot be listed (a `lost+found`) fails `validate` and stops `--prune`, since a rule may have moved there: make it readable or move it out
+  - A deployment state shard, or its folder, that cannot be read is `deployment_state_shape` in `validate` and stops a deploy, not a rule that was never deployed

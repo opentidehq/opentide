@@ -35,7 +35,13 @@ fn plan(code: &str, range: Range, suggestion: &str, text: &str) -> Option<Rewrit
                 .get(..4)
                 .is_some_and(|word| word.eq_ignore_ascii_case("FROM"))
             {
-                return Some(Rewrite::Usual);
+                // The finding covers the clause it rewrites, or it is of a
+                // text that changed since.
+                let clause = found.starts_with('[')
+                    || found
+                        .get(..8)
+                        .is_some_and(|word| word.eq_ignore_ascii_case("METADATA"));
+                return clause.then_some(Rewrite::Usual);
             }
             let end = sources_end(text, position_to_offset(text, range.end))?;
             Some(Rewrite::Edit(at(end, end), format!(" {suggestion}")))
@@ -119,7 +125,11 @@ fn source_length(text: &str) -> Option<usize> {
                 ')' if !quoted => {
                     depth = depth.checked_sub(1)?;
                     if depth == 0 {
-                        return Some(at + 1);
+                        // This count reads no escape, triple quote or
+                        // comment: with one of them, the end is not known.
+                        let inner = text.get(..=at)?;
+                        let unread = ["\\", "\"\"\"", "//", "/*"];
+                        return (!unread.iter().any(|mark| inner.contains(mark))).then_some(at + 1);
                     }
                 }
                 _ => {}
@@ -127,8 +137,20 @@ fn source_length(text: &str) -> Option<usize> {
         }
         return None;
     }
-    let ends = |c: char| c.is_whitespace() || ",|\"'()[]{}=\\".contains(c);
-    let mut pattern = text.get(..text.find(ends).unwrap_or(text.len()))?;
+    // `<logs-{now/d}>` is one pattern, braces included.
+    let ends = |c: char| c.is_whitespace() || ",|\"'()[]=\\".contains(c);
+    let (mut pattern, after) = text.split_at(text.find(ends).unwrap_or(text.len()));
+    // A quote or a backslash ends the pattern only as the YAML scalar's own:
+    // its closing quote, or an escaped line break or tab.
+    let mut next = after.chars();
+    let ended = match next.next() {
+        Some('\'') => next.next().is_none_or(char::is_whitespace),
+        Some('\\') => next.next().is_some_and(|c| "nrt".contains(c)),
+        _ => true,
+    };
+    if !ended {
+        return None;
+    }
     for comment in ["//", "/*"] {
         pattern = pattern.split(comment).next()?;
     }

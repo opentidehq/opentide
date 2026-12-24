@@ -34,7 +34,7 @@ pub use named::{
 use super::shard::{
     ExternalId, Shard, StateError, canonical, json_kind, json_stem, normalise_external_id,
     not_a_uuid, ordered_keys, ordered_platforms, pretty_state, read_tenants, shard_entries,
-    shard_name, shard_stem, tenant_key,
+    shard_name, shard_stem, surely_absent, tenant_key,
 };
 use super::stores_ids;
 use super::sysdig::{self, SysdigBinding};
@@ -694,8 +694,7 @@ impl DeploymentRecord {
         }
         if !(entries.contains(&name) && fs.is_file(&path)) {
             // As a shard: absent only when nothing is there.
-            fs.kind_if_present(&path)
-                .map_err(|error| StateError::shape(&path, &format!("cannot be read: {error}")))?;
+            surely_absent(fs, &dir, &path)?;
             return Ok(Self {
                 path,
                 object_uuid: canonical,
@@ -1433,6 +1432,10 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
     names.sort_unstable();
     let mut ids = Vec::new();
     let mut unusable = Vec::new();
+    // No folder, no records; one that cannot be listed holds unknown ones.
+    if fs.read_dir(&dir).is_err() && !matches!(fs.kind_if_present(&dir), Ok(None)) {
+        unusable.push(dir.to_string_lossy().into_owned());
+    }
     for name in names {
         let path = dir.join(&name);
         if !fs.is_file(&path) {

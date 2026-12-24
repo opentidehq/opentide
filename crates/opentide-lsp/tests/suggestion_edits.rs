@@ -34,6 +34,25 @@ struct Case {
     code: &'static str,
     text: &'static str,
     offer: Offer,
+    /// The text the quick fix gives, or how it ends for a rule's block, where the
+    /// engine alone cannot tell a right edit from one that changes the match.
+    fixed: Option<&'static str>,
+}
+
+/// [`edit`] whose result is `fixed`, exactly.
+const fn exact(
+    language: &'static str,
+    code: &'static str,
+    text: &'static str,
+    fixed: &'static str,
+) -> Case {
+    Case {
+        language,
+        code,
+        text,
+        offer: Offer::Edit,
+        fixed: Some(fixed),
+    }
 }
 
 const fn edit(language: &'static str, code: &'static str, text: &'static str) -> Case {
@@ -42,6 +61,7 @@ const fn edit(language: &'static str, code: &'static str, text: &'static str) ->
         code,
         text,
         offer: Offer::Edit,
+        fixed: None,
     }
 }
 
@@ -51,6 +71,7 @@ const fn words(language: &'static str, code: &'static str, text: &'static str) -
         code,
         text,
         offer: Offer::Words,
+        fixed: None,
     }
 }
 
@@ -246,7 +267,9 @@ fn check(server: &mut Server, case: &Case, suggested: &mut BTreeSet<String>) -> 
         .collect();
     let name = format!("{} {} {:?}", case.language, case.code, case.text);
     let Some(finding) = found.first() else {
-        let _ = writeln!(wrong, "{name}: no suggestion; found {before:?}");
+        if case.offer == Offer::Edit || count(&before, case.code) == 0 {
+            let _ = writeln!(wrong, "{name}: no suggestion; found {before:?}");
+        }
         return wrong;
     };
     let fix_all = server.actions(&uri, "source.fixAll.opentide", &[]);
@@ -271,6 +294,7 @@ fn check(server: &mut Server, case: &Case, suggested: &mut BTreeSet<String>) -> 
             let after = server.diagnose(&uri, language, &fixed);
             let new = new_errors(&before, &after);
             if fixed == text
+                || case.fixed.is_some_and(|exact| !fixed.ends_with(exact))
                 || !new.is_empty()
                 || count(&after, case.code) >= count(&before, case.code)
             {

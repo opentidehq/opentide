@@ -167,6 +167,26 @@ fn a_platform_file_that_is_a_link_to_nothing_is_a_configuration_error() {
     }
 }
 
+/// Docker makes a folder where a file it mounts is not there.
+#[test]
+fn a_folder_in_place_of_a_platform_file_is_a_configuration_error() {
+    let ws = fixture("deploy-tenants");
+    let file = ws
+        .path()
+        .join(".opentide/configurations/platforms/crowdstrike.toml");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    for args in [PRUNE, &["validate", "--json"]] {
+        let output = opentide(ws.path(), args);
+        let text = said(&output);
+        assert!(!output.status.success(), "{args:?}: {text}");
+        assert!(
+            text.contains("it is a folder, not a file"),
+            "{args:?}: {text}"
+        );
+    }
+}
+
 /// A file opentide does not read may link to nothing.
 #[test]
 fn a_link_to_nothing_that_is_no_object_is_ignored() {

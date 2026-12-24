@@ -88,6 +88,51 @@ fn a_folder_that_cannot_be_listed_is_a_load_error() {
     assert!(workspace.index().load_errors.is_empty());
 }
 
+/// A state folder that cannot be listed may hold the rule's ids: it is never
+/// read as "not deployed".
+#[test]
+fn a_state_folder_that_cannot_be_listed_is_refused() {
+    use opentide_workspace::state::inflight::{self, DeploymentRecord};
+    use opentide_workspace::state::shard::Shard;
+    use opentide_workspace::state::shard_bindings_whole;
+
+    const UUID: &str = "00000000-0000-4000-8000-000000000001";
+    let (ws, states, records) = (
+        Path::new("/ws"),
+        "/ws/.opentide/states/deployment",
+        "/ws/.opentide/inflight/deployment",
+    );
+    let tree = |denied: &str| {
+        let inner = MemoryFs::new();
+        inner.create_dir(states);
+        inner.create_dir(records);
+        Denied {
+            inner,
+            denied: PathBuf::from(denied),
+        }
+    };
+    let error = Shard::load(&tree(states), ws, UUID).unwrap_err();
+    assert!(error.to_string().contains("cannot be read"), "{error}");
+    assert_eq!(shard_bindings_whole(&tree(states), ws).1, [states]);
+    let error = DeploymentRecord::load(&tree(records), ws, UUID).unwrap_err();
+    assert!(error.to_string().contains("cannot be read"), "{error}");
+    assert_eq!(inflight::record_bindings(&tree(records), ws).1, [records]);
+
+    // Folders that list, or that are not there, hold no ids.
+    for fs in [
+        tree("/ws/other"),
+        Denied {
+            inner: MemoryFs::new(),
+            denied: PathBuf::new(),
+        },
+    ] {
+        assert!(Shard::load(&fs, ws, UUID).is_ok());
+        assert!(DeploymentRecord::load(&fs, ws, UUID).is_ok());
+        assert!(shard_bindings_whole(&fs, ws).1.is_empty());
+        assert!(inflight::record_bindings(&fs, ws).1.is_empty());
+    }
+}
+
 #[test]
 fn a_missing_folder_is_still_no_objects() {
     let fs = MemoryFs::new();

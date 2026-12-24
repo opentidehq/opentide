@@ -608,6 +608,12 @@ fn metadata_gate(c: &NodeParts<'_>, out: &mut Vec<Gate>) {
         .filter(|n| n.kind() == K::METADATA_FIELD)
         .map(|f| text_of(f, c.source))
         .collect();
+    // `FROM a[METADATA _id]`: the bracket was what ended the source.
+    let glued = c
+        .source
+        .get(..c.span.start)
+        .is_some_and(|before| before.ends_with(|b: char| !b.is_whitespace()));
+    let space = if glued { " " } else { "" };
     out.push(
         Gate::new(
             "`[METADATA …]` in brackets",
@@ -615,7 +621,7 @@ fn metadata_gate(c: &NodeParts<'_>, out: &mut Vec<Gate>) {
             c.span,
         )
         .note("drop the brackets")
-        .suggest(format!("METADATA {}", fields.join(", "))),
+        .suggest(format!("{space}METADATA {}", fields.join(", "))),
     );
 }
 

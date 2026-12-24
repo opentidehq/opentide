@@ -444,7 +444,7 @@ pub fn tenant_name_faults<'a>(
                 position,
                 codes::TENANT_NAME_PADDED,
                 format!(
-                    "tenant name {} has white space at the start or the end: remove it",
+                    "tenant name {} has white space at the start or the end: remove it here, and in the rules' `tenants` lists and the `[[modifiers]]` that name it",
                     repr::quote(name)
                 ),
             ));

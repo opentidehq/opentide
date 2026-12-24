@@ -388,6 +388,7 @@ fn run_inner(
     // With `--changed`, the configuration is the base's: budgets, exceptions,
     // tenants and modifiers (`specs/backtest.md`, Layers and trust). The
     // rules stay the head's.
+    let from_base = selected.trusted.is_some();
     let workspace = match selected.trusted.take() {
         Some(files) => {
             let view = trusted::Trusted::new(head.root(), files);
@@ -397,7 +398,7 @@ fn run_inner(
         }
         None => head,
     };
-    let loaded = load(&workspace, cx);
+    let loaded = load(&workspace, from_base, cx);
     let result = loaded.and_then(|(owned, config)| {
         let window = request
             .window
@@ -598,6 +599,7 @@ fn secrets(
 /// validation: exit 2, before anything is read from a tenant).
 fn load(
     workspace: &opentide_workspace::Workspace,
+    from_base: bool,
     cx: &Context<'_>,
 ) -> Result<(Owned, BacktestConfig), Box<Report>> {
     let owned = Owned::new(
@@ -605,10 +607,19 @@ fn load(
         &workspace.configuration().resolved,
     )
     .map_err(|error| {
+        // The user may have corrected the file here already.
+        let message = if from_base {
+            format!(
+                "the base commit's configuration, which --changed uses, has an error: {error}. \
+                 Merge its correction first"
+            )
+        } else {
+            error.to_string()
+        };
         Box::new(Report::failed(
             COMMAND,
             ExitCode::Usage,
-            Failure::new(error.code(), error.to_string()),
+            Failure::new(error.code(), message),
         ))
     })?;
     let config = config::load(workspace, cx.now)?;

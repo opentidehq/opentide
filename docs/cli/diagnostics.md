@@ -13267,7 +13267,7 @@ Run `opentide generate templates`. When the warning names a `lint.toml` key, fix
 
 Two `[[tenants]]` of one platform file have the same `name`.
 
-Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the second table's `name`. Every command that reaches a tenant refuses the configuration with this code before it sends a request: a name is how a run, a rule's `tenants` list and deployment state pick a tenant, so it must name one.
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the second table's `name`. Every command that reads the platform files refuses the configuration with this code before it sends a request, also when the platform is disabled: a name is how a run, a rule's `tenants` list and deployment state pick a tenant, so it must name one.
 
 Names are compared exactly, white space at either end aside (see [`tenant_name_padded`](#tenant_name_padded)). One name on two platforms is two tenants.
 
@@ -13293,7 +13293,7 @@ Give each tenant its own `name`, and name the renamed one wherever it is meant: 
 
 A tenant `name` has white space at the start or the end.
 
-Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the table's `name`. Every command that reaches a tenant refuses the configuration with this code before it sends a request: deployment state is kept under the name without that white space, while a tenant is looked up by the name as written.
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the table's `name`. Every command that reads the platform files refuses the configuration with this code before it sends a request, also when the platform is disabled: deployment state is kept under the name without that white space, while a tenant is looked up by the name as written.
 
 ### Example
 

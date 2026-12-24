@@ -581,12 +581,12 @@ fn take_in_fresh(cache: &mut HashMap<PathBuf, Arc<Parsed>>, fresh: Vec<(PathBuf,
     }
 }
 
-/// Reads and parses `paths` in parallel, each exactly once.
 /// Whether the file's bytes could not be read.
 fn unread(parsed: &Parsed) -> bool {
     matches!(parsed, Parsed::Failed(failure) if failure.kind == load::FailureKind::Unreadable)
 }
 
+/// Reads and parses `paths` in parallel, each exactly once.
 fn read_and_parse(fs: &dyn FileSystem, paths: &[PathBuf]) -> Vec<(PathBuf, Arc<Parsed>)> {
     paths
         .par_iter()

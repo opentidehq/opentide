@@ -113,6 +113,25 @@ impl Configuration {
     }
 }
 
+fn unreadable(path: &Path, message: String) -> ConfigError {
+    ConfigError::Unreadable {
+        path: path.to_string_lossy().into_owned(),
+        message,
+    }
+}
+
+fn folder_for_file(path: &Path) -> ConfigError {
+    unreadable(path, "it is a folder, not a file".to_owned())
+}
+
+fn not_utf8(path: &Path, error: &std::string::FromUtf8Error) -> ConfigError {
+    let offset = error.utf8_error().valid_up_to();
+    unreadable(
+        path,
+        format!("the file is not UTF-8 text (offset {offset}); save it as UTF-8"),
+    )
+}
+
 /// Reads a configuration folder: each file directly in it or in a folder
 /// directly under it, and the names of those folders. `None` when it is not a
 /// folder.
@@ -126,10 +145,6 @@ fn read_folder(
     files_read: &mut usize,
 ) -> Result<Option<Folder>, ConfigError> {
     let shown = dir.to_string_lossy().into_owned();
-    let unreadable = |path: &Path, message: String| ConfigError::Unreadable {
-        path: path.to_string_lossy().into_owned(),
-        message,
-    };
     if !fs.is_dir(dir) {
         return match fs.kind_if_present(dir) {
             Ok(None) => Ok(None),
@@ -161,15 +176,7 @@ fn read_folder(
         let bytes = fs
             .read(path)
             .map_err(|error| unreadable(path, error.to_string()))?;
-        String::from_utf8(bytes).map_err(|error| {
-            unreadable(
-                path,
-                format!(
-                    "the file is not UTF-8 text (offset {}); save it as UTF-8",
-                    error.utf8_error().valid_up_to()
-                ),
-            )
-        })
+        String::from_utf8(bytes).map_err(|error| not_utf8(path, &error))
     };
     let mut entries = fs
         .read_dir(dir)
@@ -178,6 +185,16 @@ fn read_folder(
     for entry in entries {
         let path = dir.join(&entry.file_name);
         match entry.kind {
+            // Docker makes this folder when the file it mounts is not there.
+            EntryKind::Dir
+                if own
+                    && !entry.name.starts_with('.')
+                    && entry.name != SHARING_FILE
+                    && entry.name != BACKTEST_FILE
+                    && is_toml(&entry.name) =>
+            {
+                return Err(folder_for_file(&path));
+            }
             EntryKind::Dir => {
                 folder.folders.push(entry.name.clone());
                 // A hidden or private folder is never merged: nothing in it is read.
@@ -196,6 +213,10 @@ fn read_folder(
                         == opentide_schema::configuration::checks::MOVED_FALCO_FILE_KEY;
                     if file.kind == EntryKind::Other && is_toml(&file.name) {
                         broken(&file.name, &path.join(&file.file_name))?;
+                    }
+                    let platform = own && entry.name == "platforms" && is_toml(&file.name);
+                    if platform && file.kind == EntryKind::Dir {
+                        return Err(folder_for_file(&path.join(&file.file_name)));
                     }
                     if file.kind == EntryKind::File && is_toml(&file.name) && !moved {
                         let text = read(&path.join(&file.file_name))?;

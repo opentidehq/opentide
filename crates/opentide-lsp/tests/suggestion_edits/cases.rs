@@ -56,6 +56,14 @@ const CASES: &[Case] = &[
     edit("esql", "esql_metadata_id", "FROM a [METADATA _version] | WHERE a == 1"),
     edit("esql", "esql_metadata_id", "FROM \"logs-a,b\", /* c, */ cluster:logs-*// d\n, \"\"\"e|f\"\"\" // g, h\n| WHERE a == 1"),
     edit("esql", "esql_metadata_id", "FROM a, (FROM b | WHERE x == \")|\") | WHERE a == 1"),
+    exact("esql", "esql_metadata_id", "FROM <logs-{now/d}> | WHERE a == 1", "FROM <logs-{now/d}> METADATA _id, _version, _index | WHERE a == 1"),
+    exact("esql", "esql_metadata_id", "FROM a, b:c-* // d\n| WHERE a == 1", "FROM a, b:c-* METADATA _id, _version, _index // d\n| WHERE a == 1"),
+    // Where the list ends is not read: no edit rather than a wrong one.
+    words("esql", "esql_metadata_id", "FROM a'b | WHERE a == 1"),
+    words("esql", "esql_metadata_id", "FROM a, (FROM b | WHERE x == \"a\\\")\") | LIMIT 1"),
+    words("esql", "esql_metadata_id", "FROM a, (FROM b /* ) */ | LIMIT 2) | LIMIT 1"),
+    exact("esql", "esql_unavailable", "FROM a[METADATA _id]", "FROM a METADATA _id"),
+    exact("tide", "esql_metadata_id", "  elastic:\n    type: esql\n    status: PRODUCTION\n    query: 'FROM logs-*'\n", "  elastic:\n    type: esql\n    status: PRODUCTION\n    query: 'FROM logs-* METADATA _id, _version, _index'\n"),
     // A rule's query, with the rest of the file after it.
     edit("tide", "esql_metadata_id", "  elastic:\n    type: esql\n    query: |\n      FROM logs-*, other-*\n    status: PRODUCTION\n"),
     edit("tide", "esql_metadata_id", "  elastic:\n    type: esql\n    status: PRODUCTION\n    query: \"FROM logs-*\"\n"),
@@ -64,6 +72,9 @@ const CASES: &[Case] = &[
     edit("esql", "ecs_unknown_value", "FROM logs-* METADATA _id | WHERE event.category == \"proces\""),
     // EQL
     edit("eql", "eql_unknown_function", "process where startwith(process.name, \"cmd\")"),
+    exact("eql", "eql_unknown_function", "process where startwith~(process.name, \"cmd\")", "process where startsWith~(process.name, \"cmd\")"),
+    words("eql", "eql_unknown_function", "process where cidrmatc~(source.ip, \"10.0.0.0/8\")"),
+    exact("eql", "eql_case_sensitive", "\"My-Category\" where true", "\"my-category\" where true"),
     edit("eql", "eql_maxspan_unit", "sequence with maxspan=5 [process where true] [file where true]"),
     edit("eql", "eql_case_sensitive", "process where process.pid == TRUE"),
     edit("eql", "eql_case_sensitive", "Process where true"),
