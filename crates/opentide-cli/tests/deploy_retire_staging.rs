@@ -83,6 +83,21 @@ fn workspace(strategies: &str, url: &str, rules: &[(&str, &str)]) -> tempfile::T
     dir
 }
 
+/// Adds *tenants* (name, strategy) to the platform's configuration, each of
+/// the backend of `lab`, at *url*.
+fn add_tenants(ws: &Path, url: &str, tenants: &[(&str, &str)]) {
+    let config = ws.join(".opentide/configurations/platforms/bitdefender.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    for (name, strategy) in tenants {
+        text.push_str(&format!(
+            "\n[[tenants]]\nname = \"{name}\"\nstrategies = [\"{strategy}\"]\n\
+             [tenants.setup]\nssl = false\nurl = \"{url}/api\"\n\
+             api_key = \"$GRAVITYZONE_API_KEY\"\n"
+        ));
+    }
+    std::fs::write(&config, text).unwrap();
+}
+
 /// The record of *uuid*: its Bitdefender binding on `lab`, *id*, held by
 /// change 41 (`merged` as given), and *extra* top-level members.
 fn write_record(ws: &Path, uuid: &str, id: &str, merged: bool, extra: &str) -> std::path::PathBuf {
@@ -396,6 +411,114 @@ fn a_copy_of_a_rule_the_tip_retires_is_deleted_on_a_release_tenant() {
     let retired = entries(&report, "staging_retired");
     assert_eq!(field(&retired[0], "outcome"), "deleted");
     assert!(!record.exists());
+}
+
+/// #4678: production's copy was deleted by hand, so a pull request's run
+/// created the rule again, under an id the shard does not bind. Production
+/// does not deploy that id: the copy goes with its change.
+#[test]
+fn a_copy_beside_the_shards_binding_is_deleted_on_a_release_tenant() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace(
+        "[\"PREVIEW\", \"RELEASE\"]",
+        &gz.server.uri(),
+        &[(UUID, "PRODUCTION")],
+    );
+    write_shard(ws.path(), UUID, "65f000000000000000000001");
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    commit_tip(ws.path());
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(gz.calls(), ["getCustomRulesList", "deleteCustomRule"]);
+    let retired = entries(&report, "staging_retired");
+    assert_eq!(field(&retired[0], "outcome"), "deleted");
+    assert!(!record.exists());
+}
+
+/// #4678: only a production tenant whose rule the shard binds to another id
+/// is ruled out. One the shard does not bind may have taken the copy, so it
+/// is left, and the reason names that tenant.
+#[test]
+fn a_copy_another_production_tenant_may_have_taken_is_left() {
+    const OTHER_ID: &str = "65f000000000000000000001";
+    // The tenants the shard binds, and `lab`'s strategies.
+    for (bound, strategies, named) in [
+        ("\"lab\": \"ID\"", "[\"PREVIEW\"]", "first"),
+        ("\"first\": \"ID\"", "[\"PREVIEW\"]", "second"),
+        (
+            "\"lab\": \"ID\", \"first\": \"ID\"",
+            "[\"PREVIEW\", \"RELEASE\"]",
+            "second",
+        ),
+    ] {
+        let gz = tenant(&[(COPY, UUID)], None);
+        let ws = workspace(strategies, &gz.server.uri(), &[(UUID, "PRODUCTION")]);
+        add_tenants(
+            ws.path(),
+            &gz.server.uri(),
+            &[("first", "RELEASE"), ("second", "RELEASE")],
+        );
+        write_shard(ws.path(), UUID, "ID");
+        let shard = ws
+            .path()
+            .join(format!(".opentide/states/deployment/{UUID}.json"));
+        let text = std::fs::read_to_string(&shard).unwrap();
+        assert!(text.contains("\"lab\": \"ID\""), "{text}");
+        let text = text.replace("\"lab\": \"ID\"", bound);
+        std::fs::write(&shard, text.replace("\"ID\"", &format!("\"{OTHER_ID}\""))).unwrap();
+        write_record(ws.path(), UUID, COPY, false, "");
+        commit_tip(ws.path());
+        let report = retire(ws.path(), &closed_41(), &[]);
+        assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+        assert!(gz.calls().is_empty(), "{bound}: {:?}", gz.calls());
+        let retired = &entries(&report, "staging_retired")[0];
+        assert!(
+            field(retired, "reason").contains(&format!("on the tenant \"{named}\"")),
+            "{bound}: {retired:?}"
+        );
+    }
+}
+
+/// Two open pull requests reach one copy through two tenants of a backend:
+/// it stays while the second is open, and goes when both have closed.
+#[test]
+fn a_copy_another_tenants_change_holds_is_left() {
+    for (strategy, other, deleted) in [
+        ("RELEASE", 42, false),
+        ("PREVIEW", 42, false),
+        ("PREVIEW", 41, true),
+    ] {
+        let case = format!("{strategy} {other}");
+        let gz = tenant(&[(COPY, UUID)], None);
+        let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+        add_tenants(
+            ws.path(),
+            &gz.server.uri(),
+            &[("beside", strategy), ("production", "RELEASE")],
+        );
+        let record = write_record(ws.path(), UUID, COPY, false, "");
+        let mut value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+        let mut change = value["changes"]["bitdefender"]["lab"].clone();
+        change[0]["number"] = other.into();
+        change[0]["url"] = format!("https://github.com/o/r/pull/{other}").into();
+        value["changes"]["bitdefender"]["beside"] = change;
+        value["platforms"]["bitdefender"]["beside"] = COPY.into();
+        std::fs::write(&record, value.to_string()).unwrap();
+        commit_tip(ws.path());
+        let report = retire(ws.path(), &closed_41(), &[]);
+        assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+        assert_eq!(
+            gz.calls().contains(&"deleteCustomRule".to_owned()),
+            deleted,
+            "{case}: {report:?}"
+        );
+        assert_eq!(record.exists(), !deleted, "{case}");
+        if !deleted {
+            let kept = std::fs::read_to_string(&record).unwrap();
+            assert!(kept.contains("beside") && !kept.contains("lab"), "{kept}");
+        }
+    }
 }
 
 /// An id another record binds is not this record's: left and forgotten,
@@ -1103,8 +1226,8 @@ fn a_merged_copy_of_a_rule_the_tip_does_not_have_is_pruned_on_a_release_tenant()
 /// #4606: the staging copy of `lab`, which takes `PREVIEW` alone, is left
 /// when `production`, a `RELEASE` tenant of the same backend, may deploy it:
 /// the tip deploys the rule there, or the shard binds the id there. It is
-/// deleted when `production` is another backend, or, where the setup does not
-/// tell, once the shard binds production's rule to another id.
+/// deleted when `production` is another backend, or once the shard binds
+/// production's rule to another id (#4678).
 #[test]
 fn a_copy_on_a_backend_production_shares_is_left() {
     const SAME: &str = "$GRAVITYZONE_API_KEY";
@@ -1121,6 +1244,7 @@ fn a_copy_on_a_backend_production_shares_is_left() {
         (UNSET, true, "", "PRODUCTION", Some(named("may reach"))),
         (SAME, true, COPY, "PRODUCTION", elsewhere()),
         (UNSET, true, COPY, "STAGING", elsewhere()),
+        (SAME, true, "cccccccccccccccccccccccc", "PRODUCTION", None),
         (UNSET, true, "cccccccccccccccccccccccc", "PRODUCTION", None),
         (SAME, true, "", "STAGING", None),
         (SAME, false, "", "PRODUCTION", None),

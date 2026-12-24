@@ -1315,7 +1315,10 @@ pub fn names_tide_schema(text: &str) -> bool {
     let mut in_metadata = false;
     for line in lines(text) {
         if !line.starts_with([' ', '\t']) {
-            in_metadata = line.trim_end() == "metadata:";
+            // A comment may follow the key, after a space.
+            in_metadata = line
+                .strip_prefix("metadata:")
+                .is_some_and(is_blank_or_comment);
             continue;
         }
         if in_metadata && let Some(value) = line.trim_start().strip_prefix("schema:") {
@@ -1329,6 +1332,13 @@ pub fn names_tide_schema(text: &str) -> bool {
         }
     }
     false
+}
+
+/// Whether `rest`, what follows a YAML key's colon, holds no value: blanks,
+/// then nothing or a comment.
+fn is_blank_or_comment(rest: &str) -> bool {
+    let value = rest.trim_start_matches([' ', '\t']);
+    value.is_empty() || (value.len() < rest.len() && value.starts_with('#'))
 }
 
 /// Whether YAML text reads as Sigma (sigma-1.0, "Files and document kinds"):
@@ -1443,6 +1453,24 @@ mod tests {
             "metadata:\r\n  schema: rule::1.0\r\n"
         ));
         assert!(!super::names_tide_schema("other:\r  schema: rule::1.0\r"));
+    }
+
+    /// A comment after `metadata:` leaves its block the block (#4685).
+    #[test]
+    fn names_tide_schema_reads_past_a_comment() {
+        for text in [
+            "metadata: # who owns it\n  schema: rule::1.0 # the model\n",
+            "metadata: \t\n  schema: \"threat::1.0\"\n",
+        ] {
+            assert!(super::names_tide_schema(text), "{text:?}");
+        }
+        for text in [
+            "metadata:# x\n  schema: rule::1.0\n",
+            "metadata: x\n  schema: rule::1.0\n",
+            "# metadata:\n  schema: rule::1.0\n",
+        ] {
+            assert!(!super::names_tide_schema(text), "{text:?}");
+        }
     }
 
     /// sigma-1.0: a detection rule has `detection` and `logsource` at its top
