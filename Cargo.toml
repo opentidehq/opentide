@@ -11,6 +11,7 @@ exclude = ["vendor"]
 members = [
     "crates/opentide-core",
     "crates/opentide-dataset",
+    "crates/opentide-semantics",
     "crates/opentide-spec",
     "crates/opentide-highlight",
     "crates/opentide-parse",
@@ -24,7 +25,9 @@ members = [
     "crates/opentide-cql",
     "crates/opentide-exabeam",
     "crates/opentide-ecs",
+    "crates/opentide-mir",
     "crates/opentide-ocsf",
+    "crates/opentide-real",
     "crates/opentide-yara",
     "crates/opentide-yaral",
     "crates/opentide-datadog",
@@ -60,6 +63,7 @@ homepage = "https://opentide.org"
 authors = ["opentide"]
 
 [workspace.dependencies]
+opentide-semantics = { path = "crates/opentide-semantics", version = "=1.5.0" }
 opentide-spec = { path = "crates/opentide-spec", version = "=1.5.0" }
 opentide-core = { path = "crates/opentide-core", version = "=1.5.0" }
 opentide-dataset = { path = "crates/opentide-dataset", version = "=1.5.0" }
@@ -75,6 +79,8 @@ opentide-falco = { path = "crates/opentide-falco", version = "=1.5.0" }
 opentide-cql = { path = "crates/opentide-cql", version = "=1.5.0" }
 opentide-exabeam = { path = "crates/opentide-exabeam", version = "=1.5.0" }
 opentide-ecs = { path = "crates/opentide-ecs", version = "=1.5.0" }
+opentide-mir = { path = "crates/opentide-mir", version = "=1.5.0" }
+opentide-real = { path = "crates/opentide-real", version = "=1.5.0" }
 opentide-ocsf = { path = "crates/opentide-ocsf", version = "=1.5.0" }
 opentide-yara = { path = "crates/opentide-yara", version = "=1.5.0" }
 opentide-yaral = { path = "crates/opentide-yaral", version = "=1.5.0" }

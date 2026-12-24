@@ -97,6 +97,8 @@ A sample of a failure the finished tutorial does not produce names the edit it n
 
 The edits live in `REPO_STATES` in the golden test. Add one there instead of leaving a failure sample unchecked.
 
+A `bash` fence that shows a mistake, such as a misspelt option, is marked ```` ```bash exit=2 ````: its command must be one the command line refuses.
+
 Pairing is required, not optional, for anything that reads like CLI output. Under `cli/` and `usage/`, a `text`, `json`, or unlabelled fence that holds a result-envelope key (`"ok"` or `"status"`), or a line starting with an outcome glyph (`✓ `, `✗ `, `! `, `→ `), `error: `, `warning: `, `Skipped: `, `DEPRECATED `, `== … ==`, or a label older releases printed (`OK `, `SKIPPED `, `WARNING `, `FATAL`), must carry `output-of=`. If no command the harness runs can print it, mark it `illustrative` instead and say in the prose that it is not captured output:
 
 ````markdown
@@ -109,7 +111,9 @@ Prefer a `state=` over `illustrative`: an illustrative sample is never compared 
 
 None of these attributes renders: Fumadocs reads only `title`, `tab`, `noCopy` and `lineNumbers` from fence meta, and GitHub reads only the language.
 
-Keep samples plain text: never paste ANSI escape codes. The website colours each `text` fence that reads as CLI output the way the terminal does (`lib/mdx/cli-output.mjs` in [opentidehq/website](https://github.com/opentidehq/website) mirrors the CLI's styles: red errors, yellow warnings, blue code-frame gutters, green `✓`, dim separators), so a sample written as the `--no-color` view still shows in colour there. A fence of file paths, a query or a command stays plain.
+Name the language of everything else, so that opentide.org and `opentide explain` highlight it: `bash` for a command, `yaml` for an object, `toml` for a configuration, and the engine's own name for a query (`kql`, `spl`, `esql`, `eql`, `kuery`, `lucene`, `falco`, `cql`, `yara`, `yaral`, `exabeam`, `datadog`, `s1ql`, `sigma`). `text` is for what a command prints, and for file trees. `test_docs_commands_golden.py` fails on an `opentide` command in a `text` fence, and `crates/opentide-cli/src/explain.rs` on a query in one.
+
+Keep samples plain text: never paste ANSI escape codes. The website colours each `text` fence the way the terminal does (`lib/mdx/cli-output.mjs` in [opentidehq/website](https://github.com/opentidehq/website) mirrors the CLI's styles), with the YAML and queries of a code frame or a message highlighted inside, so a sample written as the `--no-color` view still shows in colour there.
 
 ## Agent maintenance
 

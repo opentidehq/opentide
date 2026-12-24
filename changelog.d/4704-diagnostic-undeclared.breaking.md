@@ -1,0 +1,1 @@
+- **Rust: `analysis::Diagnostic` has an `undeclared` field** ([#4704](https://github.com/opentidehq/opentide/issues/4704)). It holds the platform and the dataset that a `[[logsources]]` entry of `visibility.toml` would declare. Code that builds the struct sets it to `None`.

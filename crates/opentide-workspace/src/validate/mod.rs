@@ -28,6 +28,7 @@ pub(crate) mod names;
 pub mod objects;
 pub mod scope;
 pub mod states;
+mod table;
 mod verdict;
 
 use std::cell::RefCell;
@@ -356,15 +357,16 @@ impl QueriesMode {
 
 /// An object whose queries the queries check reads.
 #[derive(Debug, Clone)]
-pub struct QueryObject<'a> {
+pub struct QueryObject {
     /// Its file.
-    pub path: &'a Path,
+    pub path: PathBuf,
     /// Its UUID.
-    pub uuid: &'a str,
+    pub uuid: String,
     /// Its family.
-    pub family: &'a str,
-    /// Its text, as the index read it (after a byte-order mark).
-    pub source: &'a str,
+    pub family: String,
+    /// Its document, as the index read it: the queries check reads the tree
+    /// the object's other checks read, not its text again (#4806).
+    pub document: Arc<Document>,
 }
 
 /// What the queries check found.
@@ -385,13 +387,10 @@ pub struct QueryFindings {
 pub trait QueryCheck: Sync {
     /// The findings of every query `objects` carry, in `ws` (its root, its
     /// configuration files): errors placed by the engine (`line` set), as
-    /// warnings when `as_warnings`.
-    fn check(
-        &self,
-        ws: &Workspace,
-        objects: &[QueryObject<'_>],
-        as_warnings: bool,
-    ) -> QueryFindings;
+    /// warnings when `as_warnings`. The objects are the check's own: one
+    /// that drops each when it has read it frees a releasing run's trees
+    /// ([`Workspace::validate_releasing`]) as it goes.
+    fn check(&self, ws: &Workspace, objects: Vec<QueryObject>, as_warnings: bool) -> QueryFindings;
 }
 
 /// What Vulnerability-Lookup answered for one identifier.
@@ -1853,35 +1852,11 @@ fn refusal(options: &Options<'_>) -> Option<Validation> {
         .map(Validation::refusing)
 }
 
-/// The text of an object the queries check reads: its document's, or a copy
-/// once the index is released ([`Workspace::validate_releasing`]).
-enum QueryText {
-    Shared(Arc<Document>),
-    Owned(String),
-}
-
-impl QueryText {
-    fn as_str(&self) -> &str {
-        match self {
-            Self::Shared(document) => document.source(),
-            Self::Owned(text) => text,
-        }
-    }
-}
-
-/// An object the queries check reads, owning what it needs.
-struct QueryJob {
-    path: PathBuf,
-    uuid: String,
-    family: String,
-    text: QueryText,
-}
-
 /// What [`prepare`] found: every check but the queries, which [`finish`]
 /// runs. It borrows nothing from the workspace; when it was prepared to
 /// release the index, it holds of the index's documents only those of the
-/// files its findings name (annotation reads them), and the queries check's
-/// texts are copies of the others.
+/// files its findings name (annotation reads them) and those of the objects
+/// the queries check reads.
 struct Prepared {
     started: Option<Instant>,
     checks: BTreeSet<Check>,
@@ -1889,7 +1864,7 @@ struct Prepared {
     issues: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
     stats: Stats,
-    queries: Vec<QueryJob>,
+    queries: Vec<QueryObject>,
     /// The documents annotation reads, when the index is to be released;
     /// `None`: annotation reads the index.
     documents: Option<HashMap<PathBuf, Option<Arc<Document>>>>,
@@ -1983,7 +1958,7 @@ fn prepare(ws: &Workspace, options: &Options<'_>, release: bool) -> Option<Prepa
     };
     let documents = release.then(|| released_documents(index, &issues, &warnings));
     let queries = if run.has(Check::Queries) && options.query_check.is_some() {
-        query_jobs(&work, documents.as_ref())
+        query_jobs(&work)
     } else {
         Vec::new()
     };
@@ -2016,24 +1991,15 @@ fn released_documents(
     annotate::documents(index, &|path| named.contains(path))
 }
 
-/// What the queries check reads of each of `work`'s objects: a document kept
-/// for annotation, or every one when the index stays, is shared; the text of
-/// any other is copied, so the index can be released.
-fn query_jobs(
-    work: &[Subject<'_>],
-    kept: Option<&HashMap<PathBuf, Option<Arc<Document>>>>,
-) -> Vec<QueryJob> {
+/// What the queries check reads of each of `work`'s objects: its document is
+/// shared with the index, and outlives one that is released.
+fn query_jobs(work: &[Subject<'_>]) -> Vec<QueryObject> {
     work.iter()
-        .map(|subject| QueryJob {
+        .map(|subject| QueryObject {
             path: subject.path.to_path_buf(),
             uuid: subject.uuid.to_owned(),
             family: subject.family.to_owned(),
-            text: match kept {
-                Some(kept) if !kept.contains_key(subject.path) => {
-                    QueryText::Owned(subject.document.source().to_owned())
-                }
-                _ => QueryText::Shared(Arc::clone(subject.document)),
-            },
+            document: Arc::clone(subject.document),
         })
         .collect()
 }
@@ -2044,21 +2010,12 @@ fn query_jobs(
 fn check_queries(
     ws: &Workspace,
     options: &Options<'_>,
-    queries: &[QueryJob],
+    queries: Vec<QueryObject>,
     issues: &mut Vec<Diagnostic>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Option<usize> {
     let query_check = options.query_check?;
-    let objects: Vec<QueryObject<'_>> = queries
-        .iter()
-        .map(|job| QueryObject {
-            path: &job.path,
-            uuid: &job.uuid,
-            family: &job.family,
-            source: job.text.as_str(),
-        })
-        .collect();
-    let found = query_check.check(ws, &objects, options.queries == QueriesMode::Warn);
+    let found = query_check.check(ws, queries, options.queries == QueriesMode::Warn);
     // A query the schema check rejects (an empty one) is its finding, once.
     let rejected: BTreeSet<(Option<PathBuf>, Vec<String>)> = issues
         .iter()
@@ -2106,7 +2063,7 @@ fn finish(ws: &Workspace, options: &Options<'_>, prepared: Prepared) -> Validati
     let fs = ws.fs().as_ref();
     let root = ws.root();
     if checks.contains(&Check::Queries) {
-        stats.queries_checked = check_queries(ws, options, &queries, &mut issues, &mut warnings);
+        stats.queries_checked = check_queries(ws, options, queries, &mut issues, &mut warnings);
     }
 
     if checks.contains(&Check::Schema) && scope_full {
@@ -3598,9 +3555,10 @@ impl Workspace {
 
     /// Runs `validate` ([`validate`]) for a caller that reads no more of
     /// the workspace's objects afterwards (the command line): the index and
-    /// the parsed files are released before the queries check, so the node
-    /// trees are freed before the query engines build their catalogs, where
-    /// the run's memory peaks (#1071). The findings are the same as
+    /// the parsed files are released before the queries check, where the
+    /// run's memory peaks (#1071). What is left is each object's document,
+    /// which the check reads and drops: parsing its text again took a fifth
+    /// of the run's instructions (#4806). The findings are the same as
     /// [`Workspace::validate`]'s; afterwards the workspace holds no objects
     /// (its configuration and file system stay), so it is reloaded before
     /// it is read again. It runs to the end: [`Options::memo`] and

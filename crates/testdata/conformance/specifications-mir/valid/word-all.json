@@ -1,0 +1,32 @@
+{
+  "about": "all words, in any order",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {
+          "test": {"field": "u"},
+          "op": "word",
+          "values": [{"const": "deleted log"}],
+          "case": "simple",
+          "tokenizer": "letters_digits",
+          "part": "all_words",
+          "missing": false
+        }
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "Log was deleted"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "log"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"]}]}]
+}

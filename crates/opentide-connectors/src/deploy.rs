@@ -6,6 +6,7 @@
 //! The builders are pure: they compile and encode, and send nothing.
 
 pub mod adopt;
+pub(crate) mod body;
 pub mod driver;
 pub mod listing;
 pub mod outcome;

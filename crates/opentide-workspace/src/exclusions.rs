@@ -62,7 +62,7 @@ pub fn described(findings: &[Finding]) -> String {
 /// Whether this opentide compiles the exclusions of `platform`, as the
 /// registry says ([`ExclusionSupport::Available`]).
 pub fn compiles(platform: PlatformId) -> bool {
-    platform.spec().exclusions.is_available()
+    platforms::Platform::of(platform).exclusions.is_available()
 }
 
 /// Why the entries of a `platform` rule whose block is `block` do not

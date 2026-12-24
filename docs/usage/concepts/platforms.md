@@ -18,7 +18,7 @@ opentide integrates with **fourteen detection platforms** through connectors bui
 | SentinelOne | `sentinel_one` | yes | yes | yes (S1QL) | yes | PowerQuery | available (estimated) |
 | Carbon Black Cloud | `carbon_black_cloud` | yes | yes | yes | yes | Lucene | available (estimated) |
 | CrowdStrike Falcon | `crowdstrike` | yes | no | yes | yes | correlation rule (CQL) | available (replayed) |
-| HarfangLab | `harfanglab` | yes | no | YARA, Sigma | telemetry filters | Sigma or YARA | no |
+| HarfangLab | `harfanglab` | yes | yes (Sigma rules) | YARA, Sigma | telemetry filters | Sigma or YARA | no |
 | Sysdig Secure (Falco) | `sysdig` | yes | no | yes | no | Falco condition | no |
 | Bitdefender GravityZone | `bitdefender` | yes | no | YARA | no | Basic criteria or YARA | no |
 | Graylog | `graylog` | yes | yes | yes | yes | Lucene (Graylog dialect) | available (replayed) |
@@ -40,7 +40,7 @@ It also checks the limits Microsoft documents for one rule: at most 10 entity ma
 
 A `sentinel` block's query is checked as an analytics rule: `search *` and `union *`, wherever they are in it, and a query over 10,000 characters are errors (`kql_rule_search_star`, `kql_rule_union_star`, `kql_rule_too_long`), as Microsoft does not allow them in a scheduled rule. A Sentinel hunt's search may use them, and keeps the performance warnings `kql_unscoped_search` and `kql_unscoped_union`.
 
-CrowdStrike stores a Next-Gen SIEM correlation rule, whose `query` is CrowdStrike Query Language (CQL, Falcon LogScale's language). The analysis engine checks it offline; opentide calls no CrowdStrike query check, so `validate query --platform crowdstrike --live` reports `supported: false`. HarfangLab stores a Sigma rule or a YARA rule. Its YARA is checked offline, as YARA-X 1.x compiles it (the HarfangLab profile also refuses syntax only YARA-X has), and so is its Sigma, under the Sigma engine's `harfanglab` dialect; `--live` reports `supported: false`.
+CrowdStrike stores a Next-Gen SIEM correlation rule, whose `query` is CrowdStrike Query Language (CQL, Falcon LogScale's language). The analysis engine checks it offline; opentide calls no CrowdStrike query check, so `validate query --platform crowdstrike --live` reports `supported: false`. HarfangLab stores a Sigma rule or a YARA rule. Its YARA is checked offline, as YARA-X 1.x compiles it (the HarfangLab profile also refuses syntax only YARA-X has), and so is its Sigma, under the Sigma engine's `harfanglab` dialect. `--live` checks a Sigma rule on the tenant with a [dry run](../../cli/validate.md#harfanglab-live-validation), and never sends a YARA rule.
 
 A HarfangLab block is one kind: `sigma` or `yara`, never both (`harfanglab_rule_kind`). A tenant takes both kinds: each rule goes to the endpoint of its own block's kind (`SigmaRule` or `YaraFile`), for a create, an update and a delete. A tenant has no `type` (removed in platform-harfanglab 1.6): `opentide validate` refuses a leftover one at its key, and `deploy`, `query` and the SDKs fail the tenant for it; delete it. One tenant per HarfangLab manager: two tenants on one manager (one per kind, as before 1.6) would each deploy every rule, posting each YARA file twice. Each kind has its own source on the tenant: `sigma_source_id` takes the Sigma rules and `yara_source_id` the YARA files, and HarfangLab answers 404 for a source of the other kind. `opentide validate` fails a tenant that has no source for a kind a rule of the workspace deploys (`missing_field` at the key to set), so a pull request's checks catch what the deploy would. The old `source_id` is deprecated (`opentide validate` warns with `harfanglab_source_id_deprecated`): while set, it is sent for both kinds in place of a kind's own key, so it works for one kind only. A Sigma rule is known on the tenant by the rule's `metadata.uuid`: deploy puts it at `SigmaRule/<uuid>/`, creates it with `POST` when the tenant answers 404, and deletes it at the same address. A YARA file has an id HarfangLab chooses: deploy creates it with `POST`, records that id in [deployment state](deployment-state.md) and addresses `YaraFile/<id>/` from then on. A YARA rule with no recorded id is looked up first by the meta `id = "<uuid>"` in the files' `content`, among those of the tenant's YARA source ([rules found by their marker](../../cli/deploy.md#rules-found-by-their-marker)); the decomposed form writes that meta, and a `signature` must carry it itself. A rule whose block changes from `sigma` to `yara` leaves its Sigma rule on the tenant: delete it there. A `yara` block is either `signature`, a whole YARA text deploy sends verbatim, or the decomposed `meta`, `strings`, `condition` and `imports` deploy assembles into one rule, never both (`harfanglab_yara_form`):
 
@@ -339,7 +339,7 @@ Every key on `configurations.<platform>`, required and optional, is specified un
   <Card title="SentinelOne" href="/docs/specifications/specs/platforms/sentinel-one-1.0/" description="STAR rule: one S1QL query or a correlation of sub-queries." />
   <Card title="Carbon Black Cloud" href="/docs/specifications/specs/platforms/carbon-black-cloud-1.0/" description="Each rule is its own report on an existing watchlist, holding its Lucene IOC." />
   <Card title="CrowdStrike" href="/docs/specifications/specs/platforms/crowdstrike-1.0/" description="Next-Gen SIEM correlation rule in CQL. Checked offline; no tenant query check." />
-  <Card title="HarfangLab" href="/docs/specifications/specs/platforms/harfanglab-1.0/" description="Sigma or YARA, one per block. Both checked offline; no tenant query check." />
+  <Card title="HarfangLab" href="/docs/specifications/specs/platforms/harfanglab-1.0/" description="Sigma or YARA, one per block. Both checked offline; Sigma on the tenant too." />
   <Card title="Sysdig Secure" href="/docs/specifications/specs/platforms/sysdig-1.1/" description="Custom Falco rule through the Sysdig Secure API. Block macros and lists are expanded at deploy." />
   <Card title="Exabeam New-Scale SIEM" href="/docs/specifications/specs/platforms/exabeam-1.0/" description="Correlation rule: sequences of Exabeam Query Language filters, through the Correlation Rules API." />
   <Card title="Google Security Operations" href="/docs/specifications/specs/platforms/google-secops-1.0/" description="YARA-L 2.0 rule written as sections, assembled with derived meta, through the Chronicle API v1." />
@@ -367,13 +367,13 @@ On every platform whose block holds a technique list, the block's list wins; oth
 
 ## Query validation policy
 
-Only platforms with `can_validate=True` check queries on the tenant. CrowdStrike, HarfangLab, Sysdig and Bitdefender have no tenant check: CLI and MCP return `supported: false` for them with `--live` (`live: true`) — **never fake validation**. CrowdStrike's CQL, Sysdig's Falco conditions, HarfangLab's YARA and Sigma, and Bitdefender's YARA are checked offline only. SentinelOne's rule bodies are S1QL 2.0 and its hunts PowerQuery, and both are checked offline too; `--live` runs a rule's query on the tenant as PowerQuery. Graylog and Exabeam are checked both ways: offline by default, on the tenant with `--live`.
+Only platforms with `can_validate=True` check queries on the tenant. CrowdStrike, Sysdig and Bitdefender have no tenant check: CLI and MCP return `supported: false` for them with `--live` (`live: true`) — **never fake validation**. CrowdStrike's CQL, Sysdig's Falco conditions, and HarfangLab's and Bitdefender's YARA are checked offline only. HarfangLab's Sigma rules are checked both ways. SentinelOne's rule bodies are S1QL 2.0 and its hunts PowerQuery, and both are checked offline too; `--live` runs a rule's query on the tenant as PowerQuery. Graylog and Exabeam are checked both ways: offline by default, on the tenant with `--live`.
 
 ```bash
 opentide validate query --platform crowdstrike          # the offline CQL check
 opentide validate query --platform crowdstrike --live   # reports unsupported
 opentide validate query --platform harfanglab           # the offline YARA and Sigma check
-opentide validate query --platform harfanglab --live    # exits 1: supported: false, no tenant check
+opentide validate query --platform harfanglab --live    # Sigma rules on the tenant; YARA rules are left out
 ```
 
 For the six that can, `opentide validate query` checks each query offline with

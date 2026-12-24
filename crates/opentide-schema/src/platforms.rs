@@ -14,17 +14,18 @@
 //! with that module; each consumer's tests check it covers every row.
 //!
 //! Proved with Verus (#2613, `.agents/skills/verus/SKILL.md`): the table has
-//! [`COUNT`] rows, no two with one identifier, row `i` is
-//! [`PlatformId::ALL`]'s `i`-th platform and every variant is in `ALL` at its
-//! own position; [`PlatformId::parse`] gives a platform exactly for its
-//! identifier, so `parse(p.as_str()) == Some(p)`; [`is_canonical_decimal`]
-//! accepts exactly the decimals without sign or leading zero;
-//! [`ExternalId::shape_problem`] is `None` exactly for an id in its shape (a
-//! pattern's match is the `regex` crate's, trusted); and
-//! [`state_platforms`] is the rows whose [`ExternalId`] is not
-//! [`ExternalId::None`], in order. None of them can panic. A normal build
-//! erases the specs and proofs.
+//! [`COUNT`] rows, no two with one identifier, and row `i` is
+//! [`PlatformId::ALL`]'s `i`-th platform (the variants' own proofs are
+//! [`opentide_core::platform`]'s); [`is_canonical_decimal`] accepts exactly
+//! the decimals without sign or leading zero; [`ExternalId::shape_problem`]
+//! is `None` exactly for an id in its shape (a pattern's match is the
+//! `regex` crate's, trusted); and [`state_platforms`] is the rows whose
+//! [`ExternalId`] is not [`ExternalId::None`], in order. None of them can
+//! panic. A normal build erases the specs and proofs.
 
+pub use opentide_core::platform::{COUNT, IDS, PlatformId, UnknownPlatform};
+#[cfg(verus_keep_ghost)]
+use opentide_core::platform::{lemma_all_in_order, lemma_written_unique, written};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -282,113 +283,15 @@ pub struct Platform {
     pub exclusions: ExclusionSupport,
 }
 
-/// How many platforms are built in.
 #[verus_verify]
-pub const COUNT: usize = 14;
-
-/// A built-in platform, by name: what code matches on in place of its
-/// identifier's text. Its variants are [`PLATFORMS`]'s rows, in their order.
-/// A platform plugin's identifier is none of them (`PlatformId::parse` gives
-/// `None`).
-#[verus_verify]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum PlatformId {
-    /// `sentinel`: Microsoft Sentinel.
-    Sentinel,
-    /// `microsoft_defender`: Microsoft Defender.
-    MicrosoftDefender,
-    /// `splunk`: Splunk Enterprise Security.
-    Splunk,
-    /// `sentinel_one`: SentinelOne.
-    SentinelOne,
-    /// `crowdstrike`: CrowdStrike Falcon.
-    Crowdstrike,
-    /// `harfanglab`: HarfangLab.
-    Harfanglab,
-    /// `carbon_black_cloud`: Carbon Black Cloud.
-    CarbonBlackCloud,
-    /// `elastic`: Elastic Security.
-    Elastic,
-    /// `sysdig`: Sysdig Secure.
-    Sysdig,
-    /// `bitdefender`: Bitdefender GravityZone.
-    Bitdefender,
-    /// `graylog`: Graylog.
-    Graylog,
-    /// `exabeam`: Exabeam New-Scale SIEM.
-    Exabeam,
-    /// `google_secops`: Google Security Operations.
-    GoogleSecops,
-    /// `datadog`: Datadog Cloud SIEM.
-    Datadog,
-}
-
-#[verus_verify]
-impl PlatformId {
-    /// Every built-in platform, in [`PLATFORMS`]'s order.
-    pub const ALL: [Self; COUNT] = [
-        Self::Sentinel,
-        Self::MicrosoftDefender,
-        Self::Splunk,
-        Self::SentinelOne,
-        Self::Crowdstrike,
-        Self::Harfanglab,
-        Self::CarbonBlackCloud,
-        Self::Elastic,
-        Self::Sysdig,
-        Self::Bitdefender,
-        Self::Graylog,
-        Self::Exabeam,
-        Self::GoogleSecops,
-        Self::Datadog,
-    ];
-
-    /// Its row of [`PLATFORMS`].
-    #[verus_spec(r => ensures r.id@ == written(self))]
-    pub const fn spec(self) -> &'static Platform {
+impl Platform {
+    /// The row of built-in platform `id`.
+    #[verus_spec(r => ensures r.id@ == written(id))]
+    pub const fn of(id: PlatformId) -> &'static Self {
         proof! {
             lemma_all_in_order();
         }
-        &PLATFORMS[self as usize]
-    }
-
-    /// The identifier: the key under a rule's `configurations`, the
-    /// configuration's `platforms` and the `--platform` value.
-    #[verus_spec(r => ensures r@ == written(self))]
-    pub const fn as_str(self) -> &'static str {
-        self.spec().id
-    }
-
-    /// The built-in platform `id` names; `None` for any other text, a
-    /// plugin's identifier included. With [`PlatformId::as_str`]'s contract,
-    /// `parse(p.as_str()) == Some(p)` for every platform.
-    #[verus_spec(r => ensures forall|p: Self| #[trigger] written(p) == id@ <==> r == Some(p))]
-    pub fn parse(id: &str) -> Option<Self> {
-        proof! {
-            lemma_written_unique();
-            lemma_all_in_order();
-        }
-        let all = Self::ALL;
-        let mut i = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                0 <= i <= COUNT,
-                all == Self::ALL,
-                forall|j: int| 0 <= j < i ==> written(#[trigger] all[j]) != id@,
-            decreases COUNT - i,
-        ))]
-        while i < COUNT {
-            if all[i].as_str() == id {
-                return Some(all[i]);
-            }
-            i += 1;
-        }
-        proof! {
-            assert forall|p: Self| #[trigger] written(p) != id@ by {
-                assert(all[index(p)] == p);
-            }
-        }
-        None
+        &PLATFORMS[id as usize]
     }
 }
 
@@ -579,7 +482,9 @@ pub exec const PLATFORMS: &[Platform]
             adopts_by_marker: true,
             deploys: true,
             compiles_offline: false,
-            live_check: false,
+            // Its Sigma rules, by a dry run of their create; a YARA file has none
+            // (harfanglab-1.0 1.45, #4608).
+            live_check: true,
             query_runner: true,
             runner_languages: &["telemetry"],
             // harfanglab-1.0 1.2: its YARA (the HarfangLab profile), and `.yar`
@@ -778,63 +683,6 @@ pub exec const PLATFORMS: &[Platform]
     ]
 }
 
-/// The identifier variant `p` is written for: its row of [`PLATFORMS`]
-/// holds it.
-pub open spec fn written(p: PlatformId) -> Seq<char> {
-    match p {
-        PlatformId::Sentinel => "sentinel"@,
-        PlatformId::MicrosoftDefender => "microsoft_defender"@,
-        PlatformId::Splunk => "splunk"@,
-        PlatformId::SentinelOne => "sentinel_one"@,
-        PlatformId::Crowdstrike => "crowdstrike"@,
-        PlatformId::Harfanglab => "harfanglab"@,
-        PlatformId::CarbonBlackCloud => "carbon_black_cloud"@,
-        PlatformId::Elastic => "elastic"@,
-        PlatformId::Sysdig => "sysdig"@,
-        PlatformId::Bitdefender => "bitdefender"@,
-        PlatformId::Graylog => "graylog"@,
-        PlatformId::Exabeam => "exabeam"@,
-        PlatformId::GoogleSecops => "google_secops"@,
-        PlatformId::Datadog => "datadog"@,
-    }
-}
-
-/// The variant's position: its row of [`PLATFORMS`].
-pub open spec fn index(p: PlatformId) -> int {
-    p as int
-}
-
-/// No two variants are written for one identifier.
-proof fn lemma_written_unique()
-    ensures
-        forall|a: PlatformId, b: PlatformId| #[trigger]
-            written(a) == #[trigger] written(b) ==> a == b,
-{
-    reveal_strlit("sentinel");
-    reveal_strlit("microsoft_defender");
-    reveal_strlit("splunk");
-    reveal_strlit("sentinel_one");
-    reveal_strlit("crowdstrike");
-    reveal_strlit("harfanglab");
-    reveal_strlit("carbon_black_cloud");
-    reveal_strlit("elastic");
-    reveal_strlit("sysdig");
-    reveal_strlit("bitdefender");
-    reveal_strlit("graylog");
-    reveal_strlit("exabeam");
-    reveal_strlit("google_secops");
-    reveal_strlit("datadog");
-}
-
-/// [`PlatformId::ALL`] holds the variants in their order: entry `i` is the
-/// variant at position `i`, and every variant is at its own position.
-proof fn lemma_all_in_order()
-    ensures
-        forall|i: int| 0 <= i < COUNT ==> index(#[trigger] PlatformId::ALL[i]) == i,
-        forall|p: PlatformId| 0 <= #[trigger] index(p) < COUNT && PlatformId::ALL[index(p)] == p,
-{
-}
-
 /// The identifiers of `rows` whose deployer keeps a vendor id in the
 /// deployment state (an [`ExternalId`] other than [`ExternalId::None`]), in
 /// the rows' order.
@@ -986,68 +834,6 @@ impl BacktestSupport {
             Self::Pending(_) => "pending",
             Self::Available(_) => "available",
         }
-    }
-}
-
-/// Every identifier, in the table's order.
-pub const IDS: [&str; COUNT] = {
-    let mut out = [""; COUNT];
-    let mut index = 0;
-    while index < COUNT {
-        out[index] = PLATFORMS[index].id;
-        index += 1;
-    }
-    out
-};
-
-impl std::fmt::Display for PlatformId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// Text that names no built-in platform: a plugin's identifier, a typo, or
-/// an identifier in another case (`Sentinel`). It carries the text as given.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0:?} is not a built-in platform")]
-pub struct UnknownPlatform(pub String);
-
-impl std::str::FromStr for PlatformId {
-    type Err = UnknownPlatform;
-
-    /// [`PlatformId::parse`], with the text kept in the error.
-    fn from_str(id: &str) -> Result<Self, Self::Err> {
-        Self::parse(id).ok_or_else(|| UnknownPlatform(id.to_owned()))
-    }
-}
-
-/// Written as its identifier (`"sentinel_one"`), as `configurations` and
-/// `platforms` hold it.
-impl serde::Serialize for PlatformId {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-/// Read from its identifier, exactly: any other text, a plugin's included,
-/// is an `unknown variant` error listing the built-in identifiers.
-impl<'de> serde::Deserialize<'de> for PlatformId {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Visitor;
-
-        impl serde::de::Visitor<'_> for Visitor {
-            type Value = PlatformId;
-
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a built-in platform identifier")
-            }
-
-            fn visit_str<E: serde::de::Error>(self, id: &str) -> Result<PlatformId, E> {
-                PlatformId::parse(id).ok_or_else(|| E::unknown_variant(id, &IDS))
-            }
-        }
-
-        deserializer.deserialize_str(Visitor)
     }
 }
 
@@ -1286,46 +1072,6 @@ mod tests {
         assert_eq!(super::PlatformId::parse("Sentinel"), None);
     }
 
-    /// `FromStr`, `Display` and serde round-trip every identifier exactly;
-    /// anything else (a plugin's id, another case, padding, non-ASCII text)
-    /// is refused, its text kept in the error.
-    #[test]
-    fn platform_ids_round_trip_through_text_and_serde() {
-        use super::{PlatformId, UnknownPlatform};
-        for platform in PlatformId::ALL {
-            let text = platform.to_string();
-            assert_eq!(text.parse::<PlatformId>(), Ok(platform));
-            let json = serde_json::to_string(&platform).unwrap();
-            assert_eq!(json, format!("\"{text}\""));
-            assert_eq!(serde_json::from_str::<PlatformId>(&json).unwrap(), platform);
-        }
-        for unknown in [
-            "",
-            "my_plugin",
-            "Sentinel",
-            "SENTINEL",
-            " sentinel",
-            "sentinel ",
-            "sentinel-one",
-            "sentinél",
-            "😀",
-            "sentinel\u{0}",
-        ] {
-            assert_eq!(
-                unknown.parse::<PlatformId>(),
-                Err(UnknownPlatform(unknown.to_owned()))
-            );
-            let json = serde_json::to_string(unknown).unwrap();
-            let error = serde_json::from_str::<PlatformId>(&json).unwrap_err();
-            assert!(error.to_string().contains("unknown variant"), "{error}");
-        }
-        assert_eq!(
-            "sentinél".parse::<PlatformId>().unwrap_err().to_string(),
-            "\"sentinél\" is not a built-in platform"
-        );
-        assert!(serde_json::from_str::<PlatformId>("1").is_err());
-    }
-
     /// A built-in identifier is a built-in key, any other text a plugin's;
     /// `FromStr`, `Display` and serde round-trip both exactly, non-ASCII
     /// text included.
@@ -1429,6 +1175,7 @@ mod tests {
                 "microsoft_defender",
                 "splunk",
                 "sentinel_one",
+                "harfanglab",
                 "carbon_black_cloud",
                 "elastic",
                 "graylog",

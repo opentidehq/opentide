@@ -22,11 +22,12 @@
 //! not-found only when the body is JSON naming the report id
 //! ([`names_report`]); any other `404` is a failed read.
 
+use opentide_workspace::state::delete::Identity;
 use serde_json::Value;
 
 use super::{CarbonBlack, NO_BODY, Org, PLATFORM, SdkError, sdk_error};
 use crate::answer::Answer;
-use crate::connector::{DeployError, Retired, StagedDelete, TenantContext};
+use crate::connector::{DeployError, Retired, StagedDelete, TenantContext, refused_delete};
 use crate::error::ConnectorError;
 use crate::segment::seg;
 use crate::transport::Method;
@@ -77,8 +78,16 @@ impl CarbonBlack {
                  so it is not edited"
             )));
         }
-        let path = format!("{reports}/{}", seg(&cx.tenant.label, report)?);
-        let (uri, answer) = Self::send(cx, &org, Method::DELETE, &path, NO_BODY).await?;
+        // The one report of the rule's IOC, and of no other.
+        let cleared = request.cleared();
+        let permit = match cleared.permit_addressed(ioc, report, Identity::Proven) {
+            Ok(permit) => permit,
+            Err(why) => {
+                let what = format!("Carbon Black Cloud report {report:?}");
+                return Ok(Retired::Left(refused_delete(&what, tenant, why)));
+            }
+        };
+        let (uri, answer) = Self::delete_report(cx, &org, &reports, permit).await?;
         if names_report(&answer, report) {
             return Ok(Retired::Gone);
         }

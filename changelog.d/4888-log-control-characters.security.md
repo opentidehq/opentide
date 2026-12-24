@@ -1,0 +1,1 @@
+- **Log lines can no longer send escape sequences to your terminal** ([#4888](https://github.com/opentidehq/opentide/issues/4888)). A control character in a logged value, such as a tenant's answer, is shown as a symbol (`␛`), and a line break in one is indented, so it can't pass for a line of its own.

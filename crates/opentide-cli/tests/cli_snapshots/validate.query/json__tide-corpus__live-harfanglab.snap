@@ -1,0 +1,36 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: validate.query/json/tide-corpus/live-harfanglab
+---
+args: opentide --json validate query --live --platform harfanglab
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "advice": "add (or uncomment) a [[tenants]] entry in .opentide/configurations/platforms/harfanglab.toml",
+  "command": "validate query",
+  "duration_ms": 0,
+  "error": "Cannot run live query validation: harfanglab has no tenants configured in .opentide/configurations/platforms/harfanglab.toml",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "command_failed",
+    "crash_log": null,
+    "message": "Cannot run live query validation: harfanglab has no tenants configured in .opentide/configurations/platforms/harfanglab.toml",
+    "suggestion": null
+  },
+  "message": "Cannot run live query validation: harfanglab has no tenants configured in .opentide/configurations/platforms/harfanglab.toml",
+  "missing_tenants": {
+    "harfanglab": ".opentide/configurations/platforms/harfanglab.toml"
+  },
+  "mode": "live",
+  "next_actions": [],
+  "ok": false,
+  "platform": "harfanglab",
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {},
+  "supported": true
+}
+
+━━━ stderr · empty

@@ -25,6 +25,7 @@ SOP for shipping a version of opentide. One version and one tag (`vX.Y.Z`) publi
 | CI-only, docs-for-agents, CodeQL Action pins, E2E tests that do not change the installed CLI/SDK/schema | No release |
 | Tagging HEAD before changelog / notes / pins exist | Step 1 first |
 | Releasing from a feature branch | Merge notes to `development`, then Run workflow there |
+| A patch is needed while `development` holds the next version's work | Merge each fix to `development` first. Cut `release/X.Y.Z` from the last tag, cherry-pick the fixes, put the notes, bump and pins on it, rehearse with `dry_run` and `release_branch: release/X.Y.Z`, then Run workflow on `development` with `release_branch` alone. Afterwards bring the notes to `development` |
 | Pushing a `v*` tag or creating a Release by hand | Nothing publishes it: Run workflow on `publish.yml` creates both |
 
 Never tag by hand. Trunk is `development`.

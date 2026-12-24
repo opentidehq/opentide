@@ -108,7 +108,7 @@ exit: 0
       },
       "can_deploy": true,
       "can_query": true,
-      "can_validate": false,
+      "can_validate": true,
       "enabled": true,
       "exclusions": {
         "mode": "inline",

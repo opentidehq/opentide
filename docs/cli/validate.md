@@ -47,7 +47,7 @@ opentide validate --check queries
 
 `sharing-config` is off unless you pass `--check sharing-config`. It checks the merged `sharing.toml`: required MISP fields, block names, unknown keys, `max_tlp`, organisation UUIDs, object types, and a `sharing/` configuration directory. `opentide share push` runs the same check. A literal API key is a warning and is never printed.
 
-Without `--json`, each issue and warning prints as a code frame, grouped by file and ordered by line: `severity[code]: message`, the path with `:line:column`, the line from the file with the value underlined (a line longer than 400 characters is shown in part around the value, with `…` where it goes on and without colours), and `help` and `note` lines. One line then counts them: `✓ 3 objects valid · 0.9s`, or `✗ 2 errors in 1 file · 3 objects checked · 0.9s` on stderr. A note (a finding worth knowing that is not wrong) prints only with the global [`--verbose`](./global-options.md): without it the line still counts the notes and is followed by the same command with `--verbose`. `--json` and the reports always include notes, `validate query` prints them the same way, and `--watch` shows every finding. A typo in a vocabulary value:
+Without `--json`, each issue and warning prints as a code frame, grouped by file and ordered by line: `severity[code]: message`, the path with `:line:column`, the line from the file, highlighted, with the value underlined (a line longer than 400 characters is shown in part around the value, with `…` where it goes on), and `help` and `note` lines. One line then counts them: `✓ 3 objects valid · 0.9s`, or `✗ 2 errors in 1 file · 3 objects checked · 0.9s` on stderr. A note (a finding worth knowing that is not wrong) prints only with the global [`--verbose`](./global-options.md): without it the line still counts the notes and is followed by the same command with `--verbose`. `--json` and the reports always include notes, `validate query` prints them the same way, and `--watch` shows every finding. A typo in a vocabulary value:
 
 ```text illustrative
 error[vocab_unknown]: "clearr" is not a TLP value
@@ -450,7 +450,7 @@ Google SecOps's YARA-L is checked offline by the analysis engine, the block's se
 
 SentinelOne's S1QL 2.0, the language of a STAR rule body, is checked offline too: `--platform sentinel_one` checks each rule's `single_event.query` and `sub_queries[].query`, and a `.s1ql` file with `--file` (a rule body, whatever `--position` says). A `system: sentinel_one` hunt is checked as the PowerQuery pipeline it is. `--live` still runs the query on the tenant as PowerQuery. Sysdig, CrowdStrike, HarfangLab and Bitdefender are validated only offline: `--platform sysdig --live`, `--platform crowdstrike --live`, `--platform harfanglab --live` and `--platform bitdefender --live` report `supported: false`, because Sysdig Secure has no rule preview, opentide calls no CrowdStrike query check, HarfangLab has no YARA dry run and GravityZone has no rule check (see [Supported platforms](#supported-platforms)). `--platform harfanglab` checks YARA as YARA-X 1.x compiles it, under the HarfangLab profile, which also refuses syntax only YARA-X has (`yara_x_only_syntax`): `yara.signature`, the rule the decomposed form assembles, and a `.yar` or `.yara` file. The offline CQL check never reads the tenant: a field, saved search, lookup file or repository is never reported unknown, only a field that is a near miss of a known one (`cql_unknown_field` for an ECS field where the query reads CrowdStrike Parsing Standard data, `cql_event_field_near_miss` for a field of the Falcon event it pins).
 
-Each finding prints as a code frame at its place in the rule file, with the query coloured as your editor colours it when you run it at a terminal, then one outcome line. On a line longer than 400 characters (a query written on one line), the frame shows 400 characters around the finding, with `…` where the line goes on and no colours, and a message longer than 500 characters is cut the same way. A rule file that is not UTF-8 or not YAML is an error (`yaml_parse`), never a file silently passed over. A finding's code (`kql_unknown_table`, `spl_parse_error`, `esql_unavailable`, ...) has an `opentide explain` page and its help line links the language's reference. The sample is illustrative, because it needs a rule with a broken query:
+Each finding prints as a code frame at its place in the rule file, with the query coloured as your editor colours it when you run it at a terminal, then one outcome line. On a line longer than 400 characters (a query written on one line), the frame shows 400 characters around the finding, with `…` where the line goes on, and a message longer than 500 characters is cut the same way. A rule file that is not UTF-8 or not YAML is an error (`yaml_parse`), never a file silently passed over. A finding's code (`kql_unknown_table`, `spl_parse_error`, `esql_unavailable`, ...) has an `opentide explain` page and its help line links the language's reference. The sample is illustrative, because it needs a rule with a broken query:
 
 ```text illustrative
 error[kql_unknown_operator]: unknown tabular operator 'wher'
@@ -489,6 +489,7 @@ sub-query on its own), and is checked one way per platform:
 | `splunk` | Splunk's `search/parser`, with macros and lookups: no search job runs |
 | `carbon_black_cloud` | Carbon Black's `search_validation`: no process search runs |
 | `elastic` | A Kibana preview of the compiled rule (see [below](#elastic-live-validation-and-deploy)) |
+| `harfanglab` | A dry run of each Sigma rule's create; YARA rules are left out (see [below](#harfanglab-live-validation)) |
 
 No check saves a search or creates a rule. A rejected query is logged with the
 tenant's reason and fails the run; the other rules are still checked. The vendor SDKs ship with `pip install opentide`; there are no
@@ -690,7 +691,7 @@ there is nothing to check.
 
 ### Supported platforms
 
-Live query validation works on **ten platforms**; the offline engine on fourteen, ten of them the same:
+Live query validation works on **eleven platforms**; the offline engine on fourteen, eleven of them the same:
 
 | Platform | `--live` | Offline | Backtest |
 |----------|:--------:|:-------:|:--------:|
@@ -702,7 +703,7 @@ Live query validation works on **ten platforms**; the offline engine on fourteen
 | `carbon_black_cloud` (Lucene) | ✅ | ✅ | available (estimated) |
 | `sysdig` (Falco) | ❌ `supported: false` | ✅ | no |
 | `crowdstrike` (CQL) | ❌ `supported: false` | ✅ | available (replayed) |
-| `harfanglab` (YARA) | ❌ `supported: false` | ✅ | no |
+| `harfanglab` (Sigma, YARA) | ✅ Sigma rules only | ✅ | no |
 | `bitdefender` (YARA) | ❌ `supported: false` | ✅ YARA | no |
 | `graylog` (Lucene, Graylog dialect) | ✅ | ✅ | available (replayed) |
 | `exabeam` (Exabeam Query Language) | ✅ the filter, through Search | ✅ | available (replayed) |
@@ -720,6 +721,16 @@ Live query validation works on **ten platforms**; the offline engine on fourteen
 `opentide validate query --platform datadog --live --file hunt.datadog` checks each `.datadog` file as a search, the way Log Explorer judges it, not wrapped in a rule: `POST /api/v2/logs/events/search` with the file's query (its surrounding blank lines dropped), the minute before now and `page.limit: 1`, on every Datadog tenant in turn, one search after another. A `200` passes, whatever it found; a `400` fails the file with Datadog's reasons (`query_rejected`, the file at line `1` in `rejected` and in the CI annotations, the file's path as the check's `rule` and `name`). A `403` or `401` fails the tenant (`authentication_failed`, with what a `403` means on Datadog: the application key's scopes, and Cloud SIEM activated), and the next tenant is checked. The application key needs `logs_read_data`. Only `.datadog` files go to Logs Search: a `.datadog` file with a rule file, `--uuid` or `--changed`, or another language's file, exits `2` (`usage_error`, `failure.argument` `--file`). Through 1.2 every query file was checked offline only. The same search check serves the SDK's `Connection.validate_query`.
 
 A rule's `system: datadog` hunts (`response.procedure.searches`) are checked the same way, on Logs Search, after the rule and on each tenant its own check reaches: each hunt with a query is one of the rule's checks (`rule` its UUID, `name` its name), labelled `hunt <n>` by its place in `searches`, at the line of its `query` key in `rejected` and the CI annotations, and counted in `queries_validated` and `queries_per_tenant`. A hunt another system runs, one with no query and `opentide new`'s `...` stand-in are not sent. A rule's hunts are checked when the rule itself is: a hunt in a rule with no `datadog` block, or one no Datadog tenant takes, is checked offline only. A tenant that refuses a hunt's search fails as it does for the rule's check. Through 1.2 a `system: datadog` hunt was checked offline only.
+
+### HarfangLab live validation
+
+`opentide validate query --platform harfanglab --live` sends each Sigma rule to each tenant deploy would send it to, as a dry run of its create (`POST /api/data/threat_intelligence/SigmaRule/` with `dry_run: true`): the tenant compiles the rule and stores nothing. The rule is sent disabled, under an id made for the check and never its own, so the copy deployed there is never touched. A rule the tenant refuses fails with HarfangLab's message. An answer that says nothing about the rule leaves it unchecked, and the run exits `2`.
+
+HarfangLab 6.3.25 is the version known to honour the dry run. The check does not trust the version: until a tenant has accepted a rule and stored nothing, opentide reads the check's id before and after each request. If the tenant stored the rule, the run stops, fails, and names the tenant and the id of the disabled rule for you to delete.
+
+**YARA rules are not checked on the tenant.** HarfangLab ignores the dry run on a YARA file and would store it, so opentide never sends one. A run with both kinds checks the Sigma rules, warns how many YARA rules it left out, and gives that number as `rules_not_checked` in `--json`. A run of YARA rules alone is `skipped` with `supported: false`, and exits `0`. YARA is checked offline, without `--live`.
+
+The API token needs the permission to create Sigma rules, as a deploy does ([doctor](./doctor.md#tenant-setup)).
 
 ### Elastic live validation and deploy
 
@@ -752,23 +763,23 @@ The same Elasticsearch and Kibana checks run before every `opentide deploy` to E
 
 A rule that fails is not created or updated, and the command exits `1`. Later rules are still checked. An index pattern that matches nothing still deploys, with a warning.
 
-HarfangLab (YARA, checked offline only), Bitdefender (GravityZone has no dry run; its YARA is checked offline), CrowdStrike (CQL, checked offline only) and Sysdig (Falco, which has no rule preview) return unsupported for `--live` — never fake validation. The fields on each `configurations` block, required and optional, are the [platform specs](/docs/specifications/specs/platforms/). [Platforms](../usage/concepts/platforms.md#platform-block-schemas) links each one.
+Bitdefender (GravityZone has no dry run; its YARA is checked offline), CrowdStrike (CQL, checked offline only) and Sysdig (Falco, which has no rule preview) return unsupported for `--live` — never fake validation. The fields on each `configurations` block, required and optional, are the [platform specs](/docs/specifications/specs/platforms/). [Platforms](../usage/concepts/platforms.md#platform-block-schemas) links each one.
 
 The result is a normal failure envelope, so `--json` shape does not change between
 supported and unsupported platforms (an illustration: the docs check never runs `--live`):
 
 ```bash
-opentide --json validate query --platform harfanglab --live
+opentide --json validate query --platform crowdstrike --live
 ```
 
 ```json illustrative
 {
-  "platform": "harfanglab",
+  "platform": "crowdstrike",
   "valid": null,
   "supported": false,
   "ok": false,
   "status": "failed",
-  "message": "query validation not supported for harfanglab"
+  "message": "query validation not supported for crowdstrike"
 }
 ```
 

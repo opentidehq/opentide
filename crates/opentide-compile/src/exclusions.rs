@@ -56,7 +56,9 @@ pub fn listed(
     if !compiles(platform) {
         return Vec::new();
     }
-    let mode = platform.spec().exclusions.mode_name();
+    let mode = opentide_schema::platforms::Platform::of(platform)
+        .exclusions
+        .mode_name();
     let mut entries = read(written(rule, platform), platform).unwrap_or_default();
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     let uuid = rule

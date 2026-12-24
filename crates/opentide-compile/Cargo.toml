@@ -63,6 +63,10 @@ gix-command = "0.12"
 dunce.workspace = true
 # CrowdStrike's delete names the rule in its query string, encoded as a form.
 form_urlencoded.workspace = true
+# HarfangLab's live check (#4608): a Sigma document of its own is written back as YAML, and
+# every check is sent under an id derived from the rule's.
+serde-saphyr.workspace = true
+uuid = { workspace = true, features = ["v5"] }
 # Request bodies keep the order their keys are built in, as opentide 0.23.0's dicts do.
 indexmap = { workspace = true, features = ["serde"] }
 # generate: a phase's files written in parallel (UC-3.2).

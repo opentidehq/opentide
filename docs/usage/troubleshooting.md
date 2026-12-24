@@ -475,7 +475,7 @@ opentide validate
 
 ### `supported: false` for a platform
 
-CrowdStrike, HarfangLab, Sysdig and Bitdefender have no tenant check, so `--live` reports `supported: false` for them rather than faking a pass; drop `--live` to check their CQL, YARA and Falco offline. This is expected behaviour, not an error. See [Platforms](./concepts/platforms.md#query-validation-policy).
+CrowdStrike, Sysdig and Bitdefender have no tenant check, so `--live` reports `supported: false` for them rather than faking a pass, as it does for a HarfangLab run of YARA rules alone; drop `--live` to check their CQL, YARA and Falco offline. This is expected behaviour, not an error. See [Platforms](./concepts/platforms.md#query-validation-policy).
 
 ### MCP `validate_query` refuses
 

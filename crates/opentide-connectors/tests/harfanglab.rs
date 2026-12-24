@@ -20,7 +20,15 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::harfanglab::{self, HarfangLab};
 use opentide_connectors::runtime::block_on;
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use tokio_util::sync::CancellationToken;
+
+/// The permit to delete the rule *id*, on this caller's word.
+fn permit(id: &str) -> DeletePermit {
+    Clearance::by_caller()
+        .permit(id, Identity::Recorded)
+        .unwrap()
+}
 
 const TOKEN: (&str, &str) = ("HARFANGLAB_API_TOKEN", "hl-test-token-only");
 const RULE_ID: &str = "00000000-0000-4000-8003-000000000007";
@@ -136,7 +144,6 @@ fn harfanglab_deploy_sends_the_documented_requests() {
     let replay = replay_cassette(recorded, &[TOKEN]);
     let registry = registry();
     let platform = registry.get("harfanglab").unwrap();
-    assert!(platform.live_validator().is_none(), "no live validation");
     let deployer = platform.deployer().unwrap();
     let cancel = CancellationToken::new();
     let run = |kind: &str, operation, rule_id: &str, body: Vec<u8>| {
@@ -466,7 +473,7 @@ fn a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
     block_on(async {
         client.put_sigma_rule("a/b?c#d", b"{}").await.unwrap();
         client
-            .delete_rule(harfanglab::Kind::Yara, "a/b?c#d")
+            .delete_rule(harfanglab::Kind::Yara, permit("a/b?c#d"))
             .await
             .unwrap();
     })

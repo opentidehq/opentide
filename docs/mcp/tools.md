@@ -718,33 +718,33 @@ Chain the tools into safe, end-to-end recipes.
 
 ### Add a detection for a technique
 
-```text
-search(query="T1059")                     → find or confirm the objective
-get_chaining(uuid=<objective>)            → its threats and rules (depth 1); truncated → call again with a larger depth
+```python
+search(query="T1059")                     # find or confirm the objective
+get_chaining(uuid=<objective>)            # its threats and rules (depth 1); truncated → call again with a larger depth
 # write objects/rules/<name>.yaml from opentide://templates/rule, detection_model=<objective>
-validation_report(file=<new rule file>)   → apply each issue's fix.edits, explain(code) the rest
-validation_report(file=<new rule file>)   → repeat until ok is true
+validation_report(file=<new rule file>)   # apply each issue's fix.edits, explain(code) the rest
+validation_report(file=<new rule file>)   # repeat until ok is true
 # (tenant check: validate_query with live true, or opentide validate query --platform sentinel --live)
-deploy_rule(uuid=<new rule>, platform="sentinel", dry_run=true)   → preview
+deploy_rule(uuid=<new rule>, platform="sentinel", dry_run=true)   # preview
 # a person reviews, merges and deploys
 ```
 
 ### Audit coverage
 
-```text
-graph()                                   → threats and objectives without rules, threats with nothing in production
-coverage()                                → technique_count + matrix of technique → rule UUIDs (own and inherited)
-coverage(technique="T1059")               → covered bool + rules list for one technique
-search(technique=<gap>)                   → confirm nothing exists
+```python
+graph()                                   # threats and objectives without rules, threats with nothing in production
+coverage()                                # technique_count + matrix of technique → rule UUIDs (own and inherited)
+coverage(technique="T1059")               # covered bool + rules list for one technique
+search(technique=<gap>)                   # confirm nothing exists
 # propose new objective/rule for the gap
 # note: tactic= is echoed only; it does not filter the matrix today
 ```
 
 ### Fix a broken reference
 
-```text
-validation_report(object_type="rule")     → surface dangling detection_model (invalid_ref)
-get_chaining(uuid=<rule>)                 → inspect the related objects in lineage
+```python
+validation_report(object_type="rule")     # surface dangling detection_model (invalid_ref)
+get_chaining(uuid=<rule>)                 # inspect the related objects in lineage
 # correct the UUID, then re-run validation_report
 ```
 

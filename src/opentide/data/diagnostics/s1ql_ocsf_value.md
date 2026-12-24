@@ -10,7 +10,7 @@ Each literal of `=`, `==`, `!=`, `in` and `in:anycase` is checked, those of a li
 
 ## Example
 
-```text
+```s1ql
 severity_id = 7
 ```
 

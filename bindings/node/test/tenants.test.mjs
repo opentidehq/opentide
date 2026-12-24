@@ -181,7 +181,7 @@ test('a live check accepts and refuses', async () => {
 })
 
 test('a platform that cannot check live says so', async () => {
-  const lab = new TenantConfig('harfanglab', 'lab', { url: 'http://127.0.0.1:9', api_token: 't' })
+  const lab = new TenantConfig('sysdig', 'lab', { url: 'http://127.0.0.1:9', api_token: 't' })
   const connection = Connection.open(lab, { environment: {} })
   assert.equal(connection.capabilities.liveValidation, false)
   await rejects(connection.validateQuery('process.name:cmd.exe'), 'operation_unsupported')
@@ -329,7 +329,7 @@ test('the runtime starts on the first operation, not when the package loads', { 
     const { readdirSync } = require('node:fs')
     const { Connection, TenantConfig } = require(${JSON.stringify(PACKAGE)})
     const threads = () => readdirSync('/proc/self/task').length
-    const lab = new TenantConfig('harfanglab', 'lab', { url: 'http://127.0.0.1:9', api_token: 't' })
+    const lab = new TenantConfig('sysdig', 'lab', { url: 'http://127.0.0.1:9', api_token: 't' })
     const connection = Connection.open(lab, { environment: {} })
     const before = threads()
     connection.validateQuery('x').catch((error) => {

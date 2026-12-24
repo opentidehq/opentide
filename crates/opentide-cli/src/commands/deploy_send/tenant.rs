@@ -177,6 +177,33 @@ impl<R: Ruled> Run<'_, '_, '_, '_, '_, R> {
             .map(|kept| DeployWarning::new(kept.code, kept.message))
     }
 
+    /// Whether *rule*, on a platform that keeps ids, is addressed by its uuid
+    /// (a HarfangLab Sigma rule).
+    fn keeps_no_id(&self, rule: &opentide_compile::Rule) -> bool {
+        opentide_compile::plan::keeps_no_id(self.platform, rule.block(self.platform))
+    }
+
+    /// *request* of *rule* with what the run knows of the rule on this tenant
+    /// ([`Sender::clearance`]).
+    fn cleared(&self, rule: &opentide_compile::Rule, request: DeployRequest) -> DeployRequest {
+        // A derived address has no shard that could bind it to another rule.
+        let derived = super::derived::DERIVED.contains(&self.platform)
+            && (self.keeps_no_id(rule) || self.platform != opentide_compile::harfanglab::PLATFORM);
+        let others = if derived {
+            Some(Vec::new())
+        } else {
+            let whole = self.bound.unknown.is_none();
+            whole.then(|| self.bound.of_others(&rule.uuid))
+        };
+        let clearance = self.sender.clearance(
+            (self.platform, self.tenant, self.release_tenant),
+            (&rule.uuid, derived),
+            request.operation,
+            others,
+        );
+        request.with_clearance(clearance)
+    }
+
     /// The Sysdig rule of *uuid* that production may have here while no shard
     /// says so: the one the inflight id record's binding `replaces`, else the
     /// one it binds. A binding has a `replaces` then only when this change
@@ -293,22 +320,15 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
         } else {
             request
         };
+        let request = self.cleared(rule.rule(), request);
         let request = if self.adopts {
             let removes = matches!(
                 request.operation,
                 opentide_connectors::connector::Operation::Delete
                     | opentide_connectors::connector::Operation::Disable
             );
-            let elsewhere = self
-                .bound
-                .ids
-                .iter()
-                .filter(|(bound, _)| bound != uuid)
-                .map(|(_, id)| id.clone())
-                .chain(self.bound.retired_elsewhere(uuid))
-                .collect();
             let request = request
-                .marked(uuid.clone(), elsewhere)
+                .marked(uuid.clone(), self.bound.elsewhere(uuid))
                 .with_retiring(self.bound.retiring_ids())
                 .with_tunings_bound(self.bound.tunings_named(uuid))
                 .with_tunings_listed(self.bound.own_tunings(uuid, removes))
@@ -325,10 +345,7 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
             request,
             stored: out.stored,
             // A rule addressed by its uuid (a HarfangLab Sigma rule) keeps no id.
-            keeps: if opentide_compile::plan::keeps_no_id(
-                self.platform,
-                rule.rule().block(self.platform),
-            ) {
+            keeps: if self.keeps_no_id(rule.rule()) {
                 Keeps {
                     id: IdKind::Nothing,
                     gone_without_id: false,
@@ -848,6 +865,29 @@ impl Bound {
             .iter()
             .filter(move |(_, back)| back.as_deref() != Some(uuid))
             .map(|(id, _)| id.clone())
+    }
+
+    /// The ids no request of the rule *uuid* may touch: those other rules
+    /// bind, and those the records retire that it does not take back.
+    fn elsewhere(&self, uuid: &str) -> Vec<String> {
+        let bound = self.ids.iter().filter(|(owner, _)| owner != uuid);
+        bound
+            .map(|(_, id)| id.clone())
+            .chain(self.retired_elsewhere(uuid))
+            .collect()
+    }
+
+    /// The ids known to be another rule's than *uuid*: those it binds, and
+    /// those its record retires. A delete may not touch them. One the records
+    /// retire for no rule in particular is nobody's to keep.
+    pub(super) fn of_others(&self, uuid: &str) -> Vec<String> {
+        let bound = self.ids.iter().map(|(owner, id)| (owner, id));
+        let retiring = (self.retiring.iter()).filter_map(|(id, back)| Some((back.as_ref()?, id)));
+        bound
+            .chain(retiring)
+            .filter(|(owner, _)| *owner != uuid)
+            .map(|(_, id)| id.clone())
+            .collect()
     }
 
     /// The ids bindings name as tunings, to the rule *uuid*: its own record's

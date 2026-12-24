@@ -8,7 +8,7 @@ An OCSF `*_id` attribute holds one number of a fixed list (`severity_id`: 0 to 6
 
 ## Example
 
-```text
+```datadog
 @ocsf.severity_id:7
 ```
 

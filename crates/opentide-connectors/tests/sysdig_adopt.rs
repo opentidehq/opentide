@@ -1266,6 +1266,34 @@ fn a_rename_with_two_marked_rules_or_a_failed_lookup_writes_nothing() {
     }
 }
 
+/// A tuning to disable is deleted, but not one another change uses too: it is
+/// kept, before the replacement its binding still names is finished.
+#[test]
+fn a_shared_tuning_to_disable_is_kept_with_nothing_written() {
+    use opentide_workspace::state::delete::{Clearance, Reason};
+    let pending = opentide_workspace::state::sysdig::Replaced::new("41", OLD);
+    for replaces in [None, Some(pending)] {
+        let stand = Stand::new();
+        stand.hold_tuning(42, NAME, &[]);
+        let clearance = Clearance {
+            reason: Reason::Asked,
+            persists: false,
+            production: Vec::new(),
+            others: Some(Vec::new()),
+            shared: vec!["42".to_owned()],
+        };
+        let request = request(Operation::Disable, "42", NAME, true)
+            .marked(UUID, Vec::new())
+            .with_recorded(Some(recorded(NAME).with_tuning(true).replacing(replaces)))
+            .with_clearance(clearance);
+        let ran = run(&stand, request);
+        assert_eq!(ran.warnings(), ["deployment_state_shard_kept"]);
+        assert_eq!(ran.events(), [sysdig::RULE_KEPT], "{:?}", ran.calls);
+        assert_eq!(ran.writes().len(), 0, "{:?}", ran.calls);
+        assert!(stand.rule(42).is_some());
+    }
+}
+
 #[test]
 fn a_kept_tuning_to_disable_and_a_kept_delete_write_nothing() {
     let stand = Stand::new();

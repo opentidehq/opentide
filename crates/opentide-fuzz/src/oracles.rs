@@ -669,6 +669,7 @@ mod tests {
             suggestion: None,
             object_uuid: None,
             object_type: None,
+            undeclared: None,
         }
     }
 

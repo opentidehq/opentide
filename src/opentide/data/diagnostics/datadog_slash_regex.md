@@ -8,7 +8,7 @@ Datadog's search syntax has no regular expression: `/` is an ordinary character,
 
 ## Example
 
-```text
+```datadog
 @x:/ab+c/
 ```
 

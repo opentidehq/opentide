@@ -24,6 +24,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+mod harfanglab;
 mod hunts;
 mod searches;
 
@@ -524,7 +525,7 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
     }
     log_unset(&configured_tenants(&tables), cx.env, "a live check");
     let compile_cx = owned.context(workspace.index());
-    let batches = match batches(
+    let mut batches = match batches(
         platform,
         uuids,
         &tables,
@@ -545,17 +546,23 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
             label,
         );
     }
+    // HarfangLab checks no YARA file: those rules are left out, and said (#4608).
+    let yara = harfanglab::leave_out_yara(platform, &mut batches);
+    let reach = Reach::of(&runs, platform, &batches);
+    if reach.tenants.is_empty() {
+        return scoped(Live::of(harfanglab::only_yara(&runs, yara)), label);
+    }
     let timeout = check_timeout(args, cx.env);
     let mut step = Step::new(&format!("{} queries", system_name(config, platform)));
     step.unit = "rule".into();
-    step.count = Some(uuids.len());
+    step.count = Some(uuids.len().saturating_sub(yara));
     let started = Instant::now();
     let root = workspace.root();
     let (mut report, checked, refused) =
         check_batches(platform, &batches, timeout, cx, &compile_cx, root);
     step.seconds = started.elapsed().as_secs_f64();
     let findings: Vec<Diagnostic>;
-    let result = match checked {
+    let mut result = match checked {
         Err(early) => {
             step.status = StepStatus::Failed;
             findings = rejections(&report, workspace, cx.env);
@@ -579,6 +586,7 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
             }
         }
     };
+    harfanglab::say_unchecked(&mut result, yara);
     scoped(
         Live {
             result,
@@ -1730,6 +1738,8 @@ fn check_batches(
                     google_secops(batches, timeout, cx, compile, &refusals, &mut report).await
                 } else if platform == "datadog" {
                     datadog(batches, timeout, cx, compile, root, &refusals, &mut report).await
+                } else if platform == harfanglab::PLATFORM {
+                    harfanglab::check(batches, timeout, cx, &refusals, &mut report).await
                 } else {
                     generic(
                         platform,

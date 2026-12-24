@@ -1,0 +1,33 @@
+{
+  "about": "YARA-L: a window that reaches past what the run reads is not judged",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "hop",
+          "input": {"node": "source", "name": "events"},
+          "time": {"field": "$time"},
+          "size": "10m",
+          "step": "5m",
+          "partial": "drop",
+          "as": ["from", "to"]
+        },
+        "set": [],
+        "keep": ["from"]
+      }
+    },
+    "alert": {"schedule": {"every": "1h", "lookback": "1h"}, "unit": "row"}
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:57:00Z", "fields": {}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:02:00Z", "fields": {}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"], "columns": {"from": "2026-01-01T11:50:00Z"}}, {"events": ["b"], "columns": {"from": "2026-01-01T11:00:00Z"}}]}]
+}

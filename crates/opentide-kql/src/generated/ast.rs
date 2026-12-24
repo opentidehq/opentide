@@ -4034,7 +4034,7 @@ impl LimitOperator {
     }
 }
 
-/// `TopOperator = 'top' HintOption* count:Expr 'by' SortItem (',' SortItem)*`
+/// `TopOperator = 'top' HintOption* count:Expr 'by' SortItem`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TopOperator {
     syntax: SyntaxNode,
@@ -4086,12 +4086,11 @@ impl TopOperator {
             ],
         );
         probe.token("by_token", self.by_token(), &[T![by] as u16]);
-        probe.nodes(
-            "sort_items",
-            self.sort_items(),
+        probe.node(
+            "sort_item",
+            self.sort_item(),
             &[SyntaxKind::SORT_ITEM as u16],
         );
-        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
     }
     /// The token child.
     pub fn top_token(&self) -> Option<SyntaxToken> {
@@ -4109,13 +4108,9 @@ impl TopOperator {
     pub fn by_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![by])
     }
-    /// The `SortItem` children.
-    pub fn sort_items(&self) -> AstChildren<SortItem> {
-        support::children(&self.syntax)
-    }
-    /// The token child.
-    pub fn comma_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![,])
+    /// The `SortItem` child.
+    pub fn sort_item(&self) -> Option<SortItem> {
+        support::child(&self.syntax)
     }
 }
 
@@ -4501,7 +4496,7 @@ impl EvaluateOperator {
     }
 }
 
-/// `SortOperator = name:('sort' | 'order') HintOption* 'by'? SortItem (',' SortItem)*`
+/// `SortOperator = name:('sort' | 'order') HintOption* 'by' SortItem (',' SortItem)*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SortOperator {
     syntax: SyntaxNode,
@@ -9500,7 +9495,7 @@ impl StarExpr {
     }
 }
 
-/// `ExpressionList = '(' ((Expr (',' Expr)*) | TabularExpression)? ')'`
+/// `ExpressionList = '(' ((Expr (',' Expr)*) | TabularExpression) ')'`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ExpressionList {
     syntax: SyntaxNode,
@@ -13089,7 +13084,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::TOP_OPERATOR as u16,
         name: "TopOperator",
-        text: "'top' HintOption* count:Expr 'by' SortItem (',' SortItem)*",
+        text: "'top' HintOption* count:Expr 'by' SortItem",
         rule: Rule::Seq(&[
             Rule::Kind(T![top] as u16),
             Rule::Rep(&Rule::Kind(SyntaxKind::HINT_OPTION as u16)),
@@ -13115,10 +13110,6 @@ pub static RULES: &[NodeRule] = &[
             ]),
             Rule::Kind(T![by] as u16),
             Rule::Kind(SyntaxKind::SORT_ITEM as u16),
-            Rule::Rep(&Rule::Seq(&[
-                Rule::Kind(T![,] as u16),
-                Rule::Kind(SyntaxKind::SORT_ITEM as u16),
-            ])),
         ]),
     },
     NodeRule {
@@ -13424,11 +13415,11 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::SORT_OPERATOR as u16,
         name: "SortOperator",
-        text: "name:('sort' | 'order') HintOption* 'by'? SortItem (',' SortItem)*",
+        text: "name:('sort' | 'order') HintOption* 'by' SortItem (',' SortItem)*",
         rule: Rule::Seq(&[
             Rule::Alt(&[Rule::Kind(T![sort] as u16), Rule::Kind(T![order] as u16)]),
             Rule::Rep(&Rule::Kind(SyntaxKind::HINT_OPTION as u16)),
-            Rule::Opt(&Rule::Kind(T![by] as u16)),
+            Rule::Kind(T![by] as u16),
             Rule::Kind(SyntaxKind::SORT_ITEM as u16),
             Rule::Rep(&Rule::Seq(&[
                 Rule::Kind(T![,] as u16),
@@ -15628,10 +15619,10 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::EXPRESSION_LIST as u16,
         name: "ExpressionList",
-        text: "'(' ((Expr (',' Expr)*) | TabularExpression)? ')'",
+        text: "'(' ((Expr (',' Expr)*) | TabularExpression) ')'",
         rule: Rule::Seq(&[
             Rule::Kind(T!['('] as u16),
-            Rule::Opt(&Rule::Alt(&[
+            Rule::Alt(&[
                 Rule::Seq(&[
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
@@ -15678,7 +15669,7 @@ pub static RULES: &[NodeRule] = &[
                     ])),
                 ]),
                 Rule::Kind(SyntaxKind::TABULAR_EXPRESSION as u16),
-            ])),
+            ]),
             Rule::Kind(T![')'] as u16),
         ]),
     },

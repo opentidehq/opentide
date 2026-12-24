@@ -2283,7 +2283,9 @@ fn text_body(findings: &[Finding]) -> Vec<Block> {
         if let Some(reason) = &finding.reason
             && finding.state != "unsupported"
         {
-            lines.push(Text::plain(&format!("             {reason}")));
+            let mut line = Text::plain("             ");
+            crate::render::code::append_message(&mut line, reason, &anstyle::Style::new(), None);
+            lines.push(line);
         }
     }
     if lines.is_empty() {

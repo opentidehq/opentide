@@ -3842,6 +3842,11 @@ pub struct Diagnostic {
     pub object_uuid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object_type: Option<String>,
+    /// The dataset the finding says the workspace does not declare, when
+    /// declaring it in `visibility.toml` is a way out: what the quick fix
+    /// declares, whatever the message's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undeclared: Option<datasets::UndeclaredDataset>,
 }
 
 /// What a completion names, which decides the icon an editor shows beside it.
@@ -4006,6 +4011,7 @@ impl Diagnostic {
             suggestion: None,
             object_uuid: None,
             object_type: None,
+            undeclared: None,
         }
     }
 
@@ -4019,6 +4025,7 @@ impl Diagnostic {
             suggestion: None,
             object_uuid: None,
             object_type: None,
+            undeclared: None,
         }
     }
 
@@ -4041,6 +4048,16 @@ impl Diagnostic {
         self
     }
 
+    /// The finding with the dataset it says the workspace does not declare.
+    #[must_use]
+    pub fn with_undeclared(mut self, platform: platform::PlatformId, name: &str) -> Self {
+        self.undeclared = Some(datasets::UndeclaredDataset {
+            platform,
+            name: name.to_owned(),
+        });
+        self
+    }
+
     pub fn with_suggestion(mut self, suggestion: impl Into<String>) -> Self {
         self.suggestion = Some(suggestion.into());
         self
@@ -4058,6 +4075,7 @@ pub mod json;
 pub mod markdown;
 pub mod mask;
 pub mod node;
+pub mod platform;
 pub mod re2;
 pub mod splunk_macros;
 pub mod suggest;

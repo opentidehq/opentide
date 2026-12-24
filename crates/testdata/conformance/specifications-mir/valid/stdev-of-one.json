@@ -1,0 +1,23 @@
+{
+  "about": "a sample of one value has no deviation, unless the language says 0",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {"node": "source", "name": "events"},
+        "keys": [],
+        "on_empty": "row",
+        "aggs": [
+          {"name": "none", "agg": "stdev", "of": {"field": "n"}, "over": "sample"},
+          {"name": "zero", "agg": "stdev", "of": {"field": "n"}, "over": "sample", "one": 0}
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": 4}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"zero": 0}}]}]
+}

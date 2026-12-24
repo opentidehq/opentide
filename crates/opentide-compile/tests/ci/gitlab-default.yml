@@ -130,6 +130,8 @@ generate:
       optional: true
     - job: validate_query_graylog
       optional: true
+    - job: validate_query_harfanglab
+      optional: true
     - job: validate_query_sentinel
       optional: true
     - job: validate_query_sentinel-one
@@ -316,6 +318,36 @@ validate_query_graylog:
     - if ! git cat-file -e FETCH_HEAD:.opentide/configurations 2>/dev/null; then echo "The default branch has no .opentide/configurations yet, so no tenant is reviewed. Skipped without using platform credentials."; exit 0; fi
     - git checkout FETCH_HEAD -- .opentide/configurations
     - if grep -qs '^[^#]*tenants' .opentide/configurations/platforms/graylog.toml; then opentide validate query --platform graylog --live --changed; else echo "The default branch has no graylog tenant yet, so no tenant is reviewed. Skipped graylog live query validation without using platform credentials."; fi
+
+validate_query_harfanglab:
+  stage: validate
+  image: python:3.12-slim
+  rules:
+    - if: $OPENTIDE_STAGING_CLEANUP == "true"
+      when: never
+    - if: $CI_COMMIT_MESSAGE =~ /\[skip deploy\]/
+      when: never
+    - if: $CI_MERGE_REQUEST_TITLE =~ /\[skip deploy\]/
+      when: never
+    - if: $CI_MERGE_REQUEST_LABELS =~ /(^|,)skip-deploy(,|$)/
+      when: never
+    - when: on_success
+  variables:
+    GIT_DEPTH: "0"
+  artifacts:
+    when: always
+    expose_as: opentide query harfanglab
+    paths:
+      - opentide-reports/summary.md
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git > /dev/null
+    - pip install "opentide==$OPENTIDE_VERSION"
+  script:
+    - rm -rf -- .opentide/configurations
+    - if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --depth=1 origin "$CI_DEFAULT_BRANCH"; else git fetch origin "$CI_DEFAULT_BRANCH"; fi
+    - if ! git cat-file -e FETCH_HEAD:.opentide/configurations 2>/dev/null; then echo "The default branch has no .opentide/configurations yet, so no tenant is reviewed. Skipped without using platform credentials."; exit 0; fi
+    - git checkout FETCH_HEAD -- .opentide/configurations
+    - if grep -qs '^[^#]*tenants' .opentide/configurations/platforms/harfanglab.toml; then opentide validate query --platform harfanglab --live --changed; else echo "The default branch has no harfanglab tenant yet, so no tenant is reviewed. Skipped harfanglab live query validation without using platform credentials."; fi
 
 validate_query_sentinel:
   stage: validate

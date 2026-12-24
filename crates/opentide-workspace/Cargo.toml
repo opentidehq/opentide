@@ -62,6 +62,11 @@ tempfile.workspace = true
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 notify = "9.0"
 
+# WASI's folder listings (`src/fs.rs`), which outlive a host that fails to
+# close one.
+[target.'cfg(target_os = "wasi")'.dependencies]
+rustix = { workspace = true, features = ["std", "fs"] }
+
 [dev-dependencies]
 proptest.workspace = true
 # The process session's test opens a workspace on the disk.

@@ -14,13 +14,14 @@ use std::time::Duration;
 
 use crate::segment::seg;
 use opentide_compile::json::{Json, Object};
+use opentide_workspace::state::delete::{DeletePermit, Identity};
 use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
     BoxFuture, Completeness, DeployEvent, DeployOutcome, DeployRequest, Deployer, LiveCheck,
     LiveValidator, Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest,
-    QueryRunner, RULE_UNCHANGED, Row, TenantContext, kql_with_limit, probe_verdict,
+    QueryRunner, RULE_UNCHANGED, Row, TenantContext, kept_delete, kql_with_limit, probe_verdict,
 };
 use crate::entra::{CredentialNames, FederationNames};
 use crate::error::ConnectorError;
@@ -292,17 +293,24 @@ impl Sentinel {
         }
     }
 
-    /// Deletes the analytics rule *rule_id*.
+    /// The `DELETE` of the analytics rule *permit* is for.
+    async fn send_delete(
+        &self,
+        cx: TenantContext<'_>,
+        permit: DeletePermit,
+    ) -> Result<Result<Answer, ArmError>, ConnectorError> {
+        let url = Self::rules_url(cx, Some(&permit.spend()))?;
+        self.arm(cx, crate::transport::Method::DELETE, &url, None)
+            .await
+    }
+
+    /// Deletes the analytics rule *permit* is for.
     pub async fn delete(
         &self,
         cx: TenantContext<'_>,
-        rule_id: &str,
+        permit: DeletePermit,
     ) -> Result<Result<(), ArmError>, ConnectorError> {
-        let url = Self::rules_url(cx, Some(rule_id))?;
-        Ok(self
-            .arm(cx, crate::transport::Method::DELETE, &url, None)
-            .await?
-            .map(|_| ()))
+        Ok(self.send_delete(cx, permit).await?.map(|_| ()))
     }
 
     /// Every analytics rule of the workspace, following `nextLink`
@@ -1082,7 +1090,16 @@ impl Deployer for Sentinel {
                     Err(error) => return Err(refused(error).into()),
                 };
                 if !gone {
-                    self.delete(cx, &request.rule_id).await?.map_err(refused)?;
+                    // Its id is the rule's uuid, the address opentide derives.
+                    let id = request.rule_id.as_str();
+                    let permit = match request.cleared().permit(id, Identity::Proven) {
+                        Ok(permit) => permit,
+                        Err(why) => {
+                            let tenant = &cx.tenant.label.tenant;
+                            return kept_delete("Sentinel rule", id, (tenant, None), why);
+                        }
+                    };
+                    self.delete(cx, permit).await?.map_err(refused)?;
                 }
                 return Ok(DeployOutcome {
                     id_change: None,
@@ -1384,11 +1401,11 @@ impl Sentinel {
                  never writes (only Scheduled or NRT): not proven opentide's"
             )));
         }
-        let url = Self::rules_url(cx, Some(id))?;
-        match self
-            .arm(cx, crate::transport::Method::DELETE, &url, None)
-            .await?
-        {
+        let permit = match request.permit(&format!("Sentinel rule {id:?}"), tenant) {
+            Ok(permit) => permit,
+            Err(left) => return Ok(left),
+        };
+        match self.send_delete(cx, permit).await? {
             // A `200` or `204` is deleted; another `2xx` (a `202` that only
             // accepted it) is not (sentinel 1.7, retire step 3).
             Ok(answer) if matches!(answer.status, 200 | 204) => Ok(Retired::Deleted),

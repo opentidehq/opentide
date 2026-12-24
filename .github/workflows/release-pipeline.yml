@@ -30,8 +30,10 @@
 #     npm packages on that platform (scripts/build/smoke_release.sh platform);
 #     `smoke-sources` builds from the sdist and the crate packages as soon as
 #     they exist; `vscode-extension` builds opentidehq/vscode-extension's main
-#     on this run's engine assets and runs its browser tests (VS Code for the
-#     Web), which drive the engine the way an editor does; the antivirus gate (#1743: markers, sizes, PE imports,
+#     on this run's engine assets and runs its tests of what it bundles, under
+#     every host it has (VS Code for the Web; VS Code with the WASI module under
+#     each `opentide.wasi.host`, and with the browser engine), which drive them
+#     the way an editor does; the antivirus gate (#1743: markers, sizes, PE imports,
 #     entropy, ClamAV and YARA in `av-scan`, Microsoft Defender in
 #     `av-defender`) scans every artifact, when `av-gate` is set (the release
 #     pull request and publish.yml).
@@ -805,19 +807,31 @@ jobs:
   # engine (opentide-wasm-web), WASI module and their licences (pins.json).
   # Its main takes this run's assets as it would the release's (the
   # extension's own scripts, scripts/engine/check-vscode-extension.mjs), then
-  # runs its browser tests: VS Code for the Web in Chromium, the engine in a
-  # Web Worker, diagnostics pulled as an editor pulls them. 1.4.0 shipped an
-  # engine that trapped on workspace/diagnostic in the browser (no system
-  # clock, #4099); only these tests, then run after the release, caught it.
-  # About a minute; it gates publish.yml like every other job here. Main, not
+  # runs its tests of what it bundles, one job for each host it runs it under:
+  #   test:web            VS Code for the Web in Chromium, the engine in a Web
+  #                       Worker. 1.4.0 shipped an engine that trapped there
+  #                       on workspace/diagnostic (no system clock, #4099)
+  #   test:wasi           VS Code, the WASI module under both values of
+  #                       `opentide.wasi.host`: the launcher (Node's WASI) and
+  #                       ms-vscode.wasm-wasi-core. 1.5.0 shipped a language
+  #                       server that hung under the second (#4885)
+  #   test:wasi-launcher  the same without that extension installed
+  #   test:engine         VS Code, the module off: the browser engine
+  # Only these tests, then run after each release, caught either. They take a
+  # few minutes; a hang fails the job by its own timeout. They gate
+  # publish.yml like every other job here. Main, not
   # a pinned commit: a pinned commit went stale and failed for its own
   # reasons (docs/internal/ci-review-2026-11.md, #1786). It runs the
   # extension's npm scripts with no token: nothing here publishes.
   vscode-extension:
-    name: vscode-extension's browser tests
+    name: vscode-extension (${{ matrix.suite }})
     needs: [plan, assemble]
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ["test:web", "test:wasi", "test:wasi-launcher", "test:engine"]
     permissions:
       contents: read
     steps:
@@ -854,9 +868,15 @@ jobs:
         env:
           TAG: ${{ needs.plan.outputs.tag }}
         run: node scripts/engine/check-vscode-extension.mjs vscode-extension release-assets "${TAG}"
-      - name: Browser tests (VS Code for the Web)
+      # OPENTIDE_PERF: the WASI suites also restart the language server eight
+      # times under each host and wait for a document's diagnostics, the only
+      # test that saw #4885. xvfb: VS Code needs a display.
+      - name: The extension's tests on them
         working-directory: vscode-extension
-        run: npm run test:web
+        env:
+          OPENTIDE_PERF: "1"
+          SUITE: ${{ matrix.suite }}
+        run: xvfb-run -a npm run "${SUITE}"
 
   # The builds from source, as on a platform without a wheel or from
   # crates.io: `pip install` from the sdist with the runner's own Rust, and

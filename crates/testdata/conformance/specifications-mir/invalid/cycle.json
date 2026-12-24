@@ -1,0 +1,11 @@
+{
+  "about": "a plan that refers to itself through another",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "ref", "plan": "a"}, "a": {"node": "filter", "input": {"node": "ref", "plan": "main"}, "where": {"lit": true}}},
+    "alert": null
+  },
+  "says": "refers to itself"
+}

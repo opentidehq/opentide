@@ -211,6 +211,8 @@ export interface Diagnostic {
   suggestion?: string;
   object_uuid?: string;
   object_type?: string;
+  /** The dataset a `[[logsources]]` entry of `visibility.toml` would declare. */
+  undeclared?: { platform: string; name: string };
 }
 
 export interface AnalyzeResult {

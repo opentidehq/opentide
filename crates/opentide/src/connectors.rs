@@ -22,7 +22,7 @@
 //! ```
 //!
 //! A query saves nothing on the tenant. A platform that cannot do an
-//! operation (CrowdStrike, HarfangLab and Sysdig cannot check a query live,
+//! operation (CrowdStrike, Bitdefender and Sysdig cannot check a query live,
 //! Sysdig runs no queries) answers it
 //! with [`Error::Connector`] and the code `operation_unsupported`, never with
 //! a faked result. A whole deploy run (the plan, the deployment state, the

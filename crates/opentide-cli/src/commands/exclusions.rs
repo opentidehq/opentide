@@ -72,7 +72,11 @@ impl Target {
             ("platform", Json::str(self.platform.as_str())),
             (
                 "mode",
-                Json::str(self.platform.spec().exclusions.mode_name()),
+                Json::str(
+                    opentide_schema::platforms::Platform::of(self.platform)
+                        .exclusions
+                        .mode_name(),
+                ),
             ),
             ("compiles", Json::Bool(self.refusal.is_none())),
             (
@@ -627,7 +631,14 @@ fn explain_platform(
     let optional = |value: &Option<String>| value.as_deref().map_or(Json::Null, Json::str);
     let row = Json::object([
         ("platform", Json::str(name)),
-        ("mode", Json::str(platform.spec().exclusions.mode_name())),
+        (
+            "mode",
+            Json::str(
+                opentide_schema::platforms::Platform::of(platform)
+                    .exclusions
+                    .mode_name(),
+            ),
+        ),
         ("compiles", Json::Bool(refusal.is_none())),
         (
             "entries",

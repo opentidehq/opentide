@@ -1,0 +1,12 @@
+{
+  "about": "drop removes the columns named",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "map", "input": {"node": "source", "name": "events"}, "set": [], "drop": ["z"]}},
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": 1, "z": 1}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"n": 1}}]}]
+}

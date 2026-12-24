@@ -8,7 +8,7 @@ Between clauses, Datadog reads `&&` as AND, `||` as OR and `!` (touching what it
 
 ## Example
 
-```text
+```datadog
 source:okta && @evt.outcome:FAILURE
 !@evt.name:ConsoleLogin
 @pa:y&&x

@@ -60,9 +60,9 @@ enforces it, and a new crate fails until it is placed there.
 
 | Layer, tier | Crates |
 | --- | --- |
-| specification | [`opentide-spec`](opentide-spec/AGENTS.md): what the Verus proofs share; erased from a normal build |
-| foundation 0 | [`opentide-core`](opentide-core/AGENTS.md); [`opentide-schema-derive`](opentide-schema-derive/AGENTS.md), a proc macro; [`opentide-dataset`](opentide-dataset/AGENTS.md), the embedded datasets |
-| foundation 1 | [`opentide-parse`](opentide-parse/AGENTS.md), the parsers' toolkit; [`opentide-highlight`](opentide-highlight/AGENTS.md); the field catalogs [`opentide-ecs`](opentide-ecs/AGENTS.md) and [`opentide-ocsf`](opentide-ocsf/AGENTS.md); [`opentide-cassette`](opentide-cassette/AGENTS.md), recorded HTTP |
+| specification | [`opentide-spec`](opentide-spec/AGENTS.md): what the Verus proofs share; [`opentide-semantics`](opentide-semantics/AGENTS.md): what a detection query means, the formal definition of the MIR. Both are erased from a normal build |
+| foundation 0 | [`opentide-core`](opentide-core/AGENTS.md); [`opentide-schema-derive`](opentide-schema-derive/AGENTS.md), a proc macro; [`opentide-dataset`](opentide-dataset/AGENTS.md), the embedded datasets; [`opentide-real`](opentide-real/AGENTS.md), what the MIR's proofs take as given of doubles |
+| foundation 1 | [`opentide-parse`](opentide-parse/AGENTS.md), the parsers' toolkit; [`opentide-mir`](opentide-mir/AGENTS.md), the detection MIR, proved in full; [`opentide-highlight`](opentide-highlight/AGENTS.md); the field catalogs [`opentide-ecs`](opentide-ecs/AGENTS.md) and [`opentide-ocsf`](opentide-ocsf/AGENTS.md); [`opentide-cassette`](opentide-cassette/AGENTS.md), recorded HTTP |
 | foundation 2 | The languages: [`kql`](opentide-kql/AGENTS.md), [`spl`](opentide-spl/AGENTS.md), [`kuery`](opentide-kuery/AGENTS.md), [`falco`](opentide-falco/AGENTS.md), [`cql`](opentide-cql/AGENTS.md), [`yara`](opentide-yara/AGENTS.md), [`yaral`](opentide-yaral/AGENTS.md), [`exabeam`](opentide-exabeam/AGENTS.md), [`datadog`](opentide-datadog/AGENTS.md), [`s1ql`](opentide-s1ql/AGENTS.md), [`sigma`](opentide-sigma/AGENTS.md). A new one goes here |
 | foundation 3, 4 | [`opentide-lucene`](opentide-lucene/AGENTS.md), above kuery; then [`opentide-esql`](opentide-esql/AGENTS.md) and [`opentide-eql`](opentide-eql/AGENTS.md) |
 | foundation 5 | [`opentide-schema`](opentide-schema/AGENTS.md): the Tide models |

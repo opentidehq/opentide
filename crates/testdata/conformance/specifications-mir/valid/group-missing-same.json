@@ -1,0 +1,36 @@
+{
+  "about": "rows without the key are one group; a list is one value",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {"node": "source", "name": "events"},
+        "keys": [["u", {"field": "u"}]],
+        "missing_key": "same",
+        "aggs": [{"name": "n", "agg": "count"}]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "x"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}},
+      {"id": "d", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": ["x", "y"]}}
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {"events": ["a"], "columns": {"n": 1, "u": "x"}},
+        {"events": ["b", "c"], "columns": {"n": 2}},
+        {"events": ["d"], "columns": {"n": 1, "u": ["x", "y"]}}
+      ]
+    }
+  ]
+}

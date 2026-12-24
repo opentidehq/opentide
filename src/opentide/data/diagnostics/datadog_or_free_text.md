@@ -8,7 +8,7 @@ OR does not carry a field over to the next word: `@evt.name:StopLogging OR Delet
 
 ## Example
 
-```text
+```datadog
 @evt.name:StopLogging OR DeleteTrail
 ```
 

@@ -223,10 +223,10 @@ ParseKvOperator =
 // The count is an expression: `take -1`, `take 1 + 1`, `top n by x`.
 TakeOperator = 'take' count:Expr
 LimitOperator = 'limit' count:Expr
-TopOperator = 'top' HintOption* count:Expr 'by' SortItem (',' SortItem)*
+TopOperator = 'top' HintOption* count:Expr 'by' SortItem
 CountOperator = 'count'
 
-SortOperator = name:('sort' | 'order') HintOption* 'by'? SortItem (',' SortItem)*
+SortOperator = name:('sort' | 'order') HintOption* 'by' SortItem (',' SortItem)*
 SortItem = Expr order:('asc' | 'desc')? ('nulls' nulls:('first' | 'last'))?
 
 MvExpandOperator =
@@ -415,7 +415,7 @@ MultiplicativeExpr = Expr (op:('*' | '/' | '%') Expr)*
 UnaryExpr = op:('-' | '+') operand:Expr
 
 // `(a, b, ...)`, or `(T | project x)` for a tabular subquery.
-ExpressionList = '(' (Expr (',' Expr)* | TabularExpression)? ')'
+ExpressionList = '(' (Expr (',' Expr)* | TabularExpression) ')'
 Range = '(' from:Expr '..' to:Expr ')'
 
 MemberExpr = object:Expr '.' member:'ident'

@@ -6,7 +6,7 @@ Exit 2, as `failure.code`. `failure.argument` names it (`--platform`, `--strateg
 
 ## Example
 
-```text
+```bash
 opentide info coverage
 ```
 

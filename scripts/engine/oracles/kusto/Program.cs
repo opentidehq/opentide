@@ -1,5 +1,7 @@
-// Kusto.Language side of scripts/engine/oracles/oracle.py. Three modes, JSON on stdout:
+// Kusto.Language side of scripts/engine/oracles/oracle.py. Four modes, JSON on stdout but for `lines`:
 //   parse <file>...                    one object per file: syntax errors from KustoCode.Parse
+//   lines                              one `OK` or `ERR\t<message>` for each line of stdin, a query
+//                                      (scripts/engine/oracles/short.py)
 //   semantic <schema.json> <file>...   one object per file: errors from KustoCode.ParseAndAnalyze
 //                                      against a database of the engine's catalog tables
 //                                      ({"tables": {T: [[col, type]]}, "functions": {F:
@@ -19,6 +21,26 @@ switch (args.FirstOrDefault())
                 .Where(d => d.Severity == DiagnosticSeverity.Error)
                 .Select(d => new { code = d.Code, message = d.Message, start = d.Start, length = d.Length });
             Console.WriteLine(JsonSerializer.Serialize(new { path, kind = code.Kind, errors }));
+        }
+        return 0;
+    case "lines":
+        using (var output = new StreamWriter(Console.OpenStandardOutput()))
+        {
+            while (Console.ReadLine() is { } query)
+            {
+                string? message;
+                try
+                {
+                    message = KustoCode.Parse(query).GetSyntaxDiagnostics()
+                        .FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error)?.Message;
+                }
+                catch (ArgumentNullException)
+                {
+                    // Its parser throws on a few unfinished queries.
+                    message = "the parser crashed";
+                }
+                output.WriteLine(message is null ? "OK" : $"ERR\t{message.ReplaceLineEndings(" ")}");
+            }
         }
         return 0;
     case "semantic":
@@ -48,7 +70,7 @@ switch (args.FirstOrDefault())
         Console.WriteLine(JsonSerializer.Serialize(symbols));
         return 0;
     default:
-        Console.Error.WriteLine("usage: KustoOracle parse <file>... | symbols");
+        Console.Error.WriteLine("usage: KustoOracle parse <file>... | lines | semantic <schema.json> <file>... | symbols");
         return 2;
 }
 

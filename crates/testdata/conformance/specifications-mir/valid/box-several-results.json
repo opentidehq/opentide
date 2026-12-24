@@ -1,0 +1,20 @@
+{
+  "about": "a call with several results answers a map",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [["ad", {"call": "get", "args": [{"box": "decompose", "why": "closed", "args": [{"field": "v"}]}, {"const": "ad_flag"}]}]]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"v": [1, 2, 9]}}]},
+  "environment": {"boxes": {"decompose": {"else": {"ad_flag": [0, 0, 1], "ad_score": [0.1, 0.2, 7.5]}}}},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"ad": [0, 0, 1]}}]}]
+}

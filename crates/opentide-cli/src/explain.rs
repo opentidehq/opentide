@@ -391,7 +391,7 @@ fn engine_page(code: &str) -> Option<Page> {
         .find(|(name, _)| *name == code)
         .map_or(where_, |(_, reported_by)| (*reported_by).to_owned());
     let markdown = format!(
-        "# {code}\n\n{sentence}\n\n{where_}\n\n## Example\n\n```text\n{example}\n```\n\n\
+        "# {code}\n\n{sentence}\n\n{where_}\n\n## Example\n\n```bash\n{example}\n```\n\n\
          ## How to fix\n\n{fix}\n"
     );
     Some(Page {
@@ -407,7 +407,7 @@ fn retired_page(retired: &Retired) -> Page {
     let summary = format!("Retired in {}; {}.", retired.retired_in, retired.successor);
     let markdown = format!(
         "# {}\n\n{summary}\n\nSeverity: {}, while it was reported. {}\n\n{}\n\n\
-         ## Example\n\n```text\n{}\n```\n\n## How to fix\n\nNothing to fix: no command \
+         ## Example\n\n```bash\n{}\n```\n\n## How to fix\n\nNothing to fix: no command \
          reports this code any more. A suppression list or SARIF baseline that names it can \
          drop it.\n",
         retired.code, retired.level, retired.meaning, retired.reported_by, retired.example
@@ -580,6 +580,40 @@ pub fn rule_catalogue() -> RuleCatalogue {
 mod tests {
     use super::*;
 
+    /// A page's `text` fences: `(first line, body)`.
+    fn text_fences(markdown: &str) -> Vec<String> {
+        markdown
+            .split("\n```text\n")
+            .skip(1)
+            .map(|rest| rest.split("\n```").next().unwrap_or_default().to_owned())
+            .collect()
+    }
+
+    /// A sample names its language, so that `explain` and opentide.org
+    /// highlight it (#4888): `text` is for what a command prints.
+    #[test]
+    fn a_command_or_a_query_in_a_page_names_its_language() {
+        for page in all() {
+            for body in text_fences(&page.markdown) {
+                assert!(
+                    !body.lines().any(|line| line.starts_with("opentide ")
+                        && !line.starts_with("opentide could not")),
+                    "{}: a command goes in a ```bash fence: {body}",
+                    page.code
+                );
+                let Some(language) = crate::render::code::finding_language(&page.code) else {
+                    continue;
+                };
+                // A message quotes the code or its subject; a query does neither.
+                assert!(
+                    body.contains(&page.code) || body.contains('`') || body.contains("[["),
+                    "{}: a query goes in a ```{language} fence: {body}",
+                    page.code
+                );
+            }
+        }
+    }
+
     /// `lint.toml` accepts a retired code with a warning
     /// (`opentide_schema::configuration::lint::RETIRED_CODES`): its list is this one.
     #[test]
@@ -633,7 +667,7 @@ mod tests {
         assert!(kql.markdown.contains("in a KQL query"), "{}", kql.markdown);
         assert!(
             kql.markdown
-                .contains("```text\nopentide validate query\n```")
+                .contains("```bash\nopentide validate query\n```")
         );
         let retired = page("crowdstrike_unsupported").unwrap();
         assert!(retired.retired);
@@ -823,7 +857,7 @@ mod tests {
         assert!(reference.contains("\n### How to fix\n"));
         // Output an example shows is marked, a command is not.
         assert!(reference.contains("```text illustrative\n"));
-        assert!(reference.contains("```text\nopentide validate query\n```"));
+        assert!(reference.contains("```bash\nopentide validate query\n```"));
     }
 
     /// The generic query page says a code fails `opentide validate`; the
@@ -850,7 +884,7 @@ mod tests {
             assert!(!page.markdown.contains("as an error"), "{code}");
             assert!(
                 page.markdown
-                    .contains("```text\nopentide lint --check queries\n```"),
+                    .contains("```bash\nopentide lint --check queries\n```"),
                 "{code}"
             );
         }
@@ -895,7 +929,7 @@ mod tests {
             );
             assert!(
                 page.markdown
-                    .contains("```text\nopentide validate query\n```"),
+                    .contains("```bash\nopentide validate query\n```"),
                 "{code}"
             );
         }

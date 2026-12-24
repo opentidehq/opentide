@@ -3404,6 +3404,24 @@ fn an_empty_group_is_an_error() {
     assert!(codes_of("(a)").is_empty());
 }
 
+/// #4860: a `~` after a wildcard term is read and ignored, whatever follows it: Elasticsearch
+/// 9.5.5 runs each of these. A wildcard in the field name, or in another term, changes nothing.
+#[test]
+fn fuzziness_after_a_wildcard_is_a_warning() {
+    for src in ["a*~x", "*~x", "a?b~0.5", "f:a*~", "f:*~9", "*:*~x", "a*~1"] {
+        let found = analyze(src).diagnostics;
+        assert_eq!(found.len(), 1, "{src}: {found:?}");
+        assert_eq!(found[0].code, codes::LUCENE_FUZZY, "{src}");
+        assert_eq!(found[0].severity, Severity::Warning, "{src}");
+        assert!(found[0].message.contains("after a wildcard term"), "{src}");
+    }
+    for src in ["*:a~x", "a* b~x", r"a\*~x"] {
+        let found = analyze(src).diagnostics;
+        assert_eq!(found.len(), 1, "{src}: {found:?}");
+        assert_eq!(found[0].severity, Severity::Error, "{src}");
+    }
+}
+
 /// #4790: a `~` after a regular expression is read and ignored, whatever its number.
 #[test]
 fn fuzziness_after_a_regexp_is_a_warning() {

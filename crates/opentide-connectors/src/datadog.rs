@@ -54,6 +54,7 @@ use std::time::Duration;
 use opentide_compile::Json;
 use opentide_compile::datadog::{LOGS_SEARCH_PATH, RULES_PATH, VALIDATION_PATH, search_body};
 use opentide_compile::json::Object;
+use opentide_workspace::state::delete::DeletePermit;
 use serde::Deserialize;
 use vstd::prelude::*;
 
@@ -969,8 +970,9 @@ impl<'a> Session<'a> {
     /// it against the org's listing (#3849). A `404` to a `DELETE` sent again
     /// after a gateway's answer may be the earlier copy's work (#3911): it
     /// says so (`resent`).
-    pub async fn delete_rule(&self, rule_id: &str) -> Result<Deleted, Failure> {
-        let path = format!("{RULES_PATH}/{}", seg(&self.cx.tenant.label, rule_id)?);
+    pub async fn delete_rule(&self, permit: DeletePermit) -> Result<Deleted, Failure> {
+        let rule_id = permit.spend();
+        let path = format!("{RULES_PATH}/{}", seg(&self.cx.tenant.label, &rule_id)?);
         let reply = self
             .request(&crate::transport::Method::DELETE, &path, None, None)
             .await?;
@@ -1416,7 +1418,7 @@ pub enum Action {
     /// The recorded id: update the rule (or disable it).
     Update(String),
     /// The recorded id, under a DELETION status: delete the rule.
-    Delete(String),
+    Delete(DeletePermit),
 }
 
 /// One rule to deploy to one tenant.
@@ -1621,7 +1623,8 @@ async fn run(
 ) -> Result<(), Failure> {
     let rule_id = match &rule.action {
         Action::Create => return create(session, rule, outcome, listings).await,
-        Action::Update(rule_id) | Action::Delete(rule_id) => rule_id,
+        Action::Update(rule_id) => rule_id.as_str(),
+        Action::Delete(permit) => permit.id(),
     };
     outcome.calls.push("GET");
     let stored = match session.read_rule(rule_id, false).await {
@@ -1655,22 +1658,24 @@ async fn run(
         ));
         return Ok(());
     }
-    if matches!(rule.action, Action::Delete(_)) {
+    if let Action::Delete(permit) = &rule.action {
         outcome.calls.push("DELETE");
-        match session.delete_rule(rule_id).await {
-            Ok(Deleted::Deleted) => outcome.done = Some(("datadog_rule_deleted", rule_id.clone())),
+        match session.delete_rule(permit.clone()).await {
+            Ok(Deleted::Deleted) => {
+                outcome.done = Some(("datadog_rule_deleted", rule_id.to_owned()));
+            }
             Ok(Deleted::NotFound { action, resent }) => {
                 if !listed_without(session, rule_id, &action, outcome, listings).await? {
                     return Ok(());
                 }
                 if resent {
                     // The earlier copy deleted it (#3911).
-                    outcome.done = Some(("datadog_rule_deleted", rule_id.clone()));
+                    outcome.done = Some(("datadog_rule_deleted", rule_id.to_owned()));
                 } else {
                     // Gone between the read and the delete: nothing was
                     // deleted.
                     outcome.warnings.push(missing(rule_id));
-                    outcome.done = Some((crate::connector::RULE_GONE, rule_id.clone()));
+                    outcome.done = Some((crate::connector::RULE_GONE, rule_id.to_owned()));
                 }
             }
             Err(failure) => {
@@ -1685,7 +1690,7 @@ async fn run(
     let version = stored.get("version").cloned().unwrap_or(Json::Null);
     let changed = unchanged_check(&rule.body, rule.disable, &stored);
     if changed.is_empty() {
-        outcome.done = Some((crate::connector::RULE_UNCHANGED, rule_id.clone()));
+        outcome.done = Some((crate::connector::RULE_UNCHANGED, rule_id.to_owned()));
         return Ok(());
     }
     outcome.changed = changed;
@@ -1760,8 +1765,8 @@ pub fn update_body(compiled: &Json, version: Json) -> Object {
         Json::Object(fields) => fields,
         _ => Object::new(),
     };
-    body.shift_remove("type");
-    body.insert("version".into(), version);
+    crate::deploy::body::unset(&mut body, "type");
+    crate::deploy::body::set(&mut body, "version", version);
     body
 }
 
@@ -2703,8 +2708,9 @@ impl Deployer for Datadog {
                 async move {
                     let (action, rule_id) = match target {
                         Target::Create => (Action::Create, request.rule_id.clone()),
-                        Target::Existing(id) if request.operation == Operation::Delete => {
-                            (Action::Delete(id.clone()), id)
+                        Target::Delete(permit) => {
+                            let id = permit.id().to_owned();
+                            (Action::Delete(permit), id)
                         }
                         Target::Existing(id) => (Action::Update(id.clone()), id),
                     };
@@ -2740,7 +2746,7 @@ impl Deployer for Datadog {
                     })
                 }
             };
-            crate::deploy::adopt::deploy(&ADOPTION, request, find, apply).await
+            crate::deploy::adopt::deploy(&ADOPTION, (tenant, request), find, apply).await
         })
     }
 
@@ -2914,7 +2920,11 @@ impl Datadog {
                 )));
             }
         }
-        let retired = match session.delete_rule(id).await {
+        let permit = match request.permit(&format!("Datadog rule {id}"), tenant) {
+            Ok(permit) => permit,
+            Err(left) => return Ok(left),
+        };
+        let retired = match session.delete_rule(permit).await {
             Ok(Deleted::Deleted) => Retired::Deleted,
             Ok(Deleted::NotFound { action, resent }) => match self.unlisted(&session, id).await {
                 // A resent `DELETE`'s `404` is the first copy's work.

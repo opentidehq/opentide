@@ -1549,7 +1549,8 @@ fn tables(args: &Args, outcomes: &[TenantResult], terminal: &Terminal) -> Vec<Bl
             let mut warnings = String::new();
             for warning in outcome.all_warnings() {
                 let mut line = Text::styled("warning", &AnsiColor::Yellow.on_default().bold());
-                line.push_str(&format!(": {warning}"));
+                line.push_str(": ");
+                crate::render::code::append_message(&mut line, warning, &Style::new(), None);
                 warnings.push_str(&terminal.stderr.line(&line));
             }
             if !warnings.is_empty() {

@@ -293,6 +293,42 @@ mod tests {
         assert!(t.contains("LIMIT_COMMAND@"), "{t}");
     }
 
+    /// #4860: `as` is a keyword wherever it stands in `RENAME`, `with` in `ENRICH`, and `on`
+    /// is no policy's name. Every verdict here is Kibana's parser package 4.33.0's.
+    #[test]
+    fn the_keyword_of_a_command_is_no_name_in_it() {
+        for command in [
+            "RENAME a AS `as`",
+            "RENAME as* AS b",
+            "RENAME a AS with, on AS b",
+            "KEEP as, with",
+            "DROP as",
+            "ENRICH p ON on",
+            "ENRICH p ON as WITH as = on",
+            "ENRICH p ON a WITH `with`, with*",
+            "ENRICH on:p ON a",
+            "ENRICH \"on\" ON a",
+        ] {
+            clean(&format!("FROM i | {command}"));
+        }
+        for command in [
+            "RENAME a AS as",
+            "RENAME as AS b",
+            "RENAME a = AS",
+            "RENAME a.as AS b",
+            "RENAME as.b AS c",
+            "RENAME a AS b, As AS c",
+            "ENRICH p ON with",
+            "ENRICH p ON a WITH with",
+            "ENRICH p ON a WITH b = with",
+            "ENRICH p ON a WITH b.WITH",
+            "ENRICH ON a",
+        ] {
+            let (tree, errors) = tree(&format!("FROM i | {command}"));
+            assert!(errors > 0, "{command}\n{tree}");
+        }
+    }
+
     #[test]
     fn nesting_past_the_limit_is_one_diagnostic() {
         let deep = format!("ROW x = {}1{}", "(".repeat(2_000), ")".repeat(2_000));

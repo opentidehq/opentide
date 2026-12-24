@@ -1,0 +1,25 @@
+{
+  "about": "a model's answer, which the environment gives",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {"truth": {"box": "is_bad", "why": "closed", "reads": "args", "args": [["text", {"field": "p"}]]}}
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"p": "x"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"p": "y"}}
+    ]
+  },
+  "environment": {"boxes": {"is_bad": {"cases": [{"args": ["y"], "gives": true}], "else": false}}},
+  "expect": [{"rows": [{"events": ["b"]}]}]
+}

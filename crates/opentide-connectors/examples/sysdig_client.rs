@@ -34,6 +34,7 @@ use opentide_connectors::runtime::block_on;
 use opentide_connectors::sysdig::{self, Action, RuleDeploy, deploy_rule};
 use opentide_connectors::{Environment, HttpClient, Tenant};
 use opentide_schema::vocab::Vocabularies;
+use opentide_workspace::state::delete::{Clearance, Identity};
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 use tokio_util::sync::CancellationToken;
 
@@ -139,7 +140,11 @@ fn main() -> Result<(), Failed> {
         step(update("42"), "STAGING", renamed, &[POLICY])?,
         step(update("43"), "DISABLED", renamed, &[POLICY])?,
         step(
-            Action::Delete("43".to_owned()),
+            Action::Delete(
+                Clearance::by_caller()
+                    .permit("43", Identity::Recorded)
+                    .map_err(|why| format!("{why:?}"))?,
+            ),
             "REMOVED",
             renamed,
             &[POLICY],

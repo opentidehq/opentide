@@ -21,10 +21,11 @@ use super::scan::{
     walk_pipelines,
 };
 use opentide_core::datasets::{DatasetKind, DeclaredColumn, DeclaredDatasets, current};
+use opentide_core::platform::PlatformId;
 use opentide_core::text::cut;
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
 
-const PLATFORM: &str = "splunk";
+const PLATFORM: &str = PlatformId::Splunk.as_str();
 
 /// A sourcetype value a search reads, by its byte span.
 struct Read {
@@ -73,13 +74,16 @@ fn check(
             continue;
         }
         let name = read.name(source);
-        out.push(Diagnostic::warning(
-            codes::SPL_DATASET_NOT_DECLARED,
-            format!(
-                "sourcetype `{name}` is not declared: no Splunk log source in visibility.toml names it"
-            ),
-            lines.range(ByteSpan::new(read.start, read.end.max(read.start + 1))),
-        ));
+        out.push(
+            Diagnostic::warning(
+                codes::SPL_DATASET_NOT_DECLARED,
+                format!(
+                    "sourcetype `{name}` is not declared: no Splunk log source in visibility.toml names it"
+                ),
+                lines.range(ByteSpan::new(read.start, read.end.max(read.start + 1))),
+            )
+            .with_undeclared(PlatformId::Splunk, name),
+        );
     }
 }
 
@@ -366,6 +370,29 @@ mod tests {
                     .to_string()
             })
             .collect()
+    }
+
+    /// The finding carries the name itself, also one that holds the backtick
+    /// its message puts around names.
+    #[test]
+    fn the_finding_carries_the_dataset_to_declare() {
+        let src = "index=main sourcetype=\"odd`name\"";
+        let mut out = Vec::new();
+        check(
+            src,
+            Catalog::cached(),
+            &declared(),
+            &opentide_core::LineIndex::new(src),
+            &mut out,
+        );
+        let carried: Vec<_> = out.iter().map(|d| d.undeclared.clone()).collect();
+        assert_eq!(
+            carried,
+            [Some(opentide_core::datasets::UndeclaredDataset {
+                platform: opentide_core::platform::PlatformId::Splunk,
+                name: "odd`name".to_string(),
+            })]
+        );
     }
 
     #[test]

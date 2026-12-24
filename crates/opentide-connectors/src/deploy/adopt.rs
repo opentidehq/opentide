@@ -44,6 +44,10 @@
 //! A rule whose id is bound to another rule ([`DeployRequest::bound_elsewhere`])
 //! is never a candidate, whatever marker it carries.
 //!
+//! A delete goes to `apply` as [`Target::Delete`], which holds the
+//! [`DeletePermit`] for the id (#4756): [`deploy`] asks the request's clearance
+//! for it, and where it is refused the rule is kept and nothing is sent.
+//!
 //! Proved with Verus (#4597, `.agents/skills/verus/SKILL.md`), for every
 //! request, listing and list of bound ids: what [`deploy`] does next is
 //! decided by three functions, and a create comes out of them only where
@@ -62,13 +66,14 @@ use std::future::Future;
 
 #[cfg(verus_keep_ghost)]
 use opentide_spec::std_specs::trimmed;
+use opentide_workspace::state::delete::{DeletePermit, Identity};
 use vstd::prelude::*;
 
 use super::outcome::IdChange;
 use crate::connector::Operation;
 use crate::connector::{
     DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
-    DeployWarning, RULE_GONE,
+    DeployWarning, RULE_GONE, kept_delete,
 };
 
 /// The code of a disable or a delete that found no rule carrying the marker:
@@ -126,8 +131,49 @@ pub enum Listing {
 pub enum Target {
     /// No rule carries the marker (or the recorded one is gone): create it.
     Create,
-    /// The rule under this id: the request's operation applies to it.
+    /// The rule under this id: update it, or disable it, as the request says.
     Existing(String),
+    /// The rule the permit is for: delete it. [`deploy`] asks the request's
+    /// clearance for it, so no platform decides a delete itself (#4756).
+    Delete(DeletePermit),
+}
+
+impl Target {
+    /// The id of the rule it names; `None` for a create.
+    #[must_use]
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Self::Create => None,
+            Self::Existing(id) => Some(id),
+            Self::Delete(permit) => Some(permit.id()),
+        }
+    }
+
+    /// The rule *id*, known to be the request's by *identity*: to delete when
+    /// *request* deletes, else to write.
+    ///
+    /// # Errors
+    ///
+    /// The answer to a delete that has no permit ([`kept_delete`]): nothing
+    /// is sent.
+    pub(crate) fn addressed(
+        codes: &Codes,
+        (tenant, request): (&str, &DeployRequest),
+        id: String,
+        identity: Identity,
+    ) -> Result<Self, Box<Result<DeployOutcome, DeployError>>> {
+        if request.operation != Operation::Delete {
+            return Ok(Self::Existing(id));
+        }
+        match request.cleared().permit(&id, identity) {
+            Ok(permit) => Ok(Self::Delete(permit)),
+            Err(why) => {
+                let rule = format!("{} rule", codes.product);
+                let unread = request.bound_unknown.as_deref();
+                Err(Box::new(kept_delete(&rule, &id, (tenant, unread), why)))
+            }
+        }
+    }
 }
 
 /// What `apply` answered for a [`Target`].
@@ -610,8 +656,8 @@ proof fn lemma_counts(listed: Seq<String>, bound: Seq<String>, ids: Seq<Seq<char
 
 } // verus!
 
-/// What the lookup by marker found for *request*: a [`Target`] to apply the
-/// request to, or the rule's failure.
+/// What the lookup by marker found for *request*: the id of the rule to apply
+/// it to, `None` when it is to be created, or the rule's failure.
 ///
 /// *found* is the lookup's answer ([`Listing`]). An id listed twice (a
 /// listing that pages over a moving set) counts once; a blank one is not an
@@ -628,10 +674,10 @@ pub fn resolve(
     codes: &Codes,
     request: &DeployRequest,
     found: Result<Listing, DeployError>,
-) -> Result<Target, DeployError> {
+) -> Result<Option<String>, DeployError> {
     match settled(request, None, found) {
-        Settled::Create => Ok(Target::Create),
-        Settled::Adopt(id) => Ok(Target::Existing(id)),
+        Settled::Create => Ok(None),
+        Settled::Adopt(id) => Ok(Some(id)),
         Settled::Done | Settled::Missing => Err(missing(codes, request, None)),
         Settled::Unknown(why) => Err(unknown(codes, request, None, why)),
     }
@@ -868,7 +914,8 @@ fn after(gone: DeployOutcome, mut done: DeployOutcome) -> DeployOutcome {
 /// id it is then given: it answers [`Listing::StillListed`] when a listing
 /// begun after that answer holds the id; `apply` sends the
 /// request to a [`Target`], at most twice (the recorded id, then the rule the
-/// lookup decided).
+/// lookup decided). A delete is sent only with the permit of the request's
+/// clearance; without one the rule is kept on *tenant*, nothing sent.
 ///
 /// # Errors
 ///
@@ -878,7 +925,7 @@ fn after(gone: DeployOutcome, mut done: DeployOutcome) -> DeployOutcome {
 /// the tenant then answers not found fails `codes.lookup_failed`.
 pub async fn deploy<Find, Found, Apply, Applied>(
     codes: &Codes,
-    request: &DeployRequest,
+    (tenant, request): (&str, &DeployRequest),
     find: Find,
     mut apply: Apply,
 ) -> Result<DeployOutcome, DeployError>
@@ -891,14 +938,20 @@ where
     match first(request.operation, request.adopt) {
         First::LookUp => {
             return match resolve(codes, request, find(None).await)? {
-                Target::Create => created(apply(Target::Create).await?),
-                Target::Existing(id) => adopt(codes, request, id, &mut apply).await,
+                None => created(apply(Target::Create).await?),
+                Some(id) => adopt(codes, (tenant, request), id, &mut apply).await,
             };
         }
         First::Create => return created(apply(Target::Create).await?),
         First::Send => {}
     }
-    let gone = match apply(Target::Existing(request.rule_id.clone())).await? {
+    let recorded = request.rule_id.clone();
+    let recorded = Target::addressed(codes, (tenant, request), recorded, Identity::Recorded);
+    let recorded = match recorded {
+        Ok(recorded) => recorded,
+        Err(kept) => return *kept,
+    };
+    let gone = match apply(recorded).await? {
         Sent::Done(done) => return Ok(done),
         Sent::Gone(gone) => gone,
     };
@@ -929,7 +982,10 @@ where
         }
     };
     match step {
-        Settled::Adopt(id) => Ok(after(gone, adopt(codes, request, id, &mut apply).await?)),
+        Settled::Adopt(id) => {
+            let done = adopt(codes, (tenant, request), id, &mut apply).await?;
+            Ok(after(gone, done))
+        }
         Settled::Create => Ok(after(gone, created(apply(Target::Create).await?)?)),
         // A deletion whose rule is gone and found nowhere else is done: the
         // binding is forgotten.
@@ -968,10 +1024,11 @@ fn created(sent: Sent) -> Result<DeployOutcome, DeployError> {
     }
 }
 
-/// *request*'s operation applied to the rule adopted under *id*.
+/// *request*'s operation applied to the rule adopted under *id*, which
+/// carries its marker.
 async fn adopt<Apply, Applied>(
     codes: &Codes,
-    request: &DeployRequest,
+    (tenant, request): (&str, &DeployRequest),
     id: String,
     apply: &mut Apply,
 ) -> Result<DeployOutcome, DeployError>
@@ -979,7 +1036,12 @@ where
     Apply: FnMut(Target) -> Applied,
     Applied: Future<Output = Result<Sent, DeployError>>,
 {
-    match apply(Target::Existing(id.clone())).await {
+    let found = Target::addressed(codes, (tenant, request), id.clone(), Identity::Proven);
+    let found = match found {
+        Ok(found) => found,
+        Err(kept) => return *kept,
+    };
+    match apply(found).await {
         Ok(Sent::Done(done)) => Ok(adopted(codes, &id, done)),
         Ok(Sent::Gone(_)) => Err(DeployError::rule(
             lookup_failed(

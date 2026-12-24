@@ -1,0 +1,29 @@
+{
+  "about": "a dotted name reads into a map, and into every map of a list",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [["one", {"field": "r.action"}], ["all", {"field": "l.id"}], ["none", {"field": "r.x.y"}], ["flat", {"field": "r.b.c"}]]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {"r": {"action": "ALLOW", "b": {"c": 1}}, "l": [{"id": 1}, {"id": [2, 3]}, {"no": 4}]}
+      }
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"], "columns": {"one": "ALLOW", "all": [1, 2, 3], "flat": 1}}]}]
+}

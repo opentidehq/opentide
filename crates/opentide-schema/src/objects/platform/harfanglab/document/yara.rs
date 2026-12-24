@@ -14,7 +14,7 @@ use super::{
 };
 use crate::objects::platform::harfanglab::yara::{file_context, os_names, yara_name};
 use crate::tree::{Node, Value};
-use opentide_core::yara::escape_string;
+use opentide_core::yara::escape_runs;
 
 /// The block, from the rule's root.
 const BLOCK: [&str; 3] = ["configurations", "harfanglab", "yara"];
@@ -80,29 +80,26 @@ impl Writer<'_, '_> {
         }
     }
 
-    /// `part`, escaped: each character the escape changes is a run of its own.
+    /// `part`, escaped: each character the escape changes is a run of its own (`escape_runs`,
+    /// proved: the runs are the escaped text, each byte from the byte it stands for).
     fn escaped(&mut self, part: &Part) {
         let value = FieldText {
             field: &part.field,
             text: &part.text,
             form: part.form,
         };
-        let mut from = 0;
-        for (at, c) in part.text.char_indices() {
-            let mut buffer = [0; 4];
-            let character: &str = c.encode_utf8(&mut buffer);
-            let escape = escape_string(character);
-            if escape == character {
-                continue;
+        for run in escape_runs(&part.text) {
+            match &run.escape {
+                Some(escape) => self.sink.run(
+                    escape,
+                    Origin::Escape {
+                        value,
+                        at: run.from,
+                    },
+                ),
+                None => self.copied(value, run.from, run.to),
             }
-            self.copied(value, from, at);
-            // A dropped `\r` is no text at all.
-            if !escape.is_empty() {
-                self.sink.run(&escape, Origin::Escape { value, at });
-            }
-            from = at + c.len_utf8();
         }
-        self.copied(value, from, part.text.len());
     }
 
     /// `key = "a<separator>b"`, about `field`.

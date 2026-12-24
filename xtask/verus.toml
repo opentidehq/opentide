@@ -130,6 +130,14 @@ verified = [
   # The shared ghost specs and lemmas (UTF-8 and UTF-16 over `Seq`, splices,
   # sorted disjoint spans, characters of UTF-8 bytes) the other proofs use.
   "opentide-spec",
+  # What a detection query means (specs/mir.md, RFC 0045 section 9): every
+  # definition ends, for every module, trace and environment (#4515).
+  "opentide-semantics",
+  # The detection MIR (#4515), in full: `read`: the JSON value a text writes is
+  # the one `opentide_semantics::grammar` defines, or a place where it is wrong.
+  "opentide-mir",
+  # What those proofs take as given of doubles: its functions are trusted.
+  "opentide-real",
   # `yara`, `text`: the escapers and templates that write what goes to
   # tenants (#2606); `node`, `node::locate`: YAML lines, spans and marks as
   # byte offsets (#2612); the crate root: byte offsets to LSP positions and
@@ -140,6 +148,7 @@ verified = [
   # `duration`: the Elastic and ISO 8601 duration arithmetic (#2607);
   # `falco`: the list expansion (#2608); `suggest`: the bag distance below
   # the edit distance, and the total tie order (#2609);
+  # `platform`: the platforms' identifiers are unique and round-trip (#2613);
   # `mask`: known secrets and whole-word identifiers masked out of text (every
   # covered byte, overlaps included; no secret left; whole words only);
   # `text_bound`: a text is within the 4 GiB bound exactly when its length is
@@ -191,7 +200,7 @@ verified = [
   "opentide-falco",
   # `tide::parts`: an assembled query's parts are disjoint and cover its text.
   "opentide-analysis",
-  # `platforms`: the registry's identifiers are unique and round-trip;
+  # `platforms`: the registry's rows are `PlatformId`'s variants, in order;
   # the platforms' windows and durations: total and saturating;
   # the alias-bomb budgets: a conversion and a block walk stop within BUDGET;
   # versions order by number and read back, and migration moves forward and ends;
@@ -227,7 +236,9 @@ verified = [
   "opentide-lsp",
   # `render::fit`: the job-summary cut is at most the limit, whole lines, every
   # `<details>` closed; `commands::result`/`envelope`: exit codes read back,
-  # a non-zero exit carries `error` and `failure`, the envelope's key order.
+  # a non-zero exit carries `error` and `failure`, the envelope's key order;
+  # `commands::deploy_send::verdict`: a completed deploy has no failed row;
+  # `commands::deploy_send::phases`: nothing is taken away after a failed phase.
   "opentide-cli",
 ]
 
@@ -798,7 +809,6 @@ baseline = [
   "crates/opentide-parse/src/debug.rs",
   "crates/opentide-parse/src/lib.rs",
   "crates/opentide-parse/src/memo.rs",
-  "crates/opentide-parse/src/parser.rs",
   "crates/opentide-schema/src/configuration/backtest.rs",
   "crates/opentide-schema/src/configuration/bundled.rs",
   "crates/opentide-schema/src/configuration/checks.rs",

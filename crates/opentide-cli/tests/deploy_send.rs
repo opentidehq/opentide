@@ -1516,6 +1516,7 @@ fn a_sentinel_technique_warning_reaches_the_run_once_per_rule() {
             debug: false,
             quiet: false,
             json_lines: true,
+            colour: opentide_cli::render::text::Colour::None,
         },
         sink,
         Redactor::new(Vec::new(), Vec::new()),
@@ -1972,6 +1973,7 @@ fn a_deploy_waits_while_another_holds_the_deployment_state() {
             debug: false,
             quiet: false,
             json_lines: true,
+            colour: opentide_cli::render::text::Colour::None,
         },
         sink,
         Redactor::new(Vec::new(), Vec::new()),
@@ -6919,6 +6921,7 @@ async fn graylog_empty_listing(server: &wiremock::MockServer) {
 const GRAYLOG_CREATED: &str = "65f1c0de2a3b4c5d6e7f8091";
 const GRAYLOG_LOST: &str = "65f1c0de2a3b4c5d6e7f0000";
 const GRAYLOG_KEPT: &str = "65f1c0de2a3b4c5d6e7f1111";
+const GRAYLOG_REMOVED: &str = "65f1c0de2a3b4c5d6e7f2222";
 const GRAYLOG_BROKEN: &str = "65f1c0de2a3b4c5d6e7f5000";
 const GRAYLOG_GONE: &str = "65f1c0de2a3b4c5d6e7f6000";
 
@@ -6995,7 +6998,7 @@ fn graylog_logs_records_and_forgets_as_it_deploys() {
                 "e.yaml",
                 removed,
                 graylog_block("REMOVED", "EventID:1"),
-                GRAYLOG_KEPT,
+                GRAYLOG_REMOVED,
             ),
             (
                 "f.yaml",
@@ -13875,6 +13878,7 @@ fn sysdig_a_pull_request_rename_keeps_the_rule_the_shard_binds() {
             debug: false,
             quiet: false,
             json_lines: true,
+            colour: opentide_cli::render::text::Colour::None,
         },
         sink,
         Redactor::new(Vec::new(), Vec::new()),
@@ -13962,6 +13966,7 @@ fn sysdig_a_pull_request_disable_of_a_renamed_rule_creates_nothing() {
                 debug: false,
                 quiet: false,
                 json_lines: true,
+                colour: opentide_cli::render::text::Colour::None,
             },
             sink,
             Redactor::new(Vec::new(), Vec::new()),
@@ -14162,6 +14167,7 @@ fn sysdig_a_pull_request_rename_taken_back_leaves_a_rule_another_change_holds() 
             debug: false,
             quiet: false,
             json_lines: true,
+            colour: opentide_cli::render::text::Colour::None,
         },
         sink,
         Redactor::new(Vec::new(), Vec::new()),
@@ -14752,6 +14758,7 @@ fn finish_the_merged_rename(
             debug: true,
             quiet: false,
             json_lines: true,
+            colour: opentide_cli::render::text::Colour::None,
         },
         sink,
         Redactor::new(Vec::new(), Vec::new()),
@@ -17570,6 +17577,7 @@ fn deploy_logged(ws: &Path, args: &Args, env: &Env, registry: &Registry) -> (Sen
             debug: false,
             quiet: false,
             json_lines: true,
+            colour: opentide_cli::render::text::Colour::None,
         },
         Arc::new(Mutex::new(captured.clone())),
         opentide_cli::redact::Redactor::new(Vec::new(), Vec::new()),

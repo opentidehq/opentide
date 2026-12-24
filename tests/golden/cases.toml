@@ -1431,7 +1431,7 @@ fixtures = ["tide-corpus"]
 
 [[case]]
 command = "validate query"
-variant = "live-unsupported-harfanglab"
+variant = "live-harfanglab"
 args = ["validate", "query", "--live", "--platform", "harfanglab"]
 fixtures = ["tide-corpus"]
 

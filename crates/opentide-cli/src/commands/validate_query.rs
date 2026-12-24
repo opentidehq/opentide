@@ -6,7 +6,7 @@
 //!
 //! `--live` is the command line's (`App::validate_query_live`): its usage
 //! errors ([`live_usage`]), then a platform whose tenants cannot check a
-//! query (CrowdStrike, HarfangLab, Sysdig) answers `supported: false`
+//! query (CrowdStrike, Bitdefender, Sysdig) answers `supported: false`
 //! ([`unsupported`], UC-4.2c, #832), and the others check on their tenants
 //! ([`super::validate_live`], UC-4.6, #979). A platform plugin's live check
 //! is [`plugin_live`]'s (UC-4.5, #835).

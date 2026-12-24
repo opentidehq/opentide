@@ -801,7 +801,12 @@ pub proof fn lemma_inserted(entries: Seq<(String, Json)>)
 }
 
 /// An insert of one key leaves every other key's value as it was.
-proof fn lemma_value_kept(members: Seq<(String, Json)>, key: String, value: Json, other: Seq<char>)
+pub proof fn lemma_value_kept(
+    members: Seq<(String, Json)>,
+    key: String,
+    value: Json,
+    other: Seq<char>,
+)
     requires
         unique_keys(members),
         other != key@,
