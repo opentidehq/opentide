@@ -173,6 +173,10 @@ The server answers a few requests of its own, for editor extensions and tools th
 
 Two notifications go with `opentide/catalog`: the client sends `opentide/didChangeWorkspace` (`{ documents?, objects?, removed?, visibility? }`) when the workspace it supplied on `initialize` changes, and the server sends `opentide/catalogChanged` (`{ root }`) when a folder's index changes after the client asked for its catalog. Their shapes are in the engine's [editor notes](https://github.com/opentidehq/opentide/blob/development/docs/engine/EDITORS.md#custom-rpcs).
 
+A workspace pull that carries a `partialResultToken` is sent the reports of a large workspace in parts, as files are ready (`$/progress`, each value `{ items }`), and is then answered with no items: the parts are the whole result. Without a token there is one answer.
+
+`initialize` may carry `initializationOptions.holdWorkspaceDiagnostics: true`, for a client that pulls the workspace again after every answer, as VS Code's client library does. A workspace pull with a `partialResultToken` is then not answered while nothing changed: `opentide lsp` looks again every two seconds, and answers when a report changed, when the client cancels it or pulls again, and before it shuts down. The client has to watch files (`workspace.didChangeWatchedFiles.dynamicRegistration`). It is off by default, since a client that pulls once and waits for the answer would wait for the next change. The WASI and browser builds always answer at once.
+
 `initialize` may also carry `initializationOptions.workspace`: `{ objects: [{ uuid, schema, name }], documents: [{ uri, text }], visibility }`. It is for clients without a filesystem to index, such as the engine in a browser worker; a document the editor opens replaces the one supplied with its UUID, and a folder's own files win over what is supplied.
 
 ### Configuration files

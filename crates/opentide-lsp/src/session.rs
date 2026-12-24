@@ -94,6 +94,19 @@ pub(crate) struct ClientCaps {
     pub inlay_hint_refresh: bool,
     pub code_lens_refresh: bool,
     pub workspace_folders: bool,
+    /// `initializationOptions.holdWorkspaceDiagnostics`: a workspace pull with
+    /// nothing new to say is answered once there is something. LSP has no
+    /// capability for it, and a client that pulls once and waits for the
+    /// answer (Zed's agent) must not be held, so the host asks.
+    pub hold_pulls: bool,
+}
+
+impl ClientCaps {
+    /// Whether a workspace pull may be held: not for a client that watches no
+    /// files, whose every pull reads the disk.
+    pub(crate) fn holds_pulls(&self) -> bool {
+        self.hold_pulls && self.watch_files
+    }
 }
 
 /// A workspace root: a workspace folder, or the `.opentide/` (or `objects/`)
@@ -613,6 +626,8 @@ pub(crate) struct AnsweredPull {
     pub previous: serde_json::Value,
     /// The result, as JSON.
     pub result: Vec<u8>,
+    /// Whether it told the client nothing it did not hold.
+    pub nothing_new: bool,
 }
 
 /// The workspace's parse of each object file, by [`path_key`]
@@ -647,6 +662,16 @@ struct DiskFile {
 }
 
 impl DiskFile {
+    /// Where `path`, this file's, leads under `root`: resolved once.
+    fn leads_to(&self, path: &str, root: &Root) -> &Path {
+        self.resolved.get_or_init(|| {
+            root.checks.try_borrow().map_or_else(
+                |_| PathBuf::from(path),
+                |checks| checks.resolve(Path::new(path)),
+            )
+        })
+    }
+
     fn new(path: String, text: String) -> Self {
         Self {
             path,
@@ -1210,6 +1235,8 @@ pub(crate) struct Session {
     /// How many workspace pulls were answered from [`answered_pull`](Self::answered_pull),
     /// for the tests (`opentide/__stats`).
     pub repeated_pulls: Cell<u64>,
+    /// How many times a workspace pull was held until something changes.
+    pub held_pulls: Cell<u64>,
     /// How many workspace pulls were answered from [`workspace_report`](Self::workspace_report),
     /// for the tests (`opentide/__stats`).
     pub workspace_report_hits: Cell<u64>,
@@ -2582,6 +2609,9 @@ impl Session {
     /// `only` names one file (its [`path_key`]): the entry of that file alone,
     /// made as the pull of the whole workspace makes it (a document pull of a
     /// file the editor has not opened), and no deployment state shard's.
+    ///
+    /// `ready` is given the entries of each batch of files once they are
+    /// made: a file's is then what the whole pull says of it.
     pub(crate) fn closed_entries(
         &self,
         root: usize,
@@ -2589,7 +2619,10 @@ impl Session {
         host: &dyn WorkspaceHost,
         build: &dyn Fn(&str, Vec<opentide_core::Diagnostic>) -> Option<ReportEntry>,
         only: Option<&str>,
+        ready: &mut dyn FnMut(&[ReportEntry]),
     ) -> Vec<ReportEntry> {
+        /// Files between two looks at the input: a few milliseconds' work.
+        const BATCH: usize = 64;
         let Some(r) = self.roots.get(root) else {
             return Vec::new();
         };
@@ -2627,58 +2660,60 @@ impl Session {
         } else {
             Some(disk.index_pending(&parses))
         };
-        if only.is_none()
-            && let Some(files) = files
-        {
-            self.analyse_closed(&disk, files, epoch, open, host, &parses);
-        }
-        for file in files.into_iter().flat_map(BTreeMap::values) {
-            self.files_visited.set(self.files_visited.get() + 1);
-            // A workspace pull may stop before any file, and go on later
-            // from what is kept (the findings of every object, each file's
-            // analysis); a document's own pull (`only`) never stops.
-            if only.is_none() && self.should_yield() {
-                break;
+        let files: Vec<(&String, &DiskFile)> = files.into_iter().flatten().collect();
+        let shared = std::cell::OnceCell::new();
+        'files: for batch in files.chunks(BATCH) {
+            if only.is_none() {
+                self.analyse_closed(&disk, batch, epoch, open, &parses, &|| {
+                    Arc::clone(shared.get_or_init(|| Arc::new(ClosedHost::of(host))))
+                });
             }
-            let Some(object) = file.entry() else {
-                continue;
-            };
-            let path = object.path.as_str();
-            if open.contains(&path_key(path)) || only.is_some_and(|only| path_key(path) != only) {
-                continue;
-            }
-            let key = file.resolved.get_or_init(|| {
-                r.checks.try_borrow().map_or_else(
-                    |_| PathBuf::from(path),
-                    |checks| checks.resolve(Path::new(path)),
-                )
-            });
-            let stamp = r
-                .checks
-                .try_borrow()
-                .map_or(0, |checks| checks.stamp_of(key));
-            let kept = keeps.then(|| file.kept_entry(epoch, stamp)).flatten();
-            if let Some(entry) = kept {
+            let made = entries.len();
+            for (_, file) in batch {
+                self.files_visited.set(self.files_visited.get() + 1);
+                // A workspace pull may stop before any file, and go on later
+                // from what is kept (the findings of every object, each file's
+                // analysis); a document's own pull (`only`) never stops.
+                if only.is_none() && self.should_yield() {
+                    break 'files;
+                }
+                let Some(object) = file.entry() else {
+                    continue;
+                };
+                let path = object.path.as_str();
+                if open.contains(&path_key(path)) || only.is_some_and(|only| path_key(path) != only)
+                {
+                    continue;
+                }
+                let key = file.leads_to(path, r);
+                let stamp = r
+                    .checks
+                    .try_borrow()
+                    .map_or(0, |checks| checks.stamp_of(key));
+                let kept = keeps.then(|| file.kept_entry(epoch, stamp)).flatten();
+                if let Some(entry) = kept {
+                    entries.push(entry);
+                    continue;
+                }
+                let analysis = self.closed_analysis(root, path, &file.text, host);
+                let diagnostics = object_diagnostics(&file.text, found.get(key), &analysis);
+                // A duplicate's finding points at the other file's lines: not kept.
+                let stable = !diagnostics
+                    .iter()
+                    .any(|d| d.code == opentide_analysis::codes::DUPLICATE_ID);
+                let Some(entry) = build(path, diagnostics) else {
+                    continue;
+                };
+                if keeps && stable {
+                    *file
+                        .reported
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some((epoch, stamp, Arc::clone(&entry)));
+                }
                 entries.push(entry);
-                continue;
             }
-            let analysis = self.closed_analysis(root, path, &file.text, host);
-            let diagnostics = object_diagnostics(&file.text, found.get(key), &analysis);
-            // A duplicate's finding points at the other file's lines: not kept.
-            let stable = !diagnostics
-                .iter()
-                .any(|d| d.code == opentide_analysis::codes::DUPLICATE_ID);
-            let Some(entry) = build(path, diagnostics) else {
-                continue;
-            };
-            if keeps && stable {
-                *file
-                    .reported
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                    Some((epoch, stamp, Arc::clone(&entry)));
-            }
-            entries.push(entry);
+            ready(entries.get(made..).unwrap_or_default());
         }
         if keeps && only.is_none() && !reused && !self.has_yielded() {
             Self::remember_closed(r, &disk, epoch, open, &entries);
@@ -2703,26 +2738,23 @@ impl Session {
 
     /// Makes and keeps the analysis of each closed file of `files` that has
     /// none for `epoch`, on every core and from the workspace's parse of it
-    /// (`parses`): after a start, or a change of the
-    /// configuration, most of what a workspace pull costs. It stops between
-    /// two batches when the pull is to yield, and what it kept is not made
-    /// again. A client that does not watch files has nothing kept for it:
-    /// its files are analysed as the pull visits them.
+    /// (`parses`): after a start, or a change of the configuration, most of
+    /// what a workspace pull costs. None when the pull is to yield. A client
+    /// that does not watch files has nothing kept for it: its files are
+    /// analysed as the pull visits them.
     fn analyse_closed(
         &self,
         disk: &DiskObjects,
-        files: &BTreeMap<String, DiskFile>,
+        files: &[(&String, &DiskFile)],
         epoch: u64,
         open: &BTreeSet<String>,
-        host: &dyn WorkspaceHost,
         parses: &dyn Fn() -> Arc<Parses>,
+        host: &dyn Fn() -> Arc<ClosedHost>,
     ) {
-        /// Files between two looks at the input: a few milliseconds' work.
-        const BATCH: usize = 64;
         if !self.caps.watch_files {
             return;
         }
-        let pending: Vec<(&String, &DiskFile)> = files
+        let pending: Vec<&(&String, &DiskFile)> = files
             .iter()
             .filter(|(_, file)| {
                 file.entry()
@@ -2730,25 +2762,19 @@ impl Session {
                     && file.cached_analysis(epoch).is_none()
             })
             .collect();
-        if pending.len() < 2 {
+        if pending.is_empty() || self.should_yield() {
             return;
         }
-        let _span = crate::timing::Span::new("workspace/diagnostic: analyses");
-        let shared = ClosedHost::of(host);
+        let host = host();
         let parses = parses();
-        for batch in pending.chunks(BATCH) {
-            if self.should_yield() {
-                return;
-            }
-            batch.par_iter().for_each(|(key, file)| {
-                let document = file.parse_of(parses.get(*key), &disk.parsed_here);
-                let found = tide_diagnostics(&shared, &file.text, document.map(Arc::as_ref));
-                file.keep_analysis(epoch, Arc::new(found));
-            });
-            let analysed = u64::try_from(batch.len()).unwrap_or(u64::MAX);
-            self.closed_analyses
-                .set(self.closed_analyses.get().saturating_add(analysed));
-        }
+        pending.par_iter().for_each(|(key, file)| {
+            let document = file.parse_of(parses.get(*key), &disk.parsed_here);
+            let found = tide_diagnostics(&*host, &file.text, document.map(Arc::as_ref));
+            file.keep_analysis(epoch, Arc::new(found));
+        });
+        let analysed = u64::try_from(pending.len()).unwrap_or(u64::MAX);
+        self.closed_analyses
+            .set(self.closed_analyses.get().saturating_add(analysed));
     }
 
     /// Keep `entries`, a complete pull's closed files, with what they were

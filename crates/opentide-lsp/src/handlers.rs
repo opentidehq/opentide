@@ -4,6 +4,7 @@
 //! columns) become byte offsets here, once, before any engine sees them
 //! (P1.5).
 
+use crate::protocol::PullParts;
 use crate::reply::Reply;
 use crate::server::{host_info, path_to_uri_value};
 use crate::session::{Document, Root, ScopeKind, Session, SessionHost, path_key};
@@ -338,18 +339,27 @@ impl Dispatcher<'_> {
 const PREVIOUS_RESULT_IDS: &str = "previousResultIds";
 
 /// Answer one request.
-pub(crate) fn request(session: &mut Session, request: &Request) -> Reply {
+///
+/// `parts`: where a workspace pull may send what is ready before its answer.
+pub(crate) fn request(
+    session: &mut Session,
+    request: &Request,
+    mut parts: Option<&mut PullParts<'_>>,
+) -> Reply {
     if request.method != <WorkspacePull as lsp::request::Request>::METHOD {
-        return dispatch(session, request);
+        return dispatch(session, request, None);
     }
-    if let Some(reply) = repeated_pull(session, request) {
+    // A pull that sent parts tells the client more than its ids do.
+    let whole = parts.as_ref().is_none_or(|parts| parts.sent.is_empty());
+    if whole && let Some(reply) = repeated_pull(session, request, parts.as_deref_mut()) {
         return reply;
     }
     let hits = session.workspace_report_hits.get();
-    let reply = dispatch(session, request);
+    let reply = dispatch(session, request, parts.as_deref_mut());
     // Kept once the report itself is: a pull after a change is answered with
     // other ids, and is not repeated.
-    if session.workspace_report_hits.get() > hits
+    if whole
+        && session.workspace_report_hits.get() > hits
         && let Ok(result) = &reply.result
         && let Some(previous) = request.params.get(PREVIOUS_RESULT_IDS)
     {
@@ -357,6 +367,7 @@ pub(crate) fn request(session: &mut Session, request: &Request) -> Reply {
             key: session.state_key(),
             previous: previous.clone(),
             result: result.clone(),
+            nothing_new: parts.is_some_and(|parts| parts.nothing_new),
         });
     }
     reply
@@ -364,7 +375,11 @@ pub(crate) fn request(session: &mut Session, request: &Request) -> Reply {
 
 /// The answer to a workspace pull that asks what the last one did, of a
 /// workspace that did not change.
-fn repeated_pull(session: &Session, request: &Request) -> Option<Reply> {
+fn repeated_pull(
+    session: &Session,
+    request: &Request,
+    parts: Option<&mut PullParts<'_>>,
+) -> Option<Reply> {
     if !session.caps.watch_files || session.answered_pull.borrow().is_none() {
         return None;
     }
@@ -381,6 +396,9 @@ fn repeated_pull(session: &Session, request: &Request) -> Option<Reply> {
     session.repeated_pulls.set(session.repeated_pulls.get() + 1);
     let hits = &session.workspace_report_hits;
     hits.set(hits.get() + 1);
+    if let Some(parts) = parts {
+        parts.nothing_new = answered.nothing_new;
+    }
     Some(Reply {
         id: request.id.clone(),
         result: Ok(answered.result.clone()),
@@ -388,7 +406,7 @@ fn repeated_pull(session: &Session, request: &Request) -> Option<Reply> {
 }
 
 /// [`request`], by the handler of its method.
-fn dispatch(session: &mut Session, request: &Request) -> Reply {
+fn dispatch(session: &mut Session, request: &Request, parts: Option<&mut PullParts<'_>>) -> Reply {
     // `allow`, not `expect`: clippy's glob-import lints never fulfil an expectation.
     #[allow(
         clippy::wildcard_imports,
@@ -437,7 +455,7 @@ fn dispatch(session: &mut Session, request: &Request) -> Reply {
         .on_refusable::<DocumentDiagnosticRequest>(|s, p| {
             handle_pull_diagnostics(s, p).map_err(Refusal::Retrigger)
         })
-        .on::<WorkspacePull>(handle_workspace_diagnostics)
+        .on::<WorkspacePull>(|s, p| handle_workspace_diagnostics(s, p, parts))
         .on::<CodeActionRequest>(handle_code_action)
         .on::<FoldingRangeRequest>(handle_folding)
         .on::<PrepareRenameRequest>(handle_prepare_rename)
@@ -534,6 +552,7 @@ fn debug_stats(s: &Session) -> Value {
         "closedAnalyses": s.closed_analyses.get(),
         "workspaceReportHits": s.workspace_report_hits.get(),
         "repeatedPulls": s.repeated_pulls.get(),
+        "heldPulls": s.held_pulls.get(),
         "filesVisited": s.files_visited.get(),
         "pullYields": s.pull_yields.get(),
         "validateStops": s.validate_stops(),
@@ -580,6 +599,10 @@ fn read_caps(caps: &lsp::ClientCapabilities, raw: &Value) -> crate::session::Cli
             .unwrap_or(false)
     });
     crate::session::ClientCaps {
+        hold_pulls: raw
+            .pointer("/initializationOptions/holdWorkspaceDiagnostics")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         watch_files: workspace
             .and_then(|w| w.did_change_watched_files.as_ref())
             .and_then(|w| w.dynamic_registration)
@@ -1536,7 +1559,7 @@ fn pulled_diagnostics(
         let id = result_id(&found);
         Some(Arc::new((file_uri(path)?, id, found)))
     };
-    let mut entries = session.closed_entries(root, &open, &host, &build, Some(&key));
+    let mut entries = session.closed_entries(root, &open, &host, &build, Some(&key), &mut |_| {});
     entries.extend(session.closed_falco_entries(root, &open, &build, Some(&key)));
     let Some(entry) = entries.first() else {
         return Err(format!(
@@ -1594,12 +1617,16 @@ fn handle_pull_diagnostics(
 }
 
 /// The object files no editor has open, with what their analysis finds:
-/// a `duplicate_id` or `invalid_ref` in a file nobody opened (P3.6).
+/// a `duplicate_id` or `invalid_ref` in a file nobody opened (P3.6). With
+/// `parts`, the reports of the files that are ready are sent as the others are
+/// made, [`PART`] at a time; LSP then wants the answer itself empty, so what
+/// is left goes in a last part.
 fn handle_workspace_diagnostics(
     session: &mut Session,
     params: WorkspacePullParams,
+    mut parts: Option<&mut PullParts<'_>>,
 ) -> lsp::WorkspaceDiagnosticReportResult {
-    let previous: HashMap<String, String> = params
+    let mut previous: HashMap<String, String> = params
         .previous_result_ids
         .into_iter()
         .map(|p| (p.uri, p.value))
@@ -1647,7 +1674,12 @@ fn handle_workspace_diagnostics(
             entries
         }
         None => {
-            let entries = Arc::new(workspace_report(session));
+            let mut ready = Vec::new();
+            let entries = Arc::new(workspace_report(session, &mut |entries| {
+                if let Some(parts) = parts.as_deref_mut() {
+                    send_ready(parts, &previous, &mut ready, entries);
+                }
+            }));
             if session.has_yielded() {
                 // Part of the files: nothing is kept of the report itself.
                 return unsent();
@@ -1658,10 +1690,16 @@ fn handle_workspace_diagnostics(
             entries
         }
     };
+    // What the parts said stands for what the client held: a file they
+    // reported is left out, unless it is another report now.
+    let sent = parts.as_ref().map(|parts| parts.sent.clone());
+    let sent = sent.unwrap_or_default();
+    previous.extend(sent.iter().map(|(uri, id)| (uri.clone(), id.clone())));
     let mut items: Vec<lsp::WorkspaceDocumentDiagnosticReport> = entries
         .iter()
+        .filter(|entry| sent.get(entry.0.as_str()) != Some(&entry.1))
         .map(|entry| {
-            let (uri, id, found) = &**entry;
+            let (uri, id, _) = &**entry;
             if previous.get(uri.as_str()) == Some(id) {
                 lsp::WorkspaceDocumentDiagnosticReport::Unchanged(
                     lsp::WorkspaceUnchangedDocumentDiagnosticReport {
@@ -1674,21 +1712,67 @@ fn handle_workspace_diagnostics(
                     },
                 )
             } else {
-                lsp::WorkspaceDocumentDiagnosticReport::Full(
-                    lsp::WorkspaceFullDocumentDiagnosticReport {
-                        uri: uri.clone(),
-                        version: None,
-                        full_document_diagnostic_report: lsp::FullDocumentDiagnosticReport {
-                            result_id: Some(id.clone()),
-                            items: found.clone(),
-                        },
-                    },
-                )
+                full_report(entry)
             }
         })
         .collect();
     items.extend(cleared(session, &previous, &entries));
+    if let Some(parts) = parts {
+        if !sent.is_empty() {
+            if !items.is_empty() {
+                parts.send(items, []);
+            }
+            return unsent();
+        }
+        parts.nothing_new = items
+            .iter()
+            .all(|item| matches!(item, lsp::WorkspaceDocumentDiagnosticReport::Unchanged(_)));
+    }
     lsp::WorkspaceDiagnosticReportResult::Report(lsp::WorkspaceDiagnosticReport { items })
+}
+
+/// How many files a part of a workspace pull's answer reports: enough that a
+/// small workspace is answered at once, few enough that the first part of a
+/// large one comes soon.
+const PART: usize = 500;
+
+/// Add to `ready` what `entries` tell a client that holds `previous` and what
+/// `parts` sent, and send it once it makes a [`PART`].
+fn send_ready(
+    parts: &mut PullParts<'_>,
+    previous: &HashMap<String, String>,
+    ready: &mut Vec<crate::session::ReportEntry>,
+    entries: &[crate::session::ReportEntry],
+) {
+    ready.extend(
+        entries
+            .iter()
+            .filter(|entry| {
+                let uri = entry.0.as_str();
+                parts.sent.get(uri).or_else(|| previous.get(uri)) != Some(&entry.1)
+            })
+            .cloned(),
+    );
+    if ready.len() >= PART {
+        let reports = ready.iter().map(full_report).collect();
+        let ids = ready
+            .drain(..)
+            .map(|entry| (entry.0.as_str().to_owned(), entry.1.clone()));
+        parts.send(reports, ids);
+    }
+}
+
+/// The whole report of a file.
+fn full_report(entry: &crate::session::ReportEntry) -> lsp::WorkspaceDocumentDiagnosticReport {
+    let (uri, id, found) = &**entry;
+    lsp::WorkspaceDocumentDiagnosticReport::Full(lsp::WorkspaceFullDocumentDiagnosticReport {
+        uri: uri.clone(),
+        version: None,
+        full_document_diagnostic_report: lsp::FullDocumentDiagnosticReport {
+            result_id: Some(id.clone()),
+            items: found.clone(),
+        },
+    })
 }
 
 /// An empty report for each closed file the client holds a report of
@@ -1749,8 +1833,12 @@ fn report_uri(report: &lsp::WorkspaceDocumentDiagnosticReport) -> &str {
 
 /// What the pull reports for each closed object file, in the order of the
 /// roots and their files: the workspace's findings and the engine's analysis,
-/// as the client takes them.
-fn workspace_report(session: &Session) -> Vec<crate::session::ReportEntry> {
+/// as the client takes them. `ready` is given each file's as it is made, in
+/// batches.
+fn workspace_report(
+    session: &Session,
+    ready: &mut dyn FnMut(&[crate::session::ReportEntry]),
+) -> Vec<crate::session::ReportEntry> {
     let open: BTreeSet<String> = session
         .docs
         .keys()
@@ -1773,7 +1861,7 @@ fn workspace_report(session: &Session) -> Vec<crate::session::ReportEntry> {
             let id = result_id(&found);
             Some(Arc::new((uri, id, found)))
         };
-        entries.extend(session.closed_entries(root, &open, &host, &build, None));
+        entries.extend(session.closed_entries(root, &open, &host, &build, None, ready));
         entries.extend(session.closed_falco_entries(root, &open, &build, None));
     }
     entries
