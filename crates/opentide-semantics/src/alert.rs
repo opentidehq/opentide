@@ -15,7 +15,7 @@ use crate::keys::*;
 use crate::meaning::*;
 #[cfg(verus_keep_ghost)]
 use crate::module::entry;
-use crate::module::{Alert as Rule, Dedup, Module, Schedule};
+use crate::module::{Alert as Rule, Dedup, Keyed, Module, Schedule};
 #[cfg(verus_keep_ghost)]
 use crate::nodes::named;
 #[cfg(verus_keep_ghost)]
@@ -250,9 +250,39 @@ pub open spec fn alert_scope(run: RunId, n: nat, row: Record) -> Scope {
     Scope { row, ..Scope::empty(Site { run, way: seq![Crumb::Part(n)] }) }
 }
 
+/// What the alert's own terms make of a `drop`: they "have no row of a plan to
+/// drop, so one that a `drop` stops is `missing`, and the alert stays".
+pub open spec fn undropped(of: Fate<Value>) -> Fate<Value> {
+    match of {
+        Err(Stop::Row) => Ok(Value::Missing),
+        of => of,
+    }
+}
+
+/// A term that nothing drops.
+pub open spec fn stays(of: Reads) -> Reads {
+    |at: Scope| undropped(of(at))
+}
+
+/// Terms that nothing drops.
+pub open spec fn all_stay(of: Seq<Reads>) -> Seq<Reads> {
+    of.map_values(|f: Reads| stays(f))
+}
+
+/// An order whose terms nothing drops.
+pub open spec fn order_stays(of: Seq<By>) -> Seq<By> {
+    of.map_values(|b: By| By { term: stays(b.term), ..b })
+}
+
+/// The world of the run that raised an alert: "what a later run compares with
+/// is what these terms gave in the run that raised the alert".
+pub open spec fn found_in(w: World, r: Raised) -> World {
+    world(w.module, w.env, r.run)
+}
+
 /// What an alert's rows give for some terms.
 pub open spec fn alert_key(w: World, of: Seq<crate::module::Term>, rows: Table) -> Fate<Seq<Key>> {
-    match terms(w, of, alert_scope(w.run.id, 0, first_row(rows))) {
+    match read_all(all_stay(reads(w, of)), alert_scope(w.run.id, 0, first_row(rows))) {
         Ok(values) => Ok(as_keys(values)),
         Err(stop) => Err(stop),
     }
@@ -272,13 +302,26 @@ pub open spec fn consumed(
             &&& is_read(w.module, last.source)
             &&& behind((#[trigger] raised[i]).rows).contains(last.id)
             &&& v.time <= last.time
-            &&& alert_key(w, per, raised[i].rows) is Ok
-            &&& alert_key(w, per, raised[i].rows) == alert_key(
-                w,
-                per,
-                seq![Tuple { row: crate::nodes::event_row(v), behind: Set::empty() }],
-            )
+            &&& alert_key(found_in(w, raised[i]), per, raised[i].rows) is Ok
+            &&& alert_key(found_in(w, raised[i]), per, raised[i].rows) == event_key(w, per, v)
         }
+}
+
+/// What an event gives for the terms of `consumes`.
+pub open spec fn event_key(w: World, per: Seq<crate::module::Term>, v: Event) -> Fate<Seq<Key>> {
+    alert_key(w, per, seq![Tuple { row: crate::nodes::event_row(v), behind: Set::empty() }])
+}
+
+/// What `consumes` reads of the events: of "each event the run could read,
+/// once the rule has raised an alert".
+pub open spec fn event_keys(w: World, rule: Rule, raised: Seq<Raised>) -> Fate<Seq<Seq<Key>>> {
+    match rule.consumes {
+        Some(per) if raised.len() > 0 => {
+            let read = w.run.events.filter(|v: Event| is_read(w.module, v.source));
+            each(read.len(), |i: int| event_key(w, per, read[i]))
+        },
+        _ => Ok(Seq::empty()),
+    }
 }
 
 /// The run without the events consumed.
@@ -376,16 +419,45 @@ pub open spec fn found(w: World, rule: Rule, rows: Table) -> Fate<Seq<Table>> {
     }
 }
 
-/// Whether two alerts are the same for `dedup`.
-pub open spec fn same_alert(w: World, dedup: Dedup, a: Table, b: Table) -> bool {
+/// Whether an alert is the same for `dedup` as an earlier one, `a`, of the run
+/// of `u`.
+pub open spec fn same_alert(u: World, w: World, dedup: Dedup, a: Table, b: Table) -> bool {
     match dedup {
         Dedup::SameEvents(_) => behind(a) == behind(b),
-        Dedup::SameValues(of, _) | Dedup::Joins(_, _, of) => alert_key(w, of, a) is Ok && alert_key(
-            w,
+        Dedup::SameValues(of, _) | Dedup::Joins(_, _, of) => alert_key(u, of, a) is Ok && alert_key(
+            u,
             of,
             a,
         ) == alert_key(w, of, b),
     }
+}
+
+/// `dedup`, `suppression` and `consumes` read their terms "for each alert a
+/// run finds and each that waited for it, before any of them acts", and one
+/// that fails fails the run.
+pub open spec fn has_keys(w: World, rule: Rule, rows: Table) -> Fate<()> {
+    let by_dedup = match rule.dedup {
+        Some(Dedup::SameValues(of, _)) | Some(Dedup::Joins(_, _, of)) => alert_key(w, of, rows),
+        _ => Ok(Seq::empty()),
+    };
+    let by_suppression = match rule.suppression {
+        Some((_, by, false)) => suppressed_by(w, keyed(w, by), rows),
+        // "A `suppression` of notifications reads none."
+        _ => Ok(Seq::empty()),
+    };
+    let by_consumes = match rule.consumes {
+        Some(per) => alert_key(w, per, rows),
+        None => Ok(Seq::empty()),
+    };
+    match (by_dedup, by_suppression, by_consumes) {
+        (Err(stop), _, _) | (Ok(_), Err(stop), _) | (Ok(_), Ok(_), Err(stop)) => Err(stop),
+        _ => Ok(()),
+    }
+}
+
+/// The same of some alerts.
+pub open spec fn all_keyed(w: World, rule: Rule, all: Seq<Table>) -> Fate<Seq<()>> {
+    each(all.len(), |i: int| has_keys(w, rule, all[i]))
 }
 
 /// The alerts that are none again: "an alert with the same events, or values,
@@ -403,10 +475,15 @@ pub open spec fn fresh(w: World, dedup: Dedup, raised: Seq<Raised>, now: Seq<Tab
         };
         let again = {
             ||| exists|i: int|
-                0 <= i < before.len() && same_alert(w, dedup, #[trigger] before[i], last)
+                0 <= i < before.len() && same_alert(w, w, dedup, #[trigger] before[i], last)
             ||| !(dedup is Joins) && exists|i: int|
-                0 <= i < raised.len() && same_alert(w, dedup, (#[trigger] raised[i]).rows, last)
-                    && !raised[i].more && (limit matches Some(limit) ==> w.run.now < raised[i].at
+                0 <= i < raised.len() && same_alert(
+                    found_in(w, #[trigger] raised[i]),
+                    w,
+                    dedup,
+                    raised[i].rows,
+                    last,
+                ) && !raised[i].more && (limit matches Some(limit) ==> w.run.now < raised[i].at
                     + limit)
         };
         if again {
@@ -501,12 +578,13 @@ pub open spec fn deduplicated(w: World, rule: Rule, h: History, now: Seq<Table>)
 /// The keys a suppression knows an alert by; none for one that is not raised
 /// at all.
 pub open spec fn suppressed_by(w: World, by: KeyedBy, rows: Table) -> Fate<Seq<RowKey>> {
-    row_keys(by, alert_scope(w.run.id, 2, first_row(rows)))
+    row_keys(KeyedBy { terms: all_stay(by.terms), ..by }, alert_scope(w.run.id, 2, first_row(rows)))
 }
 
-/// Whether two alerts share a suppression key.
-pub open spec fn alike(w: World, by: KeyedBy, a: Table, b: Table) -> bool {
-    match (suppressed_by(w, by, a), suppressed_by(w, by, b)) {
+/// Whether an alert shares a suppression key with an earlier one, `a`, of the
+/// run of `u`.
+pub open spec fn alike(u: World, w: World, by: Keyed, a: Table, b: Table) -> bool {
+    match (suppressed_by(u, keyed(u, by), a), suppressed_by(w, keyed(w, by), b)) {
         (Ok(a), Ok(b)) => crate::nodes::share(a, b),
         _ => false,
     }
@@ -519,7 +597,7 @@ pub open spec fn alike(w: World, by: KeyedBy, a: Table, b: Table) -> bool {
 /// alert never extends it."
 pub open spec fn unsuppressed(
     w: World,
-    by: KeyedBy,
+    by: Keyed,
     length: int,
     raised: Seq<Raised>,
     now: Seq<Table>,
@@ -533,15 +611,16 @@ pub open spec fn unsuppressed(
         let held = {
             ||| exists|i: int|
                 0 <= i < raised.len() && w.run.now < (#[trigger] raised[i]).at + length && alike(
+                    found_in(w, raised[i]),
                     w,
                     by,
                     raised[i].rows,
                     last,
                 )
             ||| by.terms.len() > 0 && exists|i: int|
-                0 <= i < before.len() && alike(w, by, #[trigger] before[i], last)
+                0 <= i < before.len() && alike(w, w, by, #[trigger] before[i], last)
         };
-        if held || suppressed_by(w, by, last) == Ok::<Seq<RowKey>, Stop>(Seq::empty()) {
+        if held || suppressed_by(w, keyed(w, by), last) == Ok::<Seq<RowKey>, Stop>(Seq::empty()) {
             before
         } else {
             before.push(last)
@@ -552,13 +631,7 @@ pub open spec fn unsuppressed(
 /// The same for a rule: `notification` holds back no alert.
 pub open spec fn let_through(w: World, rule: Rule, h: History, now: Seq<Table>) -> Seq<Table> {
     match rule.suppression {
-        Some((length, by, false)) => unsuppressed(
-            w,
-            keyed(w, by),
-            taken(w.env, length),
-            h.raised,
-            now,
-        ),
+        Some((length, by, false)) => unsuppressed(w, by, taken(w.env, length), h.raised, now),
         _ => now,
     }
 }
@@ -596,7 +669,7 @@ pub open spec fn capped(w: World, rule: Rule, h: History, now: Seq<Table>) -> Fa
                 );
                 // With no `order`, "the engine picks".
                 let order = match cap.order {
-                    Some(order) => ordering(w, order),
+                    Some(order) => order_stays(ordering(w, order)),
                     None => Seq::empty(),
                 };
                 match ordered(
@@ -609,7 +682,6 @@ pub open spec fn capped(w: World, rule: Rule, h: History, now: Seq<Table>) -> Fa
                     Err(stop) => Err(stop),
                     Ok(rows) => {
                         let all = rows.map_values(|p: Placed| now[p.row]);
-                        // A box in `order` may have dropped some.
                         let left = if left <= all.len() {
                             left as int
                         } else {
@@ -710,11 +782,10 @@ pub open spec fn left_after(
     w: World,
     rule: Rule,
     h: History,
-    run: Run,
     capped: (Seq<(Table, bool)>, Seq<Table>),
     open: Seq<Opened>,
 ) -> History {
-    let raised = |rows: Table, more: bool| Raised { run, at: run.now, rows, more };
+    let raised = |rows: Table, more: bool| Raised { run: w.run, at: w.run.now, rows, more };
     let after = History {
         raised: h.raised + capped.0.map_values(|o: (Table, bool)| raised(o.0, o.1)),
         waiting: capped.1.map_values(|rows: Table| raised(rows, false)),
@@ -728,8 +799,14 @@ pub open spec fn left_after(
 /// What one run adds: "the parts act in this order: `consumes`, `unit` and
 /// `trigger`, `dedup`, `suppression`, `cap`, `guardrails`".
 pub open spec fn ran(w: World, rule: Rule, h: History) -> Fate<History> {
-    let run = w.run;
-    let w = unconsumed(w, rule, h.raised);
+    match event_keys(w, rule, h.raised) {
+        Err(stop) => Err(stop),
+        Ok(_) => ran_on(unconsumed(w, rule, h.raised), rule, h),
+    }
+}
+
+/// The same, on the events that are not consumed.
+pub open spec fn ran_on(w: World, rule: Rule, h: History) -> Fate<History> {
     match rows_of(w.module, entry(), w.env, w.run) {
         Err(stop) => Err(stop),
         Ok(rows) => match if is_active(rule, w.run.now) {
@@ -738,19 +815,25 @@ pub open spec fn ran(w: World, rule: Rule, h: History) -> Fate<History> {
             Ok(Seq::empty())
         } {
             Err(stop) => Err(stop),
-            Ok(now) => match deduplicated(w, rule, h, now) {
-                Err(stop) => Err(stop),
-                Ok((open, now)) => {
-                    // "An alert carried to a later run by a per-run cap passes
-                    // that run's suppression like any other."
-                    let all = h.waiting.map_values(|r: Raised| r.rows) + now;
-                    match capped(w, rule, h, let_through(w, rule, h, all)) {
-                        Err(stop) => Err(stop),
-                        Ok((out, waiting)) => {
-                            Ok(left_after(w, rule, h, run, (out, waiting), open))
-                        },
-                    }
-                },
+            Ok(now) => raising(w, rule, h, now),
+        },
+    }
+}
+
+/// What the parts make of the alerts a run finds.
+pub open spec fn raising(w: World, rule: Rule, h: History, now: Seq<Table>) -> Fate<History> {
+    let waited = h.waiting.map_values(|r: Raised| r.rows);
+    match all_keyed(w, rule, waited + now) {
+        Err(stop) => Err(stop),
+        Ok(_) => match deduplicated(w, rule, h, now) {
+            Err(stop) => Err(stop),
+            Ok((open, now)) => {
+                // "An alert carried to a later run by a per-run cap passes
+                // that run's suppression like any other."
+                match capped(w, rule, h, let_through(w, rule, h, waited + now)) {
+                    Err(stop) => Err(stop),
+                    Ok(out) => Ok(left_after(w, rule, h, out, open)),
+                }
             },
         },
     }
@@ -783,7 +866,8 @@ pub open spec fn history(m: Module, rule: Rule, e: Env, all: Seq<Run>, n: nat) -
     }
 }
 
-/// What a payload's term reads of a row; `missing` where it can't.
+/// What a payload's term reads of a row. "`payload` says what an alert shows
+/// and not whether there is one, so a term that fails there is `missing`."
 pub open spec fn carried_of(w: World, x: crate::module::Term, i: nat, row: Record) -> Value {
     match term(w, x, alert_scope(w.run.id, 4, Seq::empty()).on(i, row)) {
         Ok(v) => v,

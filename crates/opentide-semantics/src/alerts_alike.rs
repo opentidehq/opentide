@@ -404,23 +404,20 @@ proof fn consumed_too(
         r.len() == q.len(),
         forall|i: int|
             0 <= i < r.len() ==> behind((#[trigger] r[i]).rows) == behind(q[i].rows) && alert_key(
-                w,
+                found_in(w, r[i]),
                 per,
                 r[i].rows,
-            ) == alert_key(v, per, q[i].rows),
+            ) == alert_key(found_in(v, q[i]), per, q[i].rows),
         x.time == y.time,
-        alert_key(w, per, seq![Tuple { row: event_row(x), behind: Set::empty() }]) == alert_key(
-            v,
-            per,
-            seq![Tuple { row: event_row(y), behind: Set::empty() }],
-        ),
+        event_key(w, per, x) == event_key(v, per, y),
         consumed(w, per, r, x),
     ensures
         consumed(v, per, q, y),
 {
     hide(alert_key);
+    hide(event_key);
+    hide(found_in);
     hide(behind);
-    hide(event_row);
     hide(is_read);
     let read = |v: Event| is_read(w.module, v.source);
     let (i, j) = choose|i: int, j: int|
@@ -429,12 +426,8 @@ proof fn consumed_too(
             &&& is_read(w.module, last.source)
             &&& behind((#[trigger] r[i]).rows).contains(last.id)
             &&& x.time <= last.time
-            &&& alert_key(w, per, r[i].rows) is Ok
-            &&& alert_key(w, per, r[i].rows) == alert_key(
-                w,
-                per,
-                seq![Tuple { row: event_row(x), behind: Set::empty() }],
-            )
+            &&& alert_key(found_in(w, r[i]), per, r[i].rows) is Ok
+            &&& alert_key(found_in(w, r[i]), per, r[i].rows) == event_key(w, per, x)
         };
     let last = w.run.events[j];
     let (a, b) = (read_of(w.module, w.run.events), read_of(v.module, v.run.events));
@@ -446,6 +439,64 @@ proof fn consumed_too(
     assert(a[k].id == b[k].id);
     assert(behind(q[i].rows) == behind(r[i].rows));
     assert(v.run.events[l].id == last.id);
+}
+
+/// What one event gives for the terms of `consumes`.
+proof fn event_key_near(w: World, v: World, per: Seq<Term>, x: Event, y: Event, most: Asks)
+    requires
+        events_same(x, y, most),
+        settled(w, v, some_terms(per), own_of(some_terms(per), None)),
+        own_of(some_terms(per), None).within(most(x.source)),
+    ensures
+        event_key(w, per, x) == event_key(v, per, y),
+{
+    hide(near);
+    hide(settled);
+    hide(alert_key);
+    hide(own_of);
+    hide(event_row);
+    let own = own_of(some_terms(per), None);
+    lemma_fewer(event_row(x), event_row(y), most(x.source), own);
+    let one = |v: Event| seq![Tuple { row: event_row(v), behind: Set::<Text>::empty() }];
+    assert(tables_near(one(x), one(y), own));
+    alert_key_near(w, v, per, own, one(x), one(y));
+}
+
+/// And all of them.
+proof fn event_keys_near(
+    m: Module,
+    w: World,
+    v: World,
+    rule: Rule,
+    r: Seq<Raised>,
+    q: Seq<Raised>,
+    most: Asks,
+)
+    requires
+        worlds_alike(m, w, v, most),
+        r.len() == q.len(),
+        rule.consumes matches Some(per) ==> {
+            &&& settled(w, v, some_terms(per), own_of(some_terms(per), None))
+            &&& forall|source: Text| own_of(some_terms(per), None).within(#[trigger] most(source))
+        },
+    ensures
+        event_keys(w, rule, r) == event_keys(v, rule, q),
+{
+    hide(settled);
+    hide(own_of);
+    hide(is_read);
+    hide(event_key);
+    hide(events_same);
+    if let Some(per) = rule.consumes {
+        let (a, b) = (read_of(m, w.run.events), read_of(m, v.run.events));
+        let f = |i: int| event_key(w, per, a[i]);
+        let g = |i: int| event_key(v, per, b[i]);
+        assert forall|i: int| 0 <= i < a.len() implies #[trigger] f(i) == g(i) by {
+            assert(events_same(a[i], b[i], most));
+            event_key_near(w, v, per, a[i], b[i], most);
+        }
+        each_same(a.len(), f, g);
+    }
 }
 
 /// `consumes` leaves of two runs what is one to the module.
@@ -463,7 +514,7 @@ proof fn unconsumed_alike(
         worlds_alike(m, w, v, most),
         raised_near(r, q, columns),
         rule.consumes matches Some(per) ==> {
-            &&& settled(w, v, some_terms(per), columns)
+            &&& then_settled(w, v, r, q, some_terms(per), columns)
             &&& settled(w, v, some_terms(per), own_of(some_terms(per), None))
             &&& forall|source: Text| own_of(some_terms(per), None).within(#[trigger] most(source))
         },
@@ -473,23 +524,39 @@ proof fn unconsumed_alike(
     hide(near);
     hide(settled);
     hide(alert_key);
+    hide(event_key);
+    hide(found_in);
     hide(is_read);
     hide(tables_near);
     hide(event_row);
     hide(own_of);
     if let Some(per) = rule.consumes {
-        let own = own_of(some_terms(per), None);
         let (f, g) = (|x: Event| !consumed(w, per, r, x), |y: Event| !consumed(v, per, q, y));
         let (a, b) = (read_of(m, w.run.events), read_of(m, v.run.events));
         assert forall|i: int| 0 <= i < r.len() implies behind((#[trigger] r[i]).rows) == behind(
             q[i].rows,
-        ) && alert_key(w, per, r[i].rows) == alert_key(v, per, q[i].rows) by {
+        ) && alert_key(found_in(w, r[i]), per, r[i].rows) == alert_key(
+            found_in(v, q[i]),
+            per,
+            q[i].rows,
+        ) by {
             behind_near(r[i].rows, q[i].rows, columns);
-            alert_key_near(w, v, per, columns, r[i].rows, q[i].rows);
+            alert_key_near(
+                found_in(w, r[i]),
+                found_in(v, q[i]),
+                per,
+                columns,
+                r[i].rows,
+                q[i].rows,
+            );
         }
         assert forall|i: int| 0 <= i < q.len() implies behind((#[trigger] q[i]).rows) == behind(
             r[i].rows,
-        ) && alert_key(v, per, q[i].rows) == alert_key(w, per, r[i].rows) by {
+        ) && alert_key(found_in(v, q[i]), per, q[i].rows) == alert_key(
+            found_in(w, r[i]),
+            per,
+            r[i].rows,
+        ) by {
             assert(r[i].at == q[i].at);
         }
         assert forall|k: int| 0 <= k < b.len() implies {
@@ -501,12 +568,7 @@ proof fn unconsumed_alike(
         assert forall|k: int| 0 <= k < a.len() implies f(#[trigger] a[k]) == g(b[k]) by {
             let (x, y) = (a[k], b[k]);
             assert(events_same(x, y, most));
-            lemma_fewer(event_row(x), event_row(y), most(x.source), own);
-            let one = |v: Event| seq![Tuple { row: event_row(v), behind: Set::<Text>::empty() }];
-            assert(tables_near(one(x), one(y), own)) by {
-                reveal(tables_near);
-            }
-            alert_key_near(w, v, per, own, one(x), one(y));
+            event_key_near(w, v, per, x, y, most);
             if consumed(w, per, r, x) {
                 consumed_too(w, v, per, r, q, x, y);
             }
@@ -685,8 +747,6 @@ proof fn after_near(
     rule: Rule,
     h: History,
     g: History,
-    run: Run,
-    sun: Run,
     x: (Seq<(Table, bool)>, Seq<Table>),
     y: (Seq<(Table, bool)>, Seq<Table>),
     open: Seq<Opened>,
@@ -695,16 +755,15 @@ proof fn after_near(
 )
     requires
         histories_near(m, h, g, columns, most),
-        runs_alike(m, run, sun, most),
+        runs_alike(m, w.run, v.run, most),
         w.env == v.env,
-        w.run.now == v.run.now,
         guarded(w, rule) == guarded(v, rule),
         capped_near(Ok(x), Ok(y), columns),
     ensures
         histories_near(
             m,
-            left_after(w, rule, h, run, x, open),
-            left_after(v, rule, g, sun, y, open),
+            left_after(w, rule, h, x, open),
+            left_after(v, rule, g, y, open),
             columns,
             most,
         ),
@@ -713,7 +772,7 @@ proof fn after_near(
     hide(events_alike);
     hide(broken);
     hide(guarded);
-    let (a, b) = (left_after(w, rule, h, run, x, open), left_after(v, rule, g, sun, y, open));
+    let (a, b) = (left_after(w, rule, h, x, open), left_after(v, rule, g, y, open));
     assert forall|i: int| 0 <= i < a.raised.len() implies (#[trigger] a.raised[i]).at
         == b.raised[i].at && a.raised[i].more == b.raised[i].more && tables_near(
         a.raised[i].rows,
@@ -737,6 +796,153 @@ proof fn after_near(
         assert(tables_near(x.1[i], y.1[i], columns));
     }
     broken_near(w, v, rule, History { off: false, ..a }, History { off: false, ..b }, columns);
+}
+
+/// The terms of the alert's keys were settled when two histories were made.
+proof fn keys_were(
+    m: Module,
+    w: World,
+    v: World,
+    rule: Rule,
+    h: History,
+    g: History,
+    shown: Columns,
+    paid: bool,
+)
+    requires
+        m.alert == Some(rule),
+        w.module == m,
+        differ_in_events(w, v),
+        histories_near(m, h, g, of_main(m, shown, paid), module_asks(m, shown, paid)),
+    ensures
+        rule.dedup matches Some(dedup) ==> then_settled(
+            w,
+            v,
+            h.raised,
+            g.raised,
+            dedup_terms(dedup),
+            of_main(m, shown, paid),
+        ),
+        rule.suppression matches Some((_, by, _)) ==> then_settled(
+            w,
+            v,
+            h.raised,
+            g.raised,
+            some_terms(by.terms),
+            of_main(m, shown, paid),
+        ),
+        rule.consumes matches Some(per) ==> then_settled(
+            w,
+            v,
+            h.raised,
+            g.raised,
+            some_terms(per),
+            of_main(m, shown, paid),
+        ),
+{
+    hide(settled);
+    hide(events_alike);
+    hide(module_asks);
+    hide(of_main);
+    hide(raised_near);
+    let columns = of_main(m, shown, paid);
+    assert forall|i: int| 0 <= i < h.raised.len() implies all_settled(
+        found_in(w, #[trigger] h.raised[i]),
+        found_in(v, g.raised[i]),
+        rule,
+        columns,
+    ) by {
+        decided(m, found_in(w, h.raised[i]), found_in(v, g.raised[i]), rule, shown, paid);
+    }
+}
+
+/// What the parts make of the alerts two runs find.
+#[verifier::spinoff_prover]
+proof fn raising_near(
+    m: Module,
+    w: World,
+    v: World,
+    rule: Rule,
+    h: History,
+    g: History,
+    a: Seq<Table>,
+    b: Seq<Table>,
+    shown: Columns,
+    paid: bool,
+)
+    requires
+        m.alert == Some(rule),
+        worlds_alike(m, w, v, module_asks(m, shown, paid)),
+        histories_near(m, h, g, of_main(m, shown, paid), module_asks(m, shown, paid)),
+        lists_near(a, b, of_main(m, shown, paid)),
+    ensures
+        rans_near(
+            m,
+            raising(w, rule, h, a),
+            raising(v, rule, g, b),
+            of_main(m, shown, paid),
+            module_asks(m, shown, paid),
+        ),
+{
+    hide(events_alike);
+    hide(settled);
+    hide(then_settled);
+    hide(tables_near);
+    hide(module_asks);
+    hide(of_main);
+    hide(all_keyed);
+    hide(deduplicated);
+    hide(let_through);
+    hide(capped);
+    hide(guarded);
+    hide(broken);
+    hide(left_after);
+    let (most, columns) = (module_asks(m, shown, paid), of_main(m, shown, paid));
+    decided(m, w, v, rule, shown, paid);
+    keys_were(m, w, v, rule, h, g, shown, paid);
+    let rows = |r: Raised| r.rows;
+    let (s, t) = (h.waiting.map_values(rows), g.waiting.map_values(rows));
+    assert forall|i: int| 0 <= i < s.len() implies tables_near(#[trigger] s[i], t[i], columns) by {
+        assert(h.waiting[i].at == g.waiting[i].at);
+    }
+    joined_near(s, t, a, b, columns);
+    all_keyed_near(w, v, rule, s + a, t + b, columns);
+    deduplicated_near(w, v, rule, h, g, a, b, columns);
+    if let (Ok((open, a)), Ok((_, b))) = (
+        deduplicated(w, rule, h, a),
+        deduplicated(v, rule, g, b),
+    ) {
+        joined_near(s, t, a, b, columns);
+        let_through_near(w, v, rule, h, g, s + a, t + b, columns);
+        let (x, y) = (let_through(w, rule, h, s + a), let_through(v, rule, g, t + b));
+        capped_are_near(w, v, rule, h, g, x, y, columns);
+        guarded_near(m, w, v, rule, shown, paid);
+        if let (Ok(x), Ok(y)) = (capped(w, rule, h, x), capped(v, rule, g, y)) {
+            after_near(m, w, v, rule, h, g, x, y, open, columns, most);
+        }
+    }
+}
+
+/// Lists that are near, one after the other.
+proof fn joined_near(s: Seq<Table>, t: Seq<Table>, a: Seq<Table>, b: Seq<Table>, columns: Columns)
+    requires
+        lists_near(s, t, columns),
+        lists_near(a, b, columns),
+    ensures
+        lists_near(s + a, t + b, columns),
+{
+    hide(tables_near);
+    assert forall|i: int| 0 <= i < (s + a).len() implies tables_near(
+        #[trigger] (s + a)[i],
+        (t + b)[i],
+        columns,
+    ) by {
+        if i < s.len() {
+            assert(tables_near(s[i], t[i], columns));
+        } else {
+            assert(tables_near(a[i - s.len()], b[i - s.len()], columns));
+        }
+    }
 }
 
 /// **One run adds the same.**
@@ -767,37 +973,30 @@ proof fn ran_near(
     hide(agree);
     hide(events_alike);
     hide(settled);
+    hide(then_settled);
     hide(tables_near);
     hide(own_of);
-    hide(deciding);
     hide(some_terms);
-    hide(module_asks_for);
+    hide(module_asks);
+    hide(of_main);
+    hide(event_keys);
     hide(unconsumed);
     hide(rows_of);
     hide(is_active);
     hide(found);
-    hide(deduplicated);
-    hide(let_through);
-    hide(capped);
-    hide(guarded);
-    hide(broken);
+    hide(raising);
     let (most, columns) = (module_asks(m, shown, paid), of_main(m, shown, paid));
-    decided(m, w, v, rule, shown, paid);
+    keys_were(m, w, v, rule, h, g, shown, paid);
     if let Some(per) = rule.consumes {
         consumes_settled(m, w, v, per, shown, paid);
     }
+    event_keys_near(m, w, v, rule, h.raised, g.raised, most);
     unconsumed_alike(m, w, v, rule, h.raised, g.raised, columns, most);
-    let run = w.run;
-    let sun = v.run;
     let (w, v) = (unconsumed(w, rule, h.raised), unconsumed(v, rule, g.raised));
-    assert(w.run.now == run.now && v.run.now == sun.now) by {
-        reveal(unconsumed);
-    }
     decided(m, w, v, rule, shown, paid);
     plans_agree(m, w, v, shown, paid);
     rows_near(m, entry(), w.env, w.run, v.run, columns);
-    let (a, b) = (rows_of(m, entry(), w.env, w.run), rows_of(m, entry(), v.env, v.run));
-    if let (Ok(a), Ok(b)) = (a, b) {
+    if let (Ok(a), Ok(b)) = (rows_of(m, entry(), w.env, w.run), rows_of(m, entry(), v.env, v.run)) {
         let of = |w: World, rows: Table|
             if is_active(rule, w.run.now) {
                 found(w, rule, rows)
@@ -807,36 +1006,7 @@ proof fn ran_near(
         found_near(w, v, rule, a, b, columns);
         assert(founds_near(of(w, a), of(v, b), columns));
         if let (Ok(a), Ok(b)) = (of(w, a), of(v, b)) {
-            deduplicated_near(w, v, rule, h, g, a, b, columns);
-            if let (Ok((open, a)), Ok((_, b))) = (
-                deduplicated(w, rule, h, a),
-                deduplicated(v, rule, g, b),
-            ) {
-                let x = h.waiting.map_values(|r: Raised| r.rows) + a;
-                let y = g.waiting.map_values(|r: Raised| r.rows) + b;
-                assert forall|i: int| 0 <= i < x.len() implies tables_near(
-                    #[trigger] x[i],
-                    y[i],
-                    columns,
-                ) by {
-                    if i < h.waiting.len() {
-                        assert(h.waiting[i].at == g.waiting[i].at);
-                    } else {
-                        assert(tables_near(
-                            a[i - h.waiting.len()],
-                            b[i - h.waiting.len()],
-                            columns,
-                        ));
-                    }
-                }
-                let_through_near(w, v, rule, h, g, x, y, columns);
-                let (x, y) = (let_through(w, rule, h, x), let_through(v, rule, g, y));
-                capped_are_near(w, v, rule, h, g, x, y, columns);
-                guarded_near(m, w, v, rule, shown, paid);
-                if let (Ok(x), Ok(y)) = (capped(w, rule, h, x), capped(v, rule, g, y)) {
-                    after_near(m, w, v, rule, h, g, run, sun, x, y, open, columns, most);
-                }
-            }
+            raising_near(m, w, v, rule, h, g, a, b, shown, paid);
         }
     }
 }

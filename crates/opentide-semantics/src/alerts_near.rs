@@ -19,9 +19,9 @@ use crate::lineage::*;
 use crate::meaning::World;
 #[cfg(verus_keep_ghost)]
 use crate::meaning::*;
-use crate::module::{Alert as Rule, Dedup, Term};
+use crate::module::{Alert as Rule, Dedup, Keyed, Term};
 #[cfg(verus_keep_ghost)]
-use crate::near::{lemma_term, lemma_terms_by};
+use crate::near::lemma_term;
 #[cfg(verus_keep_ghost)]
 use crate::owned::*;
 use crate::part::Parts;
@@ -120,37 +120,6 @@ pub proof fn settled_and(w: World, v: World, a: Parts, b: Parts, columns: Column
     heed_and(w, a, b, columns);
 }
 
-/// Terms of a row.
-pub proof fn terms_near(
-    w: World,
-    v: World,
-    of: Seq<Term>,
-    columns: Columns,
-    at: Scope,
-    a: Record,
-    b: Record,
-)
-    requires
-        settled(w, v, some_terms(of), columns),
-        near(a, b, columns),
-    ensures
-        terms(w, of, Scope { row: a, ..at }) == terms(v, of, Scope { row: b, ..at }),
-{
-    hide(near);
-    hide(same_parts);
-    let (x, y) = (Scope { row: a, ..at }, Scope { row: b, ..at });
-    assert forall|i: int| 0 <= i < of.len() implies term(w, #[trigger] of[i], x.part(i as nat))
-        == term(v, of[i], y.part(i as nat)) by {
-        same_one(w, v, some_terms(of), i);
-        term_heeds(w, some_terms(of), columns, i, of[i]);
-        let here = x.part(i as nat);
-        lemma_heeds(crate::equation::reading(w, of[i]), columns, here, a, b);
-        assert(Scope { row: a, ..here } == here);
-        assert(Scope { row: b, ..here } == y.part(i as nat));
-    }
-    lemma_terms_by(w, v, of, x, y);
-}
-
 /// One term of a row.
 pub proof fn one_term_near(
     w: World,
@@ -203,6 +172,38 @@ pub proof fn first_near(a: Table, b: Table, columns: Columns)
     }
 }
 
+/// Terms that nothing drops read no more of a row than they did.
+proof fn all_stay_heed(of: Seq<Reads>, columns: Columns)
+    requires
+        all_heed(of, columns),
+    ensures
+        all_heed(all_stay(of), columns),
+{
+    hide(near);
+    assert forall|i: int| 0 <= i < of.len() implies heeds(#[trigger] all_stay(of)[i], columns) by {
+        reveal(heeds);
+        assert(heeds(of[i], columns));
+        assert forall|a: Scope, row: Record| near(a.row, row, columns) implies #[trigger] stays(
+            of[i],
+        )(Scope { row, ..a }) == stays(of[i])(a) by {
+            lemma_heeds(of[i], columns, a, a.row, row);
+            assert(Scope { row: a.row, ..a } == a);
+        }
+    }
+}
+
+/// Nor does an order.
+proof fn order_stays_heed(of: Seq<By>, columns: Columns)
+    requires
+        order_heeds(of, columns),
+    ensures
+        order_heeds(order_stays(of), columns),
+{
+    let read = |b: By| b.term;
+    all_stay_heed(of.map_values(read), columns);
+    assert(order_stays(of).map_values(read) =~= all_stay(of.map_values(read)));
+}
+
 /// What an alert's rows give for some terms.
 pub proof fn alert_key_near(w: World, v: World, of: Seq<Term>, columns: Columns, a: Table, b: Table)
     requires
@@ -212,15 +213,14 @@ pub proof fn alert_key_near(w: World, v: World, of: Seq<Term>, columns: Columns,
         alert_key(w, of, a) == alert_key(v, of, b),
 {
     hide(near);
-    hide(settled);
+    hide(same_parts);
+    hide(all_heed);
     first_near(a, b, columns);
-    assert(w.run.id == v.run.id) by {
-        reveal(settled);
-    }
-    terms_near(
-        w,
-        v,
-        of,
+    reads_same(w, v, of);
+    reads_heed(w, of, columns);
+    all_stay_heed(reads(w, of), columns);
+    read_all_near(
+        all_stay(reads(w, of)),
         columns,
         alert_scope(w.run.id, 0, first_row(a)),
         first_row(a),
@@ -397,6 +397,8 @@ pub open spec fn dedup_terms(dedup: Dedup) -> Parts {
 
 /// Whether two alerts are the same for `dedup`.
 proof fn same_alert_near(
+    t: World,
+    u: World,
     w: World,
     v: World,
     dedup: Dedup,
@@ -407,11 +409,12 @@ proof fn same_alert_near(
     columns: Columns,
 )
     requires
+        settled(t, u, dedup_terms(dedup), columns),
         settled(w, v, dedup_terms(dedup), columns),
         tables_near(a, b, columns),
         tables_near(c, d, columns),
     ensures
-        same_alert(w, dedup, a, c) == same_alert(v, dedup, b, d),
+        same_alert(t, w, dedup, a, c) == same_alert(u, v, dedup, b, d),
 {
     hide(tables_near);
     hide(settled);
@@ -422,7 +425,7 @@ proof fn same_alert_near(
             behind_near(c, d, columns);
         },
         Dedup::SameValues(of, _) | Dedup::Joins(_, _, of) => {
-            alert_key_near(w, v, of, columns, a, b);
+            alert_key_near(t, u, of, columns, a, b);
             alert_key_near(w, v, of, columns, c, d);
         },
     }
@@ -434,6 +437,19 @@ pub open spec fn raised_near(a: Seq<Raised>, b: Seq<Raised>, columns: Columns) -
     &&& forall|i: int|
         0 <= i < a.len() ==> (#[trigger] a[i]).at == b[i].at && a[i].more == b[i].more
             && tables_near(a[i].rows, b[i].rows, columns)
+}
+
+/// Whether some terms are settled in the runs that raised some alerts.
+pub open spec fn then_settled(
+    w: World,
+    v: World,
+    a: Seq<Raised>,
+    b: Seq<Raised>,
+    of: Parts,
+    columns: Columns,
+) -> bool {
+    forall|i: int|
+        0 <= i < a.len() ==> settled(found_in(w, #[trigger] a[i]), found_in(v, b[i]), of, columns)
 }
 
 /// The first of lists that are near are.
@@ -470,6 +486,7 @@ proof fn fresh_near(
     requires
         settled(w, v, dedup_terms(dedup), columns),
         raised_near(r, q, columns),
+        then_settled(w, v, r, q, dedup_terms(dedup), columns),
         lists_near(a, b, columns),
     ensures
         lists_near(fresh(w, dedup, r, a), fresh(v, dedup, q, b), columns),
@@ -477,42 +494,51 @@ proof fn fresh_near(
 {
     hide(tables_near);
     hide(same_alert);
-    hide(same_parts);
+    hide(settled);
+    hide(found_in);
+    assert(w.env == v.env && w.run.now == v.run.now) by {
+        reveal(settled);
+    }
     if a.len() > 0 {
         fewer_near(a, b, columns);
         fresh_near(w, v, dedup, r, q, a.drop_last(), b.drop_last(), columns);
         let (x, y) = (fresh(w, dedup, r, a.drop_last()), fresh(v, dedup, q, b.drop_last()));
         assert forall|i: int| 0 <= i < x.len() implies same_alert(
             w,
+            w,
             dedup,
             #[trigger] x[i],
             a.last(),
-        ) == same_alert(v, dedup, y[i], b.last()) by {
-            same_alert_near(w, v, dedup, x[i], y[i], a.last(), b.last(), columns);
+        ) == same_alert(v, v, dedup, y[i], b.last()) by {
+            same_alert_near(w, v, w, v, dedup, x[i], y[i], a.last(), b.last(), columns);
         }
         assert forall|i: int| 0 <= i < r.len() implies same_alert(
+            found_in(w, #[trigger] r[i]),
             w,
             dedup,
-            (#[trigger] r[i]).rows,
+            r[i].rows,
             a.last(),
-        ) == same_alert(v, dedup, q[i].rows, b.last()) by {
-            same_alert_near(w, v, dedup, r[i].rows, q[i].rows, a.last(), b.last(), columns);
+        ) == same_alert(found_in(v, q[i]), v, dedup, q[i].rows, b.last()) by {
+            let (t, u) = (found_in(w, r[i]), found_in(v, q[i]));
+            same_alert_near(t, u, w, v, dedup, r[i].rows, q[i].rows, a.last(), b.last(), columns);
         }
         assert forall|i: int| 0 <= i < y.len() implies same_alert(
+            v,
             v,
             dedup,
             #[trigger] y[i],
             b.last(),
-        ) == same_alert(w, dedup, x[i], a.last()) by {
+        ) == same_alert(w, w, dedup, x[i], a.last()) by {
             assert(tables_near(x[i], y[i], columns));
         }
         assert forall|i: int| 0 <= i < q.len() implies same_alert(
+            found_in(v, #[trigger] q[i]),
             v,
             dedup,
-            (#[trigger] q[i]).rows,
+            q[i].rows,
             b.last(),
-        ) == same_alert(w, dedup, r[i].rows, a.last()) && q[i].at == r[i].at && q[i].more
-            == r[i].more by {
+        ) == same_alert(found_in(w, r[i]), w, dedup, r[i].rows, a.last()) && q[i].at == r[i].at
+            && q[i].more == r[i].more by {
             assert(r[i].at == q[i].at);
         }
     }
@@ -573,7 +599,8 @@ pub proof fn deduplicated_near(
     columns: Columns,
 )
     requires
-        rule.dedup matches Some(dedup) ==> settled(w, v, dedup_terms(dedup), columns),
+        rule.dedup matches Some(dedup) ==> settled(w, v, dedup_terms(dedup), columns)
+            && then_settled(w, v, h.raised, g.raised, dedup_terms(dedup), columns),
         raised_near(h.raised, g.raised, columns),
         h.open == g.open,
         lists_near(a, b, columns),
@@ -581,6 +608,7 @@ pub proof fn deduplicated_near(
         left_near(deduplicated(w, rule, h, a), deduplicated(v, rule, g, b), columns),
 {
     hide(raised_near);
+    hide(then_settled);
     hide(settled);
     hide(fresh);
     hide(opening);
@@ -595,18 +623,25 @@ pub proof fn deduplicated_near(
 }
 
 /// The keys a suppression knows an alert by.
-proof fn suppressed_near(w: World, v: World, by: KeyedBy, a: Table, b: Table, columns: Columns)
+proof fn suppressed_near(w: World, v: World, by: Keyed, a: Table, b: Table, columns: Columns)
     requires
-        w.run.id == v.run.id,
-        all_heed(by.terms, columns),
+        settled(w, v, some_terms(by.terms), columns),
         tables_near(a, b, columns),
     ensures
-        suppressed_by(w, by, a) == suppressed_by(v, by, b),
+        suppressed_by(w, keyed(w, by), a) == suppressed_by(v, keyed(v, by), b),
 {
     hide(near);
+    hide(same_parts);
+    hide(all_heed);
     first_near(a, b, columns);
+    keyed_same(w, v, by);
+    reads_heed(w, by.terms, columns);
+    assert(keyed(w, by).terms == crate::meaning::reads(w, by.terms)) by {
+        reveal(keyed);
+    }
+    all_stay_heed(keyed(w, by).terms, columns);
     read_all_near(
-        by.terms,
+        all_stay(keyed(w, by).terms),
         columns,
         alert_scope(w.run.id, 2, first_row(a)),
         first_row(a),
@@ -614,11 +649,39 @@ proof fn suppressed_near(w: World, v: World, by: KeyedBy, a: Table, b: Table, co
     );
 }
 
+/// Whether two alerts share one.
+proof fn alike_near(
+    t: World,
+    u: World,
+    w: World,
+    v: World,
+    by: Keyed,
+    a: Table,
+    b: Table,
+    c: Table,
+    d: Table,
+    columns: Columns,
+)
+    requires
+        settled(t, u, some_terms(by.terms), columns),
+        settled(w, v, some_terms(by.terms), columns),
+        tables_near(a, b, columns),
+        tables_near(c, d, columns),
+    ensures
+        alike(t, w, by, a, c) == alike(u, v, by, b, d),
+{
+    hide(settled);
+    hide(tables_near);
+    hide(suppressed_by);
+    suppressed_near(t, u, by, a, b, columns);
+    suppressed_near(w, v, by, c, d, columns);
+}
+
 /// The alerts `suppression` lets through.
 proof fn unsuppressed_near(
     w: World,
     v: World,
-    by: KeyedBy,
+    by: Keyed,
     length: int,
     r: Seq<Raised>,
     q: Seq<Raised>,
@@ -627,9 +690,8 @@ proof fn unsuppressed_near(
     columns: Columns,
 )
     requires
-        w.run.id == v.run.id,
-        w.run.now == v.run.now,
-        all_heed(by.terms, columns),
+        settled(w, v, some_terms(by.terms), columns),
+        then_settled(w, v, r, q, some_terms(by.terms), columns),
         raised_near(r, q, columns),
         lists_near(a, b, columns),
     ensures
@@ -638,36 +700,43 @@ proof fn unsuppressed_near(
 {
     hide(tables_near);
     hide(suppressed_by);
-    hide(crate::nodes::share);
-    hide(all_heed);
+    hide(alike);
+    hide(settled);
+    hide(found_in);
     if a.len() > 0 {
         fewer_near(a, b, columns);
         unsuppressed_near(w, v, by, length, r, q, a.drop_last(), b.drop_last(), columns);
         let x = unsuppressed(w, by, length, r, a.drop_last());
         let y = unsuppressed(v, by, length, q, b.drop_last());
         suppressed_near(w, v, by, a.last(), b.last(), columns);
-        assert forall|i: int| 0 <= i < x.len() implies alike(w, by, #[trigger] x[i], a.last())
-            == alike(v, by, y[i], b.last()) by {
-            suppressed_near(w, v, by, x[i], y[i], columns);
+        assert(w.run.now == v.run.now) by {
+            reveal(settled);
         }
-        assert forall|i: int| 0 <= i < y.len() implies alike(v, by, #[trigger] y[i], b.last())
-            == alike(w, by, x[i], a.last()) by {
+        assert forall|i: int| 0 <= i < x.len() implies alike(w, w, by, #[trigger] x[i], a.last())
+            == alike(v, v, by, y[i], b.last()) by {
+            alike_near(w, v, w, v, by, x[i], y[i], a.last(), b.last(), columns);
+        }
+        assert forall|i: int| 0 <= i < y.len() implies alike(v, v, by, #[trigger] y[i], b.last())
+            == alike(w, w, by, x[i], a.last()) by {
             assert(tables_near(x[i], y[i], columns));
         }
         assert forall|i: int| 0 <= i < r.len() implies alike(
+            found_in(w, #[trigger] r[i]),
             w,
             by,
-            (#[trigger] r[i]).rows,
+            r[i].rows,
             a.last(),
-        ) == alike(v, by, q[i].rows, b.last()) by {
-            suppressed_near(w, v, by, r[i].rows, q[i].rows, columns);
+        ) == alike(found_in(v, q[i]), v, by, q[i].rows, b.last()) by {
+            let (t, u) = (found_in(w, r[i]), found_in(v, q[i]));
+            alike_near(t, u, w, v, by, r[i].rows, q[i].rows, a.last(), b.last(), columns);
         }
         assert forall|i: int| 0 <= i < q.len() implies alike(
+            found_in(v, #[trigger] q[i]),
             v,
             by,
-            (#[trigger] q[i]).rows,
+            q[i].rows,
             b.last(),
-        ) == alike(w, by, r[i].rows, a.last()) && q[i].at == r[i].at by {
+        ) == alike(found_in(w, r[i]), w, by, r[i].rows, a.last()) && q[i].at == r[i].at by {
             assert(r[i].at == q[i].at);
         }
     }
@@ -686,9 +755,9 @@ pub proof fn let_through_near(
 )
     requires
         w.env == v.env,
-        w.run.id == v.run.id,
         w.run.now == v.run.now,
-        rule.suppression matches Some((_, by, _)) ==> settled(w, v, some_terms(by.terms), columns),
+        rule.suppression matches Some((_, by, _)) ==> settled(w, v, some_terms(by.terms), columns)
+            && then_settled(w, v, h.raised, g.raised, some_terms(by.terms), columns),
         raised_near(h.raised, g.raised, columns),
         lists_near(a, b, columns),
     ensures
@@ -697,25 +766,71 @@ pub proof fn let_through_near(
     hide(raised_near);
     hide(lists_near);
     hide(unsuppressed);
-    hide(same_parts);
+    hide(settled);
+    hide(then_settled);
     if let Some((length, by, false)) = rule.suppression {
-        keyed_same(w, v, by);
-        reads_heed(w, by.terms, columns);
-        assert(keyed(w, by).terms == crate::meaning::reads(w, by.terms)) by {
-            reveal(keyed);
-        }
-        unsuppressed_near(
-            w,
-            v,
-            keyed(w, by),
-            taken(w.env, length),
-            h.raised,
-            g.raised,
-            a,
-            b,
-            columns,
-        );
+        unsuppressed_near(w, v, by, taken(w.env, length), h.raised, g.raised, a, b, columns);
     }
+}
+
+/// An alert has its keys, or fails to, as one like it does.
+proof fn has_keys_near(w: World, v: World, rule: Rule, a: Table, b: Table, columns: Columns)
+    requires
+        keys_settled(w, v, rule, columns),
+        tables_near(a, b, columns),
+    ensures
+        has_keys(w, rule, a) == has_keys(v, rule, b),
+{
+    hide(settled);
+    hide(tables_near);
+    hide(alert_key);
+    hide(suppressed_by);
+    if let Some(dedup) = rule.dedup {
+        if let Dedup::SameValues(of, _)
+        | Dedup::Joins(_, _, of) = dedup {
+            alert_key_near(w, v, of, columns, a, b);
+        }
+    }
+    if let Some((_, by, _)) = rule.suppression {
+        suppressed_near(w, v, by, a, b, columns);
+    }
+    if let Some(per) = rule.consumes {
+        alert_key_near(w, v, per, columns, a, b);
+    }
+}
+
+/// Whether the terms of an alert's keys are settled.
+pub open spec fn keys_settled(w: World, v: World, rule: Rule, columns: Columns) -> bool {
+    &&& rule.dedup matches Some(dedup) ==> settled(w, v, dedup_terms(dedup), columns)
+    &&& rule.suppression matches Some((_, by, _)) ==> settled(w, v, some_terms(by.terms), columns)
+    &&& rule.consumes matches Some(per) ==> settled(w, v, some_terms(per), columns)
+}
+
+/// The same of some alerts.
+pub proof fn all_keyed_near(
+    w: World,
+    v: World,
+    rule: Rule,
+    a: Seq<Table>,
+    b: Seq<Table>,
+    columns: Columns,
+)
+    requires
+        keys_settled(w, v, rule, columns),
+        lists_near(a, b, columns),
+    ensures
+        all_keyed(w, rule, a) == all_keyed(v, rule, b),
+{
+    hide(keys_settled);
+    hide(tables_near);
+    hide(has_keys);
+    let f = |i: int| has_keys(w, rule, a[i]);
+    let g = |i: int| has_keys(v, rule, b[i]);
+    assert forall|i: int| 0 <= i < a.len() implies #[trigger] f(i) == g(i) by {
+        assert(tables_near(a[i], b[i], columns));
+        has_keys_near(w, v, rule, a[i], b[i], columns);
+    }
+    each_same(a.len(), f, g);
 }
 
 /// Lists one after the other.
@@ -853,12 +968,13 @@ pub proof fn capped_are_near(
                 }
             }
             let order = match cap.order {
-                Some(order) => ordering(w, order),
+                Some(order) => order_stays(ordering(w, order)),
                 None => Seq::empty(),
             };
             if let Some(order) = cap.order {
                 ordering_same(w, v, order);
                 ordering_heed(w, order, columns);
+                order_stays_heed(ordering(w, order), columns);
             }
             let at = alert_scope(w.run.id, 3, Seq::empty());
             assert(all_rows(s) =~= all_rows(t));

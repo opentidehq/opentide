@@ -11,6 +11,9 @@ alert-cap-all
 alert-cap-summary
   reads events: every column
   decides events: $time
+alert-dedup-fails
+  reads events: every column
+  decides events: n
 alert-dedup-within-a-run
   reads events: every column
   decides events: u
@@ -20,6 +23,9 @@ alert-delay
 alert-group
   reads events: every column
   decides events: u
+alert-payload-fails
+  reads events: every column
+  decides events: no column
 alert-payload-of-many-rows
   reads events: every column
   decides events: no column
@@ -29,6 +35,9 @@ alert-stream
 alert-stream-sources
   reads own: every column
   decides own: u
+alert-suppression-fails
+  reads events: every column
+  decides events: n
 alert-trigger
   reads events: every column
   decides events: no column
