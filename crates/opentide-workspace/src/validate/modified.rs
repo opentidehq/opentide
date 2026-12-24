@@ -155,6 +155,39 @@ fn named(platform: &PlatformModifiers, held: &[usize], tenants: &[&str]) -> Stri
     )
 }
 
+/// `exclusion_adds_alerts` of each entry the block takes as written, and no
+/// more as `tenants` receive it (`sent`), after the modifiers `held`: a
+/// modifier can change the form a rule's exclusions are held to.
+fn adds_alerts(
+    (subject, root): (&Subject<'_>, Node<'_>),
+    platform: &PlatformModifiers,
+    blocks: (&Object, &Object),
+    (held, tenants): (&[usize], &[&str]),
+    exclusions: &super::exclusions::Context,
+) -> Vec<Diagnostic> {
+    let found = super::exclusions::modified_adds_alerts(
+        root,
+        subject.uuid,
+        &platform.platform,
+        blocks,
+        tenants,
+        exclusions,
+    );
+    let named = named(platform, held, tenants);
+    let diagnostic = |(path, message): (Vec<String>, String)| {
+        let mut field = vec!["configurations".to_owned(), platform.platform.clone()];
+        field.extend(path);
+        Diagnostic::error(
+            opentide_core::codes::EXCLUSION_ADDS_ALERTS,
+            format!("{message} ({named})"),
+        )
+        .object(subject.uuid, subject.family)
+        .file(subject.path)
+        .at(field)
+    };
+    found.into_iter().map(diagnostic).collect()
+}
+
 /// The findings on rule `subject`, whose document's root is `root`: each
 /// error the model reads in a block as a tenant receives it that it does not
 /// read in the block as written.
@@ -162,6 +195,7 @@ pub fn issues(
     subject: &Subject<'_>,
     root: Node<'_>,
     platforms: &[PlatformModifiers],
+    exclusions: &super::exclusions::Context,
 ) -> Vec<Diagnostic> {
     let Some(configurations) = root.get("configurations") else {
         return Vec::new();
@@ -227,6 +261,13 @@ pub fn issues(
                     .at(at(&path)),
                 );
             }
+            found.extend(adds_alerts(
+                (subject, root),
+                platform,
+                (&block, &sent),
+                (&held, &tenants),
+                exclusions,
+            ));
             let Some(after) = model_errors(&with_block(&rule, &platform.platform, sent)) else {
                 continue;
             };
@@ -277,6 +318,18 @@ mod tests {
         status: &str,
         block: &str,
     ) -> Vec<(String, Vec<String>, String)> {
+        every_finding(sentinel_toml, status, block)
+            .into_iter()
+            .filter(|(code, ..)| code.starts_with("modifier_"))
+            .collect()
+    }
+
+    /// Every finding of the rule [`findings_of`] writes.
+    fn every_finding(
+        sentinel_toml: &str,
+        status: &str,
+        block: &str,
+    ) -> Vec<(String, Vec<String>, String)> {
         let fs = Arc::new(MemoryFs::new());
         fs.create_dir("/ws/.opentide/configurations/platforms");
         fs.write(
@@ -308,7 +361,6 @@ mod tests {
             .report
             .issues
             .into_iter()
-            .filter(|issue| issue.code.starts_with("modifier_"))
             .map(|issue| (issue.code, issue.field_path, issue.message))
             .collect()
     }
@@ -316,6 +368,31 @@ mod tests {
     const TENANTS: &str = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"lab\"\n\n\
                            [[tenants]]\nname = \"prod\"\n\n[[tenants]]\nname = \"manual\"\n\
                            manual = true\n";
+
+    #[test]
+    fn a_modifier_that_makes_an_exclusion_unsafe_on_a_tenant_is_found_there() {
+        // The written block takes the entry; the block `lab` receives alerts
+        // on fewer results, which an entry can cause.
+        let toml = format!(
+            "{TENANTS}\n[[modifiers]]\nname = \"quiet lab\"\n[modifiers.conditions]\n\
+             tenants = [\"lab\"]\n[modifiers.set]\ntrigger.operator = \"LessThan\"\n\
+             trigger.threshold = 5\n"
+        );
+        let entry = "    exclusions:\n      - name: scanner\n        reason: r\n        \
+                     owner: o\n        match: [{field: Account, is: a}]\n";
+        let found: Vec<_> = every_finding(&toml, "STAGING", entry)
+            .into_iter()
+            .filter(|(code, ..)| code == "exclusion_adds_alerts")
+            .collect();
+        assert_eq!(found.len(), 1, "{found:?}");
+        let (_, path, message) = &found[0];
+        assert_eq!(path.join("."), "configurations.sentinel.exclusions.0.match");
+        assert!(
+            message.contains("`trigger.operator: LessThan`")
+                && message.ends_with(r#"(on tenant "lab", after modifier "quiet lab")"#),
+            "{message}"
+        );
+    }
 
     #[test]
     fn a_modifier_that_breaks_the_block_on_a_tenant_is_found_there() {

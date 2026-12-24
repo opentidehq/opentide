@@ -4307,6 +4307,7 @@ dependencies = [
  "opentide-core",
  "opentide-datadog",
  "opentide-ecs",
+ "opentide-eql",
  "opentide-esql",
  "opentide-kql",
  "opentide-lucene",

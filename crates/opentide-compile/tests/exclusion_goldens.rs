@@ -25,6 +25,21 @@ fn text<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(serde_json::Value::as_str)
 }
 
+/// A block of `platform`, of Elastic's type `kind`, whose form takes every
+/// entry: the goldens are about the text an entry compiles to.
+fn every(platform: PlatformId, kind: Option<&str>) -> Target {
+    let block = match (platform, kind) {
+        (_, Some(kind)) => Json::object([("type", Json::str(kind))]),
+        (PlatformId::GoogleSecops, None) => Json::object([("condition", Json::str("$e"))]),
+        (PlatformId::Datadog, None) => Json::object([(
+            "cases",
+            Json::Array(vec![Json::object([("condition", Json::str("a > 0"))])]),
+        )]),
+        _ => Json::object(Vec::<(String, Json)>::new()),
+    };
+    Target::of(platform, Some(&block), "r")
+}
+
 /// The cases that differ from their golden, of `cases` in all.
 fn mismatches(file: &str, platform: PlatformId, cases: usize) -> Vec<String> {
     let document = opentide_schema::node::load(file).unwrap();
@@ -36,7 +51,7 @@ fn mismatches(file: &str, platform: PlatformId, cases: usize) -> Vec<String> {
     written
         .iter()
         .filter_map(|case| {
-            let found = compiled(case, platform, base, platform.into());
+            let found = compiled(case, platform, base, &every(platform, None));
             let expected = match (text(case, "compiled"), text(case, "refused")) {
                 (Some(compiled), None) => Ok(compiled.to_owned()),
                 (None, Some(code)) => Err(vec![code.to_owned()]),
@@ -65,7 +80,7 @@ fn compiled(
     case: &serde_json::Value,
     platform: PlatformId,
     base: &str,
-    target: Target,
+    target: &Target,
 ) -> Result<String, Vec<String>> {
     let mut entries = case["exclusions"].clone();
     // A golden lists its entries in composition order, which is name order.
@@ -112,14 +127,11 @@ fn elastic_goldens() {
         .filter_map(|case| {
             let refused = text(case, "refused").map(|code| vec![code.to_owned()]);
             let (base, target) = match text(case, "part") {
-                None => ("", Target::elastic_filters()),
-                Some("esql") => (text(case, "base").unwrap(), elastic.into()),
-                Some(kind) => {
-                    let block = Json::object([("type", Json::str(kind))]);
-                    ("", Target::of(elastic, Some(&block)))
-                }
+                None => ("", every(elastic, Some("query"))),
+                Some("esql") => (text(case, "base").unwrap(), every(elastic, Some("esql"))),
+                Some(kind) => ("", every(elastic, Some(kind))),
             };
-            let found = compiled(case, elastic, base, target);
+            let found = compiled(case, elastic, base, &target);
             let expected = match refused {
                 Some(codes) => Err(codes),
                 None if target.is_filters() => {

@@ -281,6 +281,22 @@ configurations:
 
 Deploy, the dry run and `opentide query --rule` compile the entries that apply to each tenant on the day of the run: in name order. Text compares without case, and a row that lacks a field is never excluded by a condition on it. What a platform cannot compile exactly is refused (`exclusion_operator_unsupported`), never compiled into a narrower or wider filter. An entry stops applying the day after `expires`; the next deploy of the rule sends the query without it. See [`validate`'s exclusion codes](../../cli/validate.md#exclusions).
 
+### Which rules take an exclusion
+
+An exclusion only removes events or rows. On a rule that alerts because something is missing, too few or never seen before, that can raise an alert, so an entry is taken only where the form of the rule shows that it cannot. Everything else, a form opentide cannot read included, is [`exclusion_adds_alerts`](../../cli/diagnostics.md#exclusion_adds_alerts): `validate` and the editor report it on the entry, and a deploy fails the rule on that tenant before it sends anything.
+
+| Platform | Takes an entry |
+|----------|----------------|
+| `microsoft_defender`, `carbon_black_cloud` | every rule |
+| `sentinel` | no `trigger`, an NRT rule, or `trigger.operator: GreaterThan` |
+| `splunk` | a trigger on every result, or on a number that is `greater than`; no custom condition |
+| `elastic` | `query`, `threshold`, `threat_match` and `esql`; `eql` with no missing event, no `until` and no pipe. A `new_terms` rule, and an `eql` sequence with a missing event or `until`, take an entry only on their keys |
+| `google_secops` | a `condition` that does not negate the entry's event variable or a group, bounds counts only from below, and compares only a `count`, `count_distinct` or `max` outcome so |
+| `datadog` | `threshold`, `sequence` and `third_party`, every condition `>` or `>=` a number, and no `sum` |
+| `graylog` | no `aggregation`, or a condition of `count`, `card` and `max` by `>` or `>=` |
+
+The message names the entry and the rule, quotes what in the rule makes it unsafe, says what would go wrong, and what to do instead. [`opentide explain exclusion_adds_alerts`](../../cli/explain.md) shows each refused form with a rule before and after. A modifier that changes a rule's form on a tenant is checked for that tenant.
+
 ### What each platform compiles
 
 | Platform | Compiled filter | `raw` | Refused |

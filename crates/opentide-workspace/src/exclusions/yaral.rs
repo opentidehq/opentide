@@ -87,7 +87,7 @@ fn tokens(text: &str) -> Vec<(SyntaxKind, &str)> {
 }
 
 /// The event variables `text` reads a field of (`$e.`).
-fn event_variables(text: &str) -> BTreeSet<&str> {
+pub(super) fn event_variables(text: &str) -> BTreeSet<&str> {
     tokens(text)
         .windows(2)
         .filter_map(|pair| match pair {

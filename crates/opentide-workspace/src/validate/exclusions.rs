@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 use opentide_core::codes;
-use opentide_core::json::Json;
+use opentide_core::json::{Json, Object};
 use opentide_kql::{filters, kql_string};
 use opentide_schema::configuration::exclusions::{
     Settings, WorkspaceExclusion, WorkspaceExclusions,
@@ -33,7 +33,7 @@ use opentide_schema::vocab::quote;
 
 use super::objects::Subject;
 use crate::diagnostic::Diagnostic;
-use crate::exclusions::{self as compiler, Culprit, Variant};
+use crate::exclusions::{self as compiler, Culprit, Unsafe, Variant};
 
 /// What the checks read besides the rule.
 #[derive(Debug, Clone)]
@@ -160,6 +160,8 @@ struct Block<'a> {
     platform: &'a str,
     /// Why the block's entries do not compile, when they do not.
     refusal: Option<String>,
+    /// What the block takes its entries in; `None` for a plugin platform.
+    target: Option<compiler::Target>,
     errors: &'a mut Vec<Diagnostic>,
     warnings: &'a mut Vec<Diagnostic>,
 }
@@ -238,9 +240,23 @@ impl Block<'_> {
             self.error(codes::EXCLUSION_LIFETIME, index, Some("expires"), message);
         }
         let live = expires.is_none_or(|expires| context.today <= expires);
-        if let Some(why) = self.refusal.as_ref().filter(|_| exclusion.enabled && live) {
+        let applies = exclusion.enabled && live;
+        if let Some(why) = self.refusal.as_ref().filter(|_| applies) {
             let message = format!("exclusion `{name}`: {why}, so it would not apply");
             self.error(codes::EXCLUSION_UNSUPPORTED, index, None, message);
+        }
+        let unsafe_entry = self
+            .target
+            .as_ref()
+            .filter(|_| applies && self.refusal.is_none())
+            .and_then(|target| target.adds_alerts(exclusion, false));
+        if let Some(message) = unsafe_entry {
+            let key = if exclusion.raw.is_some() {
+                "raw"
+            } else {
+                "match"
+            };
+            self.error(codes::EXCLUSION_ADDS_ALERTS, index, Some(key), message);
         }
         let Some(expires) = expires.filter(|_| exclusion.enabled) else {
             return;
@@ -294,6 +310,90 @@ fn dated(
     }
 }
 
+/// The rule `uuid`, whose document's root is `root`, as a message names it.
+fn label(root: Node<'_>, uuid: &str) -> String {
+    compiler::rule_label(root.get("name").and_then(Node::as_str), uuid)
+}
+
+/// What in the block `block` of the rule that refuses the entry `name` of
+/// `platform`, as `exclusion_adds_alerts` does: where an editor points.
+/// `file` says the entry is one of `exclusions.toml`.
+pub(super) fn refusing_form(
+    context: &Context,
+    block: Node<'_>,
+    platform: PlatformId,
+    name: &str,
+    file: bool,
+) -> Option<Unsafe> {
+    let block = Json::from_node(block);
+    let entry = if file {
+        let entries = &context.file.entries;
+        entries
+            .iter()
+            .find(|entry| entry.name == name)?
+            .on(platform.as_str())?
+    } else {
+        compiler::read(block.get("exclusions"), platform)
+            .ok()?
+            .into_iter()
+            .find(|entry| entry.name == name)?
+    };
+    compiler::Reach::of(platform, Some(&block)).judge(&entry)
+}
+
+/// The entries the `platform` block takes as written, and no more once a
+/// modifier made `sent` of it for `tenants`, as a deploy does: each finding's
+/// path below the block, and its message.
+pub(super) fn modified_adds_alerts(
+    root: Node<'_>,
+    uuid: &str,
+    platform: &str,
+    (written, sent): (&Object, &Object),
+    tenants: &[&str],
+    context: &Context,
+) -> Vec<(Vec<String>, String)> {
+    let Some(id) = PlatformId::parse(platform) else {
+        return Vec::new();
+    };
+    let written = Json::Object(written.clone());
+    let sent = Json::Object(sent.clone());
+    if compiler::refusal(platform, Some(&sent)).is_some() {
+        return Vec::new();
+    }
+    let rule = label(root, uuid);
+    let before = compiler::Target::of(id, Some(&written), rule.clone());
+    let after = compiler::Target::of(id, Some(&sent), rule);
+    let reaches = |entry: &Exclusion| {
+        tenants
+            .iter()
+            .any(|tenant| compiler::applies(entry, tenant, context.today))
+    };
+    let judged = |entry: &Exclusion, file: bool| {
+        (reaches(entry) && before.adds_alerts(entry, file).is_none())
+            .then(|| after.adds_alerts(entry, file))
+            .flatten()
+    };
+    let mut found = Vec::new();
+    // A faulty list or file has its own findings.
+    let own = written
+        .get("exclusions")
+        .filter(|written| !written.is_null());
+    for (index, entry) in compiler::read(own, id).iter().flatten().enumerate() {
+        if let Some(message) = judged(entry, false) {
+            let key = if entry.raw.is_some() { "raw" } else { "match" };
+            let path = ["exclusions".to_owned(), index.to_string(), key.to_owned()];
+            found.push((path.to_vec(), message));
+        }
+    }
+    let shared = compiler::targeting(&context.file, uuid, Some(&sent), platform);
+    for entry in shared.iter().flatten() {
+        if let Some(message) = judged(&entry.exclusion, true) {
+            found.push((vec!["exclusions".to_owned()], message));
+        }
+    }
+    found
+}
+
 /// The names of the file's entries that target the block `block` of rule
 /// `uuid`.
 fn targeting<'f>(
@@ -321,6 +421,57 @@ fn targeting<'f>(
     file.entries
         .iter()
         .filter(move |entry| entry.targets(&uuid, &platform, &status, &flags))
+}
+
+/// `tenants` of an entry of the file: each a tenant of at least one platform
+/// of `match` (`matched`), judged when one of them is enabled.
+fn unknown_file_tenants(
+    entry: &WorkspaceExclusion,
+    matched: &[String],
+    context: &Context,
+    platforms: Option<Node<'_>>,
+) -> Vec<Diagnostic> {
+    if !matched
+        .iter()
+        .any(|platform| context.tenants.contains_key(platform))
+    {
+        return Vec::new();
+    }
+    let known: BTreeSet<String> = configured_tenants(platforms, &matched.iter().cloned().collect())
+        .into_values()
+        .flatten()
+        .collect();
+    let name = &entry.name;
+    entry
+        .tenants
+        .iter()
+        .flatten()
+        .filter(|tenant| !known.contains(*tenant))
+        .map(|tenant| {
+            let message = format!(
+                "exclusion `{name}` names tenant {}, which no platform of its `match` has ({})",
+                quote(tenant),
+                matched.join(", ")
+            );
+            Diagnostic::error(codes::EXCLUSION_UNKNOWN_TENANT, message)
+        })
+        .collect()
+}
+
+/// `exclusion_adds_alerts`' message when `entry` of the file could make the
+/// `platform` block `block` of the rule `rule` alert more.
+fn file_adds_alerts(
+    entry: &WorkspaceExclusion,
+    platform: &str,
+    block: Node<'_>,
+    rule: String,
+) -> Option<String> {
+    let block = Json::from_node(block);
+    if compiler::refusal(platform, Some(&block)).is_some() {
+        return None;
+    }
+    let target = compiler::Target::of(PlatformId::parse(platform)?, Some(&block), rule);
+    target.adds_alerts(&entry.on(platform)?, true)
 }
 
 /// The findings of the entries of `exclusions.toml` against `rules`, each a
@@ -354,32 +505,11 @@ pub(super) fn file_issues<'r>(
         };
         let name = &entry.name;
         let matched: Vec<String> = entry.platforms.keys().cloned().collect();
-        // `tenants`: each a tenant of at least one platform of `match`, judged
-        // when one of them is enabled.
-        if matched
-            .iter()
-            .any(|platform| context.tenants.contains_key(platform))
-        {
-            let known: BTreeSet<String> =
-                configured_tenants(platforms, &matched.iter().cloned().collect())
-                    .into_values()
-                    .flatten()
-                    .collect();
-            for tenant in entry.tenants.iter().flatten() {
-                if !known.contains(tenant) {
-                    let message = format!(
-                        "exclusion `{name}` names tenant {}, which no platform of its `match` \
-                         has ({})",
-                        quote(tenant),
-                        matched.join(", ")
-                    );
-                    errors.push(placed(
-                        Diagnostic::error(codes::EXCLUSION_UNKNOWN_TENANT, message),
-                        &["conditions", "tenants"],
-                    ));
-                }
-            }
-        }
+        errors.extend(
+            unknown_file_tenants(entry, &matched, context, platforms)
+                .into_iter()
+                .map(|found| placed(found, &["conditions", "tenants"])),
+        );
         let expires = entry.expires.as_deref().and_then(exclusion::date);
         if let Some(message) = beyond_lifetime(name, expires, context.reference, file.settings) {
             errors.push(placed(
@@ -406,6 +536,18 @@ pub(super) fn file_issues<'r>(
                 })
                 .collect();
             used |= !reached_blocks.is_empty();
+            for &(uuid, block) in reached_blocks.iter().filter(|_| live) {
+                let rule = rules
+                    .clone()
+                    .find(|(other, _)| *other == uuid)
+                    .map_or_else(|| uuid.to_owned(), |(_, root)| label(root, uuid));
+                errors.extend(
+                    file_adds_alerts(entry, platform, block, rule).map(|message| {
+                        let found = Diagnostic::error(codes::EXCLUSION_ADDS_ALERTS, message);
+                        placed(found.object(uuid, "rule"), &["match", platform])
+                    }),
+                );
+            }
             // One finding per reason: the platform's, or a kind of rule's.
             let mut refused: IndexMap<String, Vec<&str>> = IndexMap::new();
             for &(uuid, block) in reached_blocks.iter().filter(|_| live) {
@@ -465,10 +607,13 @@ pub(super) fn issues(
             continue;
         };
         let read = exclusion::read(written, platform);
+        let json = Json::from_node(block.value);
         let mut found = Block {
             subject,
             platform,
-            refusal: compiler::refusal(platform, Some(&Json::from_node(block.value))),
+            refusal: compiler::refusal(platform, Some(&json)),
+            target: PlatformId::parse(platform)
+                .map(|id| compiler::Target::of(id, Some(&json), label(root, subject.uuid))),
             errors: &mut errors,
             warnings: &mut warnings,
         };
@@ -618,12 +763,10 @@ pub fn compiled_block(
         },
         |tenant| vec![tenant.to_owned()],
     );
+    let target = compiler::Target::of(platform, Some(&block), label(root, uuid));
     let variants = bases
         .iter()
-        .map(|base| {
-            let target = compiler::Target::of(platform, Some(&block));
-            compiler::variants(base, &own, &shared, target, &tenants, context.today)
-        })
+        .map(|base| compiler::variants(base, &own, &shared, &target, &tenants, context.today))
         .reduce(joined)?;
     Some(CompiledBlock {
         base: bases.join("\n"),
@@ -815,7 +958,11 @@ pub(super) fn compiled_issues(
                 .file(subject.path)
                 .at(path)
         };
-        let target = compiler::Target::of(platform, Some(&Json::from_node(block)));
+        let target = compiler::Target::of(
+            platform,
+            Some(&Json::from_node(block)),
+            label(root, subject.uuid),
+        );
         let declared = filters::declared_lets(&compiled.base);
         let mut always = Vec::new();
         for Entry { index, exclusion } in &compiled.entries {
@@ -831,7 +978,7 @@ pub(super) fn compiled_issues(
             if let Some((code, fault)) = exclusion
                 .raw
                 .as_deref()
-                .and_then(|raw| compiler::raw_fault(target, raw))
+                .and_then(|raw| compiler::raw_fault(&target, raw))
             {
                 always.push(diagnostic(
                     code,

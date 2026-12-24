@@ -278,6 +278,7 @@ impl WorkspaceExclusion {
             owner: self.owner.clone(),
             expires: self.expires.clone(),
             ticket: self.ticket.clone(),
+            false_positive: None,
             enabled: self.enabled,
             tenants: self.tenants.clone(),
             r#match: Some(found.conditions.clone()),

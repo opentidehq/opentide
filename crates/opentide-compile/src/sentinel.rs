@@ -1066,7 +1066,7 @@ mod tests {
             base,
             rule.block("sentinel")
                 .and_then(|block| block.get("exclusions")),
-            PlatformId::Sentinel,
+            &crate::exclusions::target(rule, PlatformId::Sentinel),
             "t",
             jiff::civil::date(2026, 1, 1),
         )

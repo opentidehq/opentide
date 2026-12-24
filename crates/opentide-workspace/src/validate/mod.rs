@@ -3522,6 +3522,25 @@ impl Workspace {
         )
     }
 
+    /// What in the `platform` block of rule `uuid` refuses the entry `name`
+    /// (`exclusion_adds_alerts`), and the rule's file: where an editor points.
+    /// `file` says the entry is one of `exclusions.toml`.
+    #[must_use]
+    pub fn refusing_form(
+        &self,
+        uuid: &str,
+        platform: opentide_schema::platforms::PlatformId,
+        name: &str,
+        file: bool,
+    ) -> Option<(std::path::PathBuf, crate::exclusions::Unsafe)> {
+        let rule = self.index().rules().find(|rule| rule.uuid == uuid)?;
+        let block = rule.root()?.get("configurations")?.get(platform.as_str())?;
+        let today = opentide_schema::configuration::backtest::today_utc();
+        let context = self.exclusion_context(today);
+        exclusions::refusing_form(&context, block, platform, name, file)
+            .map(|why| (rule.path.clone(), why))
+    }
+
     /// The findings of `exclusions.toml` as an editor shows them on the file:
     /// those a full `validate` reports on it, and the queries its entries
     /// break, each on the entry; then what each entry reaches.

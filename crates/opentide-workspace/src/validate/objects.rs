@@ -654,9 +654,12 @@ fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found
         }
     }
     if subject.family == "rule" {
-        found
-            .issues
-            .extend(super::modified::issues(subject, root, &graph.modifiers));
+        found.issues.extend(super::modified::issues(
+            subject,
+            root,
+            &graph.modifiers,
+            &graph.exclusions,
+        ));
     }
     if subject.family == "rule"
         && let Some(enabled) = &graph.enabled

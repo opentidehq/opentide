@@ -199,6 +199,12 @@ source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with exclusions on its Sentinel rule that validate refuses (RFC 0025): a condition with two operators, a repeated name, a tenant the file does not have with no `expires`, an `expires` centuries away and a `let` that is a list"
 edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "    scheduling:\n      frequency: PT1H\n", replace = "    exclusions:\n      - name: two-operators\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab, contains: l}]\n      - name: twice\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n      - name: twice\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n      - name: scoped\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n        tenants: [nowhere]\n      - name: forever\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n        expires: 2999-01-01\n      - name: listed\n        reason: Lab\n        owner: soc\n        raw: '| where Computer != L'\n        let: {L: [1]}\n    scheduling:\n      frequency: PT1H\n" }]
 
+[fixtures.tide-corpus-exclusions-adds-alerts]
+kind = "tide-corpus"
+source = "tests/fixtures/tide_corpus/current"
+about = "tide-corpus with a Sentinel rule that alerts on fewer results, holding an exclusion of its own and one of `exclusions.toml`: each could add an alert, so validate refuses both (`exclusion_adds_alerts`)"
+edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "    scheduling:\n      frequency: PT1H\n", replace = "    trigger:\n      operator: LessThan\n      threshold: 1\n    exclusions:\n      - name: lab-hosts\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n    scheduling:\n      frequency: PT1H\n" }, { path = ".opentide/configurations/exclusions.toml", find = "", replace = "[settings]\nmax_lifetime = \"400000d\"\n\n[[exclusions]]\nname = \"scanner\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8003-000000000001\"]\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"scanner\"\n" }]
+
 [fixtures.tide-corpus-exclusions-dated]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
@@ -4368,6 +4374,13 @@ command = "validate"
 variant = "exclusions"
 args = ["validate"]
 fixtures = ["tide-corpus-exclusions", "tide-corpus-exclusions-filter"]
+
+# #4740: an entry that could make a rule alert more, with the four parts of its message.
+[[case]]
+command = "validate"
+variant = "exclusions-adds-alerts"
+args = ["validate"]
+fixtures = ["tide-corpus-exclusions-adds-alerts"]
 
 # Exclusions 1.0: `exclusions.toml` against the workspace, and on its own.
 [[case]]

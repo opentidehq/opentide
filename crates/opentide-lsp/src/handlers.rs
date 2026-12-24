@@ -1426,6 +1426,7 @@ fn lsp_diagnostic(
         .then(|| match d.code.as_str() {
             codes::DUPLICATE_ID => duplicates(session, root, path, d),
             codes::EXCLUSION_QUERY => session.exclusion_related(root, path, d),
+            codes::EXCLUSION_ADDS_ALERTS => session.refusing_form_related(root, path, d),
             _ => Vec::new(),
         })
         .filter(|related| !related.is_empty());

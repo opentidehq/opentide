@@ -9,8 +9,17 @@ fn list(yaml: &str) -> Json {
     Json::from_node(document.root_node().unwrap())
 }
 
+/// A block whose form takes every entry: a Sentinel rule with no `trigger`.
+fn sentinel() -> Target {
+    Target::of(
+        PlatformId::Sentinel,
+        Some(&Json::object(Vec::<(String, Json)>::new())),
+        "r",
+    )
+}
+
 fn run(base: &str, yaml: &str, tenant: &str) -> Result<String, Vec<Finding>> {
-    compile_written(base, Some(&list(yaml)), PlatformId::Sentinel, tenant, DAY)
+    compile_written(base, Some(&list(yaml)), &sentinel(), tenant, DAY)
 }
 
 fn ok(yaml: &str) -> String {
@@ -524,7 +533,7 @@ fn the_files_targeting_entries_follow_the_rules_in_name_order() {
         "T",
         &own,
         &shared(&file, &block("[]")),
-        PlatformId::Sentinel,
+        &sentinel(),
         "lab",
         DAY,
     )
@@ -554,7 +563,7 @@ fn a_name_in_the_rule_and_in_a_targeting_entry_is_refused() {
         "T",
         &own,
         &shared(&file(""), &block("[]")),
-        PlatformId::Sentinel,
+        &sentinel(),
         "lab",
         DAY,
     )

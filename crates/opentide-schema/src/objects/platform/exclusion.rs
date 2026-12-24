@@ -36,8 +36,18 @@ pub const INVALID: &str = opentide_core::codes::EXCLUSION_INVALID;
 pub const NAME_PATTERN: &str = "^[a-z0-9][a-z0-9-]{0,62}$";
 
 /// The keys an entry may hold, in the order the generators read them.
-const FIELDS: [&str; 10] = [
-    "name", "reason", "owner", "expires", "ticket", "enabled", "tenants", "match", "raw", "let",
+const FIELDS: [&str; 11] = [
+    "name",
+    "reason",
+    "owner",
+    "expires",
+    "ticket",
+    "false_positive",
+    "enabled",
+    "tenants",
+    "match",
+    "raw",
+    "let",
 ];
 
 /// A condition's fields, in the same way.
@@ -58,6 +68,11 @@ const LEGACY: &str = "`query` and `tenant` are the form before exclusions 1.0, w
                       read: write `query` as `raw`, `tenant: a` as `tenants: [a]`, and add \
                       `name`, `owner` and, with `tenants`, `expires`; or run `opentide migrate \
                       --exclusions-owner <team> --exclusions-expire-in <n>d`";
+
+/// What `false_positive` is told: the key names an entry of a list that only
+/// a `rule::2.0` has (`exclusions.md`, "The entry").
+const NO_FALSE_POSITIVES: &str = "`false_positive` names an entry of the rule's `fidelity.false_positives`, a list a \
+     rule::1.x does not have: remove the key, and say in `reason` why the matches are expected";
 
 /// One exclusion of a block.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema, FromNode)]
@@ -80,6 +95,11 @@ pub struct Exclusion {
     /// A reference (URL or key) to the decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ticket: Option<String>,
+    /// The `name` of the entry of the rule's `fidelity.false_positives` that explains these
+    /// matches. A `rule::1.x` has no such list. Never sent to the platform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("tide.template.hide" = true))]
+    pub false_positive: Option<String>,
     /// `false` keeps the entry without applying it.
     #[serde(default = "enabled_default")]
     pub enabled: bool,
@@ -441,6 +461,10 @@ fn entry(
         }
         text.map(str::to_owned)
     });
+    // No rule this reads has the list the key names an entry of.
+    if keys.set("false_positive").is_some() {
+        faults.push(fault(&key(at, "false_positive"), NO_FALSE_POSITIVES));
+    }
     let enabled = match keys.get("enabled").map(Node::value) {
         None => true,
         Some(Value::Bool(flag)) => flag,
@@ -480,6 +504,7 @@ fn entry(
         owner: owner?,
         expires,
         ticket,
+        false_positive: None,
         enabled,
         tenants,
         r#match: conditions,

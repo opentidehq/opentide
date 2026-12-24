@@ -134,7 +134,7 @@ impl RuleQuery {
     fn note_filters(&mut self) {
         const BOTH: &str = "the rule's filters and exclusions are not applied";
         const ONE: &str = "the rule's exclusions are not applied";
-        if !self.target.is_some_and(Target::is_filters) {
+        if !self.target.as_ref().is_some_and(Target::is_filters) {
             return;
         }
         self.note = Some(match self.note.take() {
@@ -165,8 +165,7 @@ impl RuleQuery {
     /// The query is `rule`'s for `platform`, whose exclusions it then writes,
     /// or refuses with the reason they do not compile.
     fn on(&mut self, rule: &Rule, platform: PlatformId) {
-        let block = rule.block(platform.as_str());
-        self.target = Some(Target::of(platform, block));
+        self.target = Some(crate::exclusions::target(rule, platform));
         self.uncompiled =
             crate::exclusions::refusal(platform.as_str(), rule.block(platform.as_str()));
     }
@@ -186,7 +185,7 @@ impl RuleQuery {
         date: jiff::civil::Date,
     ) -> Result<String, Vec<crate::exclusions::Finding>> {
         let compiled = self.compiled_for(tenant, date)?;
-        Ok(if self.target.is_some_and(Target::is_filters) {
+        Ok(if self.target.as_ref().is_some_and(Target::is_filters) {
             self.text.clone()
         } else {
             compiled
@@ -210,7 +209,7 @@ impl RuleQuery {
         }
         let own =
             |platform: PlatformId| crate::exclusions::read(self.exclusions.as_ref(), platform);
-        match (&self.uncompiled, self.target) {
+        match (&self.uncompiled, self.target.as_ref()) {
             (None, Some(target)) => crate::exclusions::compile_with(
                 &self.text,
                 &own(target.platform())?,
@@ -658,7 +657,7 @@ mod tests {
                 text: "EventID:1".into(),
                 language: Some("lucene".into()),
                 index: vec!["sysmon".into(), "endpoint".into()],
-                target: Some(PlatformId::Graylog.into()),
+                target: Some(crate::exclusions::target(&listed, PlatformId::Graylog)),
                 ..RuleQuery::default()
             }]
         );

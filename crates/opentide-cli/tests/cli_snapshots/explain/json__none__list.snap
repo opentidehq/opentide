@@ -1065,6 +1065,10 @@ exit: 0
       "meaning": "A quoted Exabeam value with a space holds * or ?, which Exabeam does not expand inside a phrase."
     },
     {
+      "code": "exclusion_adds_alerts",
+      "meaning": "An enabled, unexpired exclusion is on a rule whose form does not show that removing events can only remove alerts. An exclusion asks for fewer alerts, and on a rule that alerts because something is missing, too few or never seen before, it can raise one."
+    },
+    {
       "code": "exclusion_duplicate",
       "meaning": "Two exclusions have the same `name`, so a finding or a deployment record could not say which one it means: twice in one block's `exclusions`, twice in one `exclusions.toml`, or in a block and in an entry of the file that targets it."
     },
@@ -3209,13 +3213,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "799 diagnostic codes",
+  "message": "800 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 799
+    "codes": 800
   }
 }
 

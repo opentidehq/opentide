@@ -4943,6 +4943,8 @@ pub mod codes {
             => "An entry of `exclusions.toml` targets no rule block, so it removes nothing.";
         EXCLUSION_UNKNOWN_TENANT = "exclusion_unknown_tenant"
             => "An exclusion names a tenant that is not configured for the block's platform, or, in `exclusions.toml`, for any platform of its `match`.";
+        EXCLUSION_ADDS_ALERTS = "exclusion_adds_alerts"
+            => "An applicable exclusion could make its rule alert where it did not: the rule alerts because something is missing, too few or not seen before, or has a form that cannot be judged.";
         EXCLUSION_UNSUPPORTED = "exclusion_unsupported"
             => "An applicable exclusion is on a platform that does not compile exclusions, so it would be dropped.";
         EXCLUSION_NOT_A_FILTER = "exclusion_not_a_filter"

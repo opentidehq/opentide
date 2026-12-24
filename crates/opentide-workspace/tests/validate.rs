@@ -5125,7 +5125,8 @@ configurations:
                 "/ws/objects/rules/a.yaml",
                 format!(
                     "{}configurations:\n  datadog:\n    status: X\n    queries:\n      \
-                     - query: 'source:a'\n      - query: 'source:b'\n    exclusions:\n      \
+                     - query: 'source:a'\n      - query: 'source:b'\n    cases:\n      \
+                     - condition: 'a > 0 || b > 0'\n    exclusions:\n      \
                      - name: a\n        reason: r\n        owner: o\n        {filter}\n",
                     rule(U1, "A")
                 ),

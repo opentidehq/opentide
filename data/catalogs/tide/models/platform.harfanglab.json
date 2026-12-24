@@ -134,6 +134,14 @@
           ],
           "format": "date"
         },
+        "false_positive": {
+          "description": "The `name` of the entry of the rule's `fidelity.false_positives` that explains these\nmatches. A `rule::1.x` has no such list. Never sent to the platform.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "tide.template.hide": true
+        },
         "let": {
           "description": "KQL `let` bindings, with `raw` only. Values are strings, numbers or booleans.",
           "type": [

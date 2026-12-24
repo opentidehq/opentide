@@ -545,7 +545,8 @@ fn secops_events(
     let shared = compiled::targeting(&owned.config.exclusions, &rule.uuid, Some(block), name);
     let written = own.and_then(|own| {
         let shared: Vec<_> = shared?.into_iter().map(|entry| entry.exclusion).collect();
-        compiled::compile_with(base, &own, &shared, platform, tenant, owned.today)
+        let target = compiled::target(rule, platform);
+        compiled::compile_with(base, &own, &shared, &target, tenant, owned.today)
     });
     let (text, error) = match written {
         Ok(text) => (Json::Str(text), None),

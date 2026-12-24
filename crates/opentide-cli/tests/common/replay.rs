@@ -114,6 +114,7 @@ pub const FIXTURES: &[&str] = &[
     "tide-corpus-exclusions",
     "tide-corpus-exclusions-dated",
     "tide-corpus-exclusions-filter",
+    "tide-corpus-exclusions-adds-alerts",
     "tide-corpus-exclusions-file",
     "tide-corpus-exclusions-file-invalid",
     "deploy-exclusions",
@@ -452,6 +453,7 @@ fn fixture_edited(name: &str, ws: &Path) {
         | "tide-corpus-exclusions-filter"
         | "tide-corpus-exclusions-file"
         | "tide-corpus-exclusions-file-invalid"
+        | "tide-corpus-exclusions-adds-alerts"
         | "tide-corpus-harfanglab-sigma"
         | "tide-corpus-sysdig-upstream-source"
         | "tide-corpus-splunk-macros"

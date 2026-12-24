@@ -22,6 +22,9 @@ use opentide_schema::objects::platform::exclusion::{self, Condition, Literal};
 use opentide_schema::platforms::{self, ExclusionSupport, PlatformId};
 
 use crate::validate::exclusions::{let_faults, let_literal};
+pub use reach::{Reach, Row, Unsafe, rule_label};
+
+pub mod reach;
 
 mod datadog;
 mod elastic;
@@ -35,7 +38,8 @@ mod yaral;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
     /// `exclusion_invalid`, `exclusion_field`, `exclusion_duplicate`,
-    /// `exclusion_let`, `exclusion_not_a_filter` or `exclusion_query`.
+    /// `exclusion_let`, `exclusion_not_a_filter`, `exclusion_query` or
+    /// `exclusion_adds_alerts`.
     pub code: &'static str,
     /// The entry at fault, by its index in `exclusions`, when one is.
     pub index: Option<usize>,
@@ -96,16 +100,20 @@ pub fn refusal(platform: &str, block: Option<&Json>) -> Option<String> {
 
 /// Why `raw` is no filter of the language `platform` is written in: a code
 /// and what follows "`raw`". `None` for a platform that compiles none.
-pub fn raw_fault(target: impl Into<Target>, raw: &str) -> Option<(&'static str, String)> {
-    Language::of(target.into())?.raw_fault(raw)
+pub fn raw_fault(target: &Target, raw: &str) -> Option<(&'static str, String)> {
+    Language::of(target)?.raw_fault(raw)
 }
 
 /// What a block's entries compile into: its query, or, for an Elastic rule
-/// that is not `esql`, its `filters`. A [`PlatformId`] alone is its query.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// that is not `esql`, its `filters`; and which entries the rule's form takes
+/// ([`Reach`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     platform: PlatformId,
     part: Part,
+    reach: Reach,
+    /// The rule, as a message names it ([`rule_label`]).
+    rule: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,8 +125,10 @@ enum Part {
 }
 
 impl Target {
-    /// What the `platform` block `block` takes its entries in.
-    pub fn of(platform: PlatformId, block: Option<&Json>) -> Self {
+    /// What the `platform` block `block` of the rule `rule` ([`rule_label`])
+    /// takes its entries in. A block that cannot be read takes none, where
+    /// the platform's rules differ by their form.
+    pub fn of(platform: PlatformId, block: Option<&Json>, rule: impl Into<String>) -> Self {
         let kind = block.and_then(|block| block.get("type")?.as_str());
         let part = match (platform, kind) {
             (PlatformId::Elastic, Some("esql")) => Part::Query,
@@ -126,35 +136,30 @@ impl Target {
             (PlatformId::Elastic, _) => Part::Filters,
             _ => Part::Query,
         };
-        Self { platform, part }
-    }
-
-    /// The `filters` of an Elastic rule: the compiled text is the JSON of
-    /// the one filter deploy adds to them.
-    pub const fn elastic_filters() -> Self {
         Self {
-            platform: PlatformId::Elastic,
-            part: Part::Filters,
+            platform,
+            part,
+            reach: Reach::of(platform, block),
+            rule: rule.into(),
         }
     }
 
     /// The platform.
-    pub const fn platform(self) -> PlatformId {
+    pub const fn platform(&self) -> PlatformId {
         self.platform
     }
 
     /// Whether the entries go into the rule's `filters`, not its query.
-    pub fn is_filters(self) -> bool {
+    pub fn is_filters(&self) -> bool {
         self.part == Part::Filters
     }
-}
 
-impl From<PlatformId> for Target {
-    fn from(platform: PlatformId) -> Self {
-        Self {
-            platform,
-            part: Part::Query,
-        }
+    /// Why `entry` could add alerts to the rule, as the message of
+    /// `exclusion_adds_alerts`; `None` when the rule takes it. `file` says the
+    /// entry is one of `exclusions.toml`.
+    pub fn adds_alerts(&self, entry: &Exclusion, file: bool) -> Option<String> {
+        let why = self.reach.judge(entry)?;
+        Some(why.message(&entry.name, &self.rule, file))
     }
 }
 
@@ -311,11 +316,10 @@ pub fn read(written: Option<&Json>, platform: PlatformId) -> Result<Vec<Exclusio
 pub fn compile_written(
     base: &str,
     written: Option<&Json>,
-    target: impl Into<Target>,
+    target: &Target,
     tenant: &str,
     date: jiff::civil::Date,
 ) -> Result<String, Vec<Finding>> {
-    let target = target.into();
     let entries = read(written, target.platform)?;
     compile(base, &entries, target, tenant, date)
 }
@@ -325,14 +329,15 @@ pub fn compile_written(
 ///
 /// # Errors
 ///
-/// Every finding of the applicable entries: a `let` that cannot be written
+/// Every finding of the applicable entries: an entry that could make the rule
+/// alert more (`exclusion_adds_alerts`), a `let` that cannot be written
 /// ([`let_faults`]), a `raw` that is no filter, an operator or a value the
 /// platform cannot compile, or a compiled query the language check refuses
 /// where it passes the query alone.
 pub fn compile(
     base: &str,
     exclusions: &[Exclusion],
-    target: impl Into<Target>,
+    target: &Target,
     tenant: &str,
     date: jiff::civil::Date,
 ) -> Result<String, Vec<Finding>> {
@@ -350,7 +355,7 @@ pub fn compile_with(
     base: &str,
     exclusions: &[Exclusion],
     shared: &[Exclusion],
-    target: impl Into<Target>,
+    target: &Target,
     tenant: &str,
     date: jiff::civil::Date,
 ) -> Result<String, Vec<Finding>> {
@@ -358,7 +363,7 @@ pub fn compile_with(
     if !twice.is_empty() {
         return Err(twice);
     }
-    let assembled = assembled(base, exclusions, shared, target.into(), tenant, date);
+    let assembled = assembled(base, exclusions, shared, target, tenant, date);
     if assembled.faults.is_empty() {
         Ok(assembled.compiled)
     } else {
@@ -401,13 +406,35 @@ struct Assembled {
     faults: Vec<Fault>,
 }
 
+/// What [`assembled`] says of a block no language writes exclusions for.
+fn uncompiled(target: &Target) -> Assembled {
+    let platform = target.platform.as_str();
+    let why = if target.part == Part::Nothing {
+        format!("a machine_learning rule of {platform} cannot take exclusions")
+    } else {
+        refusal(platform, None).unwrap_or_default()
+    };
+    Assembled {
+        compiled: String::new(),
+        faults: vec![Fault {
+            finding: Finding {
+                code: codes::EXCLUSION_UNSUPPORTED,
+                index: None,
+                message: why,
+            },
+            culprit: Culprit::Together,
+            condition: None,
+        }],
+    }
+}
+
 /// [`compile_with`]'s text, kept when something is wrong with it: an editor
 /// shows it beside its findings.
 fn assembled(
     base: &str,
     exclusions: &[Exclusion],
     shared: &[Exclusion],
-    target: Target,
+    target: &Target,
     tenant: &str,
     date: jiff::civil::Date,
 ) -> Assembled {
@@ -420,26 +447,7 @@ fn assembled(
     }
     let platform = target.platform;
     let Some(language) = Language::of(target) else {
-        let why = if target.part == Part::Nothing {
-            format!(
-                "a machine_learning rule of {} cannot take exclusions",
-                platform.as_str()
-            )
-        } else {
-            refusal(platform.as_str(), None).unwrap_or_default()
-        };
-        return Assembled {
-            compiled: String::new(),
-            faults: vec![Fault {
-                finding: Finding {
-                    code: codes::EXCLUSION_UNSUPPORTED,
-                    index: None,
-                    message: why,
-                },
-                culprit: Culprit::Together,
-                condition: None,
-            }],
-        };
+        return uncompiled(target);
     };
     let mut findings = duplicate_names(&own);
     findings.extend(let_findings(&own));
@@ -458,6 +466,8 @@ fn assembled(
         .into_iter()
         .map(|(index, entry)| (Some(index), entry))
         .chain(file.into_iter().map(|entry| (None, entry)));
+    let applicable: Vec<(Option<usize>, &Exclusion)> = applicable.collect();
+    faults.extend(adds_alerts_faults(target, &applicable));
     let mut terms = Vec::new();
     let mut unwritten = false;
     for (index, entry) in applicable {
@@ -505,12 +515,32 @@ fn assembled(
     }
     let written: Vec<Term<'_>> = terms.iter().map(|(_, _, term)| term.clone()).collect();
     let compiled = language.assemble(base, &lets, &written);
-    if faults.is_empty()
+    if faults
+        .iter()
+        .all(|fault| fault.finding.code == codes::EXCLUSION_ADDS_ALERTS)
         && let Some(error) = language_fault(language, base, &compiled)
     {
         faults.push(attributed(language, base, &lets, &terms, &error));
     }
     Assembled { compiled, faults }
+}
+
+/// `exclusion_adds_alerts` of each applicable entry, by its index in the
+/// rule's list, that could make the rule alert more: it is never deployed.
+fn adds_alerts_faults(target: &Target, entries: &[(Option<usize>, &Exclusion)]) -> Vec<Fault> {
+    let fault = |&(index, entry): &(Option<usize>, &Exclusion)| {
+        let message = target.adds_alerts(entry, index.is_none())?;
+        Some(Fault {
+            finding: Finding {
+                code: codes::EXCLUSION_ADDS_ALERTS,
+                index,
+                message,
+            },
+            culprit: culprit(index, entry),
+            condition: None,
+        })
+    };
+    entries.iter().filter_map(fault).collect()
 }
 
 fn culprit(index: Option<usize>, entry: &Exclusion) -> Culprit {
@@ -558,7 +588,7 @@ enum Language {
 
 impl Language {
     /// `None` for a platform this opentide compiles no exclusion of.
-    fn of(target: Target) -> Option<Self> {
+    fn of(target: &Target) -> Option<Self> {
         let platform = target.platform;
         match platform {
             _ if target.part == Part::Nothing => None,
@@ -810,11 +840,10 @@ pub fn variants(
     base: &str,
     exclusions: &[Exclusion],
     shared: &[Exclusion],
-    target: impl Into<Target>,
+    target: &Target,
     tenants: &[String],
     date: jiff::civil::Date,
 ) -> Vec<Variant> {
-    let target = target.into();
     let none = [String::new()];
     let tenants = if tenants.is_empty() {
         &none[..]

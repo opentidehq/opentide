@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 
-use opentide_compile::exclusions::compile_written;
+use opentide_compile::exclusions::{Target, compile_written};
 use opentide_compile::json::Json;
 use opentide_schema::platforms::PlatformId;
 use proptest::prelude::*;
@@ -197,7 +197,7 @@ proptest! {
         let compiled = compile_written(
             base,
             Some(&written(&entries)),
-            PlatformId::Splunk,
+            &Target::of(PlatformId::Splunk, Some(&Json::object(Vec::<(String, Json)>::new())), "r"),
             "t",
             jiff::civil::date(2026, 1, 1),
         )

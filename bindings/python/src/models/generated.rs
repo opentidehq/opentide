@@ -979,6 +979,7 @@ py_model! {
         owner: String = "The team or person accountable for the exclusion.",
         expires: Option<String> = "The last day it applies (`YYYY-MM-DD`, inclusive, UTC). Required when `tenants` is set.",
         ticket: Option<String> = "A reference (URL or key) to the decision.",
+        false_positive: Option<String> = "The `name` of the entry of the rule's `fidelity.false_positives` that explains these\nmatches. A `rule::1.x` has no such list. Never sent to the platform.",
         enabled: bool = "`false` keeps the entry without applying it.",
         tenants: Option<Vec<String>> = "The tenants it applies to; every tenant the block reaches when left out.",
         r#match: Option<Vec<schema::objects::platform::exclusion::Condition>> = "The conditions that must all hold. Exactly one of `match` and `raw`.",

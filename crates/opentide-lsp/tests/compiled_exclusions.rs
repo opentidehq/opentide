@@ -412,7 +412,7 @@ fn datadog_shows_every_query_with_its_entries() {
     let text = format!(
         "name: A\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\nconfigurations:\n  \
          datadog:\n    status: PRODUCTION\n    queries:\n      - query: 'source:a'\n      \
-         - query: 'source:b'\n{entries}"
+         - query: 'source:b'\n    cases:\n      - condition: 'a > 0 || b > 0'\n{entries}"
     );
     let fixture = Fixture::new("datadog", &text);
     std::fs::write(
@@ -547,5 +547,70 @@ fn google_secops_shows_its_events_with_a_line_per_entry() {
             format!("{base}\nnot ($e.principal.hostname = \"b\" nocase)"),
             format!("{base}\n")
         ]
+    );
+}
+
+#[test]
+fn an_entry_that_would_add_alerts_points_at_the_text_of_the_rule() {
+    let entries = format!(
+        "    trigger:\n      operator: LessThan\n      threshold: 3\n    exclusions:\n{}",
+        entry("scanner", "alpha", "match: [{field: Computer, is: a}]"),
+    );
+    let text = rule("SecurityEvent", &entries);
+    let fixture = Fixture::new("adds-alerts", &text);
+    std::fs::write(fixture.exclusions(), file("shared", UUID)).unwrap();
+    let mut lsp = fixture.start();
+
+    // On the rule's entry, at its `match`.
+    let published = open(&mut lsp, &fixture.rule(), "opentide-yaml", &text);
+    let on_entry: Vec<&Value> = exclusion(&published)
+        .into_iter()
+        .filter(|d| d["range"]["start"]["line"] == line_of(&text, "match:"))
+        .collect();
+    assert_eq!(on_entry.len(), 1, "{published:?}");
+    let found = on_entry[0];
+    assert_eq!(found["code"], "exclusion_adds_alerts");
+    let message = found["message"].as_str().unwrap();
+    assert!(
+        message.starts_with(&format!(
+            "exclusion `scanner` cannot be applied to rule \"A\" ({UUID}): the rule has \
+             `trigger.operator: LessThan`"
+        )),
+        "{message}"
+    );
+    assert!(
+        message.contains(". Instead: move the test into the query"),
+        "{message}"
+    );
+    let related = &found["relatedInformation"][0];
+    assert_eq!(
+        related["location"]["range"]["start"]["line"],
+        line_of(&text, "operator: LessThan"),
+        "{found:?}"
+    );
+    let operator = text
+        .lines()
+        .nth(usize::try_from(line_of(&text, "operator:")).unwrap())
+        .unwrap();
+    assert_eq!(
+        related["location"]["range"]["start"]["character"],
+        operator.find("LessThan").unwrap() as u64
+    );
+
+    // On the entry of the file, with the rule's text as related information.
+    let shared = std::fs::read_to_string(fixture.exclusions()).unwrap();
+    let published = open(&mut lsp, &fixture.exclusions(), "toml", &shared);
+    let found = exclusion(&published);
+    assert_eq!(found.len(), 1, "{published:?}");
+    assert_eq!(found[0]["code"], "exclusion_adds_alerts");
+    let message = found[0]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("exclusion `shared` of exclusions.toml cannot be applied to rule")
+            && message.ends_with("; or leave the rule out of the entry's `rules` or `flags`."),
+        "{message}"
+    );
+    assert_eq!(
+        found[0]["relatedInformation"][0]["location"]["range"]["start"]["line"],
+        line_of(&text, "operator: LessThan")
     );
 }

@@ -837,9 +837,15 @@ fn compile_text(text: &str) -> bool {
 fn compiled(base: &str, exclusions: &[Exclusion], tenant: &str) -> Option<String> {
     // No entry here has an `expires`, so the date decides nothing.
     let date = jiff::civil::date(2026, 1, 1);
+    let target = opentide_compile::exclusions::Target::of(
+        PlatformId::Sentinel,
+        Some(&opentide_compile::json::Json::Object(
+            opentide_core::json::Object::default(),
+        )),
+        "r",
+    );
     let out =
-        opentide_compile::exclusions::compile(base, exclusions, PlatformId::Sentinel, tenant, date)
-            .ok()?;
+        opentide_compile::exclusions::compile(base, exclusions, &target, tenant, date).ok()?;
     assert!(
         out.contains(base.trim_end()),
         "the query is not in the compiled one"

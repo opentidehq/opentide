@@ -4001,6 +4001,14 @@
             "null"
           ]
         },
+        "false_positive": {
+          "description": "The name of the entry of the rule's fidelity.false_positives that explains these matches. A rule::1.x has no such list. Never sent to the platform.",
+          "markdownDescription": "The `name` of the entry of the rule's `fidelity.false_positives` that explains these\nmatches. A `rule::1.x` has no such list. Never sent to the platform.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "let": {
           "additionalProperties": true,
           "description": "KQL let bindings, with raw only. Values are strings, numbers or booleans.",

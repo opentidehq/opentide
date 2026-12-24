@@ -327,6 +327,15 @@ pub fn content(entry: &Json) -> String {
     serde_json::Value::Object(covered).to_string()
 }
 
+/// What the `platform` block of `rule` takes its entries in.
+pub fn target(rule: &crate::rule::Rule, platform: PlatformId) -> Target {
+    Target::of(
+        platform,
+        rule.block(platform.as_str()),
+        opentide_workspace::exclusions::rule_label(Some(&rule.name), &rule.uuid),
+    )
+}
+
 /// [`compile_written`] of the block `rule` holds for `platform`, on the
 /// run's date ([`crate::Context::today`]).
 pub(crate) fn compile_block(
@@ -341,8 +350,8 @@ pub(crate) fn compile_block(
         .into_iter()
         .map(|entry| entry.exclusion)
         .collect();
-    let target = Target::of(platform, rule.block(platform.as_str()));
-    compile_with(base, &entries, &shared, target, tenant, cx.today)
+    let target = target(rule, platform);
+    compile_with(base, &entries, &shared, &target, tenant, cx.today)
 }
 
 /// The compile failure of `findings` for the `platform` block, at the first

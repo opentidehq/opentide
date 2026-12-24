@@ -70,6 +70,34 @@ fn toml_range(text: &str, field_path: Vec<String>) -> Option<lsp::Range> {
         .map(|placed| lsp_range(placed.range))
 }
 
+/// The first `find` of `text` from line `from` on (from 0), else that line.
+fn found(text: &str, from: usize, find: &str) -> Option<lsp::Range> {
+    let units = |text: &str| u32::try_from(text.encode_utf16().count()).ok();
+    let at = text
+        .lines()
+        .enumerate()
+        .skip(from)
+        .filter(|_| !find.is_empty())
+        .find_map(|(line, written)| Some((line, written, written.find(find)?)));
+    let (line, start, end) = match at {
+        Some((line, written, at)) => (
+            line,
+            units(written.get(..at)?)?,
+            units(written.get(..at + find.len())?)?,
+        ),
+        None => {
+            let written = text.lines().nth(from)?;
+            let indent = written.len() - written.trim_start().len();
+            (from, units(written.get(..indent)?)?, units(written)?)
+        }
+    };
+    let line = u32::try_from(line).ok()?;
+    Some(lsp::Range::new(
+        lsp::Position::new(line, start),
+        lsp::Position::new(line, end),
+    ))
+}
+
 /// The text of `file` as the server reads it: an open buffer, else the disk.
 fn text_of(session: &Session, root: Option<usize>, file: &Path) -> Option<String> {
     session
@@ -123,6 +151,49 @@ impl Session {
                 (!finding.object_uuid.is_empty()).then(|| finding.object_uuid.clone());
         }
         placed
+    }
+
+    /// The text of the rule that refuses the entry `exclusion_adds_alerts` is
+    /// on: `![...]`, a trigger's operator, an aggregation.
+    pub(crate) fn refusing_form_related(
+        &self,
+        root: Option<usize>,
+        path: &str,
+        d: &opentide_core::Diagnostic,
+    ) -> Vec<lsp::DiagnosticRelatedInformation> {
+        self.refusing_form(root, path, d).into_iter().collect()
+    }
+
+    fn refusing_form(
+        &self,
+        root: Option<usize>,
+        path: &str,
+        d: &opentide_core::Diagnostic,
+    ) -> Option<lsp::DiagnosticRelatedInformation> {
+        let field = d.field_path.as_deref()?;
+        let file = is_exclusions_file(path);
+        // `exclusions.<i>.match.<platform>` in the file,
+        // `configurations.<platform>.exclusions[.<i>.<key>]` in a rule.
+        let platform = PlatformId::parse(if file { field.last() } else { field.get(1) }?)?;
+        let uuid = d.object_uuid.as_deref()?;
+        let name = d.message.strip_prefix("exclusion `")?.split('`').next()?;
+        // A finding on the whole list is one of the file, on a rule.
+        let shared = file || field.len() == 3;
+        let (rule, why) = in_workspace(self, root, path, |workspace, _| {
+            workspace.refusing_form(uuid, platform, name, shared)
+        })??;
+        let text = text_of(self, root, &rule)?;
+        let mut key = vec!["configurations".to_owned(), platform.as_str().to_owned()];
+        key.extend(why.at.iter().map(|key| (*key).to_owned()));
+        let span = opentide_schema::node::load(&text).ok()?.span(&key, true)?;
+        let range = found(&text, span.line.checked_sub(1)?, &why.find)?;
+        Some(lsp::DiagnosticRelatedInformation {
+            location: lsp::Location {
+                uri: file_uri(&rule.display().to_string())?,
+                range,
+            },
+            message: why.has,
+        })
     }
 
     /// Where an `exclusion_query` on `path` comes from: for a rule's query

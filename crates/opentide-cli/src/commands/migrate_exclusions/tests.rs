@@ -217,7 +217,7 @@ fn twelve_migrated_entries_compile_to_the_text_they_compiled_to_before() {
         document
             .block("sentinel")
             .and_then(|block| block.get("exclusions")),
-        platform,
+        &opentide_compile::exclusions::target(&document, platform),
         "prod",
         jiff::civil::date(2026, 12, 23),
     )

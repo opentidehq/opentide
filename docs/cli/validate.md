@@ -308,7 +308,7 @@ The `schema` check holds each block's [`exclusions`](../usage/concepts/platforms
 
 | Code | Severity | When |
 |------|----------|------|
-| `exclusion_invalid` | error | An entry's shape is wrong: a missing or unknown key, a condition without exactly one operator, both or neither of `match` and `raw`, a `cidr` network with host bits or a `/0`, or the form before exclusions 1.0 (`query`, `tenant`) |
+| `exclusion_invalid` | error | An entry's shape is wrong: a missing or unknown key, a condition without exactly one operator, both or neither of `match` and `raw`, a `cidr` network with host bits or a `/0`, `false_positive` (a `rule::1.x` has no list it names an entry of), or the form before exclusions 1.0 (`query`, `tenant`) |
 | `exclusion_field` | error | A condition's `field` is not a field name of the block's language |
 | `exclusion_duplicate` | error | Two entries of a block, or of `exclusions.toml`, have one `name`, or an entry of the file that targets a block has the name of one of its own |
 | `exclusion_targets` | error | An entry of `exclusions.toml` has neither `rules` nor `flags` in its `conditions` |
@@ -316,6 +316,7 @@ The `schema` check holds each block's [`exclusions`](../usage/concepts/platforms
 | `exclusion_missing_expiry` | error | An entry with `tenants`, or any entry of `exclusions.toml`, has no `expires` |
 | `exclusion_lifetime` | error | `expires` is more than 365 days after the HEAD commit's date (today without a commit) |
 | `exclusion_unsupported` | error | An enabled, unexpired entry is on a platform that compiles none |
+| `exclusion_adds_alerts` | error | An enabled, unexpired entry is on a rule whose form does not show that it can only remove alerts ([which rules take one](../usage/concepts/platforms.md#which-rules-take-an-exclusion)) |
 | `exclusion_operator_unsupported` | error | An operator or a value the platform cannot compile, or not without case ([per platform](../usage/concepts/platforms.md#what-each-platform-compiles)) |
 | `exclusion_let` | error | A `let` has no usable name or value, two values for one tenant, or a name the query declares |
 | `exclusion_not_a_filter` | error | `raw` does more than remove rows, or is not of the platform's form |
