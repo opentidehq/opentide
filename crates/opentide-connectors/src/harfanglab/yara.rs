@@ -227,6 +227,28 @@ async fn list(client: Client<'_>) -> Result<Vec<YaraFile>, Stopped> {
     Err(Stopped::Incomplete(Incomplete::Capped(files.len())))
 }
 
+/// The tenant's YARA files, as deploy lists them to find a rule by its marker. Nothing is
+/// written.
+///
+/// # Errors
+///
+/// The listing failed, or did not come back whole (the rule's
+/// `harfanglab_rule_lookup_failed`); a refused token or no answer is the tenant's.
+pub async fn list_files(client: Client<'_>) -> Result<Vec<YaraFile>, DeployError> {
+    list(client).await.map_err(|stopped| match stopped {
+        Stopped::Tenant(error) => *error,
+        Stopped::Incomplete(why) => lookup_failed(match why {
+            Incomplete::Failed(why) => why,
+            Incomplete::Capped(read) => {
+                format!("the listing stopped after {read} YARA files, with more to read")
+            }
+            Incomplete::Short(read, total) => {
+                format!("the listing read {read} YARA files of the {total} its answers count")
+            }
+        }),
+    })
+}
+
 /// The URL of the page *next* names: its query, on the tenant's own endpoint, so the token is
 /// sent nowhere else (a tenant behind a proxy may name another host).
 fn next_page(endpoint: &str, next: &str) -> Result<String, Stopped> {

@@ -1129,6 +1129,30 @@ async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> 
     })
 }
 
+/// The ids of the tenant's event definitions, as deploy lists them to find a
+/// rule by its marker ([`list_definitions`]). Nothing is written.
+///
+/// # Errors
+///
+/// The listing failed, or did not come back whole (the rule's
+/// `graylog_rule_lookup_failed`); a refused token or no answer is the
+/// tenant's.
+pub async fn listed_ids(client: &Client<'_>) -> Result<Vec<String>, DeployError> {
+    let lookup_failed =
+        |message: String| DeployError::rule(DeployFailure::new(RULE_LOOKUP_FAILED, message));
+    match list_definitions(client).await {
+        Ok(listed) => Ok(listed.into_iter().map(|definition| definition.id).collect()),
+        Err(Unlisted::Capped { read }) => Err(lookup_failed(format!(
+            "the listing stopped after {read} event definitions, with more to read"
+        ))),
+        Err(Unlisted::Short { read, total }) => Err(lookup_failed(format!(
+            "the listing read {read} event definitions of the {total} its answers count"
+        ))),
+        Err(Unlisted::Failure(Failure::Rule(error))) => Err(lookup_failed(error.to_string())),
+        Err(Unlisted::Failure(Failure::Tenant(error))) => Err(tenant_failure(error)),
+    }
+}
+
 /// A lookup of one rule by its marker: the run's listings, the rule's
 /// `metadata.uuid` and the tenant's version.
 #[derive(Clone, Copy)]
