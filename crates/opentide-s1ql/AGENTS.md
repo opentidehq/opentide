@@ -19,6 +19,7 @@ corpus is `crates/testdata/corpus/s1ql/` and, for the nodes only a hunt has,
 | `src/s1ql.ungram`, `src/generated/ast.rs` | The tree's shape, and the typed AST `cargo xtask codegen` writes from it |
 | `src/check.rs` | The checks of the spec's rule profile in one walk (`walk`, ADR 0014 §5a), which hands each token to the highlight; a node's children are read through the typed AST (`ast::`), never by kind. The checks that need the whole query (`s1ql_contradiction`) collect on the way and decide when the walk ends |
 | `src/check/pipeline.rs` | The checks of a hunt, in the same walk: which pipeline and stage it is in, what the stages before did (rows still events, sorted, capped), the names defined and used |
+| `src/distance.rs` | A domain module: `within`, whether two names are at most `limit` edits apart, which the near-miss hints ask; proved with Verus against `opentide_core::suggest::osa` |
 | `src/highlight.rs` | A token's capture from its kind and its parent's (`capture`), from the frozen HighlightSpec: a field is `property`, a regular expression a `string` |
 | `src/catalog.rs`, `src/catalog_model.rs` | The catalogues (`data/catalogs/s1ql/`, generated from the pinned SentinelOne references): fields, `event.type` and `event.category` values, functions with their kind, commands, shortcuts, text operators. `build.rs` parses the TOML once (#1743) |
 | `src/assist.rs` | Hover, completion and signature help, read off the lexer's tokens (the text being typed rarely parses); in a hunt, where the cursor stands (`stands`): a command, a stage's body, a filter |
@@ -26,7 +27,7 @@ corpus is `crates/testdata/corpus/s1ql/` and, for the nodes only a hunt has,
 
 The files are the roles of ADR 0017's layout
 ([`docs/internal/adr/0017-language-crate-layout.md`](../../docs/internal/adr/0017-language-crate-layout.md)),
-and `cargo xtask check-languages` holds them there. The crate has no domain modules.
+and `cargo xtask check-languages` holds them there. The crate's one domain module is `src/distance.rs`.
 
 ## Place
 
