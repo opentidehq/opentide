@@ -443,6 +443,10 @@ def shard(args: argparse.Namespace, call: Callable[..., int] | None = None) -> i
     chosen = next(s for s in shards if s["name"] == args.shard)
     carried = args.carried if args.carried and args.carried.is_dir() else None
     runner = call or _call
+    # Uploaded with the triage, so that the report finds a folder when a shard ran, crash
+    # or not: without one, the triage was lost (`report`).
+    (args.work / "triage").mkdir(parents=True, exist_ok=True)
+    (args.work / "triage" / f"{args.shard}.ran").write_text("", encoding="utf-8")
     failed: list[str] = []
     for target in chosen["targets"]:
         commands = shard_commands(chosen, target, args.work, carried)
@@ -662,17 +666,21 @@ def _planned_targets(plan: Path | None) -> set[str]:
 
 
 def throughput(args: argparse.Namespace) -> int:
-    """Write the table and warn for each target below its floor, without one, or unjudged.
+    """Write the table and warn for each target below its floor or mostly loading.
 
-    Never a failure: whatever the figures hold, the exit code is 0.
+    Exit 1 when a target was not fuzzed: a planned one without figures, one that fuzzed for
+    0 seconds, no figures at all, or a plan that cannot be read. A slow target only warns.
     """
     problems: list[str] = []
     rows = read_throughput(args.stats, problems)
+    failed: list[str] = []
     try:
         planned = _planned_targets(args.plan)
     except (OSError, ValueError, KeyError, TypeError) as error:
         problems.append(f"the plan: {type(error).__name__}: {error}")
         planned = set()
+    if args.plan is not None and not planned:
+        failed.append("the plan names no target that can be read")
     seen = {row.target for row in rows}
     # An unreadable `<target>.json` is already in `problems`: not also missing.
     broken = {p.split(".json:", 1)[0] for p in problems if ".json:" in p}
@@ -691,14 +699,21 @@ def throughput(args: argparse.Namespace) -> int:
                 f"{row.fuzz_seconds:,.0f} s of {row.run_seconds:,.0f} s: the rest went to "
                 "loading the corpus, so its rate rests on little fuzzing\n"
             )
-    for target in missing:
-        sys.stdout.write(
-            f"::warning title=Fuzz target without figures::{target} left no figures: "
-            "its run did not finish\n"
-        )
     for problem in problems:
         sys.stdout.write(f"::warning title=Unreadable fuzz figures::{problem}\n")
-    return 0
+    failed += [
+        f"{target} left no figures: its run did not finish" for target in sorted(planned - seen)
+    ]
+    failed += [
+        f"{row.target} fuzzed for 0 seconds"
+        for row in rows
+        if (row.seconds if row.fuzz_seconds is None else row.fuzz_seconds) <= 0
+    ]
+    if not rows and not planned:
+        failed.append("no figures from any target")
+    for line in failed:
+        sys.stdout.write(f"::error title=Fuzz target not fuzzed::{line}\n")
+    return 1 if failed else 0
 
 
 # --- Crash issues --------------------------------------------------------------
@@ -731,30 +746,38 @@ class Crash:
         return hashlib.sha256(f"{self.target}\0{self.signature}".encode()).hexdigest()[:16]
 
 
-def read_triage(folder: Path) -> list[Crash]:
+def read_triage(folder: Path, problems: list[str] | None = None) -> list[Crash]:
     """The crashes of every `triage/<target>.json` under `folder`, one per (target, signature).
 
     A report that cannot be read (a shard stopped while writing it) or an entry without
-    the fields of one is skipped with an `::error::`, so one bad file hides no other crash.
+    the fields of one is skipped with an `::error::` and named in `problems`, so one bad
+    file hides no other crash and the caller can still fail.
     """
+
+    def bad(what: str) -> None:
+        sys.stdout.write(f"::error::{what}\n")
+        if problems is not None:
+            problems.append(what)
+
     found: dict[str, Crash] = {}
     for report in sorted(folder.glob("**/*.json")):
-        text = report.read_text(encoding="utf-8").strip()
-        if not text:
-            continue
         try:
-            data = json.loads(text)
-        except json.JSONDecodeError as error:
-            sys.stdout.write(f"::error::{report}: not JSON ({error})\n")
+            text = report.read_text(encoding="utf-8").strip()
+            data = json.loads(text) if text else None
+        except (OSError, ValueError) as error:
+            bad(f"{report}: not JSON ({error})")
             continue
         if not isinstance(data, list):
-            continue  # a crash's own `<name>.json` sidecar, not a report
+            # Below a target's folder: a crash's own `<name>.json` sidecar, not a report.
+            if report.parent == folder:
+                bad(f"{report}: not a triage report (empty, or not a list)")
+            continue
         for entry in data:
             try:
                 # The minimised input is written under `triage/<target>/` beside the report.
                 crash = Crash.from_json(entry, report.parent / report.stem)
             except (KeyError, TypeError) as error:
-                sys.stdout.write(f"::error::{report}: an entry without {error}\n")
+                bad(f"{report}: an entry without {error}")
                 continue
             found.setdefault(crash.key, crash)
     return list(found.values())
@@ -898,7 +921,11 @@ def report(args: argparse.Namespace, run_gh: Run = gh) -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     run_url = f"{server}/{repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
-    crashes = read_triage(args.triage)
+    problems: list[str] = []
+    crashes = read_triage(args.triage, problems)
+    if not args.triage.is_dir():
+        problems.append(f"{args.triage}: no triage folder, though the shards ran")
+        sys.stdout.write(f"::error::{problems[-1]}\n")
     # A dry run never writes, whatever else is asked.
     filing = bool(args.file_issues) and not args.dry_run
     known = known_issues(run_gh, repo) if filing or args.known else {}
@@ -930,8 +957,13 @@ def report(args: argparse.Namespace, run_gh: Run = gh) -> int:
                     failures += 1
                     sys.stdout.write(f"::error::commenting on #{number}: {error}\n")
             lines.append(f"- known (#{number}): {title_of(crash)}\n")
+    if problems:
+        lines.append(
+            "\n**Crashes may be lost, from triage that could not be read:**\n\n"
+            + "".join(f"- {p}\n" for p in problems)
+        )
     summarise("".join(lines))
-    return 1 if failures else 0
+    return 1 if failures or problems else 0
 
 
 # --- Reach over the merged corpus ----------------------------------------------

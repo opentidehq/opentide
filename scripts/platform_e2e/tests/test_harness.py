@@ -285,6 +285,12 @@ class ContainerHelperTests(unittest.TestCase):
         self.assertGreater(targets._containers.free_port(), 1023)
 
 
+def planned(*names: str) -> dict[str, object]:
+    """The `plan` job of needs.json, with these targets in its matrix."""
+    containers = json.dumps([{"target": name} for name in names])
+    return {"result": "success", "outputs": {"containers": containers}}
+
+
 class ReportTests(unittest.TestCase):
     def document(self, steps: list[dict[str, object]], status: str = "failed") -> dict[str, object]:
         return {
@@ -306,7 +312,7 @@ class ReportTests(unittest.TestCase):
         ]
         problems, known, skipped = self.analyse(
             self.document(steps),
-            {"containers": {"result": "failure"}, "plan": {"result": "success"}},
+            {"containers": {"result": "failure"}, "plan": planned("graylog-6.3")},
         )
         self.assertEqual(len(problems), 3)
         self.assertIn("boom", problems[0])
@@ -325,6 +331,37 @@ class ReportTests(unittest.TestCase):
             {"build": {"result": "skipped"}},
         )
         self.assertEqual((problems, len(skipped)), ([], 1))
+
+    def test_a_planned_target_without_a_report_fails_the_night(self) -> None:
+        document = self.document([], "passed")
+        problems, _, _ = self.analyse(document, {"plan": planned("graylog-6.3")})
+        self.assertEqual(problems, [])
+        problems, _, _ = self.analyse(document, {"plan": planned("graylog-6.3", "splunk-10.6")})
+        self.assertEqual(problems, ["`splunk-10.6` was planned and left no readable report"])
+
+    def test_an_unreadable_report_is_a_target_without_one(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "graylog-6.3.json").write_text('{"schema": "opent', encoding="utf-8")
+            targets_ = report.load_reports(Path(directory))
+        problems, _, _ = report.analyse(targets_, {"plan": planned("graylog-6.3")})
+        self.assertIn("`graylog-6.3` was planned and left no readable report", problems)
+
+    def test_no_report_at_all_and_an_unreadable_plan_are_problems(self) -> None:
+        problems, _, _ = report.analyse([], {})
+        self.assertEqual(problems, ["no report from any target: nothing was checked"])
+        problems, _, _ = report.analyse([], {"plan": {"result": "success", "outputs": {}}})
+        self.assertIn("the plan left no readable list of targets", problems)
+        problems, _, _ = report.analyse([], {"plan": planned()})
+        self.assertIn("the plan named no target", problems)
+
+    def test_the_command_says_failing_when_nothing_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            args = ["--reports", directory, "--github-output", str(output)]
+            with contextlib.redirect_stdout(io.StringIO()) as printed:
+                self.assertEqual(report.main(args), 0)
+            self.assertEqual(output.read_text(encoding="utf-8"), "failing=true\n")
+        self.assertIn("FAILING", printed.getvalue())
 
     def test_the_summary_says_whether_it_is_failing(self) -> None:
         text = report.render([], ["a"], [], [], "ctx")

@@ -274,7 +274,8 @@ jobs:
 
   # Inputs a second per target against its class's floor (xtask/fuzz.toml, #2890):
   # a table in the step summary and a warning annotation per target below its
-  # floor. A slow target is a finding, not a failure of the night.
+  # floor. A slow target is a finding, not a failure of the night; a planned one
+  # that fuzzed for 0 seconds or left no figures fails the job.
   throughput:
     name: Fuzz throughput
     needs: [plan, fuzz]
@@ -385,7 +386,6 @@ jobs:
           merge-multiple: true
       - name: Open the issues
         run: |
-          mkdir -p fuzz-triage
           if [[ "${GITHUB_REF}" == "refs/heads/development" ]]; then
             python3 scripts/ci/nightly_fuzz.py report --triage fuzz-triage --file-issues
           else

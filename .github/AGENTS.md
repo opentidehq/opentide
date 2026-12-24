@@ -182,7 +182,7 @@ through `validate` and the language server, ~4 min of debug binary, so not in `r
 (informational), `coverage`
 ([`coverage.yml`](workflows/coverage.yml)), `benchmarks` ([`bench.yml`](workflows/bench.yml), the
 budgeted Rust benchmarks and the language server's cold start, native and WASI, held to
-`tests/bench/lsp-cold-start.toml`), `throughput-drift` (`scripts/ci/throughput_drift.py`: an instruction count that stayed more than 1% off its budget in each of the last three counted pushes to `development`, the creep the gate's 3% lets through, #2507; it needs `actions: read`), `oracle` ([`oracle.yml`](workflows/oracle.yml): the vendor-parser
+`tests/bench/lsp-cold-start.toml`), `throughput-drift` (`scripts/ci/throughput_drift.py`: an instruction count that stayed more than 1% off its budget in each of the last three counted pushes to `development`, the creep the gate's 3% lets through, #2507; it needs `actions: read`; counts it cannot read or share fail it, too few runs or differing environments only warn), `oracle` ([`oracle.yml`](workflows/oracle.yml): the vendor-parser
 oracles, with the Carbon Black Cloud tenant: its three secrets, passed by name), `platform-e2e` ([`platform-e2e.yml`](workflows/platform-e2e.yml): below, no secret) and `fuzz`
 ([`engine-fuzz.yml`](workflows/engine-fuzz.yml): every target on the Rust engine by class, the nightly's one
 fuzz pass: `plan`, a `fuzz` job per shard, `merge` for the corpus, `throughput` (inputs a second per target against its class's `floor_inputs` in `xtask/fuzz.toml`, #2890: a step-summary table and a warning per slow target, never a failure) and `report`, which opens one issue per
@@ -389,7 +389,8 @@ trigger stays harmless.
   | `fuzz` (a matrix of shards, 8 at a time, a time box from the plan) | `cargo xtask fuzz run` from the carried corpus, `cmin`, `triage --json`; a crash is a finding, not a failure; uploads the shard's corpus and triage (the engine's build restores the `fuzz-smoke` sccache family) | `actions: read` |
   | `merge` | the next night's corpus: a target's from its shard, else the last night's; uploads `fuzz-corpus` (30 days). The grown corpus is never committed | `actions: read` |
   | `reach` | after `merge`: `nightly_fuzz.py reach` replays the merged corpus under cargo llvm-cov on one runner (`cargo xtask coverage fuzz`, #2763), gates each crate's reach with `coverage gate --fuzz` (the floors and the ratchet of `xtask/coverage.toml`'s `[fuzz]`, the last night's `reach.json` as `--previous`; none the first night: the floors alone), puts the gate's table and a per-target summary (files, lines, crates) in the step summary, and uploads `reach.json` and `reach-by-target/` as `fuzz-reach` (30 days, also when the gate fails). A fall fails the job. It runs the corpus's inputs, so it holds no write token | `actions: read` |
-  | `report` | one issue per crash signature no open `area:fuzzing` issue holds (a hidden marker), labelled `area:fuzzing` and `bug`; files only on `development`, a Run workflow elsewhere prints what it would | `issues: write` |
+  | `throughput` | `nightly_fuzz.py throughput`: inputs a second per target against its floor (a slow one only warns); fails when a planned target fuzzed for 0 seconds or left no figures | none beyond `contents: read` |
+  | `report` | one issue per crash signature no open `area:fuzzing` issue holds (a hidden marker), labelled `area:fuzzing` and `bug`; files only on `development`, a Run workflow elsewhere prints what it would. Fails, after filing the rest, on a triage report it cannot read or a missing triage folder (every shard leaves a `.ran` marker there) | `issues: write` |
   | `history` (weekly mode; a matrix of the bugs, one per `crates/opentide-fuzz/history/*.patch`, held to them by `test_workflows.py`) | `scripts/ci/fuzz_history.py run`: the patch applied in a temporary worktree, its saved inputs removed, the engine built, `fuzz run` on 4 cores with seed 1 until the first crash file or 30 minutes; uploads the time | none beyond `contents: read` |
   | `history-report` (weekly mode) | `fuzz_history.py report`: this week's times added to `history.json`, carried as the `fuzz-history` artifact (90 days; never committed), the times and the last week's in the summary, and one issue per bug not found (marker `<!-- fuzz-history: N -->` on the last line, one open issue per bug, a comment when it repeats; files only on `development`) | `actions: read`, `issues: write` |
 
@@ -440,6 +441,9 @@ trigger stays harmless.
   (`git ls-files`) every day, with deny.toml's exceptions, and opens or comments on one issue when it finds an advisory.
   Its issue job is the only job in any workflow with `issues: write`, and it never runs on a pull
   request (`tests/test_ci/test_workflows.py`).
+- **What a scheduled check compared** (#4762): each oracle states it through `scripts/ci/compared.py` and fails
+  below its minimum in `scripts/ci/minimums.toml` (`tests/test_ci/test_compared.py` requires an entry for each);
+  the weekly fuzz feed is not held to them. The Carbon Black job is skipped, not passed, without its secrets.
 - [`oracle.yml`](workflows/oracle.yml) checks the query parsers against Kusto.Language, Splunk,
   Elasticsearch, Lucene, Kibana, Falco, YARA-X, pySigma (every SigmaHQ rule at a pinned commit), VRL's Datadog search grammar and SentinelOne's
   `pq_lint.py` for S1QL (fetched at a pinned commit, its SHA-256 checked, run as a child process)
