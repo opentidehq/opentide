@@ -628,6 +628,9 @@ mod tests {
         assert_eq!(shared.shared, [COPY]);
         assert_eq!(refusal(&shared, COPY), Some(Refusal::Shared));
         assert_eq!(refusal(&shared, "another"), None);
+        // A replacement is made for both.
+        let replaced = shared.on_account_of(Reason::Replaced);
+        assert_eq!(refusal(&replaced, COPY), None);
         assert_eq!(refusal(&facts(Run::Push, at), COPY), None);
         // Open changes take turns with the copy where only `PREVIEW` deploys.
         assert_eq!(

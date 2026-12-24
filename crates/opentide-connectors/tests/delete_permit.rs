@@ -57,11 +57,25 @@ fn files(root: &Path, folder: &Path) -> Vec<String> {
     found
 }
 
-/// The code of *file* that ships: no comment, and nothing from its unit tests
-/// on.
+/// The code of *file* that ships: no comment, and no module of unit tests,
+/// which ends at its brace in the first column.
 fn shipped(file: &Path) -> String {
     let text = std::fs::read_to_string(file).unwrap();
-    let text = text.split("\n#[cfg(test)]\nmod ").next().unwrap();
+    without_tests(&text)
+}
+
+fn without_tests(text: &str) -> String {
+    let mut parts = text.split("\n#[cfg(test)]\nmod ");
+    let mut code = parts.next().unwrap().to_owned();
+    for part in parts {
+        // `mod tests;` is a file of its own.
+        let inline = part.lines().next().unwrap().ends_with('{');
+        let end = if inline { "\n}\n" } else { ";\n" };
+        let after = part.split_once(end).map_or("", |(_, after)| after);
+        code.push('\n');
+        code.push_str(after);
+    }
+    let text = code;
     let lines = text.lines().filter(|line| {
         let line = line.trim_start();
         !line.starts_with("//")
@@ -87,6 +101,22 @@ fn takes_a_permit(signature: &str) -> bool {
     signature.contains(": DeletePermit")
 }
 
+/// Whether the function that holds the byte *at* of *code* reads the id of its
+/// permit: one that takes a permit and sends another id deletes what nobody
+/// decided.
+fn reads_its_permit(code: &str, at: usize) -> bool {
+    let signature = signature(code, at);
+    let start = signature.as_ptr() as usize - code.as_ptr() as usize;
+    // A method's body ends at its brace, one level in.
+    let end = code[at..]
+        .find("\n    }\n")
+        .map_or(code.len(), |end| at + end);
+    let body = &code[start + signature.len()..end];
+    ["permit.id()", "permit.spend()"]
+        .iter()
+        .any(|read| body.contains(read))
+}
+
 #[test]
 fn every_delete_of_a_rule_takes_a_permit() {
     let root = source();
@@ -102,6 +132,7 @@ fn every_delete_of_a_rule_takes_a_permit() {
         for sent in ["Method::DELETE", "call(DELETE", "compile::delete_request("] {
             for (at, _) in code.match_indices(sent) {
                 if takes_a_permit(signature(&code, at)) {
+                    assert!(reads_its_permit(&code, at), "{file} ignores its permit");
                     gated.push(file.clone());
                     continue;
                 }
@@ -112,8 +143,23 @@ fn every_delete_of_a_rule_takes_a_permit() {
             }
         }
         // Nor by the method's name.
-        for named in ["b\"DELETE\"", "\"DELETE\".parse", "use reqwest"] {
-            assert!(!code.contains(named), "{file} has {named}");
+        for named in [
+            "b\"DELETE\"",
+            "\"DELETE\".parse",
+            "use reqwest",
+            "Method::from_",
+            "Method as ",
+            "Method::*",
+            "Method::{",
+        ] {
+            // Google's client sends the method of the request the compiler
+            // built, whose one delete is looked for above.
+            let built = named == "Method::from_" && file == "google_secops/client.rs";
+            assert_eq!(
+                code.matches(named).count(),
+                usize::from(built),
+                "{file} has {named}"
+            );
         }
     }
     let expected = UNGATED.map(|(file, count, _)| (file.to_owned(), count));
@@ -182,6 +228,22 @@ fn a_clearance_without_facts_is_made_only_where_it_must_be() {
             .collect();
         assert_eq!(found, callers, "{constructor}");
     }
+    // Nor is one written out field by field, but by the builder.
+    let mut literals = Vec::new();
+    for other in [
+        "opentide-connectors",
+        "opentide-cli",
+        "opentide-compile",
+        "opentide",
+    ] {
+        let root = root.join("../..").join(other).join("src");
+        for file in files(&root, &root) {
+            if shipped(&root.join(&file)).contains("Clearance {\n            reason") {
+                literals.push(format!("{other}/{file}"));
+            }
+        }
+    }
+    assert_eq!(literals, ["opentide-compile/delete_facts.rs"]);
     // Nor does the command line or the SDK make one: theirs come from the
     // builder.
     for other in ["opentide-cli", "opentide-compile", "opentide"] {
@@ -205,4 +267,23 @@ fn a_delete_outside_a_gated_function_is_found() {
         .map(|(at, _)| takes_a_permit(signature(code, at)))
         .collect();
     assert_eq!(found, [true, false]);
+}
+
+#[test]
+fn a_permit_that_is_not_read_is_found() {
+    for (body, read) in [
+        ("let id = permit.spend();\n    Method::DELETE", true),
+        ("Method::DELETE, other_id", false),
+    ] {
+        let code = format!("fn gone(permit: DeletePermit) {{\n    {body}\n}}\n");
+        let at = code.find("Method::DELETE").unwrap();
+        assert_eq!(reads_its_permit(&code, at), read, "{body}");
+    }
+}
+
+#[test]
+fn code_after_a_module_of_tests_ships() {
+    let code =
+        "a\n#[cfg(test)]\nmod tests {\n    fn b() {\n    }\n}\nc\n#[cfg(test)]\nmod more;\nd\n";
+    assert_eq!(without_tests(code), "a\nc\nd");
 }

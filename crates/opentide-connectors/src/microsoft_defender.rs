@@ -1277,7 +1277,7 @@ impl Deployer for MicrosoftDefender {
                     // The address opentide derives from the rule's uuid.
                     match request.cleared().permit(&id, Identity::Proven) {
                         Ok(permit) => self.delete(cx, permit).await?,
-                        Err(why) => return Ok(kept_delete("Defender rule", &id, &tenant, why)),
+                        Err(why) => return kept_delete("Defender rule", &id, (&tenant, None), why),
                     }
                 }
             };

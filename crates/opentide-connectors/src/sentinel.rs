@@ -1096,7 +1096,7 @@ impl Deployer for Sentinel {
                         Ok(permit) => permit,
                         Err(why) => {
                             let tenant = &cx.tenant.label.tenant;
-                            return Ok(kept_delete("Sentinel rule", id, tenant, why));
+                            return kept_delete("Sentinel rule", id, (tenant, None), why);
                         }
                     };
                     self.delete(cx, permit).await?.map_err(refused)?;

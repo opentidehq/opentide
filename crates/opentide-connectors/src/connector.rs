@@ -1050,17 +1050,51 @@ pub(crate) fn kept_undeleted(what: &str, tenant: &str, why: Refusal) -> DeployWa
     )
 }
 
-/// The outcome of the delete of the rule *id* that had no permit, for *why*:
-/// nothing was sent, the row is kept ([`RULE_KEPT`]) and state keeps its id.
-/// *rule* is what the message calls it (`Datadog rule`).
-pub(crate) fn kept_delete(rule: &str, id: &str, tenant: &str, why: Refusal) -> DeployOutcome {
+/// The answer to the delete of the rule *id* that had no permit, for *why*:
+/// nothing was sent. A rule that is production's, or another change's, is kept:
+/// so is its row ([`RULE_KEPT`]), and state keeps its id. *rule* is what the
+/// message calls it (`Datadog rule`).
+///
+/// # Errors
+///
+/// [`DELETE_UNDECIDED`] when deployment state does not say whose the rule is:
+/// nothing will delete it until somebody repairs that, so the run says it
+/// failed. *unread* names what does not read, when known.
+pub(crate) fn kept_delete(
+    rule: &str,
+    id: &str,
+    (tenant, unread): (&str, Option<&str>),
+    why: Refusal,
+) -> Result<DeployOutcome, DeployError> {
     let what = format!("nothing was sent: {rule} {id}");
-    DeployOutcome {
+    if undecided(why) {
+        let mut message = refused_delete(&what, tenant, why);
+        if let Some(unread) = unread {
+            message = format!("{message} {unread}. Repair or remove it, then deploy again.");
+        }
+        return Err(DeployError::rule(DeployFailure::new(
+            DELETE_UNDECIDED,
+            message,
+        )));
+    }
+    Ok(DeployOutcome {
         id_change: Some(IdChange::Keep),
         ..DeployOutcome::new(None, Operation::Delete)
     }
     .with_warnings(vec![kept_undeleted(&what, tenant, why)])
-    .with_events(vec![DeployEvent::new(RULE_KEPT).with_field("rule_id", id)])
+    .with_events(vec![DeployEvent::new(RULE_KEPT).with_field("rule_id", id)]))
+}
+
+/// The code of a delete that was not sent because deployment state does not
+/// say whose the rule is.
+pub(crate) const DELETE_UNDECIDED: &str = "deployment_state_delete_undecided";
+
+/// Whether a refusal is for want of an answer, not because the rule is to stay.
+pub(crate) const fn undecided(why: Refusal) -> bool {
+    matches!(
+        why,
+        Refusal::Unidentified | Refusal::OtherRule | Refusal::OthersUnread
+    )
 }
 
 /// The event of a rule to disable or delete that row 3c kept, nothing written

@@ -154,13 +154,14 @@ impl Target {
     ///
     /// # Errors
     ///
-    /// The outcome of a delete that has no permit: nothing is sent.
+    /// The answer to a delete that has no permit ([`kept_delete`]): nothing
+    /// is sent.
     pub(crate) fn addressed(
         codes: &Codes,
         (tenant, request): (&str, &DeployRequest),
         id: String,
         identity: Identity,
-    ) -> Result<Self, Box<DeployOutcome>> {
+    ) -> Result<Self, Box<Result<DeployOutcome, DeployError>>> {
         if request.operation != Operation::Delete {
             return Ok(Self::Existing(id));
         }
@@ -168,7 +169,8 @@ impl Target {
             Ok(permit) => Ok(Self::Delete(permit)),
             Err(why) => {
                 let rule = format!("{} rule", codes.product);
-                Err(Box::new(kept_delete(&rule, &id, tenant, why)))
+                let unread = request.bound_unknown.as_deref();
+                Err(Box::new(kept_delete(&rule, &id, (tenant, unread), why)))
             }
         }
     }
@@ -947,7 +949,7 @@ where
     let recorded = Target::addressed(codes, (tenant, request), recorded, Identity::Recorded);
     let recorded = match recorded {
         Ok(recorded) => recorded,
-        Err(kept) => return Ok(*kept),
+        Err(kept) => return *kept,
     };
     let gone = match apply(recorded).await? {
         Sent::Done(done) => return Ok(done),
@@ -1037,7 +1039,7 @@ where
     let found = Target::addressed(codes, (tenant, request), id.clone(), Identity::Proven);
     let found = match found {
         Ok(found) => found,
-        Err(kept) => return Ok(*kept),
+        Err(kept) => return *kept,
     };
     match apply(found).await {
         Ok(Sent::Done(done)) => Ok(adopted(codes, &id, done)),

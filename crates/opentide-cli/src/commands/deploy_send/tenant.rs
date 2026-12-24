@@ -194,7 +194,11 @@ impl<R: Ruled> Run<'_, '_, '_, '_, '_, R> {
         // A derived address has no shard that could bind it to another rule.
         let derived = super::derived::DERIVED.contains(&self.platform)
             && (self.keeps_no_id(rule) || self.platform != opentide_compile::harfanglab::PLATFORM);
-        let others = self.bound.unknown.is_none().then(|| elsewhere.to_vec());
+        let others = if derived {
+            Some(Vec::new())
+        } else {
+            self.bound.unknown.is_none().then(|| elsewhere.to_vec())
+        };
         let clearance = self.sender.clearance(
             (self.platform, self.tenant, self.release_tenant),
             (&rule.uuid, derived),

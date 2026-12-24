@@ -430,10 +430,8 @@ impl Sender<'_, '_> {
                     tenant,
                     release_tenant,
                     reason: match operation {
-                        Operation::Delete => Reason::Asked,
-                        Operation::Create | Operation::Update | Operation::Disable => {
-                            Reason::Replaced
-                        }
+                        Operation::Delete | Operation::Disable => Reason::Asked,
+                        Operation::Create | Operation::Update => Reason::Replaced,
                     },
                     address: if derived {
                         Address::Derived(&deployed)

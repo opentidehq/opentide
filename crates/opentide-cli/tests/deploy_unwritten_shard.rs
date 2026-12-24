@@ -448,6 +448,83 @@ fn a_sysdig_rename_keeps_productions_rule_while_its_shard_is_not_written() {
     }
 }
 
+/// A copy another change uses too, where production has none: a rename makes the
+/// new rule for both and deletes the old one, in the first run, whether that
+/// change is open or merged (#4782). A removal keeps it for the other change.
+#[test]
+fn a_sysdig_rename_replaces_a_copy_two_changes_share() {
+    for merged in [false, true] {
+        let sysdig = Sysdig::new(false);
+        let ws = workspace("sysdig", &sysdig.setup(), None);
+        let ws = ws.path();
+        write_rule(ws, &sysdig_rule("Old", "DEVELOPMENT"));
+        assert_eq!(sysdig.push(ws).result.exit, ExitCode::Success);
+        let own = sysdig.held()[0];
+
+        let mut shared = record(ws);
+        let list = shared["changes"]["sysdig"]["lab"].as_array_mut().unwrap();
+        let mut other = list[0].clone();
+        other["number"] = 42.into();
+        other["url"] = "https://github.com/o/r/pull/42".into();
+        if merged {
+            other["merged"] = true.into();
+        }
+        list.push(other);
+        let path = ws.join(format!(".opentide/inflight/deployment/{UUID}.json"));
+        std::fs::write(path, shared.to_string()).unwrap();
+
+        write_rule(ws, &sysdig_rule("New", "DEVELOPMENT"));
+        let sent = sysdig.push(ws);
+        assert_eq!(sent.result.exit, ExitCode::Success, "{merged}: {sent:?}");
+        assert_eq!(sysdig.held(), [own + 1], "{merged}: {:?}", sysdig.calls());
+
+        write_rule(ws, &sysdig_rule("New", "REMOVED"));
+        sysdig.push(ws);
+        assert_eq!(sysdig.held(), [own + 1], "{merged}: {:?}", sysdig.calls());
+    }
+}
+
+/// A production run does not delete a rule whose id another rule's state may
+/// bind, and says it failed: a state file that does not read, which it names,
+/// or one that binds the id too. Once that is repaired the rule goes.
+#[test]
+fn a_production_delete_fails_while_state_does_not_say_whose_the_rule_is() {
+    const OTHER: &str = "00000000-0000-4000-8099-000000000613";
+    let shard = |uuid: &str| {
+        format!(
+            "{{\"object_uuid\": \"{uuid}\", \"platforms\": {{\"sysdig\": {{\"lab\": {{\"id\": \"42\", \
+             \"name\": \"Old\", \"policies\": [7]}}}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+        )
+    };
+    for (text, said) in [("{".to_owned(), OTHER), (shard(OTHER), "another rule")] {
+        let sysdig = Sysdig::new(true);
+        let ws = workspace("sysdig", &sysdig.setup(), None);
+        let ws = ws.path();
+        let shards = ws.join(".opentide/states/deployment");
+        std::fs::create_dir_all(&shards).unwrap();
+        std::fs::write(shards.join(format!("{UUID}.json")), shard(UUID)).unwrap();
+        let other = shards.join(format!("{OTHER}.json"));
+        std::fs::write(&other, text).unwrap();
+        write_rule(ws, &sysdig_rule("Old", "REMOVED"));
+        commit(ws);
+        let run = || {
+            let place = Place::Push("main");
+            send(ws, "sysdig", &sysdig_env(), place, "RELEASE", false)
+        };
+        let sent = run();
+        assert_eq!(outcome(&sent).0, "failed", "{sent:?}");
+        let error = sent.result.get("error").and_then(Json::as_str);
+        assert!(error.is_some_and(|error| error.contains(said)), "{sent:?}");
+        assert_ne!(sent.result.exit, ExitCode::Success);
+        assert_eq!(sysdig.held(), [42], "{:?}", sysdig.calls());
+
+        std::fs::remove_file(&other).unwrap();
+        let sent = run();
+        assert_eq!(sent.result.exit, ExitCode::Success, "{sent:?}");
+        assert!(sysdig.held().is_empty(), "{:?}", sysdig.calls());
+    }
+}
+
 /// The renames in the other order (#4883): the first push already has another
 /// name, so it makes the change's own rule 43. The second, under production's
 /// name, finds 42 by its marker, and nothing says which of the two is

@@ -89,7 +89,7 @@ pub enum Refusal {
     OthersUnread,
     /// It is production's, or may be.
     Production,
-    /// Another change uses it too.
+    /// Another change uses it too, and nothing takes its place.
     Shared,
 }
 
@@ -107,7 +107,8 @@ pub struct Clearance {
     pub production: Vec<Production>,
     /// The ids other rules bind there; `None` when that is not known.
     pub others: Option<Vec<String>>,
-    /// The ids another change uses too.
+    /// The ids another change uses too: kept, unless the delete is one of a
+    /// replacement ([`Reason::Replaced`]), whose new rule they all use then.
     pub shared: Vec<String>,
 }
 
@@ -163,6 +164,28 @@ impl Production {
 
 #[verus_verify]
 impl Clearance {
+    /// The same facts for a delete that is for *reason*: one request may
+    /// remove a rule and replace another. One of a cleanup stays a cleanup's.
+    #[verus_spec(r =>
+        ensures
+            r == (Clearance { reason: r.reason, ..self }),
+            r.reason == (if self.reason is Cleanup { Reason::Cleanup } else { reason }),
+    )]
+    #[must_use]
+    pub fn on_account_of(self, reason: Reason) -> Self {
+        let reason = match self.reason {
+            Reason::Cleanup => Reason::Cleanup,
+            Reason::Asked | Reason::Replaced => reason,
+        };
+        Self {
+            reason,
+            persists: self.persists,
+            production: self.production,
+            others: self.others,
+            shared: self.shared,
+        }
+    }
+
     /// The permit to delete the rule *id*, known by *identity* to be the one,
     /// or why it must stay.
     ///
@@ -196,7 +219,8 @@ impl Clearance {
             if self.may_be_productions(id) {
                 return Err(Refusal::Production);
             }
-            if holds(&self.shared, id) {
+            // A replacement is made for every change that uses the rule.
+            if !matches!(self.reason, Reason::Replaced) && holds(&self.shared, id) {
                 return Err(Refusal::Shared);
             }
         }
@@ -370,7 +394,10 @@ pub open spec fn acts_for_production(c: Clearance) -> bool {
 pub open spec fn may_delete(c: Clearance, id: Seq<char>, identity: Identity) -> bool {
     &&& identified(c.reason, identity)
     &&& c.others matches Some(others) && !lists_id(others@, id)
-    &&& acts_for_production(c) || (!productions(c, id) && !lists_id(c.shared@, id))
+    &&& acts_for_production(c) || (!productions(c, id) && (c.reason is Replaced || !lists_id(
+        c.shared@,
+        id,
+    )))
 }
 
 /// A refusal says what is so.
@@ -380,7 +407,10 @@ pub open spec fn refused(c: Clearance, id: Seq<char>, identity: Identity, why: R
         Refusal::OthersUnread => c.others is None,
         Refusal::OtherRule => c.others matches Some(others) && lists_id(others@, id),
         Refusal::Production => !acts_for_production(c) && productions(c, id),
-        Refusal::Shared => !acts_for_production(c) && lists_id(c.shared@, id),
+        Refusal::Shared => !acts_for_production(c) && !(c.reason is Replaced) && lists_id(
+            c.shared@,
+            id,
+        ),
     }
 }
 
@@ -415,10 +445,12 @@ pub proof fn theorem_never_unwritten(c: Clearance, id: Seq<char>, identity: Iden
 }
 
 /// A delete inside an update is let go exactly when the same delete asked for
-/// by itself is: hiding it in a rename buys nothing.
+/// by itself is, but for a copy other changes use, which they get another for:
+/// hiding a delete of production's rule in a rename buys nothing.
 pub proof fn theorem_no_way_round(c: Clearance, id: Seq<char>, identity: Identity)
     requires
         c.reason is Replaced,
+        !lists_id(c.shared@, id),
     ensures
         may_delete(c, id, identity) == may_delete(
             Clearance { reason: Reason::Asked, ..c },

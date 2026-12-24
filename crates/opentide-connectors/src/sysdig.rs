@@ -44,16 +44,16 @@ use std::time::Duration;
 use crate::segment::seg;
 use opentide_compile::Json;
 use opentide_compile::json::Object;
-use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity, Reason};
 use opentide_workspace::state::sysdig::{OffTenant, Recorded, Replaced, SysdigBinding};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use crate::answer::Answer;
 use crate::connector::{
-    BoxFuture, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
-    DeployWarning, Deployer, Operation, Platform, Prober, RULE_UNCHANGED, Retired, StagedDelete,
-    TenantContext, TenantState, refused_delete,
+    BoxFuture, DELETE_UNDECIDED, DeployError, DeployEvent, DeployFailure, DeployOutcome,
+    DeployRequest, DeployScope, DeployWarning, Deployer, Operation, Platform, Prober,
+    RULE_UNCHANGED, Retired, StagedDelete, TenantContext, TenantState, refused_delete, undecided,
 };
 use crate::deploy::adopt;
 use crate::deploy::listing::lists;
@@ -1092,22 +1092,37 @@ impl<'a> Client<'a> {
     }
 
     /// The permit to delete the rule *rule_id*, which deployment state or the
-    /// rule's marker names.
+    /// rule's marker names, for *reason*.
     ///
     /// # Errors
     ///
-    /// The rule's failure, [`SHARD_KEPT`], without one: asked before the rule
-    /// leaves its policies, so it runs on.
-    fn permit(&self, rule_id: &str) -> Result<DeletePermit, Failure> {
-        let permit = self.clearance.permit(rule_id, Identity::Recorded);
+    /// The rule's failure without one, [`SHARD_KEPT`], or [`DELETE_UNDECIDED`]
+    /// when state does not say whose it is: asked before anything is written.
+    fn permit(&self, rule_id: &str, reason: Reason) -> Result<DeletePermit, Failure> {
+        let clearance = self.clearance.clone().on_account_of(reason);
+        let permit = clearance.permit(rule_id, Identity::Recorded);
         permit.map_err(|why| {
             let what = format!("Sysdig rule {rule_id}");
             Failure::Rule(ApiError {
-                code: SHARD_KEPT,
+                code: if undecided(why) {
+                    DELETE_UNDECIDED
+                } else {
+                    SHARD_KEPT
+                },
                 status: None,
                 message: refused_delete(&what, &self.cx.tenant.label.tenant, why),
             })
         })
+    }
+
+    /// Whether another rule may take the place of the rule *rule_id*, asked
+    /// before the first write of the replacement.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::permit`].
+    fn may_replace(&self, rule_id: &str) -> Result<(), Failure> {
+        self.permit(rule_id, Reason::Replaced).map(drop)
     }
 
     /// Deletes the rule *permit* is for; one already gone (404) is not an
@@ -1868,7 +1883,7 @@ async fn run(
             // delete or a prune of an unfinished replacement leaves no rule
             // running (sysdig-1.1, Delete and prune).
             if let Some(old) = outcome.replaces.clone() {
-                let old_permit = client.permit(&old.id)?;
+                let old_permit = client.permit(&old.id, Reason::Asked)?;
                 retire(client, old_permit, &old.name, old.tuning, Read::None).await?;
                 outcome.replaces = None;
             }
@@ -2004,7 +2019,7 @@ async fn run(
             outcome.kept = true;
             return Ok(());
         }
-        let permit = client.permit(rule_id)?;
+        let permit = client.permit(rule_id, Reason::Asked)?;
         retire(client, permit, &held, held_tuning, Read::Found).await?;
         outcome.state = IdChange::Forget;
         return Ok(());
@@ -2650,6 +2665,11 @@ async fn replace(
         outcome.warnings.push(record_shared(client, rule, &old.id));
         return Ok(());
     }
+    // Asked before the first write: a rule that cannot be retired is not
+    // replaced, rather than left beside its replacement.
+    if client.kept.is_none() {
+        client.may_replace(&old.id)?;
+    }
     // The rule this change made under an earlier name is not retired here (row
     // 3c): under a marked rule that takes its place in the binding, it leaves
     // its policies (#4535).
@@ -2830,6 +2850,10 @@ async fn take_back(
     let shared = !client.shared_with.is_empty();
     let unfinished = client.shard_replaces.as_deref();
     let left = shared || unfinished.is_some();
+    // Asked before the first write.
+    if !left {
+        client.may_replace(&own.id)?;
+    }
     let targets = if rule.disable {
         Vec::new()
     } else {
@@ -2891,7 +2915,15 @@ async fn take_back(
     // leaves it for the rerun.
     outcome.binding = None;
     taken.map_err(|failure| steps.unfinished(failure, client.has_landed()))?;
-    if let Some(old) = unfinished {
+    outcome.warnings.extend(own_left(client, back, own));
+    outcome.released = Some(back.to_owned());
+    Ok(())
+}
+
+/// The warning of a take back of *back* that leaves this change's *own* rule on
+/// the tenant; `None` when it was retired.
+fn own_left(client: &Client<'_>, back: &str, own: &Replaced) -> Option<Warning> {
+    if let Some(old) = client.shard_replaces.as_deref() {
         let why = if old == own.id {
             "which that binding still replaces: the production run retires it after merge"
                 .to_owned()
@@ -2901,7 +2933,7 @@ async fn take_back(
                  once production has finished"
             )
         };
-        outcome.warnings.push(Warning {
+        return Some(Warning {
             event: SHARD_KEPT,
             detail: format!(
                 "the rule is back under the name of rule {back}, which deployment state binds, \
@@ -2909,26 +2941,26 @@ async fn take_back(
                 own.id, own.name
             ),
         });
-    } else if shared {
-        outcome.warnings.push(Warning {
-            event: RULE_SHARED,
-            detail: format!(
-                "the rule is back under the name of rule {back}, which deployment state binds, \
+    }
+    if client.shared_with.is_empty() {
+        return None;
+    }
+    Some(Warning {
+        event: RULE_SHARED,
+        detail: format!(
+            "the rule is back under the name of rule {back}, which deployment state binds, \
                  but rule {} ('{}'), which this change created, is listed by {} too: it is left \
                  to {}, and this change no longer lists it",
-                own.id,
-                own.name,
-                client.shared_with.join(", "),
-                if client.shared_with.len() == 1 {
-                    "it"
-                } else {
-                    "them"
-                },
-            ),
-        });
-    }
-    outcome.released = Some(back.to_owned());
-    Ok(())
+            own.id,
+            own.name,
+            client.shared_with.join(", "),
+            if client.shared_with.len() == 1 {
+                "it"
+            } else {
+                "them"
+            },
+        ),
+    })
 }
 
 /// The shard's rule, *pending* of the binding, when the block no longer has
@@ -3239,7 +3271,7 @@ async fn undo(
     outcome.marked.clear();
     let body = update_body(rule, &kept.id, remote)?;
     let steps = Steps::new(retire_steps(held));
-    let permit = client.permit(&held.id)?;
+    let permit = client.permit(&held.id, Reason::Replaced)?;
     retire(client, permit, &held.name, held.tuning, Read::Found)
         .await
         .map_err(|failure| steps.unfinished(failure, client.has_landed()))?;
@@ -3280,6 +3312,8 @@ async fn finish(
     // The preflight again (sysdig-1.1, Replacement): a desired policy that
     // became Sysdig-managed or of another type is refused before any write.
     let retiring = if client.kept.is_none() {
+        // Asked before the first write.
+        client.may_replace(&old.id)?;
         retire_steps(&old)
     } else {
         Vec::new()
@@ -3432,7 +3466,7 @@ async fn retire_replaced(
     steps: &mut Steps,
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
-    let permit = client.permit(&old.id)?;
+    let permit = client.permit(&old.id, Reason::Replaced)?;
     if !old.tuning {
         if name_held_alone(client, &old.id, &old.name, Read::None).await? == Held::Gone {
             return Ok(());
@@ -4284,7 +4318,7 @@ impl Deployer for Sysdig {
             if !marked {
                 let target = match addressed(request, tenant) {
                     Ok(target) => target,
-                    Err(kept) => return Ok(*kept),
+                    Err(kept) => return *kept,
                 };
                 return match sender.apply(target).await? {
                     adopt::Sent::Done(done) | adopt::Sent::Gone(done) => Ok(done),
@@ -4799,7 +4833,10 @@ fn held_as_requested(request: &DeployRequest, outcome: &RuleOutcome) -> bool {
 
 /// The target of a *request* that names no marker: its id as it is, or a
 /// create. The outcome that keeps the rule when its delete has no permit.
-fn addressed(request: &DeployRequest, tenant: &str) -> Result<adopt::Target, Box<DeployOutcome>> {
+fn addressed(
+    request: &DeployRequest,
+    tenant: &str,
+) -> Result<adopt::Target, Box<Result<DeployOutcome, DeployError>>> {
     if request.operation == Operation::Create {
         return Ok(adopt::Target::Create);
     }

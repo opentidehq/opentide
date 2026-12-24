@@ -1585,7 +1585,7 @@ impl Deployer for HarfangLab {
                     Ok(permit) => permit,
                     Err(why) => {
                         let tenant = &cx.tenant.label.tenant;
-                        return Ok(kept_delete("HarfangLab rule", id, tenant, why));
+                        return kept_delete("HarfangLab rule", id, (tenant, None), why);
                     }
                 };
                 gone = !client.delete_rule(kind, permit).await?;
