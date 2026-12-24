@@ -460,6 +460,21 @@ fn is_nothing(of: &Value) -> bool {
     }
 }
 
+/// What both sides are converted to: under `auto` an operator on texts reads
+/// them as text.
+#[verus_spec(r =>
+    ensures
+        forall|e: Env, p: means::Test| #[trigger] is_of(by, e, p) ==> r == formal::conversion(
+            p.op, taken_if(e, p.convert)),
+)]
+fn conversion_of(by: Comparison) -> Option<As> {
+    match (by.op, by.convert) {
+        (Operator::Eq | Operator::Lt | Operator::Le | Operator::Gt | Operator::Ge, to) => to,
+        (_, Some(As::Auto)) => Some(As::Str),
+        (_, to) => to,
+    }
+}
+
 /// One value with one other: `Unknown` when it is undecided, and `None` where
 /// the letter case takes Unicode's tables.
 #[verus_spec(r =>
@@ -477,7 +492,7 @@ pub fn compare(by: Comparison, a: &Value, b: &Value) -> Option<Truth> {
     if let Operator::Cidr = by.op {
         return Some(within(a, b));
     }
-    let Some((a, b)) = both(by.convert, a, b) else {
+    let Some((a, b)) = both(conversion_of(by), a, b) else {
         return Some(Truth::Unknown);
     };
     match by.op {
@@ -489,9 +504,9 @@ pub fn compare(by: Comparison, a: &Value, b: &Value) -> Option<Truth> {
             let (a, b) = (fold_value(by.case, &a)?, fold_value(by.case, &b)?);
             Some(in_order(by.op, &a, &b))
         }
-        _ => match (as_text(&a), as_text(&b)) {
-            (Some(s), Some(v)) => on_texts(by.op, by.case, s.as_str(), v.as_str()),
-            _ => Some(Truth::Unknown),
+        _ => match (&a, &b) {
+            (Value::Str(s), Value::Str(v)) => on_texts(by.op, by.case, s.as_str(), v.as_str()),
+            _ => Some(Truth::False),
         },
     }
 }

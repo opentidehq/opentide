@@ -521,6 +521,9 @@ fn function<'a>(all: &mut Vec<Opened<'a>>, of: &'a Function) {
         Function::Substring { unit, .. } => {
             one(all, unit);
         }
+        Function::Concat { missing, .. } => {
+            one(all, missing);
+        }
         Function::Trim { side, .. } => {
             one(all, side);
         }

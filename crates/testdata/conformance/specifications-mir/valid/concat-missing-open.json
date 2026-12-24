@@ -1,0 +1,108 @@
+{
+  "about": "what a concat prints for a missing argument may be open, as any option",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "source",
+          "name": "events"
+        },
+        "keep": [],
+        "set": [
+          [
+            "t",
+            {
+              "call": "concat",
+              "args": [
+                {
+                  "field": "x"
+                },
+                {
+                  "const": "!"
+                }
+              ],
+              "missing": {
+                "open": [
+                  "spread",
+                  "-"
+                ],
+                "id": "format:absent",
+                "reason": "the page does not say what an absent field prints"
+              }
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": "hi"
+        }
+      },
+      {
+        "id": "b",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {}
+      }
+    ]
+  },
+  "expect": [
+    {
+      "open": {
+        "format:absent": 0
+      },
+      "rows": [
+        {
+          "events": [
+            "a"
+          ],
+          "columns": {
+            "t": "hi!"
+          }
+        },
+        {
+          "events": [
+            "b"
+          ],
+          "columns": {}
+        }
+      ]
+    },
+    {
+      "open": {
+        "format:absent": 1
+      },
+      "rows": [
+        {
+          "events": [
+            "a"
+          ],
+          "columns": {
+            "t": "hi!"
+          }
+        },
+        {
+          "events": [
+            "b"
+          ],
+          "columns": {
+            "t": "-!"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -31,6 +31,12 @@ impl Cond {
     }
 }
 
+/// A test of texts. A field of LogScale holds a text, also where the event was
+/// sent with a number, so a value of another type is read as its text.
+pub(super) fn text_test(of: Term, op: Op, values: Vec<Term>, missing: Truth) -> Predicate {
+    Predicate::test(of, op, values, missing).converted(As::Str)
+}
+
 /// A filter without the parentheses around it.
 pub(super) fn unparen(mut filter: ast::Filter) -> ast::Filter {
     while let ast::Filter::ParenthesizedFilter(around) = &filter {
@@ -281,7 +287,7 @@ impl Lowerer<'_> {
     /// A test by a regular expression, anywhere in the value.
     pub(super) fn regex_test(&self, of: Term, re: &Regexp, missing: Truth) -> Predicate {
         let flags: &'static str = re.flags;
-        Predicate::test(
+        text_test(
             of,
             Op::Regex(
                 self.case(re.insensitive, "regex_case"),
@@ -403,14 +409,14 @@ impl Lowerer<'_> {
             "like" => {
                 if value.contains('*') {
                     let glob = text::glob(&format!("*{value}*"));
-                    Predicate::test(
+                    text_test(
                         read,
                         Op::Glob(Case::Exact.into(), Wildcards::Star),
                         vec![constant(Term::text(&glob))],
                         Truth::False,
                     )
                 } else {
-                    Predicate::test(
+                    text_test(
                         read,
                         Op::Contains(Case::Exact.into()),
                         vec![constant(Term::text(value))],
@@ -452,7 +458,7 @@ impl Lowerer<'_> {
             Pattern::Any => return Predicate::present(read),
         };
         let value = self.at(Term::text(&value), at);
-        Predicate::test(read, op, vec![value], missing)
+        text_test(read, op, vec![value], missing)
     }
 
     /// A value equal to a written one. Whether two writings of one number are
@@ -502,7 +508,7 @@ impl Lowerer<'_> {
                 let negated = operator == "!=";
                 let read = self.read(name, cols, at).0;
                 let star = self.at(Term::text("*"), at);
-                let any = Predicate::test(
+                let any = text_test(
                     read,
                     Op::Glob(Case::Exact.into(), Wildcards::Star),
                     vec![star],
@@ -564,7 +570,7 @@ impl Lowerer<'_> {
             (Op::Contains(Case::Exact.into()), core.to_owned())
         };
         let value = self.at(Term::text(&value), at);
-        Predicate::test(row, op, vec![value], Truth::False)
+        text_test(row, op, vec![value], Truth::False)
     }
 
     fn free_text(&mut self, free: &ast::FreeText, cols: &Columns, at: ByteSpan) -> Cond {

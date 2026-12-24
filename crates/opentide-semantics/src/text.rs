@@ -499,12 +499,46 @@ pub open spec fn date(days: int) -> (int, int, int) {
 /// How far a zone's clocks are ahead of UTC at a time, in seconds.
 pub uninterp spec fn zone_offset(zone: Text, at: int) -> int;
 
+/// The number two digits write.
+pub open spec fn two_digits(tens: char, ones: char) -> Option<int> {
+    if '0' <= tens <= '9' && '0' <= ones <= '9' {
+        Some(10 * (tens as int - '0' as int) + (ones as int - '0' as int))
+    } else {
+        None
+    }
+}
+
+/// "A fixed offset from UTC, written `+hh:mm` or `-hh:mm` with at most 23 hours
+/// and 59 minutes", in seconds.
+pub open spec fn fixed_offset(zone: Text) -> Option<int> {
+    if zone.len() != 6 || (zone[0] != '+' && zone[0] != '-') || zone[3] != ':' {
+        None
+    } else {
+        match (two_digits(zone[1], zone[2]), two_digits(zone[4], zone[5])) {
+            (Some(hours), Some(minutes)) if hours < 24 && minutes < 60 => {
+                let ahead = 3600 * hours + 60 * minutes;
+                Some(
+                    if zone[0] == '-' {
+                        -ahead
+                    } else {
+                        ahead
+                    },
+                )
+            },
+            _ => None,
+        }
+    }
+}
+
 /// What a zone's clocks and calendar show at a time.
 pub open spec fn civil(zone: Text, at: int) -> Civil {
     let ahead = if zone == "UTC"@ {
         0
     } else {
-        zone_offset(zone, at)
+        match fixed_offset(zone) {
+            Some(ahead) => ahead,
+            None => zone_offset(zone, at),
+        }
     };
     let wall = at / second() + ahead;
     let (year, month, day) = date(wall / 86400);

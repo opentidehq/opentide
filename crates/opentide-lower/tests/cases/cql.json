@@ -11126,5 +11126,191 @@
     "_count": 1
    }
   ]
+ },
+ {
+  "name": "a number is read as its text: prefix",
+  "query": "x=45*",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": 456
+    }
+   },
+   {
+    "fields": {
+     "x": "456"
+    }
+   },
+   {
+    "fields": {
+     "x": 12
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a number is read as its text: suffix",
+  "query": "x=*56",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": 456
+    }
+   },
+   {
+    "fields": {
+     "x": "456"
+    }
+   },
+   {
+    "fields": {
+     "x": 12
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a number is read as its text: contains",
+  "query": "x=*5*",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": 456
+    }
+   },
+   {
+    "fields": {
+     "x": "456"
+    }
+   },
+   {
+    "fields": {
+     "x": 12
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a number is read as its text: regex",
+  "query": "x=/45/",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": 456
+    }
+   },
+   {
+    "fields": {
+     "x": "456"
+    }
+   },
+   {
+    "fields": {
+     "x": 12
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a number is read as its text: in",
+  "query": "in(field=\"x\", values=[\"456\",\"7\"])",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": 456
+    }
+   },
+   {
+    "fields": {
+     "x": "456"
+    }
+   },
+   {
+    "fields": {
+     "x": 12
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a number is read as its text: in with a star",
+  "query": "in(field=\"x\", values=[\"45*\"])",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": 456
+    }
+   },
+   {
+    "fields": {
+     "x": "456"
+    }
+   },
+   {
+    "fields": {
+     "x": 12
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
  }
 ]
