@@ -42,7 +42,7 @@
 use std::sync::LazyLock;
 
 use opentide_analysis::HighlightToken;
-use opentide_core::{Diagnostic, LineIndex, codes};
+use opentide_core::{CompletionKind, Diagnostic, LineIndex, codes};
 use opentide_esql::{Catalog, SyntaxKind};
 
 use crate::known;
@@ -199,7 +199,7 @@ fn catalog_disagrees(word: &str, indexed: Option<&str>, scanned: Option<&str>) -
 }
 
 /// The labels of the completions of `kind` at the end of `text`.
-fn labels(text: &str, kind: &str) -> Vec<String> {
+fn labels(text: &str, kind: CompletionKind) -> Vec<String> {
     opentide_esql::completions(text, text.len())
         .into_iter()
         .filter(|c| c.kind == kind)
@@ -209,7 +209,7 @@ fn labels(text: &str, kind: &str) -> Vec<String> {
 
 /// `completion`: a new stage after a query that parses is offered commands.
 fn completion_fault(text: &str) -> Option<String> {
-    labels(&format!("{text}\n| "), "command")
+    labels(&format!("{text}\n| "), CompletionKind::Command)
         .is_empty()
         .then(|| "no command is offered after a new `|`".to_owned())
 }
@@ -234,9 +234,9 @@ fn suggestion_fault(diagnostics: &[Diagnostic]) -> Option<String> {
     }
     for d in diagnostics {
         let names = if d.code == codes::ESQL_UNKNOWN_COMMAND {
-            labels("FROM a | ", "command")
+            labels("FROM a | ", CompletionKind::Command)
         } else if d.code == codes::ESQL_UNKNOWN_FUNCTION {
-            labels("ROW x = ", "function")
+            labels("ROW x = ", CompletionKind::Function)
         } else {
             continue;
         };
@@ -759,8 +759,8 @@ mod tests {
     fn commands_are_offered_after_a_new_pipe() {
         assert_eq!(completion_fault("FROM a"), None);
         assert_eq!(completion_fault("ROW a = 1 // c"), None);
-        assert!(!labels("FROM a | ", "command").is_empty());
-        assert!(labels("FROM a | ", "nothing").is_empty());
+        assert!(!labels("FROM a | ", CompletionKind::Command).is_empty());
+        assert!(labels("FROM a | ", CompletionKind::Plugin).is_empty());
     }
 
     #[test]

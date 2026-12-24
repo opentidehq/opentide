@@ -262,6 +262,7 @@ pub(crate) fn folding(source: &str) -> Vec<(usize, usize)> {
 mod tests {
     use super::*;
     use crate::highlight::highlight_spans;
+    use opentide_core::CompletionKind;
 
     /// An analysis collects the tree's tokens once for the parentheses, the
     /// highlighting and a broken signature's end, which collected them each
@@ -315,7 +316,10 @@ mod tests {
         let asts = crate::asts_built();
         let _ = highlight_spans(source);
         let names = crate::assist::completions(source, source.len() - 2);
-        assert!(!names.iter().any(|c| c.kind == "keyword"), "{names:?}");
+        assert!(
+            !names.iter().any(|c| c.kind == CompletionKind::Keyword),
+            "{names:?}"
+        );
         #[cfg(debug_assertions)]
         assert_eq!(crate::asts_built() - asts, 0, "the strings read no AST");
         let rules = crate::assist::completions(source, source.len() - 3);

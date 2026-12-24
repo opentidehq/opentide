@@ -566,12 +566,22 @@ pub(super) fn qualified_name(p: &mut Parser<'_>) -> CompletedMarker {
     m.complete(p, K::QUALIFIED_NAME.raw())
 }
 
-/// `a*.b`: a name pattern, where a word may hold `*`.
-pub(super) fn name_pattern(p: &mut Parser<'_>) {
+/// `a*.b`: a name pattern, where a word may hold `*`. No part of it is the bare word `reserved`,
+/// the keyword that ends the pattern: Elasticsearch lexes `as` in `RENAME`, and `with` in
+/// `ENRICH`, as the keyword wherever it stands.
+pub(super) fn name_pattern(p: &mut Parser<'_>, reserved: Option<K>) {
     let m = p.start();
     loop {
         let kind = p.current();
-        if kind == K::WORD.raw() {
+        if reserved.is_some_and(|word| nth_kw(p, 0, word)) {
+            let word = p.current_text().to_owned();
+            p.err_recover(
+                format!(
+                    "`{word}` is a keyword here; quote a field with that name as `` `{word}` ``"
+                ),
+                RECOVERY,
+            );
+        } else if kind == K::WORD.raw() {
             token_node(p, K::ID_PATTERN_TEXT, K::ID_PATTERN);
         } else if kind == K::QUOTED_IDENT.raw() {
             token_node(p, K::QUOTED_IDENT, K::QUOTED_IDENTIFIER);

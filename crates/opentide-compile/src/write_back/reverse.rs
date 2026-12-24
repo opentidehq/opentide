@@ -593,13 +593,13 @@ const HARFANGLAB_HL_STATUS: &[(&str, &str)] = &[
     ("testing", "Testing"),
     ("experimental", "Experimental"),
 ];
-/// `harfanglab::confidence`: the block's `confidence`.
+/// `document::confidence`: the block's `confidence`.
 const HARFANGLAB_CONFIDENCE: &[(&str, &str)] = &[
     ("weak", "Weak"),
     ("moderate", "Moderate"),
     ("strong", "Strong"),
 ];
-/// `harfanglab::level`: the rule's `response.alert_severity`.
+/// `document::level`: the rule's `response.alert_severity`.
 const HARFANGLAB_LEVEL: &[(&str, &str)] = &[
     ("informational", "Informational"),
     ("low", "Low"),
@@ -678,7 +678,7 @@ const HARFANGLAB: &[Field] = &[
         shape: Shape::Table(HARFANGLAB_CONFIDENCE),
         ..text_field(
             "confidence",
-            "harfanglab::confidence",
+            "document::confidence",
             &["rule_confidence_override"],
             harfanglab_member!("rule_confidence_override"),
             &["confidence"],
@@ -689,7 +689,7 @@ const HARFANGLAB: &[Field] = &[
         shape: Shape::Table(HARFANGLAB_LEVEL),
         ..text_field(
             "severity",
-            "harfanglab::level",
+            "document::level",
             &["rule_level_override"],
             harfanglab_member!("rule_level_override"),
             &[],

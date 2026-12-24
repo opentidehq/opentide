@@ -3,7 +3,7 @@
 //! know the query's own fields; ECS adds the standard ones. The list is never
 //! closed (elastic-1.0), so nothing here produces a diagnostic.
 
-use opentide_core::{CompletionItem, LanguageId};
+use opentide_core::{CompletionItem, CompletionKind, LanguageId};
 use regex::Regex;
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -55,7 +55,7 @@ pub(crate) fn hover(text: &str, offset: usize) -> Option<String> {
 }
 
 fn field_item(field: &opentide_ecs::EcsField) -> CompletionItem {
-    CompletionItem::new(field.name.clone(), "property")
+    CompletionItem::new(field.name.clone(), CompletionKind::Property)
         .with_detail(format!("{} · ECS", field.type_name))
         .with_docs(field.markdown())
 }
@@ -98,7 +98,7 @@ pub(crate) fn complete(
 
     // EQL event categories are `event.category` values: add their docs.
     if let Some(category) = opentide_ecs::field("event.category") {
-        for item in items.iter_mut().filter(|i| i.kind == "type") {
+        for item in items.iter_mut().filter(|i| i.kind == CompletionKind::Type) {
             if let Some(v) = category.allowed.iter().find(|v| v.name == item.label)
                 && item.documentation.is_none()
             {
@@ -111,7 +111,7 @@ pub(crate) fn complete(
         && let Some(field) = opentide_ecs::field(&name).filter(|f| !f.allowed.is_empty())
     {
         let quote = matches!(language, LanguageId::Eql | LanguageId::Esql) && !quoted;
-        items.retain(|i| i.kind != "property");
+        items.retain(|i| i.kind != CompletionKind::Property);
         for v in &field.allowed {
             let label = if quote {
                 format!("\"{}\"", v.name)
@@ -119,7 +119,7 @@ pub(crate) fn complete(
                 v.name.clone()
             };
             items.push(
-                CompletionItem::new(label, "enum")
+                CompletionItem::new(label, CompletionKind::Enum)
                     .with_detail(format!("{} value · ECS", field.name))
                     .with_docs(v.short.clone()),
             );
@@ -128,7 +128,7 @@ pub(crate) fn complete(
     }
 
     // Field positions are where the engine already offers the query's fields.
-    if !items.iter().any(|i| i.kind == "property") {
+    if !items.iter().any(|i| i.kind == CompletionKind::Property) {
         return;
     }
     let prefix = prefix_at(text, offset);
@@ -151,10 +151,12 @@ pub(crate) fn complete(
         }
         match opentide_ecs::field(root) {
             Some(field) => items.push(field_item(field)),
-            None => items.push(CompletionItem::new(root, "module").with_detail(format!(
-                "ECS field set · {} fields",
-                opentide_ecs::with_prefix(&format!("{root}.")).len()
-            ))),
+            None => items.push(
+                CompletionItem::new(root, CompletionKind::Module).with_detail(format!(
+                    "ECS field set · {} fields",
+                    opentide_ecs::with_prefix(&format!("{root}.")).len()
+                )),
+            ),
         }
     }
 }
@@ -248,7 +250,10 @@ mod tests {
         let inside = src.find('\u{e9}').unwrap() + 1;
         // opentide_esql answers nothing there; the ECS fallback must too.
         assert_eq!(hover(src, inside), None);
-        let mut items = vec![CompletionItem::new("event.category", "property")];
+        let mut items = vec![CompletionItem::new(
+            "event.category",
+            CompletionKind::Property,
+        )];
         complete(LanguageId::Esql, src, inside, &mut items);
         assert_eq!(items.len(), 1);
     }

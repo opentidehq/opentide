@@ -63,8 +63,9 @@ impl Rate {
     /// `made`: `None`, and the call counted, when it may go now; else how
     /// long to wait.
     ///
-    /// It is the reference `step`. A wait is positive and at most the
-    /// window; when no call of `made` is after `now`, the same call after it
+    /// It is the reference `step`. A wait is positive, at most the window and
+    /// no longer than it must be (the same call before it ends is not
+    /// granted); when no call of `made` is after `now`, the same call after it
     /// is granted when no other was in between.
     #[expect(
         clippy::len_zero,
@@ -75,6 +76,13 @@ impl Rate {
             final(made)@ == step(old(made)@, self.limit(), self.window(), now).0,
             (r is None) == step(old(made)@, self.limit(), self.window(), now).1,
             r matches Some(w) ==> 0 < w <= self.window(),
+            r matches Some(w) ==> forall|t: u128|
+                now <= t < now + w ==> !(#[trigger] step(
+                    final(made)@,
+                    self.limit(),
+                    self.window(),
+                    t,
+                ).1),
             r matches Some(w) ==> (old(made)@.len() <= self.limit() && all_at_or_before(
                 old(made)@,
                 now,
@@ -118,6 +126,15 @@ impl Rate {
         let wait = self.window - age;
         proof! {
             let live = made@;
+            assert forall|t: u128| now <= t < now + wait implies !(#[trigger] step(
+                live,
+                self.limit(),
+                self.window(),
+                t,
+            ).1) by {
+                assert(since(t, live[0]) < self.window);
+                assert(expire(live, t, self.window) == live);
+            }
             if old(made)@.len() <= self.limit && all_at_or_before(old(made)@, now) && now + wait
                 <= u128::MAX {
                 let later = (now + wait) as u128;
@@ -139,8 +156,9 @@ impl Rate {
     ///
     /// It is the reference `step` at that time, and it keeps `Calls::wf`:
     /// the grants logged on the key, over every decision so far, are at most
-    /// `limit` in any window of `window`. A wait is positive and at most the
-    /// window, and the same call after it is granted when no other was in
+    /// `limit` in any window of `window`. A wait is positive, at most the
+    /// window and the shortest one: before it ends no call is granted, and
+    /// the same call after it is granted when no other was in
     /// between.
     #[verus_spec(r =>
         requires
@@ -162,6 +180,13 @@ impl Rate {
                 &&& r is None ==> final(calls).grants() == old(calls).grants().push(at)
                 &&& r is Some ==> final(calls).grants() == old(calls).grants()
                 &&& r matches Some(w) ==> 0 < w <= self.window()
+                &&& r matches Some(w) ==> forall|t: u128|
+                    at <= t < at + w ==> !(#[trigger] step(
+                        final(calls).made(),
+                        self.limit(),
+                        self.window(),
+                        t,
+                    ).1)
                 &&& r matches Some(w) ==> forall|t: u128|
                     at + w <= t ==> #[trigger] step(
                         final(calls).made(),

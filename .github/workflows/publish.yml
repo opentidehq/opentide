@@ -45,6 +45,13 @@
 #     internal channel.
 #   - dry_run: build and smoke-test everything, publish nothing: no tag, no
 #     release, no attestation, no upload. Any branch.
+#   - release_branch: release/X.Y.Z, a patch of the last release while
+#     development holds work of the next one. The branch is cut from
+#     vX.Y.(Z-1) and holds that tag, the fixes and the notes PR's changes; the
+#     guard refuses any other. The run itself is still development's (this
+#     file, and the identity the registries and attestations trust); only the
+#     commit it checks out and builds is the branch's. With dry_run it is a
+#     rehearsal of the branch, from any ref. Nothing else combines with it.
 #   - checkout_ref: vX.Y.Z (or vX.Y.Z-rc.N, while public candidates are on): resume an existing release whose
 #     publishing failed partway. It builds from that tag, uploads nothing to
 #     its GitHub Release (consumers pinned those digests), checks the
@@ -104,6 +111,11 @@ on:
         required: false
         default: ""
         type: string
+      release_branch:
+        description: "release/X.Y.Z: release that patch from its branch, cut from vX.Y.(Z-1), instead of development's head. Run on development. Empty: release development."
+        required: false
+        default: ""
+        type: string
       retired_crates:
         description: "Not a release: deprecate (publish the notices of publishing/retired/) or yank (their earlier versions, once 2.0.0 is out)."
         required: false
@@ -135,6 +147,7 @@ jobs:
       RELEASE_CANDIDATE: ${{ github.event.inputs.release_candidate }}
       INTERNAL_CANDIDATE: ${{ github.event.inputs.internal_candidate }}
       DRY_RUN: ${{ github.event.inputs.dry_run }}
+      RELEASE_BRANCH: ${{ github.event.inputs.release_branch }}
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
@@ -152,7 +165,7 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
-          ref: ${{ github.event.inputs.checkout_ref || github.event.client_payload.checkout_ref || github.sha }}
+          ref: ${{ github.event.inputs.checkout_ref || github.event.client_payload.checkout_ref || github.event.inputs.release_branch || github.sha }}
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -176,6 +189,22 @@ jobs:
           if [[ -n "${INTERNAL_CANDIDATE}" && ! "${INTERNAL_CANDIDATE}" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::internal_candidate is a number from 1, not ${INTERNAL_CANDIDATE}." >&2
             exit 1
+          fi
+          if [[ -n "${RELEASE_BRANCH}" ]]; then
+            if [[ ! "${RELEASE_BRANCH}" =~ ^release/([0-9]+)\.([0-9]+)\.([1-9][0-9]*)$ ]]; then
+              echo "::error::release_branch is release/X.Y.Z, a patch (Z from 1), not ${RELEASE_BRANCH}." >&2
+              exit 1
+            fi
+            patched="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] - 1))"
+            if [[ -n "${RELEASE_CANDIDATE}" || -n "${INTERNAL_CANDIDATE}" || -n "${CHECKOUT_REF}" ]]; then
+              echo "::error::release_branch combines with dry_run only: pass no candidate and no checkout_ref." >&2
+              exit 1
+            fi
+            # A patch is the last release and its fixes: the branch holds that tag.
+            if ! git merge-base --is-ancestor "refs/tags/${patched}" HEAD; then
+              echo "::error::${RELEASE_BRANCH} was not cut from ${patched}." >&2
+              exit 1
+            fi
           fi
           if [[ -n "${INTERNAL_CANDIDATE}" ]]; then
             # An internal candidate builds, tags and drafts; it never combines
@@ -237,13 +266,17 @@ jobs:
             channel=dry-run
           else
             if [[ -z "${RELEASE_CANDIDATE}" ]]; then
-              # A release, from development only: the version the notes PR
-              # dated in CHANGELOG.md.
+              # A release, run on development only: the version the notes PR
+              # dated in CHANGELOG.md, development's or release_branch's.
               if [[ "${GITHUB_REF}" != "refs/heads/development" ]]; then
                 echo "::error::Run the release from development, not ${GITHUB_REF_NAME}, or pass checkout_ref to resume a tag." >&2
                 exit 1
               fi
               tag="v$(python scripts/build/release.py version)"
+              if [[ -n "${RELEASE_BRANCH}" && "${tag}" != "v${RELEASE_BRANCH#release/}" ]]; then
+                echo "::error::${RELEASE_BRANCH}'s CHANGELOG.md names ${tag}: put the notes for v${RELEASE_BRANCH#release/} on the branch first." >&2
+                exit 1
+              fi
               python scripts/build/release.py check "${tag}"
               channel=release
             else

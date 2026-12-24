@@ -949,8 +949,8 @@ impl<'a> Pass<'a> {
                 input
             }
             O::TopOperator(top) => {
-                // `top`'s count is no column: only its sort keys are read.
-                for key in top.sort_items() {
+                // `top`'s count is no column: only its sort key is read.
+                if let Some(key) = top.sort_item() {
                     self.expression(key.syntax(), ctx, scope, op_span, None);
                 }
                 input

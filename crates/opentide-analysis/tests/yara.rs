@@ -250,12 +250,12 @@ fn decomposed_imports_and_headers_and_rule_names() {
     assert_eq!(yara(&header), []);
     assert!(codes(&header).contains("harfanglab_yara_section_header"));
     // A rule name libyara refuses is the rule model's; the engine checks the
-    // bodies under a stand-in name.
+    // bodies under the name deploy writes.
     for name in ["Condition", "Détection"] {
         let source = decomposed("        $a = \"cmd.exe\" ascii\n", "        $a\n", "")
             .replace("name: Cmd String", &format!("name: {name}"));
         assert_eq!(yara(&source), [], "{name}");
-        assert!(rule_name_problem(name).is_some(), "{name}");
+        assert!(rule_name_problem(name, "0a1b2c3d").is_some(), "{name}");
     }
 }
 
@@ -643,9 +643,10 @@ fn decomposed_rule_names_libyara_and_yara_x_refuse() {
         1,
     );
     // `harfanglab_yara_rule_name` is the rule model's (`opentide validate`);
-    // the engine checks the bodies under a stand-in name.
+    // the engine checks the rule under the name deploy writes, and has no length limit.
     assert!(
-        opentide_schema::objects::platform::harfanglab::yara::rule_name_problem(&long).is_some()
+        opentide_schema::objects::platform::harfanglab::yara::rule_name_problem(&long, "0a1b2c3d")
+            .is_some()
     );
     assert!(
         !yara(&source)
@@ -898,4 +899,29 @@ fn a_decomposed_rule_is_placed_in_its_block() {
         "starts at byte {start}: {:?}",
         &source[start..]
     );
+}
+
+/// Deploy writes an empty body for a `condition` left out or `null` (#4757), so the rule is
+/// assembled; the model reports the missing key, and the engine's error on the empty section
+/// gives way. An empty string is a condition the model takes, so its error stays.
+#[test]
+fn a_condition_the_model_reports_missing_is_not_reported_twice() {
+    let found = |rest: &str| {
+        yara(&format!(
+            "{HEAD}configurations:\n  harfanglab:\n    status: STAGING\n    yara:\n      meta: \
+             {{context: [file], os: Windows}}\n{rest}"
+        ))
+    };
+    for rest in [
+        "",
+        "      condition:\n",
+        "      condition: ~\n",
+        "      strings: '$a = \"x\"'\n",
+    ] {
+        assert_eq!(found(rest), [], "{rest:?}");
+    }
+    let empty = found("      condition: ''\n");
+    assert_eq!(empty.len(), 1, "{empty:?}");
+    assert_eq!(empty[0].0, "yara_parse_error");
+    assert_eq!(empty[0].1, "configurations.harfanglab.yara.condition");
 }
