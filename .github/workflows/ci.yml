@@ -99,8 +99,8 @@ jobs:
       fields: ${{ steps.plan.outputs.fields }}
       stubs: ${{ steps.plan.outputs.stubs }}
       throughput: ${{ steps.plan.outputs.throughput }}
-      verify: ${{ steps.plan.outputs.verify }}
-      verify_packages: ${{ steps.plan.outputs.verify_packages }}
+      proof_names: ${{ steps.plan.outputs.proof_names }}
+      proofs: ${{ steps.plan.outputs.proofs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -816,19 +816,26 @@ jobs:
         env:
           OPENTIDE_GITLAB_CI_LINT: "1"
 
-  # The Verus proofs of the crates xtask/verus.toml lists (.agents/skills/verus/SKILL.md). A pull
-  # request proves the verified crates its change reaches; a push, and a change to the pin, the
-  # command or the budgets, every one. Only the driver is built, and only third-party crates are
-  # cached: the proofs of the workspace's own run every time.
+  # The Verus proofs of the crates xtask/verus.toml lists (.agents/skills/verus/SKILL.md), in the
+  # fewest jobs that each take about five minutes (scripts/ci/changes.py). A pull request proves the
+  # verified crates its change reaches; a push, and a change to the pin, the command or the budgets,
+  # every one. Only the driver is built, and only third-party crates are cached: the proofs of the
+  # workspace's own run every time.
   verify:
     name: Tests / Proofs
     needs: changes
-    if: needs.changes.outputs.verify == 'true'
+    if: needs.changes.outputs.proof_names != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # The names (`1/3`), which GitHub adds to the job's; `proofs` says what each proves.
+        shard: ${{ fromJSON(needs.changes.outputs.proof_names) }}
     env:
+      PACKAGES: ${{ fromJSON(needs.changes.outputs.proofs)[matrix.shard] }}
       # Proofs read no debug information.
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
@@ -839,9 +846,10 @@ jobs:
         id: pin
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
-          import tomllib
+          import hashlib, os, tomllib
           verus = tomllib.load(open("xtask/verus.toml", "rb"))["verus"]
           print(f"key=verus-{verus['release']}-{verus['sha256'][:16]}")
+          print(f"crates={hashlib.sha256(os.environ['PACKAGES'].encode()).hexdigest()[:16]}")
           PY
       - name: Restore Verus
         id: cache
@@ -863,15 +871,17 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target
-          key: ${{ steps.pin.outputs.key }}-target-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          # Each shard's crates need third-party crates of their own. A pull request that proves
+          # others takes what any shard saved.
+          key: ${{ steps.pin.outputs.key }}-target-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ steps.pin.outputs.crates }}
           # A push builds a new lock file's from scratch, so that the copy it saves holds no crate
           # the lock file dropped.
-          restore-keys: ${{ github.event_name == 'pull_request' && format('{0}-target-', steps.pin.outputs.key) || '' }}
+          restore-keys: |
+            ${{ github.event_name == 'pull_request' && format('{0}-target-{1}-', steps.pin.outputs.key, hashFiles('Cargo.lock', 'rust-toolchain.toml')) || '' }}
+            ${{ github.event_name == 'pull_request' && format('{0}-target-', steps.pin.outputs.key) || '' }}
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
       - name: cargo xtask verify
-        env:
-          PACKAGES: ${{ needs.changes.outputs.verify_packages }}
         run: |
           read -ra pkg_args <<< "${PACKAGES}"
           cargo run --locked --quiet --package xtask-verus -- --budget tests/bench/verus.toml "${pkg_args[@]}"
@@ -884,7 +894,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target
-          key: ${{ steps.pin.outputs.key }}-target-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: ${{ steps.pin.outputs.key }}-target-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ steps.pin.outputs.crates }}
 
   # --- API: what programs built on opentide compile and import --------------------------------
 
