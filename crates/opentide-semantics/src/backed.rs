@@ -138,8 +138,8 @@ pub broadcast proof fn filter_backed(table: Table, says: Says, at: Scope, ids: I
 pub broadcast proof fn map_backed(
     table: Table,
     sets: Sets,
-    keep: Option<Seq<Text>>,
-    drop: Seq<Text>,
+    keep: Option<crate::module::Naming>,
+    drop: crate::module::Naming,
     at: Scope,
     ids: ISet<Text>,
 )

@@ -248,8 +248,8 @@ fn alert_well(m: &Module, of: &Alert) -> Result<(), Fault> {
     if !positive(&of.schedule.snap) {
         return Err(whole("what the ends of a run are cut to must be above 0"));
     }
-    if of.schedule.every.is_some() && of.schedule.lookback.is_none() {
-        return Err(whole("a schedule with an `every` needs a `lookback`"));
+    if !matches!(of.schedule.timing, Timing::Stream) && of.schedule.lookback.is_none() {
+        return Err(whole("a schedule that is no `stream` needs a `lookback`"));
     }
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(

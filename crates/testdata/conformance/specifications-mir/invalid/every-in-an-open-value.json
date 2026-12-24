@@ -1,0 +1,43 @@
+{
+  "about": "no open value of another node may turn out to be every",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "join",
+        "kind": "inner",
+        "left": {
+          "node": "source",
+          "name": "l"
+        },
+        "right": {
+          "node": "source",
+          "name": "r"
+        },
+        "on": [
+          [
+            {
+              "field": "u"
+            },
+            {
+              "field": "u"
+            }
+          ]
+        ],
+        "missing_key": "drop",
+        "list_key": {
+          "open": [
+            "each",
+            "every"
+          ],
+          "id": "k",
+          "reason": "not documented"
+        }
+      }
+    },
+    "alert": null
+  },
+  "says": "list_key"
+}

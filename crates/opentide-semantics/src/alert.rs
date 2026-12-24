@@ -15,13 +15,13 @@ use crate::keys::*;
 use crate::meaning::*;
 #[cfg(verus_keep_ghost)]
 use crate::module::entry;
-use crate::module::{Alert as Rule, Dedup, Keyed, Module, Schedule};
+use crate::module::{Alert as Rule, Days, Dedup, Keyed, Module, MonthDay, Schedule, Timing};
 #[cfg(verus_keep_ghost)]
 use crate::nodes::named;
 #[cfg(verus_keep_ghost)]
 use crate::part::{At, Part, Way, at, part_at};
 #[cfg(verus_keep_ghost)]
-use crate::text::{civil, day_number, digits_value};
+use crate::text::{civil, date, day_number, digits_value, month_days};
 use crate::value::*;
 use crate::words::*;
 
@@ -93,7 +93,7 @@ pub open spec fn is_named(of: Part, source: Text) -> bool {
 /// The moments a schedule runs at, in order.
 pub open spec fn moments(m: Module, e: Env, s: Schedule, t: Trace) -> Seq<Moment> {
     let by_time = |a: Moment, b: Moment| numbers(a.now, b.now);
-    if s.every is Some {
+    if !(s.timing is Stream) {
         let of = |from: int|
             seq![Moment { now: from, from, started_by: None }] + s.reruns.map_values(
                 |later: crate::module::Choice<int>|
@@ -755,6 +755,19 @@ pub open spec fn second_of(s: Text) -> int {
     }
 }
 
+/// Whether hours start on a day of the epoch. "A date that a month does not
+/// have is no day of it."
+pub open spec fn starts_on(days: Days, day: int) -> bool {
+    match days {
+        Days::OfWeek(of) => of.contains(((day + 3) % 7 + 1) as nat),
+        Days::OfMonth(of) => {
+            let (year, month, nth) = date(day);
+            ||| of.contains(MonthDay::Nth(nth as nat))
+            ||| of.contains(MonthDay::Last) && nth == month_days(year, month)
+        },
+    }
+}
+
 /// Whether a run may alert: "the hours outside which no run alerts". Hours
 /// that end no later than they start go on into the next day.
 pub open spec fn is_active(rule: Rule, now: int) -> bool {
@@ -764,14 +777,13 @@ pub open spec fn is_active(rule: Rule, now: int) -> bool {
             0 <= i < hours.len() && {
                 let crate::module::Hours { days, from, to, zone } = #[trigger] hours[i];
                 let c = civil(zone, now);
-                let today = (day_number(c.year, c.month, c.day) + 3) % 7 + 1;
-                let yesterday = (today + 5) % 7 + 1;
+                let today = day_number(c.year, c.month, c.day);
                 let (from, to) = (second_of(from), second_of(to));
                 if from < to {
-                    days.contains(today as nat) && from <= c.second < to
+                    starts_on(days, today) && from <= c.second < to
                 } else {
-                    ||| days.contains(today as nat) && from <= c.second
-                    ||| days.contains(yesterday as nat) && c.second < to
+                    ||| starts_on(days, today) && from <= c.second
+                    ||| starts_on(days, today - 1) && c.second < to
                 }
             },
     }

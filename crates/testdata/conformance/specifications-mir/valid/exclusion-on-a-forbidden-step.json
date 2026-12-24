@@ -1,0 +1,211 @@
+{
+  "about": "an exclusion takes away the event that would have stopped the alert",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "sequence",
+          "steps": [
+            {
+              "name": "off",
+              "input": {
+                "node": "filter",
+                "input": {
+                  "node": "filter",
+                  "from": "rule",
+                  "input": {
+                    "node": "source",
+                    "name": "events"
+                  },
+                  "where": {
+                    "not": {
+                      "settle": {
+                        "test": {
+                          "field": "ip"
+                        },
+                        "op": "eq",
+                        "values": [
+                          {
+                            "const": "office"
+                          }
+                        ],
+                        "missing": false,
+                        "via": [
+                          {
+                            "name": "exclusion::office",
+                            "definition": "workspace"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "via": [
+                    {
+                      "name": "exclusion::office",
+                      "definition": "workspace"
+                    }
+                  ]
+                },
+                "where": {
+                  "test": {
+                    "field": "k"
+                  },
+                  "op": "eq",
+                  "values": [
+                    {
+                      "const": "deactivate"
+                    }
+                  ],
+                  "missing": false
+                }
+              },
+              "by": [
+                {
+                  "field": "u"
+                }
+              ]
+            },
+            {
+              "name": "on",
+              "input": {
+                "node": "filter",
+                "input": {
+                  "node": "filter",
+                  "from": "rule",
+                  "input": {
+                    "node": "source",
+                    "name": "events"
+                  },
+                  "where": {
+                    "not": {
+                      "settle": {
+                        "test": {
+                          "field": "ip"
+                        },
+                        "op": "eq",
+                        "values": [
+                          {
+                            "const": "office"
+                          }
+                        ],
+                        "missing": false,
+                        "via": [
+                          {
+                            "name": "exclusion::office",
+                            "definition": "workspace"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "via": [
+                    {
+                      "name": "exclusion::office",
+                      "definition": "workspace"
+                    }
+                  ]
+                },
+                "where": {
+                  "test": {
+                    "field": "k"
+                  },
+                  "op": "eq",
+                  "values": [
+                    {
+                      "const": "activate"
+                    }
+                  ],
+                  "missing": false
+                }
+              },
+              "by": [
+                {
+                  "field": "u"
+                }
+              ],
+              "forbid": true
+            }
+          ],
+          "order": [
+            {
+              "by": {
+                "field": "$time"
+              },
+              "dir": "asc",
+              "missing": "first"
+            }
+          ],
+          "ties": "pick",
+          "within": "5m",
+          "missing_key": "drop",
+          "pick": "every",
+          "edge": "stays",
+          "settled": true
+        },
+        "set": [],
+        "keep": []
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "u": "ann",
+          "k": "deactivate",
+          "ip": "abroad"
+        }
+      },
+      {
+        "id": "b",
+        "source": "events",
+        "time": "2026-01-01T11:02:00Z",
+        "fields": {
+          "u": "ann",
+          "k": "activate",
+          "ip": "office"
+        }
+      },
+      {
+        "id": "c",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "u": "bob",
+          "k": "deactivate",
+          "ip": "abroad"
+        }
+      },
+      {
+        "id": "d",
+        "source": "events",
+        "time": "2026-01-01T11:02:00Z",
+        "fields": {
+          "u": "bob",
+          "k": "activate",
+          "ip": "abroad"
+        }
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "a"
+          ]
+        }
+      ]
+    }
+  ]
+}

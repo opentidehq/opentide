@@ -1,0 +1,35 @@
+{
+  "about": "hours that name their days in two ways",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "source",
+        "name": "events"
+      }
+    },
+    "alert": {
+      "schedule": {
+        "every": "5m",
+        "lookback": "10m"
+      },
+      "unit": "run",
+      "active": [
+        {
+          "days": [
+            1
+          ],
+          "dates": [
+            1
+          ],
+          "from": "08:00",
+          "to": "17:00",
+          "zone": "UTC"
+        }
+      ]
+    }
+  },
+  "says": "active"
+}

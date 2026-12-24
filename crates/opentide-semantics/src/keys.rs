@@ -86,7 +86,7 @@ pub open spec fn lacks(values: Seq<Value>) -> bool {
 pub open spec fn choices(v: Value, list: ListKey) -> Seq<Value> {
     match (one(v), list) {
         (Value::List(_), ListKey::Missing) => seq![Value::Missing],
-        (Value::List(items), ListKey::Each) => if items.len() == 0 {
+        (Value::List(items), ListKey::Each | ListKey::Every) => if items.len() == 0 {
             seq![Value::Missing]
         } else {
             items.map_values(|x: Value| one(x))
@@ -97,7 +97,13 @@ pub open spec fn choices(v: Value, list: ListKey) -> Seq<Value> {
 
 /// The keys of a row whose key terms have these values.
 pub open spec fn keys_of(by: KeyedBy, values: Seq<Value>) -> Seq<RowKey> {
-    let found = different_keys(product(values.map_values(|v: Value| choices(v, by.list))));
+    let ways = product(values.map_values(|v: Value| choices(v, by.list)));
+    // "`every`: as `each`, with repeats counted."
+    let found = if by.list is Every {
+        ways
+    } else {
+        different_keys(ways)
+    };
     match by.missing {
         // "Missing is a value like any other, equal to itself."
         MissingKey::Same => found.map_values(|k: Seq<Value>| Some(k)),

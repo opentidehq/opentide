@@ -1,0 +1,86 @@
+{
+  "about": "a pattern takes columns away, but none that the map sets and none of the module's own",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "map",
+          "input": {
+            "node": "source",
+            "name": "events"
+          },
+          "set": [
+            [
+              "event.new",
+              {
+                "field": "event.code"
+              }
+            ]
+          ],
+          "drop": [
+            "user"
+          ],
+          "drop_like": [
+            "event*",
+            "a*b",
+            "n\\*"
+          ]
+        },
+        "set": [
+          [
+            "at",
+            {
+              "call": "date_part",
+              "args": [
+                {
+                  "field": "$time"
+                }
+              ],
+              "part": "hour"
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "event.code": 1,
+          "event": "e",
+          "Event.x": 2,
+          "a*b": 3,
+          "axb": 4,
+          "user": "u",
+          "n\\a": 5
+        }
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "a"
+          ],
+          "columns": {
+            "Event.x": 2,
+            "event.new": 1,
+            "at": 11
+          }
+        }
+      ]
+    }
+  ]
+}

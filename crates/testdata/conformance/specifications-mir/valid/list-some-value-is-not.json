@@ -1,5 +1,5 @@
 {
-  "about": "SPL: ip!=1 is true when some value is not 1",
+  "about": "a negation in \"all\" is true when some value is not 1: SPL's where isnotnull(mvfilter(ip!=\"1\"))",
   "module": {
     "mir": "1.0",
     "language": "test",
