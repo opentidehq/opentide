@@ -44,7 +44,7 @@ use opentide_schema::objects::platform::microsoft_defender::{
     DEVICE_GROUPS, ISOLATION_TYPE, action, entity_kind,
 };
 
-use crate::tide::yaml_scalar::{mapping_keys, scalar_at};
+use crate::tide::yaml_keys::keys_under;
 use crate::tide::{InjectedQuery, ScalarPlace, ScalarStyle};
 
 /// The block's key.
@@ -393,10 +393,7 @@ fn kql_name(name: &str) -> Option<String> {
 /// Every column the block names, in source order.
 fn named_columns(source: &str, block: Node<'_>) -> Vec<Named> {
     let mut out = Vec::new();
-    for key in mapping_keys(source) {
-        let Some(at) = key.scalar else {
-            continue;
-        };
+    for key in keys_under(source, &["configurations", PLATFORM], block) {
         let path: Vec<&str> = key.path.iter().map(String::as_str).collect();
         let ["configurations", PLATFORM, rest @ ..] = path.as_slice() else {
             continue;
@@ -404,15 +401,12 @@ fn named_columns(source: &str, block: Node<'_>) -> Vec<Named> {
         let Some(value) = node_at(block, rest) else {
             continue;
         };
-        let Value::Str(text) = value.value() else {
+        let Value::Str(_) = value.value() else {
             continue;
         };
-        let Some(scalar) = scalar_at(source, at, key.column) else {
+        let Some(scalar) = key.read(source) else {
             continue;
         };
-        if scalar.text() != text {
-            continue;
-        }
         let field_path = key.path.clone();
         let before = out.len();
         match rest {
@@ -440,18 +434,12 @@ fn named_columns(source: &str, block: Node<'_>) -> Vec<Named> {
             }
             _ => {}
         }
-        let style = source
-            .get(at..)
-            .and_then(|tail| tail.chars().next())
-            .map_or(ScalarStyle::Plain, ScalarStyle::of);
+        let style = key.style(source).unwrap_or(ScalarStyle::Plain);
+        let place = key.place(&scalar);
         for name in out.get_mut(before..).unwrap_or_default() {
             name.style = style;
-            name.at_start = name.span.start == at;
-            name.place = Some(ScalarPlace {
-                start: at,
-                end: scalar.end(),
-                indent: key.column,
-            });
+            name.at_start = Some(name.span.start) == key.scalar;
+            name.place = place;
         }
     }
     out

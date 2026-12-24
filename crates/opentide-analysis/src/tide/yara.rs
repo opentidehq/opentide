@@ -23,12 +23,15 @@
 //! What a YAML loader gives deploy is read with the workspace's one YAML
 //! reader ([`crate::tide::yaml`]).
 
+use std::collections::BTreeMap;
+
 use crate::tide::parts;
 use crate::tide::repair::note_repair;
 use crate::tide::yaml::{YamlNode, number_text};
-use crate::tide::yaml_scalar::{Scalar, YamlKey, scalar_at};
+use crate::tide::yaml_keys::YamlKey;
+use crate::tide::yaml_scalar::{Scalar, scalar_at};
 use crate::tide::{InjectedQuery, ScalarStyle};
-use opentide_core::tree::{Node, NodeRef, Value};
+use opentide_core::tree::{Node, Value};
 // A string inside a YARA `meta` value, as the compiler writes it.
 use opentide_core::yara::escape_string as escape;
 use opentide_core::{ByteSpan, Diagnostic, LanguageId, codes};
@@ -93,9 +96,7 @@ pub(crate) fn find<'a>(keys: &'a [YamlKey], p: &[&str]) -> Option<&'a YamlKey> {
 
 /// A scalar's value as a YAML loader gives it to deploy.
 fn deployed_text(source: &str, keys: &[YamlKey], p: &[&str]) -> Option<String> {
-    let key = find(keys, p)?;
-    let at = key.scalar?;
-    Some(chomped(source, at, scalar_at(source, at, key.column)?))
+    find(keys, p)?.deployed(source).map(|(text, _)| text)
 }
 
 /// The value of the scalar at `at`, which [`scalar_at`] read as `scalar`,
@@ -148,8 +149,7 @@ pub(crate) fn chomped(source: &str, at: usize, scalar: Scalar) -> String {
 }
 
 fn text_of(source: &str, keys: &[YamlKey], p: &[&str]) -> Option<String> {
-    let key = find(keys, p)?;
-    scalar_at(source, key.scalar?, key.column).map(Scalar::into_text)
+    find(keys, p)?.read(source).map(Scalar::into_text)
 }
 
 /// `p` as the `&str` path the lookups take.
@@ -170,11 +170,6 @@ pub(crate) struct Item {
     pub(crate) start: usize,
 }
 
-/// The document as deploy's YAML loader reads it, when it is valid YAML.
-pub(crate) fn document(source: &str) -> Option<NodeRef> {
-    crate::tide::yaml::parse(source)
-}
-
 /// The value at `p` in `doc`; a list index is a path component too.
 pub(crate) fn value_at<'a>(doc: Node<'a>, p: &[&str]) -> Option<Node<'a>> {
     p.iter().try_fold(doc, |v, k| match v.value() {
@@ -188,20 +183,24 @@ pub(crate) fn value_at<'a>(doc: Node<'a>, p: &[&str]) -> Option<Node<'a>> {
 ///
 /// The values are the YAML loader's (`doc`, read as deploy reads it), so
 /// comments, folded lines, escapes and chomping decode as deploy decodes
-/// them, and an empty item stays an item. The source maps come from reading
-/// the items in place, a block sequence (`- pe`) or a flow one
-/// (`[pe, "a,b"]`); an item read differently maps to its start.
+/// them, and an empty item stays an item. The source maps are the items'
+/// own ([`YamlKey::deployed`]); an item spelled otherwise maps to its start.
+/// In a file that does not load, the items are read in place, a block
+/// sequence (`- pe`) or a flow one (`[pe, "a,b"]`).
 pub(crate) fn items(
     keys: &[YamlKey],
     source: &str,
     doc: Option<Node<'_>>,
     p: &[&str],
 ) -> Vec<Item> {
-    let raw = raw_items(keys, source, p);
+    let raw = match doc {
+        Some(_) => loaded_items(keys, source, p),
+        None => raw_items(keys, source, p).into_iter().enumerate().collect(),
+    };
     let item = |index: usize, text: String| {
         let mut item_path = path(p);
         item_path.push(index.to_string());
-        let at = raw.get(index);
+        let at = raw.get(&index);
         let map = match at {
             Some(r) if r.0 == text => r.1.clone(),
             Some(r) => vec![r.2; text.len()],
@@ -217,9 +216,10 @@ pub(crate) fn items(
     };
     let Some(doc) = doc else {
         // Not valid YAML, which deploy cannot load: the items as they read in place.
-        return (0..raw.len())
-            .filter(|&i| raw[i].3)
-            .map(|i| item(i, raw[i].0.clone()))
+        return raw
+            .iter()
+            .filter(|(_, raw)| raw.3)
+            .map(|(&i, raw)| item(i, raw.0.clone()))
             .collect();
     };
     let Some(values) = value_at(doc, p).and_then(|v| v.as_sequence()) else {
@@ -232,7 +232,7 @@ pub(crate) fn items(
             let text = match v.value() {
                 Value::Str(s) | Value::Datetime(s) => s.to_owned(),
                 value @ (Value::Int(_) | Value::Float(_)) => number_text(value)?,
-                Value::Bool(_) => raw.get(i)?.0.clone(),
+                Value::Bool(_) => raw.get(&i)?.0.clone(),
                 Value::Null | Value::Seq(_) | Value::Map(_) => return None,
             };
             Some(item(i, text))
@@ -240,9 +240,23 @@ pub(crate) fn items(
         .collect()
 }
 
-/// The sequence at `p` read in place: each item's text, source map, start,
-/// and whether it is a scalar.
-fn raw_items(keys: &[YamlKey], source: &str, p: &[&str]) -> Vec<(String, Vec<usize>, usize, bool)> {
+/// An item read in place: its text, source map, start, and whether it is a scalar.
+type RawItem = (String, Vec<usize>, usize, bool);
+
+/// The scalar items of the sequence at `p` of a file that loads, by index.
+fn loaded_items(keys: &[YamlKey], source: &str, p: &[&str]) -> BTreeMap<usize, RawItem> {
+    keys.iter()
+        .filter(|key| key.item_of(p))
+        .filter_map(|key| {
+            let index = key.path.last()?.parse().ok()?;
+            let (text, map) = key.deployed(source).unwrap_or_default();
+            Some((index, (text, map, key.key_start, true)))
+        })
+        .collect()
+}
+
+/// The sequence at `p` of a file that does not load, read in place.
+fn raw_items(keys: &[YamlKey], source: &str, p: &[&str]) -> Vec<RawItem> {
     let Some(i) = keys.iter().position(|k| k.path_is(p)) else {
         return Vec::new();
     };
@@ -600,7 +614,12 @@ fn mask_comments_and_strings(text: &str) -> String {
 /// HarfangLab's decomposed `yara` block as the rule deploy assembles, or
 /// `None` when it is not one (a `signature`, a header in a fragment, no
 /// `strings` and `condition`).
-pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<InjectedQuery> {
+/// `source` loads as `root`, `None` when it does not load.
+pub(crate) fn decomposed_injection(
+    source: &str,
+    keys: &[YamlKey],
+    root: Option<Node<'_>>,
+) -> Option<InjectedQuery> {
     let block = ["configurations", "harfanglab", "yara"];
     let yara_key = find(keys, &block)?;
     if find(keys, &["configurations", "harfanglab", "yara", "signature"]).is_some() {
@@ -608,26 +627,19 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
     }
     let body = |name: &str| {
         let key = find(keys, &["configurations", "harfanglab", "yara", name])?;
-        let s = scalar_at(source, key.scalar?, key.column)?;
+        let s = key.read(source)?;
         let (text, map, _) = s.into_parts();
         Some((text, map))
     };
-    let doc = document(source);
+    let doc = root;
     // `strings` is optional (harfanglab-1.0 1.14, #4222): absent or null, the rule has no
-    // section, as deploy writes it. A value read otherwise than in place (an alias) is the
-    // loader's text, mapped to where the value is written.
+    // section, as deploy writes it.
     let strings_p = ["configurations", "harfanglab", "yara", "strings"];
     let strings_value = doc
-        .as_ref()
-        .and_then(|doc| value_at(doc.node(), &strings_p))
-        .map(|node| (node.value(), node.as_str().map(str::to_owned)));
+        .and_then(|doc| value_at(doc, &strings_p))
+        .map(Node::value);
     let strings = match strings_value {
-        Some((Value::Null, _)) => None,
-        Some((_, Some(text))) => body("strings").or_else(|| {
-            let key = find(keys, &strings_p)?;
-            let at = key.scalar.unwrap_or(key.key_start);
-            Some((text.clone(), vec![at; text.len()]))
-        }),
+        Some(Value::Null) => None,
         _ => body("strings"),
     };
     let (condition, condition_map) = body("condition")?;
@@ -711,7 +723,7 @@ fn meta_field(name: &str) -> Vec<String> {
 struct Assembly<'a> {
     source: &'a str,
     keys: &'a [YamlKey],
-    doc: Option<NodeRef>,
+    doc: Option<Node<'a>>,
     /// The `yara` key's byte: where generated text points by default.
     host: usize,
     b: Builder,
@@ -727,7 +739,7 @@ impl Assembly<'_> {
     /// A scalar as written, with its source map; `None` when absent or blank.
     fn scalar(&self, p: &[&str]) -> Option<(String, Vec<usize>)> {
         let key = find(self.keys, p)?;
-        let s = scalar_at(self.source, key.scalar?, key.column)?;
+        let s = key.read(self.source)?;
         (!s.text().is_empty()).then(|| {
             let (text, map, _) = s.into_parts();
             (text, map)
@@ -772,12 +784,7 @@ impl Assembly<'_> {
 
     /// The items of the sequence at `p`.
     fn items(&self, p: &[&str]) -> Vec<Item> {
-        items(
-            self.keys,
-            self.source,
-            self.doc.as_ref().map(NodeRef::node),
-            p,
-        )
+        items(self.keys, self.source, self.doc, p)
     }
 
     /// The `import` lines.
@@ -856,7 +863,7 @@ impl Assembly<'_> {
             .filter(|k| k.path.len() == 3 && k.path[0] == "references" && k.path[1] == "public")
             .filter_map(|k| {
                 let at = k.scalar?;
-                let s = scalar_at(self.source, at, k.column)?;
+                let s = k.read(self.source)?;
                 let (text, map, _) = s.into_parts();
                 Some(Item {
                     text,
@@ -936,8 +943,7 @@ impl Assembly<'_> {
         // A number is written as it is (harfanglab-1.0 1.14, #4222); a word by the table.
         let number = self
             .doc
-            .as_ref()
-            .and_then(|doc| value_at(doc.node(), &strs(&score_path)))
+            .and_then(|doc| value_at(doc, &strs(&score_path)))
             .and_then(|node| match node.value() {
                 Value::Int(number) => Some(number.to_string()),
                 _ => None,
@@ -1227,7 +1233,7 @@ mod tests {
             ("|+ # é😀", "café é😀\n\n\n"),
         ] {
             let source = format!("description: {header}\n  café é😀\n\n\nname: é\n");
-            let keys = crate::tide::yaml_scalar::mapping_keys(&source);
+            let keys = crate::tide::yaml_keys::mapping_keys(&source);
             assert_eq!(
                 deployed_text(&source, &keys, &["description"]).as_deref(),
                 Some(want),
@@ -1244,7 +1250,7 @@ mod tests {
     #[test]
     fn items_headers_and_masks_among_multi_byte_text() {
         let source = "tags:\n  - é😀 # é\n  - 'é''😀'\nnames: [é😀 , \"é\\u00e9\", [é] ,\n  é\n\n  😀 # é\n]\n";
-        let keys = crate::tide::yaml_scalar::mapping_keys(source);
+        let keys = crate::tide::yaml_scalar::line_keys(source);
         let texts = |p: &[&str]| -> Vec<String> {
             raw_items(&keys, source, p)
                 .into_iter()
@@ -1284,7 +1290,7 @@ mod tests {
             }
         };
         let read = |text: &str| {
-            let keys = crate::tide::yaml_scalar::mapping_keys(text);
+            let keys = crate::tide::yaml_scalar::line_keys(text);
             let mut out = Vec::new();
             for p in [["tags"], ["names"]] {
                 for (item, map, _, _) in raw_items(&keys, text, &p) {
@@ -1314,7 +1320,7 @@ mod tests {
     #[test]
     fn flow_list_comments_end_at_any_line_break() {
         let items = |text: &str| -> Vec<String> {
-            let keys = crate::tide::yaml_scalar::mapping_keys(text);
+            let keys = crate::tide::yaml_scalar::line_keys(text);
             raw_items(&keys, text, &["names"])
                 .into_iter()
                 .map(|item| item.0)

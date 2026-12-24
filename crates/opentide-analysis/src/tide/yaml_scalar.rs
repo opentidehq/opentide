@@ -1,10 +1,11 @@
-//! Block-style YAML read the way a YAML parser reads it: every mapping key
-//! with its full path, list items by index, and the value of a scalar with a
-//! map from each byte of the value back to the source.
+//! The value of a YAML scalar with a map from each byte of the value back to
+//! the source, and the keys of a file that does not load.
 //!
-//! Tide objects are block-style YAML: nested mappings, block sequences, and
-//! scalars. Flow collections (`[a, b]`, `{a: 1}`) are skipped whole, never
-//! read as keys. Scalars decode as YAML 1.2 does:
+//! The keys of a file that loads are the loader's ([`crate::tide::yaml_keys`]).
+//! For one it refuses, [`line_keys`] reads block-style YAML line by line:
+//! nested mappings, block sequences and scalars, every mapping key with its
+//! full path, list items by index. It skips flow collections (`[a, b]`,
+//! `{a: 1}`) whole. Scalars decode as YAML 1.2 does:
 //!
 //! - block scalars of either style (`|` literal, `>` folded), with a
 //!   chomping indicator (`-`, `+`) and an indentation indicator (`|2`) in
@@ -18,41 +19,9 @@
 //! character that produced it.
 
 use crate::tide::span_map::{QueryMap, ScalarBuf, host_end, query_text};
+use crate::tide::yaml_keys::YamlKey;
 use crate::tide::yaml_path::mapping_key;
 use opentide_core::ByteSpan;
-
-/// A mapping key, its path from the document root, and where its scalar
-/// value starts.
-#[derive(Debug, Clone)]
-pub(crate) struct YamlKey {
-    /// Key names from the document root. A list item is its index:
-    /// `["response", "procedure", "searches", "0", "query"]`.
-    pub path: Vec<String>,
-    /// Byte offset of the key token (its opening quote, when quoted).
-    pub key_start: usize,
-    /// Column of the key: the indentation of the mapping that holds it.
-    pub column: usize,
-    /// Byte offset of the value's first character, after any tag or anchor,
-    /// when the value is a scalar. `None` for a collection, an alias, or no
-    /// value.
-    pub scalar: Option<usize>,
-}
-
-impl YamlKey {
-    pub(crate) fn path_is(&self, expected: &[&str]) -> bool {
-        self.path.len() == expected.len() && self.path.iter().zip(expected).all(|(a, b)| a == b)
-    }
-
-    /// `source`, the text the key was read from, from the key's token on.
-    /// Empty if `source` is another text, in which `key_start` is no char
-    /// boundary.
-    pub(crate) fn tail<'s>(&self, source: &'s str) -> &'s str {
-        // `key_start` is a line's start plus its indentation and `- `
-        // markers, all ASCII.
-        debug_assert!(source.is_char_boundary(self.key_start), "{self:?}");
-        source.get(self.key_start..).unwrap_or_default()
-    }
-}
 
 /// A scalar's value, and for each byte of it the source byte it comes from.
 ///
@@ -62,6 +31,10 @@ impl YamlKey {
 #[derive(Debug)]
 pub(crate) struct Scalar {
     buf: ScalarBuf,
+    /// Whether the map leads to where the text is written, not to its key.
+    placed: bool,
+    /// The indentation a loaded block scalar was read under.
+    indent: Option<usize>,
 }
 
 impl Scalar {
@@ -72,7 +45,36 @@ impl Scalar {
     fn new(at: usize, tail: &str) -> Self {
         Scalar {
             buf: ScalarBuf::new(at, at.saturating_add(tail.len())),
+            placed: true,
+            indent: None,
         }
+    }
+
+    /// `text`, a value whose place in the file is not known, on the token `key` at source byte
+    /// `at`, its key.
+    pub(crate) fn on_key(at: usize, key: &str, text: &str) -> Self {
+        let mut scalar = Self::new(at, key);
+        scalar.placed = false;
+        let mut chars = text.trim_end_matches('\n').chars();
+        if let Some(first) = chars.next() {
+            scalar.push_escape(first, at, key.len());
+        }
+        for c in chars {
+            scalar.push(c, at + key.len().saturating_sub(1));
+        }
+        scalar
+    }
+
+    /// Whether the map leads to where the text is written. False for a loaded value that does
+    /// not read back in place: its text is right, and its place is its key.
+    pub(crate) fn is_placed(&self) -> bool {
+        self.placed
+    }
+
+    /// The indentation of the mapping a loaded block scalar was read under, when it is not its
+    /// key's column (an alias's anchor is held by another key).
+    pub(crate) fn indent(&self) -> Option<usize> {
+        self.indent
     }
 
     /// The decoded text.
@@ -207,8 +209,9 @@ fn lines_from(text: &str, from: usize) -> Vec<Line<'_>> {
     lines_iter(text, from).collect()
 }
 
-/// Every mapping key in a block-style YAML document, in source order.
-pub(crate) fn mapping_keys(source: &str) -> Vec<YamlKey> {
+/// Every mapping key in a block-style YAML document the loader refuses, in
+/// source order, as far as its lines say.
+pub(crate) fn line_keys(source: &str) -> Vec<YamlKey> {
     let lines = lines_from(source, 0);
     let mut stack: Vec<KeyFrame> = Vec::new();
     let mut out = Vec::new();
@@ -285,6 +288,8 @@ pub(crate) fn mapping_keys(source: &str) -> Vec<YamlKey> {
             key_start,
             column,
             scalar,
+            item: false,
+            loaded: None,
         });
     }
     out
@@ -377,14 +382,71 @@ pub(crate) fn scalar_at(source: &str, at: usize, indent: usize) -> Option<Scalar
         '|' | '>' => block_scalar(tail, at, indent),
         quote @ ('"' | '\'') => quoted_scalar(tail, at, quote),
         '[' | '{' | '*' | '#' => None,
-        _ => plain_scalar(tail, at, indent),
+        _ => plain_scalar(tail, at, Some(indent)),
     }
+}
+
+/// The scalar written at `at..end`, whose value the loader read as `text`
+/// (`None`: not known), held by a key at `column`. `None` when it does not
+/// read as that text, the line breaks that end a block scalar aside.
+pub(crate) fn decode_loaded(
+    source: &str,
+    (at, end): (usize, usize),
+    text: Option<&str>,
+    column: usize,
+) -> Option<Scalar> {
+    let tail = source.get(at..)?;
+    match tail.chars().next()? {
+        '|' | '>' => {
+            let text = text.map(|text| text.trim_end_matches('\n'));
+            // Under the key's column; under the indentation its digit counts from; under none,
+            // for an anchor held by a key further left than its alias's.
+            [Some(column), explicit_indent(tail, text), Some(0)]
+                .into_iter()
+                .flatten()
+                .find_map(|indent| {
+                    let mut scalar = block_scalar(tail, at, indent)?;
+                    scalar.indent = Some(indent);
+                    text.is_none_or(|text| scalar.text() == text)
+                        .then_some(scalar)
+                })
+                // Inside a flow collection the loader reads a `|` as text.
+                .or_else(|| {
+                    plain_scalar(source.get(at..end)?, at, None)
+                        .filter(|scalar| text == Some(scalar.text()))
+                })
+        }
+        quote => {
+            let scalar = if matches!(quote, '"' | '\'') {
+                quoted_scalar(tail, at, quote)?
+            } else {
+                plain_scalar(source.get(at..end)?, at, None)?
+            };
+            text.is_none_or(|text| scalar.text() == text)
+                .then_some(scalar)
+        }
+    }
+}
+
+/// The indentation the digit of the header of a block scalar (`|2`) counts
+/// from, given its value: the spaces of its first line that is not empty,
+/// less those the value keeps and the digit.
+fn explicit_indent(tail: &str, text: Option<&str>) -> Option<usize> {
+    let mut lines = lines_iter(tail, 0);
+    let (_, digit) = block_header(lines.next()?.text)?;
+    // Up to there, an empty line of the value is a line of the source.
+    let (index, kept) = text?
+        .split('\n')
+        .enumerate()
+        .find(|(_, line)| !line.is_empty())?;
+    let kept = kept.bytes().take_while(|b| *b == b' ').count();
+    let written = lines.nth(index)?.indent();
+    written.checked_sub(kept)?.checked_sub(digit? as usize)
 }
 
 /// The value of `key` as a string, for a scalar key.
 pub(crate) fn scalar_text(source: &str, key: &YamlKey) -> Option<String> {
-    let scalar = scalar_at(source, key.scalar?, key.column)?;
-    Some(scalar.into_text())
+    key.read(source).map(Scalar::into_text)
 }
 
 /// The style and the explicit indentation indicator of a block scalar's
@@ -548,7 +610,9 @@ fn plain_line(text: &str) -> (&str, bool) {
 }
 
 /// The plain scalar `tail` starts with, `tail` being the source from byte `at`.
-fn plain_scalar(tail: &str, at: usize, indent: usize) -> Option<Scalar> {
+/// A line indented no more than `indent` ends it; with `None`, `tail` is the
+/// scalar and nothing after it.
+fn plain_scalar(tail: &str, at: usize, indent: Option<usize>) -> Option<Scalar> {
     let mut lines = lines_iter(tail, at);
     let first = lines.next()?;
     let mut scalar = Scalar::new(at, tail);
@@ -566,7 +630,7 @@ fn plain_scalar(tail: &str, at: usize, indent: usize) -> Option<Scalar> {
         }
         let line_indent = line.indent();
         let body = line.text.trim_start_matches([' ', '\t']);
-        if line_indent <= indent || body.starts_with('#') {
+        if indent.is_some_and(|indent| line_indent <= indent) || body.starts_with('#') {
             break;
         }
         let (text, comment) = plain_line(body);
@@ -799,7 +863,7 @@ mod tests {
     ];
 
     fn value_at(source: &str, path: &str) -> Option<Scalar> {
-        let key = mapping_keys(source)
+        let key = line_keys(source)
             .into_iter()
             .find(|key| key.path.join(".") == path)?;
         scalar_at(source, key.scalar?, key.column)
@@ -809,10 +873,10 @@ mod tests {
     /// mapped byte plus one, which a `-` would underflow.
     #[test]
     fn a_plain_scalar_at_the_start_of_the_source_ends_after_its_last_byte() {
-        let scalar = plain_scalar("x\n", 0, 0).unwrap();
+        let scalar = plain_scalar("x\n", 0, Some(0)).unwrap();
         assert_eq!(scalar.text(), "x");
         assert_eq!(scalar.end(), 1);
-        let later = plain_scalar("ab\n", 0, 0).unwrap();
+        let later = plain_scalar("ab\n", 0, Some(0)).unwrap();
         assert_eq!((later.text(), later.end()), ("ab", 2));
     }
 
@@ -887,7 +951,7 @@ mod tests {
     fn scalars_read_multi_byte_text_around_their_markers() {
         let value = |source: &str| {
             let at = source.find(": ").unwrap() + 2;
-            let key = mapping_keys(source).into_iter().next().unwrap();
+            let key = line_keys(source).into_iter().next().unwrap();
             assert_eq!(key.scalar, Some(at), "{source:?}");
             scalar_at(source, at, 0).map(Scalar::into_text)
         };
@@ -901,7 +965,7 @@ mod tests {
             Some("é#😀 suite é")
         );
         let source = "k: !é😀 &ancre é😀\n";
-        let key = mapping_keys(source).into_iter().next().unwrap();
+        let key = line_keys(source).into_iter().next().unwrap();
         assert_eq!(scalar_text(source, &key).as_deref(), Some("é😀"));
         assert_eq!(key.tail(source), source);
     }
@@ -949,8 +1013,8 @@ mod tests {
                     assert_eq!(place(&text, *g), place(source, *w), "{break_:?} {source:?}");
                 }
                 assert_eq!(
-                    mapping_keys(&text).len(),
-                    mapping_keys(source).len(),
+                    line_keys(&text).len(),
+                    line_keys(source).len(),
                     "{break_:?} {source:?}"
                 );
             }

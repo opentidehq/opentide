@@ -1,0 +1,4 @@
+- **A query is checked however its YAML is written** ([#4720](https://github.com/opentidehq/opentide/issues/4720)). `opentide validate`, `opentide lint` and the editor skipped a query without a word, and passed, when its key was followed by a tab or a space before the colon, carried an anchor or was written as `? query`. The text checked is now the text the YAML loader reads, which is what deploy sends.
+  - The same holds for the parts of a HarfangLab Sigma or YARA block: selections written in flow form (`{name: s, field: Image}`) are checked, and so is a YARA `condition` that is an alias
+  - A query on the line under its anchor (`query:`, then `&a`, then the text) is no longer an error
+  - A finding whose query text cannot be placed in the file is reported on the query's key instead of being dropped
