@@ -1,0 +1,2 @@
+- **More invalid queries are refused before they deploy.** `opentide validate` accepted an empty set (`where Account in ()`) and a second sort key in `top 1 by a, b`, which Sentinel and Defender refuse, and ES|QL's `RENAME a AS as` and an `ENRICH` with no policy, which Elasticsearch refuses ([#4860](https://github.com/opentidehq/opentide/issues/4860)).
+- **A Lucene wildcard followed by `~` passes validation.** `user.name:adm*~x` was an error. Lucene ignores the `~`, so it is a warning that says so ([#4860](https://github.com/opentidehq/opentide/issues/4860)).
