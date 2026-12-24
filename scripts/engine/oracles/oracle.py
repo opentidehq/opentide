@@ -275,6 +275,8 @@ def detection_rules(language: str) -> list[Query]:
     files = sorted(
         p for d in ("rules", "rules_building_block", "hunting") for p in (base / d).rglob("*.toml")
     )
+    if not files:
+        sys.exit(f"error: {base} (OPENTIDE_DETECTION_RULES) holds no rule")
     for path in files:
         try:
             doc = tomllib.loads(path.read_text())
@@ -913,7 +915,7 @@ def fetch(name: str) -> pathlib.Path:
     try:
         with urllib.request.urlopen(url, timeout=120) as resp:
             data = resp.read()
-    except urllib.error.URLError:
+    except OSError:  # a refusal (URLError), a time-out or a cut connection
         if not url.startswith(MAVEN):
             raise
         url = MAVEN_MIRROR + url.removeprefix(MAVEN)

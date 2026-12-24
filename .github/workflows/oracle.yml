@@ -412,7 +412,7 @@ jobs:
             rules-emerging-threats
             rules-placeholder
             rules-threat-hunting
-      - run: pip install pyyaml==6.0.3 pysigma==2.5.0 pysigma-backend-elasticsearch==2.3.0
+      - run: pip install pyyaml==6.0.4 pysigma==2.5.0 pysigma-backend-elasticsearch==2.3.0
       # The pinned references oracle.py fetches (Lucene's jars from Maven
       # Central, Elasticsearch's EQL grammar and Kibana's kuery grammar):
       # cached under their pins (oracle.py's FETCH), so a run does not depend

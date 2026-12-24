@@ -7,8 +7,8 @@ is then listed as skipped, and the job that sets the variable runs it with
 `--ignored` (`--run-ignored` under nextest).
 
 Flagged: a `#[test]` function without that attribute which, when a variable is
-unset, returns successfully from a branch that asserts, panics and unwraps
-nothing (`let ... else`, `if`, `match`), whether it reads the variable itself,
+unset, returns successfully from a branch that asserts and panics nothing
+(`let ... else`, `if`, `match`), whether it reads the variable itself,
 through a local, or through a helper of the same file that answers an
 `Option`, a `Result` or a `bool`.
 
@@ -17,7 +17,9 @@ Accepted: the child process of a test that runs itself again. Its file starts
 the parent is what checks.
 
 Not seen: a helper in another file, and a test whose whole body sits inside
-`if the variable is set`.
+`if the variable is set`. The snapshot cases on a generated corpus are of the
+first kind (`check_generated` in `crates/opentide-cli/tests/common/snapshot.rs`):
+CI sets `OPENTIDE_SNAPSHOT_REQUIRE_GENERATED`, which fails them without it.
 """
 
 from __future__ import annotations
@@ -54,9 +56,10 @@ MATCH = re.compile(r"\bmatch\s+(?P<value>[^{};]+)\{")
 UNSET_ARM = re.compile(r"(?:\bErr\s*\([^)]*\)|\bNone|\b_)\s*=>\s*")
 #: A return that passes the test: bare, or `Ok`.
 PASSES = re.compile(r"\breturn\b(?:\s*(?=[;,}]|$)|\s+Ok\b)")
-CHECKS = re.compile(
-    r"\b(?:assert\w*|panic|unreachable|todo|unimplemented)!|\.(?:unwrap|expect)(?:_err)?\s*\("
-)
+CHECKS = re.compile(r"\b(?:assert\w*|panic|unreachable|todo|unimplemented)!")
+#: A read that has a value whatever the environment, or that failed the test.
+SETTLED = re.compile(r"\.(?:unwrap|expect)\w*\s*\(")
+UNSET = re.compile(r"\.is_err\(\)|\.is_none\(\)|\.is_empty\(\)|!=|==\s*(?:None|Err)\b")
 
 
 def code_of(source: str) -> str:
@@ -85,9 +88,15 @@ def block(code: str, opening: int) -> str:
 
 def unset_branches(body: str, reads: str) -> list[tuple[str, str]]:
     """The `(expression read, block)` of each branch *body* takes on an unset variable."""
-    names = re.findall(rf"\blet\s+(?:mut\s+)?(\w+)[^=;]*=[^;{{]*?(?:{reads})[^;{{]*;", body)
-    if names:
-        reads = rf"{reads}|\b(?:{'|'.join(names)})\b"
+    # Each local that holds a read, with the expression it holds.
+    held: dict[str, str] = {
+        name: value.strip()
+        for name, value in re.findall(r"\blet\s+(?:mut\s+)?(\w+)[^=;]*=([^;{]*);", body)
+        if re.search(reads, value)
+    }
+    open_names = [name for name, value in held.items() if not SETTLED.search(value)]
+    if open_names:
+        reads = rf"{reads}|\b(?:{'|'.join(open_names)})\b"
     found: list[tuple[str, str]] = []
     for at in LET_ELSE.finditer(body):
         if re.search(r"\b(?:if|while)\s+$", body[: at.start()]):
@@ -95,16 +104,24 @@ def unset_branches(body: str, reads: str) -> list[tuple[str, str]]:
         if re.search(reads, at["value"]):
             found.append((at["value"], block(body, at.end() - 1)))
     for at in IF.finditer(body):
-        condition = at["condition"].strip()
+        condition = re.sub(
+            r"\b\w+\b", lambda word: held.get(word.group(), word.group()), at["condition"].strip()
+        )
         if not re.search(reads, condition):
             continue
         if condition.startswith("let "):
             unset = re.match(r"let\s+(?:Err|None)\b", condition) is not None
         else:
-            missing = re.search(r"\.is_err\(\)|\.is_none\(\)|!=|==\s*(?:None|Err)\b", condition)
-            unset = (missing is not None) != condition.startswith("!")
-        if unset:
-            found.append((condition, block(body, at.end() - 1)))
+            unset = (UNSET.search(condition) is not None) != condition.startswith("!")
+        taken = block(body, at.end() - 1)
+        if not unset:
+            # The variable is there: what runs without it is the `else`.
+            after = body[at.end() + len(taken) + 1 :]
+            otherwise = re.match(r"\s*else\s*\{", after)
+            if otherwise is None:
+                continue
+            taken = block(after, otherwise.end() - 1)
+        found.append((condition, taken))
     for at in MATCH.finditer(body):
         if not re.search(reads, at["value"]):
             continue
@@ -187,6 +204,11 @@ SKIPPING = {
     "if let Err": 'if let Err(_) = env::var("X") { return; }',
     "match": 'let x = match env::var("X") { Ok(x) => x, Err(_) => return, };',
     "through a local": 'let x = std::env::var_os("X");\n let Some(x) = x else { return };',
+    "through a local bool": 'let off = env::var_os("X").is_none();\n if off { return; }',
+    "an empty default": 'let x = env::var("X").unwrap_or_default(); if x.is_empty() { return; }',
+    "the else of an if let": 'if let Ok(x) = env::var("X") { run(x); } else { return; }',
+    "the else of an if": 'if env::var("X").is_ok() { run(); } else { return; }',
+    "after a cleanup": 'let Ok(x) = env::var("X") else { clean().unwrap(); return; };',
     "a test that answers a Result": 'let Ok(x) = env::var("X") else { return Ok(()); };',
 }
 
@@ -212,6 +234,7 @@ def test_the_guard_follows_a_helper_of_the_file() -> None:
 HARMLESS = {
     "a default": 'let x = env::var("X").unwrap_or_else(|_| "1".to_owned());',
     "a set variable returns": 'if env::var_os("X").is_some() { return; }',
+    "a value read before": 'let h = env::var("H").unwrap(); let Some(x) = f(&h) else { return };',
     "an unset one fails": 'let Ok(x) = env::var("X") else { panic!("set X") };',
     "an error return": 'let Ok(x) = env::var("X") else { return Err("set X".into()) };',
     "a check before the return": 'if env::var_os("X").is_none() { assert!(run()); return; }',

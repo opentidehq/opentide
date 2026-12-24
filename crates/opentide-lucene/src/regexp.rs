@@ -370,8 +370,7 @@ fn complexity_problem(es8: &Verdict, es9: &Verdict) -> Option<Problem> {
 }
 
 /// The compile verdict: `Unchecked` when the construction ran out of
-/// `WORK_BUDGET`, `None` when it is too large to build (`MAX_STATES`) or uses
-/// `<n-m>`.
+/// `WORK_BUDGET`, `None` when it is too large to build (`MAX_STATES`).
 fn too_complex(re: &Re, stack: Stack, total: &mut u64) -> Option<Verdict> {
     // The work this check has done, against `WORK_BUDGET`; the caller's total
     // gets it when the check is over.
@@ -483,9 +482,8 @@ enum Re {
     Str(Vec<u32>),
     AnyString,
     Automaton(String),
-    /// `<n-m>`, or `None` when a digit of it is not an ASCII one: Java reads
-    /// those, and its value is not known here.
-    Interval(Option<Interval>),
+    /// `<n-m>`.
+    Interval(Interval),
 }
 
 /// A numeric interval's bounds, the smaller first.
@@ -1041,17 +1039,14 @@ impl<'a> Parser<'a> {
             return match body.split_once('-') {
                 None => Ok(Re::Automaton(body)),
                 Some((lo, hi)) => {
-                    if let (Some(lo), Some(hi)) = (integer(lo), integer(hi)) {
-                        let interval = lo.zip(hi).map(|(a, b)| Interval {
+                    // Java's lengths: a digit of the basic plane is one unit.
+                    let (left, right) = (lo.chars().count(), hi.chars().count());
+                    if let (Some(a), Some(b)) = (integer(lo), integer(hi)) {
+                        Ok(Re::Interval(Interval {
                             min: a.min(b),
                             max: a.max(b),
-                            digits: if body.len() == 2 * body.find('-').unwrap_or(0) + 1 {
-                                body.len() / 2
-                            } else {
-                                0
-                            },
-                        });
-                        Ok(Re::Interval(interval))
+                            digits: if left == right { left } else { 0 },
+                        }))
                     } else {
                         self.pos = open;
                         self.err(format!(
@@ -1080,28 +1075,42 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// A bound of `<n-m>` as Java's `Integer.parseInt` reads it: `None` when it
-/// is no number, `Some(None)` when it has a digit outside ASCII (a number to
-/// Java when it is a decimal digit of the basic plane).
-#[expect(
-    clippy::option_option,
-    reason = "not a number, a number, and a number of unknown value"
-)]
-fn integer(s: &str) -> Option<Option<u32>> {
+/// A bound of `<n-m>` as Java's `Integer.parseInt` reads it: a `+` or none,
+/// then decimal digits of any script in the basic plane. `None` when it is
+/// no such number, or is past `i32::MAX`.
+fn integer(s: &str) -> Option<u32> {
     let digits = s.strip_prefix('+').unwrap_or(s);
-    if digits.is_empty()
-        || !digits
-            .chars()
-            .all(|c| c.is_ascii_digit() || (!c.is_ascii() && c.is_numeric() && c.len_utf16() == 1))
-    {
+    if digits.is_empty() {
         return None;
     }
-    if !digits.is_ascii() {
-        return Some(None);
+    let mut value = 0u32;
+    for c in digits.chars() {
+        value = value.checked_mul(10)?.checked_add(decimal_digit(c)?)?;
     }
-    let value = digits.parse::<i32>().ok()?;
-    Some(u32::try_from(value).ok())
+    i32::try_from(value).ok().map(|_| value)
 }
+
+/// The value of a decimal digit (Unicode's `Nd`) of the basic plane.
+fn decimal_digit(c: char) -> Option<u32> {
+    if c.is_ascii() {
+        return c.to_digit(10);
+    }
+    // Each script's ten digits follow one another, from its zero.
+    let at = ZEROS.partition_point(|zero| *zero <= c);
+    let zero = at.checked_sub(1).and_then(|k| ZEROS.get(k))?;
+    let value = u32::from(c) - u32::from(*zero);
+    (value < 10).then_some(value)
+}
+
+/// The zero of each script's decimal digits past ASCII, in the basic plane
+/// (Unicode 15.1).
+const ZEROS: [char; 36] = [
+    '\u{0660}', '\u{06f0}', '\u{07c0}', '\u{0966}', '\u{09e6}', '\u{0a66}', '\u{0ae6}', '\u{0b66}',
+    '\u{0be6}', '\u{0c66}', '\u{0ce6}', '\u{0d66}', '\u{0de6}', '\u{0e50}', '\u{0ed0}', '\u{0f20}',
+    '\u{1040}', '\u{1090}', '\u{17e0}', '\u{1810}', '\u{1946}', '\u{19d0}', '\u{1a80}', '\u{1a90}',
+    '\u{1b50}', '\u{1bb0}', '\u{1c40}', '\u{1c50}', '\u{a620}', '\u{a8d0}', '\u{a900}', '\u{a9d0}',
+    '\u{a9f0}', '\u{aa50}', '\u{abf0}', '\u{ff10}',
+];
 
 // ---------------------------------------------------------------------------
 // Automata, built the way Lucene builds them (epsilon-free NFAs).
@@ -1123,11 +1132,6 @@ pub const DETERMINIZE_WORK_LIMIT: u64 = 10_000;
 /// verdict on complexity rather than guessing.
 #[verus_verify]
 const MAX_STATES: usize = 200_000;
-
-/// The most digits of a numeric interval `<n-m>` that are built: its states
-/// grow with their square.
-#[verus_verify]
-const MAX_DIGITS: usize = 300;
 
 /// `0`, the first of the ten digits.
 #[verus_verify]
@@ -2131,13 +2135,11 @@ fn bounded(
 
 /// The numbers of `interval` (Lucene's `Automata.makeDecimalInterval`, state
 /// for state: what a repetition of it costs to determinize depends on them).
-/// No verdict on one written with more than `MAX_DIGITS` digits.
+/// Its states grow with the digits written: a bound has at most ten after its
+/// leading zeros, which the bounds share.
 #[verus_verify]
 fn make_interval(interval: Interval, work: &mut u64) -> Built {
     let fixed = interval.digits > 0;
-    if interval.digits > MAX_DIGITS {
-        return Err(Build::Unknown);
-    }
     let y = digits_of(interval.max, interval.digits);
     let width = y.len();
     let x = digits_of(interval.min, width);
@@ -5836,7 +5838,7 @@ impl Re {
             Re::Empty => make_empty(),
             Re::Str(s) => make_string(s, work)?,
             Re::AnyString => make_any_string(work),
-            Re::Interval(Some(interval)) => make_interval(*interval, work)?,
+            Re::Interval(interval) => make_interval(*interval, work)?,
             _ => return Err(Build::Unknown),
         };
         a.guard(*work)
