@@ -128,7 +128,8 @@ jobs:
   # make each mutant's rebuild small. No `-Dwarnings` either: a mutant that
   # leaves a variable unused is not unviable.
   shards:
-    name: Mutants (${{ matrix.kind }}, ${{ matrix.shard }})
+    # GitHub adds the kind and the shard; an expression here would show as written when none is planned.
+    name: Mutants
     needs: plan
     if: ${{ !cancelled() && contains(needs.plan.outputs.matrix, 'shard') }}
     runs-on: ubuntu-latest
