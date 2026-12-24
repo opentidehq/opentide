@@ -4,9 +4,9 @@
 //! list of `name`, `field`, `modifiers` and `value` entries, and deploy assembles them (with
 //! the rule's `name`, `metadata.uuid`, `description`, `references.public`, `metadata.author`,
 //! `metadata.created`, `metadata.modified`, `response.alert_severity` and the block's `tags`) into the one Sigma document it sends: `opentide-compile`'s
-//! `harfanglab::sigma`. This module assembles the same document from the block's YAML as it is
-//! written, with a map from each byte of it back to the byte of the file it comes from, so the
-//! Sigma engine checks the document and each finding lands on the block field it is about:
+//! `harfanglab::sigma`. The one builder of that document ([`document::sigma`]) writes it here
+//! too, and each run of it is mapped back to the byte of the file it comes from, so the Sigma
+//! engine checks the document and each finding lands on the block field it is about:
 //!
 //! | The document's text | Its source | Part |
 //! |---------------------|------------|------|
@@ -28,11 +28,9 @@
 //! fields stays, but a finding in it lands on the exact bytes the text comes from (a map entry
 //! per byte, not one byte for the whole text), and on the `sigma` key when nothing applies.
 //!
-//! Two entries with the same `name` merge into one selection map in deploy; entries with the
-//! same `name` and a `group` become a list of maps, one per group in the order each first
-//! appears, and the group names are not written (harfanglab-1.0 1.14, #4204). The same field
-//! with the same modifiers twice in one map is refused by deploy. The document assembled here
-//! keeps both keys: the engine reports `sigma_duplicate_key` on the second entry's `field`.
+//! How entries are grouped, and what deploy refuses, is [`document::sigma`]'s to say: a field
+//! written twice in one map is written twice here too, and the engine reports
+//! `sigma_duplicate_key` on the second entry's `field`.
 //!
 //! One departure from the document deploy sends: its `status` (HarfangLab's own word for the
 //! rule's `maturity`: `stable`, `testing`, `experimental`) is left out, because `testing` is
@@ -40,785 +38,163 @@
 //! deploy's own spelling. `cargo test -p opentide-cli --test harfanglab_sigma` holds the rest
 //! equal to the compiler's text.
 //!
-//! A block the model refuses (a missing `field`, YAML deploy cannot load) is not assembled: the schema check reports it.
+//! A block deploy cannot read (a missing `field`, YAML deploy cannot load) is not assembled:
+//! the schema check reports it.
+
+use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::tide::parts;
-use crate::tide::yaml::sigma_number;
 use crate::tide::yaml_keys::YamlKey;
-use crate::tide::yaml_write::{Style, escape_of, key_style_of, style_of};
-use crate::tide::yara::{Builder, Item, escapes_of, find, items, path, value_at};
+use crate::tide::yaml_scalar::Scalar;
+use crate::tide::yara::{by_path, escapes_of, find, path};
 use crate::tide::{InjectedQuery, ScalarStyle};
-use opentide_core::tree::{Node, Value};
+use opentide_core::tree::Node;
 use opentide_core::{ByteSpan, Diagnostic, LanguageId};
 use opentide_highlight::HighlightToken;
-use opentide_schema::objects::checks::calendar_day;
+use opentide_schema::objects::platform::harfanglab::document::{
+    self, At, FieldText, Form, Origin, Sink,
+};
 
 /// The block, from the rule's root.
 const BLOCK: [&str; 3] = ["configurations", "harfanglab", "sigma"];
 
-/// The indentation of one level of the document deploy writes.
-const INDENT: &str = "    ";
-
-/// A run of the document's text and the field it comes from.
-#[derive(Clone)]
-struct Piece {
-    text: String,
-    /// The source byte of each byte of `text`.
-    map: Vec<usize>,
-    path: Vec<String>,
-    /// The block's own text (a token, a cursor), not text taken from another field or written by
-    /// deploy.
-    written: bool,
-}
-
-impl Piece {
-    /// The first byte of the source the piece comes from, if it has text.
-    fn host(&self) -> Option<usize> {
-        self.map.first().copied()
-    }
-}
-
-/// How a selection's `value` is written.
-enum Val {
-    /// A string: plain or quoted as deploy writes one.
-    Text(Piece),
-    /// A number, a boolean or `null`, written as it is.
-    Raw(Piece),
-    /// A list of strings, numbers and `null`s.
-    List(Vec<ListItem>),
-}
-
-/// An item of a selection's list.
-enum ListItem {
-    /// A string: plain or quoted as deploy writes one.
-    Text(Piece),
-    /// A number or `null`, written as it is.
-    Raw(Piece),
-}
-
-impl ListItem {
-    fn piece(&self) -> &Piece {
-        match self {
-            Self::Text(piece) | Self::Raw(piece) => piece,
-        }
-    }
-}
-
-/// One entry of `selections`.
-struct Entry {
-    name: Piece,
-    /// The `group`'s text, when it has one: deploy does not write it.
-    group: Option<String>,
-    field: Piece,
-    modifiers: Vec<Piece>,
-    value: Val,
-}
-
-/// `deploy::level`: the word of an alert severity.
-fn level(severity: &str) -> &'static str {
-    match severity {
-        "Informational" => "informational",
-        "Low" => "low",
-        "High" => "high",
-        "Critical" => "critical",
-        _ => "medium",
-    }
-}
-
-/// Where the text deploy writes itself points: a source byte and the field it is for.
-#[derive(Clone)]
-struct Ctx {
-    host: usize,
-    path: Vec<String>,
-}
-
-/// What the document is read from and written into.
-struct Assembly<'a> {
+/// The source map of the document, as the builder writes it.
+struct Mapping<'a> {
     source: &'a str,
-    keys: &'a [YamlKey],
-    doc: Node<'a>,
+    /// Each key by its path ([`by_path`]).
+    index: HashMap<&'a [String], &'a YamlKey>,
     /// The `sigma` key's byte: where text no field holds points.
     host: usize,
-    b: Builder,
+    /// The assembled text and its map (`parts::Builder`, proved).
+    b: parts::Builder,
+    maps: HashMap<Vec<String>, Rc<[usize]>>,
     /// The source tokens a re-spelled scalar (`1.50`, written `1.5`; `True`, written `true`) stands
     /// for as a whole: a range inside the text is the whole token in the file.
-    tokens: std::cell::RefCell<Vec<ByteSpan>>,
+    tokens: Vec<ByteSpan>,
 }
 
-impl Assembly<'_> {
-    fn node(&self) -> Node<'_> {
-        self.doc
+/// Whether `field` is the block's own: its text is *written*, not taken from elsewhere.
+fn is_written(field: &[String]) -> bool {
+    field.len() > BLOCK.len() && field.iter().zip(BLOCK).all(|(a, b)| a == b)
+}
+
+impl<'a> Mapping<'a> {
+    fn key(&self, field: &[String]) -> Option<&'a YamlKey> {
+        self.index.get(field).copied()
     }
 
-    /// Text deploy writes, for `ctx`.
-    fn generated(&mut self, text: &str, ctx: &Ctx) {
-        self.b.synthetic(text, ctx.host, &ctx.path);
-    }
-
-    fn push(&mut self, piece: &Piece) {
-        self.b
-            .push(&piece.text, &piece.map, &piece.path, !piece.written);
-    }
-
-    /// The context of text that introduces `pieces`: their first byte and field, else the
-    /// block's.
-    fn ctx_of(&self, pieces: &[Piece]) -> Ctx {
-        pieces
-            .iter()
-            .find_map(|p| p.host().map(|h| (h, p.path.clone())))
-            .or_else(|| pieces.first().map(|p| (self.host, p.path.clone())))
-            .map_or_else(
-                || Ctx {
-                    host: self.host,
-                    path: path(&BLOCK),
-                },
-                |(host, path)| Ctx { host, path },
-            )
-    }
-
-    /// The scalar at `p` as deploy's YAML loader gives it, with its map.
-    fn scalar(&self, p: &[&str], written: bool) -> Option<Piece> {
-        let key = find(self.keys, p)?;
-        let (text, map) = key.deployed(self.source)?;
-        Some(Piece {
-            text,
-            map,
-            path: path(p),
-            written,
-        })
-    }
-
-    /// The string the loaded document holds at `p`, which deploy reads, as a piece: the file's
-    /// scalar when it spells that string, else the string with every byte at the nearest key the
-    /// file writes on the path, so the document is what deploy sends whatever form the YAML
-    /// takes (#4346). `None` when the value is no string.
-    fn loaded(&self, p: &[&str]) -> Option<Piece> {
-        let text = match value_at(self.node(), p)?.value() {
-            Value::Str(text) | Value::Datetime(text) => text.to_owned(),
-            _ => return None,
-        };
-        self.loaded_as(p, text)
-    }
-
-    /// [`Assembly::loaded`] for `text`, the string deploy reads at `p`.
-    fn loaded_as(&self, p: &[&str], text: String) -> Option<Piece> {
-        if let Some(piece) = self.scalar(p, false).filter(|piece| piece.text == text) {
-            return Some(piece);
-        }
-        let anchor = (1..=p.len())
+    /// The nearest key the file writes on the path to `field`, else the block's.
+    fn anchor(&self, field: &[String]) -> usize {
+        (1..=field.len())
             .rev()
-            .find_map(|n| p.get(..n).and_then(|keys| find(self.keys, keys)))
-            .map_or(self.host, |key| key.key_start);
-        Some(Piece {
-            map: vec![anchor; text.len()],
-            text,
-            path: path(p),
-            written: false,
-        })
+            .find_map(|n| field.get(..n).and_then(|steps| self.key(steps)))
+            .map_or(self.host, |key| key.key_start)
     }
 
-    /// A piece of `text`, which the source writes as `at`'s scalar: byte for byte when it is
-    /// what is written, else every byte at the scalar's start, and the scalar's whole source
-    /// token the one thing any range of it stands for.
-    fn spelled(&self, p: &[&str], text: String, written: bool) -> Option<Piece> {
-        let key = find(self.keys, p)?;
-        let at = key.scalar?;
-        let source = key.read(self.source)?;
-        let map = if source.text() == text {
-            source.map().to_vec()
-        } else {
-            self.tokens
-                .borrow_mut()
-                .push(ByteSpan::new(at, source.end()));
-            vec![at; text.len()]
-        };
-        Some(Piece {
-            text,
-            map,
-            path: path(p),
-            written,
-        })
-    }
-
-    /// The sequence at `p`, each item a piece.
-    fn list(&self, p: &[&str], written: bool) -> Vec<Piece> {
-        items(self.keys, self.source, Some(self.node()), p)
-            .into_iter()
-            .map(
-                |Item {
-                     text, map, path, ..
-                 }| Piece {
-                    text,
-                    map,
-                    path,
-                    written,
-                },
-            )
-            .collect()
-    }
-
-    /// `null` as deploy writes it, for the value at `p`: on its scalar when the file writes one,
-    /// else on its key.
-    fn null_piece(&self, p: &[&str]) -> Piece {
-        self.spelled(p, "null".to_owned(), true).unwrap_or_else(|| {
-            let host = find(self.keys, p).map_or(self.host, |key| key.key_start);
-            Piece {
-                text: "null".to_owned(),
-                map: vec![host; 4],
-                path: path(p),
-                written: false,
-            }
-        })
-    }
-
-    /// The items of a selection's list `seq`, at `p`: a string as text, a number or `null` as
-    /// deploy writes it. `None` when an item is a list, a mapping or a boolean, which the model
-    /// refuses.
-    fn list_items(&self, p: &[&str], seq: opentide_core::tree::Items<'_>) -> Option<Vec<ListItem>> {
-        let pieces = self.list(p, true);
-        let mut out = Vec::new();
-        for (index, item) in seq.iter().enumerate() {
-            let index_text = index.to_string();
-            let read = || {
-                pieces
-                    .iter()
-                    .find(|piece| piece.path.last() == Some(&index_text))
-                    .cloned()
-            };
-            out.push(match item.value() {
-                Value::Str(_) | Value::Datetime(_) => ListItem::Text(read()?),
-                value @ (Value::Int(_) | Value::Float(_)) => {
-                    // The text deploy's writer gives the number (#4365); a spelling other than the
-                    // file's stands on the item's first byte, as the list reads a re-spelled item.
-                    let mut piece = read()?;
-                    let text = sigma_number(value)?;
-                    if piece.text != text {
-                        let start = piece.map.first().copied().unwrap_or(self.host);
-                        piece.map = vec![start; text.len()];
-                        piece.text = text;
+    /// The source byte of each byte of what deploy writes for a field.
+    ///
+    /// The file's scalar byte for byte when it reads as that text. Another spelling of the value
+    /// (`1.50`, written `1.5`) has every byte at the scalar's start, and the whole source token
+    /// is the one thing any range of it stands for. The level word is deploy's: each of its bytes
+    /// is on the byte of the severity it stands at, the last one for the rest. Else, a value the
+    /// file writes in a form no scalar reads as, every byte is at the nearest key on the path
+    /// (#4346).
+    fn map(&mut self, value: FieldText<'_>) -> Rc<[usize]> {
+        // A field has one text in a rule, so its map is worked out once.
+        if let Some(map) = self.maps.get(value.field)
+            && map.len() == value.text.len()
+        {
+            return Rc::clone(map);
+        }
+        let key = self.key(value.field);
+        let read = key.and_then(|key| key.read(self.source));
+        let len = value.text.len();
+        let map: Vec<usize> = match value.form {
+            // With the line breaks that end a block scalar, as deploy reads it.
+            Form::Own => match read.map(Scalar::into_deployed) {
+                Some((text, map)) if text == value.text && map.len() == len => map,
+                _ => vec![self.anchor(value.field); len],
+            },
+            Form::Respelled => match (key, key.and_then(|key| key.scalar), read.as_ref()) {
+                (Some(key), Some(at), Some(read)) => {
+                    if is_written(value.field) && !key.item {
+                        self.tokens.push(ByteSpan::new(at, read.end()));
                     }
-                    ListItem::Raw(piece)
+                    vec![at; len]
                 }
-                Value::Null => {
-                    // A list item has no key of its own: its `null` stands on the list's key.
-                    let host = find(self.keys, p).map_or(self.host, |key| key.key_start);
-                    let mut item_path = path(p);
-                    item_path.push(index_text);
-                    ListItem::Raw(Piece {
-                        text: "null".to_owned(),
-                        map: vec![host; 4],
-                        path: item_path,
-                        written: false,
-                    })
-                }
-                Value::Bool(_) | Value::Seq(_) | Value::Map(_) => return None,
-            });
-        }
-        Some(out)
-    }
-
-    /// The entries of `selections`; `None` when the block is not one deploy reads.
-    fn entries(&self) -> Option<Vec<Entry>> {
-        let base = [BLOCK[0], BLOCK[1], BLOCK[2], "selections"];
-        let Value::Seq(seq) = value_at(self.node(), &base)?.value() else {
-            return None;
+                _ => vec![self.anchor(value.field); len],
+            },
+            Form::Translated => {
+                let own = read.as_ref().map_or(&[][..], |read| read.map());
+                let host = key.map_or(self.host, |key| key.scalar.unwrap_or(key.key_start));
+                (0..len)
+                    .map(|i| own.get(i).or(own.last()).copied().unwrap_or(host))
+                    .collect()
+            }
         };
-        let mut at = 0;
-        let mut entries = Vec::new();
-        while at < seq.len() {
-            let index = at.to_string();
-            let entry = [base[0], base[1], base[2], base[3], index.as_str()];
-            let at_key = |name: &'static str| {
-                let mut p = entry.to_vec();
-                p.push(name);
-                p
-            };
-            let node = value_at(self.node(), &entry)?;
-            let field_path = at_key("field");
-            let value_path = at_key("value");
-            let modifiers_path = at_key("modifiers");
-            let name = self.scalar(&at_key("name"), true)?;
-            let field = self.scalar(&field_path, true)?;
-            let value = match value_at(self.node(), &value_path)?.value() {
-                Value::Str(_) | Value::Datetime(_) => Val::Text(self.scalar(&value_path, true)?),
-                Value::Seq(seq) => Val::List(self.list_items(&value_path, seq)?),
-                value @ (Value::Int(_) | Value::Float(_)) => {
-                    let text = sigma_number(value)?;
-                    Val::Raw(self.spelled(&value_path, text, true)?)
-                }
-                Value::Bool(flag) => Val::Raw(self.spelled(&value_path, flag.to_string(), true)?),
-                // Deploy writes `null` however the file spells it (`~`, `Null`, nothing).
-                Value::Null => Val::Raw(self.null_piece(&value_path)),
-                Value::Map(_) => return None,
-            };
-            let modifiers = match node.get("modifiers").map(Node::value) {
-                None | Some(Value::Null) => Vec::new(),
-                Some(Value::Seq(_)) => self.list(&modifiers_path, true),
-                Some(_) => return None,
-            };
-            let group = match node.get("group").map(Node::value) {
-                None | Some(Value::Null) => None,
-                Some(Value::Str(text)) => Some(text.to_string()),
-                Some(_) => return None,
-            };
-            entries.push(Entry {
-                name,
-                group,
-                field,
-                modifiers,
-                value,
-            });
-            at += 1;
-        }
-        Some(entries)
+        let map: Rc<[usize]> = map.into();
+        self.maps.insert(value.field.to_vec(), Rc::clone(&map));
+        map
+    }
+}
+
+impl Mapping<'_> {
+    fn synthetic(&mut self, text: &str, host: usize, field: &[String]) {
+        self.b = std::mem::take(&mut self.b).synthetic(text, host, field);
     }
 
-    /// `pieces`, as a mapping value or key, written in the style deploy's serialiser picks for
-    /// the text they make ([`style_of`], [`key_style_of`]): plain, single- or double-quoted, or
-    /// a literal block. Returns whether a block scalar ended the line. `depth` is the level of
-    /// the key (or of the dash) that holds the scalar.
-    fn scalar_text(&mut self, pieces: &[Piece], key: bool, depth: usize) -> bool {
-        self.scalar_at(pieces, key, (depth + 1) * INDENT.len())
+    /// A field's own text, at `map`.
+    fn push(&mut self, text: &str, map: &[usize], field: &[String]) {
+        let synthetic = !is_written(field);
+        self.b = std::mem::take(&mut self.b).push(text, map, field, synthetic);
     }
+}
 
-    /// [`Self::scalar_text`], with a block scalar's lines `body` columns in: one level past the
-    /// column of the key (or of the dash) that holds it.
-    fn scalar_at(&mut self, pieces: &[Piece], key: bool, body: usize) -> bool {
-        let ctx = self.ctx_of(pieces);
-        let full: String = pieces.iter().map(|p| p.text.as_str()).collect();
-        let style = if key {
-            key_style_of(&full)
-        } else {
-            style_of(&full)
-        };
-        let close = Ctx {
-            host: pieces
-                .iter()
-                .rev()
-                .find_map(|p| p.map.last().copied())
-                .unwrap_or(ctx.host),
-            path: ctx.path.clone(),
-        };
-        match (style, pieces) {
-            (Style::Plain, _) => {
-                for p in pieces {
-                    self.push(p);
-                }
-                return false;
+impl Sink for Mapping<'_> {
+    fn run(&mut self, text: &str, origin: Origin<'_>) {
+        match origin {
+            Origin::Generated { field, at } => {
+                let host = match at {
+                    At::Field(at) => self.anchor(at),
+                    At::Byte(value, byte) => {
+                        self.map(value).get(byte).copied().unwrap_or(self.host)
+                    }
+                };
+                self.synthetic(text, host, field);
             }
-            (Style::Block { .. }, [piece]) => {
-                if let Some(header) = style.header() {
-                    self.block(piece, &header, body, &ctx);
-                }
-                return true;
+            Origin::Copied { value, from } => {
+                let map = self.map(value);
+                let map = map.get(from..from + text.len()).unwrap_or_default();
+                self.push(text, map, value.field);
             }
-            (Style::Single, _) => {
-                self.generated("'", &ctx);
-                for p in pieces {
-                    self.push(p);
-                }
-                self.generated("'", &close);
-                return false;
-            }
-            // A block that more than one piece make is not one deploy writes.
-            (Style::Double | Style::Block { .. }, _) => {}
-        }
-        self.generated("\"", &ctx);
-        for piece in pieces {
-            self.quoted(piece);
-        }
-        self.generated("\"", &close);
-        false
-    }
-
-    /// The text of `piece` with the escapes a double-quoted scalar needs, each escape on the
-    /// byte of the character it stands for.
-    fn quoted(&mut self, piece: &Piece) {
-        let mut run_start = 0;
-        for (at, c) in piece.text.char_indices() {
-            let Some(escape) = escape_of(c) else {
-                continue;
-            };
-            self.run(piece, run_start, at);
-            let host = piece.map.get(at).copied().unwrap_or_default();
-            self.b.push(
-                &escape,
-                &vec![host; escape.len()],
-                &piece.path,
-                !piece.written,
-            );
-            run_start = at + c.len_utf8();
-        }
-        self.run(piece, run_start, piece.text.len());
-    }
-
-    /// `piece.text[from..to]`, as it is.
-    fn run(&mut self, piece: &Piece, from: usize, to: usize) {
-        if from >= to {
-            return;
-        }
-        let (Some(text), Some(map)) = (piece.text.get(from..to), piece.map.get(from..to)) else {
-            return;
-        };
-        self.b.push(text, map, &piece.path, !piece.written);
-    }
-
-    /// A literal block scalar: its `header` (`|`, then the indentation and chomping
-    /// indicators), then its lines, one level in; a line of nothing is empty, not indented.
-    /// `body` is the column its lines start at.
-    fn block(&mut self, piece: &Piece, header: &str, body: usize, ctx: &Ctx) {
-        self.generated(&format!("{header}\n"), ctx);
-        let indent = " ".repeat(body);
-        let mut at = 0;
-        for line in piece.text.split_inclusive('\n') {
-            let body = line.trim_end_matches('\n');
-            let host = piece.map.get(at).copied().unwrap_or(ctx.host);
-            let here = Ctx {
-                host,
-                path: piece.path.clone(),
-            };
-            if !body.is_empty() {
-                self.generated(&indent, &here);
-            }
-            self.run(piece, at, at + line.len());
-            if !line.ends_with('\n') {
-                self.generated("\n", &here);
-            }
-            at += line.len();
-        }
-    }
-
-    /// `key: value`, a scalar entry of the document at `depth`.
-    fn entry(&mut self, depth: usize, key: &str, value: &[Piece], ctx: &Ctx) {
-        let ctx = if value.is_empty() {
-            ctx.clone()
-        } else {
-            self.ctx_of(value)
-        };
-        self.generated(&format!("{}{key}: ", INDENT.repeat(depth)), &ctx);
-        if !self.scalar_text(value, false, depth) {
-            self.generated("\n", &ctx);
-        }
-    }
-
-    /// `key:` and a block list of strings one level in; `key: []` when there is none.
-    fn sequence(&mut self, depth: usize, key: &str, items: &[Piece], ctx: &Ctx) {
-        let indent = INDENT.repeat(depth);
-        if items.is_empty() {
-            self.generated(&format!("{indent}{key}: []\n"), ctx);
-            return;
-        }
-        self.generated(&format!("{indent}{key}:\n"), ctx);
-        self.dashes(depth + 1, items);
-    }
-
-    /// The items of a block list at `depth`, one `- item` line each.
-    fn dashes(&mut self, depth: usize, items: &[Piece]) {
-        for item in items {
-            let here = self.ctx_of(std::slice::from_ref(item));
-            self.generated(&format!("{}- ", INDENT.repeat(depth)), &here);
-            if !self.scalar_text(std::slice::from_ref(item), false, depth) {
-                self.generated("\n", &here);
+            Origin::Escape { value, at } => {
+                let host = self.map(value).get(at).copied().unwrap_or(self.host);
+                self.push(text, &vec![host; text.len()], value.field);
             }
         }
-    }
-
-    /// The items of a selection's list at `depth`, one `- item` line each: a string in deploy's
-    /// style, a number or `null` as it is.
-    fn value_dashes(&mut self, depth: usize, items: &[ListItem]) {
-        for item in items {
-            let piece = item.piece();
-            let here = self.ctx_of(std::slice::from_ref(piece));
-            self.generated(&format!("{}- ", INDENT.repeat(depth)), &here);
-            let block = match item {
-                ListItem::Text(piece) => {
-                    self.scalar_text(std::slice::from_ref(piece), false, depth)
-                }
-                ListItem::Raw(piece) => {
-                    self.push(piece);
-                    false
-                }
-            };
-            if !block {
-                self.generated("\n", &here);
-            }
-        }
-    }
-
-    /// The field key `field|modifier|modifier`, as the key of a selection map at `depth`, and
-    /// its value.
-    fn field(&mut self, depth: usize, entry: &Entry) {
-        self.field_at(
-            &INDENT.repeat(depth),
-            depth * INDENT.len(),
-            depth + 1,
-            entry,
-        );
-    }
-
-    /// [`Self::field`] after `prefix` (its indentation, and the dash of a list's map), its key at
-    /// column `column` and a list value's items at level `items`.
-    fn field_at(&mut self, prefix: &str, column: usize, items: usize, entry: &Entry) {
-        let mut key_pieces = vec![entry.field.clone()];
-        for modifier in &entry.modifiers {
-            key_pieces.push(Piece {
-                text: "|".to_owned(),
-                map: vec![modifier.host().unwrap_or(self.host)],
-                path: modifier.path.clone(),
-                written: false,
-            });
-            key_pieces.push(modifier.clone());
-        }
-        let ctx = self.ctx_of(&key_pieces);
-        self.generated(prefix, &ctx);
-        let body = column + INDENT.len();
-        self.scalar_at(&key_pieces, true, body);
-        match &entry.value {
-            Val::List(list) => {
-                self.generated(":", &ctx);
-                if list.is_empty() {
-                    self.generated(" []\n", &ctx);
-                } else {
-                    self.generated("\n", &ctx);
-                    self.value_dashes(items, list);
-                }
-            }
-            Val::Text(piece) => {
-                self.generated(": ", &ctx);
-                if !self.scalar_at(std::slice::from_ref(piece), false, body) {
-                    self.generated("\n", &ctx);
-                }
-            }
-            Val::Raw(piece) => {
-                self.generated(": ", &ctx);
-                self.push(piece);
-                self.generated("\n", &ctx);
-            }
-        }
-    }
-
-    /// The lines between `id` and `tags`: `description`, `references`, `author`, `date` and
-    /// `modified`, each when the rule has it, in deploy's order.
-    fn about(&mut self, block: &Ctx) {
-        if let Some(description) = self.loaded(&["description"]).filter(|p| !p.text.is_empty()) {
-            self.entry(0, "description", &[description], block);
-        }
-        // `references.public`'s values, in the loaded document's order, as deploy lists them
-        // (#4218), whatever form the mapping takes (#4346).
-        let references: Vec<Piece> =
-            match value_at(self.node(), &["references", "public"]).map(Node::value) {
-                Some(Value::Map(public)) => public
-                    .into_iter()
-                    .filter_map(|entry| {
-                        // A key is a number (`1:`) or a string, as the file's key path spells it.
-                        let key = match entry.key.value() {
-                            Value::Str(key) => key.to_owned(),
-                            Value::Int(key) => key.to_string(),
-                            _ => return None,
-                        };
-                        let Value::Str(text) = entry.value.value() else {
-                            return None;
-                        };
-                        self.loaded_as(&["references", "public", &key], text.to_owned())
-                    })
-                    .collect(),
-                _ => Vec::new(),
-            };
-        if !references.is_empty() {
-            self.sequence(0, "references", &references, block);
-        }
-        if let Some(author) = self
-            .loaded(&["metadata", "author"])
-            .filter(|p| !p.text.is_empty())
-        {
-            self.entry(0, "author", &[author], block);
-        }
-        // A datetime as its day, as deploy sends it: the source map keeps its first ten bytes.
-        for (key, field) in [("date", "created"), ("modified", "modified")] {
-            if let Some(mut value) = self
-                .loaded(&["metadata", field])
-                .filter(|p| !p.text.is_empty())
-            {
-                let day = calendar_day(&value.text).len();
-                value.text.truncate(day);
-                value.map.truncate(day);
-                self.entry(0, key, &[value], block);
-            }
-        }
-    }
-
-    /// The selections of the `detection` map, each name once at its first entry: its entries as
-    /// one map, or, when they carry a `group`, a list of maps, one per group in the order each
-    /// first appears (as `opentide_compile::harfanglab::detection` writes them).
-    fn selections(&mut self, entries: &[Entry]) {
-        let mut seen: Vec<&str> = Vec::new();
-        for entry in entries {
-            if seen.contains(&entry.name.text.as_str()) {
-                continue;
-            }
-            seen.push(&entry.name.text);
-            let ctx = self.ctx_of(std::slice::from_ref(&entry.name));
-            self.generated(INDENT, &ctx);
-            self.scalar_text(std::slice::from_ref(&entry.name), true, 1);
-            self.generated(":\n", &ctx);
-            let same: Vec<&Entry> = entries
-                .iter()
-                .filter(|e| e.name.text == entry.name.text)
-                .collect();
-            // Its maps, one per group (or none) in the order each first appears.
-            let mut classes: Vec<Option<&str>> = Vec::new();
-            for e in &same {
-                if !classes.contains(&e.group.as_deref()) {
-                    classes.push(e.group.as_deref());
-                }
-            }
-            if classes.len() == 1 && classes[0].is_none() {
-                for e in same {
-                    self.field(2, e);
-                }
-                continue;
-            }
-            let dash = format!("{}- ", INDENT.repeat(2));
-            let column = dash.len();
-            let rest = " ".repeat(column);
-            for class in classes {
-                let mut prefix = dash.as_str();
-                for e in same.iter().filter(|e| e.group.as_deref() == class) {
-                    self.field_at(prefix, column, 4, e);
-                    prefix = rest.as_str();
-                }
-            }
-        }
-    }
-
-    /// The whole document.
-    fn document(&mut self, entries: &[Entry], condition: &Piece, logsource: [Option<&Piece>; 3]) {
-        let block = Ctx {
-            host: self.host,
-            path: path(&BLOCK),
-        };
-        let name = self.loaded(&["name"]).unwrap_or(Piece {
-            text: String::new(),
-            map: Vec::new(),
-            path: path(&["name"]),
-            written: false,
-        });
-        self.entry(0, "title", std::slice::from_ref(&name), &block);
-        let uuid = self.loaded(&["metadata", "uuid"]).map(|mut p| {
-            if let Some(canonical) = opentide_core::ids::canonical(&p.text)
-                && canonical != p.text
-            {
-                p.map = vec![p.map.first().copied().unwrap_or(self.host); canonical.len()];
-                p.text = canonical;
-            }
-            p
-        });
-        if let Some(uuid) = uuid {
-            self.entry(0, "id", &[uuid], &block);
-        }
-        self.about(&block);
-        let tags = self.list(&["configurations", "harfanglab", "tags"], false);
-        if !tags.is_empty() {
-            self.sequence(0, "tags", &tags, &block);
-        }
-        self.generated("logsource:\n", &block);
-        for (key, piece) in ["category", "product", "service"]
-            .into_iter()
-            .zip(logsource)
-        {
-            if let Some(piece) = piece {
-                self.entry(1, key, std::slice::from_ref(piece), &block);
-            }
-        }
-        self.generated("detection:\n", &block);
-        self.selections(entries);
-        self.entry(1, "condition", std::slice::from_ref(condition), &block);
-        let positives = self.list(&[BLOCK[0], BLOCK[1], BLOCK[2], "false_positives"], true);
-        if !positives.is_empty() {
-            self.sequence(0, "falsepositives", &positives, &block);
-        }
-        let severity = ["response", "alert_severity"];
-        let severity_text = self.loaded(&severity).map_or_else(
-            || opentide_schema::objects::response::DEFAULT_ALERT_SEVERITY.to_owned(),
-            |p| p.text,
-        );
-        let host =
-            find(self.keys, &severity).map_or(self.host, |k| k.scalar.unwrap_or(k.key_start));
-        // The word is deploy's, not the file's: each of its bytes on the byte of the value it
-        // stands at, the last one for the rest.
-        let value_map = self.loaded(&severity).map(|p| p.map).unwrap_or_default();
-        let word = level(&severity_text);
-        let level_piece = Piece {
-            text: word.to_owned(),
-            map: (0..word.len())
-                .map(|i| {
-                    value_map
-                        .get(i)
-                        .or(value_map.last())
-                        .copied()
-                        .unwrap_or(host)
-                })
-                .collect(),
-            path: path(&severity),
-            written: false,
-        };
-        self.entry(0, "level", &[level_piece], &block);
     }
 }
 
 /// HarfangLab's `sigma` block as the Sigma document deploy sends, when `source` has one that
-/// deploy reads: one scalar form of each of its fields, as the model requires them.
-/// `source` loads as `root`.
+/// deploy reads. `source` loads as `root`.
 pub(crate) fn assembled_injection(
     source: &str,
     keys: &[YamlKey],
     root: Option<Node<'_>>,
 ) -> Option<InjectedQuery> {
     let sigma_key = find(keys, &BLOCK)?;
-    let doc = root?;
-    let mut assembly = Assembly {
+    let mut mapping = Mapping {
         source,
-        keys,
-        doc,
+        index: by_path(keys),
         host: sigma_key.key_start,
-        b: Builder {
-            core: parts::Builder::new(),
-            items: Vec::new(),
-        },
-        tokens: std::cell::RefCell::new(Vec::new()),
+        b: parts::Builder::new(),
+        maps: HashMap::new(),
+        tokens: Vec::new(),
     };
-    let entries = assembly.entries()?;
-    let condition = assembly.scalar(&[BLOCK[0], BLOCK[1], BLOCK[2], "condition"], true)?;
-    // `category` and `service` are each optional, but one is set, and a `service` is not
-    // empty (harfanglab-1.0 1.14): a log source the model refuses is not assembled. A key left
-    // out and a key set to `null` (empty, `~`, `null`) are both unset, as the model reads them
-    // and as deploy writes them: the key is not written.
-    let optional = |key: &str| -> Option<Option<Piece>> {
-        let at = [BLOCK[0], BLOCK[1], BLOCK[2], "logsource", key];
-        match value_at(assembly.node(), &at).map(Node::value) {
-            None | Some(Value::Null) => Some(None),
-            Some(_) => assembly.scalar(&at, true).map(Some),
-        }
-    };
-    let category = optional("category")?;
-    let service = optional("service")?;
-    if (category.is_none() && service.is_none())
-        || service.as_ref().is_some_and(|piece| piece.text.is_empty())
-    {
-        return None;
-    }
-    let product = assembly.scalar(
-        &[BLOCK[0], BLOCK[1], BLOCK[2], "logsource", "product"],
-        true,
-    )?;
-    assembly.document(
-        &entries,
-        &condition,
-        [category.as_ref(), Some(&product), service.as_ref()],
-    );
-    let tokens = assembly.tokens.into_inner();
-    let Builder { core, items } = assembly.b;
-    let (text, map, parts) = core.into_parts();
+    document::sigma::write(root?, None, &mut mapping)?;
+    let Mapping { tokens, b, .. } = mapping;
+    let (text, map, parts) = b.into_parts();
     let block_path = path(&BLOCK);
     // The written parts: every one is a field of the block (`selections`, `condition`,
     // `logsource`, `false_positives`), so the span is the block's own text.
@@ -834,12 +210,7 @@ pub(crate) fn assembled_injection(
     let end = real.iter().copied().max()? + 1;
     // A re-spelled scalar is plain (a number, a boolean), so no escape of its own overlaps the
     // token that stands for it whole.
-    let mut decoded = escapes_of(
-        source,
-        keys.iter()
-            .filter_map(|k| k.scalar)
-            .chain(items.iter().copied()),
-    );
+    let mut decoded = escapes_of(source, keys.iter().filter_map(|k| k.scalar));
     decoded.extend(tokens);
     decoded.sort_by_key(|e| (e.start, e.end));
     decoded.dedup();
@@ -1241,20 +612,32 @@ mod tests {
         let map_value = "      logsource:\n        category: c\n        product: p\n      selections:\n        - name: a\n          field: F\n          value:\n            k: v\n      condition: a\n";
         assert!(assemble(&rule(map_value)).is_none());
         // A log source with neither a category nor a service, or an empty service, is refused
-        // by the model (harfanglab-1.0 1.14); a service alone is assembled after the product.
-        // A `null` category or service (empty, `~`, `null`) is unset, as a key left out is.
+        // by the model (harfanglab-1.0 1.14), but deploy would send it a document, so it is
+        // assembled; a service alone is written after the product. A `null` category or
+        // service (empty, `~`, `null`) is unset, as a key left out is.
         let tail = "      selections:\n        - name: a\n          field: F\n          value: x\n      condition: a\n";
-        for logsource in [
-            "      logsource:\n        product: p\n",
-            "      logsource:\n        category:\n        product: p\n        service: ~\n",
-            "      logsource:\n        category: null\n        product: p\n",
-            "      logsource:\n        product: p\n        service: ''\n",
-            "      logsource:\n        category: c\n        product: p\n        service: \"\"\n",
+        for (logsource, written) in [
+            ("      logsource:\n        product: p\n", "    product: p\n"),
+            (
+                "      logsource:\n        category:\n        product: p\n        service: ~\n",
+                "    product: p\n",
+            ),
+            (
+                "      logsource:\n        category: null\n        product: p\n",
+                "    product: p\n",
+            ),
+            (
+                "      logsource:\n        product: p\n        service: ''\n",
+                "    product: p\n    service: \"\"\n",
+            ),
+            (
+                "      logsource:\n        category: c\n        product: p\n        service: \"\"\n",
+                "    category: c\n    product: p\n    service: \"\"\n",
+            ),
         ] {
-            assert!(
-                assemble(&rule(&format!("{logsource}{tail}"))).is_none(),
-                "{logsource}"
-            );
+            let inj = assemble(&rule(&format!("{logsource}{tail}"))).expect(logsource);
+            let want = format!("logsource:\n{written}detection:\n");
+            assert!(inj.inner.contains(&want), "{}", inj.inner);
         }
         let service = assemble(&rule(&format!(
             "      logsource:\n        service: security\n        product: p\n{tail}"
@@ -1432,17 +815,18 @@ mod tests {
             source_of(&block, &inj, "https://a.example/z", 0),
             "https://a.example/z"
         );
-        // A value that is no string is not sent; nor is a `public` that is no mapping. Deploy's
-        // `public_references` would write `7` as text, but the schema refuses a reference that is
-        // no string (`string_type`, opentide-schema's
-        // `a_public_reference_that_is_no_string_is_refused`), so such a rule never deploys.
-        for references in [
-            "references:\n  public:\n    1: 7\n",
-            "references:\n  public: [https://a.example/x]\n",
-        ] {
-            let inj = assemble(&with(references)).unwrap();
-            assert!(!inj.inner.contains("references:"), "{}", inj.inner);
-        }
+        // A value that is no string is written as deploy writes it, as text (the schema refuses
+        // it, `string_type`); a `public` that is no mapping holds no reference.
+        let number = with("references:\n  public:\n    1: 7\n");
+        let inj = assemble(&number).unwrap();
+        assert!(
+            inj.inner.contains("\nreferences:\n    - \"7\"\n"),
+            "{}",
+            inj.inner
+        );
+        assert_eq!(source_of(&number, &inj, "7", 0), "7");
+        let inj = assemble(&with("references:\n  public: [https://a.example/x]\n")).unwrap();
+        assert!(!inj.inner.contains("references:"), "{}", inj.inner);
         // A metadata date in a flow mapping is its day, on the bytes that write it.
         let source = rule(BASIC).replace(
             "metadata:\n  uuid: 0a52f0b5-4a1c-4d38-9d0f-7a3c0a6a1d2e\n  author: Me\n",
@@ -1568,5 +952,32 @@ mod tests {
             (from, from),
             ByteSpan::new(key, key)
         ));
+    }
+
+    /// The Sigma engine reads each escape the assembled document holds as the character it is
+    /// written for (#4354): the key that spells it by number is the same key.
+    #[test]
+    fn the_sigma_engine_reads_every_escape_written() {
+        for c in ('\0'..='\u{2fff}')
+            .chain('\u{fe00}'..='\u{ffff}')
+            .chain('\u{1f600}'..='\u{1f610}')
+        {
+            let Some(escape) =
+                opentide_schema::objects::platform::harfanglab::document::yaml_write::escape_of(c)
+            else {
+                continue;
+            };
+            let source = format!(
+                "detection:\n  s:\n    \"a{escape}\": 1\n    \"a\\U{:08X}\": 2\n  condition: s\n",
+                c as u32
+            );
+            assert!(opentide_sigma::parses(&source), "{c:?}");
+            assert!(
+                opentide_sigma::findings(&source, opentide_sigma::Dialect::HarfangLab)
+                    .iter()
+                    .any(|f| f.code == opentide_core::codes::SIGMA_DUPLICATE_KEY),
+                "{c:?}"
+            );
+        }
     }
 }

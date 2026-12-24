@@ -12,8 +12,9 @@
 //! | `response.procedure.searches.<n>.query` | the entry's `system`, in any key order | the `system` |
 //! | `configurations.sysdig.condition`, `configurations.sysdig.macros.<n>.condition` | Falco | `sysdig` |
 //! | `configurations.sysdig.output` | Falco output template (`%field` checks) | `sysdig` |
-//! | `configurations.{harfanglab,bitdefender}.yara.signature` | YARA, under the platform's profile | the block's key |
-//! | `configurations.harfanglab.yara.{strings,condition,imports}` | YARA: the one rule deploy assembles ([`crate::tide::yara`]) | `harfanglab` |
+//! | `configurations.{harfanglab,bitdefender}.yara.signature` (HarfangLab's not when `null`) | YARA, under the platform's profile | the block's key |
+//! | `configurations.harfanglab.yara` without `signature` | YARA: the one rule deploy assembles ([`crate::tide::yara`]) | `harfanglab` |
+//! | `configurations.harfanglab.sigma` | Sigma: the one document deploy assembles (`crate::tide::harfanglab_sigma`) | `harfanglab` |
 //! | `configurations.exabeam.sequences.<n>.query` | the Exabeam Query Language, profile `rule` | `exabeam` |
 //! | `configurations.datadog.queries.<n>.query` | the Datadog search syntax, profile `rule` | `datadog` |
 //! | `configurations.sentinel_one.condition.single_event.query` | S1QL 2.0, a STAR rule body | `sentinel_one` |
@@ -47,6 +48,11 @@ use opentide_core::LanguageId;
 use opentide_core::tree::Node;
 use opentide_schema::platforms::PlatformId;
 
+/// The path of `key`, as the lookups take it.
+fn key_steps(key: &YamlKey) -> Vec<&str> {
+    key.path.iter().map(String::as_str).collect()
+}
+
 /// Every query a Tide object carries, in source order: `source` loads as `root`, `None` when it
 /// does not load.
 pub(crate) fn injections_of(source: &str, root: Option<Node<'_>>) -> Vec<InjectedQuery> {
@@ -66,6 +72,15 @@ pub(crate) fn injections_of(source: &str, root: Option<Node<'_>>) -> Vec<Injecte
                     .path
                     .first()
                     .is_some_and(|step| step == "configurations")
+            {
+                return None;
+            }
+            // A HarfangLab `signature` of `null` is none: deploy assembles the rule
+            // (`yara::decomposed_injection`), so the word is no query.
+            if key.path_is(&["configurations", "harfanglab", "yara", "signature"])
+                && root
+                    .and_then(|root| crate::tide::yara::value_at(root, &key_steps(key)))
+                    .is_some_and(|node| matches!(node.value(), opentide_core::tree::Value::Null))
             {
                 return None;
             }

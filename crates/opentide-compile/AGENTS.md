@@ -11,7 +11,7 @@ locally, byte for byte what the recorded corpus holds (taken from opentide 0.23.
 | `sysdig.rs` | The `/api/secure/rules` body: the Falco rule a block deploys, its macros and lists expanded as Falco's loader expands them (`opentide_core::falco`, opentide-schema's `falco_text`), derived name, desc, priority, output and tags |
 | `defender.rs`, `sentinel_one.rs`, `crowdstrike.rs` | The rule a deploy creates (`POST`), updates or deletes on one tenant, by the id the deployment state records (`deploy.rs` `action`) |
 | `splunk.rs` | The saved search's create and two updates: schedule, trigger, actions (`actions.allowed` narrows the tenant's), the tenant's actions and Enterprise Security; `Clock` is the random or current minute and hour a frequency runs at |
-| `harfanglab.rs` | The Sigma rule (YAML by serde-saphyr) or YARA file, by the rule's own kind (`Kind`, `request_body`), or the delete |
+| `harfanglab.rs` | The Sigma rule (YAML) or YARA file, their text built by opentide-schema's `harfanglab::document`, by the rule's own kind (`Kind`, `request_body`), or the delete |
 | `carbon_black.rs` | The watchlist report a deploy creates when the org holds none of its title (what else it does depends on the org) |
 | `deploy.rs` | What those six share: `Write` (method, URL, body), `Action`, tenant settings |
 | `derived.rs` | The address a deploy derives for a rule on a tenant of the six platforms that keep no id (deployment-state, "Inflight id record"): `derived_address` |

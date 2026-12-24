@@ -305,7 +305,6 @@ baseline = [
   "crates/opentide-analysis/src/tide/yaml.rs",
   "crates/opentide-analysis/src/tide/yaml_path.rs",
   "crates/opentide-analysis/src/tide/yaml_scalar.rs",
-  "crates/opentide-analysis/src/tide/yaml_write.rs",
   "crates/opentide-analysis/src/tide/yara.rs",
   "crates/opentide-analysis/src/toml_string.rs",
   "crates/opentide-analysis/src/visibility.rs",
