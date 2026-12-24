@@ -14,6 +14,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests.gate import require
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "ci" / "mutants-shard.sh"
@@ -177,8 +178,11 @@ def rustc_runs(cwd: Path) -> bool:
 def test_a_const_fn_that_never_ends_fails_its_build_under_the_cap(tmp_path: Path) -> None:
     """Run 50943077015, shard 7: rustc evaluated a mutated loop until the runner died. The
     borrows are what grows: rustc keeps a record of every place a constant borrowed."""
-    if not rustc_runs(tmp_path):
-        pytest.skip("needs prlimit and a rustc with its toolchain")
+    require(
+        rustc_runs(tmp_path),
+        "prlimit and a rustc with its toolchain",
+        jobs=("ci.yml:lint",),
+    )
     loop = (
         "const fn len(kinds: &[u8]) -> usize { kinds.len() }\n"
         "const fn n() -> usize {\n"
@@ -188,16 +192,17 @@ def test_a_const_fn_that_never_ends_fails_its_build_under_the_cap(tmp_path: Path
         "}\n"
         "pub const N: usize = n();\n"
     )
-    for cap in ("1024", None):
+    # The cap bounds the time too: rustc fills what it is given. It starts under 512 MB.
+    for cap in ("640", None):
         done = run_rustc(tmp_path, loop.replace("STEP", "+="), cap)
         assert done.returncode == 0, done.stderr
-    done = run_rustc(tmp_path, loop.replace("STEP", "*="), "1024")
+    done = run_rustc(tmp_path, loop.replace("STEP", "*="), "640")
     assert done.returncode != 0 and "memory allocation" in done.stderr, done.stderr
 
 
-@pytest.mark.skipif(shutil.which("prlimit") is None, reason="needs prlimit")
 def test_the_wrapper_keeps_a_lower_cap(tmp_path: Path) -> None:
     """A test under its own cap that starts rustc: raising a hard limit is refused."""
+    require(shutil.which("prlimit"), "prlimit", jobs=("ci.yml:lint",))
     limit = ["prlimit", f"--as={512 * 1024 * 1024}", "--", str(RUSTC_WRAPPER)]
     for cap, expected in (("1024", 512 * 1024), ("256", 256 * 1024)):
         done = subprocess.run(
@@ -211,7 +216,6 @@ def test_the_wrapper_keeps_a_lower_cap(tmp_path: Path) -> None:
         assert done.stdout.strip() == str(expected), done.stderr
 
 
-@pytest.mark.skipif(shutil.which("prlimit") is None, reason="needs prlimit")
 @pytest.mark.parametrize("cap", [None, "1024"])
 @pytest.mark.parametrize("wrapper", [RUSTC_WRAPPER, TEST_WRAPPER], ids=lambda path: path.stem)
 def test_the_wrappers_keep_a_variable_named_after_a_binary_with_a_hyphen(
@@ -219,6 +223,7 @@ def test_the_wrappers_keep_a_variable_named_after_a_binary_with_a_hyphen(
 ) -> None:
     """Run 51216601945, seven shards: cargo gives rustc `CARGO_BIN_EXE_opentide-cli`, dash drops
     a variable with such a name, and the baseline did not compile."""
+    require(shutil.which("prlimit"), "prlimit", jobs=("ci.yml:lint",))
     name = "CARGO_BIN_EXE_opentide-cli"
     caps = ("MUTANTS_RUSTC_AS_MB", "MUTANTS_TEST_AS_MB")
     env = {key: value for key, value in os.environ.items() if key not in caps}

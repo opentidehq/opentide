@@ -26,33 +26,18 @@
     reason = "a test helper: a broken stand-in is a failure"
 )]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
+use cli::Cli;
 
-use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use opentide_cli::app::Interrupt;
-use opentide_cli::env::Env;
-use opentide_cli::logging::Sink;
-use opentide_cli::{Host, run};
-
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
 
 /// What a run printed.
 #[derive(Debug)]
@@ -91,40 +76,12 @@ impl Ran {
 /// Runs `opentide` with `words` in-process at `ws` (not a terminal), with
 /// `env` besides `HOME`, Ctrl-C being `interrupt`.
 fn run_at(ws: &Path, words: &[&str], env: &[(&str, &str)], interrupt: &Interrupt) -> Ran {
-    let stderr = Buffer::default();
-    let sink: Sink = Arc::new(Mutex::new(stderr.clone()));
-    let host = Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: sink,
-        cwd: Some(ws.to_path_buf()),
-        width: None,
-        interrupt: interrupt.clone(),
-    };
-    let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
-    let home = ws.with_file_name("home");
-    std::fs::create_dir_all(&home).unwrap();
-    let env = Env::from_pairs(
-        isolate::env()
-            .into_iter()
-            .chain(
-                env.iter()
-                    .map(|(key, value)| ((*key).to_owned(), (*value).to_owned())),
-            )
-            .chain([("HOME".to_owned(), home.display().to_string())]),
-    );
-    let mut out = Vec::new();
-    let mut err = stderr.clone();
-    let started = Instant::now();
-    let code = run(&argv, &env, &host, &mut out, &mut err);
-    let took = started.elapsed();
-    let stderr = String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap();
+    let ran = Cli::at(ws).envs(env).home().interrupt(interrupt).run(words);
     Ran {
-        code,
-        stdout: String::from_utf8(out).unwrap(),
-        stderr,
-        took,
+        code: ran.code,
+        stdout: ran.stdout,
+        stderr: ran.stderr,
+        took: ran.took,
     }
 }
 
@@ -781,8 +738,9 @@ fn a_skills_catalogue_with_no_answer_in_time_fails_as_an_unreachable_one() {
     let document = ran.document();
     assert_eq!(
         document["error"],
-        "Could not fetch skills catalogue from opentidehq/skills@main. Check network access and \
-         that the skills repository is publicly reachable.",
+        "Could not fetch skills catalogue from opentidehq/skills@main: no connection to \
+         raw.githubusercontent.com. Check network access and that the skills repository \
+         is publicly reachable.",
         "{document}"
     );
     assert!(
@@ -792,6 +750,12 @@ fn a_skills_catalogue_with_no_answer_in_time_fails_as_an_unreachable_one() {
     );
     assert!(
         ran.took >= opentide_cli::commands::skills::TIMEOUT,
+        "{:?}",
+        ran.took
+    );
+    // Not sent again: the time was spent on the first.
+    assert!(
+        ran.took < opentide_cli::commands::skills::TIMEOUT * 2,
         "{:?}",
         ran.took
     );

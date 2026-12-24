@@ -20,41 +20,28 @@
 use std::fmt;
 use std::sync::Arc;
 
+use vstd::prelude::*;
+
 use crate::node::Mark;
+use crate::node::scalar::Form;
 
 mod arena;
+mod draft;
+mod handle;
 
 pub(crate) use arena::{BOOL, FLOAT, INT, KIND_MASK, MAP, NULL, Overflow, SEQ, Writer};
-use arena::{Bits, DATETIME, NodeId, Nodes, Rec, STR};
+use arena::{Bits, DATETIME, NodeId, STR};
+use draft::Draft;
+pub(crate) use handle::Tree;
+pub use handle::{Entries, EntriesIter, Entry, Items, ItemsIter, Node, NodeRef};
 
-/// One document's nodes, and the text they were read from.
-#[derive(Default)]
-pub(crate) struct Tree {
-    /// The records, children and text, in bounds ([`arena`]).
-    nodes: Nodes,
-    pub(crate) root: Option<NodeId>,
-    /// The text the document was read from, without its BOM; empty for a tree built by hand.
-    pub(crate) source: String,
-    /// Byte ranges of the source's lines, computed once: every error's span reads one.
-    pub(crate) lines: Vec<(usize, usize)>,
-    /// Each line as characters, made the first time a span reads it, so many errors on one
-    /// long line (a flow mapping) read it once.
-    pub(crate) line_chars: Vec<crate::node::LineCell>,
-    /// At least the nodes a walk from any node of the tree meets, every alias expanded
-    /// ([`Node::expansion_bound`]): the loader's cap for a loaded document; for a tree built by
-    /// hand, its records plus the bounds of the subtrees grafted into it.
-    pub(crate) expansion: u64,
+impl Default for Tree {
+    fn default() -> Self {
+        Self::new(arena::Nodes::default(), None)
+    }
 }
 
 impl Tree {
-    fn rec(&self, id: NodeId) -> &Rec {
-        self.nodes.rec(id)
-    }
-
-    fn children(&self, id: NodeId) -> &[NodeId] {
-        self.nodes.children(id)
-    }
-
     /// Sets the source and its line tables.
     pub(crate) fn set_source(&mut self, source: String) {
         self.lines = crate::node::split_lines(&source);
@@ -64,35 +51,16 @@ impl Tree {
         self.source = source;
     }
 
-    /// The nodes alone, without a source, rooted at `root`.
-    pub(crate) fn nodes_at(&self, root: NodeId) -> Self {
-        Self {
-            nodes: self.nodes.duplicate(),
-            root: Some(root),
-            expansion: self.expansion,
-            ..Self::default()
-        }
-    }
-
     /// How many nodes the tree holds.
     #[cfg(test)]
     fn node_count(&self) -> usize {
-        self.nodes.len()
+        self.nodes().len()
     }
 
     /// The bytes the node buffers hold.
     #[cfg(test)]
     fn capacity_bytes(&self) -> usize {
-        self.nodes.capacity_bytes()
-    }
-}
-
-impl fmt::Debug for Tree {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Tree")
-            .field("nodes", &self.nodes.len())
-            .field("root", &self.root)
-            .finish_non_exhaustive()
+        self.nodes().capacity_bytes()
     }
 }
 
@@ -113,6 +81,25 @@ pub enum Scalar<'a> {
     Datetime(&'a str),
 }
 
+/// A scalar as a record holds it: bits, or a text (a date-time's when `true`).
+enum Held<'a> {
+    Bits(Bits),
+    Text(&'a str, bool),
+}
+
+impl<'a> Held<'a> {
+    fn of(scalar: Scalar<'a>) -> Self {
+        Self::Bits(match scalar {
+            Scalar::Null => Bits::Null,
+            Scalar::Bool(flag) => Bits::Bool(flag),
+            Scalar::Int(integer) => Bits::Int(u64::from_ne_bytes(integer.to_ne_bytes())),
+            Scalar::Float(float) => Bits::Float(float.to_bits()),
+            Scalar::Str(text) => return Self::Text(text, false),
+            Scalar::Datetime(text) => return Self::Text(text, true),
+        })
+    }
+}
+
 /// What the writer's records hold of a node, read back while a tree is written and when one is
 /// copied. Its methods that write are proved ([`arena`]); these read and combine them.
 impl Writer {
@@ -124,26 +111,13 @@ impl Writer {
         end: Mark,
         written: Option<(u32, u32)>,
     ) -> Result<NodeId, Overflow> {
-        let bits = match scalar {
-            Scalar::Null => Bits::Null,
-            Scalar::Bool(flag) => Bits::Bool(flag),
-            Scalar::Int(integer) => Bits::Int(u64::from_ne_bytes(integer.to_ne_bytes())),
-            Scalar::Float(float) => Bits::Float(float.to_bits()),
-            Scalar::Str(text) => {
+        match Held::of(scalar) {
+            Held::Bits(bits) => self.bits(bits, start, end, written),
+            Held::Text(text, datetime) => {
                 let range = self.push_text(text)?;
-                return self.text_node(false, range, start, end, written);
+                self.text_node(datetime, range, start, end, written)
             }
-            Scalar::Datetime(text) => {
-                let range = self.push_text(text)?;
-                return self.text_node(true, range, start, end, written);
-            }
-        };
-        self.bits(bits, start, end, written)
-    }
-
-    /// Whether `id` is a sequence or a mapping.
-    pub(crate) fn is_collection(&self, id: NodeId) -> bool {
-        matches!(self.rec(id).meta & KIND_MASK, SEQ | MAP)
+        }
     }
 
     /// The value of the scalar `id`, while the tree is written: what a key is compared by.
@@ -167,13 +141,7 @@ impl Writer {
     /// The tree, its buffers cut to what they hold; its expansion bound is the records written,
     /// every one of which the arena keeps.
     pub(crate) fn finish(self, root: Option<NodeId>) -> Tree {
-        let nodes = self.into_nodes();
-        Tree {
-            expansion: nodes.len() as u64,
-            nodes,
-            root,
-            ..Tree::default()
-        }
+        Tree::new(self.into_nodes(), root)
     }
 }
 
@@ -206,30 +174,6 @@ fn empty_tree() -> &'static Arc<Tree> {
     static EMPTY: std::sync::LazyLock<Arc<Tree>> =
         std::sync::LazyLock::new(|| Arc::new(Tree::default()));
     &EMPTY
-}
-
-/// A borrowed handle on one node: `Copy`, tied to the tree it reads.
-#[derive(Clone, Copy)]
-pub struct Node<'a> {
-    tree: &'a Arc<Tree>,
-    id: NodeId,
-}
-
-/// A node and the tree that holds it, owned: `Clone` is one reference-count increment, and the
-/// handle is `Send + Sync`. It keeps its whole document alive (nodes, text and source).
-#[derive(Clone)]
-pub struct NodeRef {
-    tree: Arc<Tree>,
-    id: NodeId,
-}
-
-/// A key and its value in a mapping.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Entry<'a> {
-    /// The key node, a scalar.
-    pub key: Node<'a>,
-    /// The value node.
-    pub value: Node<'a>,
 }
 
 /// What a node holds, borrowed from its tree.
@@ -292,55 +236,19 @@ impl fmt::Display for Value<'_> {
     }
 }
 
-/// The items of a sequence, in order.
-#[derive(Clone, Copy)]
-pub struct Items<'a> {
-    tree: &'a Arc<Tree>,
-    ids: &'a [NodeId],
-}
-
-/// The entries of a mapping, in the document's order.
-#[derive(Clone, Copy)]
-pub struct Entries<'a> {
-    tree: &'a Arc<Tree>,
-    /// Each key and its value.
-    ids: &'a [[NodeId; 2]],
-}
-
 impl<'a> Node<'a> {
-    pub(crate) fn new(tree: &'a Arc<Tree>, id: NodeId) -> Self {
-        Self { tree, id }
-    }
-
-    /// The node's index in its tree: what a per-document cache keys a node by.
-    pub(crate) fn id(self) -> NodeId {
-        self.id
-    }
-
-    fn rec(self) -> &'a Rec {
-        let tree: &'a Tree = self.tree;
-        tree.rec(self.id)
-    }
-
     /// What the node holds.
     #[must_use]
     pub fn value(self) -> Value<'a> {
-        let tree: &'a Tree = self.tree;
-        let rec = tree.rec(self.id);
+        let rec = self.rec();
         match rec.meta & KIND_MASK {
             BOOL => Value::Bool(rec.payload != 0),
             INT => Value::Int(i64::from_ne_bytes(rec.payload.to_ne_bytes())),
             FLOAT => Value::Float(f64::from_bits(rec.payload)),
-            STR => Value::Str(tree.nodes.str_of(self.id)),
-            DATETIME => Value::Datetime(tree.nodes.str_of(self.id)),
-            SEQ => Value::Seq(Items {
-                tree: self.tree,
-                ids: tree.children(self.id),
-            }),
-            MAP => Value::Map(Entries {
-                tree: self.tree,
-                ids: tree.children(self.id).as_chunks::<2>().0,
-            }),
+            STR => Value::Str(self.string().unwrap_or_default()),
+            DATETIME => Value::Datetime(self.string().unwrap_or_default()),
+            SEQ => Value::Seq(self.items().unwrap_or_default()),
+            MAP => Value::Map(self.entries().unwrap_or_default()),
             _ => Value::Null,
         }
     }
@@ -357,13 +265,15 @@ impl<'a> Node<'a> {
         self.rec().end
     }
 
-    /// A plain scalar that YAML resolves to null, a boolean or a number, as written (`1.50`,
-    /// `True`, `~`, `0x1f`): what a consumer that reads scalars as text, such as Falco,
-    /// receives. `None` for a string, a collection and a node no YAML text wrote.
+    /// How the scalar is written, for [`crate::node::scalar::read`] to read it in place as the
+    /// loader did, also when the node is an alias's. [`Form::Flow`] for a node no YAML text wrote.
     #[must_use]
-    pub fn text(self) -> Option<&'a str> {
-        let tree: &'a Tree = self.tree;
-        tree.nodes.written_of(self.id)
+    pub fn form(self) -> Form {
+        let blocks = &self.tree().blocks;
+        match blocks.binary_search_by_key(&self.id(), |(id, _)| *id) {
+            Ok(at) => Form::Block(blocks[at].1.map(|column| column as usize)),
+            Err(_) => Form::Flow,
+        }
     }
 
     /// The text, for a string.
@@ -371,24 +281,6 @@ impl<'a> Node<'a> {
     pub fn as_str(self) -> Option<&'a str> {
         match self.value() {
             Value::Str(text) => Some(text),
-            _ => None,
-        }
-    }
-
-    /// The items, for a sequence.
-    #[must_use]
-    pub fn items(self) -> Option<Items<'a>> {
-        match self.value() {
-            Value::Seq(items) => Some(items),
-            _ => None,
-        }
-    }
-
-    /// The entries, for a mapping.
-    #[must_use]
-    pub fn entries(self) -> Option<Entries<'a>> {
-        match self.value() {
-            Value::Map(entries) => Some(entries),
             _ => None,
         }
     }
@@ -443,7 +335,7 @@ impl<'a> Node<'a> {
     /// Whether both handles are one node of one tree: an alias and its anchor are.
     #[must_use]
     pub fn is_same(self, other: Node<'_>) -> bool {
-        Arc::ptr_eq(self.tree, other.tree) && self.id == other.id
+        Arc::ptr_eq(self.tree(), other.tree()) && self.id() == other.id()
     }
 
     /// At least the nodes a walk from this node can meet, every alias expanded in full: what a
@@ -454,16 +346,7 @@ impl<'a> Node<'a> {
     /// the loader or a builder made.
     #[must_use]
     pub fn expansion_bound(self) -> u64 {
-        self.tree.expansion
-    }
-
-    /// An owning handle on this node: it keeps the whole document alive.
-    #[must_use]
-    pub fn to_ref(self) -> NodeRef {
-        NodeRef {
-            tree: Arc::clone(self.tree),
-            id: self.id,
-        }
+        self.tree().expansion
     }
 
     /// An owning handle on a copy of this subtree, in a tree of its own: positions, written
@@ -472,11 +355,7 @@ impl<'a> Node<'a> {
     /// document is dropped.
     #[must_use]
     pub fn detach(self) -> NodeRef {
-        let mut builder = Builder::new();
-        builder.graft(self);
-        // A subtree of a tree within the arena's limits is within them too: the copy cannot
-        // fail, and if it did, the shared handle is the same node.
-        builder.finish().unwrap_or_else(|_| self.to_ref())
+        draft::detach(self)
     }
 }
 
@@ -533,33 +412,11 @@ impl fmt::Display for Node<'_> {
     }
 }
 
-fn entry_at<'a>(tree: &'a Arc<Tree>, &[key, value]: &'a [NodeId; 2]) -> Entry<'a> {
-    Entry {
-        key: Node { tree, id: key },
-        value: Node { tree, id: value },
-    }
-}
-
 impl<'a> Items<'a> {
-    /// How many items.
-    #[must_use]
-    pub fn len(self) -> usize {
-        self.ids.len()
-    }
-
     /// Whether there is none.
     #[must_use]
     pub fn is_empty(self) -> bool {
-        self.ids.is_empty()
-    }
-
-    /// The item at `index`.
-    #[must_use]
-    pub fn get(self, index: usize) -> Option<Node<'a>> {
-        self.ids.get(index).map(|&id| Node {
-            tree: self.tree,
-            id,
-        })
+        self.len() == 0
     }
 
     /// The first item.
@@ -580,34 +437,21 @@ impl<'a> Items<'a> {
     }
 }
 
-/// The iterator of [`Items`].
-#[derive(Clone)]
-pub struct ItemsIter<'a> {
-    tree: &'a Arc<Tree>,
-    ids: std::slice::Iter<'a, NodeId>,
-}
-
 impl<'a> Iterator for ItemsIter<'a> {
     type Item = Node<'a>;
 
     fn next(&mut self) -> Option<Node<'a>> {
-        self.ids.next().map(|&id| Node {
-            tree: self.tree,
-            id,
-        })
+        self.front()
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.ids.size_hint()
+        (self.count_left(), Some(self.count_left()))
     }
 }
 
 impl DoubleEndedIterator for ItemsIter<'_> {
     fn next_back(&mut self) -> Option<Self::Item> {
-        self.ids.next_back().map(|&id| Node {
-            tree: self.tree,
-            id,
-        })
+        self.back()
     }
 }
 
@@ -618,20 +462,14 @@ impl<'a> IntoIterator for Items<'a> {
     type IntoIter = ItemsIter<'a>;
 
     fn into_iter(self) -> Self::IntoIter {
-        ItemsIter {
-            tree: self.tree,
-            ids: self.ids.iter(),
-        }
+        self.walk()
     }
 }
 
 /// No items: what a caller reads for a node that is not a sequence.
 impl Default for Items<'_> {
     fn default() -> Self {
-        Self {
-            tree: empty_tree(),
-            ids: &[],
-        }
+        Self::none(empty_tree())
     }
 }
 
@@ -648,22 +486,10 @@ impl PartialEq for Items<'_> {
 }
 
 impl<'a> Entries<'a> {
-    /// How many entries.
-    #[must_use]
-    pub fn len(self) -> usize {
-        self.ids.len()
-    }
-
     /// Whether there is none.
     #[must_use]
     pub fn is_empty(self) -> bool {
-        self.ids.is_empty()
-    }
-
-    /// The entry at `index`.
-    #[must_use]
-    pub fn get(self, index: usize) -> Option<Entry<'a>> {
-        self.ids.get(index).map(|pair| entry_at(self.tree, pair))
+        self.len() == 0
     }
 
     /// The first entry.
@@ -684,28 +510,21 @@ impl<'a> Entries<'a> {
     }
 }
 
-/// The iterator of [`Entries`].
-#[derive(Clone)]
-pub struct EntriesIter<'a> {
-    tree: &'a Arc<Tree>,
-    ids: std::slice::Iter<'a, [NodeId; 2]>,
-}
-
 impl<'a> Iterator for EntriesIter<'a> {
     type Item = Entry<'a>;
 
     fn next(&mut self) -> Option<Entry<'a>> {
-        self.ids.next().map(|pair| entry_at(self.tree, pair))
+        self.front()
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.ids.size_hint()
+        (self.count_left(), Some(self.count_left()))
     }
 }
 
 impl DoubleEndedIterator for EntriesIter<'_> {
     fn next_back(&mut self) -> Option<Self::Item> {
-        self.ids.next_back().map(|pair| entry_at(self.tree, pair))
+        self.back()
     }
 }
 
@@ -716,20 +535,14 @@ impl<'a> IntoIterator for Entries<'a> {
     type IntoIter = EntriesIter<'a>;
 
     fn into_iter(self) -> Self::IntoIter {
-        EntriesIter {
-            tree: self.tree,
-            ids: self.ids.iter(),
-        }
+        self.walk()
     }
 }
 
 /// No entries: what a caller reads for a node that is not a mapping.
 impl Default for Entries<'_> {
     fn default() -> Self {
-        Self {
-            tree: empty_tree(),
-            ids: &[],
-        }
+        Self::none(empty_tree())
     }
 }
 
@@ -742,36 +555,6 @@ impl fmt::Debug for Entries<'_> {
 impl PartialEq for Entries<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.len() == other.len() && self.iter().zip(other.iter()).all(|(l, r)| l == r)
-    }
-}
-
-impl NodeRef {
-    /// The node, borrowed.
-    #[must_use]
-    pub fn node(&self) -> Node<'_> {
-        Node {
-            tree: &self.tree,
-            id: self.id,
-        }
-    }
-
-    /// A null node at `mark`, alone in its tree: what a missing document reads as.
-    #[must_use]
-    pub fn null_at(mark: Mark) -> Self {
-        let mut writer = Writer::default();
-        let root = writer.scalar(Scalar::Null, mark, mark, None).ok();
-        Self {
-            tree: Arc::new(writer.finish(root)),
-            id: 0,
-        }
-    }
-
-    pub(crate) fn tree(&self) -> &Tree {
-        &self.tree
-    }
-
-    pub(crate) fn id(&self) -> NodeId {
-        self.id
     }
 }
 
@@ -789,6 +572,7 @@ impl PartialEq for NodeRef {
 }
 
 /// Why a [`Builder`] could not make a tree.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuildError {
     /// A mapping key was a sequence or a mapping.
@@ -823,20 +607,6 @@ impl fmt::Display for BuildError {
 
 impl std::error::Error for BuildError {}
 
-impl From<Overflow> for BuildError {
-    fn from(_: Overflow) -> Self {
-        Self::TooLarge
-    }
-}
-
-/// A sequence or a mapping being built: where it starts and where its children start on the
-/// writer's stack.
-struct Open {
-    map: bool,
-    start: Mark,
-    base: usize,
-}
-
 /// Builds a tree by hand, in document order: scalars, and sequences and mappings opened with
 /// [`Builder::seq`] / [`Builder::map`] and closed with [`Builder::end`]; in a mapping, nodes
 /// alternate key, value. A misuse is kept and returned by [`Builder::finish`], so calls chain.
@@ -852,21 +622,7 @@ struct Open {
 /// ```
 #[derive(Default)]
 pub struct Builder {
-    writer: Writer,
-    open: Vec<Open>,
-    root: Option<NodeId>,
-    error: Option<BuildError>,
-    mark: Mark,
-    /// The shared nodes grafted so far, a table for each source tree that had one (`Writer::copy`),
-    /// so a DAG stays a DAG. The tree is kept alive and found by `Arc::ptr_eq`: no other tree can
-    /// take its address while the builder lives, which would make its table answer for the wrong
-    /// node.
-    /// shortcut: found by a linear scan of the trees with aliases; index by address if a builder
-    /// grafts from thousands of such trees.
-    copies: Vec<(Arc<Tree>, Vec<Option<NodeId>>)>,
-    /// The expansion bounds of the subtrees grafted so far, each counted per graft: added to
-    /// the records written for the tree's [`Node::expansion_bound`].
-    grafted: u64,
+    draft: Draft,
 }
 
 impl Builder {
@@ -879,13 +635,14 @@ impl Builder {
 
     /// The position of the nodes made from here on: where the text they stand for starts.
     pub fn at(&mut self, mark: Mark) -> &mut Self {
-        self.mark = mark;
+        self.draft.at(mark);
         self
     }
 
     /// A scalar at the current position.
     pub fn scalar(&mut self, scalar: Scalar<'_>) -> &mut Self {
-        self.scalar_between(scalar, self.mark, self.mark, None)
+        let mark = self.draft.mark();
+        self.scalar_between(scalar, mark, mark, None)
     }
 
     /// A scalar from `start` to `end`, with the text YAML wrote for a plain null, boolean or
@@ -897,71 +654,37 @@ impl Builder {
         end: Mark,
         text: Option<&str>,
     ) -> &mut Self {
-        let made = text
-            .map(|text| self.writer.push_text(text))
-            .transpose()
-            .and_then(|written| self.writer.scalar(scalar, start, end, written));
-        self.made(made)
+        match Held::of(scalar) {
+            Held::Bits(bits) => self.draft.bits(bits, start, end, text),
+            Held::Text(value, datetime) => self.draft.text(value, datetime, start, end, text),
+        }
+        self
     }
 
     /// The subtree `node`, of any tree, copied as the next node, positions and written text
     /// included. A node an alias shares is copied once however often it is grafted, so a tree
     /// of aliases stays as small as it was written.
     pub fn graft(&mut self, node: Node<'_>) -> &mut Self {
-        let known = self
-            .copies
-            .iter()
-            .position(|(tree, _)| Arc::ptr_eq(tree, node.tree));
-        let mut fresh = Vec::new();
-        let table = match known {
-            Some(at) => &mut self.copies[at].1,
-            None => &mut fresh,
-        };
-        let made = self.writer.copy(&node.tree.nodes, node.id, table);
-        // A tree that had shared nodes to copy is kept, with its table.
-        if known.is_none() && !fresh.is_empty() {
-            self.copies.push((Arc::clone(node.tree), fresh));
-        }
-        // The copy expands to what the subtree did, at most its tree's bound, whether its nodes
-        // are new or memoised.
-        self.grafted = self.grafted.saturating_add(node.tree.expansion);
-        self.made(made)
+        self.draft.graft(node);
+        self
     }
 
     /// Opens a sequence.
     pub fn seq(&mut self) -> &mut Self {
-        self.open(false)
+        self.draft.open(false);
+        self
     }
 
     /// Opens a mapping.
     pub fn map(&mut self) -> &mut Self {
-        self.open(true)
-    }
-
-    fn open(&mut self, map: bool) -> &mut Self {
-        self.open.push(Open {
-            map,
-            start: self.mark,
-            base: self.writer.begin(),
-        });
+        self.draft.open(true);
         self
     }
 
     /// Closes the sequence or mapping opened last; it ends at the current position.
     pub fn end(&mut self) -> &mut Self {
-        let Some(open) = self.open.pop() else {
-            self.fail(BuildError::NothingOpen);
-            return self;
-        };
-        if open.map && self.writer.pending(open.base) % 2 == 1 {
-            self.fail(BuildError::KeyWithoutValue);
-            // The key goes, so the mapping keeps whole entries.
-            self.writer.pop_child();
-        }
-        let made = self
-            .writer
-            .close(open.map, open.base, open.start, self.mark);
-        self.made(made)
+        self.draft.end();
+        self
     }
 
     /// The tree built.
@@ -970,49 +693,7 @@ impl Builder {
     ///
     /// The first misuse of the builder, or [`BuildError::Unfinished`] or [`BuildError::Empty`].
     pub fn finish(self) -> Result<NodeRef, BuildError> {
-        if let Some(error) = self.error {
-            return Err(error);
-        }
-        if !self.open.is_empty() {
-            return Err(BuildError::Unfinished);
-        }
-        let root = self.root.ok_or(BuildError::Empty)?;
-        let mut tree = self.writer.finish(Some(root));
-        tree.expansion = tree.expansion.saturating_add(self.grafted);
-        Ok(NodeRef {
-            tree: Arc::new(tree),
-            id: root,
-        })
-    }
-
-    fn fail(&mut self, error: BuildError) {
-        self.error.get_or_insert(error);
-    }
-
-    fn made(&mut self, made: Result<NodeId, Overflow>) -> &mut Self {
-        match made {
-            Ok(id) => self.attach(id),
-            Err(overflow) => {
-                self.fail(overflow.into());
-                self
-            }
-        }
-    }
-
-    fn attach(&mut self, id: NodeId) -> &mut Self {
-        match self.open.last() {
-            None if self.root.is_some() => self.fail(BuildError::SecondRoot),
-            None => self.root = Some(id),
-            Some(open) => {
-                let is_key = open.map && self.writer.pending(open.base).is_multiple_of(2);
-                if is_key && self.writer.is_collection(id) {
-                    self.fail(BuildError::KeyNotScalar);
-                } else {
-                    self.writer.push_child(id);
-                }
-            }
-        }
-        self
+        self.draft.finish()
     }
 }
 
@@ -1270,8 +951,8 @@ a: 1\nb: 1.50\nc: ~\nd: true\ne: text\nf: [x, 2, {k: v}]\ng: &anchor {h: 1}\ni: 
         assert_eq!(detached.node(), metadata);
         assert_eq!(detached.node().get("uuid").unwrap().text(), Some("0x1F"));
         assert!(!detached.node().is_same(metadata));
-        assert!(detached.tree.nodes.len() < metadata.to_ref().tree.nodes.len());
-        assert!(detached.tree.source.is_empty());
+        assert!(detached.tree().nodes().len() < metadata.tree().nodes().len());
+        assert!(detached.tree().source.is_empty());
     }
 
     #[test]
@@ -1292,7 +973,11 @@ l3: [*l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2]
         let built = b.finish().unwrap();
         assert_eq!(built.node(), root);
         // The nodes written (about 50), not the 11,110 the aliases expand to.
-        assert!(built.tree.nodes.len() < 100, "{}", built.tree.nodes.len());
+        assert!(
+            built.tree().nodes().len() < 100,
+            "{}",
+            built.tree().nodes().len()
+        );
         let l3 = built.node().get("l3").unwrap().items().unwrap();
         assert!(l3.get(0).unwrap().is_same(l3.get(9).unwrap()));
         let l0 = built.node().get("l0").unwrap();
@@ -1510,17 +1195,14 @@ l3: [*l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2]
         let mut b = Builder::new();
         b.seq();
         b.graft(plain.root_node().unwrap().get("b").unwrap());
-        assert!(b.copies.is_empty());
+        assert!(b.draft.table_sizes().is_empty());
         let a = aliased.root_node().unwrap().get("a").unwrap();
         b.graft(a);
-        assert_eq!(b.copies.len(), 1);
-        assert_eq!(
-            b.copies[0].1.len(),
-            aliased.root_node().unwrap().tree.nodes.len()
-        );
+        let nodes = aliased.root_node().unwrap().tree().nodes().len();
+        assert_eq!(b.draft.table_sizes(), [nodes]);
         // The anchor again, from the same table: one copy, not two.
         b.graft(aliased.root_node().unwrap().get("b").unwrap());
-        assert_eq!(b.copies.len(), 1);
+        assert_eq!(b.draft.table_sizes(), [nodes]);
         b.end();
         let built = b.finish().unwrap();
         // The sequence, `[2, 3]` (three), and `[1, 2]` (three) once.

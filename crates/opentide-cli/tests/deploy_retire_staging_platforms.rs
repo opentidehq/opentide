@@ -14,12 +14,14 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/isolate.rs"]
+mod isolate;
 #[path = "common/output_schema.rs"]
 mod output_schema;
+use isolate::git;
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use opentide_cassette::cassette::Body;
 use opentide_cassette::{Cassette, Mode, Proxy, Redaction};
@@ -46,21 +48,6 @@ const SECOPS_RULES: &str = "/v1/projects/acme/locations/eu/instances/i-1/rules";
 const CS_RULES: &str = "https://api.eu-1.crowdstrike.com/correlation-rules/entities/rules/v1";
 /// The CrowdStrike client secret of the replay, redacted in its requests.
 const CS_SECRET: &str = "replayed-credential-value";
-
-fn git(dir: &Path, args: &[&str]) {
-    let status = Command::new("git")
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?}");
-}
 
 /// A workspace whose `platform` tenant `lab`, of `setup`, takes PREVIEW runs,
 /// committed, its `origin/main` at `HEAD`.
@@ -2619,10 +2606,10 @@ fn carbon_black_reads_past_a_report_that_is_not_found() {
     assert_eq!(org.calls(), calls);
 }
 
-/// Two reports holding the IOC fail the copy, naming both: neither is
-/// deleted.
+/// Two reports hold the IOC alone, as a rename that was cut off leaves them:
+/// both are the change's, and both are deleted (#4856).
 #[test]
-fn carbon_black_keeps_a_copy_two_reports_hold() {
+fn carbon_black_deletes_both_reports_that_hold_the_copy() {
     let org = carbon_black(
         cbc_watchlist(&[CBC_OTHER_REPORT, CBC_COPY]),
         vec![
@@ -2632,9 +2619,11 @@ fn carbon_black_keeps_a_copy_two_reports_hold() {
         ResponseTemplate::new(204),
     );
     let (report, record, _ws) = retire_carbon_black(&org, UUID);
-    assert_kept(&report, &record, CBC_OTHER_REPORT);
-    assert_kept(&report, &record, CBC_COPY);
-    assert_eq!(org.calls(), cbc_reads());
+    assert_deleted(&report, UUID, &record);
+    let mut calls = cbc_reads();
+    calls.push(cbc_call("DELETE", CBC_OTHER_REPORT));
+    calls.push(cbc_call("DELETE", CBC_COPY));
+    assert_eq!(org.calls(), calls);
 }
 
 /// A `404` that is not the report's own not-found (plain text, or JSON that

@@ -10,10 +10,10 @@
 //! the reports whose `iocs_v2` hold an entry of exactly that id:
 //!
 //! - none, every listed report read: gone, and nothing is sent;
-//! - one that holds that IOC alone: `DELETE .../reports/{id}`;
-//! - one that holds it among others: left, never edited (not proven
-//!   opentide's);
-//! - two or more: the rule's failure, naming every report id.
+//! - each that holds that IOC alone: `DELETE .../reports/{id}`. A rename cut
+//!   off before it retired the old report leaves two (#4856);
+//! - each that holds it among others: left, never edited (not proven
+//!   opentide's).
 //!
 //! A listing or a report that does not read as its shape, any failed read,
 //! and every listed report answering `404` (a misrouted base URL, not a tenant
@@ -22,11 +22,14 @@
 //! not-found only when the body is JSON naming the report id
 //! ([`names_report`]); any other `404` is a failed read.
 
+use opentide_workspace::state::delete::{DeletePermit, Identity};
 use serde_json::Value;
 
 use super::{CarbonBlack, NO_BODY, Org, PLATFORM, SdkError, sdk_error};
 use crate::answer::Answer;
-use crate::connector::{DeployError, Retired, StagedDelete, TenantContext};
+use crate::connector::{
+    DeployError, DeployScope, Retired, StagedDelete, TenantContext, refused_delete,
+};
 use crate::error::ConnectorError;
 use crate::segment::seg;
 use crate::transport::Method;
@@ -55,37 +58,75 @@ impl CarbonBlack {
         let org = Org::of(cx)?;
         let reports = format!("{ORGS}/{}/reports", seg(&cx.tenant.label, &org.key)?);
         let holders = Self::holders(cx, &org, ioc).await?;
-        let (report, held) = match holders.as_slice() {
-            [] => return Ok(Retired::Gone),
-            [(report, held)] => (report.as_str(), *held),
-            several => {
-                let ids: Vec<&str> = several.iter().map(|(report, _)| report.as_str()).collect();
-                return Err(unreadable(
-                    cx,
-                    ioc,
-                    &format!(
-                        "the reports {ids:?} each hold it, where deploy writes one report per \
-                         rule"
-                    ),
-                ));
+        let (own, others): (Vec<_>, Vec<_>) = holders.into_iter().partition(|(_, held)| *held == 1);
+        let mut left: Vec<String> = (others.iter())
+            .map(|(report, held)| {
+                format!(
+                    "Carbon Black Cloud report {report:?} of tenant {tenant:?} holds IOC {ioc:?} \
+                     among {held} IOCs, where deploy writes the rule's alone: not proven \
+                     opentide's, so it is not edited"
+                )
+            })
+            .collect();
+        // Every report of the rule's is asked for before a refusal fails the
+        // rule: the next run finds those that are left.
+        let (mut deleted, mut refused) = (Vec::new(), None);
+        let cleared = request.cleared();
+        for (report, _) in &own {
+            // A report of the rule's IOC, and of no other.
+            let permit = match cleared.permit_addressed(ioc, report, Identity::Proven) {
+                Ok(permit) => permit,
+                Err(why) => {
+                    let what = format!("Carbon Black Cloud report {report:?}");
+                    left.push(refused_delete(&what, tenant, why));
+                    continue;
+                }
+            };
+            match Self::retire_report(cx, &org, &reports, permit, (report, ioc)).await {
+                Ok(true) => deleted.push(format!("{report:?}")),
+                Ok(false) => {}
+                Err(error) if error.scope == DeployScope::Rule => {
+                    refused.get_or_insert(error);
+                }
+                Err(error) => return Err(error),
             }
-        };
-        if held != 1 {
-            return Ok(Retired::Left(format!(
-                "Carbon Black Cloud report {report:?} of tenant {tenant:?} holds IOC {ioc:?} \
-                 among {held} IOCs, where deploy writes the rule's alone: not proven opentide's, \
-                 so it is not edited"
-            )));
         }
-        let path = format!("{reports}/{}", seg(&cx.tenant.label, report)?);
-        let (uri, answer) = Self::send(cx, &org, Method::DELETE, &path, NO_BODY).await?;
+        if let Some(error) = refused {
+            return Err(error);
+        }
+        if left.is_empty() {
+            return Ok(if deleted.is_empty() {
+                Retired::Gone
+            } else {
+                Retired::Deleted
+            });
+        }
+        if !deleted.is_empty() {
+            left.push(format!(
+                "report {}, which held it alone, was deleted",
+                deleted.join(" and report ")
+            ));
+        }
+        Ok(Retired::Left(left.join("; ")))
+    }
+
+    /// Deletes, by *permit*, the report *report* under *reports*, which holds
+    /// the IOC *ioc* alone; `false` when the tenant answers its own not-found.
+    async fn retire_report(
+        cx: TenantContext<'_>,
+        org: &Org,
+        reports: &str,
+        permit: DeletePermit,
+        (report, ioc): (&str, &str),
+    ) -> Result<bool, DeployError> {
+        let (uri, answer) = Self::delete_report(cx, org, reports, permit).await?;
         if names_report(&answer, report) {
-            return Ok(Retired::Gone);
+            return Ok(false);
         }
-        if let Some(error) = sdk_error("DELETE", &uri, &answer) {
-            return Err(failed(cx, &error, ioc));
+        match sdk_error("DELETE", &uri, &answer) {
+            Some(error) => Err(failed(cx, &error, ioc)),
+            None => Ok(true),
         }
-        Ok(Retired::Deleted)
     }
 
     /// The reports that hold the IOC *ioc*, each with how many IOCs it

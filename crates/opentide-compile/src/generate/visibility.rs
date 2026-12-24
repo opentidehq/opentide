@@ -19,6 +19,7 @@ use opentide_core::datasets::glob_matches;
 use opentide_core::text::unique;
 use opentide_schema::configuration::models::VisibilityConfig;
 use opentide_schema::from_node::{Context, FromNode};
+use opentide_schema::platforms::PlatformId;
 use opentide_schema::tree::{Node, Value};
 use opentide_workspace::Index;
 use opentide_workspace::index::fold_uuid;
@@ -134,7 +135,7 @@ pub fn declared(tree: Node<'_>) -> Result<Vec<Declared>, VisibilityError> {
 /// trimmed, and Splunk sourcetypes ignore case.
 pub fn covers(system: &str, declared: &str, read: &str) -> bool {
     let read = read.trim();
-    let (declared, read) = if system == "splunk" {
+    let (declared, read) = if system == PlatformId::Splunk.as_str() {
         (declared.to_lowercase(), read.to_lowercase())
     } else {
         (declared.to_owned(), read.to_owned())

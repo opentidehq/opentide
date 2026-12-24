@@ -28,7 +28,7 @@ index=web
 Rules of thumb:
 
 1. The subsearch runs **first**.
-2. If the first token inside `[` is not a generating command, Splunk implies `search` **inside the subsearch only** — that is still a runtime default, not an opentide source rewrite of the outer query.
+2. Splunk does **not** imply `search` inside the brackets: it runs the first word as a command, with a `|` before it or not. `[ index=b ]` fails the whole search (`Unknown search command 'index'.`, measured on Splunk 10), which the engine reports as `spl_unknown_command`; write `[ search index=b ]`.
 3. Leading `|` inside the brackets is common when the subsearch starts with an explicit generating command (`| inputlookup`, `| makeresults`, `| tstats`).
 4. Outer authored text that begins `index=...` remains a `bare_search` in opentide.
 

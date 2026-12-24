@@ -1,1 +1,0 @@
-- **A committed `.debug.yaml` file no longer makes `opentide deploy` fail.** Runs that read their rules from the git diff planned it as a rule, then stopped with "is not in the workspace". The file is scratch output, so these runs now leave it out, as `--all` does ([#4730](https://github.com/opentidehq/opentide/issues/4730)).

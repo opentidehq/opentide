@@ -12,8 +12,12 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
+use cli::{Buffer, Cli};
+use isolate::git;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -127,28 +131,6 @@ fn workspace_taking(
     dir
 }
 
-/// Runs git in `ws`, with no user configuration.
-fn git(ws: &Path, args: &[&str]) {
-    let output = isolate::command(&mut std::process::Command::new("git"))
-        .args([
-            "-c",
-            "init.defaultBranch=main",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .current_dir(ws)
-        .envs([
-            ("GIT_AUTHOR_NAME", "t"),
-            ("GIT_AUTHOR_EMAIL", "t@opentide.invalid"),
-            ("GIT_COMMITTER_NAME", "t"),
-            ("GIT_COMMITTER_EMAIL", "t@opentide.invalid"),
-        ])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-}
-
 /// `ws` as GitHub checks out a pull request that deleted `file` (under the
 /// rules folder): `main` holds it, the branch `delete` removes it, and
 /// `HEAD` is the merge of `delete` into `main`, whose first parent is the
@@ -168,7 +150,9 @@ fn changed_by_the_change(ws: &Path, file: &str, text: Option<&str>) {
     let path = format!("objects/rules/{file}");
     match text {
         Some(text) => std::fs::write(ws.join(&path), text).unwrap(),
-        None => git(ws, &["rm", "-q", &path]),
+        None => {
+            git(ws, &["rm", "-q", &path]);
+        }
     }
     git(ws, &["commit", "-q", "-am", "change"]);
     git(ws, &["update-ref", "refs/remotes/origin/delete", "HEAD"]);
@@ -218,21 +202,6 @@ fn env(place: Place, events: &Path) -> Env {
     Env::from_pairs(pairs)
 }
 
-/// What the run wrote on stderr.
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// A `RELEASE` run's arguments on `platform`: the changed rules, with
 /// `--prune`.
 fn pruning(platform: &str) -> Args {
@@ -254,6 +223,7 @@ fn deploy(ws: &Path, args: &Args, place: Place, registry: &Registry) -> (Sent, S
             debug: false,
             quiet: false,
             json_lines: true,
+            colour: opentide_cli::render::text::Colour::None,
         },
         Arc::new(Mutex::new(captured.clone())),
         opentide_cli::redact::Redactor::new(Vec::new(), Vec::new()),
@@ -287,9 +257,7 @@ fn deploy(ws: &Path, args: &Args, place: Place, registry: &Registry) -> (Sent, S
             },
         )
     });
-    let text = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
-    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
-    (sent, format!("{text}\n{log}"))
+    (sent, format!("{}\n{}", buffer.text(), captured.text()))
 }
 
 /// The row of the rule `GONE`.
@@ -534,6 +502,13 @@ fn harfanglab_changed(
         ),
         &[("gone.yaml", rule("Gone rule", GONE, block))],
     );
+    // No promotion moves the rule's staging status, so production does not
+    // deploy it: a YARA file the record binds is the change's own.
+    std::fs::write(
+        ws.path().join(".opentide/configurations/deployment.toml"),
+        "[promotion]\nenabled = false\n",
+    )
+    .unwrap();
     let changed = changed.map(|changed| rule("Gone rule", GONE, changed));
     changed_by_the_change(ws.path(), "gone.yaml", changed.as_deref());
     ws
@@ -675,46 +650,27 @@ fn a_pull_request_deletion_status_sends_no_harfanglab_delete() {
 /// `deploy --json` and *args* in *ws* through the command line, at
 /// *place*: the exit code and the document.
 fn dry_run(ws: &Path, args: &[&str], place: Place) -> (i32, Json, String) {
-    let mut words: Vec<String> = vec!["--json".to_owned(), "deploy".to_owned()];
-    words.extend(args.iter().map(|arg| (*arg).to_owned()));
     let events = tempfile::tempdir().unwrap();
     let place = env(place, events.path());
-    let env = Env::from_pairs(
-        isolate::env().into_iter().chain(
-            [
-                "GITHUB_ACTIONS",
-                "GITHUB_EVENT_NAME",
-                "GITHUB_EVENT_PATH",
-                "GITHUB_HEAD_REF",
-                "GITHUB_BASE_REF",
-                "AZURE_CLIENT_SECRET",
-                "SPLUNK_TOKEN",
-                "HARFANGLAB_API_TOKEN",
-            ]
-            .iter()
-            .filter_map(|name| {
-                place
-                    .get(name)
-                    .map(|value| ((*name).to_owned(), value.to_owned()))
-            }),
-        ),
-    );
-    let stderr = Buffer::default();
-    let host = opentide_cli::Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: Arc::new(Mutex::new(stderr.clone())),
-        cwd: Some(ws.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let mut out = Vec::new();
-    let mut err = stderr.clone();
-    let exit = opentide_cli::run(&words, &env, &host, &mut out, &mut err);
-    let stdout = String::from_utf8(out).unwrap();
+    let vars: Vec<(&str, &str)> = [
+        "GITHUB_ACTIONS",
+        "GITHUB_EVENT_NAME",
+        "GITHUB_EVENT_PATH",
+        "GITHUB_HEAD_REF",
+        "GITHUB_BASE_REF",
+        "AZURE_CLIENT_SECRET",
+        "SPLUNK_TOKEN",
+        "HARFANGLAB_API_TOKEN",
+    ]
+    .into_iter()
+    .filter_map(|name| place.get(name).map(|value| (name, value)))
+    .collect();
+    let ran = Cli::at(ws)
+        .envs(&vars)
+        .run(&[&["--json", "deploy"], args].concat());
+    let stdout = ran.stdout;
     let document = Json::parse(&stdout).unwrap_or_else(|error| panic!("{error:?}: {stdout}"));
-    (exit, document, stdout)
+    (ran.code, document, stdout)
 }
 
 /// The dry run's plan row of the rule `GONE`.

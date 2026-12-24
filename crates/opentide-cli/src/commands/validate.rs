@@ -358,8 +358,8 @@ pub fn validate_once(args: &Args, cx: &Context<'_>) -> Result<Run, String> {
         stop: None,
         today: None,
     };
-    // The run reads no more objects: their trees are freed before the
-    // queries check (#1071).
+    // The run reads no more objects: the index is released before the
+    // queries check, and each tree once it is checked (#1071).
     let validation = ws.validate_releasing(&options);
     Ok(run_of(validation, ws.root()))
 }
@@ -471,8 +471,8 @@ fn open_and_validate(
             Err(error) => return Err(Box::new(Report::error(COMMAND, error.to_string()))),
         }
     } else {
-        // The run reads no more objects: their trees are freed before the
-        // queries check (#1071).
+        // The run reads no more objects: the index is released before the
+        // queries check, and each tree once it is checked (#1071).
         ws.validate_releasing(&options)
     };
     Ok((ws, validation, fix_run))

@@ -1,0 +1,2 @@
+SecurityEvent
+| where EventID == 1 and not isempty(Account)

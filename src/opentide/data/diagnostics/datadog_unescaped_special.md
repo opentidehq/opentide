@@ -8,7 +8,7 @@ Inside a term, Datadog reads `!` as NOT of what follows: `@a:foo!bar` is `@a:foo
 
 ## Example
 
-```text
+```datadog
 foo!bar
 @x:-1
 ```

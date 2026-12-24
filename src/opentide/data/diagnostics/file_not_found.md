@@ -6,7 +6,7 @@ Severity: error. Reported by `opentide validate`, with the path in `context.targ
 
 ## Example
 
-```text
+```bash
 opentide validate --file objects/rules/does-not-exist.yaml
 ```
 

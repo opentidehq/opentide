@@ -8,7 +8,7 @@ The rows of a hunt have no order until a `sort` gives them one, so there is no f
 
 ## Example
 
-```text
+```s1ql
 event.type = 'Login'
 | group latest = last(src.process.user) by endpoint.name
 ```

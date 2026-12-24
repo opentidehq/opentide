@@ -654,9 +654,6 @@ impl Run<'_> {
     }
 }
 
-impl Run<'_> {}
-
-/// The subcommand path `matches` ran.
 /// The string a result holds at `key`, if any.
 fn data_text(data: &crate::json::Object, key: &str) -> Option<String> {
     data.get(key).and_then(|value| match value {
@@ -905,6 +902,7 @@ fn run_with(
             quiet: run.globals.quiet,
             // `--json` writes its log lines as JSON too, as OPENTIDE_LOG_JSON=1 does.
             json_lines: mode == Mode::Json || env.boolean("OPENTIDE_LOG_JSON").unwrap_or(false),
+            colour: run.console(host.stderr_tty).colour,
         },
         host.log_sink.clone(),
         // The log lines name the tenants (#3415); crash logs do not.

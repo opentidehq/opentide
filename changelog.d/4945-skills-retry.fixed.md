@@ -1,0 +1,1 @@
+- **`setup skills` retries a lost request and says why it failed** ([#4945](https://github.com/opentidehq/opentide/issues/4945)). One dropped connection or rate limit from GitHub used to end `opentide setup skills`, `discover` and `show`. They now retry up to three times within 15 seconds, and the error names the cause, such as `raw.githubusercontent.com answered HTTP 429`.

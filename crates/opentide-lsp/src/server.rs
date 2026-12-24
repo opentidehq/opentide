@@ -336,9 +336,15 @@ pub fn host_info() -> Value {
 
 /// What `opentide validate --file` reports on `file` of the workspace at
 /// `root`, on disk, placed in `text` (the file's text, without a byte-order
-/// mark): the object checks the server reports for an open document. A
-/// configuration that does not resolve stops the checks: none.
-pub fn validate_file(root: &Path, file: &Path, text: &str) -> Vec<opentide_core::Diagnostic> {
+/// mark): the object checks the server reports for an open document, then
+/// the engine's `analysis` of the text, a fault both find once. A
+/// configuration that does not resolve stops the checks: the analysis alone.
+pub fn validate_file(
+    root: &Path,
+    file: &Path,
+    text: &str,
+    analysis: &[opentide_core::Diagnostic],
+) -> Vec<opentide_core::Diagnostic> {
     let mut checks = crate::checks::RootChecks::default();
     let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
     let found = checks.findings(
@@ -348,25 +354,30 @@ pub fn validate_file(root: &Path, file: &Path, text: &str) -> Vec<opentide_core:
         0,
         0,
     );
-    crate::checks::engine_diagnostics(text, found.get(&checks.resolve(&file)))
+    crate::checks::object_diagnostics(text, found.get(&checks.resolve(&file)), analysis)
 }
 
 /// What `validate` reports on the Tide object `text` of `file`, a file no
 /// workspace holds (no `objects/` or `.opentide/` above it), placed in
 /// `text`: the object checked in a workspace of its own, as the server
 /// checks a document outside every root, so a reference to an object it
-/// does not hold is `invalid_ref`.
-pub fn validate_standalone(file: &Path, text: &str) -> Vec<opentide_core::Diagnostic> {
+/// does not hold is `invalid_ref`. The engine's `analysis` of the text
+/// follows, as in [`validate_file`].
+pub fn validate_standalone(
+    file: &Path,
+    text: &str,
+    analysis: &[opentide_core::Diagnostic],
+) -> Vec<opentide_core::Diagnostic> {
     let mut checks = crate::checks::RootChecks::default();
     let root = PathBuf::from(crate::session::VIRTUAL_ROOT);
     let mut buffers = crate::checks::Buffers::default();
     let Some(placed) = checks.standalone_path(&root, &buffers, &file.display().to_string(), text)
     else {
-        return Vec::new();
+        return analysis.to_vec();
     };
     buffers.files.insert(placed.clone(), text.to_string());
     let found = checks.findings(&root, buffers, vec![placed.clone()], 0, 0);
-    crate::checks::engine_diagnostics(text, found.get(&checks.resolve(&placed)))
+    crate::checks::object_diagnostics(text, found.get(&checks.resolve(&placed)), analysis)
 }
 
 /// What `opentide validate` reports on every object of the workspace at
@@ -391,10 +402,20 @@ impl ObjectFindings {
     }
 
     /// The findings on `file`, placed in `text` (its text, without a
-    /// byte-order mark).
-    pub fn for_file(&self, file: &Path, text: &str) -> Vec<opentide_core::Diagnostic> {
+    /// byte-order mark), then the engine's `analysis` of it, a fault both
+    /// find once.
+    pub fn for_file(
+        &self,
+        file: &Path,
+        text: &str,
+        analysis: &[opentide_core::Diagnostic],
+    ) -> Vec<opentide_core::Diagnostic> {
         let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
-        crate::checks::engine_diagnostics(text, self.found.get(&self.checks.resolve(&file)))
+        let resolved = self.checks.resolve(&file);
+        // Where the path leads is asked again for the next file, not kept.
+        self.checks.disk().forget();
+        let found = self.found.get(&resolved);
+        crate::checks::object_diagnostics(text, found, analysis)
     }
 }
 
@@ -421,13 +442,23 @@ pub(crate) fn host_catalogs() -> bool {
 // ---------------------------------------------------------------------------
 // The workspace walk.
 
-/// The workspace's object YAML: the files under `<root>/objects`, read through
-/// `fs` (the root's [`Disk`](crate::checks::Disk), which the workspace then
-/// reads the same listings and files from). A root without `objects/` has
-/// none, and nothing else under it is read (a root of `/tmp` or a home
-/// directory once had every YAML file there indexed).
-pub(crate) fn collect_objects(fs: &dyn opentide_workspace::FileSystem, root: &Path) -> Walk {
-    yaml_files_in(fs, &root.join("objects"))
+/// The workspace's object YAML: the files under `<root>/objects` and under
+/// the folders `paths.toml` put outside it (`moved`), read through `fs` (the
+/// root's [`Disk`](crate::checks::Disk), which the workspace then reads the
+/// same listings and files from). Nothing else under the root is read (a root
+/// of `/tmp` or a home directory once had every YAML file there indexed).
+pub(crate) fn collect_objects(
+    fs: &dyn opentide_workspace::FileSystem,
+    root: &Path,
+    moved: &[PathBuf],
+) -> Walk {
+    let mut walk = yaml_files_in(fs, &root.join("objects"));
+    for folder in moved {
+        let more = yaml_files_in(fs, folder);
+        walk.files.extend(more.files);
+        walk.dangling.extend(more.dangling);
+    }
+    walk
 }
 
 /// What [`yaml_files_in`] found: the object files, and the YAML symbolic links
@@ -541,6 +572,41 @@ mod tests {
     use super::*;
     use opentide_core::LanguageId;
     use opentide_workspace::FileSystem as _;
+
+    /// A host keeps an [`ObjectFindings`] while the disk changes: where a link
+    /// leads is read for each file it asks about.
+    #[cfg(unix)]
+    #[test]
+    fn object_findings_follow_a_link_that_was_pointed_elsewhere() {
+        let root = std::env::temp_dir().join(format!("opentide-found-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let rules = root.join("objects/rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        // One rule's UUID is none.
+        let rule =
+            |uuid: &str| format!("name: r\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.0\n");
+        let bad = rule("not-a-uuid");
+        let good = rule("00000000-0000-4000-8003-000000000001");
+        std::fs::write(rules.join("bad.yaml"), &bad).unwrap();
+        std::fs::write(rules.join("good.yaml"), &good).unwrap();
+        let found = ObjectFindings::validate(&root);
+        let codes = |file: &Path, text: &str| -> Vec<String> {
+            let found = found.for_file(file, text, &[]);
+            found.into_iter().map(|d| d.code).collect()
+        };
+        let (of_bad, of_good) = (
+            codes(&rules.join("bad.yaml"), &bad),
+            codes(&rules.join("good.yaml"), &good),
+        );
+        assert_ne!(of_bad, of_good);
+        let link = root.join("link.yaml");
+        std::os::unix::fs::symlink(rules.join("bad.yaml"), &link).unwrap();
+        assert_eq!(codes(&link, &bad), of_bad);
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(rules.join("good.yaml"), &link).unwrap();
+        assert_eq!(codes(&link, &good), of_good);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// #2311: the editor finds the root the command line does: it does not go
     /// up into a `GIT_CEILING_DIRECTORIES` entry, nor above the git work tree

@@ -1,4 +1,4 @@
-//! Verus: out of scope (rule 3): arms on what a lookup by marker answered, each held by a unit test
+//! Verus: proved in #4597
 //!
 //! Find before create (#4228; deployment-state, "Deploy decisions" rows 3b,
 //! 4 and 7, and "Adoption"): what a deployer does with a request on a
@@ -43,14 +43,37 @@
 //!
 //! A rule whose id is bound to another rule ([`DeployRequest::bound_elsewhere`])
 //! is never a candidate, whatever marker it carries.
+//!
+//! A delete goes to `apply` as [`Target::Delete`], which holds the
+//! [`DeletePermit`] for the id (#4756): [`deploy`] asks the request's clearance
+//! for it, and where it is refused the rule is kept and nothing is sent.
+//!
+//! Proved with Verus (#4597, `.agents/skills/verus/SKILL.md`), for every
+//! request, listing and list of bound ids: what [`deploy`] does next is
+//! decided by three functions, and a create comes out of them only where
+//! nothing of ours is on the tenant. `settle`, after a lookup: a create, a
+//! delete done and [`MISSING`] exactly when the listing was read whole, the
+//! bound ids are known, it does not hold the id answered not found and no
+//! listed id is a candidate (`none_there`); an adoption exactly when one id
+//! is; in every other case the rule fails, and several candidates are all
+//! named. `first` and `after_gone`: the two creates no lookup precedes are a
+//! create the caller asked for by itself, and an update that names no marker
+//! whose rule is gone. That [`deploy`] acts on what they answer, and that a
+//! platform's [`Listing::Complete`] is the whole tenant, is held by tests. A
+//! normal build erases the specs and proofs.
 
 use std::future::Future;
+
+#[cfg(verus_keep_ghost)]
+use opentide_spec::std_specs::trimmed;
+use opentide_workspace::state::delete::{DeletePermit, Identity};
+use vstd::prelude::*;
 
 use super::outcome::IdChange;
 use crate::connector::Operation;
 use crate::connector::{
     DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
-    DeployWarning, RULE_GONE,
+    DeployWarning, RULE_GONE, kept_delete,
 };
 
 /// The code of a disable or a delete that found no rule carrying the marker:
@@ -77,6 +100,7 @@ pub struct Codes {
 }
 
 /// What a platform's lookup by marker read of the tenant.
+#[verus_verify]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Listing {
     /// The whole listing was read, to the API's own end marker: the ids of
@@ -107,8 +131,49 @@ pub enum Listing {
 pub enum Target {
     /// No rule carries the marker (or the recorded one is gone): create it.
     Create,
-    /// The rule under this id: the request's operation applies to it.
+    /// The rule under this id: update it, or disable it, as the request says.
     Existing(String),
+    /// The rule the permit is for: delete it. [`deploy`] asks the request's
+    /// clearance for it, so no platform decides a delete itself (#4756).
+    Delete(DeletePermit),
+}
+
+impl Target {
+    /// The id of the rule it names; `None` for a create.
+    #[must_use]
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Self::Create => None,
+            Self::Existing(id) => Some(id),
+            Self::Delete(permit) => Some(permit.id()),
+        }
+    }
+
+    /// The rule *id*, known to be the request's by *identity*: to delete when
+    /// *request* deletes, else to write.
+    ///
+    /// # Errors
+    ///
+    /// The answer to a delete that has no permit ([`kept_delete`]): nothing
+    /// is sent.
+    pub(crate) fn addressed(
+        codes: &Codes,
+        (tenant, request): (&str, &DeployRequest),
+        id: String,
+        identity: Identity,
+    ) -> Result<Self, Box<Result<DeployOutcome, DeployError>>> {
+        if request.operation != Operation::Delete {
+            return Ok(Self::Existing(id));
+        }
+        match request.cleared().permit(&id, identity) {
+            Ok(permit) => Ok(Self::Delete(permit)),
+            Err(why) => {
+                let rule = format!("{} rule", codes.product);
+                let unread = request.bound_unknown.as_deref();
+                Err(Box::new(kept_delete(&rule, &id, (tenant, unread), why)))
+            }
+        }
+    }
 }
 
 /// What `apply` answered for a [`Target`].
@@ -125,8 +190,474 @@ pub enum Sent {
     Gone(DeployOutcome),
 }
 
-/// What the lookup by marker found for *request*: a [`Target`] to apply the
-/// request to, or the rule's failure.
+/// What [`deploy`] does with a request before anything was sent for it.
+#[verus_verify]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum First {
+    /// The caller asked for a create, with no lookup: create it.
+    Create,
+    /// The rule has no recorded id: look it up by its marker.
+    LookUp,
+    /// Send the request to its recorded id.
+    Send,
+}
+
+/// The first step of a request for *operation*, *adopt* when its rule has no
+/// recorded id ([`DeployRequest::adopt`]). A rule to adopt is never created
+/// before its lookup.
+#[verus_spec(r =>
+    ensures
+        r is LookUp <==> adopt,
+        r is Create <==> !adopt && operation is Create,
+)]
+fn first(operation: Operation, adopt: bool) -> First {
+    if adopt {
+        First::LookUp
+    } else if let Operation::Create = operation {
+        First::Create
+    } else {
+        First::Send
+    }
+}
+
+/// What [`deploy`] does once the tenant answered not found for the recorded
+/// id.
+#[verus_verify]
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum AfterGone {
+    /// Look the rule up by its marker; the listing says whether it, the rule
+    /// under this id, is gone.
+    LookUp(String),
+    /// The delete is done.
+    Done,
+    /// Fail with [`DeployRequest::recreate_refusal`].
+    Refused,
+    /// Create the rule again: it names no marker to look it up by.
+    Create,
+    /// Fail with [`MISSING`]: it names no marker to look it up by.
+    Missing,
+}
+
+/// The step after a not-found answer to a request by its *recorded* id. *marked*
+/// says whether it names its marker ([`DeployRequest::uuid`]), *refused*
+/// whether state cannot record a new id ([`DeployRequest::recreate_refusal`]),
+/// *no_gone_lookup* is [`DeployRequest::no_gone_lookup`].
+///
+/// A rule that names its marker is never created here, nor its disable
+/// settled: the listing is read first.
+#[verus_spec(r =>
+    ensures
+        r is LookUp <==> marked && !refused && !(no_gone_lookup && operation is Delete),
+        // The listing is asked for the id answered not found, no other.
+        r matches AfterGone::LookUp(stale) ==> stale@ == recorded@,
+        r is Done <==> operation is Delete && (no_gone_lookup || refused || !marked),
+        r is Refused <==> refused && !(operation is Delete),
+        r is Create <==> !marked && !refused && operation is Update,
+)]
+fn after_gone(
+    operation: Operation,
+    recorded: &str,
+    marked: bool,
+    refused: bool,
+    no_gone_lookup: bool,
+) -> AfterGone {
+    let deletes = matches!(operation, Operation::Delete);
+    if deletes && (no_gone_lookup || refused) {
+        AfterGone::Done
+    } else if refused {
+        AfterGone::Refused
+    } else if marked {
+        AfterGone::LookUp(recorded.to_owned())
+    } else {
+        match operation {
+            Operation::Update => AfterGone::Create,
+            Operation::Delete => AfterGone::Done,
+            Operation::Create | Operation::Disable => AfterGone::Missing,
+        }
+    }
+}
+
+/// Why a lookup says neither that no rule of ours is on the tenant nor which
+/// one is. *E* is the error of a lookup that failed.
+#[verus_verify]
+#[derive(Debug)]
+pub(crate) enum Unknown<E> {
+    /// The ids other rules bind are not known to be whole.
+    Bound,
+    /// The lookup failed.
+    Failed(E),
+    /// [`Listing::Capped`].
+    Capped {
+        /// The rules read.
+        read: usize,
+    },
+    /// [`Listing::Short`].
+    Short {
+        /// The rules read.
+        read: usize,
+        /// The rules the tenant reported.
+        total: usize,
+    },
+    /// The listing still holds the recorded id answered not found.
+    StillListed,
+    /// Several rules carry the marker: their ids.
+    Several(Vec<String>),
+}
+
+/// What a lookup by marker settles.
+#[verus_verify]
+#[derive(Debug)]
+pub(crate) enum Settled<E> {
+    /// No rule of ours is there: create it.
+    Create,
+    /// The one rule that carries the marker, by its id: apply the request to
+    /// it.
+    Adopt(String),
+    /// No rule of ours is there any more: the delete is done.
+    Done,
+    /// No rule of ours is there: a disable or a delete has nothing to act on.
+    Missing,
+    /// Nothing is written.
+    Unknown(Unknown<E>),
+}
+
+/// What the lookup by marker *found* settles for a request for *operation*.
+///
+/// *stale* is the recorded id the tenant answered not found, `None` for a
+/// rule with no recorded id; *bound* the ids bound to other rules, and
+/// *bound_known* whether they are all of them. A listed id counts trimmed, and
+/// a blank one is not an id.
+#[verus_spec(r =>
+    ensures
+        // Nothing of ours is there: the only way to a create.
+        r is Create <==> none_there(bound_known, bound@, stale, found) && if stale is Some {
+            operation is Update
+        } else {
+            operation is Create
+        },
+        r is Done <==> none_there(bound_known, bound@, stale, found) && stale is Some
+            && operation is Delete,
+        r is Create || r is Done || r is Missing <==> none_there(bound_known, bound@, stale, found),
+        // One rule is ours: that one, never a pick.
+        r matches Settled::Adopt(id) ==> one_there(bound_known, bound@, stale, found, id@),
+        forall|id: Seq<char>| #[trigger] one_there(bound_known, bound@, stale, found, id)
+            ==> r is Adopt,
+        // Several: every one of them named, once, and nothing else.
+        r matches Settled::Unknown(Unknown::Several(ids)) ==> {
+            &&& read_whole(bound_known, stale, found)
+            &&& ids@.len() >= 2
+            &&& texts(ids@).no_duplicates()
+            &&& forall|id: Seq<char>| #[trigger] texts(ids@).contains(id) <==> candidate(
+                marked(found),
+                bound@,
+                id,
+            )
+        },
+        // Why nothing is known, as the lookup said it.
+        r matches Settled::Unknown(Unknown::Bound) <==> !bound_known,
+        r matches Settled::Unknown(Unknown::Failed(_)) <==> bound_known && found is Err,
+        r matches Settled::Unknown(Unknown::Failed(error)) ==> found == Err::<Listing, E>(error),
+        r matches Settled::Unknown(Unknown::Capped { read }) ==> found == Ok::<Listing, E>(
+            Listing::Capped { read },
+        ),
+        r matches Settled::Unknown(Unknown::Short { read, total }) ==> found == Ok::<Listing, E>(
+            Listing::Short { read, total },
+        ),
+        r matches Settled::Unknown(Unknown::StillListed) <==> bound_known && still_there(
+            stale,
+            found,
+        ),
+)]
+fn settle<E>(
+    operation: Operation,
+    stale: Option<&str>,
+    bound_known: bool,
+    bound: &[String],
+    found: Result<Listing, E>,
+) -> Settled<E> {
+    if !bound_known {
+        return Settled::Unknown(Unknown::Bound);
+    }
+    let listed = match found {
+        Ok(Listing::Complete(listed)) => listed,
+        Ok(Listing::StillListed) => return Settled::Unknown(Unknown::StillListed),
+        Ok(Listing::Capped { read }) => return Settled::Unknown(Unknown::Capped { read }),
+        Ok(Listing::Short { read, total }) => {
+            return Settled::Unknown(Unknown::Short { read, total });
+        }
+        Err(error) => return Settled::Unknown(Unknown::Failed(error)),
+    };
+    let still = match stale {
+        Some(id) => names(&listed, id),
+        None => false,
+    };
+    if still {
+        return Settled::Unknown(Unknown::StillListed);
+    }
+    let mut ids = candidates(&listed, bound);
+    proof! {
+        lemma_counts(listed@, bound@, texts(ids@));
+        assert(texts(ids@).len() == ids@.len());
+        assert(marked(found) == listed@);
+    }
+    if ids.len() > 1 {
+        return Settled::Unknown(Unknown::Several(ids));
+    }
+    match ids.pop() {
+        Some(id) => Settled::Adopt(id),
+        None => match (operation, stale) {
+            (Operation::Create, None) | (Operation::Update, Some(_)) => Settled::Create,
+            (Operation::Delete, Some(_)) => Settled::Done,
+            _ => Settled::Missing,
+        },
+    }
+}
+
+/// Whether *listed* holds *id*, a listed id read trimmed.
+#[verus_spec(r => ensures r == listed_as(listed@, id@))]
+fn names(listed: &[String], id: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= listed@.len(),
+            forall|k: int| 0 <= k < i ==> trimmed(#[trigger] listed@[k]@) != id@,
+        decreases listed@.len() - i,
+    ))]
+    while i < listed.len() {
+        if listed[i].as_str().trim() == id {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether *id* is one of *ids*, compared exactly.
+#[verus_spec(r => ensures r == texts(ids@).contains(id@))]
+fn holds(ids: &[String], id: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= ids@.len(),
+            forall|k: int| 0 <= k < i ==> #[trigger] ids@[k]@ != id@,
+        decreases ids@.len() - i,
+    ))]
+    while i < ids.len() {
+        if ids[i].as_str() == id {
+            proof! { assert(texts(ids@)[i as int] == id@); }
+            return true;
+        }
+        i += 1;
+    }
+    proof! {
+        assert forall|k: int| 0 <= k < texts(ids@).len() implies texts(ids@)[k] != id@ by {
+            assert(texts(ids@)[k] == ids@[k]@);
+        }
+    }
+    false
+}
+
+/// The ids of *listed* this rule may be under, trimmed, in listing order,
+/// each once: not blank, and not one of *bound*, another rule's.
+#[verus_spec(r =>
+    ensures
+        texts(r@).no_duplicates(),
+        forall|id: Seq<char>| #[trigger] texts(r@).contains(id) <==> candidate(
+            listed@,
+            bound@,
+            id,
+        ),
+)]
+fn candidates(listed: &[String], bound: &[String]) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= listed@.len(),
+            texts(ids@).no_duplicates(),
+            forall|id: Seq<char>| #[trigger] texts(ids@).contains(id) <==> candidate(
+                listed@.take(i as int),
+                bound@,
+                id,
+            ),
+        decreases listed@.len() - i,
+    ))]
+    while i < listed.len() {
+        let id = listed[i].as_str().trim();
+        proof_decl! {
+            let ghost before = ids@;
+        }
+        if !id.is_empty() && !holds(bound, id) && !holds(&ids, id) {
+            ids.push(id.to_owned());
+            proof! {
+                assert(texts(ids@) =~= texts(before).push(id@));
+            }
+        }
+        proof! {
+            lemma_candidate_step(listed@, bound@, i as int, texts(before), texts(ids@));
+        }
+        i += 1;
+    }
+    proof! {
+        assert(listed@.take(i as int) =~= listed@);
+    }
+    ids
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// The texts of `ids`.
+spec fn texts(ids: Seq<String>) -> Seq<Seq<char>> {
+    ids.map_values(|id: String| id@)
+}
+
+/// The ids a whole listing holds under the marker, none otherwise.
+spec fn marked<E>(found: Result<Listing, E>) -> Seq<String> {
+    match found {
+        Ok(Listing::Complete(listed)) => listed@,
+        _ => Seq::empty(),
+    }
+}
+
+/// Whether `listed` holds `id`, a listed id read trimmed.
+spec fn listed_as(listed: Seq<String>, id: Seq<char>) -> bool {
+    exists|k: int| 0 <= k < listed.len() && trimmed(#[trigger] listed[k]@) == id
+}
+
+/// Whether this rule may be the one under `id`: a listed rule with its marker
+/// has that id, it is not blank, and no other rule is bound to it.
+spec fn candidate(listed: Seq<String>, bound: Seq<String>, id: Seq<char>) -> bool {
+    id.len() > 0 && listed_as(listed, id) && !texts(bound).contains(id)
+}
+
+/// Whether the tenant still lists the recorded id it answered not found: the
+/// lookup says so, or a whole listing holds it.
+spec fn still_there<E>(stale: Option<&str>, found: Result<Listing, E>) -> bool {
+    match found {
+        Ok(Listing::StillListed) => true,
+        Ok(Listing::Complete(listed)) => stale is Some && listed_as(listed@, stale->Some_0@),
+        _ => false,
+    }
+}
+
+/// Whether the lookup tells which rules are ours: no error, every rule of the
+/// tenant read, every id bound elsewhere known, and the recorded id, if one
+/// was answered not found, not among them.
+spec fn read_whole<E>(bound_known: bool, stale: Option<&str>, found: Result<Listing, E>) -> bool {
+    bound_known && found is Ok && found->Ok_0 is Complete && !still_there(stale, found)
+}
+
+/// Whether the lookup shows that no rule of ours is on the tenant.
+spec fn none_there<E>(
+    bound_known: bool,
+    bound: Seq<String>,
+    stale: Option<&str>,
+    found: Result<Listing, E>,
+) -> bool {
+    read_whole(bound_known, stale, found) && forall|id: Seq<char>|
+        !#[trigger] candidate(marked(found), bound, id)
+}
+
+/// Whether the lookup shows that the rule under `id`, and no other, is ours.
+spec fn one_there<E>(
+    bound_known: bool,
+    bound: Seq<String>,
+    stale: Option<&str>,
+    found: Result<Listing, E>,
+    id: Seq<char>,
+) -> bool {
+    read_whole(bound_known, stale, found) && candidate(marked(found), bound, id) && forall|
+        other: Seq<char>,
+    | #[trigger]
+        candidate(marked(found), bound, other) ==> other == id
+}
+
+/// One more listed id: a candidate is one of the ids before it, or it.
+proof fn lemma_candidate_step(
+    listed: Seq<String>,
+    bound: Seq<String>,
+    i: int,
+    before: Seq<Seq<char>>,
+    after: Seq<Seq<char>>,
+)
+    requires
+        0 <= i < listed.len(),
+        before.no_duplicates(),
+        forall|id: Seq<char>| #[trigger]
+            before.contains(id) <==> candidate(listed.take(i), bound, id),
+        ({
+            let id = trimmed(listed[i]@);
+            if id.len() > 0 && !texts(bound).contains(id) && !before.contains(id) {
+                after == before.push(id)
+            } else {
+                after == before
+            }
+        }),
+    ensures
+        after.no_duplicates(),
+        forall|id: Seq<char>| #[trigger]
+            after.contains(id) <==> candidate(listed.take(i + 1), bound, id),
+{
+    let new = trimmed(listed[i]@);
+    assert forall|id: Seq<char>| #[trigger]
+        after.contains(id) <==> candidate(listed.take(i + 1), bound, id) by {
+        assert(before.contains(id) <==> candidate(listed.take(i), bound, id));
+        assert(listed.take(i + 1)[i] == listed[i]);
+        assert(listed_as(listed.take(i + 1), id) <==> listed_as(listed.take(i), id) || id == new)
+            by {
+            if listed_as(listed.take(i), id) {
+                let k = choose|k: int| 0 <= k < i && trimmed(#[trigger] listed.take(i)[k]@) == id;
+                assert(listed.take(i + 1)[k] == listed.take(i)[k]);
+            }
+            if listed_as(listed.take(i + 1), id) {
+                let k = choose|k: int|
+                    0 <= k < i + 1 && trimmed(#[trigger] listed.take(i + 1)[k]@) == id;
+                if k < i {
+                    assert(listed.take(i)[k] == listed.take(i + 1)[k]);
+                }
+            }
+        }
+        if after != before {
+            assert(after.contains(id) <==> before.contains(id) || id == new) by {
+                if before.contains(id) {
+                    let k = choose|k: int| 0 <= k < before.len() && before[k] == id;
+                    assert(after[k] == id);
+                }
+                assert(after[before.len() as int] == new);
+            }
+        }
+    }
+}
+
+/// What the number of candidates says: none, the one, or more than one.
+proof fn lemma_counts(listed: Seq<String>, bound: Seq<String>, ids: Seq<Seq<char>>)
+    requires
+        ids.no_duplicates(),
+        forall|id: Seq<char>| #[trigger] ids.contains(id) <==> candidate(listed, bound, id),
+    ensures
+        ids.len() == 0 <==> forall|id: Seq<char>| !#[trigger] candidate(listed, bound, id),
+        ids.len() == 1 ==> candidate(listed, bound, ids[0]) && forall|id: Seq<char>| #[trigger]
+            candidate(listed, bound, id) ==> id == ids[0],
+        ids.len() > 1 ==> candidate(listed, bound, ids[0]) && candidate(listed, bound, ids[1])
+            && ids[0] != ids[1],
+{
+    if ids.len() > 0 {
+        assert(ids.contains(ids[0]));
+    }
+    if ids.len() > 1 {
+        assert(ids.contains(ids[1]));
+    }
+    assert forall|id: Seq<char>| #[trigger] candidate(listed, bound, id) implies ids.len() > 0 && (
+    ids.len() == 1 ==> id == ids[0]) by {
+        assert(ids.contains(id));
+    }
+}
+
+} // verus!
+
+/// What the lookup by marker found for *request*: the id of the rule to apply
+/// it to, `None` when it is to be created, or the rule's failure.
 ///
 /// *found* is the lookup's answer ([`Listing`]). An id listed twice (a
 /// listing that pages over a moving set) counts once; a blank one is not an
@@ -143,12 +674,36 @@ pub fn resolve(
     codes: &Codes,
     request: &DeployRequest,
     found: Result<Listing, DeployError>,
-) -> Result<Target, DeployError> {
-    match candidate(codes, request, None, found)? {
-        Some(id) => Ok(Target::Existing(id)),
-        None if request.operation == Operation::Create => Ok(Target::Create),
-        None => Err(missing(codes, request, None)),
+) -> Result<Option<String>, DeployError> {
+    match settled(request, None, found) {
+        Settled::Create => Ok(None),
+        Settled::Adopt(id) => Ok(Some(id)),
+        Settled::Done | Settled::Missing => Err(missing(codes, request, None)),
+        Settled::Unknown(why) => Err(unknown(codes, request, None, why)),
     }
+}
+
+/// [`settle`] on *request*, *stale* its recorded id once the tenant answered
+/// it not found.
+fn settled(
+    request: &DeployRequest,
+    stale: Option<&str>,
+    found: Result<Listing, DeployError>,
+) -> Settled<DeployError> {
+    settle(
+        request.operation,
+        stale,
+        request.bound_unknown.is_none(),
+        &request.bound_elsewhere,
+        found,
+    )
+}
+
+/// [`settle`] on a create the tenant did not confirm: *marked* are the ids a
+/// listing read whole after it was sent holds under its marker.
+pub(crate) fn settle_unconfirmed(marked: Vec<String>) -> Settled<std::convert::Infallible> {
+    let found = Ok(Listing::Complete(marked));
+    settle(Operation::Create, None, true, &[], found)
 }
 
 /// The rule's UUID, its marker: the request's own for a lookup, else the
@@ -161,33 +716,30 @@ fn uuid(request: &DeployRequest) -> &str {
     }
 }
 
-/// The one rule *found* that carries the marker, `None` when none does; the
-/// ids bound to other rules are not candidates. *stale* is the recorded id
-/// the tenant answered not found: a listing that holds it fails the lookup.
-fn candidate(
+/// The failure of a lookup that says neither that no rule carries the marker
+/// nor which one does, for *why*. *stale* is the recorded id the tenant
+/// answered not found.
+fn unknown(
     codes: &Codes,
     request: &DeployRequest,
     stale: Option<&str>,
-    found: Result<Listing, DeployError>,
-) -> Result<Option<String>, DeployError> {
+    why: Unknown<DeployError>,
+) -> DeployError {
     let uuid = uuid(request);
-    if let Some(why) = &request.bound_unknown {
-        return Err(DeployError::rule(lookup_failed(
+    match why {
+        Unknown::Bound => DeployError::rule(lookup_failed(
             codes,
             format!(
-                "the ids other rules bind on this tenant are not known ({why}), so a {} rule \
+                "the ids other rules bind on this tenant are not known ({}), so a {} rule \
                  carrying the opentide marker of rule {uuid} could be another rule's. Nothing \
                  was written.",
+                request.bound_unknown.as_deref().unwrap_or_default(),
                 codes.product
             ),
-        )));
-    }
-    let listed =
-        match found {
-            Ok(Listing::Complete(listed)) => listed,
-            Ok(Listing::StillListed) => return Err(still_listed(codes, uuid, stale)),
-            Ok(Listing::Capped { read }) => {
-                return Err(DeployError::rule(lookup_failed(
+        )),
+        Unknown::StillListed => still_listed(codes, uuid, stale),
+        Unknown::Capped { read } => DeployError::rule(
+            lookup_failed(
                 codes,
                 format!(
                     "the {} listing stopped at its page cap after {read} rules, with more to \
@@ -196,10 +748,10 @@ fn candidate(
                     codes.product
                 ),
             )
-            .with_field("read", read.to_string())));
-            }
-            Ok(Listing::Short { read, total }) => {
-                return Err(DeployError::rule(lookup_failed(
+            .with_field("read", read.to_string()),
+        ),
+        Unknown::Short { read, total } => DeployError::rule(
+            lookup_failed(
                 codes,
                 format!(
                     "the {} listing ended after {read} of the {total} rules the tenant reported, \
@@ -209,54 +761,39 @@ fn candidate(
                 ),
             )
             .with_field("read", read.to_string())
-            .with_field("total", total.to_string())));
-            }
-            Err(error) if error.scope != DeployScope::Rule || error.is_interrupted() => {
-                return Err(error);
-            }
-            Err(mut error) => {
-                let failure = std::mem::replace(
-                    &mut error.failure,
-                    DeployFailure::new(codes.lookup_failed, String::new()),
-                );
-                error.failure.message = format!(
-                    "the lookup of rule {uuid} by its opentide marker failed, so nothing was \
-                 written: {}",
-                    failure.message
-                );
-                error.failure.status = failure.status;
-                error.failure.fields = failure.fields;
-                return Err(error);
-            }
-        };
-    if stale.is_some_and(|stale| listed.iter().any(|id| id.trim() == stale)) {
-        return Err(still_listed(codes, uuid, stale));
-    }
-    let mut ids: Vec<String> = Vec::new();
-    for id in &listed {
-        let id = id.trim();
-        let excluded = request.bound_elsewhere.iter().any(|bound| bound == id);
-        if !id.is_empty() && !excluded && !ids.iter().any(|seen| seen == id) {
-            ids.push(id.to_owned());
+            .with_field("total", total.to_string()),
+        ),
+        Unknown::Failed(error) if error.scope != DeployScope::Rule || error.is_interrupted() => {
+            error
         }
-    }
-    match ids.as_slice() {
-        [] => Ok(None),
-        [_] => Ok(ids.pop()),
-        several => Err(DeployError::rule(
+        Unknown::Failed(mut error) => {
+            let failure = std::mem::replace(
+                &mut error.failure,
+                DeployFailure::new(codes.lookup_failed, String::new()),
+            );
+            error.failure.message = format!(
+                "the lookup of rule {uuid} by its opentide marker failed, so nothing was \
+                 written: {}",
+                failure.message
+            );
+            error.failure.status = failure.status;
+            error.failure.fields = failure.fields;
+            error
+        }
+        Unknown::Several(ids) => DeployError::rule(
             DeployFailure::new(
                 codes.duplicated,
                 format!(
                     "{} {} rules on this tenant carry the opentide marker of rule {uuid}: {}. \
                      Nothing was written. Delete all but one of them, or all of them, and \
                      deploy again.",
-                    several.len(),
+                    ids.len(),
                     codes.product,
-                    several.join(", ")
+                    ids.join(", ")
                 ),
             )
-            .with_field("ids", several.join(",")),
-        )),
+            .with_field("ids", ids.join(",")),
+        ),
     }
 }
 
@@ -286,17 +823,18 @@ fn still_listed(codes: &Codes, uuid: &str, stale: Option<&str>) -> DeployError {
 /// *id* out of the run's listing before it.
 #[must_use]
 pub fn looks_up_gone(request: &DeployRequest, id: &str) -> bool {
-    !request.adopt
-        && request.uuid.is_some()
-        && request.recreate_refusal.is_none()
-        && !gone_is_done(request)
-        && request.rule_id == id
+    !request.adopt && request.rule_id == id && matches!(gone_step(request), AfterGone::LookUp(_))
 }
 
-/// Whether *request* is a delete that a gone recorded rule finishes, with no
-/// lookup ([`DeployRequest::no_gone_lookup`]).
-fn gone_is_done(request: &DeployRequest) -> bool {
-    request.no_gone_lookup && request.operation == Operation::Delete
+/// [`after_gone`] on *request*.
+fn gone_step(request: &DeployRequest) -> AfterGone {
+    after_gone(
+        request.operation,
+        &request.rule_id,
+        request.uuid.is_some(),
+        request.recreate_refusal.is_some(),
+        request.no_gone_lookup,
+    )
 }
 
 /// The failure `codes.lookup_failed`, saying *message*.
@@ -376,7 +914,8 @@ fn after(gone: DeployOutcome, mut done: DeployOutcome) -> DeployOutcome {
 /// id it is then given: it answers [`Listing::StillListed`] when a listing
 /// begun after that answer holds the id; `apply` sends the
 /// request to a [`Target`], at most twice (the recorded id, then the rule the
-/// lookup decided).
+/// lookup decided). A delete is sent only with the permit of the request's
+/// clearance; without one the rule is kept on *tenant*, nothing sent.
 ///
 /// # Errors
 ///
@@ -386,7 +925,7 @@ fn after(gone: DeployOutcome, mut done: DeployOutcome) -> DeployOutcome {
 /// the tenant then answers not found fails `codes.lookup_failed`.
 pub async fn deploy<Find, Found, Apply, Applied>(
     codes: &Codes,
-    request: &DeployRequest,
+    (tenant, request): (&str, &DeployRequest),
     find: Find,
     mut apply: Apply,
 ) -> Result<DeployOutcome, DeployError>
@@ -396,55 +935,64 @@ where
     Apply: FnMut(Target) -> Applied,
     Applied: Future<Output = Result<Sent, DeployError>>,
 {
-    if request.adopt {
-        return match resolve(codes, request, find(None).await)? {
-            Target::Create => created(apply(Target::Create).await?),
-            Target::Existing(id) => adopt(codes, request, id, &mut apply).await,
-        };
+    match first(request.operation, request.adopt) {
+        First::LookUp => {
+            return match resolve(codes, request, find(None).await)? {
+                None => created(apply(Target::Create).await?),
+                Some(id) => adopt(codes, (tenant, request), id, &mut apply).await,
+            };
+        }
+        First::Create => return created(apply(Target::Create).await?),
+        First::Send => {}
     }
-    if request.operation == Operation::Create {
-        return created(apply(Target::Create).await?);
-    }
-    let gone = match apply(Target::Existing(request.rule_id.clone())).await? {
+    let recorded = request.rule_id.clone();
+    let recorded = Target::addressed(codes, (tenant, request), recorded, Identity::Recorded);
+    let recorded = match recorded {
+        Ok(recorded) => recorded,
+        Err(kept) => return *kept,
+    };
+    let gone = match apply(recorded).await? {
         Sent::Done(done) => return Ok(done),
         Sent::Gone(gone) => gone,
     };
     // Row 3b (deployment-state 1.22): the recorded rule is gone, so the rule
-    // has no binding. A delete that may not look an unbound rule up
-    // (deployment 1.20) is done.
-    if gone_is_done(request) {
-        return Ok(gone);
-    }
-    if let Some(refusal) = request.recreate_refusal.clone() {
-        if request.operation == Operation::Delete {
-            return Ok(gone);
+    // has no binding.
+    let step = match gone_step(request) {
+        AfterGone::LookUp(stale) => {
+            let found = find(Some(stale.clone())).await;
+            settled(request, Some(&stale), found)
         }
-        return Err(DeployError::rule(refusal).with_partial(gone));
-    }
-    // A request that names no marker (an SDK caller's, or a retirement of a
-    // rule the workspace no longer has) is not looked up: no rule can be
-    // found carrying it, so it is decided as one that none carries. A gone
-    // rule is never an answer on its own: an update creates the rule again,
-    // a disable is [`MISSING`], and only a delete is done.
-    let found = match request.uuid {
-        Some(_) => {
-            let stale = request.rule_id.clone();
-            let found = find(Some(stale)).await;
-            candidate(codes, request, Some(&request.rule_id), found)?
+        // A request that names no marker (an SDK caller's, or a retirement of
+        // a rule the workspace no longer has) is not looked up: no rule can be
+        // found carrying it, so it is decided as one that none carries. A gone
+        // rule is never an answer on its own: an update creates the rule
+        // again, a disable is [`MISSING`], and only a delete is done.
+        AfterGone::Create => Settled::Create,
+        AfterGone::Missing => Settled::Missing,
+        // So is a delete that may not look an unbound rule up (deployment
+        // 1.20), or whose rule state could not record again.
+        AfterGone::Done => Settled::Done,
+        AfterGone::Refused => {
+            // `after_gone` answers it only for a request with a refusal.
+            return Err(match request.recreate_refusal.clone() {
+                Some(refusal) => DeployError::rule(refusal),
+                None => missing(codes, request, Some(&request.rule_id)),
+            }
+            .with_partial(gone));
         }
-        None => None,
     };
-    match found {
-        Some(id) => Ok(after(gone, adopt(codes, request, id, &mut apply).await?)),
-        None if request.operation == Operation::Update => {
-            Ok(after(gone, created(apply(Target::Create).await?)?))
+    match step {
+        Settled::Adopt(id) => {
+            let done = adopt(codes, (tenant, request), id, &mut apply).await?;
+            Ok(after(gone, done))
         }
+        Settled::Create => Ok(after(gone, created(apply(Target::Create).await?)?)),
         // A deletion whose rule is gone and found nowhere else is done: the
         // binding is forgotten.
-        None if request.operation == Operation::Delete => Ok(gone),
+        Settled::Done => Ok(gone),
         // A disablement has nothing to disable: [`MISSING`], the stale
         // binding forgotten through the partial.
-        None => {
+        Settled::Missing => {
             let error = missing(codes, request, Some(&request.rule_id));
             let mut gone = gone;
             gone.remote_id = None;
@@ -452,6 +1000,7 @@ where
                 .push(DeployWarning::new(MISSING, error.failure.message.clone()));
             Err(error.with_partial(gone))
         }
+        Settled::Unknown(why) => Err(unknown(codes, request, Some(&request.rule_id), why)),
     }
 }
 
@@ -475,10 +1024,11 @@ fn created(sent: Sent) -> Result<DeployOutcome, DeployError> {
     }
 }
 
-/// *request*'s operation applied to the rule adopted under *id*.
+/// *request*'s operation applied to the rule adopted under *id*, which
+/// carries its marker.
 async fn adopt<Apply, Applied>(
     codes: &Codes,
-    request: &DeployRequest,
+    (tenant, request): (&str, &DeployRequest),
     id: String,
     apply: &mut Apply,
 ) -> Result<DeployOutcome, DeployError>
@@ -486,7 +1036,12 @@ where
     Apply: FnMut(Target) -> Applied,
     Applied: Future<Output = Result<Sent, DeployError>>,
 {
-    match apply(Target::Existing(id.clone())).await {
+    let found = Target::addressed(codes, (tenant, request), id.clone(), Identity::Proven);
+    let found = match found {
+        Ok(found) => found,
+        Err(kept) => return *kept,
+    };
+    match apply(found).await {
         Ok(Sent::Done(done)) => Ok(adopted(codes, &id, done)),
         Ok(Sent::Gone(_)) => Err(DeployError::rule(
             lookup_failed(

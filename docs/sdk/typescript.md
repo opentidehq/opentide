@@ -200,7 +200,7 @@ main()
 
 `connection.canceller()` returns a `Canceller` that stops every operation of the connection from elsewhere, a `SIGINT` handler or a timer: the running one, and every later one, rejects with `interrupted`, and a search it stops is stopped on the tenant where the API allows it (CrowdStrike).
 
-A platform that cannot do an operation rejects with `operation_unsupported`, never a faked result: CrowdStrike, HarfangLab and Sysdig cannot check a query live, and Sysdig runs no queries. A tenant that refuses a query rejects with `tenant_refused`, with the vendor's words in `detail`:
+A platform that cannot do an operation rejects with `operation_unsupported`, never a faked result: CrowdStrike, Sysdig and Bitdefender cannot check a query live, and Sysdig runs no queries. A tenant that refuses a query rejects with `tenant_refused`, with the vendor's words in `detail`:
 
 ```js
 const { Connection, Workspace } = require('@opentide/opentide')

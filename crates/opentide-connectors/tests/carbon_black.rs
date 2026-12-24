@@ -241,6 +241,12 @@ fn carbon_black_query_sends_the_documented_requests() {
         .iter()
         .map(|outcome| match outcome {
             Err(error @ ConnectorError::Refused { .. }) => error.text(),
+            // A 403 is the credential's role, not the query (#4777).
+            Err(ConnectorError::Authentication {
+                message,
+                status: Some(403),
+                ..
+            }) => message.clone(),
             other => panic!("{other:?}"),
         })
         .collect();
@@ -251,8 +257,7 @@ fn carbon_black_query_sends_the_documented_requests() {
              {\"query\":\"process_name:(cmd.exe\",\"sort\":null,\"time_range\":\
              {\"end\":\"2026-10-27T08:00:00.000Z\",\"start\":\"2026-10-26T08:00:00.000Z\"}}: \
              unbalanced parenthesis",
-            "Carbon Black Cloud refused the query on replayed: Carbon Black Cloud answered HTTP \
-             403 Forbidden to POST \
+            "Carbon Black Cloud answered HTTP 403 Forbidden to POST \
              https://cbc.invalid/api/investigate/v2/orgs/ORGKEY01/processes/search_jobs: \
              {\"error_code\": \"FORBIDDEN\", \"message\": \"Access denied to process search\"}",
         ]
@@ -768,10 +773,10 @@ fn carbon_black_a_report_left_unwatched_is_named_by_its_id() {
             error.text(),
             format!(
                 "Carbon Black created the report \"Carbon Black Lucene Rule\" (id report-1) but \
-                 could not add it to the watchlist opentide, nor delete it (Carbon Black Cloud \
-                 answered HTTP 500 Internal Server Error to DELETE {REPORT_1}: \
-                 {{\"message\": \"try later\"}}): delete the report report-1 in the console \
-                 before retriggering deployment: Carbon Black Cloud answered HTTP 400 Bad \
+                 did not confirm that the watchlist opentide lists it, and it could not be \
+                 deleted (Carbon Black Cloud answered HTTP 500 Internal Server Error to DELETE \
+                 {REPORT_1}: {{\"message\": \"try later\"}}). If the watchlist lists report \
+                 report-1, the next deploy uses it; if not, delete it in the console before retriggering deployment: Carbon Black Cloud answered HTTP 400 Bad \
                  Request to PUT {WATCHLIST_PUT}"
             )
         ),
@@ -802,10 +807,11 @@ fn carbon_black_a_token_refused_after_the_create_names_the_report_left() {
     assert_eq!(
         error.text(),
         format!(
-            "Carbon Black created the report \"Carbon Black Lucene Rule\" (id report-1) but could \
-             not add it to the watchlist opentide, nor delete it (Carbon Black Cloud answered \
-             HTTP 401 Unauthorized to DELETE {REPORT_1} (check the API ID and key)): delete the \
-             report report-1 in the console before retriggering deployment: Carbon Black Cloud \
+            "Carbon Black created the report \"Carbon Black Lucene Rule\" (id report-1) but did \
+             not confirm that the watchlist opentide lists it, and it could not be deleted \
+             (Carbon Black Cloud answered HTTP 401 Unauthorized to DELETE {REPORT_1} (check the \
+             API ID and key)). If the watchlist lists report report-1, the next deploy uses it; \
+             if not, delete it in the console before retriggering deployment: Carbon Black Cloud \
              answered HTTP 401 Unauthorized to PUT {WATCHLIST_PUT} (check the API ID and key)"
         )
     );
@@ -1697,4 +1703,51 @@ fn carbon_black_the_org_key_is_one_segment_of_the_path_it_is_asked_for_by() {
         "/threathunter/watchlistmgr/v3/orgs/a%2Fb%3Fc%23d/watchlists"
     );
     assert_eq!(received[0].url.query(), None);
+}
+
+/// The first rule's report with a member of another type can't be told from
+/// someone else's report: the rule fails and no second report is created.
+#[test]
+fn carbon_black_a_report_member_of_another_type_fails_the_rule_and_writes_nothing() {
+    type Change = fn(&mut serde_json::Value);
+    let changes: [Change; 4] = [
+        |held| held["title"] = serde_json::json!({"text": "x"}),
+        |held| held["iocs_v2"] = serde_json::json!({"items": []}),
+        |held| held["iocs_v2"][0] = serde_json::json!("x"),
+        |held| held["iocs_v2"][0]["id"] = serde_json::json!(7),
+    ];
+    for change in changes {
+        let mut held = first_rules_report();
+        change(&mut held);
+        let (tenant, outcome) = first_rule_over(lookup_of(&["report-1"], &[&held]));
+        assert_eq!(tenant.verify(), Vec::new());
+        let failed = outcome.unwrap_err();
+        assert!(
+            failed.failure.message.contains("so nothing was written"),
+            "{failed:?}"
+        );
+    }
+}
+
+/// A watchlist that lists an id that is no text is not written back: the id
+/// would be dropped from it.
+#[test]
+fn carbon_black_a_report_id_that_is_not_text_fails_the_rule_and_writes_nothing() {
+    let mut interactions = lookup_of(&["report-other"], &[]);
+    let Body::Text(listed) = &interactions[0].response.body else {
+        panic!("the watchlists' answer is text");
+    };
+    let mut listed: serde_json::Value = serde_json::from_str(listed).unwrap();
+    listed["results"][0]["report_ids"] = serde_json::json!(["report-other", 7]);
+    interactions[0].response.body = Body::Text(listed.to_string());
+    let (tenant, outcome) = first_rule_over(interactions);
+    assert_eq!(tenant.verify(), Vec::new());
+    let failed = outcome.unwrap_err();
+    assert!(
+        failed
+            .failure
+            .message
+            .contains("lists report ids that are not text"),
+        "{failed:?}"
+    );
 }

@@ -1,5 +1,0 @@
-- **A quick fix no longer breaks an ES|QL or EQL query** ([#4681](https://github.com/opentidehq/opentide/issues/4681)). The quick fix and `source.fixAll.opentide` wrote some suggestions over the text of their finding:
-  - `esql_metadata_id`: `METADATA` is added after the sources of `FROM`, and an existing `METADATA` clause keeps its fields
-  - `esql_parse_error`: the fix of an invalid escape replaces the whole string
-  - `esql_unavailable`: the space added after a command keeps the `)` that follows it
-  - `eql_literal_wildcard`: `like` replaces `==`. For `!=` the advice is now `not … like`, and neither `!=` nor `in` gets an edit

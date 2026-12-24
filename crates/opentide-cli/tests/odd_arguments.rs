@@ -15,29 +15,16 @@
     reason = "a test helper: an unreadable seed is a failure"
 )]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
+use cli::Cli;
 
-use opentide_cli::env::Env;
-use opentide_cli::{Host, run};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
-
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
 
 /// The folder a test's command lines run in.
 fn scratch() -> TempDir {
@@ -50,21 +37,8 @@ fn replay(data: &[u8], cwd: &Path) -> (i32, String) {
         .split(|b| *b == 0)
         .map(|part| String::from_utf8_lossy(part).into_owned())
         .collect();
-    let err = Buffer::default();
-    let host = Host {
-        version: "0.0.0".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: Arc::new(Mutex::new(err.clone())),
-        cwd: Some(cwd.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let mut out = Vec::new();
-    let env = Env::from_pairs(isolate::env());
-    let code = run(&argv, &env, &host, &mut out, &mut err.clone());
-    let stderr = String::from_utf8(err.0.lock().unwrap().clone()).unwrap();
-    (code, stderr)
+    let ran = Cli::at(cwd).run(&argv);
+    (ran.code, ran.stderr)
 }
 
 /// Set in the child [`with_stdin_closed`] starts: the test runs its body.

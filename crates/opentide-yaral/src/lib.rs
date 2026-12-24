@@ -137,7 +137,7 @@ impl Finding {
 
 pub use opentide_highlight::AnalyzeResult;
 
-/// The profile of `source`: a rule when it holds a `rule` declaration.
+/// The profile of `source`: a rule when it holds a `rule` declaration or starts with `rule`.
 pub fn infer_profile(source: &str) -> Profile {
     check::infer_profile(source)
 }

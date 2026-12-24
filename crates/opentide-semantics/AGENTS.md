@@ -2,7 +2,7 @@
 
 What a detection query means: the formal definition of the detection MIR (#4515, epic #4526),
 [`specs/mir.md`](https://github.com/opentidehq/specifications/blob/main/specs/mir.md), written as
-Verus `spec` functions. `opentide-mir` is proved against it, and other specifications state their
+Verus `spec` functions. The crate `opentide-mir` (#4515), which comes next, is proved against it, and other specifications state their
 theorems with its names. How proofs are written, run and reviewed:
 [`.agents/skills/verus/SKILL.md`](../../.agents/skills/verus/SKILL.md).
 
@@ -31,7 +31,10 @@ with it.
 | `sources`, `alerts_near`, `alerts_alike` | the same from a trace to its alerts: what a plan asks of the events of a source, `asks_source`; what each part of a rule makes of rows that are near; and `module_asks`, with the theorem that two traces that agree on it have the same `meaning` (`lemma_reads`) |
 | `followed` | what a plan asks of its sources one step at a time, so that a program finds it by going through each plan once |
 | `traced` | `lineage`, `decides` and `reads` as sets of what is taken of each source, and M6 of them (`reads_is_right`, `reads_is_all`, `lineage_is_right`, `decides_is_right`) |
-| `grammar`, `json`, `form`, `canonical` | the JSON a text writes, the module it is, its canonical form |
+| `grammar`, `json`, `form`, `canonical`, `ordered` | the JSON a text writes, the module it is, its canonical form and the order of names in it |
+| `defaults`, `address`, `explained` | defaults that are words, addresses as text, and whether a module says why its values are open |
+| `written`, `kept`, `still`, `alike`, `records`, `same` and the `same_*` modules | the theorems of the JSON form: what is written reads back (M2), a canonical form is its own and means the same module (M4) |
+| `spelled`, `stood` | what an evaluator is proved with: a term made of several parts as an equation over them, and that tied keys are one |
 
 ## Invariants
 

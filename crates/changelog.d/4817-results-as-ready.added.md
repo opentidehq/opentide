@@ -1,0 +1,3 @@
+#### `opentide-lsp`
+- **`workspace/diagnostic` in parts** ([#4817](https://github.com/opentidehq/opentide/issues/4817)): a pull with a `partialResultToken` is sent the reports of a large workspace as its files are ready, by `$/progress`, and is then answered with no items. A pull without a token has one answer, as before.
+- **`initializationOptions.holdWorkspaceDiagnostics`** ([#4817](https://github.com/opentidehq/opentide/issues/4817)): `opentide lsp` answers a workspace pull with a token only once there is something new, for a client that would pull again after every answer. Off by default. The WASI and browser builds answer at once.

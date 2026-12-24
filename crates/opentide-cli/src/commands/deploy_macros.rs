@@ -40,11 +40,12 @@ use opentide_workspace::splunk_macros::{self as file, Entry};
 use opentide_workspace::state::inflight::MacrosRecord;
 use opentide_workspace::{OsFs, Workspace};
 
+use super::deploy_order::after_needs;
 use crate::env::Env;
 use crate::json::Json;
 
 /// The platform macros deploy to.
-pub(crate) const PLATFORM: &str = "splunk";
+pub(crate) const PLATFORM: &str = opentide_schema::platforms::PlatformId::Splunk.as_str();
 
 /// The `kind` of a macro's row (splunk-macros-1.0, "Plan, dry run, and
 /// `--json`").
@@ -986,33 +987,16 @@ pub(crate) fn order(
 /// *items* with each one after the items whose identities *needs* names; a
 /// cycle is broken where it closes. Otherwise in the order given.
 fn after(items: Vec<Item>, needs: &dyn Fn(&Item) -> Vec<Identity>) -> Vec<Item> {
-    fn visit(
-        at: usize,
-        items: &[Item],
-        needs: &dyn Fn(&Item) -> Vec<Identity>,
-        state: &mut [u8],
-        out: &mut Vec<usize>,
-    ) {
-        // 0 not seen, 1 being visited (a cycle ends here), 2 emitted.
-        if state[at] != 0 {
-            return;
-        }
-        state[at] = 1;
-        for needed in needs(&items[at]) {
-            if let Some(other) = items.iter().position(|item| item.identity == needed) {
-                visit(other, items, needs, state, out);
-            }
-        }
-        state[at] = 2;
-        out.push(at);
-    }
-    let mut state = vec![0_u8; items.len()];
-    let mut out: Vec<usize> = Vec::with_capacity(items.len());
-    for at in 0..items.len() {
-        visit(at, &items, needs, &mut state, &mut out);
-    }
-    let mut slots: Vec<Option<Item>> = items.into_iter().map(Some).collect();
-    out.into_iter().filter_map(|at| slots[at].take()).collect()
+    let positions: Vec<Vec<usize>> = items
+        .iter()
+        .map(|item| {
+            needs(item)
+                .iter()
+                .filter_map(|needed| items.iter().position(|other| other.identity == *needed))
+                .collect()
+        })
+        .collect();
+    after_needs(items, &positions)
 }
 
 /// What still calls the recorded macro *item* on its tenant, as far as the

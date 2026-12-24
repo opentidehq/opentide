@@ -82,8 +82,7 @@ CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
     # The fuzzing engine (#2761): a binary no other crate reads.
     "opentide-fuzz-engine": ("crates/opentide-fuzz-engine", []),
     "opentide-fuzz": ("crates/opentide-fuzz", []),
-    # The anchors (changes.ANCHORS), built with every pull request's crates,
-    # both verified (xtask/verus.toml), as in the real workspace: the
+    # Both verified (xtask/verus.toml), as in the real workspace: the
     # connectors read the workspace, which reads opentide-schema.
     "opentide-connectors": (
         "crates/opentide-connectors",
@@ -93,6 +92,8 @@ CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
         "crates/opentide-workspace",
         [("opentide-schema", None), ("opentide-spec", None)],
     ),
+    # Built with every shard (changes.ANCHOR): no code, no test.
+    "opentide-ci-anchor": ("crates/opentide-ci-anchor", []),
 }
 MEMBERS = sorted(CRATES)
 ABOVE_PARSE = {
@@ -112,7 +113,7 @@ ABOVE_PARSE = {
     "opentide-workspace",
     "xtask",
 }
-# Above opentide-kuery: nothing below opentide-connectors, the anchor.
+# Above opentide-kuery.
 ABOVE_KUERY = {
     "opentide-kuery",
     "opentide-analysis",
@@ -192,8 +193,9 @@ def plan(*paths: str) -> dict[str, str]:
 
 
 def shards(outputs: dict[str, str]) -> list[dict[str, str]]:
-    """`rust-tests`' matrix."""
-    return json.loads(outputs["shards"])
+    """`rust-tests`' jobs, in the order of its matrix."""
+    planned = json.loads(outputs["shards"])
+    return [{"name": name, **planned[name]} for name in json.loads(outputs["shard_names"])]
 
 
 def filters(outputs: dict[str, str]) -> str:
@@ -256,18 +258,34 @@ def test_a_crate_runs_itself_and_its_reverse_dependencies() -> None:
         "wiring",
     }
     assert filters(outputs).count("package(=") == len(ABOVE_PARSE)
-    # The anchors are built, so the third-party features resolve as on the
+    # The anchor is built, so the third-party features resolve as on the
     # push that saved the compiler cache; only the affected crates' tests run.
     outputs = plan("crates/opentide-kuery/src/lib.rs")
     assert set(outputs["crates"].split()) == ABOVE_KUERY
     for shard in shards(outputs):
         built = set(shard["packages"].replace("-p ", "").split())
-        assert built == set(shard["crates"].split()) | set(changes.ANCHORS)
+        assert built == set(shard["crates"].split()) | {changes.ANCHOR}
     assert "opentide-connectors" not in filters(outputs)
     assert "opentide-workspace" not in filters(outputs)
     assert filters(outputs).count("package(=") == len(ABOVE_KUERY)
     # A test-only dependency counts.
     assert "xtask" in plan("crates/opentide-schema/src/lib.rs")["crates"].split()
+
+
+def test_a_shard_builds_the_query_engines_as_the_workspace_does() -> None:
+    """opentide-cli asks opentide-analysis for `queries`; a shard without it must too, or it
+    compiles opentide-analysis, and all above it, apart from the push's."""
+    for shard in shards(plan("crates/opentide-parse/src/lib.rs")):
+        crates = set(shard["crates"].split())
+        assert ("opentide-ci-anchor/queries" in shard["features"]) == bool(
+            crates & set(changes.SHARD_FEATURES)
+        )
+        assert ("opentide/cli" in shard["features"]) == ("opentide" in crates)
+        # One argument, whatever it turns on.
+        assert shard["features"].count("--features") <= 1
+        assert shard["features"].count("opentide-ci-anchor/queries") <= 1
+    # The whole workspace has it from opentide-cli: a full run's argument is the facade's alone.
+    assert "opentide-ci-anchor" not in changes.features(MEMBERS)
 
 
 @pytest.mark.parametrize(
@@ -441,7 +459,8 @@ def test_the_wheel_roots_are_the_real_workspace_packages() -> None:
 )
 def test_shared_configuration_and_unknown_paths_mark_everything(path: str) -> None:
     outputs = plan(path)
-    assert {c for shard in shards(outputs) for c in shard["crates"].split()} == set(CRATES)
+    tested = {c for shard in shards(outputs) for c in shard["crates"].split()}
+    assert tested == set(CRATES) - {changes.ANCHOR}
     expected = {"rust", "python", "node", "wasm", "ts_packages", "docs", "deny", "facade"}
     assert expected <= on(outputs)
 
@@ -518,8 +537,8 @@ def test_the_nightlys_features_are_a_full_runs() -> None:
     """nightly.yml's engine tests build with what a push's `build` builds with."""
     full: Any = changes.plan_run({"EVENT": "push"}, metadata())
     dirs, _ = changes.workspace_graph(metadata())
-    (shard,) = json.loads(full.outputs(dirs)["shards"])
-    assert changes.all_features(metadata()) == shard["features"]
+    build = shards(full.outputs(dirs))[0]
+    assert changes.all_features(metadata()) == build["features"]
 
 
 @pytest.mark.parametrize(
@@ -531,7 +550,7 @@ def test_the_nightlys_features_are_a_full_runs() -> None:
         ("src/opentide/_native/models.pyi", {"stubs"}),
         ("xtask/src/stubs.rs", {"stubs", "wiring"}),
         ("src/opentide/data/pins/specifications.toml", {"vocab"}),
-        ("data/specifications.lock.json", {"vocab"}),
+        ("data/specifications.lock.json", {"vocab", "fields"}),
         ("xtask/src/vocab/sync.rs", {"vocab", "wiring"}),
         ("crates/opentide-schema/src/objects/tide.rs", {"fields", "stubs", "verify", "wiring"}),
         ("xtask/src/spec_fields.rs", {"fields", "wiring"}),
@@ -574,13 +593,14 @@ def test_the_nightlys_features_are_a_full_runs() -> None:
         ("src/opentide/_native/__init__.pyi", {"wiring", "stubs"}),
         ("tests/bench/instructions.toml", {"wiring"}),
         # The tables that hold a fuzz floor: the floors-only-rise step (#2891).
-        ("xtask/coverage.toml", {"wiring"}),
-        ("xtask/fuzz.toml", {"wiring"}),
+        ("xtask/coverage.toml", set()),
         ("scripts/engine/oracles/README.md", {"wiring"}),
         ("highlights/generated/kql.tmLanguage.json", {"wiring"}),
         ("docs/engine/LANGUAGE.md", {"wiring", "website"}),
         # The pages that restate the platform registry (platform_docs).
         ("AGENTS.md", {"wiring"}),
+        ("docs/cli/deploy.md", {"wiring", "website"}),
+        ("docs/cli/diagnostics.md", {"wiring", "website"}),
         ("docs/cli/new.md", {"wiring", "website"}),
         ("docs/cli/query.md", {"wiring", "website"}),
         ("docs/cli/setup.md", {"wiring", "website"}),
@@ -784,6 +804,25 @@ def test_a_budgets_only_change_runs_the_throughput_gate_and_the_wiring_test_alon
     outputs = plan("tests/bench/instructions.toml")
     assert on(outputs) == {"throughput", "wiring"}
     assert outputs["crates"] == ""
+    (shard,) = shards(outputs)
+    assert shard["crates"] == "xtask"
+    assert shard["filter"].startswith("binary_id(/^xtask::(")
+
+
+def test_the_wiring_tests_have_a_shard_of_their_own_only_when_xtask_is_not_tested() -> None:
+    # A page the platform tables are in: those tests, and no Rust job.
+    outputs = plan("docs/cli/new.md")
+    assert on(outputs) == {"docs", "website", "wiring"}
+    assert [shard["crates"] for shard in shards(outputs)] == ["xtask"]
+    # A crate xtask does not depend on: its own shard, and theirs.
+    outputs = plan("crates/opentide-fuzz-engine/src/engine.rs")
+    assert [s["name"] for s in shards(outputs)] == ["1/2", "2/2"]
+    assert [s["crates"] for s in shards(outputs)] == ["opentide-fuzz-engine", "xtask"]
+    assert all(name in shards(outputs)[1]["filter"] for name in changes.WIRING_TESTS)
+    # xtask affected: all its tests run, in one shard.
+    outputs = plan("crates/opentide-schema/src/lib.rs")
+    assert sum("xtask" in shard["crates"].split() for shard in shards(outputs)) == 1
+    assert "binary_id" not in filters(outputs)
 
 
 @pytest.mark.parametrize(
@@ -837,16 +876,33 @@ def test_a_lock_outside_the_workspace_that_deny_reads_runs_deny(path: str) -> No
     assert plan(path)["deny"] == "true"
 
 
-def test_a_push_tests_the_whole_workspace_in_one_job_under_the_ci_profile() -> None:
-    """A push saves the compiler cache the pull requests' shards restore, from one build of
-    the whole workspace, and runs the slow tests the `pr` profile leaves out."""
+def test_a_push_builds_the_workspace_once_and_tests_it_in_shards_under_the_ci_profile() -> None:
+    """The first job (the one that saves the compiler cache, ci.yml) builds the whole workspace,
+    which the other runs' shards restore, and tests nothing; the shards test every crate, with
+    the slow tests the `pr` profile leaves out."""
     full: Any = changes.plan_run({"EVENT": "push"}, metadata())
     dirs, _ = changes.workspace_graph(metadata())
     outputs = full.outputs(dirs)
-    (shard,) = shards(outputs)
-    assert shard["packages"] == "--workspace"
-    assert shard["filter"] == "all()"
+    build, *tested = shards(outputs)
+    assert build["packages"] == "--workspace"
+    assert build["crates"] == build["filter"] == ""
+    crates = [crate for shard in tested for crate in shard["crates"].split()]
+    assert sorted(crates) == sorted(set(MEMBERS) - {changes.ANCHOR})
+    assert [shard["name"] for shard in tested] == [f"{i}/5" for i in range(1, 6)]
+    assert all(shard["filter"] for shard in tested)
     assert outputs["profile"] == "ci"
+
+
+def test_a_pushs_shards_are_balanced_with_the_slow_tests(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(changes, "SHARDS", 2)
+    monkeypatch.setattr(changes, "WEIGHTS", dict.fromkeys(MEMBERS, 1.0))
+    monkeypatch.setattr(
+        changes, "PUSH_WEIGHTS", {**dict.fromkeys(MEMBERS, 0.1), "opentide-fuzz": 9.0}
+    )
+    dirs, _ = changes.workspace_graph(metadata())
+    full: Any = changes.plan_run({"EVENT": "push"}, metadata())
+    assert "opentide-fuzz" in [shard["crates"] for shard in full.shards(sorted(dirs))]
+    assert "opentide-fuzz" not in [s["crates"] for s in shards(plan("Cargo.lock"))]
 
 
 def test_a_pull_request_runs_the_pr_profile() -> None:
@@ -856,7 +912,9 @@ def test_a_pull_request_runs_the_pr_profile() -> None:
 def test_every_affected_crate_is_tested_in_exactly_one_shard() -> None:
     outputs = plan("Cargo.lock")
     tested_crates = [c for shard in shards(outputs) for c in shard["crates"].split()]
-    assert sorted(tested_crates) == sorted(CRATES)
+    # The anchor has no test: every shard builds it, and none is its own.
+    assert sorted(tested_crates) == sorted(set(CRATES) - {changes.ANCHOR})
+    assert shards(plan("crates/opentide-ci-anchor/src/lib.rs"))[0]["crates"] == "xtask"
     assert len(shards(outputs)) == min(changes.SHARDS, len(CRATES))
     for index, shard in enumerate(shards(outputs), 1):
         assert shard["name"] == f"{index}/{len(shards(outputs))}"
@@ -900,7 +958,7 @@ def test_the_shard_weights_name_only_workspace_crates() -> None:
         for line in manifest.read_text(encoding="utf-8").splitlines()[:5]
         if line.startswith("name = ")
     }
-    assert set(changes.WEIGHTS) <= members
+    assert set(changes.WEIGHTS) | set(changes.PUSH_WEIGHTS) <= members
 
 
 def test_the_verusfmt_installer_and_the_pin_run_the_engine_lint() -> None:

@@ -7,6 +7,7 @@
 //! succeed (`lemma_fuel_bound`), and once one fails every later one fails
 //! (`lemma_stalled_stays`), so the parser reports end of input from then on.
 
+use std::cell::Cell;
 use vstd::prelude::*;
 
 /// The fuel guard's state: look-ups left before the parser stops, what
@@ -81,6 +82,59 @@ impl Fuel {
     }
 }
 
+/// The [`Fuel`] a parser burns: its look-ups take `&self`, so it sits in a
+/// `Cell`, which the proofs cannot see into. They know one fact of it,
+/// `stalls`: whether this parse ever runs out, now or later. Trusted: a
+/// look-up fails only in a parse that does, and [`Tank::end`], which takes the
+/// tank so that nothing burns after it, says which it was
+/// (docs/internal/proofs.md).
+#[verus_verify(external_body)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug)]
+pub(crate) struct Tank(Cell<Fuel>);
+
+#[verus_verify]
+impl Tank {
+    /// A full tank of `full` look-ups.
+    #[verus_verify(external_body)]
+    pub(crate) fn new(full: u32) -> Self {
+        Self(Cell::new(Fuel::new(full)))
+    }
+
+    /// One look-up's fuel ([`Fuel::look`]): `false` once it has run out, and
+    /// on every look-up after.
+    #[inline]
+    #[verus_verify(external_body)]
+    #[verus_spec(r => ensures !r ==> self.stalls())]
+    pub(crate) fn look(&self) -> bool {
+        let (fuel, found) = self.0.get().look();
+        self.0.set(fuel);
+        found
+    }
+
+    /// A token consumed ([`Fuel::progress`]).
+    #[inline]
+    #[verus_verify(external_body)]
+    pub(crate) fn progress(&self) {
+        self.0.set(self.0.get().progress());
+    }
+
+    /// Whether it has run out so far.
+    #[inline]
+    #[verus_verify(external_body)]
+    #[verus_spec(r => ensures r ==> self.stalls())]
+    pub(crate) fn stalled(&self) -> bool {
+        self.0.get().stalled()
+    }
+
+    /// Whether it ran out, once the parse is over.
+    #[verus_verify(external_body)]
+    #[verus_spec(r => ensures r == self.stalls())]
+    pub(crate) fn end(self) -> bool {
+        self.stalled()
+    }
+}
+
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
@@ -102,6 +156,11 @@ pub(crate) ghost struct Burn {
     pub(crate) tokens: nat,
     /// Look-ups that found fuel.
     pub(crate) looks: nat,
+}
+
+impl Tank {
+    /// Whether the parse that burns this tank runs out of fuel, at any time.
+    pub(crate) uninterp spec fn stalls(&self) -> bool;
 }
 
 impl Fuel {

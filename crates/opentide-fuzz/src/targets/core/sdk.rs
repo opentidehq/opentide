@@ -8,7 +8,7 @@
 
 use arbitrary::{Result, Unstructured};
 use opentide::validate::QueriesMode;
-use opentide::{LintOptions, ValidateOptions, Workspace};
+use opentide::{LintOptions, ValidateOptions, Validation, Workspace};
 
 use crate::oracles;
 
@@ -172,6 +172,35 @@ fn files_within(u: &mut Unstructured<'_>, max: usize) -> Result<(&'static str, V
     Ok((root, files))
 }
 
+/// A run with the default options, which refuse nothing and are not strict,
+/// passes (exit code 0) exactly when it found no error, and an error is
+/// always told by a check that says `failed`. `validate` gives each error to
+/// a check by lists of codes, so a new code that no list holds would fail the
+/// run while every check says `passed`.
+fn verdict_told(validation: &Validation) {
+    let issues: Vec<&str> = validation
+        .report
+        .issues
+        .iter()
+        .map(|issue| issue.code.as_str())
+        .collect();
+    assert_eq!(
+        validation.exit_code() == 0,
+        issues.is_empty(),
+        "exit {} with the errors {issues:?}",
+        validation.exit_code()
+    );
+    assert_eq!(
+        validation
+            .checks
+            .iter()
+            .any(|(_, status)| *status == "failed"),
+        !issues.is_empty(),
+        "the errors {issues:?} with the checks {:?}",
+        validation.checks
+    );
+}
+
 pub fn run(u: &mut Unstructured<'_>) -> Result<()> {
     let (root, files) = drawn_files(u)?;
     let queries = u.arbitrary::<bool>()?;
@@ -204,6 +233,7 @@ pub fn run(u: &mut Unstructured<'_>) -> Result<()> {
     for issue in &validation.report.issues {
         assert!(!issue.code.is_empty(), "{issue:?}");
     }
+    verdict_told(&validation);
     // The same workspace, the same findings: asked a second time on a
     // sample of inputs.
     let key: Vec<u8> = files
@@ -250,6 +280,42 @@ mod tests {
             assert!(u.len() < bytes.len() - 2, "{first}: little was read");
         }
     }
+
+    /// What `validate` says of a workspace with one rule that is no YAML.
+    fn a_failed_run() -> Validation {
+        let files = vec![("objects/rules/rule-0001.yaml".to_owned(), b"a: [".to_vec())];
+        let run = Workspace::from_files("/ws", files)
+            .expect("a workspace")
+            .validate(&ValidateOptions::default());
+        assert!(!run.report.issues.is_empty());
+        run
+    }
+
+    #[test]
+    fn the_verdict_of_a_run_is_told_by_its_checks() {
+        verdict_told(&a_failed_run());
+        let empty = Workspace::from_files("/ws", Vec::<File>::new()).expect("a workspace");
+        verdict_told(&empty.validate(&ValidateOptions::default()));
+    }
+
+    #[test]
+    #[should_panic(expected = "with the checks")]
+    fn an_error_that_no_check_tells_fails_the_target() {
+        let mut run = a_failed_run();
+        for (_, status) in &mut run.checks {
+            *status = "passed";
+        }
+        verdict_told(&run);
+    }
+
+    #[test]
+    #[should_panic(expected = "exit 0 with the errors")]
+    fn an_error_that_exits_0_fails_the_target() {
+        let mut run = a_failed_run();
+        run.failed = false;
+        verdict_told(&run);
+    }
+
     #[test]
     fn the_size_of_a_workspace_is_a_few_kilobytes() {
         assert_eq!(MAX_BYTES, 24_576);

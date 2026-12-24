@@ -1,2 +1,0 @@
-- **An Elastic hunt names its query language: `response.procedure.searches[].language`** ([#4490](https://github.com/opentidehq/opentide/issues/4490)). With `system: elastic` it is `kuery`, `lucene`, `eql` or `esql`, and `opentide validate`, `validate query` and the editor check the query in that language. Through 1.4 the field, which `rule::1.0` and `rule::1.1` specify, was refused as unknown. Generated rule pages show the language too.
-  - `search_language`: `language` with any other `system`, or a value that is not one of the four

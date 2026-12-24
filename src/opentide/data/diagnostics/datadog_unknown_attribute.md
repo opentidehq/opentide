@@ -8,7 +8,7 @@ A bare key (`host`, `service`, `env:prod`) searches a reserved attribute or a ta
 
 ## Example
 
-```text
+```datadog
 evt.name:ConsoleLogin
 ```
 

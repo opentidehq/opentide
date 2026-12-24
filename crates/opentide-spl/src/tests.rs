@@ -1,7 +1,7 @@
 use super::*;
 use crate::assist::*;
 use crate::catalog::*;
-use opentide_core::{Diagnostic, codes};
+use opentide_core::{CompletionKind, Diagnostic, codes};
 use serde::Deserialize;
 
 fn commands_toml() -> &'static str {
@@ -307,7 +307,7 @@ fn completions_after_pipe_include_catalog_commands() {
     let items = completions("index=main | ", 14);
     assert!(items.iter().any(|i| i.label == "stats"));
     assert!(items.iter().any(|i| i.label == "timechart"));
-    assert!(items.iter().any(|i| i.kind == "command"));
+    assert!(items.iter().any(|i| i.kind == CompletionKind::Command));
 }
 
 #[test]

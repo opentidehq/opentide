@@ -47,6 +47,7 @@ pub fn paren_pairs(source: &str) -> Vec<(usize, usize)> {
     cst::paren_pairs(source)
 }
 
+use opentide_core::platform::PlatformId;
 use opentide_core::{Diagnostic, LineIndex, Range, Severity, codes};
 use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans};
 use yara_x_parser::Parser;
@@ -64,8 +65,8 @@ pub enum Dialect {
 impl Dialect {
     pub fn key(self) -> &'static str {
         match self {
-            Dialect::Harfanglab => "harfanglab",
-            Dialect::Bitdefender => "bitdefender",
+            Dialect::Harfanglab => PlatformId::Harfanglab.as_str(),
+            Dialect::Bitdefender => PlatformId::Bitdefender.as_str(),
         }
     }
 
@@ -78,10 +79,21 @@ impl Dialect {
 
     /// The dialect of a Tide platform block, by its key under `configurations`.
     pub fn for_platform(platform: &str) -> Option<Self> {
-        match platform {
-            "harfanglab" => Some(Dialect::Harfanglab),
-            "bitdefender" => Some(Dialect::Bitdefender),
-            _ => None,
+        match PlatformId::parse(platform)? {
+            PlatformId::Harfanglab => Some(Dialect::Harfanglab),
+            PlatformId::Bitdefender => Some(Dialect::Bitdefender),
+            PlatformId::Sentinel
+            | PlatformId::MicrosoftDefender
+            | PlatformId::Splunk
+            | PlatformId::SentinelOne
+            | PlatformId::Crowdstrike
+            | PlatformId::CarbonBlackCloud
+            | PlatformId::Elastic
+            | PlatformId::Sysdig
+            | PlatformId::Graylog
+            | PlatformId::Exabeam
+            | PlatformId::GoogleSecops
+            | PlatformId::Datadog => None,
         }
     }
 }
@@ -346,6 +358,7 @@ fn diagnostics_of(source: &str, ctx: &Context, ast: &AST<'_>) -> Vec<Diagnostic>
             suggestion: None,
             object_uuid: None,
             object_type: None,
+            undeclared: None,
         })
         .collect()
 }

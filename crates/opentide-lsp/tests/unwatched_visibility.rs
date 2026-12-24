@@ -13,83 +13,25 @@
 )]
 
 mod common;
+#[path = "common/session.rs"]
+mod session;
 
 use common::{Scratch, file_uri, repo_root};
-use opentide_lsp::MessageSession;
-use serde_json::{Value, json};
+use session::{Capabilities, Client};
 use std::path::Path;
 
-/// A session of a client that pulls and watches nothing.
-struct Client {
-    session: MessageSession,
-    next_id: u64,
+/// A server on `root` whose client pulls and watches nothing.
+fn start(root: &Path) -> Client {
+    Client::start(root, Capabilities::PULL)
 }
 
-impl Client {
-    fn start(root: &Path) -> Self {
-        let mut client = Self {
-            session: MessageSession::new(),
-            next_id: 1,
-        };
-        client.request(
-            "initialize",
-            json!({
-                "processId": null,
-                "rootUri": file_uri(root),
-                "capabilities": {
-                    "textDocument": { "diagnostic": { "dynamicRegistration": false } },
-                    "workspace": { "diagnostics": { "refreshSupport": true } },
-                },
-            }),
-        );
-        client.notify("initialized", json!({}));
-        // The field catalogs are generated on a thread of their own, and an
-        // analysis made before they arrive differs from one made after
-        // (#2164): the debug build answers this once they have.
-        client.request("opentide/__catalogs", json!({}));
-        client
-    }
-
-    fn send(&mut self, message: &Value) -> Vec<Value> {
-        self.session
-            .handle(&message.to_string())
-            .iter()
-            .map(|text| serde_json::from_str(text).unwrap())
-            .collect()
-    }
-
-    fn notify(&mut self, method: &str, params: Value) {
-        self.send(&json!({ "jsonrpc": "2.0", "method": method, "params": params }));
-    }
-
-    fn request(&mut self, method: &str, params: Value) -> Value {
-        let id = self.next_id;
-        self.next_id += 1;
-        let replies =
-            self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
-        let reply = replies
-            .into_iter()
-            .find(|m| m["id"] == id && m.get("method").is_none())
-            .unwrap_or_else(|| panic!("{method}: no answer"));
-        reply["result"].clone()
-    }
-
-    /// The codes a workspace pull reports for the file at `uri`.
-    fn workspace_codes(&mut self, uri: &str) -> Vec<String> {
-        let report = self.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
-        let item = report["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|item| item["uri"] == uri)
-            .unwrap_or_else(|| panic!("no report for {uri}: {report}"));
-        item["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|d| d["code"].as_str().map(str::to_owned))
-            .collect()
-    }
+/// The codes a workspace pull reports for the file at `uri`.
+fn workspace_codes(client: &mut Client, uri: &str) -> Vec<String> {
+    client
+        .workspace_diagnostics(uri)
+        .iter()
+        .filter_map(|d| d["code"].as_str().map(str::to_owned))
+        .collect()
 }
 
 /// The rule of the fixtures reads `SecurityEvent`.
@@ -109,9 +51,9 @@ fn a_visibility_toml_written_while_the_server_runs_declares_its_tables_with_no_w
     std::fs::write(&file, rule()).unwrap();
     let uri = file_uri(&file);
 
-    let mut client = Client::start(root);
+    let mut client = start(root);
     // Nothing is declared: every table may be read.
-    let before = client.workspace_codes(&uri);
+    let before = workspace_codes(&mut client, &uri);
     assert!(
         !before.contains(&"kql_table_not_declared".to_owned()),
         "{before:?}"
@@ -123,7 +65,7 @@ fn a_visibility_toml_written_while_the_server_runs_declares_its_tables_with_no_w
         "[[logsources]]\nname = \"Other_CL\"\ndescription = \"Other\"\nsystem = \"sentinel\"\n",
     )
     .unwrap();
-    let after = client.workspace_codes(&uri);
+    let after = workspace_codes(&mut client, &uri);
     assert!(
         after.contains(&"kql_table_not_declared".to_owned()),
         "{after:?}"
@@ -131,7 +73,7 @@ fn a_visibility_toml_written_while_the_server_runs_declares_its_tables_with_no_w
 
     // Deleted again, it declares nothing.
     std::fs::remove_file(root.join(".opentide/configurations/visibility.toml")).unwrap();
-    let removed = client.workspace_codes(&uri);
+    let removed = workspace_codes(&mut client, &uri);
     assert!(
         !removed.contains(&"kql_table_not_declared".to_owned()),
         "{removed:?}"

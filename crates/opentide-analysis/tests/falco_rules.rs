@@ -139,7 +139,7 @@ fn every_converted_rule_is_clean() {
             "{path}: the condition is not checked"
         );
         for q in &falco {
-            assert_eq!(q.platform, "sysdig");
+            assert_eq!(q.platform.as_str(), "sysdig");
             assert!(
                 q.diagnostics.is_empty(),
                 "{path} {}: {:?}",
@@ -809,7 +809,7 @@ fn hover_and_completion_read_the_hosts_snapshots() {
     let macros = |host: &dyn opentide_analysis::WorkspaceHost| -> Vec<String> {
         opentide_analysis::completions(host, LanguageId::TideYaml, &typed, end)
             .into_iter()
-            .filter(|item| item.kind == "macro")
+            .filter(|item| item.kind == opentide_core::CompletionKind::Macro)
             .map(|item| item.label)
             .collect()
     };
@@ -869,7 +869,7 @@ fn hover_and_completion_read_the_hosts_definitions() {
     let macros: Vec<String> =
         opentide_analysis::completions(&host, LanguageId::TideYaml, &typed, end)
             .into_iter()
-            .filter(|item| item.kind == "macro")
+            .filter(|item| item.kind == opentide_core::CompletionKind::Macro)
             .map(|item| item.label)
             .collect();
     assert_eq!(macros, ["ws_macro"]);

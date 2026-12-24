@@ -1,1 +1,0 @@
-- **Deploy finds an `opentide: <uuid>` marker that follows a lone carriage return** ([#4262](https://github.com/opentidehq/opentide/issues/4262)). A rule whose description ended its lines with `\r` alone was not recognised as opentide's: deploy did not adopt it, and `opentide deploy retire-staging` left it.

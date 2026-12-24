@@ -6,7 +6,9 @@ use crate::check::{command_name, display_name, element_text, keyword_span, named
 use crate::syntax::SyntaxKind as K;
 use crate::version::{self, Availability};
 use crate::{SyntaxNode, cut, tree};
-use opentide_core::{CompletionItem, ParameterInformation, SignatureHelp, SignatureInformation};
+use opentide_core::{
+    CompletionItem, CompletionKind, ParameterInformation, SignatureHelp, SignatureInformation,
+};
 use rowan::NodeOrToken;
 
 /// `METADATA` fields an `esql` rule can request. Hover text only.
@@ -234,7 +236,7 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
                 }
             })
             .map(|c| {
-                CompletionItem::new(display_name(&c.name), "command")
+                CompletionItem::new(display_name(&c.name), CompletionKind::Command)
                     .with_detail(c.syntax.lines().next().unwrap_or("").to_string())
                     .with_docs(command_hover(c))
             })
@@ -250,10 +252,10 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
         if lower.split_whitespace().any(|w| w == "metadata") {
             return METADATA_FIELDS
                 .iter()
-                .map(|(n, d)| CompletionItem::new(*n, "property").with_docs(*d))
+                .map(|(n, d)| CompletionItem::new(*n, CompletionKind::Property).with_docs(*d))
                 .collect();
         }
-        return vec![CompletionItem::new("METADATA", "keyword").with_docs(
+        return vec![CompletionItem::new("METADATA", CompletionKind::Keyword).with_docs(
             "Request metadata fields. Non-aggregating Elastic Security rules need `METADATA _id`.",
         )];
     }
@@ -267,16 +269,16 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
                 || matches!(command.as_str(), "stats" | "inline" | "inlinestats")
         })
         .map(|f| {
-            CompletionItem::new(f.name.to_ascii_uppercase(), "function")
+            CompletionItem::new(f.name.to_ascii_uppercase(), CompletionKind::Function)
                 .with_detail(f.signature.clone())
                 .with_docs(function_hover(f))
         })
         .collect();
     for kw in clause_keywords(&command) {
-        items.push(CompletionItem::new(*kw, "keyword"));
+        items.push(CompletionItem::new(*kw, CompletionKind::Keyword));
     }
     for name in columns_in(source) {
-        items.push(CompletionItem::new(name, "property"));
+        items.push(CompletionItem::new(name, CompletionKind::Property));
     }
     items
 }

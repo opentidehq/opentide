@@ -2,7 +2,7 @@
 //!
 //! A platform is a [`Platform`]: its identifier and the capabilities it has,
 //! each a trait of its own, so a platform that cannot validate a query live
-//! (CrowdStrike, HarfangLab, Sysdig) has no [`LiveValidator`] rather than
+//! (CrowdStrike, Bitdefender, Sysdig) has no [`LiveValidator`] rather than
 //! one that pretends. Every operation takes a [`TenantContext`] (the tenant,
 //! its client, the run's cancellation) and returns a [`ConnectorError`] on
 //! failure. The methods return boxed futures so a registry holds platforms
@@ -20,7 +20,14 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::encode_utf8;
 
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity, Refusal};
+
+use crate::deploy::outcome::IdChange;
 use crate::error::ConnectorError;
 use crate::{HttpClient, Tenant};
 
@@ -39,6 +46,7 @@ pub struct TenantContext<'a> {
 }
 
 /// What a deploy does to one rule on one tenant.
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
     /// The rule is new there.
@@ -143,6 +151,15 @@ pub enum RenameCleanup {
         own: Option<String>,
         /// How the two tenants stand to each other, as the warning says it.
         shared: String,
+    },
+    /// Every earlier name but *name*, the copy that an open pull or merge
+    /// request staged: a run that persists state retires the rule, and
+    /// production's saved search has another name (#4794).
+    Except {
+        /// The name the inflight id record binds for *holder*.
+        name: String,
+        /// The open pull or merge request.
+        holder: String,
     },
 }
 
@@ -255,6 +272,13 @@ pub struct DeployRequest {
     /// the policies recorded that it no longer wants (deployment-state, "An id
     /// taken back", #4702). Empty on any other platform.
     pub rules_displaced: Vec<(String, opentide_workspace::state::sysdig::Recorded)>,
+    /// What deployment state knows of the policies this Sysdig rule was put
+    /// in beyond its binding, by the rule's id on the tenant: the rule its
+    /// inflight id record binds, lists, or names under `joined` (sysdig-1.1,
+    /// Reconcile). Whichever of them the deploy ends up with is in those
+    /// policies, so they count as recorded for it. Empty on any other
+    /// platform.
+    pub policies_known: Vec<(String, opentide_workspace::state::sysdig::Recorded)>,
     /// Whether a delete whose recorded rule the tenant answers gone is done
     /// there, without the lookup by marker row 3b makes otherwise
     /// ([`crate::deploy::adopt`]): `opentide deploy` sets it on a run that
@@ -273,8 +297,15 @@ pub struct DeployRequest {
     /// With [`DeployRequest::keep_bound`]: the id the shard binds on this
     /// tenant, the rule row 3c keeps (deployment-state, Deploy decisions).
     /// A binding the run read from the shard is that rule; one it read from
-    /// the inflight id record is the change's own. `None` when not known.
+    /// the inflight id record is the change's own. While production's binding
+    /// is not written to the shard, the Sysdig rule that may be production's.
+    /// `None` when not known: any rule found may then be the one to keep.
     pub shard_bound: Option<String>,
+    /// With [`DeployRequest::keep_bound`]: no shard binds the rule, though
+    /// production may deploy it, so [`DeployRequest::shard_bound`] is read
+    /// from the inflight id record: the rule its binding `replaces`, else the
+    /// one it binds.
+    pub shard_unwritten: bool,
     /// With [`DeployRequest::keep_bound`]: the id of the Sysdig rule that the
     /// shard's binding still `replaces`: until production finishes, any
     /// earlier rule may be the one that runs, so the run retires none.
@@ -294,6 +325,13 @@ pub struct DeployRequest {
     /// in a message (`#41`): a rule of this change they also hold is theirs
     /// too, and is not retired (sysdig-1.1 1.28). Empty when none.
     pub shared_with: Vec<String>,
+    /// What the run knows of the rule on this tenant, for any delete the
+    /// deployer sends for the request, one inside an update included (#4756):
+    /// a rename, a change of type, a report the rule moved out of.
+    /// [`Clearance::permit`] decides each. `None` for a caller with no
+    /// workspace to read it from (the SDK, a plugin's): it answers for the
+    /// deletes it asks, as [`Clearance::by_caller`] says.
+    pub clearance: Option<Clearance>,
     /// What [`Deployer::begin`] returned for the tenant: a platform that
     /// read something of the tenant once (Graylog's version) uses it instead
     /// of reading it again. None when the caller did not begin the tenant.
@@ -324,12 +362,15 @@ impl DeployRequest {
             tunings_bound: Vec::new(),
             tunings_listed: Vec::new(),
             rules_displaced: Vec::new(),
+            policies_known: Vec::new(),
             keep_bound: None,
             shard_bound: None,
+            shard_unwritten: false,
             shard_replaces: None,
             rename_cleanup: RenameCleanup::All,
             record_bound: None,
             shared_with: Vec::new(),
+            clearance: None,
             state: TenantState::none(),
         }
     }
@@ -387,6 +428,17 @@ impl DeployRequest {
         self
     }
 
+    /// The same request with what deployment state knows of the policies its
+    /// rule is in ([`DeployRequest::policies_known`]).
+    #[must_use]
+    pub fn with_policies_known(
+        mut self,
+        rules: Vec<(String, opentide_workspace::state::sysdig::Recorded)>,
+    ) -> Self {
+        self.policies_known = rules;
+        self
+    }
+
     /// The same request, its [`DeployRequest::bound_elsewhere`] not known to
     /// be whole, for *why* ([`DeployRequest::bound_unknown`]).
     #[must_use]
@@ -419,6 +471,16 @@ impl DeployRequest {
         self
     }
 
+    /// The same request where no shard binds the rule, *id* being the one that
+    /// the inflight id record says may be production's
+    /// ([`DeployRequest::shard_unwritten`]).
+    #[must_use]
+    pub fn with_unwritten_bound(mut self, id: Option<String>) -> Self {
+        self.shard_bound = id;
+        self.shard_unwritten = true;
+        self
+    }
+
     /// The same request with the id of the rule that the shard's binding
     /// still replaces ([`DeployRequest::shard_replaces`]).
     #[must_use]
@@ -441,6 +503,21 @@ impl DeployRequest {
     pub fn with_shared_with(mut self, changes: Vec<String>) -> Self {
         self.shared_with = changes;
         self
+    }
+
+    /// The same request with what the run knows of the rule, which its
+    /// deletes are decided on ([`DeployRequest::clearance`]).
+    #[must_use]
+    pub fn with_clearance(mut self, clearance: Clearance) -> Self {
+        self.clearance = Some(clearance);
+        self
+    }
+
+    /// What the deletes of this request are decided on: its
+    /// [`clearance`](DeployRequest::clearance), else the caller's word.
+    pub(crate) fn cleared(&self) -> Clearance {
+        let clearance = self.clearance.clone();
+        clearance.unwrap_or_else(Clearance::by_caller)
     }
 
     /// The same request with the `body` of the create it falls back to
@@ -574,6 +651,8 @@ impl DeployRequest {
 /// [`DeployOutcome::new`] (and [`DeployOutcome::with_warnings`]).
 /// Two outcomes are equal when what a caller reads of them is: the
 /// crate's own `id_change` is not compared.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, Debug, Eq)]
 #[non_exhaustive]
 pub struct DeployOutcome {
@@ -612,6 +691,10 @@ pub struct DeployOutcome {
     /// binding the record then releases (sysdig-1.1 1.28, `remote_id` the
     /// shard's id). `false` for the other platforms.
     pub(crate) released: bool,
+    /// The policies such a take back put the shard's rule in, ended or
+    /// failed: the run cannot record them in the shard, so the inflight id
+    /// record lists them under `joined`. `None` for the other platforms.
+    pub(crate) sysdig_beside: Option<Box<opentide_workspace::state::sysdig::SysdigBinding>>,
 }
 
 /// Equal when what the SDK sees is equal: `id_change`, the crate's own
@@ -627,6 +710,7 @@ impl PartialEq for DeployOutcome {
             id_change: _,
             sysdig: _,
             released: _,
+            sysdig_beside: _,
         } = self;
         *remote_id == other.remote_id
             && *operation == other.operation
@@ -646,28 +730,9 @@ impl DeployOutcome {
             events: Vec::new(),
             id_change: None,
             sysdig: None,
+            sysdig_beside: None,
             released: false,
         }
-    }
-
-    /// Why the deploy wrote nothing although it did not fail: the warning of a
-    /// Sysdig rename that waits for the other open change its rule serves
-    /// (sysdig-1.1 1.29). `None` for any other deploy, one that took the
-    /// shard's rule back and left a shared one included.
-    #[must_use]
-    pub fn waits(&self) -> Option<&DeployWarning> {
-        let kept = matches!(self.id_change, Some(crate::deploy::outcome::IdChange::Keep));
-        self.warnings
-            .iter()
-            .find(|warning| kept && !self.released && warning.code == crate::sysdig::RULE_SHARED)
-    }
-
-    /// Whether the deploy left production's rule as it is and wrote nothing
-    /// ([`RULE_KEPT`](crate::sysdig::RULE_KEPT)).
-    pub(crate) fn kept(&self) -> bool {
-        self.events
-            .iter()
-            .any(|event| event.name == crate::sysdig::RULE_KEPT)
     }
 
     /// `operation` done by a by-id connector that says what it did to the
@@ -682,6 +747,14 @@ impl DeployOutcome {
             id_change: Some(change.clone()),
             ..Self::new(change.remote_id(rule_id), operation)
         }
+    }
+
+    /// What a run that took the shard's Sysdig rule back knows of it, for the
+    /// inflight record's `joined`: the policies it joined the rule to, and
+    /// those deployment state named that still hold it.
+    #[must_use]
+    pub fn sysdig_beside(&self) -> Option<&opentide_workspace::state::sysdig::SysdigBinding> {
+        self.sysdig_beside.as_deref()
     }
 
     /// The Sysdig binding the deploy leaves, which deployment state records
@@ -730,39 +803,328 @@ impl DeployOutcome {
         self.events = events;
         self
     }
+}
+
+#[verus_verify]
+impl DeployOutcome {
+    /// Why the deploy wrote nothing although it did not fail: the warning of a
+    /// Sysdig rename that waits for the other open change its rule serves
+    /// (sysdig-1.1 1.29). `None` for any other deploy, one that took the
+    /// shard's rule back and left a shared one included.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r is Some <==> waiting(*self),
+    )]
+    pub fn waits(&self) -> Option<&DeployWarning> {
+        if self.released || !matches!(self.id_change, Some(IdChange::Keep)) {
+            return None;
+        }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                !self.released,
+                self.id_change == Some(IdChange::Keep),
+                i <= self.warnings@.len(),
+                forall|j: int| 0 <= j < i ==> (#[trigger] self.warnings@[j]).code@ != RULE_SHARED@,
+            decreases self.warnings@.len() - i,
+        ))]
+        while i < self.warnings.len() {
+            if self.warnings[i].code.as_str() == RULE_SHARED {
+                return Some(&self.warnings[i]);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// Whether the deploy left production's rule as it is and wrote nothing
+    /// ([`RULE_KEPT`]).
+    #[verus_spec(r =>
+        ensures
+            r == raised(events_of(*self), RULE_KEPT@),
+    )]
+    pub(crate) fn kept(&self) -> bool {
+        raises(&self.events, RULE_KEPT)
+    }
 
     /// Whether the tenant already held the rule as the request has it, so
     /// nothing was written (its [`RULE_UNCHANGED`] event, #1711).
+    #[verus_spec(r =>
+        ensures
+            r == raised(events_of(*self), RULE_UNCHANGED@),
+    )]
     pub fn unchanged(&self) -> bool {
-        self.events.iter().any(|event| event.name == RULE_UNCHANGED)
+        raises(&self.events, RULE_UNCHANGED)
     }
 
     /// Whether a deletion found the rule gone from the tenant already (its
     /// [`RULE_GONE`] event): nothing was deleted. A recorded rule found gone
     /// whose marked copy was then adopted and acted on is not: the adopted
     /// rule was ([`DeployOutcome::adopted`]).
+    #[verus_spec(r =>
+        ensures
+            r == found_gone(events_of(*self)),
+    )]
     pub fn gone(&self) -> bool {
-        !self.adopted() && self.events.iter().any(|event| event.name == RULE_GONE)
+        raises(&self.events, RULE_GONE) && !self.adopted()
     }
 
     /// Whether the deploy acted on a rule it adopted by its marker (#4228):
     /// one of its events is `<platform>_rule_adopted`.
+    #[verus_spec(r =>
+        ensures
+            r == has_adoption(events_of(*self)),
+    )]
     pub fn adopted(&self) -> bool {
-        self.events
-            .iter()
-            .any(|event| event.name.ends_with(ADOPTED_SUFFIX))
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.events@.len(),
+                forall|j: int| 0 <= j < i ==> !adoption(#[trigger] self.events@[j]),
+            decreases self.events@.len() - i,
+        ))]
+        while i < self.events.len() {
+            if ends_with(self.events[i].name.as_str(), ADOPTED_SUFFIX) {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 }
 
+/// Whether one of *events* is named *name*.
+#[verus_spec(r =>
+    ensures
+        r == raised(events@, name@),
+)]
+fn raises(events: &[DeployEvent], name: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= events@.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] events@[j]).name@ != name@,
+        decreases events@.len() - i,
+    ))]
+    while i < events.len() {
+        if events[i].name.as_str() == name {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether *text* ends with *end*, byte for byte.
+#[verus_spec(r =>
+    ensures
+        r == ended_by(text.spec_bytes(), end.spec_bytes()),
+)]
+fn ends_with(text: &str, end: &str) -> bool {
+    let (bytes, tail) = (text.as_bytes(), end.as_bytes());
+    if bytes.len() < tail.len() {
+        return false;
+    }
+    let from = bytes.len() - tail.len();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            bytes@ == text.spec_bytes(),
+            tail@ == end.spec_bytes(),
+            i <= tail@.len(),
+            from + tail@.len() == bytes@.len() <= usize::MAX,
+            forall|j: int| 0 <= j < i ==> bytes@[from + j] == #[trigger] tail@[j],
+        decreases tail@.len() - i,
+    ))]
+    while i < tail.len() {
+        if bytes[from + i] != tail[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// What an outcome says, as its events and warnings do. Ghost only, erased from a normal build.
+verus! {
+
+/// Whether one of `events` is named `name`.
+pub open spec fn raised(events: Seq<DeployEvent>, name: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < events.len() && (#[trigger] events[i]).name@ == name
+}
+
+/// Whether `text` ends with `end`.
+pub open spec fn ended_by(text: Seq<u8>, end: Seq<u8>) -> bool {
+    &&& text.len() >= end.len()
+    &&& forall|j: int| 0 <= j < end.len() ==> text[text.len() - end.len() + j] == #[trigger] end[j]
+}
+
+/// Whether `event` says a rule was adopted.
+pub open spec fn adoption(event: DeployEvent) -> bool {
+    ended_by(encode_utf8(event.name@), encode_utf8(ADOPTED_SUFFIX@))
+}
+
+/// Whether one of `events` says a rule was adopted.
+pub open spec fn has_adoption(events: Seq<DeployEvent>) -> bool {
+    exists|i: int| 0 <= i < events.len() && adoption(#[trigger] events[i])
+}
+
+/// Whether the rule was found gone, and none was adopted in its place.
+pub open spec fn found_gone(events: Seq<DeployEvent>) -> bool {
+    raised(events, RULE_GONE@) && !has_adoption(events)
+}
+
+/// The events of `done`.
+pub open(crate) spec fn events_of(done: DeployOutcome) -> Seq<DeployEvent> {
+    done.events@
+}
+
+/// The operation `done` answers.
+pub open(crate) spec fn operation_of(done: DeployOutcome) -> Operation {
+    done.operation
+}
+
+/// Whether the deploy waits for another open change.
+pub open(crate) spec fn waiting(done: DeployOutcome) -> bool {
+    &&& !done.released
+    &&& done.id_change == Some(IdChange::Keep)
+    &&& exists|i: int|
+        0 <= i < done.warnings@.len() && (#[trigger] done.warnings@[i]).code@ == RULE_SHARED@
+}
+
+/// A failure, which the proofs carry and never read: not modelled.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExDeployError(DeployError);
+
+/// The Sysdig binding an outcome carries: not modelled.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExSysdigBinding(opentide_workspace::state::sysdig::SysdigBinding);
+
+/// The Sysdig rules an outcome ended: not modelled.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExOffTenant(opentide_workspace::state::sysdig::OffTenant);
+
+} // verus!
+
 /// The end of every platform's adoption event, `<platform>_rule_adopted`
 /// ([`DeployOutcome::adopted`]).
+#[verus_verify]
 pub const ADOPTED_SUFFIX: &str = "_rule_adopted";
 
 /// The event of a deletion the tenant answered with its own "no such rule":
 /// the rule is gone from the tenant already, so nothing was deleted
 /// ([`DeployOutcome::gone`]). The sender reports the row `skipped`, as it does
 /// a retirement the tenant answers `404`, and forgets the rule's binding.
+#[verus_verify]
 pub const RULE_GONE: &str = "rule_gone";
+
+/// Why a delete that had no permit was not sent, as the message about *what*
+/// (the rule or its object, as a sentence begins with it) on *tenant* says it.
+pub(crate) fn refused_delete(what: &str, tenant: &str, why: Refusal) -> String {
+    let why = match why {
+        Refusal::Unidentified => "is not known to be this rule's",
+        Refusal::OtherRule => "is bound to another rule in the deployment state",
+        Refusal::OthersUnread => {
+            "may be bound to another rule or change: a deployment state file does not read"
+        }
+        Refusal::Production => {
+            "is production's, or may be, and this run cannot persist state. The production run \
+             (--strategy RELEASE on the default branch) finishes after merge"
+        }
+        Refusal::Shared => {
+            "is also another pull or merge request's in the inflight id record, and this run \
+             cannot persist state"
+        }
+    };
+    format!(
+        "{what} on tenant {:?} was not deleted: it {why}.",
+        tenant.trim()
+    )
+}
+
+/// [`refused_delete`] as the warning of a deploy that keeps what it did not
+/// delete ([`SHARD_KEPT`](opentide_compile::state_plan::SHARD_KEPT)).
+pub(crate) fn kept_undeleted(what: &str, tenant: &str, why: Refusal) -> DeployWarning {
+    DeployWarning::new(
+        opentide_compile::state_plan::SHARD_KEPT,
+        refused_delete(what, tenant, why),
+    )
+}
+
+/// The answer to the delete of the rule *id* that had no permit, for *why*:
+/// nothing was sent. A rule that is production's, or another change's, is kept:
+/// so is its row ([`RULE_KEPT`]), and state keeps its id. *rule* is what the
+/// message calls it (`Datadog rule`).
+///
+/// # Errors
+///
+/// [`DELETE_UNDECIDED`] when deployment state does not say whose the rule is:
+/// nothing will delete it until somebody repairs that, so the run says it
+/// failed. *unread* names what does not read, when known.
+pub(crate) fn kept_delete(
+    rule: &str,
+    id: &str,
+    (tenant, unread): (&str, Option<&str>),
+    why: Refusal,
+) -> Result<DeployOutcome, DeployError> {
+    let what = format!("nothing was sent: {rule} {id}");
+    if undecided(why) {
+        return Err(DeployError::rule(DeployFailure::new(
+            DELETE_UNDECIDED,
+            refused_naming(&what, (tenant, unread), why),
+        )));
+    }
+    Ok(DeployOutcome {
+        id_change: Some(IdChange::Keep),
+        ..DeployOutcome::new(None, Operation::Delete)
+    }
+    .with_warnings(vec![kept_undeleted(&what, tenant, why)])
+    .with_events(vec![DeployEvent::new(RULE_KEPT).with_field("rule_id", id)]))
+}
+
+/// [`refused_delete`], and *unread*, what does not read, when that is why.
+pub(crate) fn refused_naming(
+    what: &str,
+    (tenant, unread): (&str, Option<&str>),
+    why: Refusal,
+) -> String {
+    let message = refused_delete(what, tenant, why);
+    match unread.filter(|_| why == Refusal::OthersUnread) {
+        Some(unread) => format!("{message} {unread}. Repair or remove it, then deploy again."),
+        None => message,
+    }
+}
+
+/// The code of a delete that was not sent because deployment state does not
+/// say whose the rule is.
+pub(crate) const DELETE_UNDECIDED: &str = "deployment_state_delete_undecided";
+
+/// Whether a refusal is for want of an answer, not because the rule is to stay.
+pub(crate) const fn undecided(why: Refusal) -> bool {
+    matches!(
+        why,
+        Refusal::Unidentified | Refusal::OtherRule | Refusal::OthersUnread
+    )
+}
+
+/// The event of a rule to disable or delete that row 3c kept, nothing written
+/// for it (deployment-state, Deploy decisions): `opentide deploy` reports its
+/// row as kept.
+#[verus_verify]
+pub const RULE_KEPT: &str = "sysdig_rule_kept";
+
+/// The warning of a rule of this change another open change also holds: left
+/// to it when the block is back under the shard rule's name, and not replaced
+/// when the block is renamed again (sysdig-1.1 1.28 and 1.29).
+#[verus_verify]
+pub const RULE_SHARED: &str = "sysdig_rule_shared";
 
 /// How many `DELETE`s a deploy sends a SentinelOne rule the console still
 /// lists after a `200` that matched it
@@ -776,10 +1138,13 @@ pub const DELETE_PASSES: usize = 3;
 /// The event of a deploy that wrote nothing: the tenant already held the
 /// rule as the request has it, in every field the request sends
 /// ([`DeployOutcome::unchanged`], #1711).
+#[verus_verify]
 pub const RULE_UNCHANGED: &str = "rule_unchanged";
 
 /// Something a deploy did, as an event: its name (`sysdig_rule_created`)
 /// and the fields it is logged with, in order (`rule_id`).
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DeployEvent {
@@ -808,6 +1173,8 @@ impl DeployEvent {
 }
 
 /// A warning a deploy raised: the rule is deployed, with something to check.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DeployWarning {
@@ -842,6 +1209,7 @@ impl DeployWarning {
 }
 
 /// What a failed deploy stops.
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DeployScope {
@@ -977,7 +1345,8 @@ impl DeployError {
         let empty = partial.remote_id.is_none()
             && partial.warnings.is_empty()
             && partial.events.is_empty()
-            && partial.sysdig.is_none();
+            && partial.sysdig.is_none()
+            && partial.sysdig_beside.is_none();
         self.partial = (!empty).then(|| Box::new(partial));
         self
     }
@@ -1479,8 +1848,37 @@ impl QueryColumn {
 /// ordered JSON, since serde_json's map sorts its keys).
 pub type Row = opentide_compile::json::Object;
 
+/// Whether a search's answer holds every row it should. There is no default:
+/// each runner states it, from its vendor's own signal (`completeness.rs`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Completeness {
+    /// The platform gave no sign that rows are missing.
+    Complete,
+    /// The platform says, or its answer shows, that rows may be missing: why.
+    Partial(String),
+}
+
+impl Completeness {
+    /// Whether no row is known to be missing.
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        matches!(self, Self::Complete)
+    }
+
+    /// Adds why the answer is partial to *warnings*, once.
+    pub(crate) fn warn(self, warnings: &mut Vec<String>) -> Self {
+        if let Self::Partial(why) = &self
+            && !warnings.contains(why)
+        {
+            warnings.push(why.clone());
+        }
+        self
+    }
+}
+
 /// What a query returned.
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct QueryOutcome {
     /// The columns, in order.
     pub columns: Vec<QueryColumn>,
@@ -1488,8 +1886,9 @@ pub struct QueryOutcome {
     pub rows: Vec<Row>,
     /// More rows matched than the limit let through.
     pub truncated: bool,
-    /// The platform stopped early and says the rows are incomplete.
-    pub partial: bool,
+    /// Whether rows may be missing: the platform stopped early or could not
+    /// read everything.
+    pub completeness: Completeness,
     /// The platform's reservations about the result.
     pub warnings: Vec<String>,
     /// The platform's id of the search (CrowdStrike's job id).
@@ -1774,6 +2173,25 @@ impl StagedDelete {
     #[must_use]
     pub fn uuid(&self) -> &str {
         &self.uuid
+    }
+
+    /// What the delete of the copy is decided on: the caller read its facts
+    /// (`state::retire`) before it named the copy.
+    #[expect(
+        clippy::unused_self,
+        reason = "the copy carries its clearance once state::retire hands it over (#4756)"
+    )]
+    pub(crate) fn cleared(&self) -> Clearance {
+        Clearance::decided_by_cleanup()
+    }
+
+    /// The permit to delete the copy, for a connector that has read it and
+    /// proved it the rule's; else it is left, *what* (as a sentence begins
+    /// with it) saying which.
+    pub(crate) fn permit(&self, what: &str, tenant: &str) -> Result<DeletePermit, Retired> {
+        self.cleared()
+            .permit(&self.id, Identity::Proven)
+            .map_err(|why| Retired::Left(refused_delete(what, tenant, why)))
     }
 
     /// Whether the copy must carry the marker: every id but a `displaced`

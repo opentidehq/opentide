@@ -30,8 +30,10 @@
 #     npm packages on that platform (scripts/build/smoke_release.sh platform);
 #     `smoke-sources` builds from the sdist and the crate packages as soon as
 #     they exist; `vscode-extension` builds opentidehq/vscode-extension's main
-#     on this run's engine assets and runs its browser tests (VS Code for the
-#     Web), which drive the engine the way an editor does; the antivirus gate (#1743: markers, sizes, PE imports,
+#     on this run's engine assets and runs its tests of what it bundles, under
+#     every host it has (VS Code for the Web; VS Code with the WASI module under
+#     each `opentide.wasi.host`, and with the browser engine), which drive them
+#     the way an editor does; the antivirus gate (#1743: markers, sizes, PE imports,
 #     entropy, ClamAV and YARA in `av-scan`, Microsoft Defender in
 #     `av-defender`) scans every artifact, when `av-gate` is set (the release
 #     pull request and publish.yml).
@@ -171,10 +173,12 @@ jobs:
   # report_version.py writes into .cargo/config.toml. x86_64 macOS is
   # cross-compiled on Apple silicon; every other platform builds on its own
   # architecture. No musllinux, no Windows binary (docs/internal/publishing.md).
-  # The macOS builds run on the larger arm64 runner (`macos-latest-xlarge`,
-  # billed per minute): on the standard one (3 vCPU, 7 GB) each LTO build took
-  # twice its Linux time, binaries + npm 29 to 33 min against Linux's 16, and
-  # set the run's length (CI run 45861794934). The smoke jobs stay standard.
+  # The macOS builds run on the standard arm64 runner, which costs a public
+  # repository nothing. There each LTO build takes twice its Linux time,
+  # binaries + npm 29 to 33 min against Linux's 16, and sets the run's length
+  # (CI run 45861794934). `macos-latest-xlarge` halves that, but it is billed
+  # per minute: once the account's spending limit is reached its jobs never
+  # start, and no release can be cut (run 51624509837).
   native:
     name: Build (${{ matrix.platform }}, ${{ matrix.part }})
     needs: plan
@@ -190,10 +194,10 @@ jobs:
           - { platform: linux-x64, part: wheel, os: ubuntu-latest, target: x86_64-unknown-linux-gnu, binaries: false, addon: false, wheel: true, npm: linux-x64-gnu, tag: manylinux_2_28_x86_64 }
           - { platform: linux-arm64, part: binaries + npm, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, binaries: true, addon: true, wheel: false, npm: linux-arm64-gnu, tag: manylinux_2_28_aarch64 }
           - { platform: linux-arm64, part: wheel, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, binaries: false, addon: false, wheel: true, npm: linux-arm64-gnu, tag: manylinux_2_28_aarch64 }
-          - { platform: macos-arm64, part: binaries + npm, os: macos-latest-xlarge, target: aarch64-apple-darwin, binaries: true, addon: true, wheel: false, npm: darwin-arm64, tag: macosx_11_0_arm64 }
-          - { platform: macos-arm64, part: wheel, os: macos-latest-xlarge, target: aarch64-apple-darwin, binaries: false, addon: false, wheel: true, npm: darwin-arm64, tag: macosx_11_0_arm64 }
-          - { platform: macos-x64, part: binaries + npm, os: macos-latest-xlarge, target: x86_64-apple-darwin, binaries: true, addon: true, wheel: false, npm: darwin-x64, tag: macosx_10_12_x86_64 }
-          - { platform: macos-x64, part: wheel, os: macos-latest-xlarge, target: x86_64-apple-darwin, binaries: false, addon: false, wheel: true, npm: darwin-x64, tag: macosx_10_12_x86_64 }
+          - { platform: macos-arm64, part: binaries + npm, os: macos-latest, target: aarch64-apple-darwin, binaries: true, addon: true, wheel: false, npm: darwin-arm64, tag: macosx_11_0_arm64 }
+          - { platform: macos-arm64, part: wheel, os: macos-latest, target: aarch64-apple-darwin, binaries: false, addon: false, wheel: true, npm: darwin-arm64, tag: macosx_11_0_arm64 }
+          - { platform: macos-x64, part: binaries + npm, os: macos-latest, target: x86_64-apple-darwin, binaries: true, addon: true, wheel: false, npm: darwin-x64, tag: macosx_10_12_x86_64 }
+          - { platform: macos-x64, part: wheel, os: macos-latest, target: x86_64-apple-darwin, binaries: false, addon: false, wheel: true, npm: darwin-x64, tag: macosx_10_12_x86_64 }
           - { platform: windows-x64, part: npm, os: windows-latest, target: x86_64-pc-windows-msvc, binaries: false, addon: true, wheel: false, npm: win32-x64-msvc, tag: win_amd64 }
           - { platform: windows-x64, part: wheel, os: windows-latest, target: x86_64-pc-windows-msvc, binaries: false, addon: false, wheel: true, npm: win32-x64-msvc, tag: win_amd64 }
           - { platform: windows-arm64, part: npm, os: windows-11-arm, target: aarch64-pc-windows-msvc, binaries: false, addon: true, wheel: false, npm: win32-arm64-msvc, tag: win_arm64 }
@@ -583,7 +587,7 @@ jobs:
       # A compiler warning fails the build.
       - env:
           RUSTFLAGS: "-Dwarnings"
-        run: cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude xtask-verus --exclude opentide-cassette --exclude opentide-fuzz --exclude opentide-fuzz-engine --exclude opentide-wasm --exclude opentide-node --allow-dirty
+        run: cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude xtask-verus --exclude opentide-cassette --exclude opentide-ci-anchor --exclude opentide-fuzz --exclude opentide-fuzz-engine --exclude opentide-wasm --exclude opentide-node --allow-dirty
       # No oracle reference ships. opentide-cli carries opentide's package data
       # (its explain pages), as the wheel does: scanned as a product.
       - name: license scan (no oracle references)
@@ -591,7 +595,7 @@ jobs:
           set -euo pipefail
           find target/package -maxdepth 1 -name '*.crate' ! -name 'opentide-cli-*' -print0 | xargs -0 bash scripts/engine/license-scan.sh
           bash scripts/engine/license-scan.sh --product target/package/opentide-cli-*.crate
-          bash scripts/engine/license-scan.sh crates/opentide-cassette crates/opentide-fuzz crates/opentide-fuzz-engine crates/opentide-wasm bindings/node bindings/python
+          bash scripts/engine/license-scan.sh crates/opentide-cassette crates/opentide-ci-anchor crates/opentide-fuzz crates/opentide-fuzz-engine crates/opentide-wasm bindings/node bindings/python
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -803,19 +807,31 @@ jobs:
   # engine (opentide-wasm-web), WASI module and their licences (pins.json).
   # Its main takes this run's assets as it would the release's (the
   # extension's own scripts, scripts/engine/check-vscode-extension.mjs), then
-  # runs its browser tests: VS Code for the Web in Chromium, the engine in a
-  # Web Worker, diagnostics pulled as an editor pulls them. 1.4.0 shipped an
-  # engine that trapped on workspace/diagnostic in the browser (no system
-  # clock, #4099); only these tests, then run after the release, caught it.
-  # About a minute; it gates publish.yml like every other job here. Main, not
+  # runs its tests of what it bundles, one job for each host it runs it under:
+  #   test:web            VS Code for the Web in Chromium, the engine in a Web
+  #                       Worker. 1.4.0 shipped an engine that trapped there
+  #                       on workspace/diagnostic (no system clock, #4099)
+  #   test:wasi           VS Code, the WASI module under both values of
+  #                       `opentide.wasi.host`: the launcher (Node's WASI) and
+  #                       ms-vscode.wasm-wasi-core. 1.5.0 shipped a language
+  #                       server that hung under the second (#4885)
+  #   test:wasi-launcher  the same without that extension installed
+  #   test:engine         VS Code, the module off: the browser engine
+  # Only these tests, then run after each release, caught either. They take a
+  # few minutes; a hang fails the job by its own timeout. They gate
+  # publish.yml like every other job here. Main, not
   # a pinned commit: a pinned commit went stale and failed for its own
   # reasons (docs/internal/ci-review-2026-11.md, #1786). It runs the
   # extension's npm scripts with no token: nothing here publishes.
   vscode-extension:
-    name: vscode-extension's browser tests
+    name: vscode-extension (${{ matrix.suite }})
     needs: [plan, assemble]
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ["test:web", "test:wasi", "test:wasi-launcher", "test:engine"]
     permissions:
       contents: read
     steps:
@@ -852,9 +868,15 @@ jobs:
         env:
           TAG: ${{ needs.plan.outputs.tag }}
         run: node scripts/engine/check-vscode-extension.mjs vscode-extension release-assets "${TAG}"
-      - name: Browser tests (VS Code for the Web)
+      # OPENTIDE_PERF: the WASI suites also restart the language server eight
+      # times under each host and wait for a document's diagnostics, the only
+      # test that saw #4885. xvfb: VS Code needs a display.
+      - name: The extension's tests on them
         working-directory: vscode-extension
-        run: npm run test:web
+        env:
+          OPENTIDE_PERF: "1"
+          SUITE: ${{ matrix.suite }}
+        run: xvfb-run -a npm run "${SUITE}"
 
   # The builds from source, as on a platform without a wheel or from
   # crates.io: `pip install` from the sdist with the runner's own Rust, and

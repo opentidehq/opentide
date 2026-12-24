@@ -9,6 +9,9 @@
 #[path = "common/isolate.rs"]
 mod isolate;
 
+#[path = "../../testdata/skip.rs"]
+mod skip;
+
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::Path;
 use std::process::{Command, Output};
@@ -86,10 +89,11 @@ fn forbid(path: &Path) -> bool {
     } else {
         std::fs::read(path).is_err()
     };
-    if !refused {
-        eprintln!("skipped: this user reads a mode 000 path (root)");
-    }
-    refused
+    skip::run(
+        refused,
+        &["ci.yml:rust-tests"],
+        "a user a mode 000 path refuses (not root)",
+    )
 }
 
 fn allow(path: &Path) {

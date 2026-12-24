@@ -7,6 +7,7 @@ names the few the toolkit needs in a `Grammar`. I/O-free, no `unsafe`, no worksp
 | Module | What |
 |--------|------|
 | `token_set.rs` | `TokenSet`: a 512-kind bitset (expected sets, recovery sets); a kind past `CAPACITY` panics, never vanishes |
+| `kinds.rs` | `kinds!`: a language's `SyntaxKind` enum and the list of its kinds in declaration order; `kind_plumbing!`: `raw`, `from_raw` and `set` on it, and the rowan language (`Lang`) |
 | `input.rs` | `Grammar`, `Lexeme`, `lex` (a logos token source that resumes one character after an error), `Input` (trivia kept, skipped for lookahead) |
 | `quote.rs` | `QuoteRule`, `ByteSet`, `quote_end`, `Skip`: the quoted-string scanner every lexer shares (#2903, #2910), proved equal to the plain scan `quoted_ref` whatever its memo holds, its end a char boundary, its reads counted in the loop and paid with two bytes per token byte (`Skip::decline` for a string the lexer declines, `Skip::pass` past a token of its own; `quoted_body` alone over a slice for a scan bounded before the text's end) |
 | `memo.rs` | `LastParse`: the last parse of a text, which a language keeps in a `thread_local!` of its own so the highlighting, fields and diagnostics of one text share one parse (`parse_memo` in Falco, Exabeam and Kibana KQL); a text past `MEMO_MAX` (64 KiB) is not kept |
@@ -54,7 +55,11 @@ stood: it depends on no workspace crate but `opentide-spec`, and the query engin
 ## A language on the toolkit
 
 - One `SyntaxKind` enum: token kinds first (below `TokenSet::CAPACITY`, 512), then node kinds.
-  A `const` `TokenSet` built from a kind past the capacity fails to compile.
+  `kinds!` declares it with the list of its kinds, and `kind_plumbing!` ties it to rowan
+  (`crates/opentide-eql/src/syntax.rs`; a crate whose own macro also builds a table from the
+  kinds, as ES|QL's keywords, uses `kind_plumbing!` alone).
+  A `const` set of kinds (`SyntaxKind::set`) with a node kind in it fails to compile, as a
+  `const` `TokenSet` built from a kind past the capacity does.
 - `max_depth` at or above the language's floor in `crates/opentide-analysis/tests/deep_queries.rs`:
   `NESTING_CEILING`, 1 000 levels, for a new language. Four older languages hold less, each
   for the reason `deep_queries.rs` gives beside its floor: KQL 254 (its parser's `MAX_DEPTH`;

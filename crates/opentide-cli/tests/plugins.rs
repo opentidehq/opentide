@@ -11,17 +11,16 @@
     reason = "a test helper: a broken fixture is a failure"
 )]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
 #[path = "common/replay.rs"]
 mod replay;
+use cli::Cli;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
-use opentide_cli::env::Env;
-use opentide_cli::logging::Sink;
-use opentide_cli::{Host, run};
 use serde_json::Value;
 
 /// The tide corpus with the sample plugin's platform enabled and its rules.
@@ -44,29 +43,8 @@ fn workspace() -> (tempfile::TempDir, PathBuf) {
 
 /// `opentide --json <words>` from *cwd*: the exit code and the document.
 fn opentide(cwd: &Path, words: &[&str]) -> (i32, Value) {
-    let host = Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: Arc::new(Mutex::new(replay::Buffer::default())) as Sink,
-        cwd: Some(cwd.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let mut argv = vec!["--json".to_owned()];
-    argv.extend(words.iter().map(|word| (*word).to_owned()));
-    let home = cwd.with_file_name("home");
-    std::fs::create_dir_all(&home).unwrap();
-    let env = Env::from_pairs(
-        isolate::env()
-            .into_iter()
-            .chain([("HOME".to_owned(), home.display().to_string())]),
-    );
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    let code = run(&argv, &env, &host, &mut out, &mut err);
-    let stdout = String::from_utf8(out).unwrap();
-    let document = serde_json::from_str(&stdout).unwrap_or_else(|_| panic!("{stdout}"));
-    (code, document)
+    let ran = Cli::at(cwd).home().run(&[&["--json"], words].concat());
+    (ran.code, ran.json())
 }
 
 #[test]

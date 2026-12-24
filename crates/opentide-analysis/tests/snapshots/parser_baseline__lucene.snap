@@ -8469,6 +8469,7 @@ lucene_fuzzy error 0:3-0:7 Elasticsearch rejects the fuzziness `abc`; use `~`, `
 5..6 operator
 6..14 string
 == oracles/graylog/leading_star_fuzzy.lucene
+lucene_fuzzy warning 0:3-0:4 Lucene ignores a `~` after a wildcard term: only what matches the wildcard is found
 0..1 property
 1..2 operator
 2..3 operator
@@ -8697,9 +8698,38 @@ lucene_parse_error error 0:0-0:6 Lucene rejects `*` or `?` in a field name; esca
 0..6 property
 6..7 operator
 7..8 string
+== oracles/lucene/empty_field_group.broken.lucene
+lucene_parse_error error 0:3-0:4 Lucene syntax error: a clause is missing after `f:(`
+0..1 property
+1..2 operator
+2..3 punctuation.bracket
+4..5 punctuation.bracket
+== oracles/lucene/empty_group.broken.lucene
+lucene_parse_error error 0:7-0:8 Lucene syntax error: a clause is missing after `(`
+0..1 string
+2..5 keyword
+6..7 punctuation.bracket
+8..9 punctuation.bracket
 == oracles/lucene/regexp_default_field_ends_too_early.lucene
 lucene_regexp warning 0:0-0:13 invalid Lucene regular expression: the expression ends too early; with no field, Elasticsearch searches every field leniently, so this term silently matches nothing
 0..13 string
 == oracles/lucene/regexp_default_field_unclosed_group.lucene
 lucene_regexp warning 0:0-0:4 invalid Lucene regular expression: the group opened at position 0 is never closed; with no field, Elasticsearch searches every field leniently, so this term silently matches nothing
 0..4 string
+== oracles/lucene/regexp_fuzzy.lucene
+lucene_fuzzy warning 0:5-0:7 Lucene ignores a `~` after a regular expression: only what matches `/.../` is found
+lucene_fuzzy warning 0:16-0:17 Lucene ignores a `~` after a regular expression: only what matches `/.../` is found
+0..1 property
+1..2 operator
+2..5 string
+5..7 number
+8..10 keyword
+11..14 string
+14..16 number
+16..17 number
+== oracles/lucene/wildcard_fuzziness.lucene
+lucene_fuzzy warning 0:14-0:16 Lucene ignores a `~` after a wildcard term: only what matches the wildcard is found
+0..9 property
+9..10 operator
+10..14 string
+14..16 number

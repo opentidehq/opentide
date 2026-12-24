@@ -256,7 +256,8 @@ fn an_incomplete_listing_reports_nothing() {
         SOURCE,
         holding(500, vec![file("own", Some("yara-src"), SIGMA)]),
     );
-    assert!(stand.deploy(yara_create()).is_err(), "the lookup failed");
+    let failed = stand.deploy(yara_create()).unwrap_err();
+    assert_eq!(failed.failure.code, "harfanglab_rule_lookup_failed");
     let done = stand.deploy(sigma(Operation::Update)).unwrap();
     assert!(done.warnings.is_empty() && done.events.is_empty());
 }
@@ -279,10 +280,8 @@ fn a_failed_sigma_write_reports_nothing() {
         "the YARA rule listed"
     );
     stand.seen();
-    assert!(
-        stand.deploy(sigma(Operation::Update)).is_err(),
-        "the write failed"
-    );
+    let refused = stand.deploy(sigma(Operation::Update)).unwrap_err();
+    assert_eq!(refused.connector.unwrap().status(), Some(400));
     assert!(
         !stand.seen().iter().any(|line| line.starts_with("GET ")),
         "nothing is read after a failed write"

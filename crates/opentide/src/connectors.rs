@@ -22,7 +22,7 @@
 //! ```
 //!
 //! A query saves nothing on the tenant. A platform that cannot do an
-//! operation (CrowdStrike, HarfangLab and Sysdig cannot check a query live,
+//! operation (CrowdStrike, Bitdefender and Sysdig cannot check a query live,
 //! Sysdig runs no queries) answers it
 //! with [`Error::Connector`] and the code `operation_unsupported`, never with
 //! a faked result. A whole deploy run (the plan, the deployment state, the
@@ -47,9 +47,9 @@ pub use jiff::Timestamp;
 /// sorts them), as the tenant returned it.
 pub use opentide_compile::Json;
 pub use opentide_connectors::connector::{
-    DEFAULT_LIMIT, DEFAULT_QUERY_TIMEOUT, DeployError, DeployEvent, DeployFailure, DeployOutcome,
-    DeployRequest, DeployScope, DeployWarning, LiveCheck, MAX_QUERY_LIMIT, Operation, QueryColumn,
-    QueryOutcome, QueryRequest, Row, TimeWindow,
+    Completeness, DEFAULT_LIMIT, DEFAULT_QUERY_TIMEOUT, DeployError, DeployEvent, DeployFailure,
+    DeployOutcome, DeployRequest, DeployScope, DeployWarning, LiveCheck, MAX_QUERY_LIMIT,
+    Operation, QueryColumn, QueryOutcome, QueryRequest, Row, TimeWindow,
 };
 /// A Sysdig binding as deployment state records it beside the rule id
 /// ([`DeployRequest::recorded`], [`DeployOutcome::sysdig`]): the rule's

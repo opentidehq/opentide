@@ -120,6 +120,7 @@ use opentide_compile::Json;
 use opentide_compile::backtest::Clock;
 use opentide_compile::json::Object;
 
+use super::extent::{Extent, Parts};
 use super::kql::{cell_text, chunk_length, chunks};
 pub use super::slots::Pace;
 use super::slots::{SharedPaces, key_of};
@@ -254,15 +255,17 @@ impl SentinelOneBacktest {
         }
         let query = staged(text, &request.columns);
         let chunk = chunk_length(request.chunk_hint, Duration::ZERO, MAX_SPAN);
-        let mut out = Rows::default();
-        for part in chunks(request.span, chunk) {
+        let mut observations = Vec::new();
+        let parts = chunks(request.span, chunk);
+        let mut read = Parts::new(parts.len());
+        for part in parts {
             // The rows the cap leaves, and one more to tell the cap from less.
-            let left = MAX_LEN - out.observations.len();
+            let left = MAX_LEN - observations.len();
             let done = self.job(cx, &query, part, left + 1).await?;
             // The cap is judged on the rows the answer held, before the clamp:
             // a row at the window's end is dropped below but fills the limit.
-            out.truncated |= done.truncated || done.rows.len() > left || done.capped();
-            out.partial |= done.partial;
+            let capped = done.rows.len() > left || done.capped();
+            read.add(done.extent.and(Extent::of(false, capped)));
             let time = done.column(EVENT_TIME);
             let group: Vec<Option<usize>> =
                 request.columns.iter().map(|c| done.column(c)).collect();
@@ -276,7 +279,7 @@ impl SentinelOneBacktest {
                 if at < part.start || at >= part.end {
                     continue;
                 }
-                out.observations.push(
+                observations.push(
                     Observation::new(at).with_group(
                         group
                             .iter()
@@ -284,13 +287,18 @@ impl SentinelOneBacktest {
                     ),
                 );
             }
-            if out.observations.len() > MAX_LEN {
-                out.observations.truncate(MAX_LEN);
-                out.truncated = true;
+            // More rows than `left` were answered, so the part above is cut.
+            if observations.len() > MAX_LEN {
+                observations.truncate(MAX_LEN);
                 break;
             }
         }
-        Ok(out)
+        let extent = read.extent();
+        Ok(Rows {
+            observations,
+            truncated: extent.truncated(),
+            partial: extent.partial(),
+        })
     }
 
     /// One job over `span` asking for at most `limit` rows, to its end.
@@ -341,7 +349,7 @@ impl SentinelOneBacktest {
                 "TIMED_OUT" => return Ok(Done::cut()),
                 "CANCELLED" => {
                     let mut done = Done::of(data);
-                    done.partial = true;
+                    done.extent = done.extent.and(Extent::of(true, false));
                     return Ok(done);
                 }
                 _ => {}
@@ -540,12 +548,10 @@ enum Exchanged {
 }
 
 /// A job's end: its columns and rows, and whether they are a lower bound.
-#[derive(Default)]
 struct Done {
     columns: Vec<String>,
     rows: Vec<Vec<Json>>,
-    truncated: bool,
-    partial: bool,
+    extent: Extent,
     /// The matches the console says there are, when it does.
     total: Option<u64>,
 }
@@ -554,8 +560,10 @@ impl Done {
     /// The end of a job the server's limit cut: no rows, a lower bound.
     fn cut() -> Self {
         Self {
-            truncated: true,
-            ..Self::default()
+            columns: Vec::new(),
+            rows: Vec::new(),
+            extent: Extent::cut(),
+            total: None,
         }
     }
 
@@ -565,8 +573,7 @@ impl Done {
         Self {
             columns: data.columns,
             rows: data.rows,
-            truncated: false,
-            partial: false,
+            extent: Extent::whole(),
             total: data.total,
         }
     }
@@ -819,12 +826,13 @@ impl Backtester for SentinelOneBacktest {
                 ));
             }
             let mut events = 0_u64;
-            let mut partial = false;
-            for part in chunks(request.span, MAX_SPAN) {
+            let parts = chunks(request.span, MAX_SPAN);
+            let mut read = Parts::new(parts.len());
+            for part in parts {
                 let done = self.job(cx, text, part, MAX_LEN + 1).await?;
                 // A job cut or cancelled, or a cap, counts what it read.
-                partial |= done.partial || done.truncated;
-                if done.truncated && done.rows.is_empty() {
+                read.add(done.extent);
+                if done.extent.truncated() && done.rows.is_empty() {
                     continue;
                 }
                 let column = COUNT_COLUMNS
@@ -839,7 +847,10 @@ impl Backtester for SentinelOneBacktest {
                     events = events.saturating_add(count);
                 }
             }
-            Ok(SourceEvents { events, partial })
+            Ok(SourceEvents {
+                events,
+                partial: read.extent().lower_bound(),
+            })
         })
     }
 

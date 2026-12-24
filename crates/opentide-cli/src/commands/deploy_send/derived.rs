@@ -15,41 +15,166 @@
 
 use opentide_workspace::discover::FolderProblem;
 use std::collections::{HashMap, HashSet};
+use std::path::Component;
+use std::sync::OnceLock;
 
 use opentide_compile::Rule;
 use opentide_compile::config::Tenant as TenantTable;
+use opentide_compile::delete_facts::{Address, Asked};
 use opentide_compile::derived::derived_address;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::Operation;
 use opentide_connectors::deploy::driver::StateEffect;
 use opentide_connectors::deploy::outcome::RuleOutcome;
-use opentide_schema::platforms::PlatformKey;
+use opentide_schema::platforms::{PlatformId, PlatformKey};
+use opentide_workspace::Workspace;
 use opentide_workspace::fs::OsFs;
+use opentide_workspace::state::delete::{Clearance, Reason};
 use opentide_workspace::state::inflight::DeploymentRecord;
 use opentide_workspace::state::{
     inflight_deleted, inflight_derived, inflight_superseded, stores_ids,
 };
 
 use super::Sender;
+use crate::env::Env;
 
-/// The addresses production deploys on each tenant, by (platform, tenant):
-/// read from the target branch's tip once per run, on the first `RELEASE`
-/// tenant that needs it, and shared by every tenant's sender; why the tip
-/// could not be read, otherwise.
-pub(super) type Tip = std::sync::OnceLock<Result<Deployed, String>>;
+/// What production deploys from: the target branch's tip, or on a push the
+/// pushed commit ([`opentide_compile::git::target_tip_files`]). Read once per
+/// run, when first asked, and shared by every tenant's sender.
+#[derive(Default)]
+pub(crate) struct Tip {
+    /// The rules and the configuration there, or why they could not be read.
+    files: OnceLock<Result<TipFiles, String>>,
+    /// The addresses production deploys on each tenant, by (platform,
+    /// tenant), or why they cannot be told.
+    deployed: OnceLock<Result<Deployed, String>>,
+}
+
+/// What the tip holds.
+struct TipFiles {
+    /// The rules of its rules folder.
+    rules: Vec<Rule>,
+    /// Each YAML file there that does not load as a rule, relative to the
+    /// workspace, and its text in lower case.
+    unread: Vec<(String, String)>,
+    /// The tip's configuration.
+    owned: opentide_compile::Owned,
+}
+
+impl TipFiles {
+    /// # Errors
+    ///
+    /// A file that names the rule *uuid* does not load: what production
+    /// deploys of the rule is not known.
+    fn unread_naming(&self, uuid: &str) -> Result<(), String> {
+        let id = uuid.to_ascii_lowercase();
+        match self.unread.iter().find(|(_, text)| text.contains(&id)) {
+            Some((relative, _)) => Err(format!("{relative} does not load")),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Tip {
+    /// The files of the tip of *workspace*, in the run *env* describes. The
+    /// rules are read from the folder the tip's own configuration names: the
+    /// change may have moved it.
+    ///
+    /// # Errors
+    ///
+    /// Why they cannot be read. A rules folder that the tip does not have
+    /// holds no rule, so production deploys none; one outside the workspace is
+    /// not read, which says nothing of what production deploys.
+    fn files(&self, workspace: &Workspace, env: &Env) -> Result<&TipFiles, String> {
+        let read = || {
+            let env = |name: &str| env.get(name).map(str::to_owned);
+            let root = workspace.root();
+            let files = |folder: &str| opentide_compile::git::target_tip_files(root, &env, folder);
+            let (owned, folder) = tip_owned(workspace, &files(CONFIGURATIONS)?)?;
+            let held = files(&folder)?;
+            let inside = std::path::Path::new(&folder)
+                .components()
+                .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
+            if held.is_empty() && !inside {
+                return Err(format!(
+                    "the tip's rules folder {folder} is outside the workspace"
+                ));
+            }
+            let (mut rules, mut unread) = (Vec::new(), Vec::new());
+            for (relative, text) in held {
+                match tip_rule(&relative, &text) {
+                    Some(rule) => rules.push(rule),
+                    None if is_yaml(&relative) => {
+                        unread.push((relative, text.to_ascii_lowercase()));
+                    }
+                    None => {}
+                }
+            }
+            Ok(TipFiles {
+                rules,
+                unread,
+                owned,
+            })
+        };
+        self.files.get_or_init(read).as_ref().map_err(Clone::clone)
+    }
+
+    /// The first of *tenants* of *platform* a `RELEASE` run routes the tip's
+    /// rule *uuid* to, under its status or the one `[promotion]` moves it to,
+    /// by the change's configuration (*compile*) or the tip's: what
+    /// [`Settings::deployed_on`](opentide_compile::state_plan::Settings::deployed_on)
+    /// asks.
+    ///
+    /// # Errors
+    ///
+    /// The tip cannot tell: it does not read, a file there that names the rule
+    /// does not load, or its status maps to no strategy.
+    pub(super) fn deployed_on(
+        &self,
+        (workspace, env): (&Workspace, &Env),
+        compile: &opentide_compile::Context<'_>,
+        (uuid, platform, tenants): (&str, &str, &[String]),
+    ) -> Result<Option<String>, String> {
+        let tip = self.files(workspace, env)?;
+        tip.unread_naming(uuid)?;
+        let tip_cx = tip.owned.context(compile.index);
+        let release = [StatusStrategy::Release];
+        for name in tenants {
+            let at = (platform, name.as_str());
+            for compile in [compile, &tip_cx] {
+                if super::routes::routed(compile, &tip.rules, uuid, at, &release, &|_| Ok(true))? {
+                    return Ok(Some(name.clone()));
+                }
+            }
+        }
+        Ok(None)
+    }
+}
 
 /// (platform, tenant) to the derived addresses production deploys there.
 pub(crate) type Deployed = HashMap<(String, String), HashSet<String>>;
 
-/// The platforms whose address a deploy derives.
-const DERIVED: [&str; 6] = [
-    "sentinel",
-    "microsoft_defender",
-    "splunk",
-    "harfanglab",
-    "carbon_black_cloud",
-    "elastic",
-];
+/// Whether a deploy derives the address of a rule on `platform`, instead of
+/// keeping the id the vendor gave it.
+pub(super) const fn derives(platform: PlatformId) -> bool {
+    match platform {
+        PlatformId::Sentinel
+        | PlatformId::MicrosoftDefender
+        | PlatformId::Splunk
+        // A Sigma rule's; a YARA file has a vendor id.
+        | PlatformId::Harfanglab
+        | PlatformId::CarbonBlackCloud
+        | PlatformId::Elastic => true,
+        PlatformId::SentinelOne
+        | PlatformId::Crowdstrike
+        | PlatformId::Sysdig
+        | PlatformId::Bitdefender
+        | PlatformId::Graylog
+        | PlatformId::Exabeam
+        | PlatformId::GoogleSecops
+        | PlatformId::Datadog => false,
+    }
+}
 
 impl Sender<'_, '_> {
     /// What the run writes of *rule*'s derived address on *tenant* of
@@ -78,6 +203,14 @@ impl Sender<'_, '_> {
             return None;
         }
         let done = match outcome {
+            // Production's report kept and nothing written: nothing is this
+            // change's to record.
+            RuleOutcome::Done { done, .. }
+                if (done.events.iter())
+                    .any(|event| event.name == opentide_connectors::sysdig::RULE_KEPT) =>
+            {
+                return None;
+            }
             RuleOutcome::Done { done, .. } => done,
             // A rule that failed once it was on the tenant (a Splunk rename
             // whose earlier search was not deleted, #4646) is there to
@@ -116,10 +249,10 @@ impl Sender<'_, '_> {
             // record lets go of it, with its changes (deployment-state
             // 1.26). An unread tip keeps what the record holds, and records
             // nothing new.
-            let now_production = held
-                .as_deref()
-                .is_some_and(|held| self.production_deploys(platform, table, held) == Some(true));
-            let production = self.production_deploys(platform, table, &address);
+            let now_production = held.as_deref().is_some_and(|held| {
+                self.production_deploys(platform, table, (uuid, held)) == Some(true)
+            });
+            let production = self.production_deploys(platform, table, (uuid, &address));
             if production != Some(false) {
                 if now_production {
                     return Some(forget());
@@ -128,7 +261,7 @@ impl Sender<'_, '_> {
                 // the record held is this change's staging copy, which moves
                 // to `duplicates` for the cleanup (splunk-1.0 1.10).
                 let staged = held.as_deref().is_some_and(|held| {
-                    self.production_deploys(platform, table, held) == Some(false)
+                    self.production_deploys(platform, table, (uuid, held)) == Some(false)
                 });
                 return (production == Some(true) && staged).then(|| {
                     match inflight_superseded(&OsFs, root, uuid, platform, tenant) {
@@ -193,23 +326,29 @@ impl Sender<'_, '_> {
             .flatten()
     }
 
-    /// Whether production deploys *address* to the tenant of *table*: some
+    /// Whether production deploys *address*, one of the rule *uuid*'s, to the
+    /// tenant of *table*: some
     /// rule at the tip of the target branch, under whatever file name, has a
     /// *platform* block whose status a `RELEASE` run deploys to the tenant,
     /// at that address, under the pull request's configuration or the tip's
     /// ([`Tip`]). `None` when the tip cannot be read (no target branch, a
     /// branch not fetched, a workspace outside its repository, a tip
     /// configuration that does not resolve, a tip rule that cannot be
-    /// routed): the run then records no derived address on a `RELEASE`
+    /// routed, a file there that names the rule and does not load): the run then records no derived address on a `RELEASE`
     /// tenant, and warns why once (`derived_address_tip_unread`,
     /// deployment-state 1.26).
     pub(super) fn production_deploys(
         &self,
         platform: &str,
         table: &TenantTable,
-        address: &str,
+        (uuid, address): (&str, &str),
     ) -> Option<bool> {
-        match self.tip.get_or_init(|| self.read_tip()) {
+        let deployed = self.tip.deployed.get_or_init(|| self.read_tip());
+        let deployed = deployed.as_ref().map_err(Clone::clone);
+        match deployed.and_then(|deployed| {
+            let files = self.tip.files(self.workspace, self.cx.env)?;
+            files.unread_naming(uuid).map(|()| deployed)
+        }) {
             Ok(deployed) => Some(
                 deployed
                     .get(&(platform.to_owned(), table.name.clone()))
@@ -224,27 +363,111 @@ impl Sender<'_, '_> {
         }
     }
 
+    /// Whether production is known not to deploy *address*, one of the rule
+    /// *uuid*'s, to *tenant* of
+    /// *platform*: the tip of the target branch reads, and no rule there
+    /// deploys it, nor through another tenant of the backend. *written*, the
+    /// address the run writes now, is read first so that an unread tip says
+    /// no.
+    pub(super) fn not_productions(
+        &self,
+        platform: &str,
+        tenant: &str,
+        (uuid, written, address): (&str, &str, &str),
+    ) -> bool {
+        self.tenant_table(platform, tenant).is_some_and(|table| {
+            self.production_deploys(platform, table, (uuid, written)).is_some()
+                && self.production_deploys(platform, table, (uuid, address)) == Some(false)
+        })
+            // Nor one production deploys through another tenant of the
+            // backend.
+            && super::release_peers(self.compile.config, platform, tenant, self.cx.env)
+                .iter()
+                .all(|peer| {
+                    self.tenant_table(platform, &peer.tenant)
+                        .is_some_and(|table| {
+                            self.production_deploys(platform, table, (uuid, address)) == Some(false)
+                        })
+                })
+    }
+
+    /// The addresses production deploys on *tenant* of *platform* that a delete
+    /// for the rule *uuid* could name: any rule's, for the delete facts
+    /// ([`Address::Derived`](opentide_compile::delete_facts::Address::Derived)).
+    /// Every platform but Splunk derives them from the rule's uuid alone, so
+    /// only this rule's are its concern there.
+    ///
+    /// # Errors
+    ///
+    /// Why the tip cannot tell: it does not read, or a file there that names
+    /// the rule does not load.
+    fn production_addresses(
+        &self,
+        uuid: &str,
+        (platform, tenant): (&str, &str),
+    ) -> Result<Vec<String>, String> {
+        let deployed = self.tip.deployed.get_or_init(|| self.read_tip());
+        let deployed = deployed.as_ref().map_err(Clone::clone)?;
+        self.tip
+            .files(self.workspace, self.cx.env)?
+            .unread_naming(uuid)?;
+        let addresses = deployed.get(&(platform.to_owned(), tenant.to_owned()));
+        Ok(addresses
+            .into_iter()
+            .flatten()
+            .filter(|address| platform == "splunk" || address.contains(uuid))
+            .cloned()
+            .collect())
+    }
+
+    /// What this run knows of the rule *uuid* on the tenant of *at* (its
+    /// platform, its name, whether it accepts `RELEASE`), for any delete the
+    /// request sends, one inside an update included (#4756).
+    /// *derived*: opentide derives the rule's address there. *others*: the
+    /// ids other rules bind there, `None` when a state file does not read.
+    pub(super) fn clearance(
+        &self,
+        (platform, tenant, release_tenant): (&str, &str, bool),
+        (uuid, derived): (&str, bool),
+        operation: Operation,
+        others: Option<Vec<String>>,
+    ) -> Clearance {
+        let deployed = |tenant: &str| self.production_addresses(uuid, (platform, tenant));
+        self.with_planning(|planning| {
+            planning.clearance(
+                &OsFs,
+                Asked {
+                    uuid,
+                    platform,
+                    tenant,
+                    release_tenant,
+                    reason: match operation {
+                        Operation::Delete | Operation::Disable => Reason::Asked,
+                        Operation::Create | Operation::Update => Reason::Replaced,
+                    },
+                    address: if derived {
+                        Address::Derived(&deployed)
+                    } else {
+                        Address::Given
+                    },
+                    others,
+                },
+            )
+        })
+    }
+
     /// What production deploys, from every rule file at the tip of the
     /// target branch: for each derived platform and each of its tenants, the
     /// address of every rule a `RELEASE` run routes there, under the pull
     /// request's configuration and under the tip's `.opentide/configurations`
-    /// (the union). A file that does not load as a rule there deploys
-    /// nothing.
+    /// (the union). A file that does not load as a rule there adds none:
+    /// [`production_deploys`](Self::production_deploys) answers for it.
     fn read_tip(&self) -> Result<Deployed, String> {
-        let (_, folder) = opentide_compile::dry_run::rules_folder(self.workspace);
-        let env = |name: &str| self.cx.env.get(name).map(str::to_owned);
-        let root = self.workspace.root();
-        let files = opentide_compile::git::target_tip_files(root, &env, &folder)?;
-        let rules: Vec<Rule> = files
-            .iter()
-            .filter_map(|(relative, text)| tip_rule(relative, text))
-            .collect();
-        let configured = opentide_compile::git::target_tip_files(root, &env, CONFIGURATIONS)?;
-        let tip = tip_owned(self.workspace, &configured)?;
+        let tip = self.tip.files(self.workspace, self.cx.env)?;
         let release = [StatusStrategy::Release];
-        let mut deployed = production(self.compile, &rules, &release)?;
-        let tip_cx = tip.context(self.compile.index);
-        for (key, addresses) in production(&tip_cx, &rules, &release)? {
+        let mut deployed = production(self.compile, &tip.rules, &release)?;
+        let tip_cx = tip.owned.context(self.compile.index);
+        for (key, addresses) in production(&tip_cx, &tip.rules, &release)? {
             deployed.entry(key).or_default().extend(addresses);
         }
         Ok(deployed)
@@ -257,24 +480,33 @@ const CONFIGURATIONS: &str = ".opentide/configurations";
 /// The compile context's owner under the tip's configuration: *files*, the
 /// tip's `.opentide/configurations` (relative to the workspace), resolved as
 /// the workspace's own folder (no parent instance: the tip has none to
-/// offer).
+/// offer), and the rules folder it names, relative to the workspace.
 ///
 /// # Errors
 ///
-/// The tip's configuration does not resolve, in its own words.
+/// The tip's configuration does not resolve, in its own words, or names no
+/// rules folder in the workspace.
 fn tip_owned(
-    workspace: &opentide_workspace::Workspace,
+    workspace: &Workspace,
     files: &[(String, String)],
-) -> Result<opentide_compile::Owned, String> {
+) -> Result<(opentide_compile::Owned, String), String> {
     let fs = opentide_workspace::fs::MemoryFs::new();
     let root = workspace.root();
     for (relative, text) in files {
         fs.write(root.join(relative), text.as_bytes());
     }
-    let resolved = opentide_workspace::config::resolve_only(&fs, workspace.roots())
+    let tip = opentide_workspace::config::load(&fs, workspace.roots())
         .map_err(|error| format!("the tip's configuration: {error}"))?;
-    opentide_compile::Owned::new(&opentide_schema::vocab::Vocabularies::bundled(), &resolved)
-        .map_err(|error| format!("the tip's configuration: {error}"))
+    let folder = (tip.folder("rule"))
+        .and_then(|folder| folder.strip_prefix(root).ok())
+        .map(opentide_workspace::index::posix)
+        .ok_or("the tip's configuration names no rules folder in the workspace")?;
+    opentide_compile::Owned::new(
+        &opentide_schema::vocab::Vocabularies::bundled(),
+        &tip.resolved,
+    )
+    .map(|owned| (owned, folder))
+    .map_err(|error| format!("the tip's configuration: {error}"))
 }
 
 /// The address *rule* has on the tenant of *table*, as the deploy sends
@@ -317,7 +549,8 @@ pub(crate) fn production<'r>(
     let mut deployed = Deployed::new();
     for rule in rules {
         let name = rule.file.as_deref().unwrap_or(rule.uuid.as_str());
-        for platform in DERIVED {
+        for platform in PlatformId::ALL.into_iter().filter(|id| derives(*id)) {
+            let platform = platform.as_str();
             let Some(block) = rule.block(platform) else {
                 continue;
             };
@@ -367,14 +600,14 @@ pub(crate) fn production<'r>(
 /// As [`production`].
 pub(super) fn workspace_production(
     compile: &opentide_compile::Context<'_>,
-    workspace: &opentide_workspace::Workspace,
+    workspace: &Workspace,
     strategies: &[StatusStrategy],
 ) -> Result<Deployed, String> {
     production(compile, &workspace_rules(workspace), strategies)
 }
 
 /// Every rule of *workspace*.
-pub(super) fn workspace_rules(workspace: &opentide_workspace::Workspace) -> Vec<Rule> {
+pub(super) fn workspace_rules(workspace: &Workspace) -> Vec<Rule> {
     workspace
         .index()
         .rules()
@@ -391,11 +624,7 @@ pub(super) fn workspace_rules(workspace: &opentide_workspace::Workspace) -> Vec<
 /// Why the rule *uuid* cannot be told absent from *rules*, *workspace*'s:
 /// none has its id, and a rule file that does not read may be its, as may one
 /// in a rules folder that does not. A folder that is not there holds none.
-pub(super) fn unread_rule(
-    workspace: &opentide_workspace::Workspace,
-    rules: &[Rule],
-    uuid: &str,
-) -> Option<String> {
+pub(super) fn unread_rule(workspace: &Workspace, rules: &[Rule], uuid: &str) -> Option<String> {
     if rules.iter().any(|rule| rule.uuid == uuid) {
         return None;
     }
@@ -418,14 +647,17 @@ pub(super) fn unread_rule(
     ))
 }
 
+fn is_yaml(relative: &str) -> bool {
+    std::path::Path::new(relative)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| matches!(extension, "yaml" | "yml"))
+}
+
 /// The rule *text* holds, the file *relative* at the tip: `None` for a file
 /// that is not YAML or does not load as a rule.
 fn tip_rule(relative: &str, text: &str) -> Option<Rule> {
-    let yaml = std::path::Path::new(relative)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| matches!(extension, "yaml" | "yml"));
-    if !yaml {
+    if !is_yaml(relative) {
         return None;
     }
     let document = opentide_schema::node::load(text.trim_start_matches('\u{feff}')).ok()?;

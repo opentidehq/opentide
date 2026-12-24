@@ -1,1 +1,0 @@
-1. If you set a HarfangLab rule's confidence or level override by hand in the console, set `confidence` or `response.alert_severity` in the rule's block: the next deploy of a rule that sets neither clears the override ([#4297](https://github.com/opentidehq/opentide/issues/4297)).

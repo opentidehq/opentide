@@ -15,6 +15,8 @@
     reason = "test helpers: every workspace here is written to a fresh folder"
 )]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
 #[path = "common/tutorial.rs"]
@@ -643,7 +645,7 @@ fn n_moves_to_each_finding_and_says_it_on_the_status_line() {
 
 #[test]
 fn the_source_is_coloured_by_the_engine_and_findings_are_underlined() {
-    use ratatui::style::Modifier;
+    use ratatui::style::{Color, Modifier};
     let (_base, repo) = tutorial();
     break_tlp(&repo);
     let mut app = open(&repo);
@@ -662,14 +664,15 @@ fn the_source_is_coloured_by_the_engine_and_findings_are_underlined() {
         .map(|span| span.content.as_ref())
         .collect();
     assert_eq!(underlined, "clearr");
-    // Tide keys are coloured as the editor colours them.
+    // Tide keys are coloured as a code frame colours them.
     let name = lines
         .iter()
         .find(|line| plain(line).contains("name: "))
         .unwrap();
     assert!(
-        name.spans.iter().any(|span| span.content.contains("name")
-            && span.style.add_modifier.contains(Modifier::BOLD))
+        name.spans
+            .iter()
+            .any(|span| span.content.contains("name") && span.style.fg == Some(Color::Cyan))
     );
 }
 

@@ -54,65 +54,35 @@
     reason = "a module has few parts, and a box would be one more thing to prove through"
 )]
 
+// Verus reads its specification of `char::from_u32`; a normal build, nothing.
+use opentide_spec as _;
+
 mod address;
-#[expect(dead_code, reason = "the nodes that group rows come next")]
-mod aggregated;
-#[expect(dead_code, reason = "the nodes that group rows come next")]
-mod aggregates;
 mod alert;
-mod apart;
-mod apply;
 mod arithmetic;
 mod as_text;
 mod asked;
 mod big;
-#[expect(dead_code, reason = "the nodes that group rows come next")]
-mod by_key;
-#[expect(dead_code, reason = "the nodes that group rows come next")]
-mod by_order;
-mod called;
 mod canonical;
 mod cast;
-mod chained;
 mod check;
 mod checked;
-#[expect(dead_code, reason = "the nodes that group rows come next")]
-mod chosen;
-mod columns;
 mod compared;
 mod constant;
-mod dates;
 mod demand;
-#[expect(dead_code, reason = "the nodes that group rows come next")]
-mod deviation;
 mod double;
 mod explained;
-mod family;
-mod fill;
 mod form;
-mod framed;
 mod free;
 mod gather;
 mod gathered;
-mod given;
 mod going;
-mod grid;
-#[expect(dead_code, reason = "the nodes that group rows come next")]
-mod group;
-mod grouping;
 mod heights;
-#[expect(dead_code, reason = "the nodes that group rows come next")]
-mod items;
-mod join;
 mod json;
-mod keep;
 mod keyed;
 mod leftover;
 mod lineage;
-mod lists;
 mod matching;
-mod members;
-mod merging;
 mod missing;
 mod module;
 mod moment;
@@ -121,62 +91,25 @@ mod nearest;
 mod numeral;
 mod open;
 mod opened;
-mod option;
 mod order;
-mod ordered;
 mod part;
-mod parted;
-mod path;
-mod picks;
-#[expect(dead_code, reason = "the runs, which come next, will use it")]
-mod plans;
 mod position;
-mod printed;
 mod provenance;
 mod ratio;
 mod read;
 mod reads;
-mod remains;
-#[expect(dead_code, reason = "the plans, which come next, will use it")]
-mod rows;
 mod rules;
-mod scan;
-#[expect(dead_code, reason = "the plans, which come next, will use it")]
-mod scope;
-mod session;
-mod sessions;
 mod settled;
 mod shape;
-mod sides;
-mod simple;
 mod sized;
-#[expect(dead_code, reason = "the plans, which come next, will use it")]
-mod some_groups;
-#[expect(dead_code, reason = "the plans, which come next, will use it")]
-mod source;
-mod spread;
 mod stand;
-#[expect(dead_code, reason = "the nodes that group rows come next")]
-mod standing;
 mod steps;
-#[expect(dead_code, reason = "the plans, which come next, will use it")]
-mod stirred;
-mod sums;
-mod table;
-mod taken;
 mod tall;
-#[expect(dead_code, reason = "the plans, which come next, will use it")]
-mod terms;
-mod tested;
-mod texts;
 mod value;
 mod view;
 mod walk;
 mod well;
 mod whole;
-mod window;
-mod windowed;
-mod wording;
 mod words;
 mod write;
 
@@ -188,38 +121,23 @@ pub use cast::cast;
 pub use check::{Fault, Where, check};
 pub use checked::{Checked, read};
 pub use compared::{Comparison, Operator, compare};
-pub use dates::{date_diff, date_part};
-
-pub use called::call;
-pub use given::{Answer, Answers, Ended, Environment, Kernel, Lacks, Picks, Row};
 pub use going::Read;
 pub use json::{Json, Kind};
 // For the crates that prove what they make of a value (opentide-lower's `seal`).
 #[cfg(verus_keep_ghost)]
 pub use json::json;
 pub use keyed::keys_of;
-pub use lists::{extreme, list_distinct, list_sort, present, slice};
-pub use members::{coalesce, entries, get, list_concat, list_zip, most, to_json, type_name};
 pub use missing::{InPlace, missing_in_place};
 pub use module::*;
 pub use moment::{duration, time};
 pub use part::{Own, Part, parts, parts_of_alert};
 pub use position::{MOST_POSITIONS, TooMany, position};
-pub use printed::{Layout, format_number};
 pub use provenance::{Origin, provenance};
 pub use read::{DEEPEST, read_text};
 pub use reads::{decides, lineage, reads};
-pub use remains::{bin, modulo};
 pub use shape::Problem;
 pub use sized::{Bits, absolute, bits, ceil, floor, power, round};
-pub use source::Event;
 pub use stand::{same_key, stand};
-pub use sums::list_sum;
-pub use tested::{Testing, test};
 pub use value::Value;
 pub use walk::{Found, all_parts};
-pub use wording::{
-    change_case, join_texts, position_in_text, replace_text, reverse, split_text, substring,
-    text_length, trim, truncate,
-};
 pub use words::Worded;

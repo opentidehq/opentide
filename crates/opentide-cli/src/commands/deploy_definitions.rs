@@ -34,10 +34,11 @@ use opentide_workspace::sysdig_falco::{
 };
 use opentide_workspace::{OsFs, Workspace};
 
+use super::deploy_order::after_needs;
 use crate::json::Json;
 
 /// The platform entries deploy to.
-pub(crate) const PLATFORM: &str = "sysdig";
+pub(crate) const PLATFORM: &str = opentide_schema::platforms::PlatformId::Sysdig.as_str();
 
 /// One entry's key on one tenant: what the run does with it.
 #[derive(Clone, Debug)]
@@ -726,47 +727,32 @@ fn readers_first(
     removals: Vec<Item>,
     reads: &BTreeMap<(Kind, &str), BTreeSet<String>>,
 ) -> Vec<Item> {
-    fn visit(
-        at: usize,
-        removals: &[Item],
-        reads: &BTreeMap<(Kind, &str), BTreeSet<String>>,
-        state: &mut [u8],
-        out: &mut Vec<usize>,
-    ) {
-        // 0 not seen, 1 being visited (a cycle ends here), 2 emitted.
-        if state[at] != 0 {
-            return;
-        }
-        state[at] = 1;
-        let item = &removals[at];
-        if !item.key.append {
-            for (other, candidate) in removals.iter().enumerate() {
-                if candidate.key.append
-                    && candidate.key.kind == item.key.kind
-                    && candidate.key.name == item.key.name
-                {
-                    visit(other, removals, reads, state, out);
-                }
-            }
-        }
-        for (other, candidate) in removals.iter().enumerate() {
-            let names = reads
-                .get(&(candidate.key.kind, candidate.key.name.as_str()))
-                .is_some_and(|words| words.contains(&item.key.name));
-            if names && candidate.key.name != item.key.name {
-                visit(other, removals, reads, state, out);
-            }
-        }
-        state[at] = 2;
-        out.push(at);
-    }
-    let mut state = vec![0_u8; removals.len()];
-    let mut out: Vec<usize> = Vec::with_capacity(removals.len());
-    for at in 0..removals.len() {
-        visit(at, &removals, reads, &mut state, &mut out);
-    }
-    let mut slots: Vec<Option<Item>> = removals.into_iter().map(Some).collect();
-    out.into_iter().filter_map(|at| slots[at].take()).collect()
+    let needs: Vec<Vec<usize>> = removals
+        .iter()
+        .map(|item| {
+            let hangs_on_it = |other: &Item| {
+                !item.key.append
+                    && other.key.append
+                    && other.key.kind == item.key.kind
+                    && other.key.name == item.key.name
+            };
+            let names_it = |other: &Item| {
+                other.key.name != item.key.name
+                    && reads
+                        .get(&(other.key.kind, other.key.name.as_str()))
+                        .is_some_and(|words| words.contains(&item.key.name))
+            };
+            let mut before = positions(&removals, &hangs_on_it);
+            before.extend(positions(&removals, &names_it));
+            before
+        })
+        .collect();
+    after_needs(removals, &needs)
+}
+
+/// The positions of the *items* that are *wanted*, in order.
+fn positions(items: &[Item], wanted: &dyn Fn(&Item) -> bool) -> Vec<usize> {
+    (0..items.len()).filter(|&at| wanted(&items[at])).collect()
 }
 
 /// The names of the entries of `sysdig.toml` that a narrowed deploy of the
@@ -883,39 +869,22 @@ fn after_what_they_name(items: Vec<Item>) -> Vec<Item> {
             by_name.entry(item.key.name.as_str()).or_default().push(at);
         }
     }
-    let mut emitted = vec![false; items.len()];
-    let mut visiting = vec![false; items.len()];
-    let mut out: Vec<usize> = Vec::with_capacity(items.len());
-    fn visit(
-        at: usize,
-        items: &[Item],
-        by_name: &BTreeMap<&str, Vec<usize>>,
-        emitted: &mut Vec<bool>,
-        visiting: &mut Vec<bool>,
-        out: &mut Vec<usize>,
-    ) {
-        if emitted[at] || visiting[at] {
-            return;
-        }
-        visiting[at] = true;
-        if items[at].writes() {
-            for read in items[at].reads() {
-                for &needed in by_name.get(read.as_str()).into_iter().flatten() {
-                    if items[needed].key.name != items[at].key.name {
-                        visit(needed, items, by_name, emitted, visiting, out);
-                    }
-                }
+    let needs: Vec<Vec<usize>> = items
+        .iter()
+        .map(|item| {
+            if !item.writes() {
+                return Vec::new();
             }
-        }
-        visiting[at] = false;
-        emitted[at] = true;
-        out.push(at);
-    }
-    for at in 0..items.len() {
-        visit(at, &items, &by_name, &mut emitted, &mut visiting, &mut out);
-    }
-    let mut slots: Vec<Option<Item>> = items.into_iter().map(Some).collect();
-    out.into_iter().filter_map(|at| slots[at].take()).collect()
+            item.reads()
+                .iter()
+                .filter_map(|read| by_name.get(read.as_str()))
+                .flatten()
+                .copied()
+                .filter(|&needed| items[needed].key.name != item.key.name)
+                .collect()
+        })
+        .collect();
+    after_needs(items, &needs)
 }
 
 /// What still names the base *item* on its tenant, for a run that retires it

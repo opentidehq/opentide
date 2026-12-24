@@ -1866,12 +1866,33 @@ pub fn github_pull_request_merged(env: Env<'_>, number: u64) -> bool {
         })
 }
 
+/// The commit production deploys from now, as a revision: the tip of the
+/// branch a pull or merge request targets ([`request_target_branch`]),
+/// `refs/remotes/origin/<branch>`; on a push to the default branch, the pushed
+/// commit (`HEAD`); on one to another branch or a tag, the default branch's
+/// tip. A push that cannot be told to be one or the other is an error: its
+/// commit may not be what production deploys ([`default_branch_push`]).
+fn production_tip(env: Env<'_>) -> Result<String, String> {
+    let ci = ci(env);
+    let branch = if let Some(branch) = request_target_branch(env) {
+        branch
+    } else if ci == Ci::Local || is_change_request(ci, env) {
+        return Err("the CI names no target branch".to_owned());
+    } else if default_branch_push(ci, env) == Some(true) {
+        return Ok("HEAD".to_owned());
+    } else {
+        default_branch(ci, env).ok_or("the CI names no default branch")?
+    };
+    Ok(format!("refs/remotes/origin/{branch}"))
+}
+
 /// Every regular file under *folder* (relative to `workspace`, as `/`) at
-/// the tip of the branch the pull or merge request targets,
-/// `refs/remotes/origin/<branch>` ([`request_target_branch`]): what
-/// production deploys from now. Each is its path relative to `workspace`
-/// and its text, sorted by path. The full remote ref is resolved, so a tag
-/// or a local branch named `origin/<branch>` never stands in for it.
+/// the commit production deploys from now: the tip of the branch a pull or
+/// merge request targets, `refs/remotes/origin/<branch>`, or on a push the
+/// pushed commit (the default branch's tip, when the push is to another
+/// branch). Each is its path relative to `workspace` and its text, sorted by
+/// path; none for a folder that is not there. The full remote ref is resolved,
+/// so a tag or a local branch named `origin/<branch>` never stands in for it.
 ///
 /// # Errors
 ///
@@ -1884,13 +1905,13 @@ pub fn target_tip_files(
     env: Env<'_>,
     folder: &str,
 ) -> Result<Vec<(String, String)>, String> {
-    let branch =
-        request_target_branch(env).ok_or_else(|| "the CI names no target branch".to_owned())?;
+    let tip_name = production_tip(env)?;
     let os = os_env(env);
     let repo = open_with(workspace, &os).map_err(|error| error.message())?;
-    let tip_name = format!("refs/remotes/origin/{branch}");
-    let tip = commit_id(&repo, &tip_name)
-        .ok_or_else(|| format!("{tip_name} is not in the checkout (fetch origin/{branch})"))?;
+    let tip = commit_id(&repo, &tip_name).ok_or_else(|| {
+        let fetch = tip_name.trim_start_matches("refs/remotes/");
+        format!("{tip_name} is not in the checkout (fetch {fetch})")
+    })?;
     files_at(&repo, workspace, &os, &tip_name, tip, folder)
 }
 

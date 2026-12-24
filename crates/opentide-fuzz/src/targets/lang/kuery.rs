@@ -203,7 +203,7 @@ fn completion_fault(text: &str, tokens: &[HighlightToken]) -> Option<String> {
         let items = opentide_kuery::completions(text, offset);
         let keywords: Vec<&str> = items
             .iter()
-            .filter(|i| i.kind == "keyword")
+            .filter(|i| i.kind == opentide_core::CompletionKind::Keyword)
             .map(|i| i.label.as_str())
             .collect();
         if let Some(fault) = keyword_fault(before, &keywords) {

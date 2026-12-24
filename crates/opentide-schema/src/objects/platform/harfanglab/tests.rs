@@ -105,7 +105,7 @@ fn garde_and_the_rule_name_check_hold_a_block_built_in_memory() {
         "condition": "$a",
     }));
     assert!(decomposed.validate_with(&Pins::default()).is_ok());
-    let found = super::rule_name("Condition", Some(&decomposed)).unwrap();
+    let found = super::rule_name("Condition", UUID, Some(&decomposed)).unwrap();
     assert!(
         found.starts_with(
             "DetectionRule validation failed with code(s): harfanglab_yara_rule_name (rule \
@@ -113,9 +113,9 @@ fn garde_and_the_rule_name_check_hold_a_block_built_in_memory() {
         ),
         "{found}"
     );
-    assert_eq!(super::rule_name("Loader", Some(&decomposed)), None);
-    assert_eq!(super::rule_name("Condition", Some(&both)), None);
-    assert_eq!(super::rule_name("Condition", None), None);
+    assert_eq!(super::rule_name("Loader", UUID, Some(&decomposed)), None);
+    assert_eq!(super::rule_name("Condition", UUID, Some(&both)), None);
+    assert_eq!(super::rule_name("Condition", UUID, None), None);
 }
 
 /// #4220: a selection's `value` takes `null` (a field that is empty or absent, however YAML
@@ -462,20 +462,28 @@ fn a_sigma_rule_name_is_at_most_100_characters() {
     // `rule_problem`: the YARA rule-name finding for a YARA block, the Sigma one for a Sigma
     // block, and nothing for a name that fits either.
     assert_eq!(
-        super::rule_problem(&long, Some(&sigma)),
+        super::rule_problem(&long, UUID, Some(&sigma)),
         super::sigma_name(&long, Some(&sigma))
     );
     assert_eq!(
-        super::rule_problem("Condition", Some(&decomposed)),
-        super::rule_name("Condition", Some(&decomposed))
+        super::rule_problem("Condition", UUID, Some(&decomposed)),
+        super::rule_name("Condition", UUID, Some(&decomposed))
     );
-    assert!(super::rule_problem("Condition", Some(&decomposed)).is_some());
-    assert_eq!(super::rule_problem(&long, Some(&decomposed)), None);
-    assert_eq!(super::rule_problem("Loader", Some(&sigma)), None);
+    assert!(super::rule_problem("Condition", UUID, Some(&decomposed)).is_some());
+    assert_eq!(super::rule_problem(&long, UUID, Some(&decomposed)), None);
+    assert_eq!(super::rule_problem("Loader", UUID, Some(&sigma)), None);
 }
 
-/// The advisories of a rule whose HarfangLab block is `block`.
+/// The `harfanglab_block_not_stable` advisories of a rule whose HarfangLab
+/// block is `block`.
 fn block_advisories_of(block: &serde_json::Value) -> Vec<crate::objects::platform::Advisory> {
+    let mut found = every_advisory_of(block);
+    found.retain(|advisory| advisory.code == super::BLOCK_NOT_STABLE);
+    found
+}
+
+/// Every block advisory of a rule whose HarfangLab block is `block`.
+fn every_advisory_of(block: &serde_json::Value) -> Vec<crate::objects::platform::Advisory> {
     let rule = serde_json::json!({"name": "r", "configurations": {"harfanglab": block}});
     let node = crate::objects::platform::json_node(&rule);
     super::advisories(node.node())
@@ -587,7 +595,129 @@ fn the_advisory_is_part_of_every_platform_block_advisory() {
     let found = crate::objects::platform::block_advisories(node.node(), &[]);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].code, "harfanglab_block_not_stable");
-    assert_eq!(super::ADVISORY_CODES, ["harfanglab_block_not_stable"]);
+    assert_eq!(
+        super::ADVISORY_CODES,
+        ["harfanglab_unknown_setting", "harfanglab_block_not_stable"]
+    );
+}
+
+#[test]
+fn a_setting_deploy_does_not_know_warns_and_names_what_deploys() {
+    for (key, written, fallback, words, meant) in [
+        ("action", "Block", "Alert", ACTIONS, Some("Alert & Block")),
+        ("action", "block", "Alert", ACTIONS, Some("Alert & Block")),
+        (
+            "action",
+            "alert & block",
+            "Alert",
+            ACTIONS,
+            Some("Alert & Block"),
+        ),
+        (
+            "action",
+            "Quarantine",
+            "Alert",
+            ACTIONS,
+            Some("Alert, Block & Quarantine"),
+        ),
+        ("action", "alert", "Alert", ACTIONS, Some("Alert")),
+        ("action", "Notify", "Alert", ACTIONS, None),
+        ("action", "", "Alert", ACTIONS, None),
+        ("action", "&", "Alert", ACTIONS, None),
+        (
+            "maturity",
+            "stable",
+            "Experimental",
+            MATURITIES,
+            Some("Stable"),
+        ),
+        ("maturity", "Production", "Experimental", MATURITIES, None),
+        (
+            "confidence",
+            "strong",
+            "Moderate",
+            CONFIDENCES,
+            Some("Strong"),
+        ),
+        (
+            "confidence",
+            "Strong\n",
+            "Moderate",
+            CONFIDENCES,
+            Some("Strong"),
+        ),
+    ] {
+        let found = every_advisory_of(&serde_json::json!({key: written}));
+        assert_eq!(found.len(), 1, "{key}: {written:?}");
+        assert_eq!(found[0].code, "harfanglab_unknown_setting");
+        assert_eq!(found[0].field_path, ["configurations", "harfanglab", key]);
+        let meant = meant.map_or_else(
+            || ".".to_owned(),
+            |word| format!("; did you mean \"{word}\"?"),
+        );
+        assert_eq!(
+            found[0].message,
+            format!(
+                "HarfangLab has no {key} {}, so the rule deploys as \"{fallback}\". \
+                 Write {words}, exactly{meant}",
+                crate::vocab::quote(written)
+            )
+        );
+    }
+}
+
+const ACTIONS: &str = r#""Alert", "Alert & Block" or "Alert, Block & Quarantine""#;
+const MATURITIES: &str = r#""Stable", "Testing" or "Experimental""#;
+const CONFIDENCES: &str = r#""Weak", "Moderate" or "Strong""#;
+
+#[test]
+fn a_setting_deploy_knows_or_no_string_earns_no_unknown_setting() {
+    for setting in super::SETTINGS {
+        assert!(setting.values.contains(&setting.fallback));
+        for value in setting
+            .values
+            .map(serde_json::Value::from)
+            .into_iter()
+            .chain([serde_json::Value::Null, 1.into(), true.into()])
+        {
+            let block = serde_json::json!({setting.key: value});
+            assert!(
+                every_advisory_of(&block)
+                    .iter()
+                    .all(|advisory| advisory.code != super::UNKNOWN_SETTING),
+                "{block}"
+            );
+        }
+    }
+    assert!(every_advisory_of(&serde_json::json!({})).is_empty());
+    // Deploy sends no override for an empty `confidence`, as for none.
+    assert!(every_advisory_of(&serde_json::json!({"confidence": ""})).is_empty());
+}
+
+#[test]
+fn every_unknown_setting_is_reported_beside_the_block_that_is_not_stable() {
+    let codes = |block: serde_json::Value| -> Vec<(&'static str, String)> {
+        every_advisory_of(&block)
+            .into_iter()
+            .map(|advisory| (advisory.code, advisory.field_path[2].clone()))
+            .collect()
+    };
+    let at = |key: &str| key.to_owned();
+    assert_eq!(
+        codes(serde_json::json!({"action": "Block", "maturity": "x", "confidence": "y"})),
+        [
+            (super::UNKNOWN_SETTING, at("action")),
+            (super::UNKNOWN_SETTING, at("maturity")),
+            (super::UNKNOWN_SETTING, at("confidence")),
+        ]
+    );
+    assert_eq!(
+        codes(serde_json::json!({"action": "Alert & Block", "maturity": "stable"})),
+        [
+            (super::UNKNOWN_SETTING, at("maturity")),
+            (super::BLOCK_NOT_STABLE, at("action")),
+        ]
+    );
 }
 
 /// A rule named `name` whose HarfangLab block has the keys `keys` (each `{}`, or null).
@@ -672,5 +802,21 @@ fn the_message_names_the_kind_the_name_and_the_earlier_file() {
         found.message("rules/a.yaml"),
         "HarfangLab: the yara rule name \"Shell\" is already the name of rules/a.yaml's yara rule; \
          the tenant keeps both and nothing tells them apart"
+    );
+}
+
+const UUID: &str = "0a1b2c3d-0000-4000-8000-000000000001";
+
+/// The length is the deployed name's (#4757): a name of 126 characters outside ASCII is
+/// written as 126 `_` and eight digits of the uuid, past libyara's 128; one of 120 fits.
+#[test]
+fn a_yara_rule_name_is_measured_as_deploy_writes_it() {
+    let name = "\u{1f600}".repeat(126);
+    let problem = super::yara::rule_name_problem(&name, UUID).expect("too long");
+    assert_eq!(super::yara::yara_name(&name, UUID).chars().count(), 134);
+    assert!(problem.contains("is 134 characters long"), "{problem}");
+    assert_eq!(
+        super::yara::rule_name_problem(&"\u{1f600}".repeat(120), UUID),
+        None
     );
 }

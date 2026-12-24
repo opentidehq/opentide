@@ -96,7 +96,7 @@ xtask bench --check: read missing.json: [..]
 $ xtask bench --engine go
 ? 2
 error: invalid value 'go' for '--engine <ENGINE>'
-  [possible values: python, rust]
+  [possible values: rust]
 
 ...
 

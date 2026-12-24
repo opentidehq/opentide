@@ -186,7 +186,7 @@ When the editor workspace is the **opentide package repo** but content lives els
 
 ## Query validation policy
 
-Agents must treat `validate_query` responses with `supported: false` as **not validated**: CrowdStrike, HarfangLab, Sysdig and Bitdefender with `live: true` (they are checked offline only). Never infer a pass.
+Agents must treat `validate_query` responses with `supported: false` as **not validated**: CrowdStrike, Sysdig and Bitdefender with `live: true` (they are checked offline only), and HarfangLab when every rule is YARA. `rules_not_checked` counts the YARA rules a HarfangLab run left out. Never infer a pass.
 
 ## Deploy safety
 

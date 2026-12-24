@@ -25,7 +25,7 @@ use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
 
 /// The platform's key under `configurations`.
-pub const PLATFORM: &str = "splunk";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Splunk.as_str();
 
 /// The platform's display name, in messages.
 pub const DISPLAY: &str = "Splunk";
@@ -185,8 +185,10 @@ pub enum TimerangeError {
 /// `minutes` stretched by `skew` (0.1 for 10 %), rounded half to even;
 /// `None` past `i64`. A skew of `0` gives the minutes as they are.
 /// Trusted (floating point is out of the proofs' reach): only that it
-/// returns; docs/internal/proofs.md.
+/// returns, and the same for the same minutes and skew (`stretched_by`);
+/// docs/internal/proofs.md.
 #[verus_verify(external_body)]
+#[verus_spec(r => ensures r == stretched_by(minutes, skew))]
 fn stretch_by(minutes: i64, skew: f64) -> Option<i64> {
     stretch(minutes, skew)
 }
@@ -196,12 +198,23 @@ fn stretch_by(minutes: i64, skew: f64) -> Option<i64> {
 /// it (`lookback_minutes`), stretched by `skew` when there is one, and
 /// moved by `offset`.
 ///
-/// Proved (#2654): the minutes are never below 0, and without a skew or an
-/// offset they are exactly the lookback's (`lookback_spec`): deploy writes a
-/// lookback exactly when validation accepts it, and as validation reads it.
+/// Proved (#2654): the minutes are exactly the lookback's (`lookback_spec`),
+/// stretched, plus the offset, and never below 0; there are none only when
+/// validation refuses the lookback or that sum is below 0 or past `i64`. So
+/// without a skew or an offset deploy writes a lookback exactly when
+/// validation accepts it, and as validation reads it.
 #[verus_spec(r =>
     ensures
         r matches Ok(total) ==> total >= 0,
+        match (r, window_minutes(count@, unit, skew)) {
+            (Ok(total), Some(window)) => total == window + offset,
+            (Ok(_), None) => false,
+            (Err(TimerangeError::Negative(stretched)), Some(window)) => stretched == window
+                && window + offset < 0,
+            (Err(TimerangeError::Negative(_)), None) => false,
+            (Err(_), Some(window)) => window + offset < i64::MIN || window + offset > i64::MAX,
+            (Err(_), None) => true,
+        },
         skew is None && offset == 0 ==> match r {
             Ok(total) => lookback_spec(count@, unit) == Ok::<i64, LookbackError>(total),
             Err(_) => lookback_spec(count@, unit) is Err,
@@ -240,6 +253,23 @@ pub fn timerange_minutes(
 
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
+
+/// `minutes` stretched by `skew`, or `None` past `i64`: floating point, so
+/// only that `stretch_by` gives it (docs/internal/proofs.md).
+pub uninterp spec fn stretched_by(minutes: i64, skew: f64) -> Option<i64>;
+
+/// The minutes a search looks back over before the offset: the lookback as
+/// validation reads it, stretched by the skew when there is one. `None` for
+/// a lookback validation refuses, or one stretched past `i64`.
+pub open spec fn window_minutes(count: Seq<u8>, unit: Option<char>, skew: Option<f64>) -> Option<
+    i64,
+> {
+    match (lookback_spec(count, unit), skew) {
+        (Ok(minutes), None) => Some(minutes),
+        (Ok(minutes), Some(skew)) => stretched_by(minutes, skew),
+        (Err(_), _) => None,
+    }
+}
 
 /// FNV-1a's 64-bit hash of `bytes`: a left fold from the offset basis, each
 /// byte XORed in, then a wrapping multiply by the prime.

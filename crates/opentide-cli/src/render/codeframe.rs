@@ -28,8 +28,8 @@
 use super::diagnostic::{
     Diagnostic, Severity, Sources, relative_path, sort_diagnostics, split_yaml_lines,
 };
-use super::glyphs;
 use super::text::{Colour, Text, cell_len};
+use super::{code, glyphs};
 use crate::env::Env;
 use anstyle::{AnsiColor, Style};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -326,27 +326,11 @@ pub fn shorten_path(location: &str, room: usize) -> String {
     format!("{head_text}…{tail_text}")
 }
 
-/// HighlightSpec capture → terminal style, for the query lines of a frame.
-/// Captures not listed (variables, properties, punctuation, Tide keys) keep the
-/// terminal's colour.
-pub fn query_style(capture: &str) -> Option<Style> {
-    Some(match capture {
-        "keyword" | "operator.pipe" => AnsiColor::Magenta.on_default().bold(),
-        "operator" => AnsiColor::Magenta.on_default(),
-        "function" | "function.builtin" | "macro" => AnsiColor::Cyan.on_default(),
-        "type" => AnsiColor::BrightCyan.on_default(),
-        "string" => AnsiColor::Green.on_default(),
-        "number" | "boolean" | "constant" => AnsiColor::Yellow.on_default(),
-        "comment" => Style::new().dimmed(),
-        "error" => AnsiColor::Red.on_default(),
-        _ => return None,
-    })
-}
-
 /// A file's styled spans, by line.
 type ByLine = HashMap<usize, Vec<(usize, usize, Style)>>;
 
-/// The engine's highlight tokens for each file a frame shows, read once per file.
+/// The engine's highlight tokens for each file a frame shows, YAML and queries
+/// alike, read once per file.
 /// A file the engine cannot read is shown without colour: highlighting never
 /// fails a command.
 #[derive(Debug, Default)]
@@ -366,21 +350,18 @@ impl QueryHighlighter {
         // As a text file is read: every line break a `\n`.
         let text = opentide_core::text::universal_newlines(text);
         let bounds = opentide_core::text::line_bounds(&text);
-        for token in opentide_analysis::highlight(language, &text).tokens {
-            let Some(style) = query_style(&token.capture) else {
-                continue;
-            };
-            let (line, column) = position(&text, &bounds, token.span.start);
-            let (end_line, mut end_column) = position(&text, &bounds, token.span.end);
-            if (end_line, end_column) <= (line, column) {
-                end_column = column + 1;
-            } else if end_line != line {
-                continue;
+        for (run, style) in code::runs(&text, language) {
+            let (first, column) = position(&text, &bounds, run.start);
+            let (last, end_column) = position(&text, &bounds, run.end);
+            // A run over several lines (a folded description, a block
+            // comment) colours its part of each.
+            for line in first..=last {
+                let start = if line == first { column } else { 1 };
+                let end = if line == last { end_column } else { usize::MAX };
+                if start < end {
+                    by_line.entry(line).or_default().push((start, end, style));
+                }
             }
-            by_line
-                .entry(line)
-                .or_default()
-                .push((column, end_column, style));
         }
         by_line
     }
@@ -551,7 +532,7 @@ impl Frames {
             }
         }
 
-        lines.extend(self.note_rows(&notes, &gutter));
+        lines.extend(self.note_rows(diagnostic, &notes, &gutter));
         lines
     }
 
@@ -566,7 +547,12 @@ impl Frames {
             style,
         );
         header.append(": ", &bold);
-        header.append(&shortened(&diagnostic.message, MAX_MESSAGE), &bold);
+        self.append_message(
+            &mut header,
+            &shortened(&diagnostic.message, MAX_MESSAGE),
+            &bold,
+            diagnostic,
+        );
         let mut lines = Vec::new();
         for (index, part) in header.split_lines().into_iter().enumerate() {
             let mut row = if index == 0 {
@@ -583,6 +569,17 @@ impl Frames {
             }
         }
         lines
+    }
+
+    /// Adds `text`, with the code it quotes highlighted where the frame has
+    /// colours, in the language of the finding.
+    fn append_message(&self, line: &mut Text, text: &str, base: &Style, diagnostic: &Diagnostic) {
+        if self.highlight {
+            let language = code::finding_language(&diagnostic.code);
+            code::append_message(line, text, base, language);
+        } else {
+            line.append(text, base);
+        }
     }
 
     /// The `--> path:line:column` row, a hyperlink where links are on;
@@ -622,7 +619,7 @@ impl Frames {
     }
 
     /// The finding's line, with the line before it where that is not blank;
-    /// query lines coloured as the engine's highlighter has them.
+    /// both coloured as the engine's highlighter has them.
     #[expect(
         clippy::too_many_arguments,
         reason = "the frame's pieces: the finding and its line, the gutter, the sources and the colours"
@@ -642,28 +639,30 @@ impl Frames {
             (Some(path), number) if number > 1 => sources.line(path, number - 1),
             _ => None,
         };
-        let highlighted = engine_reference(&diagnostic.code).is_some();
         let mut source_text = |text: &str, line_number: usize| -> Text {
-            // The finding's own line is cut already ([`window`]).
-            let target = line_number == number && shift.is_some();
-            let long = !target && text.chars().count() > MAX_SOURCE;
-            let text = if long {
-                window(text, 1).0
+            // The finding's own line is cut already ([`window`]), and any
+            // other long one is cut here: its colours move with it.
+            let target = line_number == number;
+            let (text, shift) = if !target && text.chars().count() > MAX_SOURCE {
+                let (shown, shift) = window(text, 1);
+                (shown, Some(shift))
             } else {
-                text.to_owned()
+                (text.to_owned(), shift.filter(|_| target))
             };
-            let mut line = Text::plain(&format!(" {}", text.trim_end()));
-            // A line shown in part keeps no colours: their columns are
-            // the whole line's.
-            let shown_whole = !long && !target;
-            if highlighted
-                && shown_whole
-                && let (Some(styles), Some(path)) = (styles.as_deref_mut(), &file)
-            {
+            let text = text.trim_end();
+            let mut line = Text::plain(&format!(" {text}"));
+            if let (Some(styles), Some(path)) = (styles.as_deref_mut(), &file) {
+                let last = text.chars().count();
                 for (column, end_column, span_style) in
                     styles.styles(path, line_number, &mut *sources)
                 {
-                    line.stylize(&span_style, column, end_column);
+                    // One cell in: the source starts after the gutter's blank.
+                    let (column, end_column) = match shift {
+                        Some(shift) if end_column <= shift.start + 1 => continue,
+                        Some(shift) => (shift.column(column), shift.column(end_column)),
+                        None => (column, end_column),
+                    };
+                    line.stylize(&span_style, column, end_column.min(last + 1));
                 }
             }
             line
@@ -739,10 +738,11 @@ impl Frames {
                         offset = String::new();
                     }
                     row.push_str(&format!(" {offset}"));
-                    row.append(label, style);
+                    self.append_message(&mut row, label, style, diagnostic);
                 }
                 _ => {
-                    row.append(&format!(" {label}"), style);
+                    row.append(" ", style);
+                    self.append_message(&mut row, label, style, diagnostic);
                 }
             }
         }
@@ -751,7 +751,7 @@ impl Frames {
             lines.push(row);
             row = gutter.row(None);
             row.push_str(&format!(" {}", underline_offset(source, column)));
-            row.append(part, style);
+            self.append_message(&mut row, part, style, diagnostic);
         }
         lines.push(row);
         lines
@@ -759,7 +759,12 @@ impl Frames {
 
     /// The `= note:` and `= help:` rows below the frame, a line break in one
     /// continuing it under its text.
-    fn note_rows(&self, notes: &[(String, String)], gutter: &Gutter) -> Vec<Text> {
+    fn note_rows(
+        &self,
+        diagnostic: &Diagnostic,
+        notes: &[(String, String)],
+        gutter: &Gutter,
+    ) -> Vec<Text> {
         let mut lines = Vec::new();
         let (pad, blue) = (&gutter.pad, &gutter.blue);
         let count = notes.len();
@@ -777,7 +782,8 @@ impl Frames {
             row.push_str(" ");
             row.append(&format!("{label}:"), &note_style(label));
             let lead = row.cell_len() + 1;
-            row.push_str(&format!(" {text}"));
+            row.push_str(" ");
+            self.append_message(&mut row, text, &Style::new(), diagnostic);
             // Continuation lines keep the frame's bar and start under the text.
             let mut indent = Text::plain(pad);
             indent.append(if last { " " } else { glyphs::FRAME_BAR }, blue);
@@ -860,31 +866,93 @@ fn shows(severity: Severity, quiet: bool, notes: bool) -> bool {
     notes || severity != Severity::Note
 }
 
-/// A unified diff (`validate --fix --dry-run`): `+` lines green, `-` lines red, then a blank line.
+/// A unified diff (`validate --fix --dry-run`), then a blank line: the sign of
+/// a changed line green or red and its code highlighted as the file's
+/// language, the lines around it dimmed.
 pub fn render_diff(diff: &str, colour: Colour) -> String {
     if diff.is_empty() {
         return String::new();
     }
     let mut out = String::new();
-    for raw in diff.lines() {
+    let mut language = None;
+    let lines: Vec<&str> = diff.lines().collect();
+    let mut index = 0;
+    while let Some(&raw) = lines.get(index) {
+        if raw.starts_with("@@") {
+            // The hunk's lines are read together: a line alone does not say
+            // whether it is inside a block scalar.
+            let hunk = &lines[index + 1..];
+            let count = hunk
+                .iter()
+                .position(|line| line.starts_with("@@") || line.starts_with("--- "))
+                .unwrap_or(hunk.len());
+            write_line(
+                &mut out,
+                Text::styled(raw, &AnsiColor::Cyan.on_default()),
+                colour,
+            );
+            for line in hunk_lines(&hunk[..count], language) {
+                write_line(&mut out, line, colour);
+            }
+            index += count + 1;
+            continue;
+        }
+        if let Some(path) = raw.strip_prefix("+++ ") {
+            language = language_of(Path::new(path.trim_end()));
+        }
         let style = if raw.starts_with("+++") || raw.starts_with("---") {
             Style::new().bold()
-        } else if raw.starts_with("@@") {
-            AnsiColor::Cyan.on_default()
-        } else if raw.starts_with('+') {
-            AnsiColor::Green.on_default()
-        } else if raw.starts_with('-') {
-            AnsiColor::Red.on_default()
         } else {
             Style::new()
         };
-        let mut line = Text::styled(raw, &style);
-        line.expand_tabs();
-        out.push_str(&line.render(colour, false));
-        out.push('\n');
+        write_line(&mut out, Text::styled(raw, &style), colour);
+        index += 1;
     }
     out.push('\n');
     out
+}
+
+fn write_line(out: &mut String, mut line: Text, colour: Colour) {
+    line.expand_tabs();
+    out.push_str(&line.render(colour, false));
+    out.push('\n');
+}
+
+/// The lines of one hunk. Each side is highlighted as a text of its own, the
+/// removed lines in the old one and the others in the new one.
+fn hunk_lines(hunk: &[&str], language: Option<opentide_analysis::LanguageId>) -> Vec<Text> {
+    let side = |skipped: char| -> Vec<Text> {
+        let text: Vec<&str> = hunk
+            .iter()
+            .filter(|line| !line.starts_with([skipped, '\\']))
+            .map(|line| line.get(1..).unwrap_or_default())
+            .collect();
+        match language {
+            Some(language) => code::block(&text.join("\n"), Some(language)).split_lines(),
+            None => text.into_iter().map(Text::plain).collect(),
+        }
+    };
+    let (mut old, mut new) = (side('+').into_iter(), side('-').into_iter());
+    hunk.iter()
+        .map(|raw| {
+            let (sign, body) = match raw.chars().next() {
+                Some('-') => (AnsiColor::Red.on_default().bold(), old.next()),
+                Some('+') => (AnsiColor::Green.on_default().bold(), new.next()),
+                Some('\\') => return Text::styled(raw, &Style::new().dimmed()),
+                // Both sides hold it.
+                _ => {
+                    old.next();
+                    (Style::new(), new.next())
+                }
+            };
+            let mut line = Text::styled(raw.get(..1).unwrap_or_default(), &sign);
+            line.append_text(&body.unwrap_or_default());
+            if sign.is_plain() {
+                line.stylize(&Style::new().dimmed(), 0, line.len());
+            }
+            line
+        })
+        .collect()
 }
 
 /// One value `validate --fix` replaced.
@@ -917,12 +985,16 @@ pub fn render_fixed(changes: &[FixedValue], cwd: &Path, colour: Colour) -> Strin
         }
         let mut line = Text::default();
         line.append("fixed:", &AnsiColor::Green.on_default().bold());
-        line.push_str(&format!(
-            " {shown}:{}:{} {:?} ",
-            change.line, change.column, change.before
-        ));
-        line.push_str(glyphs::NEXT);
-        line.push_str(&format!(" {:?}", change.after));
+        line.push_str(&format!(" {shown}:{}:{} ", change.line, change.column));
+        line.append(
+            &format!("{:?}", change.before),
+            &AnsiColor::Red.on_default(),
+        );
+        line.push_str(&format!(" {} ", glyphs::NEXT));
+        line.append(
+            &format!("{:?}", change.after),
+            &AnsiColor::Green.on_default(),
+        );
         out.push_str(&line.render(colour, false));
         out.push('\n');
     }
@@ -1310,16 +1382,15 @@ mod tests {
             .find(|(_, _, style)| *style == AnsiColor::Yellow.on_default())
             .map(|(column, end, _)| (*column, *end));
         assert_eq!(number, Some((36, 37)), "{styles:?}");
-        // A token over two lines is left without colour on both.
+        // A token over two lines colours its part of each.
         let text = "T\n| where x == \"a\nb\" and y > 1\n";
-        for line in [2, 3] {
+        for (line, part) in [(2, (14, usize::MAX)), (3, (1, 3))] {
             let styles = styled_line("m.kql", text, line);
-            assert!(
-                styles
-                    .iter()
-                    .all(|(_, _, style)| *style != AnsiColor::Green.on_default()),
-                "line {line}: {styles:?}"
-            );
+            let string = styles
+                .iter()
+                .find(|(_, _, style)| *style == AnsiColor::Green.on_default())
+                .map(|(column, end, _)| (*column, *end));
+            assert_eq!(string, Some(part), "line {line}: {styles:?}");
         }
         assert_eq!(place("é名\nx", "é名".len()), (1, 3));
         assert_eq!(place("é名", 1), (1, 1));
@@ -1384,12 +1455,101 @@ mod tests {
         assert_eq!(place(text, text.len() + 5), (3, 1));
     }
 
+    /// `text` with each styled run as `⟨n;n|text⟩`, its SGR codes.
+    fn runs_of(text: &str) -> String {
+        text.replace("\u{1b}[0m", "⟩")
+            .replace("m\u{1b}[", ";")
+            .replace("\u{1b}[", "⟨")
+            .replace('m', "|")
+    }
+
+    #[test]
+    fn a_diff_highlights_the_files_yaml_on_both_sides() {
+        let diff = "--- a/r.yaml\n+++ b/r.yaml\n@@ -1,3 +1,3 @@\n a: 1\n-tlp: Clear\n+tlp: clear\n\\ No newline at end of file\n";
+        assert_eq!(
+            runs_of(&render_diff(diff, Colour::Full)),
+            "⟨1|--- a/r.ya|l⟩\n⟨1|+++ b/r.ya|l⟩\n⟨36|@@ -1,3 +1,3 @@⟩\n\
+             ⟨2| ⟩⟨2;36|a⟩⟨2|: ⟩⟨2;33|1⟩\n\
+             ⟨1;31|-⟩⟨36|tlp⟩: ⟨32|Clear⟩\n\
+             ⟨1;32|+⟩⟨36|tlp⟩: ⟨32|clear⟩\n\
+             ⟨2|\\ No newline at end of file⟩\n\n"
+        );
+        // The words are the diff's own.
+        assert_eq!(render_diff(diff, Colour::None), format!("{diff}\n"));
+        // A line of a hunk in no known language, and one that is not ASCII.
+        assert_eq!(
+            render_diff("+++ b/x.md\n@@ @@\n+é 名\n+\n", Colour::None),
+            "+++ b/x.md\n@@ @@\n+é 名\n+\n\n"
+        );
+    }
+
+    /// A finding of `code` on `line` of a YAML file, drawn in full colour.
+    fn coloured_frame(code: &str, message: &str, text: &str, line: usize, column: usize) -> String {
+        let base = std::env::temp_dir().join("ws");
+        let file = base.join("rule.yaml");
+        let mut sources = MemorySources::default();
+        sources.texts.insert(file.clone(), text.to_owned());
+        let mut diagnostic = Diagnostic::new(code, Severity::Error, message);
+        diagnostic.path = Some("rule.yaml".into());
+        diagnostic.file_path = Some(file);
+        diagnostic.line = Some(line);
+        diagnostic.column = Some(column);
+        diagnostic.help = Some("write `tlp: clear`".into());
+        let frames = Frames {
+            colour: Colour::Full,
+            links: false,
+            columns: None,
+            highlight: true,
+            cwd: base,
+            env: Env::default(),
+        };
+        frames.render(&[diagnostic], &mut sources, false)
+    }
+
+    #[test]
+    fn a_finding_on_yaml_highlights_its_lines_its_message_and_its_help() {
+        // #4888: only a query-language finding's lines were highlighted.
+        let text = "metadata:\n  version: 1\n  tlp: clearr\n";
+        let frame = coloured_frame("vocab_unknown", "Value 'clearr' is unknown", text, 3, 8);
+        let (key, string) = (AnsiColor::Cyan.on_default(), AnsiColor::Green.on_default());
+        let number = AnsiColor::Yellow.on_default();
+        assert!(
+            frame.contains(&format!("{key}version{key:#}: {number}1{number:#}")),
+            "{frame}"
+        );
+        assert!(frame.contains(&format!("{key}tlp{key:#}: ")), "{frame}");
+        let bold = string.bold();
+        assert!(
+            frame.contains(&format!("{bold}'clearr'{bold:#}")),
+            "{frame}"
+        );
+        assert!(
+            frame.contains(&format!("{key}tlp{key:#}: {string}clear{string:#}")),
+            "{frame}"
+        );
+    }
+
+    #[test]
+    fn a_line_shown_in_part_keeps_its_colours_in_place() {
+        let filler = "x".repeat(600);
+        let text = format!("description: {filler} \ntags: [{filler}, \"é名\", 7]\n");
+        let frame = coloured_frame("schema", "m", &text, 2, 620);
+        let number = AnsiColor::Yellow.on_default();
+        assert!(frame.contains(&format!("{number}7{number:#}")), "{frame}");
+        // The line above is cut at its end, its key still coloured.
+        let key = AnsiColor::Cyan.on_default();
+        assert!(
+            frame.contains(&format!("{key}description{key:#}: ")),
+            "{frame}"
+        );
+    }
+
     #[test]
     fn diff_and_fixed() {
         assert_eq!(render_diff("", Colour::Full), "");
         assert_eq!(
             render_diff("--- a\n+x\n y", Colour::Full),
-            "\u{1b}[1m--- a\u{1b}[0m\n\u{1b}[32m+x\u{1b}[0m\n y\n\n"
+            "\u{1b}[1m--- a\u{1b}[0m\n+x\n y\n\n"
         );
         // Absolute on every platform (`/ws` is not on Windows).
         let base = std::env::temp_dir();

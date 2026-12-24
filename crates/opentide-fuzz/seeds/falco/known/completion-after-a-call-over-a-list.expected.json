@@ -1,0 +1,96 @@
+{
+  "at": [],
+  "complete": [
+    35
+  ],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "join(\",\", (proc.name, proc.pname)) ",
+    "diagnostics": [
+      {
+        "code": "falco_parse_error",
+        "severity": "error",
+        "range": "0:34-0:35",
+        "message": "expected a valid check operator: one of 'exists', '<=', '<', '>=', '>', '==', '=', '!=', 'glob', 'iglob', 'contains', 'icontains', 'bcontains', 'startswith', 'bstartswith', 'endswith', 'regex', 'intersects', 'in', 'pmatch' (libsinsp)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:5 function.builtin",
+      "0:5-0:8 string",
+      "0:8-0:9 punctuation.delimiter",
+      "0:10-0:11 punctuation.bracket",
+      "0:11-0:20 property",
+      "0:20-0:21 punctuation.delimiter",
+      "0:22-0:32 property",
+      "0:32-0:33 punctuation.bracket",
+      "0:33-0:34 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": [
+      {
+        "offset": 35,
+        "items": [
+          "exists (operator)",
+          "<= (operator)",
+          "< (operator)",
+          ">= (operator)",
+          "> (operator)",
+          "== (operator)",
+          "= (operator)",
+          "!= (operator)",
+          "glob (operator)",
+          "iglob (operator)",
+          "contains (operator)",
+          "icontains (operator)",
+          "bcontains (operator)",
+          "startswith (operator)",
+          "bstartswith (operator)",
+          "endswith (operator)",
+          "regex (operator)",
+          "intersects (operator)",
+          "in (operator)",
+          "pmatch (operator)",
+          "== oneof (operator)",
+          "== anyof (operator)",
+          "== allof (operator)",
+          "= oneof (operator)",
+          "= anyof (operator)",
+          "= allof (operator)",
+          "!= oneof (operator)",
+          "!= anyof (operator)",
+          "!= allof (operator)",
+          "glob oneof (operator)",
+          "glob anyof (operator)",
+          "glob allof (operator)",
+          "iglob oneof (operator)",
+          "iglob anyof (operator)",
+          "iglob allof (operator)",
+          "contains oneof (operator)",
+          "contains anyof (operator)",
+          "contains allof (operator)",
+          "icontains oneof (operator)",
+          "icontains anyof (operator)",
+          "icontains allof (operator)",
+          "bcontains oneof (operator)",
+          "bcontains anyof (operator)",
+          "bcontains allof (operator)",
+          "startswith oneof (operator)",
+          "startswith anyof (operator)",
+          "startswith allof (operator)",
+          "bstartswith oneof (operator)",
+          "bstartswith anyof (operator)",
+          "bstartswith allof (operator)",
+          "endswith oneof (operator)",
+          "endswith anyof (operator)",
+          "endswith allof (operator)",
+          "regex oneof (operator)",
+          "regex anyof (operator)",
+          "regex allof (operator)"
+        ]
+      }
+    ]
+  }
+}

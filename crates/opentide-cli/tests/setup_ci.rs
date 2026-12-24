@@ -14,45 +14,21 @@
     reason = "a test helper: a broken fixture is a failure"
 )]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
 #[path = "common/replay.rs"]
 mod replay;
+use cli::Cli;
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-
-use opentide_cli::env::Env;
-use opentide_cli::logging::Sink;
-use opentide_cli::{Host, run};
 
 /// `opentide <words>` in plain mode from `cwd`: the exit code, stdout and
 /// stderr.
 fn opentide(cwd: &Path, words: &[&str]) -> (i32, String, String) {
-    let host = Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: Arc::new(Mutex::new(replay::Buffer::default())) as Sink,
-        cwd: Some(cwd.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
-    let home = cwd.with_file_name("home");
-    std::fs::create_dir_all(&home).unwrap();
-    let env = Env::from_pairs(
-        isolate::env()
-            .into_iter()
-            .chain([("HOME".to_owned(), home.display().to_string())]),
-    );
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    let code = run(&argv, &env, &host, &mut out, &mut err);
-    (
-        code,
-        String::from_utf8(out).unwrap(),
-        String::from_utf8(err).unwrap(),
-    )
+    let ran = Cli::at(cwd).home().without_log().run(words);
+    (ran.code, ran.stdout, ran.stderr)
 }
 
 fn tide_corpus() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -1204,7 +1180,8 @@ fn no_drift_removes_the_generated_drift_file_and_a_file_that_is_not_ours_is_neve
         &["--json", "setup", "ci", "github", "--no-drift", "--plan"],
     );
     assert_eq!(code, 0, "{stdout}{stderr}");
-    assert!(stdout.contains("\"delete\":1"), "{stdout}");
+    let plan: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(plan["summary"]["delete"], 1, "{stdout}");
     assert!(drift_file.exists());
     // `--no-drift` removes it, and the main pipeline stays.
     let (code, stdout, stderr) = opentide(
@@ -1728,13 +1705,7 @@ fn check_drift_argv(cases: &[(&str, &[&str], &str)]) {
             &["init", "-q"][..],
             &["commit", "-q", "--allow-empty", "-m", "x"],
         ] {
-            let status = std::process::Command::new("git")
-                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(args)
-                .current_dir(&work)
-                .status()
-                .unwrap();
-            assert!(status.success());
+            isolate::git(&work, args);
         }
         let log = ws.join("argv.log");
         for step in [
@@ -1742,7 +1713,7 @@ fn check_drift_argv(cases: &[(&str, &[&str], &str)]) {
             "Write the repository findings back in a pull request",
         ] {
             let script = step_script(&workflow, step);
-            let output = std::process::Command::new("bash")
+            let output = isolate::command(&mut std::process::Command::new("bash"))
                 .current_dir(&work)
                 .env(
                     "PATH",

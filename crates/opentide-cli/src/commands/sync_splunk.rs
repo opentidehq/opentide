@@ -37,7 +37,7 @@ use crate::render::text::Text;
 /// The command's path.
 pub const COMMAND: &str = "sync splunk";
 /// The platform it reads.
-const PLATFORM: &str = "splunk";
+const PLATFORM: &str = opentide_schema::platforms::PlatformId::Splunk.as_str();
 /// `failure.code` of a `--check` that found a snapshot the tenant no longer
 /// matches.
 pub const DRIFT: &str = "splunk_snapshot_drift";

@@ -6,7 +6,7 @@ Exit 2, as `failure.code`. Nothing was sent. `bulk` lists each tenant over the l
 
 ## Example
 
-```text
+```bash
 opentide deploy --strategy RELEASE
 ```
 

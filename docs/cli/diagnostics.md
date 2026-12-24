@@ -161,6 +161,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_tenant_unauthorized`](#datadog_tenant_unauthorized) | Datadog refused the tenant's API or application key. |
 | [`datadog_tenant_unreachable`](#datadog_tenant_unreachable) | The Datadog tenant did not answer. |
 | [`datadog_third_party`](#datadog_third_party) | A Datadog third-party rule's query sets more than `query` and `group_by`, a case has no `query`, or a case of another method has one. |
+| [`datadog_third_party_cases_kept`](#datadog_third_party_cases_kept) | A Datadog rule that is no longer `third_party` still holds its old third-party cases. |
 | [`datadog_unescaped_colon`](#datadog_unescaped_colon) | A Datadog search value holds an unescaped `:`, which Datadog refuses: only a field's `:` stands unescaped; escape it (`\:`). |
 | [`datadog_unescaped_special`](#datadog_unescaped_special) | A Datadog search term holds an unescaped `!`, or a value starts with an unescaped `-`, which Datadog reads as an exclusion: escape it with `\`. |
 | [`datadog_unknown_attribute`](#datadog_unknown_attribute) | A Datadog search field is a dotted bare key, searched as a tag, where an `@attribute` was probably meant. |
@@ -397,6 +398,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`harfanglab_source_id_deprecated`](#harfanglab_source_id_deprecated) | A HarfangLab tenant's `[tenants.setup]` still sets `source_id`, which `sigma_source_id` and `yara_source_id` replace. |
 | [`harfanglab_source_missing`](#harfanglab_source_missing) | `opentide doctor --live` found that a HarfangLab tenant setup names a source that is not on the tenant, or is a source of the other kind. |
 | [`harfanglab_source_unchecked`](#harfanglab_source_unchecked) | `opentide doctor --live` could not check a source a HarfangLab tenant setup names. |
+| [`harfanglab_unknown_setting`](#harfanglab_unknown_setting) | A HarfangLab `action`, `maturity` or `confidence` is not a word opentide knows, so the rule deploys with another one. |
 | [`harfanglab_write_unconfirmed`](#harfanglab_write_unconfirmed) | `opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files. |
 | [`harfanglab_yara_context`](#harfanglab_yara_context) | A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses. |
 | [`harfanglab_yara_form`](#harfanglab_yara_form) | A HarfangLab yara object sets signature together with decomposed keys (meta, strings, condition or imports). |
@@ -618,7 +620,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`spl_parse_error`](#spl_parse_error) | The SPL search does not parse. |
 | [`spl_search_operator`](#spl_search_operator) | A search clause compares with an operator search does not have (`==`, `<>`, `=>`, `=<`, `!~`): Splunk accepts it but the comparison never matches, or `=~`, which compares with a value that starts with `~`. |
 | [`spl_subsearch_truncation`](#spl_subsearch_truncation) | A subsearch is silently truncated at its result or time limit. |
-| [`spl_unknown_command`](#spl_unknown_command) | The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command. |
+| [`spl_unknown_command`](#spl_unknown_command) | The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command or a subsearch starts with search terms. |
 | [`spl_unknown_datamodel`](#spl_unknown_datamodel) | The CIM data model or dataset is not one Splunk CIM defines. |
 | [`spl_unknown_datamodel_field`](#spl_unknown_datamodel_field) | The field is not in the CIM data model the search reads. |
 | [`spl_wildcard`](#spl_wildcard) | A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event. |
@@ -837,7 +839,7 @@ Exit 1, as `failure.code` and `preflight`. Nothing was sent.
 
 ### Example
 
-```text
+```bash
 opentide share push --target misp-prod
 ```
 
@@ -880,7 +882,7 @@ Exit 1, as `failure.code` of `validate query --live`. The run goes on: that tena
 
 ### Example
 
-```text
+```bash
 opentide validate query --live --platform splunk
 ```
 
@@ -1961,7 +1963,7 @@ Exit 1, as `failure.code` and `preflight`. The message says why.
 
 ### Example
 
-```text
+```bash
 opentide share push --changed
 ```
 
@@ -1977,7 +1979,7 @@ Exit 1, as `failure.code` and `preflight`. Objects are shared once they are merg
 
 ### Example
 
-```text
+```bash
 opentide share push --changed
 ```
 
@@ -1993,7 +1995,7 @@ Exit 1, as `failure.code` and `preflight`.
 
 ### Example
 
-```text
+```bash
 opentide share push --changed
 ```
 
@@ -2009,7 +2011,7 @@ Exit 1, as `failure.code`. `message` and `error` say what went wrong.
 
 ### Example
 
-```text
+```bash
 opentide deploy --strategy PREVIEW --all --platform sentinel
 ```
 
@@ -2179,7 +2181,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2195,7 +2197,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2211,7 +2213,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2227,7 +2229,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2243,7 +2245,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2259,7 +2261,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2275,7 +2277,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2291,7 +2293,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2307,7 +2309,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2323,7 +2325,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2339,7 +2341,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2355,7 +2357,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2371,7 +2373,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2387,7 +2389,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2403,7 +2405,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2419,7 +2421,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2435,7 +2437,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2451,7 +2453,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2467,7 +2469,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2483,7 +2485,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2499,7 +2501,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2515,7 +2517,7 @@ Reported by the analysis engine in a CQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -2531,7 +2533,7 @@ Exit 1, as `failure.code` of `validate query --live`. `message` names the variab
 
 ### Example
 
-```text
+```bash
 opentide validate query --live --platform splunk
 ```
 
@@ -2644,7 +2646,7 @@ Until engine 0.12.0, the analysis engine reported it as a warning on a CrowdStri
 
 ### Example
 
-```text
+```bash
 opentide explain cql_unknown_function
 ```
 
@@ -2699,7 +2701,7 @@ Calculated fields are defined in a Log Explorer view; a real-time detection rule
 
 ### Example
 
-```text illustrative
+```datadog
 #duration_ms:>500
 ```
 
@@ -2738,7 +2740,7 @@ Severity: error. Reported by the analysis engine on a Datadog log search: in an 
 
 ### Example
 
-```text illustrative
+```datadog
 CIDR(network.client.ip, 10.0.0.0/8)
 CIDR(@network.client.ip, 10.0.0.300)
 ```
@@ -2757,7 +2759,7 @@ A value is compared as text: `@network.client.ip:192.168.0.0/16` matches only th
 
 ### Example
 
-```text illustrative
+```datadog
 @network.client.ip:192.168.0.0/16
 ```
 
@@ -2775,7 +2777,7 @@ A comparison goes right after the field's colon. Without it Datadog takes the qu
 
 ### Example
 
-```text illustrative
+```datadog
 @scamalytics.risk_score>50
 ```
 
@@ -2884,7 +2886,7 @@ Only the straight double quote `"` delimits a phrase. Text pasted from a documen
 
 ### Example
 
-```text illustrative
+```datadog
 @evt.name:“Console Login”
 ```
 
@@ -2902,7 +2904,7 @@ The exclusion is written against what it excludes. With a space after it, a read
 
 ### Example
 
-```text illustrative
+```datadog
 - @login_type:k
 ```
 
@@ -2962,7 +2964,7 @@ The Log Explorer converts a duration unit (`ns`, `us`, `ms`, `s`, `m`, `h`, `d`,
 
 ### Example
 
-```text illustrative
+```datadog
 @duration:>1s
 @http.elapsed:[100ms TO 2s]
 ```
@@ -2981,7 +2983,7 @@ Datadog's search syntax page documents `*:term` for Log Management's searches, a
 
 ### Example
 
-```text illustrative
+```datadog
 *:mimikatz
 ```
 
@@ -2999,7 +3001,7 @@ Operators are upper case only. A lower-case `or` between two field clauses is a 
 
 ### Example
 
-```text illustrative
+```datadog
 @login_type:(k OR n or E)
 ```
 
@@ -3076,7 +3078,7 @@ In Datadog's search syntax, a space between two clauses is AND, and AND binds ti
 
 ### Example
 
-```text illustrative
+```datadog
 service:azure-service-bus status:error OR warning
 ```
 
@@ -3112,7 +3114,7 @@ Datadog Cloud SIEM puts an OCSF event under the dedicated `ocsf` attribute (`@oc
 
 ### Example
 
-```text illustrative
+```datadog
 @ocsf.src_endpoint.ipp:10.0.0.1
 ```
 
@@ -3130,7 +3132,7 @@ An OCSF `*_id` attribute holds one number of a fixed list (`severity_id`: 0 to 6
 
 ### Example
 
-```text illustrative
+```datadog
 @ocsf.severity_id:7
 ```
 
@@ -3148,7 +3150,7 @@ OR does not carry a field over to the next word: `@evt.name:StopLogging OR Delet
 
 ### Example
 
-```text illustrative
+```datadog
 @evt.name:StopLogging OR DeleteTrail
 ```
 
@@ -3166,7 +3168,7 @@ Datadog refuses the query. The engine reports the first fault only: what follows
 
 ### Example
 
-```text illustrative
+```datadog
 service:(web OR api
 @usr.email:
 @session.view.count :> 3
@@ -3186,7 +3188,7 @@ Observability Pipelines (VRL) has its own search dialect. In log search, existen
 
 ### Example
 
-```text illustrative
+```datadog
 _exists_:service
 "service.status":disabled
 ```
@@ -3225,7 +3227,7 @@ A range is `[low TO high]` (inclusive) or `{low TO high}` (exclusive), with `TO`
 
 ### Example
 
-```text illustrative
+```datadog
 @http.status_code:[400 to 499]
 @http.status_code:[400 TO 499}
 @network.destination.port:[443 TO *]
@@ -3261,7 +3263,7 @@ Lucene's `foo~2` (fuzzy) and `foo^2` (boost) are not Datadog syntax, and `/…/`
 
 ### Example
 
-```text illustrative
+```datadog
 @msg:foo~2
 ```
 
@@ -3534,7 +3536,7 @@ Datadog's search syntax has no regular expression: `/` is an ordinary character,
 
 ### Example
 
-```text illustrative
+```datadog
 @x:/ab+c/
 ```
 
@@ -3552,7 +3554,7 @@ Between clauses, Datadog reads `&&` as AND, `||` as OR and `!` (touching what it
 
 ### Example
 
-```text illustrative
+```datadog
 source:okta && @evt.outcome:FAILURE
 !@evt.name:ConsoleLogin
 @pa:y&&x
@@ -3638,6 +3640,22 @@ configurations:
 
 Give each case a `query` in place of its `condition` (`query: "@detail.severity:>7"`), and keep only `query` and `group_by` on the root queries.
 
+## datadog_third_party_cases_kept
+
+A Datadog rule that is no longer `third_party` still holds its old third-party cases.
+
+Severity: warning. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). The rule on the tenant has third-party cases, and the block's `detection.method` is now another one. Datadog refuses an update that sends both kinds of cases, so deploy leaves the old ones out, and an update keeps what it leaves out. The warning says that the rule Datadog answered still has them, or that Datadog refused the update with a `400` (the rule then also fails).
+
+### Example
+
+```text illustrative
+datadog_third_party_cases_kept: Datadog rule abc-def-ghi was updated, and still holds its old third-party cases. To replace it, deploy the rule once with a DELETION status, then with its own status again: Datadog then creates it under a new id
+```
+
+### How to fix
+
+Replace the rule: deploy it once with a DELETION status, then with its own status again. The rule detects nothing between the two deploys, and the new rule has a new Datadog id, so earlier signals stay with the old one.
+
 ## datadog_unescaped_colon
 
 A Datadog search value holds an unescaped `:`, which Datadog refuses: only a field's `:` stands unescaped; escape it (`\:`).
@@ -3648,7 +3666,7 @@ A field is everything before the first unescaped colon. A second one in a value 
 
 ### Example
 
-```text illustrative
+```datadog
 @usr.id:system:serviceaccount:x
 @a:(b:c)
 @pa:y&&@pb:y
@@ -3668,7 +3686,7 @@ Inside a term, Datadog reads `!` as NOT of what follows: `@a:foo!bar` is `@a:foo
 
 ### Example
 
-```text illustrative
+```datadog
 foo!bar
 @x:-1
 ```
@@ -3687,7 +3705,7 @@ A bare key (`host`, `service`, `env:prod`) searches a reserved attribute or a ta
 
 ### Example
 
-```text illustrative
+```datadog
 evt.name:ConsoleLogin
 ```
 
@@ -3705,7 +3723,7 @@ Wildcards work in terms only. Inside quotes, `"*mimikatz*"` matches only text ho
 
 ### Example
 
-```text illustrative
+```datadog
 "*mimikatz*"
 ```
 
@@ -3742,7 +3760,7 @@ Reported by the analysis engine for an object file: an editor running `opentide 
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -3758,7 +3776,7 @@ Exit 2, as `failure.code`. Nothing was sent. `bulk` lists each tenant over the l
 
 ### Example
 
-```text
+```bash
 opentide deploy --strategy RELEASE
 ```
 
@@ -3839,7 +3857,7 @@ Exit 1, as `failure.code`. Warnings and skipped checks never change the exit cod
 
 ### Example
 
-```text
+```bash
 opentide --json doctor
 ```
 
@@ -3939,7 +3957,7 @@ Reported by the analysis engine in an ECS field query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -3955,7 +3973,7 @@ Reported by the analysis engine in an ECS field query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -3971,7 +3989,7 @@ Reported by the analysis engine in an ECS field query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -3987,7 +4005,7 @@ Reported by the analysis engine in an ECS field query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4053,7 +4071,7 @@ Reported by the analysis engine in an EQL query, at the place in the query: as a
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4069,7 +4087,7 @@ Reported by the analysis engine in an EQL query, at the place in the query: as a
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4085,7 +4103,7 @@ Reported by the analysis engine in an EQL query, at the place in the query: as a
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4101,7 +4119,7 @@ Reported by the analysis engine in an EQL query, at the place in the query: as a
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4117,7 +4135,7 @@ Reported by the analysis engine in an EQL query, at the place in the query: as a
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4133,7 +4151,7 @@ Reported by the analysis engine in an EQL query, at the place in the query: as a
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4149,7 +4167,7 @@ Reported by the analysis engine in an EQL query, at the place in the query: as a
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4165,7 +4183,7 @@ Reported by the analysis engine in an EQL query, at the place in the query: as a
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4181,7 +4199,7 @@ Reported by the analysis engine in an EQL query, at the place in the query: as a
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4197,7 +4215,7 @@ Reported by the analysis engine in an EQL query, at the place in the query: as a
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4213,7 +4231,7 @@ Reported by the analysis engine in an EQL query, at the place in the query: as a
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4229,7 +4247,7 @@ Reported by the analysis engine in an EQL query, at the place in the query: as a
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4245,7 +4263,7 @@ Reported by the analysis engine in an EQL query, at the place in the query: as a
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4261,7 +4279,7 @@ Reported by the analysis engine in an EQL query, at the place in the query: as a
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4277,7 +4295,7 @@ Reported by the analysis engine in an EQL query, at the place in the query: as a
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4293,7 +4311,7 @@ Reported by the analysis engine in an EQL query, at the place in the query: as a
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4309,7 +4327,7 @@ Reported by the analysis engine in an EQL query, at the place in the query: as a
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4325,7 +4343,7 @@ Reported by the analysis engine in an EQL query, at the place in the query: as a
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4341,7 +4359,7 @@ Reported by the analysis engine in an ES|QL query, at the place in the query: as
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4357,7 +4375,7 @@ Reported by the analysis engine in an ES|QL query, at the place in the query: as
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4373,7 +4391,7 @@ Reported by the analysis engine in an ES|QL query, at the place in the query: as
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4389,7 +4407,7 @@ Reported by the analysis engine in an ES|QL query, at the place in the query: as
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4405,7 +4423,7 @@ Reported by the analysis engine in an ES|QL query, at the place in the query: as
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4421,7 +4439,7 @@ Reported by the analysis engine in an ES|QL query, at the place in the query: as
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4437,7 +4455,7 @@ Reported by the analysis engine in an ES|QL query, at the place in the query: as
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4453,7 +4471,7 @@ Reported by the analysis engine in an ES|QL query, at the place in the query: as
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4469,7 +4487,7 @@ Reported by the analysis engine in an ES|QL query, at the place in the query: as
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4485,7 +4503,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4501,7 +4519,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4517,7 +4535,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4533,7 +4551,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4549,7 +4567,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4714,7 +4732,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4730,7 +4748,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4746,7 +4764,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4762,7 +4780,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4778,7 +4796,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4812,7 +4830,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4828,7 +4846,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4844,7 +4862,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4860,7 +4878,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4876,7 +4894,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4892,7 +4910,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4908,7 +4926,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4924,7 +4942,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -4940,7 +4958,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5011,7 +5029,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5063,7 +5081,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5079,7 +5097,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5095,7 +5113,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5111,7 +5129,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5127,7 +5145,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5175,7 +5193,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5191,7 +5209,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5381,7 +5399,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5397,7 +5415,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5505,7 +5523,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5521,7 +5539,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5537,7 +5555,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5553,7 +5571,7 @@ Severity: warning. Reported by the analysis engine in an Exabeam Query Language 
 
 ### Example
 
-```text illustrative
+```exabeam
 activity_type:"network-connection" AND process_name:"powershell.exe"
 ```
 
@@ -5561,7 +5579,7 @@ activity_type:"network-connection" AND process_name:"powershell.exe"
 
 Use the CIM's value, which the message suggests when one is close (`process_create` → `process-create`) and the editor completes: here `network-session` or `network-traffic`. An `activity_type` is `<subject>-<activity>`. If the tenant really emits the value, confirm it with `opentide query --platform exabeam` and keep it. Then run `opentide lint --check queries` again.
 
-```text illustrative
+```exabeam
 activity_type:"network-session" AND process_name:"powershell.exe"
 ```
 
@@ -5573,7 +5591,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5589,7 +5607,7 @@ Reported by the analysis engine in an Exabeam Query Language query, at the place
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5658,7 +5676,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5706,7 +5724,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5722,7 +5740,7 @@ Reported by the analysis engine on the Sysdig block's `exceptions`, with the con
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5738,7 +5756,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5754,7 +5772,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5770,7 +5788,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5786,7 +5804,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5802,7 +5820,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5818,7 +5836,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5834,7 +5852,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5850,7 +5868,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5866,7 +5884,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5882,7 +5900,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5898,7 +5916,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5914,7 +5932,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5930,7 +5948,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5946,7 +5964,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5962,7 +5980,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5978,7 +5996,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -5994,7 +6012,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -6010,7 +6028,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -6026,7 +6044,7 @@ Reported by the analysis engine on the Sysdig block's `append_to_rule`, as a war
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -6042,7 +6060,7 @@ Reserved, and no longer reported: every source a Sysdig custom rule may name has
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -6058,7 +6076,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -6074,7 +6092,7 @@ Reported by the analysis engine in a Falco condition query, at the place in the 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -6090,7 +6108,7 @@ Severity: error. Reported by `opentide validate`, with the path in `context.targ
 
 ### Example
 
-```text
+```bash
 opentide validate --file objects/rules/does-not-exist.yaml
 ```
 
@@ -6163,7 +6181,7 @@ Until opentide 0.24.0, the language server reported it as a warning on an object
 
 ### Example
 
-```text
+```bash
 opentide lint --check filenames
 ```
 
@@ -7534,7 +7552,7 @@ Reported by the analysis engine for an object file: an editor running `opentide 
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -7617,7 +7635,7 @@ Reported by the analysis engine for an object file: an editor running `opentide 
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -7633,7 +7651,7 @@ Reported by the analysis engine for an object file: an editor running `opentide 
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -7649,7 +7667,7 @@ Reported by the analysis engine for an object file: an editor running `opentide 
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -7715,6 +7733,40 @@ harfanglab_source_unchecked: the YARA source yara_source_id = "1d0c…" could no
 
 Check that the source is listed in the HarfangLab console under the id the tenant setup names. If the answer was a refusal, give the API token's user a role that may read the sources ("YARA, Sigma EDR, IOC & driver block list engines", under "Threat intelligence"). Then run `opentide doctor --live` again.
 
+## harfanglab_unknown_setting
+
+A HarfangLab `action`, `maturity` or `confidence` is not a word opentide knows, so the rule deploys with another one.
+
+Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on a `harfanglab` block (harfanglab-1.0), at the key it is about. The words are matched exactly, capitals included. Any other string deploys as the last column says, so `action: Block` only alerts.
+
+| Key | Words | Any other string deploys as |
+|---|---|---|
+| `action` | `Alert`, `Alert & Block`, `Alert, Block & Quarantine` | `Alert` |
+| `maturity` | `Stable`, `Testing`, `Experimental` | `Experimental` |
+| `confidence` | `Weak`, `Moderate`, `Strong` | `Moderate` |
+
+It is an advisory: the rule validates and deploys.
+
+### Example
+
+```yaml
+configurations:
+  harfanglab:
+    action: Block
+    maturity: stable
+```
+
+### How to fix
+
+Write one of the words in the table. Then run `opentide lint --check queries` again.
+
+```yaml
+configurations:
+  harfanglab:
+    action: Alert & Block
+    maturity: Stable
+```
+
 ## harfanglab_write_unconfirmed
 
 `opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files.
@@ -7771,7 +7823,7 @@ Reported by the analysis engine for an object file: an editor running `opentide 
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -7787,7 +7839,7 @@ Reported by the analysis engine for an object file: an editor running `opentide 
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -7803,7 +7855,7 @@ Reported by the analysis engine for an object file: an editor running `opentide 
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -7819,7 +7871,7 @@ Reported by the analysis engine for an object file: an editor running `opentide 
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -7835,7 +7887,7 @@ Reported by the analysis engine for an object file: an editor running `opentide 
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -7851,7 +7903,7 @@ Reported by the analysis engine for an object file: an editor running `opentide 
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -7990,7 +8042,7 @@ Exit 1, as `failure.code`. Set by `validate` (errors, or under `--strict` warnin
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -8006,7 +8058,7 @@ Reported by the analysis engine in a KQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8022,7 +8074,7 @@ Reported by the analysis engine in a KQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8038,7 +8090,7 @@ Reported by the analysis engine in a KQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8054,7 +8106,7 @@ Reported by the analysis engine in a KQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8126,7 +8178,7 @@ Reported by the analysis engine in a KQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8142,7 +8194,7 @@ Reported by the analysis engine in a KQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8271,7 +8323,7 @@ Reported by the analysis engine in a KQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8287,7 +8339,7 @@ Reported by the analysis engine in a KQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8303,7 +8355,7 @@ Reported by the analysis engine in a KQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8319,7 +8371,7 @@ Reported by the analysis engine in a KQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8335,7 +8387,7 @@ Reported by the analysis engine in a KQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8351,7 +8403,7 @@ Reported by the analysis engine in a KQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8367,7 +8419,7 @@ Reported by the analysis engine in a KQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8383,7 +8435,7 @@ Reported by the analysis engine in a KQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8399,7 +8451,7 @@ Reported by the analysis engine in a KQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8415,7 +8467,7 @@ Reported by the analysis engine in a KQL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8431,7 +8483,7 @@ Reported by the analysis engine in a Kibana KQL query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8447,7 +8499,7 @@ Reported by the analysis engine in a Kibana KQL query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8463,7 +8515,7 @@ Reported by the analysis engine in a Kibana KQL query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8479,7 +8531,7 @@ Reported by the analysis engine in a Kibana KQL query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8497,7 +8549,7 @@ Reported by the analysis engine in an ES|QL query, at the operator: as a warning
 
 ### Example
 
-```text illustrative
+```esql
 FROM logs-* METADATA _id
 | WHERE KQL("host.name:a and user.name:b or user.name:c")
 ```
@@ -8514,7 +8566,7 @@ Reported by the analysis engine in a Kibana KQL query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8530,7 +8582,7 @@ Reported by the analysis engine in a Kibana KQL query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8546,7 +8598,7 @@ Reported by the analysis engine in a Kibana KQL query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8562,7 +8614,7 @@ Reported by the analysis engine in a Kibana KQL query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8578,7 +8630,7 @@ Reported by the analysis engine on an Elastic rule block (elastic-1.0): `opentid
 
 ### Example
 
-```text
+```bash
 opentide lint --check queries
 ```
 
@@ -8594,7 +8646,7 @@ Reported by the analysis engine on an Elastic rule block (elastic-1.0): `opentid
 
 ### Example
 
-```text
+```bash
 opentide lint --check queries
 ```
 
@@ -8627,7 +8679,7 @@ Reported by the analysis engine in a Lucene query string query, at the place in 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8643,7 +8695,7 @@ Reported by the analysis engine in a Lucene query string query, at the place in 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8659,7 +8711,7 @@ Reported by the analysis engine in a Lucene query string query, at the place in 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8675,7 +8727,7 @@ Reported by the analysis engine in a Lucene query string query, at the place in 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8691,7 +8743,7 @@ Reported by the analysis engine in a Lucene query string query, at the place in 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8707,7 +8759,7 @@ Reported by the analysis engine in a Lucene query string query, at the place in 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8723,7 +8775,7 @@ Reported by the analysis engine in a Lucene query string query, at the place in 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8739,7 +8791,7 @@ Reported by the analysis engine in a Lucene query string query, at the place in 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8755,7 +8807,7 @@ Reported by the analysis engine in a Lucene query string query, at the place in 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8771,7 +8823,7 @@ Reported by the analysis engine in a Lucene query string query, at the place in 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8787,7 +8839,7 @@ Reported by the analysis engine in a Lucene query string query, at the place in 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -8803,7 +8855,7 @@ Reported by the analysis engine in a Lucene query string query, at the place in 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -9432,7 +9484,7 @@ Until opentide 1.3.0, the analysis engine reported it as a warning on the KQL qu
 
 ### Example
 
-```text
+```bash
 opentide explain microsoft_defender_lookback
 ```
 
@@ -9450,7 +9502,7 @@ Until opentide 0.24.0, the language server reported it as a warning on every obj
 
 ### Example
 
-```text
+```bash
 opentide lint --check metadata
 ```
 
@@ -9486,7 +9538,7 @@ Until opentide 0.24.0, the language server reported it as a warning on every obj
 
 ### Example
 
-```text
+```bash
 opentide lint --check metadata
 ```
 
@@ -9659,7 +9711,7 @@ Exit 2, as `failure.code`. The document lists the values.
 
 ### Example
 
-```text
+```bash
 opentide migrate vocab-scope
 ```
 
@@ -9691,7 +9743,7 @@ Exit 2, as `failure.code`.
 
 ### Example
 
-```text
+```bash
 opentide validate query --live --platform sentinel
 ```
 
@@ -9723,7 +9775,7 @@ Exit 2, as `failure.code`.
 
 ### Example
 
-```text
+```bash
 opentide deploy metadata --platform sentinel
 ```
 
@@ -9822,7 +9874,7 @@ Exit 1, as `failure.code` and `preflight`. Nothing was sent.
 
 ### Example
 
-```text
+```bash
 opentide share push --target misp-prod
 ```
 
@@ -9838,7 +9890,7 @@ Exit 1, as `failure.code`. Raised when `--path` names an existing file, or when 
 
 ### Example
 
-```text
+```bash
 opentide new threat --name "Credential Dumping" --path objects/threats/credential-dumping.yaml
 ```
 
@@ -10128,7 +10180,7 @@ Exit 2, as `failure.code`, with `failure.argument` naming the option. `opentide 
 
 ### Example
 
-```text
+```bash
 opentide new rule --name "LSASS Access" --objective 00000000-0000-4000-8000-000000000000
 ```
 
@@ -10171,7 +10223,7 @@ Exit 1, as `failure.code` and `preflight`. Nothing was deleted.
 
 ### Example
 
-```text
+```bash
 opentide share retract --uuid 00000000-0000-4000-8003-000000000001
 ```
 
@@ -10205,7 +10257,7 @@ Reported by the analysis engine on an Elastic rule block (elastic-1.0): `opentid
 
 ### Example
 
-```text
+```bash
 opentide lint --check queries
 ```
 
@@ -10237,7 +10289,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10255,7 +10307,7 @@ A hyphen is a character of a name in S1QL (`user-agent`). Reported in `let`, `gr
 
 ### Example
 
-```text illustrative
+```s1ql
 event.type = 'Login'
 | group total = count(), errors = count(event.login.loginIsSuccessful = false) by src.process.user
 | let ok = total-errors
@@ -10273,7 +10325,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10289,7 +10341,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10305,7 +10357,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10321,7 +10373,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10337,7 +10389,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10355,7 +10407,7 @@ Severity: error. Reported by the analysis engine on a SentinelOne hunt (`respons
 
 ### Example
 
-```text illustrative
+```s1ql
 event.type = 'Login'
 | columns *
 ```
@@ -10374,7 +10426,7 @@ Severity: error. Reported by the analysis engine on a SentinelOne hunt (`respons
 
 ### Example
 
-```text illustrative
+```s1ql
 event.type = 'Login'
 | union (event.type = 'Logout'), (event.type = 'DNS Resolved')
 ```
@@ -10391,7 +10443,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10409,7 +10461,7 @@ The form is not reported in the other stages, where no refusal of it is known.
 
 ### Example
 
-```text illustrative
+```s1ql
 event.type = 'Login'
 | columns unmapped."user id"
 ```
@@ -10428,7 +10480,7 @@ A name is defined once in a pipeline, in one `let` stage or in two. The queries 
 
 ### Example
 
-```text illustrative
+```s1ql
 event.type = 'Login'
 | let score = 1
 | let score = score + 1
@@ -10446,7 +10498,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10462,7 +10514,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10480,7 +10532,7 @@ The rows of a hunt have no order until a `sort` gives them one, so there is no f
 
 ### Example
 
-```text illustrative
+```s1ql
 event.type = 'Login'
 | group latest = last(src.process.user) by endpoint.name
 ```
@@ -10497,7 +10549,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10513,7 +10565,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10529,7 +10581,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10545,7 +10597,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10563,7 +10615,7 @@ A query in parentheses stands on the right of `in` (`src.process.user in (event.
 
 ### Example
 
-```text illustrative
+```s1ql
 event.type = 'Login'
 | let admins = (event.type = 'Group Creation' | columns src.process.user)
 ```
@@ -10582,7 +10634,7 @@ It is one finding for the whole query, wherever the two stand, on the first `nol
 
 ### Example
 
-```text illustrative
+```s1ql
 src.process.user in (event.type = 'Login' | columns src.process.user)
 | nolimit
 | columns src.process.user
@@ -10600,7 +10652,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10616,7 +10668,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10634,7 +10686,7 @@ SentinelOne AI SIEM normalises third-party data to the Open Cybersecurity Schema
 
 ### Example
 
-```text illustrative
+```s1ql
 actor.usr.name = 'alice'
 ```
 
@@ -10654,7 +10706,7 @@ Each literal of `=`, `==`, `!=`, `in` and `in:anycase` is checked, those of a li
 
 ### Example
 
-```text illustrative
+```s1ql
 severity_id = 7
 ```
 
@@ -10670,7 +10722,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10686,7 +10738,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10704,7 +10756,7 @@ Severity: error. Reported by the analysis engine on a SentinelOne hunt (`respons
 
 ### Example
 
-```text illustrative
+```s1ql
 event.type = 'Login'
 | group named = count(src.process.user = *) by endpoint.name
 ```
@@ -10721,7 +10773,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10737,7 +10789,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10753,7 +10805,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10769,7 +10821,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10787,7 +10839,7 @@ PowerQuery writes the direction before the key: `-` sorts downwards, and nothing
 
 ### Example
 
-```text illustrative
+```s1ql
 event.type = 'Login'
 | group logins = count() by src.process.user
 | sort logins desc
@@ -10805,7 +10857,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10823,7 +10875,7 @@ The stages counted are those of the pipeline the subquery stands in: a `group` i
 
 ### Example
 
-```text illustrative
+```s1ql
 event.type = 'Login'
 | group logins = count() by src.process.user
 | filter src.process.user in (event.type = 'Logout' | columns src.process.user)
@@ -10841,7 +10893,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10859,7 +10911,7 @@ The commands are those SentinelOne's PowerQuery reference documents: `filter`, `
 
 ### Example
 
-```text illustrative
+```s1ql
 event.type = 'Login'
 | head 10
 ```
@@ -10876,7 +10928,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10892,7 +10944,7 @@ Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: 
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -10961,7 +11013,7 @@ Severity: error. Reported by `opentide validate`. `opentide share` also sets it 
 
 ### Example
 
-```text
+```bash
 opentide validate --file objects/rules/sentinel-kql-rul.yaml
 ```
 
@@ -11189,7 +11241,7 @@ Exit 1, as `failure.code`. Each record in the document says why its object faile
 
 ### Example
 
-```text
+```bash
 opentide share push
 ```
 
@@ -11205,7 +11257,7 @@ Exit 3, as `failure.code`. Each record in the document says what happened to its
 
 ### Example
 
-```text
+```bash
 opentide share push
 ```
 
@@ -11221,7 +11273,7 @@ Exit 2, as `failure.code`.
 
 ### Example
 
-```text
+```bash
 opentide share push
 ```
 
@@ -11237,7 +11289,7 @@ Exit 1, as `failure.code` and `preflight`. The document lists the issues.
 
 ### Example
 
-```text
+```bash
 opentide share push
 ```
 
@@ -11269,7 +11321,7 @@ Reported by the analysis engine in a Sigma specification 2.1.0 query, at the pla
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11285,7 +11337,7 @@ Reported by the analysis engine in a Sigma specification 2.1.0 query, at the pla
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11301,7 +11353,7 @@ Reported by the analysis engine in a Sigma specification 2.1.0 query, at the pla
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11317,7 +11369,7 @@ Reported by the analysis engine in a Sigma specification 2.1.0 query, at the pla
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11333,7 +11385,7 @@ Reported by the analysis engine in a Sigma specification 2.1.0 query, at the pla
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11349,7 +11401,7 @@ Reported by the analysis engine in a Sigma specification 2.1.0 query, at the pla
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11365,7 +11417,7 @@ Reported by the analysis engine in a Sigma specification 2.1.0 query, at the pla
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11381,7 +11433,7 @@ Reported by the analysis engine in a Sigma specification 2.1.0 query, at the pla
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11397,7 +11449,7 @@ Reported by the analysis engine in a Sigma specification 2.1.0 query, at the pla
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11413,7 +11465,7 @@ Reported by the analysis engine in a Sigma specification 2.1.0 query, at the pla
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11429,7 +11481,7 @@ Reported by the analysis engine in a Sigma specification 2.1.0 query, at the pla
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11445,7 +11497,7 @@ Reported by the analysis engine in a Sigma specification 2.1.0 query, at the pla
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11461,7 +11513,7 @@ Reported by the analysis engine in a Sigma specification 2.1.0 query, at the pla
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11477,7 +11529,7 @@ Reported by the analysis engine in a Sigma specification 2.1.0 query, at the pla
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11493,7 +11545,7 @@ Reported by the analysis engine in a Sigma specification 2.1.0 query, at the pla
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11509,7 +11561,7 @@ Reported by the analysis engine in a Sigma specification 2.1.0 query, at the pla
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11525,7 +11577,7 @@ Reported by the analysis engine in a Sigma specification 2.1.0 query, at the pla
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11541,7 +11593,7 @@ Reported by the analysis engine in a Sigma specification 2.1.0 query, at the pla
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11601,7 +11653,7 @@ Reported by the analysis engine in a SPL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11617,7 +11669,7 @@ Reported by the analysis engine in a SPL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11640,7 +11692,7 @@ description = "Security event log of the domain controllers."
 system = "splunk"
 ```
 
-```text illustrative
+```spl
 sourcetype=XmlWinEventLog:Security EventCode=4688   # not declared
 ```
 
@@ -11663,7 +11715,7 @@ Reported by the analysis engine in a SPL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11679,7 +11731,7 @@ Reported by the analysis engine in a SPL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11695,7 +11747,7 @@ Reported by the analysis engine in a SPL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11711,7 +11763,7 @@ Reported by the analysis engine in a SPL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11727,7 +11779,7 @@ Reported by the analysis engine in a SPL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11743,7 +11795,7 @@ Reported by the analysis engine in a SPL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11753,15 +11805,15 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## spl_unknown_command
 
-The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command.
+The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command or a subsearch starts with search terms.
 
-Reported by the analysis engine in an SPL query (`splunk`), at the place in the query. One edit from a known command (`stas` for `stats`), it is an error, a query the platform would reject: `opentide validate` (its `queries` check) and `opentide validate query` fail on it, and the help names the command. Further from every known command, it is a warning: a command an app on the search head provides (`decrypt`, `mispsearch`) looks the same, so `validate` passes and `opentide lint` (its `queries` check) reports it. An editor running `opentide lsp start` shows both.
+Reported by the analysis engine in an SPL query (`splunk`), at the place in the query. One edit from a known command (`stas` for `stats`), it is an error, a query the platform would reject: `opentide validate` (its `queries` check) and `opentide validate query` fail on it, and the help names the command. A subsearch that starts with search terms is an error too: Splunk implies `search` at the start of a query only, so it takes the first word of `append [ index=main ]` for a command and fails the search; write `[ search index=main ]`. Further from every known command, a name is a warning: a command an app on the search head provides (`decrypt`, `mispsearch`) looks the same, so `validate` passes and `opentide lint` (its `queries` check) reports it. An editor running `opentide lsp start` shows both.
 
 opentide has no setting that declares a search head's app commands yet: neither `visibility.toml` nor `platforms/splunk.toml` takes a list of them. What `lint.toml` can do is change the warning's severity, under [Severity per code](lint.md#severity-per-code). That reaches the warning only: `[queries.codes]` changes the engine's warnings and notes, never an error, so a typo's error stays whatever `lint.toml` says. It changes `opentide lint` and `lint --strict`; the editor shows the engine's own severity.
 
 ### Example
 
-```text illustrative
+```spl
 index=main sourcetype=misp | mispsearch value=evil.example | table value
 ```
 
@@ -11785,7 +11837,7 @@ Reported by the analysis engine in a SPL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11801,7 +11853,7 @@ Reported by the analysis engine in a SPL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11817,7 +11869,7 @@ Reported by the analysis engine in a SPL query, at the place in the query: as an
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -11833,7 +11885,7 @@ Reported by the analysis engine for an object file: an editor running `opentide 
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -11849,7 +11901,7 @@ Reported by the analysis engine for an object file: an editor running `opentide 
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -12300,7 +12352,7 @@ Reported by the analysis engine for an object file: an editor running `opentide 
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -12364,7 +12416,7 @@ Named by `opentide validate`: the Sysdig block's model check reports a `schema_v
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -12380,7 +12432,7 @@ Named by `opentide validate`: the Sysdig block's model check reports a `schema_v
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -12396,7 +12448,7 @@ Named by `opentide validate`: the Sysdig block's model check reports a `schema_v
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -12428,7 +12480,7 @@ Named by `opentide validate`: the Sysdig block's model check reports a `schema_v
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -12750,7 +12802,7 @@ Named by `opentide validate`: the Sysdig block's model check reports a `schema_v
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -12955,7 +13007,7 @@ Named by `opentide validate`: the Sysdig block's model check reports a `schema_v
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -13109,7 +13161,7 @@ Named by `opentide validate`: the Sysdig block's model check reports a `schema_v
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -13159,7 +13211,7 @@ Until opentide 1.3.0, `opentide validate` named it in the Sysdig block's `schema
 
 ### Example
 
-```text
+```bash
 opentide explain sysdig_source_unknown
 ```
 
@@ -13305,7 +13357,7 @@ Named by `opentide validate`: the Sysdig block's model check reports a `schema_v
 
 ### Example
 
-```text
+```bash
 opentide validate
 ```
 
@@ -13321,7 +13373,7 @@ Reported by the analysis engine on an Elastic rule block (elastic-1.0): `opentid
 
 ### Example
 
-```text
+```bash
 opentide lint --check queries
 ```
 
@@ -13337,7 +13389,7 @@ Exit 1, as `failure.code`. `new` runs the generation it needs first when the wor
 
 ### Example
 
-```text
+```bash
 opentide new threat --name "Credential Dumping"
 ```
 
@@ -13415,7 +13467,7 @@ Exit 1, as `failure.code` of `validate query --live`, after three queries in a r
 
 ### Example
 
-```text
+```bash
 opentide validate query --live --platform splunk
 ```
 
@@ -13431,7 +13483,7 @@ Reported by the analysis engine on an Elastic rule block (elastic-1.0): `opentid
 
 ### Example
 
-```text
+```bash
 opentide lint --check queries
 ```
 
@@ -13498,7 +13550,7 @@ Exit 2, as `failure.code`. For example, options that cannot be combined.
 
 ### Example
 
-```text
+```bash
 opentide generate docs --changed --rules
 ```
 
@@ -13514,7 +13566,7 @@ Exit 2, as `failure.code`. Raised for `--platform`, `--type`, `--target`, `--str
 
 ### Example
 
-```text
+```bash
 opentide validate --type rulez
 ```
 
@@ -13530,7 +13582,7 @@ Exit 2, as `failure.code`. The message says why, for example a removed option su
 
 ### Example
 
-```text
+```bash exit=2
 opentide deploy --plan plan.json
 ```
 
@@ -13546,7 +13598,7 @@ Exit 2, as `failure.code`. `failure.argument` names it (`--platform`, `--strateg
 
 ### Example
 
-```text
+```bash
 opentide info coverage
 ```
 
@@ -13562,7 +13614,7 @@ Exit 2, as `failure.code`. Raised under `--json`, without a terminal, or when a 
 
 ### Example
 
-```text
+```bash
 opentide --json setup
 ```
 
@@ -13578,7 +13630,7 @@ Exit 2, as `failure.code`. Raised under `--json`, in a pipe, in CI, under a codi
 
 ### Example
 
-```text
+```bash
 opentide --json tui
 ```
 
@@ -13594,7 +13646,7 @@ Exit 2, as `failure.code`. `failure.suggestion` names the closest command.
 
 ### Example
 
-```text
+```bash exit=2
 opentide valdiate
 ```
 
@@ -13610,7 +13662,7 @@ Exit 2, as `failure.code`. `failure.argument` is the option; `failure.suggestion
 
 ### Example
 
-```text
+```bash exit=2
 opentide validate --strictt
 ```
 
@@ -13626,7 +13678,7 @@ Exit 2, as `failure.code`. Raised under `--json`, when a coding agent runs the c
 
 ### Example
 
-```text
+```bash
 opentide --json validate --watch
 ```
 
@@ -13713,7 +13765,7 @@ The MCP server reports it as an error from every tool and resource that reads th
 
 ### Example
 
-```text illustrative
+```bash
 cd ~ && opentide new threat --name "Credential Dumping"
 ```
 
@@ -13749,7 +13801,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -13765,7 +13817,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -13781,7 +13833,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -13797,7 +13849,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -13855,7 +13907,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query,
 
 ### Example
 
-```text
+```bash
 opentide lint --check queries
 ```
 
@@ -13871,7 +13923,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -13887,7 +13939,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -13939,7 +13991,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -13955,7 +14007,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query,
 
 ### Example
 
-```text
+```bash
 opentide lint --check queries
 ```
 
@@ -13971,7 +14023,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -13987,7 +14039,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14003,7 +14055,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14019,7 +14071,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14069,7 +14121,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query,
 
 ### Example
 
-```text
+```bash
 opentide lint --check queries
 ```
 
@@ -14085,7 +14137,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14101,7 +14153,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query,
 
 ### Example
 
-```text
+```bash
 opentide lint --check queries
 ```
 
@@ -14117,7 +14169,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14133,7 +14185,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14149,7 +14201,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14165,7 +14217,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14181,7 +14233,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14197,7 +14249,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14215,7 +14267,7 @@ Until opentide 0.29.0, the analysis engine reported it as a warning on a YARA si
 
 ### Example
 
-```text
+```bash
 opentide explain yara_x_only_syntax
 ```
 
@@ -14231,7 +14283,7 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14247,7 +14299,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14263,7 +14315,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14279,7 +14331,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14295,7 +14347,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14311,7 +14363,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14327,7 +14379,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14375,7 +14427,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14411,7 +14463,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14427,7 +14479,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14443,7 +14495,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14478,7 +14530,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14494,7 +14546,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14510,7 +14562,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14526,7 +14578,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14542,7 +14594,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14558,7 +14610,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14574,7 +14626,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14694,7 +14746,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14710,7 +14762,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14726,7 +14778,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14742,7 +14794,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14758,7 +14810,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14774,7 +14826,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14790,7 +14842,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14806,7 +14858,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 
@@ -14822,7 +14874,7 @@ Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query
 
 ### Example
 
-```text
+```bash
 opentide validate query
 ```
 

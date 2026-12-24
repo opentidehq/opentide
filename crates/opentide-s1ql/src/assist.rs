@@ -19,7 +19,9 @@ use crate::catalog::{Catalog, Function, FunctionKind};
 use crate::check;
 use crate::lexer::lex;
 use crate::syntax::SyntaxKind as K;
-use opentide_core::{CompletionItem, ParameterInformation, SignatureHelp, SignatureInformation};
+use opentide_core::{
+    CompletionItem, CompletionKind, ParameterInformation, SignatureHelp, SignatureInformation,
+};
 
 /// What the keywords that are no catalogue operator do.
 pub const KEYWORDS: [(&str, &str); 6] = [
@@ -341,8 +343,8 @@ fn ocsf_completions(word: &str) -> Vec<CompletionItem> {
             let path = format!("{parent}.{}", attribute.name);
             let resolved = opentide_ocsf::resolve(&path).ok();
             let kind = match resolved.as_ref().map(|r| r.kind) {
-                Some(opentide_ocsf::ValueKind::Object(_)) => "module",
-                _ => "property",
+                Some(opentide_ocsf::ValueKind::Object(_)) => CompletionKind::Module,
+                _ => CompletionKind::Property,
             };
             let label = resolved.map(|r| r.type_label()).unwrap_or_default();
             CompletionItem::new(path, kind).with_detail(format!("{} ({label})", attribute.caption))
@@ -534,7 +536,8 @@ pub fn completions_with(source: &str, offset: usize, ctx: &Context) -> Vec<Compl
                 catalog
                     .values_of(field)
                     .map(|v| {
-                        CompletionItem::new(v.value.clone(), "enum").with_detail(v.summary.clone())
+                        CompletionItem::new(v.value.clone(), CompletionKind::Enum)
+                            .with_detail(v.summary.clone())
                     })
                     .collect()
             })
@@ -580,35 +583,40 @@ pub fn completions_with(source: &str, offset: usize, ctx: &Context) -> Vec<Compl
             .commands
             .iter()
             .filter(|c| c.name != "where")
-            .map(|c| CompletionItem::new(c.name.clone(), "keyword").with_detail(c.summary.clone()))
+            .map(|c| {
+                CompletionItem::new(c.name.clone(), CompletionKind::Keyword)
+                    .with_detail(c.summary.clone())
+            })
             .collect();
     }
     let mut items: Vec<CompletionItem> = catalog
         .fields
         .iter()
-        .map(|f| CompletionItem::new(f.name.clone(), "property").with_detail(f.ty.clone()))
+        .map(|f| {
+            CompletionItem::new(f.name.clone(), CompletionKind::Property).with_detail(f.ty.clone())
+        })
         .collect();
     items.extend(function_items(catalog, at));
     items.extend(catalog.operators.iter().map(|o| {
-        let mut item =
-            CompletionItem::new(o.name.clone(), "keyword").with_detail(o.summary.clone());
+        let mut item = CompletionItem::new(o.name.clone(), CompletionKind::Keyword)
+            .with_detail(o.summary.clone());
         if !o.modifiers.is_empty() {
             let list: Vec<String> = o.modifiers.iter().map(|m| format!(":{m}")).collect();
             item = item.with_label_detail(list.join(" "));
         }
         item
     }));
-    items.extend(
-        KEYWORDS
-            .iter()
-            .map(|(name, text)| CompletionItem::new(*name, "keyword").with_detail(*text)),
-    );
+    items.extend(KEYWORDS.iter().map(|(name, text)| {
+        CompletionItem::new(*name, CompletionKind::Keyword).with_detail(*text)
+    }));
     if let Some(At::Stage(command)) = at {
         items.extend(
             STAGE_WORDS
                 .iter()
                 .filter(|(_, commands, _)| is_one_of(command, commands))
-                .map(|(name, _, text)| CompletionItem::new(*name, "keyword").with_detail(*text)),
+                .map(|(name, _, text)| {
+                    CompletionItem::new(*name, CompletionKind::Keyword).with_detail(*text)
+                }),
         );
     }
     items
@@ -624,7 +632,7 @@ fn function_items(catalog: &Catalog, at: Option<At<'_>>) -> Vec<CompletionItem> 
         .filter(|f| callable(f.kind, at) && offered.insert(f.name.as_str()));
     let mut items: Vec<CompletionItem> = functions
         .map(|f| {
-            CompletionItem::new(f.name.clone(), "function").with_detail(format!(
+            CompletionItem::new(f.name.clone(), CompletionKind::Function).with_detail(format!(
                 "{}({})",
                 f.name,
                 arguments(f.min_args, f.max_args)
@@ -636,7 +644,10 @@ fn function_items(catalog: &Catalog, at: Option<At<'_>>) -> Vec<CompletionItem> 
         ["any", "all"]
             .into_iter()
             .filter(|name| !offered.contains(name))
-            .map(|name| CompletionItem::new(name, "function").with_detail("any(field, …) = value")),
+            .map(|name| {
+                CompletionItem::new(name, CompletionKind::Function)
+                    .with_detail("any(field, …) = value")
+            }),
     );
     items
 }
@@ -771,13 +782,14 @@ mod tests {
     #[test]
     fn completion_lists_fields_functions_operators_and_keywords() {
         let items = completions("src.pro", 7);
-        let has =
-            |label: &str, kind: &str| items.iter().any(|i| i.label == label && i.kind == kind);
-        assert!(has("src.process.name", "property"));
-        assert!(has("lower", "function"));
-        assert!(has("any", "function"));
-        assert!(has("contains", "keyword"));
-        assert!(has("and", "keyword"));
+        let has = |label: &str, kind: CompletionKind| {
+            items.iter().any(|i| i.label == label && i.kind == kind)
+        };
+        assert!(has("src.process.name", CompletionKind::Property));
+        assert!(has("lower", CompletionKind::Function));
+        assert!(has("any", CompletionKind::Function));
+        assert!(has("contains", CompletionKind::Keyword));
+        assert!(has("and", CompletionKind::Keyword));
         let contains = items
             .iter()
             .find(|i| i.label == "contains")
@@ -802,18 +814,18 @@ mod tests {
         assert!(
             items
                 .iter()
-                .any(|i| i.label == "Process Creation" && i.kind == "enum")
+                .any(|i| i.label == "Process Creation" && i.kind == CompletionKind::Enum)
         );
-        assert!(items.iter().all(|i| i.kind == "enum"));
+        assert!(items.iter().all(|i| i.kind == CompletionKind::Enum));
         let items = completions("event.category in ('file', 'pr", 30);
         assert!(items.iter().any(|i| i.label == "process"));
-        assert!(items.iter().all(|i| i.kind == "enum"));
+        assert!(items.iter().all(|i| i.kind == CompletionKind::Enum));
         // Another field's string is text; a closed string is not being typed in.
         assert!(completions("a = 'x", 6).is_empty());
         assert!(
             !completions("event.type = 'Process Creation' ", 32)
                 .iter()
-                .all(|i| i.kind == "enum")
+                .all(|i| i.kind == CompletionKind::Enum)
         );
         // The values of `event.category` are not those of `event.type`.
         let types = completions("event.type = '", 14);
@@ -829,30 +841,30 @@ mod tests {
         assert!(
             items
                 .iter()
-                .any(|i| i.label == "Process Creation" && i.kind == "enum")
+                .any(|i| i.label == "Process Creation" && i.kind == CompletionKind::Enum)
         );
         // A character the lexer refuses is no open quote: no values.
         let items = completions("event.type = @ ", 15);
-        assert!(!items.iter().any(|i| i.kind == "enum"));
+        assert!(!items.iter().any(|i| i.kind == CompletionKind::Enum));
         // Inside a word that is not a string, and right after a closed string: no values.
         let items = completions("event.type = abc", 15);
-        assert!(!items.iter().any(|i| i.kind == "enum"));
+        assert!(!items.iter().any(|i| i.kind == CompletionKind::Enum));
         let items = completions("event.type = 'Process Creation'", 31);
-        assert!(!items.iter().any(|i| i.kind == "enum"));
+        assert!(!items.iter().any(|i| i.kind == CompletionKind::Enum));
         // At the very start of a string, before its quote: not inside it.
         let items = completions("'Process Creation' = event.type", 0);
         assert!(
             items
                 .iter()
-                .any(|i| i.label == "src.process.name" && i.kind == "property")
+                .any(|i| i.label == "src.process.name" && i.kind == CompletionKind::Property)
         );
-        assert!(!items.iter().any(|i| i.kind == "enum"));
+        assert!(!items.iter().any(|i| i.kind == CompletionKind::Enum));
         // A quote left open at the end of the line before is not this line's.
         let source = "a = '\nevent.type = ";
         assert!(
             completions(source, source.len())
                 .iter()
-                .any(|i| i.label == "src.process.name" && i.kind == "property")
+                .any(|i| i.label == "src.process.name" && i.kind == CompletionKind::Property)
         );
     }
 
@@ -1027,14 +1039,14 @@ mod tests {
             .iter()
             .find(|i| i.label == "actor.user")
             .expect("user");
-        assert_eq!(user.kind, "module");
+        assert_eq!(user.kind, CompletionKind::Module);
         assert_eq!(user.detail.as_deref(), Some("User (object (user))"));
         let name = completions("actor.user.", 11);
         let name = name
             .iter()
             .find(|i| i.label == "actor.user.name")
             .expect("name");
-        assert_eq!(name.kind, "property");
+        assert_eq!(name.kind, CompletionKind::Property);
         assert_eq!(name.detail.as_deref(), Some("Name (string)"));
         // Partly typed, and inside a query.
         let typed = completions("a = 1 and actor.us", 18);

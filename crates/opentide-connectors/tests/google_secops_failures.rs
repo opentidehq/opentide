@@ -19,10 +19,18 @@ use opentide_connectors::google_secops::deploy::{
 use opentide_connectors::google_secops::{GoogleSecops, Instance};
 use opentide_connectors::{ConnectorError, Environment, HttpClient, HttpSettings, Tenant};
 use opentide_schema::objects::platform::google_secops::assemble::AssembledRule;
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate, Times};
+
+/// The permit to delete the rule *id*, on this caller's word.
+fn permit(id: &str) -> DeletePermit {
+    Clearance::by_caller()
+        .permit(id, Identity::Recorded)
+        .unwrap()
+}
 
 const ID: &str = "ru_cfc80c6b-f918-42ed-8d5c-9518c13586c1";
 const RESOURCE: &str = "projects/acme/locations/eu/instances/i-1";
@@ -873,7 +881,7 @@ fn a_disablement_disables_the_rule_even_when_its_new_text_does_not_compile() {
 #[test]
 fn a_deletion_archives_when_google_refuses_the_delete() {
     runtime().block_on(async {
-        let mut deleting = rule(Action::Delete(ID.to_owned()));
+        let mut deleting = rule(Action::Delete(permit(ID)));
         deleting.delete = true;
         // Refused (a 4xx but 401/403/404/429): disabled and archived instead,
         // the binding kept.
@@ -923,7 +931,7 @@ fn a_deletion_archives_when_google_refuses_the_delete() {
         }
 
         // Archiving a rule already archived leaves it as it is.
-        let archiving = rule(Action::Delete(ID.to_owned()));
+        let archiving = rule(Action::Delete(permit(ID)));
         let api = server().await;
         let archived = answer(200, json!({"archived": true}));
         serve(&api, on("GET", &deployment()), archived, 1).await;
@@ -984,7 +992,7 @@ fn a_deletion_of_a_rule_google_no_longer_has_is_gone() {
         let other_rule = "ru_00000000-0000-4000-8000-000000000001";
         for (delete, verb, suffix) in [(true, "DELETE", rule_path()), (false, "GET", deployment())]
         {
-            let mut deleting = rule(Action::Delete(ID.to_owned()));
+            let mut deleting = rule(Action::Delete(permit(ID)));
             deleting.delete = delete;
             // An empty list, and a list of other rules (an id that ends in
             // the rule's is not the rule's), confirm it gone.
@@ -1035,7 +1043,7 @@ fn a_deletion_of_a_rule_google_no_longer_has_is_gone() {
         )
         .await;
         list(&api, listed(&[], None), 1).await;
-        let outcome = deploy(&api, &rule(Action::Delete(ID.to_owned()))).await;
+        let outcome = deploy(&api, &rule(Action::Delete(permit(ID)))).await;
         assert!(deletion_found_gone(&outcome));
         assert_eq!(outcome.state, IdChange::Forget);
         api.verify().await;
@@ -1047,7 +1055,7 @@ fn a_deletion_of_a_rule_google_no_longer_has_is_gone() {
 #[test]
 fn a_deletion_reads_every_page_of_the_rule_list() {
     runtime().block_on(async {
-        let mut deleting = rule(Action::Delete(ID.to_owned()));
+        let mut deleting = rule(Action::Delete(permit(ID)));
         deleting.delete = true;
         let other_rule = "ru_00000000-0000-4000-8000-000000000001";
         // Two pages without the rule: gone. An empty `nextPageToken` ends
@@ -1142,7 +1150,7 @@ fn a_deletion_the_rule_list_does_not_confirm_gone_fails() {
                 unreadable("a page is not a JSON object"),
             ),
         ] {
-            let mut deleting = rule(Action::Delete(ID.to_owned()));
+            let mut deleting = rule(Action::Delete(permit(ID)));
             deleting.delete = true;
             let api = server().await;
             serve(&api, on("DELETE", &rule_path()), not_found(), 1).await;
@@ -1163,7 +1171,7 @@ fn a_deletion_the_rule_list_does_not_confirm_gone_fails() {
             api.verify().await;
         }
         // A page token that repeats ends the list unconfirmed.
-        let mut deleting = rule(Action::Delete(ID.to_owned()));
+        let mut deleting = rule(Action::Delete(permit(ID)));
         deleting.delete = true;
         let api = server().await;
         serve(&api, on("DELETE", &rule_path()), not_found(), 1).await;
@@ -1184,7 +1192,7 @@ fn a_deletion_the_rule_list_does_not_confirm_gone_fails() {
 #[test]
 fn a_rule_list_whose_page_tokens_cycle_does_not_confirm_gone() {
     runtime().block_on(async {
-        let mut deleting = rule(Action::Delete(ID.to_owned()));
+        let mut deleting = rule(Action::Delete(permit(ID)));
         deleting.delete = true;
         let api = server().await;
         serve(&api, on("DELETE", &rule_path()), not_found(), 1).await;
@@ -1640,6 +1648,65 @@ fn a_token_endpoint_that_cannot_be_reached_is_unreachable_not_unauthorized() {
         assert!(!shown.contains("unauthorized"), "{shown}");
         for secret in [CLIENT_SECRET, REFRESH_TOKEN] {
             assert!(!shown.contains(secret), "a secret leaked: {shown}");
+        }
+    });
+}
+
+/// A scope the block stopped naming is cleared: the rule is patched with an
+/// empty `scope`, which makes it global. A rule that never had one is not.
+#[test]
+fn a_scope_the_block_no_longer_names_is_cleared() {
+    runtime().block_on(async {
+        for (held, writes) in [
+            (Some(format!("{RESOURCE}/dataAccessScopes/old")), 1_u64),
+            (None, 0),
+        ] {
+            let api = server().await;
+            let mut remote = json!({"text": TEXT, "etag": "e1"});
+            if let Some(scope) = &held {
+                remote["scope"] = json!(scope);
+            }
+            serve(&api, on("GET", &rule_path()), answer(200, remote), ..).await;
+            serve(&api, on("GET", &deployment()), answer(200, json!({})), ..).await;
+            let cleared = patch(&rule_path(), "scope").and(wiremock::matchers::body_json(
+                json!({"scope": "", "etag": "e1"}),
+            ));
+            serve(&api, cleared, ok(), writes).await;
+            let outcome = deploy(&api, &rule(Action::Update(ID.to_owned()))).await;
+            assert_eq!(codes(&outcome), (Vec::new(), Vec::new()), "{held:?}");
+            assert_eq!(outcome.unchanged, held.is_none(), "{held:?}");
+            api.verify().await;
+        }
+    });
+}
+
+/// A live check `verifyRuleText` refuses the credentials for is the tenant's
+/// (401, 403); a 400 is not.
+#[test]
+fn a_live_check_answered_401_or_403_is_the_tenants_refusal() {
+    runtime().block_on(async {
+        for (status, tenants) in [(401, true), (403, true), (400, false)] {
+            let api = server().await;
+            let denied = google_error(status, "DENIED", "no");
+            serve(&api, on("POST", VERIFY), denied, 1..).await;
+            let settings = HttpSettings::default();
+            let window = opentide_connectors::connector::TimeWindow::check(
+                jiff::Timestamp::from_second(1_800_000_000).unwrap(),
+            );
+            let request = opentide_connectors::connector::QueryRequest::new(TEXT, "yaral", window);
+            let error = with_tenant(&api, "", &settings, async |cx, connector| {
+                opentide_connectors::connector::Platform::live_validator(connector)
+                    .unwrap()
+                    .validate(cx, &request)
+                    .await
+                    .unwrap_err()
+            })
+            .await;
+            assert_eq!(
+                matches!(error, ConnectorError::Authentication { .. }),
+                tenants,
+                "{status}: {error:?}"
+            );
         }
     });
 }

@@ -25,7 +25,7 @@ use crate::typed::set;
 use crate::{Context, typed};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "exabeam";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Exabeam.as_str();
 /// The platform's name in messages.
 pub const DISPLAY: &str = "Exabeam New-Scale SIEM";
 /// The correlation rules endpoint.

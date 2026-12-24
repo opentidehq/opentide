@@ -29,14 +29,14 @@ skill.
 
 ```bash
 uv run pytest tests/test_validation -q --no-cov   # one area while you work
-scripts/ci-local.sh --quick                       # ruff, ty, cargo fmt, verusfmt, clippy, layers, engine checks, uv build
+scripts/ci-local.sh --quick                       # ruff, ty, cargo fmt, verusfmt, clippy, rustdoc, layers, engine checks, uv build
 scripts/ci-local.sh --full                        # adds cargo test, pytest with the coverage gate, the E2E suite
 ```
 
 Run `scripts/ci-local.sh --full` before you push. The pre-push hook runs it too, when the push
 touches one of the paths its `ci-local-full` hook lists in `.pre-commit-config.yaml`. Its last step
 lints the generated GitLab CI pipelines with prebuilt binaries it downloads. If your network does
-not allow that, say so in the pull request, and CI's `gitlab-ci-lint` job runs it.
+not allow that, say so in the pull request, and CI's `python` job runs it.
 
 The quality bar: ruff and ty cover the whole package with no exclude list, and new and touched
 functions are fully annotated. See the [`ruff`](.agents/skills/ruff/SKILL.md) and

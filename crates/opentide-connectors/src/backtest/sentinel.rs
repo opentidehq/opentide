@@ -100,6 +100,7 @@ use opentide_compile::json::Object;
 use opentide_core::LanguageId;
 use serde::Deserialize;
 
+use super::extent::{Extent, Parts};
 use super::kql::{self, Table, api_span, cell_time, chunks, open};
 use super::slots::key_of;
 use super::{
@@ -253,8 +254,8 @@ impl SentinelBacktest {
                 .table
                 .observations(&request.columns)
                 .map_err(|_| unreadable(&tenant))?,
-            truncated: joined.truncated,
-            partial: joined.partial,
+            truncated: joined.extent.truncated(),
+            partial: joined.extent.partial(),
         })
     }
 
@@ -276,8 +277,8 @@ impl SentinelBacktest {
                 .table
                 .bins(&request.columns)
                 .map_err(|_| unreadable(&tenant))?,
-            truncated: joined.truncated,
-            partial: joined.partial,
+            truncated: joined.extent.truncated(),
+            partial: joined.extent.partial(),
         })
     }
 
@@ -465,35 +466,37 @@ impl SentinelBacktest {
         chunk: Duration,
         build: impl Fn(TimeWindow) -> Option<String>,
     ) -> Result<Joined, ConnectorError> {
-        let mut joined = Joined::default();
-        for part in chunks(span, chunk) {
+        let mut table = Table::default();
+        let parts = chunks(span, chunk);
+        let mut read = Parts::new(parts.len());
+        for part in parts {
             let text = build(part).ok_or_else(|| unplaceable(&cx.tenant.label.tenant))?;
             let reply = self.query(cx, &text, Some(api_span(clock, part))).await?;
-            let cut = reply.cut();
-            let mut table = reply.into_table();
-            joined.partial |= cut.partial;
-            joined.truncated |= cut.truncated;
-            if joined.table.columns.is_empty() {
-                joined.table.columns = std::mem::take(&mut table.columns);
+            let extent = reply.extent();
+            let mut answered = reply.into_table();
+            if table.columns.is_empty() {
+                table.columns = std::mem::take(&mut answered.columns);
             }
-            joined.table.rows.append(&mut table.rows);
-            if joined.table.rows.len() >= MAX_LEN {
-                joined.table.rows.truncate(MAX_LEN);
-                joined.truncated = true;
+            table.rows.append(&mut answered.rows);
+            if table.rows.len() >= MAX_LEN {
+                table.rows.truncate(MAX_LEN);
+                read.add(extent.and(Extent::cut()));
                 break;
             }
+            read.add(extent);
         }
-        Ok(joined)
+        Ok(Joined {
+            table,
+            extent: read.extent(),
+        })
     }
 }
 
 /// The first tables of a span's chunks, joined, and whether the rows are a
 /// lower bound.
-#[derive(Default)]
 struct Joined {
     table: Table,
-    truncated: bool,
-    partial: bool,
+    extent: Extent,
 }
 
 /// What one query came to: an answer, or the server's own limit (a `504`, or
@@ -590,15 +593,6 @@ struct Reply {
     gateway_cut: bool,
 }
 
-/// Whether and why an answer is cut short.
-struct Cut {
-    /// The answer carries an `error` beside its tables.
-    partial: bool,
-    /// The rows are a lower bound by a limit: the query's time ran out, or the
-    /// response was too large (`error.code` or one of `error.details[].code`).
-    truncated: bool,
-}
-
 /// The codes of a partial answer's `error`: its own, those of `details` and of
 /// `innererror`, lower-cased.
 fn error_codes(error: &Json) -> Vec<String> {
@@ -633,13 +627,17 @@ impl Reply {
         }
     }
 
-    fn cut(&self) -> Cut {
+    /// `partial` when the answer carries an `error` beside its tables;
+    /// `truncated` when the rows are a lower bound by a limit: the query's time
+    /// ran out, or the response was too large (`error.code` or one of
+    /// `error.details[].code`).
+    fn extent(&self) -> Extent {
         let error = self.error.as_ref().filter(|error| !error.is_null());
-        Cut {
-            partial: error.is_some(),
-            truncated: self.gateway_cut
+        Extent::of(
+            !crate::completeness::error_beside_rows(error).is_complete(),
+            self.gateway_cut
                 || error.is_some_and(|error| error_codes(error).iter().any(|c| limits_rows(c))),
-        }
+        )
     }
 
     fn into_table(self) -> Table {
@@ -729,8 +727,7 @@ impl Backtester for SentinelBacktest {
             // A partial or cut answer holds the oldest record of the tables
             // that finished: a shorter retention, and a silent clip. It is
             // "cannot say" instead.
-            let cut = reply.cut();
-            if cut.partial || cut.truncated {
+            if reply.extent().lower_bound() {
                 return Ok(None);
             }
             let table = reply.into_table();
@@ -790,7 +787,7 @@ impl Backtester for SentinelBacktest {
                     partial: true,
                 });
             }
-            let partial = reply.cut().partial;
+            let partial = reply.extent().lower_bound();
             let table = reply.into_table();
             let events = kql::count_of(&table).map_err(|_| unreadable(&tenant))?;
             Ok(SourceEvents { events, partial })
@@ -844,31 +841,31 @@ mod tests {
 
     #[test]
     fn an_error_beside_the_tables_is_partial_and_only_a_limit_code_truncates() {
-        let none = reply(None).cut();
-        assert!(!none.partial && !none.truncated);
-        let null = reply(Some("null")).cut();
-        assert!(!null.partial && !null.truncated);
+        let none = reply(None).extent();
+        assert!(!none.partial() && !none.truncated());
+        let null = reply(Some("null")).extent();
+        assert!(!null.partial() && !null.truncated());
         // the words of the message mean nothing: only the codes do
         let part = reply(Some(
             r#"{"code":"PartialError","message":"timeout exceeded timed out","details":[{"code":"EngineError"}]}"#,
         ))
-        .cut();
-        assert!(part.partial && !part.truncated);
+        .extent();
+        assert!(part.partial() && !part.truncated());
         for text in [
             r#"{"code":"QueryExecutionTimeoutError"}"#,
             r#"{"code":"PartialError","details":[{"code":"EngineError"},{"code":"TimeoutError"}]}"#,
             r#"{"code":"PartialError","details":[{"code":"ResponseSizeError"}]}"#,
             r#"{"code":"PartialError","innererror":{"code":"RESPONSESIZEERROR"}}"#,
         ] {
-            let cut = reply(Some(text)).cut();
-            assert!(cut.partial && cut.truncated, "{text}");
+            let cut = reply(Some(text)).extent();
+            assert!(cut.partial() && cut.truncated(), "{text}");
         }
     }
 
     #[test]
     fn a_query_the_server_cut_has_no_tables_and_is_truncated_not_partial() {
-        let cut = Reply::cut_short().cut();
-        assert!(cut.truncated && !cut.partial);
+        let cut = Reply::cut_short().extent();
+        assert!(cut.truncated() && !cut.partial());
         assert!(Reply::cut_short().into_table().rows.is_empty());
     }
 

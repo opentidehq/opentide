@@ -1,0 +1,1 @@
+T | summarize kind = count()

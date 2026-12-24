@@ -29,7 +29,7 @@ use opentide_schema::tree::{Node, Value};
 pub const DISPLAY: &str = "Sysdig";
 
 /// The platform's key under `configurations`.
-const PLATFORM: &str = "sysdig";
+const PLATFORM: &str = opentide_schema::platforms::PlatformId::Sysdig.as_str();
 
 /// The keys Falco reads as the file writes them ([`falco_block`]): the
 /// compile reads them from the rule's node, not from the model, which reads

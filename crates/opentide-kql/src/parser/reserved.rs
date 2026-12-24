@@ -34,8 +34,41 @@ const IN_EXPRESSIONS: &[&str] = &[
     "with_itemindex", "with_match_id", "with_step_name", "writeaheadlog",
 ];
 
-/// The longest word of [`IN_EXPRESSIONS`].
-const MAX_RESERVED: usize = 27;
+/// The words of [`IN_EXPRESSIONS`] that open a call: the types that convert a
+/// value (`long(1)`), and the three the parser reads by themselves.
+#[rustfmt::skip]
+const CALLED: &[&str] = &[
+    "date", "datetime", "decimal", "double", "dynamic", "int", "int32", "int64", "long", "materialize", "real", "time", "timespan", "toscalar", "totable",
+];
+
+/// The words of [`IN_EXPRESSIONS`] that an assignment or a declaration may
+/// name (`extend title = 1`, `datatable(where: int)`), though no expression
+/// can read them back unbracketed.
+#[rustfmt::skip]
+const DECLARED: &[&str] = &[
+    "accumulate", "as", "by", "contains", "datatable", "earliest", "externaldata", "find", "has",
+    "in", "invoke", "latest", "materialize", "mdm", "of", "print", "sample", "search", "set",
+    "sql", "title", "to", "toscalar", "totable", "verbose", "viewers", "where",
+];
+
+/// A bit for the [`slot`] of each word of [`IN_EXPRESSIONS`].
+static SLOTS: [u64; 32] = {
+    let mut slots = [0; 32];
+    let mut i = 0;
+    while i < IN_EXPRESSIONS.len() {
+        let slot = slot(IN_EXPRESSIONS[i].as_bytes());
+        slots[slot >> 6] |= 1 << (slot & 63);
+        i += 1;
+    }
+    slots
+};
+
+/// Where [`SLOTS`] keeps a word that is not empty, by its first and last bytes
+/// and its length.
+const fn slot(word: &[u8]) -> usize {
+    let (first, last) = (word[0] as usize, word[word.len() - 1] as usize);
+    ((first & 31) << 6 ^ (last & 31) << 1 ^ word.len() << 3 ^ first >> 5) & 2047
+}
 
 /// What a `find … project` column refuses beyond [`IN_EXPRESSIONS`]: the
 /// operator's own option names and the booleans (`project kind`, `project
@@ -60,12 +93,54 @@ const FIND_TYPES: &[&str] = &[
 
 /// Whether Kusto refuses `word` as a bare name in an expression.
 pub(super) fn in_expressions(word: &str) -> bool {
-    // Every word of the list starts with `_` or a lower-case letter and is 2
-    // to 27 bytes long (a test holds both), and most names a query reads are
-    // neither: they skip the search (#2507).
-    matches!(word.as_bytes(), [b'_' | b'a'..=b'z', _, ..])
-        && word.len() <= MAX_RESERVED
-        && IN_EXPRESSIONS.binary_search(&word).is_ok()
+    // Most names a query reads share no slot with a word of the list: they skip
+    // the search (#2507).
+    !word.is_empty() && {
+        let slot = slot(word.as_bytes());
+        SLOTS[slot >> 6] >> (slot & 63) & 1 == 1 && IN_EXPRESSIONS.binary_search(&word).is_ok()
+    }
+}
+
+/// Where a bare name stands outside an expression. Which words Kusto refuses
+/// there depends on it (#4812); `true` and `false` it refuses in each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// A table or a member read: `union T`, `a.b`, `search in (T)`.
+    Read,
+    /// A name an operator or a statement takes as it is: `project-away a`,
+    /// `let a = 1`, `as a`.
+    Listed,
+    /// A name given to a value or a typed column: `extend a = 1`,
+    /// `datatable(a: int)`, `scan with (step a: ...)`.
+    Declared,
+    /// A function that no expression calls: `evaluate f()`, `a.f()`.
+    Called,
+}
+
+/// Whether `word` is an operator's own option name, which Kusto reads as a
+/// column in an expression (`where kind == 1`) and as no other name
+/// (`extend kind = 1`).
+fn is_option(word: &str) -> bool {
+    matches!(word, "kind" | "with_source" | "withsource")
+}
+
+/// Whether Kusto refuses `word` as a bare name at `place`.
+pub(super) fn at(place: Place, word: &str) -> bool {
+    match place {
+        Place::Read => in_expressions(word),
+        Place::Listed => in_expressions(word) || is_option(word),
+        Place::Declared => {
+            is_option(word) || (in_expressions(word) && DECLARED.binary_search(&word).is_err())
+        }
+        Place::Called => at(Place::Listed, word) || matches!(word, "bool" | "guid"),
+    }
+}
+
+/// Whether Kusto refuses `word` as the name of a function that is called:
+/// `where(a)`, `T | sort by asc (a)` (#4788). `kind` is a name, and no
+/// function's.
+pub(super) fn in_calls(word: &str) -> bool {
+    word == "kind" || (in_expressions(word) && CALLED.binary_search(&word).is_err())
 }
 
 /// Whether Kusto refuses `word` as a `find … project` column.
@@ -84,13 +159,25 @@ pub(super) fn keyword_message(word: &str) -> String {
     format!("`{word}` is a keyword; to use it as a name, bracket it as ['{word}']")
 }
 
+/// What is wrong with calling a reserved `word`.
+pub(super) fn called_message(word: &str) -> String {
+    format!("`{word}` is a keyword of KQL and no function")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn the_lists_are_sorted_for_the_binary_search() {
-        for list in [IN_EXPRESSIONS, IN_FIND_PROJECT, TYPES, FIND_TYPES] {
+        for list in [
+            IN_EXPRESSIONS,
+            CALLED,
+            DECLARED,
+            IN_FIND_PROJECT,
+            TYPES,
+            FIND_TYPES,
+        ] {
             assert!(list.windows(2).all(|w| w[0] < w[1]), "{list:?}");
         }
     }
@@ -99,13 +186,40 @@ mod tests {
     fn the_prefilter_keeps_every_reserved_word() {
         for word in IN_EXPRESSIONS {
             assert!(in_expressions(word), "{word}");
-            assert!(word.len() <= MAX_RESERVED, "{word}");
         }
-        assert_eq!(
-            IN_EXPRESSIONS.iter().map(|w| w.len()).max(),
-            Some(MAX_RESERVED)
-        );
         assert!(!in_expressions("") && !in_expressions("l") && !in_expressions("Long"));
+    }
+
+    #[test]
+    fn a_keyword_is_no_function_but_a_conversion_is() {
+        assert!(CALLED.iter().all(|w| in_expressions(w) && !in_calls(w)));
+        for word in ["where", "and", "asc", "in", "string", "first", "kind"] {
+            assert!(in_calls(word), "{word}");
+        }
+        assert!(!in_calls("not") && !in_calls("Where") && !in_calls("count"));
+    }
+
+    /// Each place refuses its own words: Kusto 12.4.1's verdicts.
+    #[test]
+    fn a_word_is_refused_by_where_it_stands() {
+        use Place::{Called, Declared, Listed, Read};
+        for (word, places) in [
+            ("project", &[Read, Listed, Declared, Called][..]),
+            ("where", &[Read, Listed, Called]),
+            ("kind", &[Listed, Declared, Called]),
+            ("guid", &[Called]),
+            ("Where", &[]),
+            ("count", &[]),
+        ] {
+            for place in [Read, Listed, Declared, Called] {
+                assert_eq!(at(place, word), places.contains(&place), "{word} {place:?}");
+            }
+        }
+        assert!(
+            DECLARED
+                .iter()
+                .all(|w| in_expressions(w) && !at(Declared, w))
+        );
     }
 
     #[test]

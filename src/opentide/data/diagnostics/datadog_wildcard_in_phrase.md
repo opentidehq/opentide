@@ -8,7 +8,7 @@ Wildcards work in terms only. Inside quotes, `"*mimikatz*"` matches only text ho
 
 ## Example
 
-```text
+```datadog
 "*mimikatz*"
 ```
 

@@ -23,10 +23,12 @@ pub mod assist;
 pub mod catalog;
 mod catalog_model;
 mod check;
+mod distance;
 mod highlight;
 mod lexer;
 mod parser;
 mod syntax;
+mod unreadable;
 
 /// The typed AST of `s1ql.ungram`, written by `cargo xtask codegen`.
 #[path = "generated/ast.rs"]
@@ -272,7 +274,12 @@ fn parse_error(
     let span = next
         .as_ref()
         .map_or(ByteSpan::new(at, at), |t| check::span(t.text_range()));
-    let message = error.message.as_str();
+    let message = match error.message.as_str() {
+        // Why the token cannot be read is asked here, for the one error reported: the answer may
+        // scan the rest of the text.
+        parser::UNREADABLE => parser::unreadable(unreadable::reason(source, span.start)),
+        message => message,
+    };
     let here = source.get(span.start..span.end).unwrap_or("");
     let text = if message == parser::UNEXPECTED {
         if here.is_empty() {

@@ -17,7 +17,7 @@ Epic: [#60](https://github.com/opentidehq/CoreTide/issues/60) · Agent guide: [`
 | 1 | [#62](https://github.com/opentidehq/CoreTide/issues/62) | Import smoke | Shim imports, no circular deps |
 | 2 | [#63](https://github.com/opentidehq/CoreTide/issues/63) | Invariant | `Opentide` + legacy shims, capability flags |
 | 3 | [#64](https://github.com/opentidehq/CoreTide/issues/64) | Regression | Schema regen, EnumResolver fixes |
-| 4 | [#65](https://github.com/opentidehq/CoreTide/issues/65) | Inventory + diff | `behaviour-inventory.md`, byte diff |
+| 4 | [#65](https://github.com/opentidehq/CoreTide/issues/65) | Inventory + diff | byte diff |
 | 5 | [#66](https://github.com/opentidehq/CoreTide/issues/66) | Install smoke | `pip install -e .` |
 | 6 | [#67](https://github.com/opentidehq/CoreTide/issues/67) | CLI | Typer CliRunner |
 | 7 | [#68](https://github.com/opentidehq/CoreTide/issues/68) | MCP | Tool/resource smoke |
@@ -37,7 +37,7 @@ Epic: [#60](https://github.com/opentidehq/CoreTide/issues/60) · Agent guide: [`
 | carbon_black_cloud | ✅ | ✅ |
 | elastic | ✅ | ✅ |
 | crowdstrike | ✅ | ❌ |
-| harfanglab | ✅ | ❌ |
+| harfanglab | ✅ | ✅ (Sigma) |
 
 Tests: `tests/test_platforms/test_capabilities.py` (Phase 9).
 
@@ -68,7 +68,6 @@ Tests: `tests/test_platforms/test_capabilities.py` (Phase 9).
 
 ### Phase 4 ([#65](https://github.com/opentidehq/CoreTide/issues/65))
 
-- **Gating**: commit `docs/migration/behaviour-inventory.md`
 - Pydantic models; delegation methods; byte-equivalent schema output
 - Future: parametrised `test_behaviour_inventory.py`, `test_delegation.py`
 
