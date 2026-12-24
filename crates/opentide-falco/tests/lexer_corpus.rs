@@ -3,32 +3,16 @@
 //! tile each condition, and a condition no one broke has no error token. The
 //! million-character tokens on a 1 MB stack are `long_runs.rs`'s.
 
+#[path = "../../testdata/corpus_files.rs"]
+mod corpus_files;
+
 use opentide_falco::{SyntaxKind as K, debug_lex};
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Every `.falco` file under `crates/testdata`.
 fn corpus() -> Vec<PathBuf> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|e| e == "falco") {
-                out.push(path);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
-        &mut out,
-    );
-    out.sort();
-    out
+    corpus_files::corpus("falco", 500)
 }
 
 /// Whether the file at `name` is broken on purpose: an invalid fixture or a broken twin.
