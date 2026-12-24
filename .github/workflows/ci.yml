@@ -280,10 +280,12 @@ jobs:
         run: cargo doc --no-deps --workspace --locked
 
       # A shard compiles nothing under other features than the push's cache holds
-      # (crates/opentide-ci-anchor/AGENTS.md). It reads cargo's plans and compiles nothing.
+      # (crates/opentide-ci-anchor/AGENTS.md). It reads cargo's plans and compiles nothing. A
+      # warning: it costs time, not correctness, and a dependency bump can cause it. The nightly's
+      # `shard-anchor` fails.
       - name: The shards' anchor holds the workspace's features
         if: needs.changes.outputs.rust == 'true'
-        run: python3 scripts/ci/anchor_drift.py
+        run: python3 scripts/ci/anchor_drift.py --warn
 
       # Every crate's package names no oracle's reference. The release scans them too, but only then
       # would a forbidden name merge green and fail it. Packing without the verify build compiles

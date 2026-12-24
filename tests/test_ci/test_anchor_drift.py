@@ -90,6 +90,43 @@ def test_a_profile_that_differs_is_another_library() -> None:
     assert push.keys() != shard.keys()
 
 
+def test_a_drift_fails_and_only_warns_where_that_is_asked(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A dependency bump can cause a drift: ci.yml warns, and the nightly fails."""
+
+    def planned(arguments: list[str]) -> dict[str, Any]:
+        push = "--workspace" in arguments
+        return {"units": [unit("once_cell", "default", "std") if push else unit("once_cell")]}
+
+    monkeypatch.setattr(anchor_drift, "unit_graph", planned)
+    fix = "%0Aonce_cell@1.0.0 []: the push builds once_cell@1.0.0 [default, std]"
+    manifest = "file=crates/opentide-ci-anchor/Cargo.toml"
+    assert anchor_drift.main(["opentide-kql", "opentide-spl"]) == 1
+    [annotation] = [line for line in capsys.readouterr().out.splitlines() if "::" in line]
+    # Each library once, whatever the crates it was found for.
+    assert annotation.startswith(f"::error {manifest}") and annotation.count(fix) == 1
+    assert anchor_drift.main(["--warn", "opentide-kql"]) == 0
+    assert f"::warning {manifest}" in capsys.readouterr().out
+    monkeypatch.setattr(anchor_drift, "unit_graph", lambda _: {"units": [unit("once_cell")]})
+    assert anchor_drift.main(["opentide-kql"]) == 0
+    assert "::" not in capsys.readouterr().out
+
+
+def test_ci_warns_of_a_drift_and_the_nightly_fails() -> None:
+    def commands(workflow: str, job: str) -> list[str]:
+        path = anchor_drift.ROOT / ".github" / "workflows" / workflow
+        steps = yaml.safe_load(path.read_text("utf-8"))["jobs"][job]["steps"]
+        return [step["run"] for step in steps if "run" in step]
+
+    assert "python3 scripts/ci/anchor_drift.py --warn" in commands("ci.yml", "engine-lint")
+    nightly = commands("nightly.yml", "shard-anchor")
+    assert "python3 scripts/ci/anchor_drift.py" in nightly
+    # The feature the anchor turns on in every shard, off once a night.
+    [tests] = [command for command in nightly if "opentide-analysis" in command]
+    assert "--features" not in tests
+
+
 def test_the_plans_use_the_profile_the_rust_tests_build_with() -> None:
     ci = yaml.safe_load((anchor_drift.ROOT / ".github/workflows/ci.yml").read_text("utf-8"))
     env = ci["jobs"]["rust-tests"]["env"]

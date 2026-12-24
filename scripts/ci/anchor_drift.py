@@ -1,6 +1,9 @@
 """Whether what a pull request compiles is what the push's compiler cache holds.
 
-    python3 scripts/ci/anchor_drift.py [CRATE...]    # every crate by default; exit 1 on a drift
+    python3 scripts/ci/anchor_drift.py [--warn] [CRATE...]    # every crate by default
+
+A drift exits 1. With ``--warn`` it is a warning and exits 0: it costs compile time, never a wrong
+result, and a plain dependency bump can cause one, so ci.yml warns and nightly.yml fails.
 
 The push builds the workspace's tests with ``--workspace`` and saves the compiler cache; a pull
 request's shard builds a few crates with the anchor (`changes.ANCHOR`, crates/opentide-ci-anchor).
@@ -20,6 +23,7 @@ library only.
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -154,9 +158,25 @@ def unit_graph(arguments: Sequence[str]) -> dict[str, Any]:
     return json.loads(done.stdout)
 
 
+def annotation(causes: set[tuple[str, str]], level: str) -> str:
+    """The run's annotation, on one line as GitHub reads it: what to change, and where."""
+    lines = [
+        "A pull request's shard compiles libraries that the push's cache holds with other "
+        "features. Give each its features of the push in crates/opentide-ci-anchor/Cargo.toml "
+        "(scripts/ci/anchor_drift.py; the crate's AGENTS.md says how):",
+        *(f"{ours}: the push builds {theirs}" for ours, theirs in sorted(causes)),
+    ]
+    text = "%0A".join(line.replace("%", "%25") for line in lines)
+    return f"::{level} file=crates/opentide-ci-anchor/Cargo.toml,title=The shards' anchor::{text}"
+
+
 def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("crates", nargs="*", metavar="CRATE", help="every crate by default")
+    parser.add_argument("--warn", action="store_true", help="a drift is a warning, not a failure")
+    args = parser.parse_args(argv)
     dirs, _ = changes.workspace_graph(changes.cargo_metadata())
-    crates = argv or sorted(set(dirs) - {changes.ANCHOR})
+    crates = args.crates or sorted(set(dirs) - {changes.ANCHOR})
     push = compiles(unit_graph(["--workspace", *changes.features(dirs).split()]))
 
     def shard(crate: str) -> dict[str, Unit]:
@@ -166,21 +186,17 @@ def main(argv: list[str]) -> int:
             unit_graph([*packages, *changes.features(built, changes.SHARD_FEATURES).split()])
         )
 
-    failed = False
+    causes: set[tuple[str, str]] = set()
     with ThreadPoolExecutor(max_workers=4) as pool:
         for crate, planned in zip(crates, pool.map(shard, crates), strict=True):
             for ours, theirs in sorted(drift(push, planned)):
-                failed = True
+                causes.add((ours, theirs))
                 print(f"{crate}: {ours}\n  the push builds {theirs}")
-    if failed:
-        print(
-            "::error::A pull request's shard compiles libraries the push's cache holds with other "
-            "features: add the ones above to crates/opentide-ci-anchor/Cargo.toml "
-            "(scripts/ci/anchor_drift.py)."
-        )
-        return 1
-    print(f"{len(crates)} crates: each library a shard builds is one the push built.")
-    return 0
+    if not causes:
+        print(f"{len(crates)} crates: each library a shard builds is one the push built.")
+        return 0
+    print(annotation(causes, "warning" if args.warn else "error"))
+    return 0 if args.warn else 1
 
 
 if __name__ == "__main__":

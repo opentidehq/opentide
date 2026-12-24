@@ -446,6 +446,36 @@ jobs:
       - name: Compare the last counted pushes with their budgets
         run: python3 scripts/ci/throughput_drift.py
 
+  # The crate that gives ci.yml's test shards the workspace's features
+  # (crates/opentide-ci-anchor/AGENTS.md). ci.yml only warns when it is out of step; this fails, and
+  # the nightly report files it. The anchor turns on opentide-analysis's `queries` in every shard,
+  # so that crate's tests run without it here, as opentide-connectors builds it.
+  shard-anchor:
+    name: The test shards' anchor
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: "-Dwarnings"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      INSTA_UPDATE: "no"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: cargo-nextest@0.9.148
+      - name: The anchor holds the workspace's features
+        run: python3 scripts/ci/anchor_drift.py
+      - name: opentide-analysis without its queries feature
+        if: ${{ !cancelled() }}
+        run: cargo nextest run --locked --profile ci -p opentide-analysis
+
   oracle:
     name: Vendor-parser oracles
     permissions:
@@ -634,6 +664,7 @@ jobs:
       - coverage
       - benchmarks
       - throughput-drift
+      - shard-anchor
       - oracle
       - platform-e2e
       - verusdoc

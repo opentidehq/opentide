@@ -73,7 +73,7 @@ filter, or move it to the nightly.
 |-----|----------|----------------|
 | `changes` | Plan | The tier, the affected crates, and each shard's plan. Compiles nothing |
 | `lint` | Lint / Python, workflows, skills | ruff, ty, actionlint, `tests/test_ci`, the skills, the engine's scripts. Compiles nothing |
-| `engine-lint` | Lint / Rust | rustfmt, verusfmt, clippy and rustdoc on the whole workspace; the shards' anchor; the licence scan |
+| `engine-lint` | Lint / Rust | rustfmt, verusfmt, clippy and rustdoc on the whole workspace; the shards' anchor (a warning); the licence scan |
 | `engine-lint-variants` | Lint / Rust features | opentide-cli without its `terminal` feature |
 | `engine-lint-wasm` | Lint / Rust for WebAssembly | clippy on the wasm32 targets, and on the binding with `stubs` |
 | `engine-lint-cross` | Lint / Rust for other systems | clippy for Windows and macOS, from Linux |
@@ -112,7 +112,7 @@ writes the workspaces the CLI's snapshots read.
 
 - Each shard also builds [`opentide-ci-anchor`](../crates/opentide-ci-anchor/AGENTS.md), which turns on
   the features the whole workspace resolves with. Without it a shard's libraries would miss the cache.
-  `engine-lint` checks it, and names the line to add.
+  `engine-lint` warns when it is out of step and names the line to add; the nightly fails.
 - The wrapper [`rustc-wrapper/sccache`](../scripts/ci/rustc-wrapper/sccache) keeps a shard's cache keys
   equal to the push's.
 - A pull request runs nextest's `pr` profile ([`.config/nextest.toml`](../.config/nextest.toml)): `ci`
@@ -274,6 +274,7 @@ pull request runs its release check before it is queued.
 | `coverage` | [`coverage.yml`](workflows/coverage.yml): each crate's line coverage ([`test-strength.md`](../docs/internal/test-strength.md)) |
 | `benchmarks` | [`bench.yml`](workflows/bench.yml): each command against its budgets, and its growth from 500 to 5,000 rules ([`xtask/AGENTS.md`](../xtask/AGENTS.md), "bench") |
 | `throughput-drift` | Fails on a count over its budget by more than 1% in each of the last three pushes |
+| `shard-anchor` | The anchor of [the Rust shards](#the-rust-shards) holds the workspace's features; opentide-analysis's tests without `queries`, which the anchor turns on |
 | `oracle` | [`oracle.yml`](workflows/oracle.yml): the vendors' own parsers ([README](../scripts/engine/oracles/README.md)) |
 | `platform-e2e` | [`platform-e2e.yml`](workflows/platform-e2e.yml): Elastic, Splunk and Graylog in containers ([README](../scripts/platform_e2e/README.md)) |
 | `verusdoc` | The verified crates' rustdoc with every contract shown |
