@@ -784,6 +784,30 @@ fn a_binary_search_reads_its_window_on_first_seen() {
     );
 }
 
+/// #4671: a `*` is no wildcard to HarfangLab: a search that finds nothing with one in a value says
+/// so, naming the filter. A search that found rows, or has no `*`, says nothing.
+#[test]
+fn a_star_in_a_filter_value_that_matched_nothing_is_a_warning() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let filters = r#""filters":{"wildcard":["commandline","hostname"]}}"#;
+    let empty = answering(&runtime, &format!(r#"{{"count":0,"results":[],{filters}"#));
+    assert_eq!(
+        telemetry_at(&empty, "processes commandline=*whoami* hostname=a")
+            .unwrap()
+            .warnings,
+        [
+            "no row matched, and the value of commandline has a `*`: HarfangLab's telemetry API \
+             does not read it as a wildcard, so give the whole value"
+        ]
+    );
+    let plain = telemetry_at(&empty, "processes commandline=whoami").unwrap();
+    assert_eq!(plain.warnings, Vec::<String>::new());
+    let row = format!(r#"{{"count":1,"results":[{{"commandline":"del *.*"}}],{filters}"#);
+    let found = answering(&runtime, &row);
+    let kept = telemetry_at(&found, "processes 'commandline=del *.*'").unwrap();
+    assert_eq!(kept.warnings, Vec::<String>::new());
+}
+
 /// #4216: HarfangLab ignores a filter it does not know and answers unfiltered rows. Its answer's
 /// `filters.wildcard` is not every filter it takes (`pid` works unlisted), so a filter the list
 /// lacks keeps the rows with a warning naming it; one it lists is applied; with no list, the
