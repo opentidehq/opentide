@@ -28,10 +28,7 @@ const ON_PURPOSE: &[&str] = &["datadog_comparison_without_colon"];
 #[test]
 #[ignore = "needs a dump of a Datadog organisation's rules (DATADOG_RULES)"]
 fn tenant_rules_get_no_error() {
-    let Ok(path) = std::env::var("DATADOG_RULES") else {
-        eprintln!("DATADOG_RULES is unset");
-        return;
-    };
+    let path = std::env::var("DATADOG_RULES").expect("set DATADOG_RULES");
     let text = std::fs::read_to_string(&path).expect("DATADOG_RULES");
     let rules: Vec<serde_json::Value> = serde_json::from_str(&text).expect("a JSON array");
     let mut totals: BTreeMap<(&str, &str), usize> = BTreeMap::new();

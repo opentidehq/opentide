@@ -28,7 +28,9 @@ mistake already fixed somewhere else. Check these on every diff, before the sect
       that gives both the same inputs and compares.
 - [ ] **A claim about a vendor names its evidence**: a recorded answer, a documentation link, or
       the word "assumed" in the code, the fake tenant and the PR. A fake we wrote agrees with our
-      own reading, so it proves nothing about the vendor.
+      own reading, so it proves nothing about the vendor. A Verus proof whose spec states what
+      another program does proves only that our code matches our reading: compare it with that
+      program's own answers too.
 - [ ] **The test can fail, and checks both sides.** What must happen and what must not. A test
       that returns early without its fixture or variable, asserts that nothing was logged with
       logging off, or loops over an empty list passes on broken code.
@@ -179,7 +181,7 @@ and the lint policy: [`rust`](../rust/SKILL.md), [`crates/AGENTS.md`](../../../c
       generator's output changed (a new digest in a refactor is a finding); a guarded arm only
       where no later arm but the last takes its draw ([`mutants`](../mutants/SKILL.md) section 6,
       habit 6). No shape test per arm.
-- [ ] **A fuzz oracle names the bug it catches.** The fuzz crates are not mutated
+- [ ] **A fuzz oracle names the bug it catches.** The targets and `oracles.rs` are not mutated
       (`.cargo/mutants.toml`), so the review is their check: each new check says what engine
       fault it fails on, and was seen failing once (on the fault it was written for, or by
       hand).

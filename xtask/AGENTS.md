@@ -37,6 +37,7 @@ The last column says who runs a command: `rust-tests`, `lint`, … are jobs of `
 | `check-layers` | Every dependency between crates points down [`layers.toml`](layers.toml) ([below](#the-layer-table)) | `rust-tests`, quick |
 | `check-toml-values` | `toml::Value`, `toml::Table` and `toml::map` stay in the modules `ALLOWED` lists ([below](#the-toml-value-allow-list)) | `rust-tests`, quick |
 | `check-languages` | Every query language has each part of the add-language checklist, and ADR 0017's file layout | `rust-tests`, quick |
+| `check-duties` | Every platform answers each duty of [`src/duties.rs`](src/duties.rs) (a removed rule already gone, an incomplete answer `partial`, …) with a test that runs, a documented exception or a named gap | `rust-tests`, quick |
 | `spec-fields` | Every model field's description equals the specifications' field table, and every platform has a spec | `rust-tests` |
 | `cassettes check` | The recorded HTTP cassettes: no hand edit, nothing left to redact, one for each scenario | `rust-tests`, quick |
 | `verify-scope` | Every crate and module has a proof or says why not; `unsafe_code` is allowed in one module only | `rust-tests`, quick |

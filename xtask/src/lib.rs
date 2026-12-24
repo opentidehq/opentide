@@ -11,6 +11,7 @@ pub mod codegen;
 pub mod conformance;
 pub mod corpus;
 pub mod coverage;
+pub mod duties;
 pub mod files;
 pub mod fuzz;
 pub mod fuzz_floors;

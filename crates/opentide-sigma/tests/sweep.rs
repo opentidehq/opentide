@@ -9,9 +9,8 @@
 use std::path::{Path, PathBuf};
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
+    let entries =
+        std::fs::read_dir(dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
@@ -28,10 +27,7 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
 #[test]
 #[ignore = "reads the Sigma rules at $SIGMA_SWEEP_DIR; run by hand"]
 fn every_rule_parses() {
-    let Ok(dir) = std::env::var("SIGMA_SWEEP_DIR") else {
-        eprintln!("SIGMA_SWEEP_DIR is not set; nothing swept");
-        return;
-    };
+    let dir = std::env::var("SIGMA_SWEEP_DIR").expect("set SIGMA_SWEEP_DIR");
     let mut files = Vec::new();
     collect(Path::new(&dir), &mut files);
     files.sort();
@@ -85,10 +81,7 @@ fn every_rule_checks() {
     use opentide_core::Severity;
     use std::collections::BTreeMap;
 
-    let Ok(dir) = std::env::var("SIGMA_SWEEP_DIR") else {
-        eprintln!("SIGMA_SWEEP_DIR is not set; nothing swept");
-        return;
-    };
+    let dir = std::env::var("SIGMA_SWEEP_DIR").expect("set SIGMA_SWEEP_DIR");
     let mut files = Vec::new();
     let roots: Vec<PathBuf> = std::fs::read_dir(&dir)
         .into_iter()

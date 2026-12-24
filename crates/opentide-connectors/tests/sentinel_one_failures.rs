@@ -716,3 +716,21 @@ fn a_powerquery_answered_401_is_the_tokens_refusal() {
     let error = with_tenant(&api, |cx| wait(SentinelOne::default().run(cx, &request))).unwrap_err();
     assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
 }
+
+/// A setting the block stopped sending (the compiler leaves it out of the
+/// body) is cleared by the `PUT` replacing the rule (assumed of the
+/// console): the update is that one request, of the compiled body, with
+/// nothing read from the rule and merged into it.
+#[test]
+fn an_update_is_one_put_of_the_compiled_body() {
+    let body = br#"{"data":{"name":"r"},"filter":{"siteIds":[1]}}"#;
+    let replaced = ResponseTemplate::new(200).set_body_json(json!({"data": {"id": 9001}}));
+    let api = server("PUT", &format!("{RULES_PATH}/9001"), replaced);
+    deploy(&api, Operation::Update, "9001", body).unwrap();
+    let sent = wait(api.received_requests()).unwrap();
+    let [put] = sent.as_slice() else {
+        panic!("{sent:?}")
+    };
+    assert_eq!(put.method.as_str(), "PUT");
+    assert_eq!(put.body, body);
+}

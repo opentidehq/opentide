@@ -22,6 +22,9 @@ mod isolate;
 #[path = "common/output_schema.rs"]
 mod output_schema;
 
+#[path = "../../testdata/skip.rs"]
+mod skip;
+
 use std::io::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -9625,8 +9628,11 @@ fn a_promotion_the_run_cannot_undo_fails_the_run() {
     mode(0o555).unwrap();
     let privileged = std::fs::write(rules.join("probe"), "").is_ok();
     mode(0o755).unwrap();
-    if privileged {
-        eprintln!("skipped: this user writes a read-only folder");
+    if !skip::run(
+        !privileged,
+        &["ci.yml:rust-tests"],
+        "a user a read-only folder refuses (not root)",
+    ) {
         return;
     }
     let shut = rules.clone();

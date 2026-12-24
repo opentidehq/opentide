@@ -573,6 +573,10 @@ pub fn stopped(stop: &Stop) -> CommandResult {
 }
 
 #[cfg(test)]
+#[path = "../../../testdata/skip.rs"]
+mod skip;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::render::outcome::Console;
@@ -945,7 +949,12 @@ mod tests {
         mode(0o555).unwrap();
         if std::fs::write(shut.join("probe"), "").is_ok() {
             mode(0o755).unwrap();
-            eprintln!("skipped: this user writes a read-only folder");
+        }
+        if !super::skip::run(
+            std::fs::metadata(&shut).is_ok_and(|shut| shut.permissions().mode() & 0o200 == 0),
+            &["ci.yml:rust-tests"],
+            "a user a read-only folder refuses (not root)",
+        ) {
             return;
         }
         let (written, outcome) = run(
