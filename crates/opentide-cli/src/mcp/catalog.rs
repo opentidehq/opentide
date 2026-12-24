@@ -2,6 +2,7 @@
 //! `deployment_status` and `validate_rule`, on the workspace as it is on disk
 //! at the call.
 
+use opentide_schema::platforms::PlatformId;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -714,7 +715,8 @@ fn platform_state(
     // read: a deploy leaves no trace here, and `deployed` only says the rule's
     // block names tenants.
     // A HarfangLab Sigma rule is addressed by its uuid; a YARA file is not.
-    let sigma = name == "harfanglab" && block.is_some_and(|block| block.get("sigma").is_some());
+    let sigma = name == PlatformId::Harfanglab.as_str()
+        && block.is_some_and(|block| block.get("sigma").is_some());
     if sigma
         || opentide_schema::platforms::external_id_kind(name)
             == opentide_schema::platforms::ExternalId::None

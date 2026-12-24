@@ -48,7 +48,8 @@ use crate::tide::yaml_keys::keys_under;
 use crate::tide::{InjectedQuery, ScalarPlace, ScalarStyle};
 
 /// The block's key.
-pub(crate) const PLATFORM: &str = "microsoft_defender";
+pub(crate) const PLATFORM: &str =
+    opentide_schema::platforms::PlatformId::MicrosoftDefender.as_str();
 
 /// The block's query.
 pub(crate) const QUERY: [&str; 3] = ["configurations", PLATFORM, "query"];

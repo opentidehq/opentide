@@ -5,9 +5,12 @@
 //! Join cardinality and `hint.shufflekey` are intentionally absent: the engine
 //! cannot know which side is larger.
 
+use crate::ast;
 use crate::schema::{self, Analysis, Known};
+use crate::syntax::SyntaxNode;
 use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
+use opentide_parse::ast::AstNode;
 
 const CITE: &str = "https://learn.microsoft.com/en-us/kusto/query/best-practices";
 
@@ -37,15 +40,312 @@ pub(crate) struct Pipeline {
     pub(crate) span: ByteSpan,
     pub(crate) place: Place,
     pub(crate) ops: Vec<Op>,
+    /// The first filter, where operators come before it.
+    pub(crate) late: Option<Late>,
+}
+
+/// A filter that comes after other operators.
+pub(crate) struct Late {
+    pub(crate) reads: Reads,
+    /// What each operator before it lets pass, in order.
+    pub(crate) passes: Vec<Passes>,
 }
 
 /// An operator of a [`Pipeline`].
-#[derive(Clone, Copy)]
 pub(crate) struct Op {
     pub(crate) kind: &'static str,
     pub(crate) span: ByteSpan,
     /// It calls a function of the rows' order ([`reads_row_order`]).
     pub(crate) ordered: bool,
+}
+
+/// The filters after an operator that keep the same rows when they move ahead
+/// of it.
+pub(crate) enum Passes {
+    /// Every one: the operator only orders the rows, or drops rows or columns.
+    Any,
+    /// One that reads no column the operator makes. The operator works on
+    /// each row alone.
+    Makes(Made),
+    /// One that reads these columns alone. The operator makes a row of a
+    /// group, or picks one, and each of these is one value for the whole
+    /// group: `summarize arg_max(TimeGenerated, *) by Id | where Status ==
+    /// 'open'` asks whether the last row is open, and with the filter first,
+    /// for the last open row (#4891).
+    Keys(Vec<String>),
+    /// None: the operator picks rows by their place or their number (`top 1
+    /// by TimeGenerated | where EventID == 4625`: the last event is a
+    /// failure), brings in rows of its own (`union`), or nothing here says
+    /// what it does with the rows.
+    Nothing,
+}
+
+/// The columns an operator adds to its rows.
+#[derive(Default)]
+pub(crate) struct Made {
+    /// The names it gives, or may give.
+    names: HashSet<String>,
+    /// It may add others, that its text does not name (a `join`'s right side,
+    /// the name Kusto gives `extend tostring(EventID)`): a filter passes only
+    /// on columns the pass knows the operator is given.
+    others: bool,
+}
+
+impl Made {
+    /// Whatever `node` names, in an operator whose columns are not read one
+    /// by one.
+    fn any_of(node: &SyntaxNode, others: bool) -> Self {
+        Self {
+            names: names_in(node).collect(),
+            others,
+        }
+    }
+
+    /// The columns of `extend`, `project`, `serialize` or `mv-expand` items.
+    /// `a = f(b)` makes `a`. A bare name is the column it was, or, where
+    /// `rewrites`, a new one. Kusto names what `f(b)` makes.
+    fn of_items(items: impl Iterator<Item = ast::ColumnItem>, rewrites: bool) -> Self {
+        let mut made = Self::default();
+        for item in items {
+            match &item {
+                ast::ColumnItem::Assignment(set) => {
+                    made.names
+                        .extend(set.name().and_then(|name| column_name(name.syntax())));
+                }
+                ast::ColumnItem::TupleAssignment(set) => {
+                    if let Some(tuple) = set.name_tuple() {
+                        made.names.extend(names_in(tuple.syntax()));
+                    }
+                }
+                ast::ColumnItem::Expr(value) => match column_name(value.syntax()) {
+                    Some(name) if rewrites => {
+                        made.names.insert(name);
+                    }
+                    Some(_) => {}
+                    None => {
+                        made.names.extend(names_in(value.syntax()));
+                        made.others = true;
+                    }
+                },
+            }
+        }
+        made
+    }
+}
+
+/// What a filter reads.
+pub(crate) struct Reads {
+    /// Each name in it, a column's or a `let`'s, and one that
+    /// `column_ifexists` is given.
+    names: HashSet<String>,
+    /// It reads every column (`* has 'x'`, `pack_all()`), or one it finds the
+    /// name of.
+    whole: bool,
+}
+
+impl Reads {
+    pub(crate) fn of(filter: &SyntaxNode) -> Self {
+        use crate::syntax::SyntaxKind as K;
+        let mut names: HashSet<String> = names_in(filter).collect();
+        let mut whole = false;
+        for node in filter.descendants() {
+            match node.kind() {
+                K::STAR_EXPR | K::STAR_ARG => whole = true,
+                K::FUNCTION_CALL => {
+                    let Some(call) = ast::FunctionCall::cast(node) else {
+                        continue;
+                    };
+                    match call.name().as_ref().map(|name| name.text()) {
+                        Some("pack_all") => whole = true,
+                        Some("column_ifexists" | "columnifexists") => {
+                            let name = call.arguments().next().and_then(|argument| {
+                                argument
+                                    .syntax()
+                                    .descendants()
+                                    .find(|n| n.kind() == K::LITERAL)
+                                    .and_then(|n| crate::syntax_util::string_value(&n))
+                            });
+                            whole |= name.is_none();
+                            names.extend(name);
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        Self { names, whole }
+    }
+}
+
+/// The names in `node`: not a function's, nor a member's after a dot.
+fn names_in(node: &SyntaxNode) -> impl Iterator<Item = String> {
+    node.descendants()
+        .filter(|n| n.kind() == crate::syntax::SyntaxKind::NAME_REF)
+        .filter_map(|n| column_name(&n))
+}
+
+impl Passes {
+    /// What `op` lets pass.
+    pub(crate) fn of(op: &ast::TabularOperator) -> Self {
+        use ast::TabularOperator as O;
+        match op {
+            O::WhereOperator(_)
+            | O::FilterOperator(_)
+            | O::ProjectAwayOperator(_)
+            | O::ProjectKeepOperator(_)
+            | O::ProjectReorderOperator(_)
+            | O::SortOperator(_)
+            | O::SearchOperator(_) => Self::Any,
+            O::ProjectOperator(op) => Self::Makes(Made::of_items(op.column_items(), false)),
+            O::ExtendOperator(op) => Self::Makes(Made::of_items(op.column_items(), false)),
+            O::SerializeOperator(op) => Self::Makes(Made::of_items(op.column_items(), false)),
+            O::DistinctOperator(op) => Self::Makes(Made::of_items(op.column_items(), false)),
+            O::MvExpandOperator(op) => {
+                let mut made = Made::of_items(
+                    op.mv_expand_items().filter_map(|item| item.column_item()),
+                    true,
+                );
+                // `with_itemindex = i`.
+                made.names.extend(op.mv_options().filter_map(|option| {
+                    let value = option.value()?.syntax().text().to_string();
+                    Some(value.trim().to_owned())
+                }));
+                Self::Makes(made)
+            }
+            // `parse` and `parse-kv` declare each column they make with its
+            // type, which is no name of an expression.
+            O::ProjectRenameOperator(_)
+            | O::ParseOperator(_)
+            | O::ParseWhereOperator(_)
+            | O::ParseKvOperator(_) => {
+                let mut made = Made::any_of(op.syntax(), false);
+                made.names.extend(
+                    op.syntax()
+                        .descendants_with_tokens()
+                        .filter_map(rowan::NodeOrToken::into_token)
+                        .filter(|token| {
+                            !matches!(
+                                token.kind(),
+                                crate::syntax::SyntaxKind::WHITESPACE
+                                    | crate::syntax::SyntaxKind::COMMENT
+                            )
+                        })
+                        .map(|token| schema::unquote_name(token.text()).to_owned()),
+                );
+                Self::Makes(made)
+            }
+            // Its subquery runs once for each row, over what the row holds.
+            O::MvApplyOperator(_) => Self::Makes(Made::any_of(op.syntax(), true)),
+            // `kind` is `leftouter` or `inner`. A column both sides have is
+            // the left one's.
+            O::LookupOperator(_) => Self::Makes(Made {
+                others: true,
+                ..Made::default()
+            }),
+            O::SummarizeOperator(summarize) => Self::Keys(plain_keys(
+                summarize.by_token().as_ref(),
+                summarize.column_items(),
+            )),
+            O::JoinOperator(join) => Self::of_join(join),
+            // `make-series` too: without `from` and `to` its series start and
+            // end where the rows it is given do.
+            _ => Self::Nothing,
+        }
+    }
+
+    /// A `join` passes a filter on its left rows where the kind neither picks
+    /// among them nor gives a row that has none.
+    fn of_join(join: &ast::JoinOperator) -> Self {
+        let kind = join
+            .operator_options()
+            .find(|option| {
+                option
+                    .name()
+                    .is_some_and(|name| name.text().eq_ignore_ascii_case("kind"))
+            })
+            .and_then(|option| option.value())
+            .map(|value| {
+                value
+                    .syntax()
+                    .text()
+                    .to_string()
+                    .trim()
+                    .to_ascii_lowercase()
+            });
+        match kind.as_deref() {
+            // The left rows, and no column of the right side.
+            Some("leftsemi" | "leftanti" | "leftantisemi" | "anti") => Self::Any,
+            // A column both sides have is the left one's; the right one's
+            // gets a new name.
+            Some("inner" | "leftouter") => Self::Makes(Made {
+                others: true,
+                ..Made::default()
+            }),
+            // One left row for each value of the keys.
+            None | Some("innerunique") => Self::Keys(
+                join.exprs()
+                    .filter_map(|on| left_key(on.syntax()))
+                    .collect(),
+            ),
+            Some(_) => Self::Nothing,
+        }
+    }
+
+    /// Whether a filter that reads `filter` may move ahead of the operator,
+    /// which is given the columns of `input`.
+    fn lets<'a>(&self, filter: &Reads, input: impl FnOnce() -> Option<&'a schema::Schema>) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Makes(made) => {
+                filter.names.is_disjoint(&made.names)
+                    && (!made.others
+                        || input().is_some_and(|input| {
+                            filter.names.iter().all(|name| input.column(name).is_some())
+                        }))
+            }
+            Self::Keys(keys) => {
+                !filter.names.is_empty() && filter.names.iter().all(|name| keys.contains(name))
+            }
+            Self::Nothing => false,
+        }
+    }
+}
+
+/// The columns the items after `by` name and nothing more: `by Account,
+/// bin(TimeGenerated, 1h), Host = Computer` has the one, `Account`.
+fn plain_keys(
+    by: Option<&crate::syntax::SyntaxToken>,
+    items: impl Iterator<Item = ast::ColumnItem>,
+) -> Vec<String> {
+    let Some(by) = by.map(|token| token.text_range().end()) else {
+        return Vec::new();
+    };
+    items
+        .filter(|item| item.syntax().text_range().start() >= by)
+        .filter_map(|item| column_name(item.syntax()))
+        .collect()
+}
+
+/// The left column a `join`'s condition matches by its value: `Account`, or
+/// `$left.Account == $right.Name` in either order. `None` for another
+/// condition.
+fn left_key(on: &SyntaxNode) -> Option<String> {
+    column_name(on).or_else(|| {
+        let text = on.text().to_string();
+        let (one, other) = text.split_once("==")?;
+        [one, other]
+            .into_iter()
+            .find_map(|side| side.trim().strip_prefix("$left."))
+            .filter(|name| name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+            .map(str::to_owned)
+    })
+}
+
+/// The column an expression is, when it is a bare name.
+fn column_name(node: &SyntaxNode) -> Option<String> {
+    let name = crate::syntax_util::simple_ident(node)?.text().to_string();
+    Some(schema::unquote_name(name.trim()).to_owned())
 }
 
 /// The function reads the rows before or after its own, so a filter that calls
@@ -97,6 +397,15 @@ impl<'a> Columns<'a> {
 
     fn pipeline(&self, span: ByteSpan) -> Option<&'a schema::Pipeline> {
         self.by_span.get(&span).copied()
+    }
+
+    /// The columns the operator at `op`, of the pipeline at `span`, is given.
+    fn input(&self, span: ByteSpan, op: ByteSpan) -> Option<&'a schema::Schema> {
+        let stages = &self.pipeline(span)?.stages;
+        stages
+            .iter()
+            .find(|stage| stage.span == op)
+            .map(|stage| &stage.input)
     }
 
     fn reads(&self, span: ByteSpan) -> impl Iterator<Item = &'a schema::Reference> {
@@ -169,27 +478,8 @@ fn reads_made_column(filter: ByteSpan, expr: ByteSpan, columns: &Columns<'_>) ->
     })
 }
 
-fn is_filter(kind: &str) -> bool {
+pub(crate) fn is_filter(kind: &str) -> bool {
     matches!(kind, "where_operator" | "filter_operator")
-}
-
-/// The operator picks rows by their place or their number: a filter after it
-/// asks something of the rows picked (`top 1 by TimeGenerated | where EventID
-/// == 4625`: the last event is a failure), and before it picks other rows.
-fn picks_rows(kind: &str) -> bool {
-    matches!(
-        kind,
-        "take_operator"
-            | "limit_operator"
-            | "top_operator"
-            | "top_nested_operator"
-            | "top_hitters_operator"
-            | "sample_distinct_operator"
-            // `scan` steps through the rows, each by the ones before it.
-            | "scan_operator"
-            // `sample`, and other operators the pass reads by name only.
-            | "keyword_operator"
-    )
 }
 
 fn is_narrowing_project(kind: &str) -> bool {
@@ -219,15 +509,18 @@ fn warn_pipeline(
     let expr = pipeline.span;
     if pipeline.place.of_source()
         && source_is_table(expr, columns)
-        && let Some(first) = ops.first()
-        && !is_filter(first.kind)
-        && let Some(late) = ops
+        && let Some(at) = ops.iter().position(|op| is_filter(op.kind))
+        && let (before @ [_, ..], late) = (&ops[..at], &ops[at])
+        && let Some(Late { reads, passes }) = &pipeline.late
+        && !reads.whole
+        // Past an operator that reads the rows' order (`extend n =
+        // row_number()`), a filter would change what it gives.
+        && !late.ordered
+        && before
             .iter()
-            // Past an operator that reads the rows' order (`extend n =
-            // row_number()`), a filter would change what it gives.
-            .take_while(|op| !picks_rows(op.kind) && !op.ordered)
-            .find(|op| is_filter(op.kind))
-            .filter(|late| !reads_made_column(late.span, expr, columns))
+            .zip(passes)
+            .all(|(op, passes)| !op.ordered && passes.lets(reads, || columns.input(expr, op.span)))
+        && !reads_made_column(late.span, expr, columns)
     {
         let keyword = if late.kind == "filter_operator" {
             "filter"
@@ -753,6 +1046,112 @@ mod tests {
             "SecurityEvent | filter EventID == 4688 | take 1",
             codes::KQL_WHERE_NOT_FIRST
         ));
+    }
+
+    /// #4891: a filter after an operator that makes or picks a row of each
+    /// group asks something of that row. Only one on the group's own keys
+    /// keeps the same rows when it comes first.
+    #[test]
+    fn a_filter_is_told_to_move_only_where_the_result_stays() {
+        let late = |ops: &str| has(&format!("SigninLogs | {ops}"), codes::KQL_WHERE_NOT_FIRST);
+        assert!(!has(
+            "KELA_BrandControl_Incidents_CL\n\
+             | summarize arg_max(TimeGenerated, *) by incidentId\n\
+             | where status =~ 'in_review'",
+            codes::KQL_WHERE_NOT_FIRST
+        ));
+        for ops in [
+            // A row of each group, or of all.
+            "summarize arg_max(TimeGenerated, *) by UserPrincipalName | where ResultType == 0",
+            "summarize arg_min(TimeGenerated, *) by UserPrincipalName | where ResultType == 0",
+            "summarize arg_max(TimeGenerated, ResultType) by UserPrincipalName | where ResultType == 0",
+            "summarize take_any(*) by UserPrincipalName | where ResultType == 0",
+            "summarize arg_max(TimeGenerated, *) | where ResultType == 0",
+            // One column of the filter is no key.
+            "summarize arg_max(TimeGenerated, *) by AppId | where AppId == 'x' and ResultType == 0",
+            // The key is a part of the column.
+            "summarize count() by bin(TimeGenerated, 1h) | where TimeGenerated > ago(1h)",
+            // Not only the operator just before the filter.
+            "summarize arg_max(TimeGenerated, *) by AppId | extend A = 1 | where ResultType == 0",
+            // The default `join` keeps one left row for each key.
+            "join (AuditLogs) on CorrelationId | where ResultType == 0",
+            "join kind=innerunique (AuditLogs) on CorrelationId | where ResultType == 0",
+            // Rows with no left side.
+            "join kind=rightouter (AuditLogs) on CorrelationId | where ResultType == 0",
+            "join kind=fullouter (AuditLogs) on CorrelationId | where CorrelationId == 'x'",
+            // A plugin and a subquery do as they like with the rows.
+            "evaluate bag_unpack(DeviceDetail) | where ResultType == 0",
+            "partition by AppId (top 1 by TimeGenerated) | where ResultType == 0",
+            // What `T` names would change.
+            "as T | where ResultType == 0 | join kind=inner (T) on AppId",
+            "top-nested 2 of AppId by count() | where AppId == 'x'",
+            // The filter reads every column, or one only a string names.
+            "summarize arg_max(TimeGenerated, *) by AppId | where * has 'x'",
+            "summarize arg_max(TimeGenerated, *) by AppId | where pack_all() has 'x'",
+            "summarize arg_max(TimeGenerated, *) by AppId | where column_ifexists('ResultType', '') == 'x'",
+            "extend A = 1 | where column_ifexists('A', 0) == 1",
+            "join (AuditLogs) on CorrelationId | where * has 'x'",
+            // The other table's rows would all come through.
+            "union AADNonInteractiveUserSignInLogs | where ResultType == 0",
+            // Its series start and end where the rows do.
+            "make-series count() on TimeGenerated step 1h by AppId | where AppId == 'x'",
+            // The left side lost the column: the right one's is read.
+            "project CorrelationId | join kind=inner (AuditLogs) on CorrelationId | where Result == 'x'",
+            "project CorrelationId | join kind=inner (SigninLogs) on CorrelationId | where ResultType == 0",
+            // A column made from one of the source's, under its name.
+            "mv-expand todynamic(LocationDetails) | where LocationDetails.city == 'x'",
+            "parse-kv ResultDescription as (ResultType:string) | where ResultType == 'x'",
+            "parse ResultDescription with * 'x' ResultType:string | where ResultType == 'x'",
+            "mv-apply p = LocationDetails on (extend ResultType = toint(p.id)) | where ResultType == 0",
+        ] {
+            assert!(!late(ops), "{ops}");
+        }
+        for ops in [
+            "summarize arg_max(TimeGenerated, *) by AppId | where AppId == 'x'",
+            "summarize count() by AppId, ['ResultType'] | where ResultType == 0 and AppId == 'x'",
+            "distinct AppId, ResultType | where ResultType == 0",
+            "join (AuditLogs) on CorrelationId | where CorrelationId == 'x'",
+            "join (AuditLogs) on $left.AppId == $right.Identity | where AppId == 'x'",
+            "join (AuditLogs) on $right.Identity == $left.AppId | where AppId == 'x'",
+            "join kind=Inner (AuditLogs) on CorrelationId | where ResultType == 0",
+            "join kind=leftanti (AuditLogs) on CorrelationId | where ResultType == 0",
+            "lookup (AuditLogs) on CorrelationId | where ResultType == 0",
+            "sort by TimeGenerated | where ResultType == 0",
+            "mv-expand LocationDetails | where ResultType == 0",
+            "extend A = 1 | summarize count() by AppId | where AppId == 'x'",
+        ] {
+            assert!(late(ops), "{ops}");
+        }
+        // A table no catalog lists, and names that are a table's or a
+        // `let`'s too.
+        let custom = |query: &str| has(query, codes::KQL_WHERE_NOT_FIRST);
+        for query in [
+            "A_CL | summarize arg_max(TimeGenerated, *) by Id | where Operation == 'x'",
+            "A_CL | summarize arg_max(TimeGenerated, *) by Id | where Usage == 'x'",
+            "let Status = 'x'; A_CL | summarize arg_max(TimeGenerated, *) by Id | where Status == 'x'",
+            "let Status = 'x'; A_CL | extend Status = 'y' | where Status == 'x'",
+            "A_CL | join kind=leftouter (B_CL) on Id | where isempty(Id1)",
+            "A_CL | join kind=inner (SigninLogs) on Id | where ResultType == 0",
+            "A_CL | lookup kind=leftouter (B_CL) on Id | where isnotempty(Tag)",
+            "A_CL | mv-expand Items | where Items.x == 1",
+            "A_CL | mv-expand with_itemindex=i Items | where i == 1",
+            "A_CL | parse-kv Raw as (user:string) | where user == 'x'",
+            "A_CL | parse Raw with * 'user=' user:string | where user == 'x'",
+            "A_CL | extend tostring(EventID) | where EventID == '4688'",
+            "A_CL | extend (a, b) = f(x) | where b == 1",
+            "A_CL | project-rename New = Old | where New == 1",
+        ] {
+            assert!(!custom(query), "{query}");
+        }
+        for query in [
+            "A_CL | summarize arg_max(TimeGenerated, *) by Id | where Id == 'x'",
+            "A_CL | extend A = 1 | where Status == 'x'",
+            "A_CL | sort by TimeGenerated | where Operation == 'x'",
+            "A_CL | mv-expand Items | where Status == 'x'",
+            "A_CL | join kind=leftanti (B_CL) on Id | where Status == 'x'",
+        ] {
+            assert!(custom(query), "{query}");
+        }
     }
 
     #[test]

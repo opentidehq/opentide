@@ -17,7 +17,7 @@ use opentide_core::splunk_macros::Sharing;
 const UUID: &str = "00000000-0000-4000-8003-000000000041";
 const PATH: &str = ".opentide/inflight/deployment/00000000-0000-4000-8003-000000000041.json";
 const S1: &str = "sentinel_one";
-const SPLUNK: &str = "splunk";
+const SPLUNK: &str = opentide_schema::platforms::PlatformId::Splunk.as_str();
 const T: &str = "lab";
 
 fn at(number: u64, version: u64, minute: u32) -> Change {

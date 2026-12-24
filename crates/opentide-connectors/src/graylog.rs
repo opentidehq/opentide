@@ -47,7 +47,7 @@ use crate::reply::{Lenient, Member, Obj, OtherType, lenient, object, text_or_non
 use crate::retry::RetryPolicy;
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "graylog";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Graylog.as_str();
 
 /// The API's root: the node's `version`, for any caller. It needs no
 /// permission, which `GET /api/system` (the server's overview, `system:read`)

@@ -16,7 +16,7 @@ use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
 
 /// The platform's key under `configurations`.
-pub const PLATFORM: &str = "sentinel_one";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::SentinelOne.as_str();
 
 /// The platform's display name, in messages.
 pub const DISPLAY: &str = "SentinelOne";

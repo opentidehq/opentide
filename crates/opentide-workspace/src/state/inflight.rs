@@ -17,6 +17,7 @@
 //! state in pull requests") are in a submodule: they share this module's
 //! [`Change`] lists and canonical form, and are keyed by name, per tenant.
 
+use opentide_schema::platforms::PlatformId;
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
@@ -44,7 +45,7 @@ use crate::fs::{FileSystem, WriteFs};
 pub const DEPLOYMENT_SCHEMA: &str = "inflight.deployment::1.0";
 /// The one platform that keeps ids and addresses some of its rules by their
 /// UUID: a Sigma rule's address is the rule's own.
-const HARFANGLAB: &str = "harfanglab";
+const HARFANGLAB: &str = PlatformId::Harfanglab.as_str();
 
 /// The root keys the record's model reads; any other is kept as written.
 const ROOT_KEYS: [&str; 7] = [

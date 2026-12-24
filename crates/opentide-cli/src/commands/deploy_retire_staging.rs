@@ -32,7 +32,7 @@ use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{Deployer, Retired, StagedDelete, TenantContext};
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::{Environment, HttpClient, Registry, Tenant};
-use opentide_schema::platforms::PlatformKey;
+use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::OsFs;
 use opentide_workspace::Workspace;
@@ -871,7 +871,7 @@ impl Retiring<'_> {
         let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
         let deploys = |name: &str| self.routes_yara(uuid, (platform, name)).unwrap_or(false);
         // A `RELEASE` run reaches only a tenant that accepts `RELEASE`.
-        platform == "harfanglab"
+        platform == PlatformId::Harfanglab.as_str()
             && retirement.id == uuid
             && (deploys(tenant)
                 || self
@@ -892,7 +892,7 @@ impl Retiring<'_> {
     ) -> Vec<String> {
         let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
         let uuid = record.object_uuid.as_str();
-        if platform != "harfanglab" || retirement.id != uuid {
+        if platform != PlatformId::Harfanglab.as_str() || retirement.id != uuid {
             return Vec::new();
         }
         let peers = self.guarding(shard, platform, tenant);

@@ -49,7 +49,7 @@ use crate::deploy::adopt::{Sent, Target, looks_up_gone};
 use crate::deploy::listing::{Listings, Shown, shown};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "google_secops";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::GoogleSecops.as_str();
 
 /// The live check's error code (`google_secops_compile_error`).
 pub const COMPILE_ERROR: &str = "google_secops_compile_error";

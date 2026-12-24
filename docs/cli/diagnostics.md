@@ -161,6 +161,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_tenant_unauthorized`](#datadog_tenant_unauthorized) | Datadog refused the tenant's API or application key. |
 | [`datadog_tenant_unreachable`](#datadog_tenant_unreachable) | The Datadog tenant did not answer. |
 | [`datadog_third_party`](#datadog_third_party) | A Datadog third-party rule's query sets more than `query` and `group_by`, a case has no `query`, or a case of another method has one. |
+| [`datadog_third_party_cases_kept`](#datadog_third_party_cases_kept) | A Datadog rule that is no longer `third_party` still holds its old third-party cases. |
 | [`datadog_unescaped_colon`](#datadog_unescaped_colon) | A Datadog search value holds an unescaped `:`, which Datadog refuses: only a field's `:` stands unescaped; escape it (`\:`). |
 | [`datadog_unescaped_special`](#datadog_unescaped_special) | A Datadog search term holds an unescaped `!`, or a value starts with an unescaped `-`, which Datadog reads as an exclusion: escape it with `\`. |
 | [`datadog_unknown_attribute`](#datadog_unknown_attribute) | A Datadog search field is a dotted bare key, searched as a tag, where an `@attribute` was probably meant. |
@@ -397,6 +398,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`harfanglab_source_id_deprecated`](#harfanglab_source_id_deprecated) | A HarfangLab tenant's `[tenants.setup]` still sets `source_id`, which `sigma_source_id` and `yara_source_id` replace. |
 | [`harfanglab_source_missing`](#harfanglab_source_missing) | `opentide doctor --live` found that a HarfangLab tenant setup names a source that is not on the tenant, or is a source of the other kind. |
 | [`harfanglab_source_unchecked`](#harfanglab_source_unchecked) | `opentide doctor --live` could not check a source a HarfangLab tenant setup names. |
+| [`harfanglab_unknown_setting`](#harfanglab_unknown_setting) | A HarfangLab `action`, `maturity` or `confidence` is not a word opentide knows, so the rule deploys with another one. |
 | [`harfanglab_write_unconfirmed`](#harfanglab_write_unconfirmed) | `opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files. |
 | [`harfanglab_yara_context`](#harfanglab_yara_context) | A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses. |
 | [`harfanglab_yara_form`](#harfanglab_yara_form) | A HarfangLab yara object sets signature together with decomposed keys (meta, strings, condition or imports). |
@@ -3637,6 +3639,22 @@ configurations:
 ### How to fix
 
 Give each case a `query` in place of its `condition` (`query: "@detail.severity:>7"`), and keep only `query` and `group_by` on the root queries.
+
+## datadog_third_party_cases_kept
+
+A Datadog rule that is no longer `third_party` still holds its old third-party cases.
+
+Severity: warning. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). The rule on the tenant has third-party cases, and the block's `detection.method` is now another one. Datadog refuses an update that sends both kinds of cases, so deploy leaves the old ones out, and an update keeps what it leaves out. The warning says that the rule Datadog answered still has them, or that Datadog refused the update with a `400` (the rule then also fails).
+
+### Example
+
+```text illustrative
+datadog_third_party_cases_kept: Datadog rule abc-def-ghi was updated, and still holds its old third-party cases. To replace it, deploy the rule once with a DELETION status, then with its own status again: Datadog then creates it under a new id
+```
+
+### How to fix
+
+Replace the rule: deploy it once with a DELETION status, then with its own status again. The rule detects nothing between the two deploys, and the new rule has a new Datadog id, so earlier signals stay with the old one.
 
 ## datadog_unescaped_colon
 
@@ -7714,6 +7732,40 @@ harfanglab_source_unchecked: the YARA source yara_source_id = "1d0c…" could no
 ### How to fix
 
 Check that the source is listed in the HarfangLab console under the id the tenant setup names. If the answer was a refusal, give the API token's user a role that may read the sources ("YARA, Sigma EDR, IOC & driver block list engines", under "Threat intelligence"). Then run `opentide doctor --live` again.
+
+## harfanglab_unknown_setting
+
+A HarfangLab `action`, `maturity` or `confidence` is not a word opentide knows, so the rule deploys with another one.
+
+Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on a `harfanglab` block (harfanglab-1.0), at the key it is about. The words are matched exactly, capitals included. Any other string deploys as the last column says, so `action: Block` only alerts.
+
+| Key | Words | Any other string deploys as |
+|---|---|---|
+| `action` | `Alert`, `Alert & Block`, `Alert, Block & Quarantine` | `Alert` |
+| `maturity` | `Stable`, `Testing`, `Experimental` | `Experimental` |
+| `confidence` | `Weak`, `Moderate`, `Strong` | `Moderate` |
+
+It is an advisory: the rule validates and deploys.
+
+### Example
+
+```yaml
+configurations:
+  harfanglab:
+    action: Block
+    maturity: stable
+```
+
+### How to fix
+
+Write one of the words in the table. Then run `opentide lint --check queries` again.
+
+```yaml
+configurations:
+  harfanglab:
+    action: Alert & Block
+    maturity: Stable
+```
 
 ## harfanglab_write_unconfirmed
 

@@ -1,0 +1,1 @@
+- **A misspelled HarfangLab `action`, `maturity` or `confidence` is reported.** `action: Block` passed `opentide validate` without a message and deployed as a rule that only alerts. It still deploys, and `validate` and `lint` now warn with `harfanglab_unknown_setting`, which names what deploys and the words to use ([#4824](https://github.com/opentidehq/opentide/issues/4824)).

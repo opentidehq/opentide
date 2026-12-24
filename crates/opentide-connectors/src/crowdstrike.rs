@@ -57,7 +57,7 @@ use crate::retry::RetryPolicy;
 use crate::token::{Issued, TokenCache, lifetime};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "crowdstrike";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Crowdstrike.as_str();
 
 /// The repository a search reads when `--index` names none: every event
 /// Falcon holds.

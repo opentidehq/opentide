@@ -49,7 +49,7 @@ use crate::retry::RetryPolicy;
 use vstd::prelude::*;
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "harfanglab";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Harfanglab.as_str();
 
 /// The Sigma rules endpoint, after the tenant's URL.
 const SIGMA: &str = "/api/data/threat_intelligence/SigmaRule/";
