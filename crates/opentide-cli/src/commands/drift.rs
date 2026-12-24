@@ -23,7 +23,7 @@ use std::path::Path;
 
 use indexmap::IndexMap;
 use opentide_compile::dry_run::{self, Request};
-use opentide_compile::{Owned, Rule, preview, write_back};
+use opentide_compile::{Owned, Rule, datadog, preview, write_back};
 use opentide_connectors::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, Auditor, Expect, Held, TenantContext,
 };
@@ -759,7 +759,7 @@ pub fn compare(
     let (expected, not_compiled_findings) = split_selection(
         &outcome.payload,
         |rule| in_scope(args, &platforms, rule),
-        |rule| with_compiled(rule, &workspace, &owned, registry, &versions),
+        |rule| compared(rule, &workspace, &owned, registry, &versions),
     );
     let (not_compiled_findings, mut warnings) =
         carried(&outcome, compares(&args.kinds, RULE), not_compiled_findings)?;
@@ -789,7 +789,7 @@ pub fn compare(
             .into_iter()
             .filter(|rule| on_platforms(&platforms, rule)),
     );
-    let mut findings = audit_all(&rules, &owned, &root, cx, registry, &shards, &versions);
+    let mut findings = audit_all(&rules, &owned, &workspace, cx, registry, &shards, &versions);
     settle_added(&mut findings, &shards);
     findings.extend(not_compiled_findings);
     // A stale shard is said beside the finding of its rule, whatever the
@@ -894,7 +894,7 @@ fn read_shards(
         planned
             .into_iter()
             .filter(|rule| args.tenants.is_empty() || args.tenants.contains(&rule.tenant))
-            .map(|rule| with_compiled(rule, overlaid, plan.owned, registry, versions))
+            .map(|rule| compared(rule, overlaid, plan.owned, registry, versions))
             .collect()
     })
 }
@@ -950,26 +950,45 @@ fn registered(platform: &str) -> Vec<&'static str> {
 /// run does not ask (it compiles for the newest): the body is compiled again
 /// for the version a deploy would read from the tenant ([`GraylogVersions`],
 /// [`preview::graylog_body`]).
+///
+/// A Datadog rule whose queries name other rules is compiled again with the ids
+/// the tenant's deployment state records for them, the inflight id record's too
+/// when the run reads it (*records*, as [`seen_remote_id`]): the dry run shows
+/// `<rule:UUID>`, which would never equal the held query ([`preview::datadog_body`],
+/// #4722).
 pub(crate) fn with_compiled(
     mut rule: Expected,
     workspace: &Workspace,
     owned: &Owned,
     registry: &Registry,
     versions: &GraylogVersions<'_>,
+    records: bool,
 ) -> Expected {
+    // A disable's body is `isEnabled` alone, and a delete has none: neither
+    // names a rule.
+    if rule.platform == datadog::PLATFORM && rule.body.get("queries").is_some() {
+        let index = workspace.index();
+        let cx = owned.context(index);
+        let compiled = rule_file(workspace, &rule.uuid)
+            .filter(|file| !datadog::referenced_rules(file).is_empty())
+            .and_then(|file| {
+                let root = workspace.root();
+                let ids = datadog::recorded_ids(&OsFs, root, &rule.tenant, &file, records);
+                preview::datadog_body(&cx, &file, &rule.tenant, &ids)
+            });
+        if let Some(body) = compiled {
+            rule.body = body;
+        }
+        return rule;
+    }
     if rule.platform == GRAYLOG && !rule.body.is_null() {
         // A tenant whose version cannot be read keeps the dry run's body: the
         // tenant is then not read either ([`audit_tenant`]).
         if let Ok(version) = versions.of(&rule.tenant) {
             let index = workspace.index();
             let cx = owned.context(index);
-            let compiled = index.get("rule", &rule.uuid).and_then(|object| {
-                let file = Rule::new(
-                    object.root()?,
-                    Some(object.path.to_string_lossy().into_owned()),
-                );
-                preview::graylog_body(&cx, &file, &rule.tenant, version)
-            });
+            let compiled = rule_file(workspace, &rule.uuid)
+                .and_then(|file| preview::graylog_body(&cx, &file, &rule.tenant, version));
             if let Some(body) = compiled {
                 rule.body = body;
             }
@@ -985,14 +1004,45 @@ pub(crate) fn with_compiled(
     }
     let index = workspace.index();
     let cx = owned.context(index);
-    rule.compiled = index.get("rule", &rule.uuid).and_then(|object| {
-        let file = Rule::new(
-            object.root()?,
-            Some(object.path.to_string_lossy().into_owned()),
-        );
-        preview::carbon_black_body(&cx, &file, &rule.tenant)
-    });
+    rule.compiled = rule_file(workspace, &rule.uuid)
+        .and_then(|file| preview::carbon_black_body(&cx, &file, &rule.tenant));
     rule
+}
+
+/// *rule* as drift compares it: [`with_compiled`], with the inflight id records
+/// of the tenants whose state they are.
+fn compared(
+    rule: Expected,
+    workspace: &Workspace,
+    owned: &Owned,
+    registry: &Registry,
+    versions: &GraylogVersions<'_>,
+) -> Expected {
+    let records = inflight::takes_shards(owned, &rule.platform, &rule.tenant);
+    with_compiled(rule, workspace, owned, registry, versions, records)
+}
+
+/// The rule *uuid* of *workspace*, from its file.
+fn rule_file(workspace: &Workspace, uuid: &str) -> Option<Rule> {
+    let object = workspace.index().get("rule", uuid)?;
+    let path = object.path.to_string_lossy().into_owned();
+    Some(Rule::new(object.root()?, Some(path)))
+}
+
+/// The error of the first inflight id record that does not read among the
+/// rules a Datadog *rule* names, when the tenant's state is the record too
+/// (*records*): a deploy refuses the rule with it, and which ids the held
+/// query should name is not known.
+fn unreadable_reference(
+    workspace: &Workspace,
+    rule: &Expected,
+    records: bool,
+) -> Option<StateError> {
+    if rule.platform != datadog::PLATFORM || rule.body.get("queries").is_none() {
+        return None;
+    }
+    let file = rule_file(workspace, &rule.uuid)?;
+    datadog::unreadable_record(&OsFs, workspace.root(), &rule.tenant, &file, records)
 }
 
 /// The platform whose body depends on the version the tenant runs.
@@ -1289,22 +1339,25 @@ fn not_a_comparison(mut report: Report) -> Report {
 fn audit_all(
     expected: &[Expected],
     owned: &Owned,
-    root: &Path,
+    workspace: &Workspace,
     cx: &Context<'_>,
     registry: &Registry,
     shards: &inflight::Inflight,
     versions: &GraylogVersions<'_>,
 ) -> Vec<Finding> {
+    let root = workspace.root();
     let host = cx.host();
     let environment = Environment::from_pairs(host.env.iter());
     let mut by_tenant: IndexMap<(String, String), Vec<&Expected>> = IndexMap::new();
     let mut findings = Vec::new();
     for rule in expected {
         let records = inflight::takes_shards(owned, &rule.platform, &rule.tenant);
-        let id = match seen_remote_id(root, rule, records) {
+        let seen = seen_remote_id(root, rule, records)
+            .and_then(|id| unreadable_reference(workspace, rule, records).map_or(Ok(id), Err));
+        let id = match seen {
             Ok(id) => id,
-            // What the tenant holds the rule under is not known: nothing is
-            // read for it.
+            // What the tenant holds the rule under, or what its query should
+            // name, is not known: nothing is read for it.
             Err(error) => {
                 findings.extend(unchecked(
                     &[rule],
