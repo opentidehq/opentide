@@ -5,13 +5,16 @@
 
 use opentide_core::Severity;
 use opentide_highlight::{Profile, QueryEngine as _, Setting};
-use opentide_s1ql::{Context, Engine, analyze_with, debug_errors_as, debug_roundtrip_as};
+use opentide_s1ql::{
+    Context, Engine, analyze_with, debug_errors_as, debug_roundtrip_as, debug_tree_as,
+};
 
 /// The nesting floor.
 const FLOOR: usize = 1_000;
 
 /// The stack the floor must fit in: the browser module's 1 MB, and on Linux three quarters of it, the
-/// room a debug build's larger frames take on Windows (#4123). One size for the whole file: glibc
+/// room a debug build's larger frames take on Windows (#4123). One size for each test, which nextest
+/// runs in a process of its own: glibc
 /// gives a thread the stack of one that has ended if it is large enough, so a run on 1 MB first
 /// would leave the next, smaller one 1 MB too, and hold nothing.
 const STACK: usize = if cfg!(target_os = "linux") {
@@ -126,6 +129,27 @@ fn levels_that_never_close_have_one_error() {
                 assert_eq!(errors(&open.repeat(n)), 1, "{open:?} x{n}");
             }
         }
+    });
+}
+
+/// A method link that finds the tree budget full opens no arguments: the budget took its `(`.
+#[test]
+fn a_method_past_the_tree_budget_has_no_arguments() {
+    on_small_stack(|| {
+        let n = 990;
+        let source = format!(
+            "({}a{}){}",
+            "a+b*f(".repeat(n),
+            ")".repeat(n),
+            ".f(1)".repeat(70)
+        );
+        let end = source.len();
+        let tree = debug_tree_as(&source, true);
+        assert!(
+            tree.contains(&format!("METHOD_CALL@{end}..{end}")),
+            "the budget is not reached"
+        );
+        assert!(!tree.contains(&format!("ARG_LIST@{end}..{end}")));
     });
 }
 

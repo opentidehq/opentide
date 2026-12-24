@@ -1006,6 +1006,8 @@ impl Chain {
         }
         self.links += 1;
         let call = done.precede(p);
+        // A full tree budget (`TREE_BUDGET`) takes the rest of the text here, a link's `(` with it.
+        let method = method && !(self.postfix && p.at_eof());
         p.bump();
         if method {
             self.open = Some(Arguments::open(p, stack, call));

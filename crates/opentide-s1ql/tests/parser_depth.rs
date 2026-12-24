@@ -411,7 +411,7 @@ fn a_huge_valid_query_parses() {
 /// The deepest shapes, at the nesting floor and past the limit, fit in three quarters of the
 /// browser module's stack here, so that a debug build on Windows, whose frames are larger, keeps
 /// them within 1 MB (#4123: `lower(` nested a thousand times took 809 KiB here and overflowed
-/// there; `lower(a).lower(` took 807 KiB and did too).
+/// there; `lower(a).lower(` took 807 KiB and did too; both with CI's `line-tables-only`).
 /// Linux only: the other platforms' larger frames are what the room is for, and the 1 MB tests
 /// above hold them.
 #[cfg(target_os = "linux")]
