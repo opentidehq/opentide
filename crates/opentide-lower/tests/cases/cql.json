@@ -9530,5 +9530,550 @@
     "b": "other"
    }
   ]
+ },
+ {
+  "name": "parseInt reads hexadecimal digits",
+  "query": "parseInt(hexval, as=n) | table(n)",
+  "covers": [
+   "function::parseInt"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parseint.html",
+  "events": [
+   {
+    "fields": {
+     "hexval": "8001"
+    }
+   },
+   {
+    "fields": {
+     "hexval": "0xFF"
+    }
+   },
+   {
+    "fields": {
+     "hexval": "16#ff"
+    }
+   },
+   {
+    "fields": {
+     "hexval": "00000000000000000010"
+    }
+   },
+   {
+    "fields": {
+     "hexval": "0"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": 32769
+   },
+   {
+    "n": 255
+   },
+   {
+    "n": 255
+   },
+   {
+    "n": 16
+   },
+   {
+    "n": 0
+   }
+  ]
+ },
+ {
+  "name": "parseInt reads pairs of digits, the last first",
+  "query": "parseInt(hexval, as=\"n\", radix=\"16\", endian=\"little\") | table(n)",
+  "covers": [
+   "function::parseInt"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parseint.html",
+  "events": [
+   {
+    "fields": {
+     "hexval": "8001"
+    }
+   },
+   {
+    "fields": {
+     "hexval": "0f"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": 384
+   },
+   {
+    "n": 15
+   }
+  ]
+ },
+ {
+  "name": "parseInt reads binary digits",
+  "query": "parseInt(bitval, as=\"flags\", radix=\"2\") | table(flags)",
+  "covers": [
+   "function::parseInt"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parseint.html",
+  "events": [
+   {
+    "fields": {
+     "bitval": "00011001"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "flags": 25
+   }
+  ]
+ },
+ {
+  "name": "parseInt reads octal digits and those of base 36",
+  "query": "parseInt(a, as=x, radix=8) | parseInt(b, as=y, radix=36) | table([x, y])",
+  "covers": [
+   "function::parseInt"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parseint.html",
+  "events": [
+   {
+    "fields": {
+     "a": "77",
+     "b": "Zz"
+    }
+   },
+   {
+    "fields": {
+     "a": "78",
+     "b": "!"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": 63,
+    "y": 1295
+   },
+   {}
+  ]
+ },
+ {
+  "name": "selfJoin collects from the keys that meet every clause",
+  "query": "selfJoin(field=id, where=[{from=peter},{to=anders}], collect=[from, to])",
+  "covers": [
+   "function::selfJoin"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoin.html",
+  "events": [
+   {
+    "fields": {
+     "id": "1",
+     "from": "peter"
+    }
+   },
+   {
+    "fields": {
+     "id": "1",
+     "to": "anders"
+    }
+   },
+   {
+    "fields": {
+     "id": "2",
+     "from": "peter"
+    }
+   },
+   {
+    "fields": {
+     "from": "peter",
+     "to": "anders"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "1",
+    "from": "peter",
+    "to": "anders"
+   }
+  ]
+ },
+ {
+  "name": "selfJoin takes the last values it is asked to select",
+  "query": "selfJoin(field=id, where=[{from=peter},{to=anders}], select=[from, to])",
+  "covers": [
+   "function::selfJoin"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoin.html",
+  "events": [
+   {
+    "fields": {
+     "id": "1",
+     "from": "peter",
+     "to": "x"
+    }
+   },
+   {
+    "fields": {
+     "id": "1",
+     "from": "y",
+     "to": "anders"
+    }
+   },
+   {
+    "fields": {
+     "id": "2",
+     "from": "peter",
+     "to": "z"
+    }
+   },
+   {
+    "fields": {
+     "id": "2",
+     "from": "q",
+     "to": "z"
+    }
+   },
+   {
+    "fields": {
+     "from": "peter",
+     "to": "anders"
+    }
+   },
+   {
+    "fields": {
+     "id": "3",
+     "from": "peter",
+     "to": "anders"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "1",
+    "from": "y",
+    "to": "anders"
+   },
+   {
+    "id": "3",
+    "from": "peter",
+    "to": "anders"
+   }
+  ]
+ },
+ {
+  "name": "selfJoin with prefilter reads only the events that meet a clause",
+  "query": "selfJoin(field=id, where=[{from=peter},{to=anders}], collect=[from], prefilter=true)",
+  "covers": [
+   "function::selfJoin"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoin.html",
+  "events": [
+   {
+    "fields": {
+     "id": "3",
+     "from": "peter",
+     "to": "anders"
+    }
+   },
+   {
+    "fields": {
+     "id": "3",
+     "from": "late",
+     "to": "no"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "3",
+    "from": "peter"
+   }
+  ]
+ },
+ {
+  "name": "selfJoin with postfilter asks the clauses again of what it selected",
+  "query": "selfJoin(field=id, where=[{from=peter},{to=anders}], select=[from, to], postfilter=true)",
+  "covers": [
+   "function::selfJoin"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoin.html",
+  "events": [
+   {
+    "fields": {
+     "id": "1",
+     "from": "peter",
+     "to": "x"
+    }
+   },
+   {
+    "fields": {
+     "id": "1",
+     "from": "y",
+     "to": "anders"
+    }
+   },
+   {
+    "fields": {
+     "id": "2",
+     "from": "peter",
+     "to": "z"
+    }
+   },
+   {
+    "fields": {
+     "id": "2",
+     "from": "q",
+     "to": "z"
+    }
+   },
+   {
+    "fields": {
+     "from": "peter",
+     "to": "anders"
+    }
+   },
+   {
+    "fields": {
+     "id": "3",
+     "from": "peter",
+     "to": "anders"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "3",
+    "from": "peter",
+    "to": "anders"
+   }
+  ]
+ },
+ {
+  "name": "a negated selfJoinFilter keeps the other events",
+  "query": "!selfJoinFilter(field=id, where=[{from=peter},{to=anders}])",
+  "covers": [
+   "function::selfJoinFilter"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoinfilter.html",
+  "events": [
+   {
+    "fields": {
+     "id": "1",
+     "from": "peter",
+     "to": "x"
+    }
+   },
+   {
+    "fields": {
+     "id": "1",
+     "from": "y",
+     "to": "anders"
+    }
+   },
+   {
+    "fields": {
+     "id": "2",
+     "from": "peter",
+     "to": "z"
+    }
+   },
+   {
+    "fields": {
+     "id": "2",
+     "from": "q",
+     "to": "z"
+    }
+   },
+   {
+    "fields": {
+     "from": "peter",
+     "to": "anders"
+    }
+   },
+   {
+    "fields": {
+     "id": "3",
+     "from": "peter",
+     "to": "anders"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "2",
+    "from": "peter",
+    "to": "z"
+   },
+   {
+    "id": "2",
+    "from": "q",
+    "to": "z"
+   },
+   {
+    "from": "peter",
+    "to": "anders"
+   }
+  ]
+ },
+ {
+  "name": "a negated selfJoinFilter with prefilter also keeps the events that meet no clause",
+  "query": "!selfJoinFilter(field=id, where=[{from=peter},{to=anders}], prefilter=true)",
+  "covers": [
+   "function::selfJoinFilter"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoinfilter.html",
+  "events": [
+   {
+    "fields": {
+     "id": "1",
+     "from": "peter",
+     "to": "x"
+    }
+   },
+   {
+    "fields": {
+     "id": "1",
+     "from": "y",
+     "to": "anders"
+    }
+   },
+   {
+    "fields": {
+     "id": "2",
+     "from": "peter",
+     "to": "z"
+    }
+   },
+   {
+    "fields": {
+     "id": "2",
+     "from": "q",
+     "to": "z"
+    }
+   },
+   {
+    "fields": {
+     "from": "peter",
+     "to": "anders"
+    }
+   },
+   {
+    "fields": {
+     "id": "3",
+     "from": "peter",
+     "to": "anders"
+    }
+   },
+   {
+    "fields": {
+     "id": "3",
+     "from": "late",
+     "to": "no"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "2",
+    "from": "peter",
+    "to": "z"
+   },
+   {
+    "id": "2",
+    "from": "q",
+    "to": "z"
+   },
+   {
+    "from": "peter",
+    "to": "anders"
+   },
+   {
+    "id": "3",
+    "from": "late",
+    "to": "no"
+   }
+  ]
+ },
+ {
+  "name": "an aggregate beside a sort is in each row of the sort",
+  "query": "[sum(n, as=total), sort(n, order=asc, limit=2)] | table([k, n, total], sortby=k)",
+  "covers": [
+   "function::stats",
+   "statement::stats_shorthand"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html",
+  "events": [
+   {
+    "fields": {
+     "k": "a",
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "k": "b",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "k": "c",
+     "n": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "k": "b",
+    "n": "1",
+    "total": 6.0
+   },
+   {
+    "k": "c",
+    "n": "2",
+    "total": 6.0
+   }
+  ]
+ },
+ {
+  "name": "an aggregate beside one that gives no rows is in a row of its own",
+  "query": "stats([count(as=all), top(k)])",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html",
+  "events": [
+   {
+    "fields": {
+     "x": "1"
+    }
+   },
+   {
+    "fields": {
+     "x": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "all": 2
+   }
+  ]
  }
 ]

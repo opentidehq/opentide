@@ -833,7 +833,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-parsehe
 [[row]]
 of = "function"
 names = ["parseInt"]
-code = "digits in base 10 as a number. Another base is a box: a module has no function that reads its digits"
+code = "digits in base 10 as a number. In another base, the sum of each digit times its weight, as far as 63 bits hold it"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parseint.html"
 
@@ -1015,7 +1015,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-selectl
 [[row]]
 of = "function"
 names = ["selfJoin"]
-box = { why = "unsupported" }
+code = "selfJoinFilter(), then a grouping by the key with collect() or selectLast() of the fields. A box without `collect` and `select`, or with both: no page says what it gives"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-selfjoin.html"
 

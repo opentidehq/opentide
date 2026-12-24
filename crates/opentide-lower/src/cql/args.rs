@@ -65,6 +65,8 @@ pub(super) struct Call {
     pub args: Vec<(String, Arg)>,
     /// Whether an argument fits no parameter of the catalogue's.
     pub stray: bool,
+    /// Whether a `!` stands before it.
+    pub negated: bool,
 }
 
 impl Call {
@@ -77,6 +79,7 @@ impl Call {
             at: text::span(call.syntax()),
             args: Vec::new(),
             stray: false,
+            negated: false,
         };
         let Some(list) = call.arguments() else {
             return of;
@@ -124,6 +127,7 @@ impl Call {
             at,
             args: Vec::new(),
             stray: false,
+            negated: false,
         }
     }
 

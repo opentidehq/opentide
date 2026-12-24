@@ -305,8 +305,23 @@ impl Lowerer<'_> {
     /// `parseInt()` in base 10. A module has no function that reads the digits
     /// of another base, and 16 is the default.
     fn parse_int(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["field", "radix", "as"]) || call.literal(self.query, "radix")? != "10" {
+        let radix = match call.get("radix") {
+            None => 16,
+            Some(radix) => radix.literal(self.query)?.parse::<u8>().ok()?,
+        };
+        let little = match call.get("endian") {
+            None => false,
+            Some(endian) => match endian.literal(self.query)?.as_str() {
+                "little" => true,
+                "big" => false,
+                _ => return None,
+            },
+        };
+        if !call.only(&["field", "radix", "as", "endian"]) || (little && radix != 16) {
             return None;
+        }
+        if radix != 10 {
+            return self.digits(call, cols, radix, little).map(|t| (t, Ty::Num));
         }
         let mut cases = Vec::new();
         for (pattern, signed) in [("^[0-9]+$", false), ("^-[0-9]+$", true)] {
@@ -327,6 +342,89 @@ impl Lowerer<'_> {
     }
 
     /// Whether a value has the form of an exact expression.
+    /// The number that digits of another base than 10 write: the sum of each
+    /// digit's place in the alphabet times the weight of where it stands.
+    fn digits(&mut self, call: &Call, cols: &Columns, radix: u8, little: bool) -> Option<Term> {
+        let at = call.at;
+        let alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
+        let (alphabet, _) = alphabet
+            .split_at_checked(usize::from(radix))
+            .filter(|_| radix >= 2)?;
+        let last = alphabet.chars().next_back()?;
+        let class = if last.is_ascii_digit() {
+            format!("[0-{last}]")
+        } else {
+            format!("[0-9a-{last}A-{}]", last.to_ascii_uppercase())
+        };
+        // The weights that fit a number, from the last digit on.
+        let mut weights = vec![1_i64];
+        while let Some(more) = weights
+            .last()
+            .and_then(|w| w.checked_mul(i64::from(radix) * i64::from(radix)))
+            .map(|w| w / i64::from(radix))
+        {
+            weights.push(more);
+        }
+        let prefix = if radix == 16 { "(?:0x|16#)?" } else { "" };
+        let pattern = if little {
+            // Pairs of digits, the last first; a digit that is not of a pair
+            // has no place the page says.
+            weights.truncate(weights.len() / 2 * 2);
+            for pair in weights.chunks_mut(2) {
+                pair.reverse();
+            }
+            format!("^{prefix}((?:{class}{{2}}){{1,{}}})$", weights.len() / 2)
+        } else {
+            format!("^{prefix}0*({class}{{1,{}}})$", weights.len())
+        };
+        let mut text = || {
+            let read = self.input(call, cols, "field")?;
+            Some(self.at(Term::call("cast", vec![read]).with("to", "string"), at))
+        };
+        let (tested, taken, rest) = (text()?, text()?, text()?);
+        let captured = Term::call("capture", vec![taken])
+            .with("pattern", pattern.as_str())
+            .with("dialect", "java")
+            .with("group", 1_u32)
+            .with("case", "exact");
+        let lower = Term::call("lower", vec![self.at(captured, at)]).with("case", "ascii");
+        let mut digits = self.at(lower, at);
+        if !little {
+            digits = self.at(Term::call("reverse", vec![digits]), at);
+        }
+        let element = "$place";
+        let of = |i: i64| {
+            let index = self.whole(i, at);
+            let element = self.at(Term::element(element), at);
+            self.at(Term::call("get", vec![element, index]), at)
+        };
+        let one = self.whole(1, at);
+        let digit = self.at(
+            Term::call("substring", vec![digits, of(0), one]).with("unit", "char"),
+            at,
+        );
+        let alphabet = self.at(Term::text(alphabet), at);
+        let digit = self.at(Term::call("index_of", vec![alphabet, digit]), at);
+        let value = self.at(Term::call("multiply", vec![digit, of(1)]), at);
+        let places = (0_i64..)
+            .zip(&weights)
+            .map(|(i, w)| {
+                let pair = vec![self.whole(i, at), self.whole(*w, at)];
+                self.at(Term::call("list", pair), at)
+            })
+            .collect();
+        let places = self.at(Term::call("list", places), at);
+        let values = Term::call("list_map", vec![places])
+            .with("as", element)
+            .with("do", value);
+        let sum = self.at(Term::call("list_sum", vec![self.at(values, at)]), at);
+        // The engine's numbers may not hold more digits exactly.
+        let short = self.matches(tested, &pattern, at);
+        let other = self.matches(rest, &format!("^-?{prefix}{class}+$"), at);
+        let unsaid = self.at(Term::any(&self.profile.unknown("parse_int_range")), at);
+        Some(Term::choose(vec![(short, sum), (other, unsaid)], None))
+    }
+
     fn matches(&self, value: Term, pattern: &str, at: ByteSpan) -> Predicate {
         let test = Predicate::test(
             value,

@@ -158,6 +158,10 @@ name = "stdev_one"
 reason = "No page says what stdDev() gives for one value."
 
 [[open]]
+name = "parse_int_range"
+reason = "No page says what parseInt() gives for digits of another base with a minus, for more of them than 63 bits hold, or for an odd number of them in pairs."
+
+[[open]]
 name = "parse_int_sign"
 reason = "The page says that the conversion is always unsigned, and not what a text with a minus gives."
 

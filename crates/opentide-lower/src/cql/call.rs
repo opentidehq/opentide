@@ -49,10 +49,14 @@ impl Lowerer<'_> {
         if let Some(field) = field {
             bind_field(&mut call, field);
         }
+        call.negated = true;
         // `!f()` is where the `!` is, also after `field =~`.
         let written = super::text::span(negated.syntax());
         match call.name.as_str() {
             "match" => return self.match_table(&call, flow, at, Some(written)),
+            "selfJoinFilter" => {
+                return self.self_join_filter(&call, flow, at, Some(written));
+            }
             "join" if self.joined(&call, flow, at, Some(written)) => return,
             _ => {}
         }
@@ -117,7 +121,8 @@ impl Lowerer<'_> {
             "readFile" => self.read_file(call, flow, at),
             "eval" => self.eval(call, flow, at),
             "join" => self.join(call, flow, at),
-            "selfJoinFilter" => self.self_join_filter(call, flow, at),
+            "selfJoin" => self.self_join(call, flow, at),
+            "selfJoinFilter" => self.self_join_filter(call, flow, at, None),
             "match" => self.match_table(call, flow, at, None),
             "defineTable" => self.define_table(call, flow, at),
             _ => {
@@ -211,11 +216,14 @@ impl Lowerer<'_> {
             });
         }
         self.implied(call, cols, &mut args);
+        // The box of `!f()` is not that of `f()`.
+        let not = if call.negated { "!" } else { "" };
+        let name = format!("{not}{}", call.name);
         match self.profile.row("function", &call.name).map(|r| &r.lowers) {
             Some(Lowers::Box(signature)) if why != Why::Unresolved => {
-                Signature::of(signature, &call.name, args)
+                Signature::of(signature, &name, args)
             }
-            _ => Boxed::new(&call.name, why, args),
+            _ => Boxed::new(&name, why, args),
         }
     }
 

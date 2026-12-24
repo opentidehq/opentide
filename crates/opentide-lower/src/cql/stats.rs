@@ -10,9 +10,12 @@ use opentide_mir::Kind;
 use opentide_parse::ast::AstNode;
 
 use crate::form::{
-    Agg, Aggregate, Choice, From, Json, Keys, Limit, Order, Predicate, Term, int, text as text_of,
+    Agg, Aggregate, Choice, From, Json, Keys, Limit, Order, Plan, Predicate, Term, int,
+    text as text_of,
 };
-use crate::words::{Dir, Method, MissingKey, OfOne, OnEmpty, Over, PastGroups, Place};
+use crate::words::{
+    Clash, Dir, JoinKind, Method, MissingKey, OfOne, OnEmpty, Over, PastGroups, Place,
+};
 
 use super::args::{Arg, Call};
 use super::text;
@@ -26,6 +29,9 @@ const COLLECTED: u32 = 2_000;
 
 /// The values `top()` keeps unless told.
 const TOP: u32 = 10;
+
+/// The aggregate functions that give several rows.
+const SEVERAL: [&str; 6] = ["sort", "head", "tail", "table", "groupBy", "top"];
 
 /// The aggregates of one grouping.
 #[derive(Default)]
@@ -72,6 +78,12 @@ struct Source<'a> {
 impl Lowerer<'_> {
     /// A function that folds all rows into one.
     pub(super) fn stats_step(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+        if call.name == "stats" && call.only(&["function"]) {
+            let functions = call.get("function").map(Arg::elements).unwrap_or_default();
+            if self.product(&functions, flow, at) {
+                return;
+            }
+        }
         let mut folds = Folds::default();
         let from = Source {
             cols: &flow.cols,
@@ -100,23 +112,83 @@ impl Lowerer<'_> {
         flow: &mut Flow,
         at: ByteSpan,
     ) {
+        let functions: Vec<Arg> = shorthand
+            .array_elements()
+            .map(|element| match element {
+                ast::ArrayElement::AttributedExpr(of) => Arg::new(of.syntax().clone()),
+                ast::ArrayElement::Assignment(of) => Arg::new(of.syntax().clone()),
+            })
+            .collect();
+        if self.product(&functions, flow, at) {
+            return;
+        }
         let mut folds = Folds::default();
         let from = Source {
             cols: &flow.cols,
             only: None,
         };
-        let done = shorthand.array_elements().try_for_each(|element| {
-            let node = match element {
-                ast::ArrayElement::AttributedExpr(of) => of.syntax().clone(),
-                ast::ArrayElement::Assignment(of) => of.syntax().clone(),
-            };
-            self.items(&Arg::new(node), &from, &mut folds, false)
-                .ok_or(())
-        });
+        let done = functions
+            .iter()
+            .try_for_each(|of| self.items(of, &from, &mut folds, false).ok_or(()));
         match done {
             Ok(()) => self.grouped(flow, at, Vec::new(), None, folds),
             Err(()) => self.opaque(flow, at, "stats", crate::form::Why::Unsupported),
         }
+    }
+
+    /// Aggregates of one row beside one that gives several: each of its rows
+    /// has their columns, and without a row of its own theirs is left alone.
+    /// Whether it is that.
+    fn product(&mut self, functions: &[Arg], flow: &mut Flow, at: ByteSpan) -> bool {
+        let several = |of: &Self, arg: &Arg| match &arg.expr {
+            Some(ast::Expr::FunctionCall(call)) => {
+                let call = Call::read(of.query, call);
+                SEVERAL.contains(&call.name.as_str()).then_some(call)
+            }
+            _ => None,
+        };
+        let mut makers = functions.iter().filter_map(|f| several(self, f));
+        let (Some(maker), None) = (makers.next(), makers.next()) else {
+            return false;
+        };
+        drop(makers);
+        if functions.len() == 1 {
+            self.run(&maker, flow, maker.at);
+            return true;
+        }
+        let mut folds = Folds::default();
+        for of in functions {
+            if several(self, of).is_some() {
+                continue;
+            }
+            let from = Source {
+                cols: &flow.cols,
+                only: None,
+            };
+            if self.items(of, &from, &mut folds, false).is_none() {
+                return false;
+            }
+        }
+        let name = self.name("events");
+        let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+        let input = self.s.plan(&name, input, true);
+        let mut one = Flow::new(self.at(input.again(), at));
+        one.cols = flow.cols.clone();
+        self.grouped(&mut one, at, Vec::new(), None, folds);
+        flow.plan = self.at(input, at);
+        self.run(&maker, flow, maker.at);
+        let several = std::mem::replace(&mut flow.plan, Plan::named(""));
+        flow.plan = one.plan;
+        // Two that give one column must give one value, or the search fails.
+        self.node(flow, at, |plan| {
+            let keys = Keys::by(Vec::new(), MissingKey::Same);
+            Plan::join(JoinKind::Left, plan, several, keys).clash(Clash::Right)
+        });
+        let own = |name: &&String| one.cols.numbers.contains(*name);
+        for name in &one.cols.made {
+            flow.cols.set(name, own(&name));
+        }
+        true
     }
 
     pub(super) fn group_by(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
@@ -172,6 +244,16 @@ impl Lowerer<'_> {
     /// The aggregates a `function=` asks for, over rows with these columns.
     pub(super) fn folded(&mut self, of: &Arg, cols: &Columns, folds: &mut Folds) -> Option<()> {
         self.items(of, &Source { cols, only: None }, folds, false)
+    }
+
+    /// The aggregates of one call.
+    pub(super) fn fold_call(
+        &mut self,
+        call: &Call,
+        cols: &Columns,
+        folds: &mut Folds,
+    ) -> Option<()> {
+        self.fold(call, &Source { cols, only: None }, folds)
     }
 
     /// The same, where stages may follow the aggregate in a `{}`.

@@ -40,7 +40,7 @@ impl Lowerer<'_> {
         flat(&call.literal(self.query, parameter)?)
     }
 
-    fn whole(&self, of: i64, at: ByteSpan) -> Term {
+    pub(super) fn whole(&self, of: i64, at: ByteSpan) -> Term {
         self.at(Term::constant(Constant::Int(of)), at)
     }
 
