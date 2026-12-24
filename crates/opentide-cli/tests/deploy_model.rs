@@ -93,12 +93,15 @@ use laws::Fault;
 use ops::{Op, draw, text};
 use pinned::{FIXED, KNOWN, Known};
 use pipeline::Layout;
-use platforms::{ELASTIC, GRAYLOG, Platform, SENTINEL_ONE, SPLUNK, SYSDIG};
+use platforms::{
+    BITDEFENDER, CARBON_BLACK_CLOUD, CROWDSTRIKE, DATADOG, ELASTIC, EXABEAM, GOOGLE_SECOPS,
+    GRAYLOG, HARFANGLAB, MICROSOFT_DEFENDER, Platform, SENTINEL, SENTINEL_ONE, SPLUNK, SYSDIG,
+};
 use world::World;
 
 /// Histories played for each platform and layout, unless the environment
 /// says otherwise.
-const HISTORIES: u64 = 10;
+const HISTORIES: u64 = 12;
 /// Steps of a random history.
 const STEPS: usize = 8;
 /// How often a run of [`HISTORIES`] or more plays each kind of step at
@@ -241,7 +244,7 @@ fn random_histories_keep_the_laws(platform: &'static Platform) {
     let first = number("OPENTIDE_DEPLOY_MODEL_SEED", 0);
     let count = number("OPENTIDE_DEPLOY_MODEL_HISTORIES", HISTORIES);
     let mut applied = Applied::new();
-    for layout in Layout::ALL {
+    for layout in platform.layouts() {
         for seed in first..first + count {
             let history = draw(platform, layout, seed, STEPS);
             let Some(broken) = broken_counting(platform, layout, &history, &mut applied) else {
@@ -278,6 +281,31 @@ fn random_histories_keep_the_laws(platform: &'static Platform) {
 }
 
 #[test]
+fn random_histories_of_bitdefender() {
+    random_histories_keep_the_laws(&BITDEFENDER);
+}
+
+#[test]
+fn random_histories_of_carbon_black_cloud() {
+    random_histories_keep_the_laws(&CARBON_BLACK_CLOUD);
+}
+
+#[test]
+fn random_histories_of_crowdstrike() {
+    random_histories_keep_the_laws(&CROWDSTRIKE);
+}
+
+#[test]
+fn random_histories_of_datadog() {
+    random_histories_keep_the_laws(&DATADOG);
+}
+
+#[test]
+fn random_histories_of_sentinel() {
+    random_histories_keep_the_laws(&SENTINEL);
+}
+
+#[test]
 fn random_histories_of_sentinel_one() {
     random_histories_keep_the_laws(&SENTINEL_ONE);
 }
@@ -285,6 +313,26 @@ fn random_histories_of_sentinel_one() {
 #[test]
 fn random_histories_of_elastic() {
     random_histories_keep_the_laws(&ELASTIC);
+}
+
+#[test]
+fn random_histories_of_exabeam() {
+    random_histories_keep_the_laws(&EXABEAM);
+}
+
+#[test]
+fn random_histories_of_google_secops() {
+    random_histories_keep_the_laws(&GOOGLE_SECOPS);
+}
+
+#[test]
+fn random_histories_of_microsoft_defender() {
+    random_histories_keep_the_laws(&MICROSOFT_DEFENDER);
+}
+
+#[test]
+fn random_histories_of_harfanglab() {
+    random_histories_keep_the_laws(&HARFANGLAB);
 }
 
 #[test]
@@ -314,6 +362,36 @@ fn a_copy_lost_under_an_old_name_makes_no_report_a_lie() {
                    merge 1";
     let broken = broken(&SYSDIG, Layout::TwoNames, &ops::history(history));
     assert!(broken.is_none(), "{}", broken.unwrap());
+}
+
+/// A pull request makes a rule again that a person deleted, and closes. While
+/// production's shard is lost, the cleanup leaves that copy to production, and
+/// the record forgets it (docs/cli/deploy.md, "deploy retire-staging", 3). The
+/// rule's next production job finds it by its marker, and makes no second one.
+#[test]
+fn a_copy_left_to_production_after_a_lost_state_is_found_again() {
+    let left = "push 1: new a
+                merge 1
+                push 1: edit a
+                lose the state
+                a person deletes a on tenant 0
+                run again
+                close 1";
+    let found = format!("{left}\npush 2: edit a\nmerge 2");
+    let platforms = [
+        &SENTINEL_ONE,
+        &GRAYLOG,
+        &BITDEFENDER,
+        &EXABEAM,
+        &DATADOG,
+        &CROWDSTRIKE,
+    ];
+    for platform in platforms {
+        for history in [left, &found] {
+            let broken = broken(platform, Layout::TwoNames, &ops::history(history));
+            assert!(broken.is_none(), "{}: {}", platform.id, broken.unwrap());
+        }
+    }
 }
 
 #[test]

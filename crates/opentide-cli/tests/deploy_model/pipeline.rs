@@ -16,7 +16,7 @@ use opentide_connectors::transport::{Installed, install};
 use serde_json::{Value, json};
 
 use super::isolate;
-use super::platforms::Platform;
+use super::platforms::{Platform, registry};
 use super::repository::{RECORDS, Repository, SHARDS, write_rules, write_settings};
 use super::rules::{Files, Letter, Rule};
 use super::vendors::Remote;
@@ -435,7 +435,14 @@ impl Pipeline {
             ..deploy_send::Args::default()
         };
         let stop = || self.wire.stopped();
-        deploy(&job, &args, &self.env(&job, own), self.now(), &stop)
+        deploy(
+            self.platform,
+            &job,
+            &args,
+            &self.env(&job, own),
+            self.now(),
+            &stop,
+        )
     }
 
     fn retire_staging(&self, closed: Vec<u64>, change_states: Option<String>) -> Said {
@@ -455,7 +462,8 @@ impl Pipeline {
                 cwd: &job,
                 proxy: None,
                 interrupted: &|| self.wire.stopped(),
-                registry: &opentide_connectors::builtin_with(
+                registry: &registry(
+                    self.platform,
                     &opentide_connectors::Environment::from_pairs(env.iter()),
                 ),
                 now: self.now(),
@@ -497,6 +505,7 @@ impl std::io::Write for Stderr {
 /// Runs `opentide deploy` with *args* in *workspace* at *now*, verifying what
 /// it wrote without a wait, until *stop* says it was killed.
 fn deploy(
+    platform: &Platform,
     workspace: &Path,
     args: &deploy_send::Args,
     env: &Env,
@@ -518,7 +527,8 @@ fn deploy(
             proxy: None,
             interrupted: stop,
             now,
-            registry: &opentide_connectors::builtin_with(
+            registry: &registry(
+                platform,
                 &opentide_connectors::Environment::from_pairs(env.iter()),
             ),
             lines: Lines {
@@ -590,7 +600,7 @@ pub fn deployed_afresh(
     let secrets = platform.secrets.iter();
     let secrets = secrets.map(|(name, value)| ((*name).to_owned(), (*value).to_owned()));
     let env = Env::from_pairs(secrets.chain(isolate::env()));
-    let said = deploy(workspace, &args, &env, pipeline.now(), &|| false);
+    let said = deploy(platform, workspace, &args, &env, pipeline.now(), &|| false);
     assert!(said.succeeded, "a first deploy failed: {}", said.text);
     let mut copies = wire.rules(tenant.host);
     copies.retain(|copy| !theirs.contains(copy));

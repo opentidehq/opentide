@@ -1357,6 +1357,8 @@ pub struct Bitdefender {
     /// Each tenant's marked rules, listed once a run for adoption by marker
     /// (#4228). A registry, so a run, has its own platform.
     marked: Listings<Vec<Listed>>,
+    /// The pacer of its deploys; `None` for the process's ([`pacer`]).
+    paced: Option<std::sync::Arc<Pacer>>,
 }
 
 /// The listing of each tenant (by name) a run has made, behind a lock a read
@@ -1369,6 +1371,16 @@ type DriftListings =
 type Listing = Result<std::sync::Arc<Vec<Json>>, AuditError>;
 
 impl Bitdefender {
+    /// A platform whose deploys are paced by *pacer*, not the process's: what
+    /// runs many deploys in one process (the random deploy histories).
+    #[must_use]
+    pub fn with_pacer(pacer: std::sync::Arc<Pacer>) -> Self {
+        Self {
+            paced: Some(pacer),
+            ..Self::default()
+        }
+    }
+
     /// The slot of *tenant*'s listing for this run of `opentide drift`.
     fn slot(&self, tenant: &str) -> std::sync::Arc<tokio::sync::Mutex<Option<Listing>>> {
         let mut kept = self
@@ -1428,7 +1440,11 @@ impl Deployer for Bitdefender {
         cx: TenantContext<'a>,
         request: &'a DeployRequest,
     ) -> BoxFuture<'a, Result<DeployOutcome, DeployError>> {
-        self.deploy_with(cx, request, pacer())
+        self.deploy_with(
+            cx,
+            request,
+            self.paced.as_deref().unwrap_or_else(|| pacer()),
+        )
     }
 
     /// A pull request's staging copy, deleted once its ownership is checked
@@ -1439,7 +1455,11 @@ impl Deployer for Bitdefender {
         cx: TenantContext<'a>,
         request: &'a StagedDelete,
     ) -> BoxFuture<'a, Result<Retired, DeployError>> {
-        self.retire_staged_with(cx, request, pacer())
+        self.retire_staged_with(
+            cx,
+            request,
+            self.paced.as_deref().unwrap_or_else(|| pacer()),
+        )
     }
 
     fn retires_staged(&self) -> bool {
