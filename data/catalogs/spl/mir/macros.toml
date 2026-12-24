@@ -1,0 +1,13 @@
+# The macros of Splunk's own apps. A tenant may define each otherwise, so a call
+# is expanded with the definition the context gives (RFC 0033) and is a box
+# without one.
+
+profile = "spl/1"
+language = "spl"
+
+[[row]]
+of = "macro"
+names = ["drop_dm_object_name", "security_content_summariesonly", "security_content_ctime", "cim_Authentication_indexes", "cim_Network_Traffic_indexes", "cim_Endpoint_indexes", "cim_Web_indexes", "cim_Intrusion_Detection_indexes", "cim_Malware_indexes", "cim_Change_indexes", "cim_Network_Resolution_indexes", "cim_Email_indexes", "cim_Alerts_indexes", "get_asset", "get_identity", "notable", "get_risk", "drop_dm_object_name(Processes)"]
+box = { why = "unresolved" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/Knowledge/Usesearchmacros"

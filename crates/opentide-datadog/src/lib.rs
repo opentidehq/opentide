@@ -35,8 +35,6 @@ pub mod ast;
 
 pub use assist::{completions, hover};
 pub use check::{Finding, Profile};
-/// What every node of [`ast`] can do, such as give its place in the text.
-pub use opentide_parse::ast::AstNode;
 pub use syntax::{Lang, SyntaxKind, SyntaxNode, SyntaxToken};
 
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Severity, codes};
@@ -259,22 +257,6 @@ fn token_right_of(root: &SyntaxNode, offset: rowan::TextSize) -> Option<SyntaxTo
 #[must_use]
 pub fn parses(source: &str) -> bool {
     parser::parse(source).1.errors.is_empty()
-}
-
-/// The typed tree of `source`, for a reader of the query such as a lowering. A query with no
-/// clause has no expression.
-///
-/// # Errors
-///
-/// When `source` does not parse: where its first syntax error is, and what is said of it. The
-/// forms an API refuses but the grammar reads are in the tree; [`findings`] reports them.
-pub fn syntax_tree(source: &str) -> Result<ast::Query, (ByteSpan, String)> {
-    let (root, parse) = parser::parse(source);
-    if let Some(error) = parse.errors.first() {
-        let (_, message, span) = parse_error(&root, error, source);
-        return Err((span, message));
-    }
-    ast::Query::cast(root).ok_or_else(|| (ByteSpan::new(0, source.len()), "no query".to_owned()))
 }
 
 /// Whether the grammar reports an error in `source`, and the `snake_case` names of the kinds of

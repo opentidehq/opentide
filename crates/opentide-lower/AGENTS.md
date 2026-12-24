@@ -20,8 +20,8 @@ schemas and definitions are given to it, never fetched.
 | `session` | one lowering at work: named plans, places, expansions, and what the query's tree says must be kept |
 | `seal` | the last step, proved: no module leaves the crate unless it keeps the query |
 
-A language is a module of its own on these (`kql` is the first, #4518), with its data in
-`data/catalogs/<language>/mir/`.
+A language is a module of its own on these (`kql` is the first, #4518; `spl`, #4519), with its data
+in `data/catalogs/<language>/mir/`.
 
 `sigma` (#4521) lowers a file, not one query: its rules, the correlations over them and the filters
 for them, with the rules of other files from its `Context`. It reads the plain
@@ -49,7 +49,7 @@ specification is silent.
 
 ## How a language is tested
 
-`tests/languages/` has a file for each, and `tests/common/` what all are held to:
+`tests/languages.rs` has a module for each, and `tests/common/` what all are held to:
 
 - `census`: the profile answers the ten questions, and every entry of the catalogue has a row or is
   excused with a reason; every row is a well-formed part of a module.

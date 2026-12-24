@@ -586,6 +586,12 @@ jobs:
         with:
           python-version: "3.12"
 
+      # The reference evaluator of the detection MIR checks a module by its JSON Schema
+      # (crates/opentide-lower/tests/common/run_cases.py).
+      - name: The MIR evaluator's one package
+        if: env.FILTER != ''
+        run: python3 -m pip install -q jsonschema==4.26.0
+
       # No Rust test passes because a variable is unset. Here, since a Rust change does not run
       # tests/test_ci. It reads the sources only.
       - name: No silent skip

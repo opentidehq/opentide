@@ -751,30 +751,6 @@ pub fn debug_roundtrip(source: &str) -> (String, Vec<opentide_parse::SyntaxError
 #[doc(hidden)]
 pub const MAX_DEPTH: u32 = cst::MAX_DEPTH;
 
-/// The name a tuning's fragment is read after ([`condition`]).
-pub const TUNED_RULE: &str = loader::TUNED;
-
-/// The condition `source` as libsinsp's parser reads it, with the place of each
-/// part, or its refusal. What `opentide-lower` makes a module from.
-///
-/// A text that starts with `and` or `or` is a tuning's fragment: libsinsp reads
-/// it after the condition of the rule it tunes. It is read as if that condition
-/// were the name [`TUNED_RULE`] and a blank stood after it, and the second value
-/// is how many bytes every place is then further on than in `source`. It is 0
-/// for any other condition.
-///
-/// # Errors
-///
-/// When libsinsp would not read it: what it says, and where in `source`.
-pub fn condition(source: &str) -> Result<(expr::Expr, usize), expr::ParseError> {
-    use opentide_parse::ast::AstNode as _;
-    let parsed = cst::parse(source);
-    let fragment = ast::SourceFile::cast(parsed.0.clone())
-        .is_some_and(|file| file.append_fragment().is_some());
-    let shift = if fragment { TUNED_RULE.len() + 1 } else { 0 };
-    lower::lower(&parsed, source).map(|expr| (expr, shift))
-}
-
 /// libsinsp's AST of `source` read off its tree, as the analysis reads it,
 /// or its refusal (message and cursor): what `tests/lowering.rs` holds to
 /// libsinsp's parser. A tuning's fragment is read after the tuned rule's

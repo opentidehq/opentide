@@ -202,16 +202,6 @@ pub fn findings(source: &str, ctx: &Context) -> Vec<Finding> {
     check::walk(&root, source, *ctx, |_, _| {})
 }
 
-/// The tree of `source`, a rule body, or a hunt where `search` is set, and, for a text that does
-/// not parse, the code, message and span of its one syntax diagnostic. What reads the typed tree
-/// of [`ast`] outside this crate starts here.
-#[must_use]
-pub fn tree(source: &str, search: bool) -> (SyntaxNode, Option<(&'static str, String, ByteSpan)>) {
-    let (root, parse) = parser::parse_as(source, search);
-    let error = first_error(&root, &parse.errors, source, search);
-    (root, error)
-}
-
 /// The highlight tokens of `source`, a rule body.
 #[must_use]
 pub fn highlight(spec: &HighlightSpec, source: &str) -> Vec<HighlightToken> {

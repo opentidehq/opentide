@@ -315,23 +315,6 @@ pub mod parse_facts {
     }
 }
 
-/// Where a syntax error sits, in bytes, and what it says.
-#[doc(hidden)]
-pub type FirstError = ((usize, usize), String);
-
-/// The tree of `source` and, where it has a syntax error, the first one. `opentide-lower` reads both. Not part of
-/// the API.
-#[doc(hidden)]
-#[must_use]
-pub fn tree_and_first_error(source: &str) -> (SyntaxNode, Option<FirstError>) {
-    let parsed = parser::parse(source);
-    let first = parsed.errors.first().map(|e| {
-        let at = (usize::from(e.gap.start()), usize::from(e.gap.end()));
-        (at, e.message.clone())
-    });
-    (SyntaxNode::new_root(parsed.green), first)
-}
-
 /// Whether `source` parses without an error: the parse alone, with no
 /// analysis, for the throughput benchmark (`cargo bench --bench throughput`, ADR
 /// 0014). Not part of the API.

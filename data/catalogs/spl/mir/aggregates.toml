@@ -1,0 +1,186 @@
+# The functions of `stats` and its kin. All read each value of a field that has
+# several, and pass over a row without the field.
+#
+# Measured on Splunk 10.6.1 over rows that `makeresults format=json` made.
+
+profile = "spl/1"
+language = "spl"
+
+[[row]]
+of = "aggregate"
+names = ["count", "c"]
+gives = "count"
+code = "the rows; of a field, its values; of a condition, the rows it is true of. The same function of the same text written twice, under whatever names, has only the last column"
+status = "measured"
+source = 'Splunk 10.6.1: `count(eval(id>3))` over 12 rows → 9; `count(u)` counts `""`, and both values of a list; `stats avg(n) as b, mean(n) as c` → no b'
+
+[[row]]
+of = "aggregate"
+names = ["dc", "distinct_count"]
+gives = "count"
+code = "`distinct`"
+status = "measured"
+source = 'Splunk 10.6.1: `dc(u)` → 11, with `""` as one'
+
+[[row]]
+of = "aggregate"
+names = ["estdc"]
+gives = "count"
+code = "`distinct`, estimated"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Aggregatefunctions"
+
+[[row]]
+of = "aggregate"
+names = ["estdc_error"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Aggregatefunctions"
+
+[[row]]
+of = "aggregate"
+names = ["sum"]
+gives = "number"
+code = "`sum` of what is a number"
+status = "measured"
+source = "Splunk 10.6.1: `sum(u)` over 10, 9, 010, 10.0, 1e1, bob → the numbers' sum; no field without any"
+
+[[row]]
+of = "aggregate"
+names = ["avg", "mean"]
+gives = "number"
+code = "`avg` of what is a number"
+status = "measured"
+source = "Splunk 10.6.1: as `sum`"
+
+[[row]]
+of = "aggregate"
+names = ["sumsq"]
+gives = "number"
+code = "the sum of the squares"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Aggregatefunctions"
+
+[[row]]
+of = "aggregate"
+names = ["min", "max"]
+gives = "any"
+code = "of the numbers where there is one, else of the texts. A number that only looks otherwise (`010`) comes back as its value"
+status = "measured"
+source = "Splunk 10.6.1: `max(u)` over bob, 10, 9 → 10; over bob, admin → bob"
+
+[[row]]
+of = "aggregate"
+names = ["range"]
+gives = "number"
+code = "the greatest number less the least"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Aggregatefunctions"
+
+[[row]]
+of = "aggregate"
+names = ["stdev", "var"]
+gives = "number"
+code = "of a sample; 0 for one value"
+status = "measured"
+source = "Splunk 10.6.1: `stdev(id)` over one row → 0"
+
+[[row]]
+of = "aggregate"
+names = ["stdevp", "varp"]
+gives = "number"
+code = "of a population"
+status = "measured"
+source = "Splunk 10.6.1: `stdevp(id)` over one row → 0"
+
+[[row]]
+of = "aggregate"
+names = ["perc", "p"]
+gives = "number"
+code = "`percentile`, linear; `perc95`, `p95`. Exact up to 1000 different values"
+status = "measured"
+source = "Splunk 10.6.1: `perc90(id)` over 1 to 12 → 10.9; https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Aggregatefunctions for the approximation"
+
+[[row]]
+of = "aggregate"
+names = ["percentile"]
+box = { why = "unsupported" }
+status = "measured"
+source = "Splunk 10.6.1: `percentile50(n)` → an error"
+
+[[row]]
+of = "aggregate"
+names = ["exactperc"]
+gives = "number"
+code = "the value at the place floor(n·p), from 0, of the sorted ones"
+status = "measured"
+source = "Splunk 10.6.1: `exactperc50(id)` over 1 to 12 → 7"
+
+[[row]]
+of = "aggregate"
+names = ["median"]
+gives = "number"
+code = "as `perc50`; of whole numbers it is a whole number, a half upwards. Of computed numbers that may not be whole it is a box"
+status = "measured"
+source = "Splunk 10.6.1: `median(n)` of 1, 10 → 6; of -1, -2 → -1; of 1, 4, 5, 100.0 → 4.5"
+
+[[row]]
+of = "aggregate"
+names = ["upperperc"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Aggregatefunctions: an upper bound of an estimate"
+
+[[row]]
+of = "aggregate"
+names = ["mode"]
+box = { why = "unsupported" }
+status = "measured"
+source = "Splunk 10.6.1: of values as frequent as each other it gives one of its own choice"
+
+[[row]]
+of = "aggregate"
+names = ["values"]
+gives = "list"
+code = "`set`, sorted as texts"
+status = "measured"
+source = "Splunk 10.6.1: `values(id)` over 1 to 12 → 1, 10, 11, 12, 2, …"
+
+[[row]]
+of = "aggregate"
+names = ["list"]
+gives = "list"
+code = "`list`, in the running order, of at most 100 (limits.conf, list_maxsize)"
+status = "documented"
+source = 'https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Multivaluefunctions: "in the order of input events"'
+
+[[row]]
+of = "aggregate"
+names = ["first", "last"]
+gives = "any"
+code = "the first or last row in the running order that has the field; of a list, its last value. Straight after a search, the engine's stream has the order it has"
+status = "measured"
+source = "Splunk 10.6.1: `first(m)` of x, y → y; `first(id)` over indexed events → 17, where the newest is 18"
+
+[[row]]
+of = "aggregate"
+names = ["earliest", "latest"]
+gives = "any"
+code = "by `_time`, of the rows that have the field; of a list, its first value"
+status = "measured"
+source = "Splunk 10.6.1: `earliest(m)` of x, y → x"
+
+[[row]]
+of = "aggregate"
+names = ["earliest_time", "latest_time"]
+gives = "time"
+code = "the least and the greatest `_time` of the rows that have the field"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Timefunctions"
+
+[[row]]
+of = "aggregate"
+names = ["rate", "rate_avg", "rate_sum", "per_day", "per_hour", "per_minute", "per_second"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Timefunctions"
