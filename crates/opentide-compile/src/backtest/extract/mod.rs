@@ -2,7 +2,8 @@
 //! tenant (`specs/backtest.md`, Schedules and runs; The alert model).
 //!
 //! One file per platform (`extract/<platform>.rs`), each with the same
-//! `extract(block, tenant_setup)` that [`extract`] dispatches to: issues 04a to
+//! `extract(block, tenant_setup)` that [`extract`] dispatches to (Splunk's also
+//! takes the rule's UUID): issues 04a to
 //! 04c replace the body of their own files and touch no other. Harfanglab,
 //! Sysdig and Bitdefender have no backtest, and answer
 //! [`Unsupported::Platform`] for good. What no backtest replays on a platform
@@ -114,11 +115,13 @@ pub(super) fn bounded(seconds: u128) -> Option<Duration> {
     u64::try_from(seconds).ok().map(Duration::from_secs)
 }
 
-/// The schedule and alert model of `block`, a rule's `platform` block as
-/// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
-/// `setup` (`tenant_setup`).
+/// The schedule and alert model of `block`, the `platform` block of the rule
+/// `rule_uuid` as `modifiers::rule_for_tenant` returns it for a tenant, with
+/// that tenant's `setup` (`tenant_setup`). The UUID is the deployed rule's:
+/// Splunk's deploy draws a frequency's minute and hour from it.
 pub fn extract(
     platform: PlatformId,
+    rule_uuid: &str,
     block: &Json,
     tenant_setup: &Json,
 ) -> Result<Extracted, Unsupported> {
@@ -140,7 +143,7 @@ pub fn extract(
         PlatformId::MicrosoftDefender => microsoft_defender::extract(block, tenant_setup),
         PlatformId::Sentinel => sentinel::extract(block, tenant_setup),
         PlatformId::SentinelOne => sentinel_one::extract(block, tenant_setup),
-        PlatformId::Splunk => splunk::extract(block, tenant_setup),
+        PlatformId::Splunk => splunk::extract(rule_uuid, block, tenant_setup),
         PlatformId::Sysdig => sysdig::extract(block, tenant_setup),
     }
 }
@@ -162,7 +165,7 @@ mod tests {
         ];
         for platform in without {
             assert_eq!(
-                extract(platform, &Json::Null, &Json::Null),
+                extract(platform, "", &Json::Null, &Json::Null),
                 Err(Unsupported::Platform(platform)),
                 "{platform}"
             );
@@ -174,7 +177,7 @@ mod tests {
             }
             assert!(
                 !matches!(
-                    extract(platform, &Json::Null, &Json::Null),
+                    extract(platform, "", &Json::Null, &Json::Null),
                     Err(Unsupported::NotModelled(_))
                 ),
                 "{platform}"
@@ -192,7 +195,7 @@ mod tests {
         use opentide_schema::platforms::{BacktestSupport, PLATFORMS};
         for (id, row) in PlatformId::ALL.into_iter().zip(PLATFORMS) {
             let unsupported = matches!(
-                extract(id, &Json::Null, &Json::Null),
+                extract(id, "", &Json::Null, &Json::Null),
                 Err(Unsupported::Platform(_))
             );
             assert_eq!(

@@ -14,6 +14,8 @@ use opentide_compile::backtest::simulate::simulate;
 use opentide_compile::backtest::{Observation, Run, Window};
 use opentide_schema::platforms::PlatformId;
 
+const UUID: &str = "11111111-2222-4333-8444-555555555555";
+
 fn at(text: &str) -> Timestamp {
     text.parse().unwrap()
 }
@@ -22,10 +24,11 @@ fn at(text: &str) -> Timestamp {
 /// of that day, with `rows` read by the 01:00 run and none by the 02:00 run.
 fn count(trigger: &str, rows: usize) -> Vec<u32> {
     let block = format!(
-        r#"{{"query":"index=main","scheduling":{{"schedule":{{"cron":"0 * * * *"}},"timerange":{{"lookback":"1h"}}}},"trigger":{trigger}}}"#
+        r#"{{"status":"RELEASE","query":"index=main","scheduling":{{"schedule":{{"cron":"0 * * * *"}},"timerange":{{"lookback":"1h"}}}},"trigger":{trigger}}}"#
     );
     let extracted = extract(
         PlatformId::Splunk,
+        UUID,
         &Json::parse(&block).unwrap(),
         &Json::parse("{}").unwrap(),
     )

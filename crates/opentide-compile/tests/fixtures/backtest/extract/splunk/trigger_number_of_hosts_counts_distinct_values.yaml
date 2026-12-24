@@ -1,6 +1,7 @@
 # Source: https://help.splunk.com/en/splunk-enterprise/administer/admin-manual/10.6/configuration-file-reference/10.6.1-configuration-file-reference/savedsearches.conf
 # Behaviour: counttype number of hosts counts distinct hosts, not a run's results: unsupported
 block:
+  status: RELEASE
   query: index=main sourcetype=WinEventLog EventCode=4625
   scheduling:
     schedule:
