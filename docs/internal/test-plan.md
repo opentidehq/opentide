@@ -37,7 +37,7 @@ Epic: [#60](https://github.com/opentidehq/CoreTide/issues/60) · Agent guide: [`
 | carbon_black_cloud | ✅ | ✅ |
 | elastic | ✅ | ✅ |
 | crowdstrike | ✅ | ❌ |
-| harfanglab | ✅ | ❌ |
+| harfanglab | ✅ | ✅ (Sigma) |
 
 Tests: `tests/test_platforms/test_capabilities.py` (Phase 9).
 

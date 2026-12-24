@@ -1226,7 +1226,7 @@ fn platforms_the_engine_cannot_parse_are_refused() {
             "validate",
             "query",
             "--platform",
-            "harfanglab",
+            "crowdstrike",
             "--live",
         ],
         &[],
@@ -1237,7 +1237,7 @@ fn platforms_the_engine_cannot_parse_are_refused() {
     assert_eq!(document["valid"], Value::Null);
     assert_eq!(
         document["message"],
-        "query validation not supported for harfanglab"
+        "query validation not supported for crowdstrike"
     );
 }
 

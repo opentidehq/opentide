@@ -88,7 +88,7 @@ exit: 0
       },
       "can_deploy": true,
       "can_query": true,
-      "can_validate": false,
+      "can_validate": true,
       "enabled": false,
       "name": "harfanglab",
       "tenants": []

@@ -144,7 +144,6 @@ fn harfanglab_deploy_sends_the_documented_requests() {
     let replay = replay_cassette(recorded, &[TOKEN]);
     let registry = registry();
     let platform = registry.get("harfanglab").unwrap();
-    assert!(platform.live_validator().is_none(), "no live validation");
     let deployer = platform.deployer().unwrap();
     let cancel = CancellationToken::new();
     let run = |kind: &str, operation, rule_id: &str, body: Vec<u8>| {

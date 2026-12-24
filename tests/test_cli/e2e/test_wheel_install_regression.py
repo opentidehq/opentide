@@ -121,7 +121,7 @@ def test_pip_installed_wheel_validates_and_generates(
     assert platforms["splunk"]["can_deploy"] is True
     assert platforms["crowdstrike"]["can_deploy"] is True
     assert platforms["crowdstrike"]["can_validate"] is False
-    assert platforms["harfanglab"]["can_validate"] is False
+    assert platforms["harfanglab"]["can_validate"] is True
 
     coverage = _run(
         [str(opentide), "--json", "info", "--technique", "T1059", "coverage"],

@@ -7,10 +7,10 @@
 //! ([`yara`]); a delete goes to the endpoint of the rule's kind ([`Client`]).
 //! Each rule's kind picks its endpoint: every tenant takes Sigma rules and
 //! YARA files (platform-harfanglab 1.6). A query reads one telemetry source filtered by
-//! `field=value` words ([`parse_telemetry_query`]). HarfangLab has no live
-//! validation (`supported: false`) and no query language for a rule:
-//! `opentide query` runs a telemetry search, never a rule's query (no
-//! `--rule`).
+//! `field=value` words ([`parse_telemetry_query`]). A Sigma rule is checked on
+//! the tenant by a dry run of its create, a YARA file never ([`live_check`]).
+//! No query language runs a rule: `opentide query` runs a telemetry search,
+//! never a rule's query (no `--rule`).
 //!
 //! The rule bodies are `opentide-compile`'s (`harfanglab::compile`), as
 //! bytes. Deployment state holds a YARA file's id; a Sigma rule keeps none.
@@ -25,6 +25,7 @@
 
 pub mod compare;
 pub mod leftover_yara;
+pub mod live_check;
 mod retire;
 pub mod yara;
 
@@ -1701,6 +1702,10 @@ impl Platform for HarfangLab {
     }
 
     fn prober(&self) -> Option<&dyn Prober> {
+        Some(self)
+    }
+
+    fn live_validator(&self) -> Option<&dyn crate::connector::LiveValidator> {
         Some(self)
     }
 

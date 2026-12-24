@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use opentide_compile::{CompileCode, CompileError, Owned, Rule, harfanglab};
+use opentide_compile::{CompileCode, CompileError, Json, Owned, Rule, harfanglab};
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 
@@ -744,4 +744,83 @@ fn a_sigma_name_the_tenant_refuses_fails_at_name() {
     );
     assert_eq!(named(&"é".repeat(100), SIGMA).unwrap().len(), 1);
     assert_eq!(named(&"n".repeat(101), YARA).unwrap().len(), 1);
+}
+
+/// The body a rule's tenant check sends (#4608) is the specification's, whatever the rule's
+/// status: a dry run of a disabled rule, under an id of its own.
+#[test]
+fn a_tenant_check_is_a_disabled_dry_run_under_its_own_id() {
+    use opentide_compile::harfanglab::live_check::{SigmaCheck, check_id};
+    let text = include_str!("../../../tests/fixtures/harfanglab/harfanglab-sigma-groups.yaml");
+    let expected: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/harfanglab/rule-harfanglab-sigma-groups.check.api.json"
+    ))
+    .unwrap();
+    let tenant = opentide_compile::config::Tenant::from_json(
+        &serde_json::from_str(
+            r#"{"name":"t","setup":{"url":"https://hl.example/","sigma_source_id":"11111111-2222-4333-8444-555555555555"}}"#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let of = |text: &str| {
+        let workspace = workspace(text);
+        let index = workspace.index().clone();
+        let object = index
+            .get("rule", "00000000-0000-4000-8003-000000000431")
+            .unwrap();
+        SigmaCheck::of_rule(&Rule::new(object.root().unwrap(), None), &tenant)
+    };
+    for status in ["STAGING", "PRODUCTION", "DISABLED"] {
+        let check = of(&text.replace("status: STAGING", &format!("status: {status}"))).unwrap();
+        let mut sent: serde_json::Value = serde_json::from_str(&check.body().to_compact()).unwrap();
+        let mut expected = expected["body"].clone();
+        // The specification does not fix how the document's lists are indented.
+        for body in [&mut sent, &mut expected] {
+            let content = body["content"].take();
+            let document = opentide_schema::node::load(content.as_str().unwrap()).unwrap();
+            body["content"] = Json::from_node(document.root_node().unwrap())
+                .to_compact()
+                .into();
+        }
+        assert_eq!(sent, expected, "{status}");
+        assert_eq!(check.id(), "60997089-1269-5b8f-ace1-9db927e4bfec");
+    }
+    assert_eq!(check_id("not a uuid"), None);
+
+    // A YARA rule has no such body.
+    let yara = rule("STAGING", HIGH, YARA).replace(
+        "00000000-0000-4000-8005-0000000007e1",
+        "00000000-0000-4000-8003-000000000431",
+    );
+    let error = of(&yara).unwrap_err();
+    assert_eq!(error.code, CompileCode::MissingField, "{error:?}");
+}
+
+/// A document of its own is checked under an id that is not its own, and says why it is none.
+#[test]
+fn a_document_is_checked_under_an_id_of_its_own() {
+    use opentide_compile::harfanglab::live_check::{SigmaCheck, check_id};
+    let id = "00000000-0000-4000-8003-000000000431";
+    let base = "title: T\nlogsource: {product: windows}\ndetection: {a: {B: c}, condition: a}\n";
+    let with = SigmaCheck::of_document(&format!("{base}id: {id}\n"), "src").unwrap();
+    assert_eq!(Some(with.id().to_owned()), check_id(id));
+    let content = with.body().get("content").unwrap().to_text();
+    assert!(content.contains(&format!("id: {}", with.id())), "{content}");
+    assert!(!content.contains(id), "{content}");
+    let sent: serde_json::Value = serde_json::from_str(&with.body().to_compact()).unwrap();
+    assert_eq!(sent["dry_run"], true);
+    assert_eq!(sent["enabled"], false);
+    assert_eq!(sent["global_state"], "disabled");
+    assert_eq!(sent["source_id"], "src");
+
+    let without = SigmaCheck::of_document(base, "src").unwrap();
+    assert_ne!(without.id(), with.id());
+    for (text, why) in [
+        ("title: T\n", "it has no `logsource`"),
+        ("- a\n", "it is not a YAML mapping"),
+        ("", "it is not a YAML mapping"),
+    ] {
+        assert_eq!(SigmaCheck::of_document(text, "src").unwrap_err(), why);
+    }
 }

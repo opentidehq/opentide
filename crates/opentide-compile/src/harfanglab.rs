@@ -7,6 +7,8 @@
 //! read too; a block deploy cannot write as its author meant is refused here,
 //! before it is built.
 
+pub mod live_check;
+
 use opentide_schema::objects::platform::harfanglab::document::{self, groups};
 use opentide_schema::objects::platform::harfanglab::{
     self, HarfangLabConfig, HarfangLabSigma, HarfangLabYara, HarfangLabYaraScore, group_issues,
