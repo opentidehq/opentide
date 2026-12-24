@@ -1474,12 +1474,25 @@ fn text_lines(text: &str) -> Vec<&str> {
     lines
 }
 
+/// The findings of one file, if `validate` has any, as the editor's
+/// diagnostics, placed in `text`, its text.
+pub(crate) fn engine_diagnostics(
+    text: &str,
+    findings: Option<&Vec<Diagnostic>>,
+) -> Vec<EngineDiagnostic> {
+    findings
+        .into_iter()
+        .flatten()
+        .map(|finding| engine_diagnostic(text, finding))
+        .collect()
+}
+
 /// A finding as the editor's diagnostic: its code, severity, message and
 /// field path, placed in `text`. A fix of one edit (it replaces the value
 /// the finding underlines) is the suggestion a quick fix applies; lint's
 /// `filename_mismatch` suggests the file name, which the quick fix renames
 /// the file to.
-pub(crate) fn engine_diagnostic(text: &str, finding: &Diagnostic) -> EngineDiagnostic {
+fn engine_diagnostic(text: &str, finding: &Diagnostic) -> EngineDiagnostic {
     let severity = match finding.severity {
         opentide_workspace::Severity::Error => Severity::Error,
         opentide_workspace::Severity::Warning => Severity::Warning,

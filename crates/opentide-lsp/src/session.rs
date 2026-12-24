@@ -3,7 +3,7 @@
 //! analyses already run, and the messages waiting to be written.
 
 use crate::checks::{
-    Buffers, Findings, RootChecks, Stub, configuration_issues, engine_diagnostic, validate_files,
+    Buffers, Findings, RootChecks, Stub, configuration_issues, engine_diagnostics, validate_files,
 };
 use crate::server::{collect_objects, workspace_root};
 use crate::uri::uri_to_path;
@@ -2444,15 +2444,7 @@ impl Session {
             ));
             return Vec::new();
         }
-        found
-            .get(&key)
-            .map(|findings| {
-                findings
-                    .iter()
-                    .map(|finding| engine_diagnostic(&doc.text, finding))
-                    .collect()
-            })
-            .unwrap_or_default()
+        engine_diagnostics(&doc.text, found.get(&key))
     }
 
     /// `validate`'s findings for the Tide documents outside every root that
@@ -2533,15 +2525,7 @@ impl Session {
         if failure.is_some() {
             return Vec::new();
         }
-        found
-            .get(&key)
-            .map(|findings| {
-                findings
-                    .iter()
-                    .map(|finding| engine_diagnostic(text, finding))
-                    .collect()
-            })
-            .unwrap_or_default()
+        engine_diagnostics(text, found.get(&key))
     }
 
     /// What `validate` reports on every object of root `root`, or `None`
@@ -2645,15 +2629,7 @@ impl Session {
                 entries.push(entry);
                 continue;
             }
-            let mut diagnostics: Vec<opentide_core::Diagnostic> = found
-                .get(key)
-                .map(|findings| {
-                    findings
-                        .iter()
-                        .map(|finding| engine_diagnostic(&file.text, finding))
-                        .collect()
-                })
-                .unwrap_or_default();
+            let mut diagnostics = engine_diagnostics(&file.text, found.get(key));
             diagnostics.extend(
                 self.closed_analysis(root, path, &file.text, host)
                     .iter()
@@ -2818,10 +2794,7 @@ impl Session {
                     .strip_prefix(&resolved)
                     .map_or_else(|_| key.clone(), |relative| r.path.join(relative));
                 let text = checks.read_text(key).unwrap_or_default();
-                let diagnostics = findings
-                    .iter()
-                    .map(|finding| engine_diagnostic(&text, finding))
-                    .collect();
+                let diagnostics = engine_diagnostics(&text, Some(findings));
                 (path.display().to_string(), diagnostics)
             })
             .collect();

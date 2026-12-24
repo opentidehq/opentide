@@ -100,10 +100,6 @@ impl Change {
 
 /// What an invalidation did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "one flag for each thing an invalidation can change"
-)]
 pub struct Invalidation {
     /// The workspace was loaded again from scratch: a path outside it (it may
     /// be a file the configuration points at) or one that contains it, as
