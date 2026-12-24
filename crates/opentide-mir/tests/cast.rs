@@ -21,7 +21,7 @@ fn to(of: &Value, kind: Kind, unit: Option<i64>, how: Fraction) -> String {
         Value::List(all) => return format!("list of {}", all.len()),
         Value::Map(_) => "map",
     };
-    format!("{sort} {}", as_text(&made).expect("it has a text"))
+    format!("{sort} {}", as_text(&made).unwrap_or_default())
 }
 
 fn real(of: f64) -> Value {
