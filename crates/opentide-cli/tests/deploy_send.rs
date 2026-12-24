@@ -15093,7 +15093,9 @@ fn sysdig_a_pull_request_rerun_leaves_the_policy_its_record_records() {
 }
 
 /// A pull request rerun finishes the replacement its record holds pending:
-/// rule 42, which the earlier run's rename could not delete, goes.
+/// rule 42, which the earlier run's rename could not delete, goes. The tenant
+/// takes `PREVIEW` alone: on production's, `deploy_unwritten_shard.rs` holds
+/// when a rule no shard binds goes.
 #[test]
 fn sysdig_a_pull_request_rerun_finishes_the_replacement_its_record_holds() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -15105,6 +15107,11 @@ fn sysdig_a_pull_request_rerun_finishes_the_replacement_its_record_holds() {
         uuid,
         r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
     );
+    let config = (ws.path()).join(".opentide/configurations/platforms/sysdig.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let preview = text.replace("[\"PREVIEW\", \"RELEASE\"]", "[\"PREVIEW\"]");
+    assert_ne!(preview, text);
+    std::fs::write(&config, preview).unwrap();
     let events = tempfile::tempdir().unwrap();
     let env = pull_request_env(events.path(), SYSDIG_TOKEN);
     // The first run renames: rule 43 replaces 42, whose delete fails.

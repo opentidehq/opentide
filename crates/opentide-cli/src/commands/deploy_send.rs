@@ -1407,7 +1407,7 @@ fn deploy(
         let mut log = DeployLog::new(&cx.lines, &log_plan);
         log_unrouted(workspace, &unrouted, &mut log);
         let sentinel_warned = std::sync::Mutex::new(std::collections::HashSet::new());
-        let tip = derived::Tip::new();
+        let tip = derived::Tip::default();
         let mut sender = sender(
             args,
             cx,
@@ -1519,8 +1519,8 @@ struct Sender<'s, 'c> {
     /// The Sentinel and Microsoft Defender rules whose technique warnings
     /// were logged, shared by every tenant's sender ([`Sender::fork`]).
     sentinel_warned: &'s std::sync::Mutex<std::collections::HashSet<String>>,
-    /// What production deploys on each tenant, read from the target
-    /// branch's tip at most once per run and shared by every tenant's sender
+    /// The target branch's tip, and what production deploys on each tenant
+    /// from it, read at most once per run and shared by every tenant's sender
     /// ([`derived::Tip`]).
     tip: &'s derived::Tip,
     environment: Environment,

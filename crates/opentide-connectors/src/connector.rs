@@ -266,7 +266,9 @@ pub struct DeployRequest {
     /// With [`DeployRequest::keep_bound`]: the id the shard binds on this
     /// tenant, the rule row 3c keeps (deployment-state, Deploy decisions).
     /// A binding the run read from the shard is that rule; one it read from
-    /// the inflight id record is the change's own. `None` when not known.
+    /// the inflight id record is the change's own. While production's binding
+    /// is not written to the shard, the Sysdig rule that may be production's.
+    /// `None` when not known: any rule found may then be the one to keep.
     pub shard_bound: Option<String>,
     /// With [`DeployRequest::keep_bound`]: the id of the Sysdig rule that the
     /// shard's binding still `replaces`: until production finishes, any

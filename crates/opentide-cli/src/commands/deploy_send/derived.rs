@@ -15,10 +15,12 @@
 
 use opentide_workspace::discover::FolderProblem;
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use opentide_compile::Rule;
 use opentide_compile::config::Tenant as TenantTable;
 use opentide_compile::derived::derived_address;
+use opentide_compile::state_plan::Settings;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::Operation;
 use opentide_connectors::deploy::driver::StateEffect;
@@ -26,17 +28,32 @@ use opentide_connectors::deploy::outcome::RuleOutcome;
 use opentide_schema::platforms::PlatformKey;
 use opentide_workspace::fs::OsFs;
 use opentide_workspace::state::inflight::DeploymentRecord;
+use opentide_workspace::state::shard::StateError;
 use opentide_workspace::state::{
     inflight_deleted, inflight_derived, inflight_superseded, stores_ids,
 };
 
 use super::Sender;
 
-/// The addresses production deploys on each tenant, by (platform, tenant):
-/// read from the target branch's tip once per run, on the first `RELEASE`
-/// tenant that needs it, and shared by every tenant's sender; why the tip
-/// could not be read, otherwise.
-pub(super) type Tip = std::sync::OnceLock<Result<Deployed, String>>;
+/// The target branch's tip, read once per run, when first asked, and shared
+/// by every tenant's sender.
+#[derive(Default)]
+pub(super) struct Tip {
+    /// The rule files and the configuration there, or why they could not be
+    /// read.
+    files: OnceLock<Result<TipFiles, String>>,
+    /// The addresses production deploys on each tenant, by (platform,
+    /// tenant), or why they cannot be told.
+    deployed: OnceLock<Result<Deployed, String>>,
+}
+
+/// What the tip holds.
+struct TipFiles {
+    /// Each file of the rules folder, relative to the workspace, and its text.
+    rules: Vec<(String, String)>,
+    /// The tip's configuration.
+    owned: opentide_compile::Owned,
+}
 
 /// (platform, tenant) to the derived addresses production deploys there.
 pub(crate) type Deployed = HashMap<(String, String), HashSet<String>>;
@@ -209,7 +226,7 @@ impl Sender<'_, '_> {
         table: &TenantTable,
         address: &str,
     ) -> Option<bool> {
-        match self.tip.get_or_init(|| self.read_tip()) {
+        match self.tip.deployed.get_or_init(|| self.read_tip()) {
             Ok(deployed) => Some(
                 deployed
                     .get(&(platform.to_owned(), table.name.clone()))
@@ -231,23 +248,106 @@ impl Sender<'_, '_> {
     /// (the union). A file that does not load as a rule there deploys
     /// nothing.
     fn read_tip(&self) -> Result<Deployed, String> {
-        let (_, folder) = opentide_compile::dry_run::rules_folder(self.workspace);
-        let env = |name: &str| self.cx.env.get(name).map(str::to_owned);
-        let root = self.workspace.root();
-        let files = opentide_compile::git::target_tip_files(root, &env, &folder)?;
-        let rules: Vec<Rule> = files
-            .iter()
+        let tip = self.tip_files()?;
+        let rules: Vec<Rule> = (tip.rules.iter())
             .filter_map(|(relative, text)| tip_rule(relative, text))
             .collect();
-        let configured = opentide_compile::git::target_tip_files(root, &env, CONFIGURATIONS)?;
-        let tip = tip_owned(self.workspace, &configured)?;
         let release = [StatusStrategy::Release];
         let mut deployed = production(self.compile, &rules, &release)?;
-        let tip_cx = tip.context(self.compile.index);
+        let tip_cx = tip.owned.context(self.compile.index);
         for (key, addresses) in production(&tip_cx, &rules, &release)? {
             deployed.entry(key).or_default().extend(addresses);
         }
         Ok(deployed)
+    }
+
+    /// The target branch's tip ([`Tip`]).
+    fn tip_files(&self) -> Result<&TipFiles, String> {
+        let read = || {
+            let (_, folder) = opentide_compile::dry_run::rules_folder(self.workspace);
+            let env = |name: &str| self.cx.env.get(name).map(str::to_owned);
+            let root = self.workspace.root();
+            let rules = opentide_compile::git::target_tip_files(root, &env, &folder)?;
+            let configured = opentide_compile::git::target_tip_files(root, &env, CONFIGURATIONS)?;
+            let owned = tip_owned(self.workspace, &configured)?;
+            Ok(TipFiles { rules, owned })
+        };
+        self.tip
+            .files
+            .get_or_init(read)
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// Why the rule *uuid* that *tenant* of *platform* holds may be
+    /// production's though no shard binds it: the
+    /// [`SHARD_KEPT`](opentide_compile::state_plan::SHARD_KEPT) warning of a
+    /// run that then must not delete it to replace it. The marker does not
+    /// tell production's rule from a pull request's copy, and a record that
+    /// lists this change alone does not either, since a rule adopted is
+    /// recorded as one created. What tells them is the target branch's tip:
+    /// a production tenant of the backend that no shard binds the rule on
+    /// ([`unwritten_on`](opentide_compile::state_plan::Settings::unwritten_on))
+    /// has it when a `RELEASE` run routes the rule there, under its status or
+    /// the one `[promotion]` moves it to, by the pull request's configuration
+    /// or the tip's. A tip that cannot tell counts as deploying it. `None`
+    /// otherwise: the rule is the change's own.
+    pub(super) fn unwritten_production(
+        &self,
+        uuid: &str,
+        (platform, tenant): (&str, &str),
+        release_tenant: bool,
+    ) -> Option<StateError> {
+        let unwritten = self.with_planning(|planning| {
+            planning.unwritten_on(&OsFs, uuid, platform, tenant, release_tenant)
+        });
+        let first = unwritten.first()?;
+        let (production, why) = match self.tip_deploys(uuid, platform, &unwritten) {
+            Ok(None) => return None,
+            Ok(Some(name)) => (name, "the target branch deploys it there".to_owned()),
+            Err(why) => (
+                first.as_str(),
+                format!("whether the target branch deploys it there is not known ({why})"),
+            ),
+        };
+        let at = (platform, tenant);
+        Some(Settings::unwritten_kept(uuid, at, production, &why))
+    }
+
+    /// The first of *tenants* the tip deploys the rule *uuid* to.
+    fn tip_deploys<'t>(
+        &self,
+        uuid: &str,
+        platform: &str,
+        tenants: &'t [String],
+    ) -> Result<Option<&'t str>, String> {
+        let tip = self.tip_files()?;
+        let mut rules = Vec::new();
+        for (relative, text) in &tip.rules {
+            // Only a file that has the id can be the rule's.
+            if !text
+                .to_ascii_lowercase()
+                .contains(&uuid.to_ascii_lowercase())
+            {
+                continue;
+            }
+            match tip_rule(relative, text) {
+                Some(rule) => rules.push(rule),
+                None if is_yaml(relative) => return Err(format!("{relative} does not load")),
+                None => {}
+            }
+        }
+        let tip_cx = tip.owned.context(self.compile.index);
+        for name in tenants {
+            let at = (platform, name.as_str());
+            let release = [StatusStrategy::Release];
+            for compile in [self.compile, &tip_cx] {
+                if super::routes::routed(compile, &rules, uuid, at, &release, &|_| Ok(true))? {
+                    return Ok(Some(name));
+                }
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -418,14 +518,17 @@ pub(super) fn unread_rule(
     ))
 }
 
+fn is_yaml(relative: &str) -> bool {
+    std::path::Path::new(relative)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| matches!(extension, "yaml" | "yml"))
+}
+
 /// The rule *text* holds, the file *relative* at the tip: `None` for a file
 /// that is not YAML or does not load as a rule.
 fn tip_rule(relative: &str, text: &str) -> Option<Rule> {
-    let yaml = std::path::Path::new(relative)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| matches!(extension, "yaml" | "yml"));
-    if !yaml {
+    if !is_yaml(relative) {
         return None;
     }
     let document = opentide_schema::node::load(text.trim_start_matches('\u{feff}')).ok()?;

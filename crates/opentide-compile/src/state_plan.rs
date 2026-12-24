@@ -581,6 +581,59 @@ impl Settings<'_> {
         self.elsewhere_kept(uuid, (platform, tenant), &held, &shard.path)
     }
 
+    /// The production tenants of the backend of *tenant* of *platform* (itself
+    /// when it accepts `RELEASE`, *release_tenant*, and its
+    /// [`peers`](Self::peers)) on which no shard binds the rule *uuid*, read
+    /// through *fs*: production's write-back may be lost or on its way, so a
+    /// rule found there by its marker, or bound by the inflight id record, can
+    /// be production's. Empty in a run that persists state, and for a shard
+    /// that does not read (planning refuses its rule).
+    #[must_use]
+    pub fn unwritten_on(
+        &self,
+        fs: &dyn FileSystem,
+        uuid: &str,
+        platform: &str,
+        tenant: &str,
+        release_tenant: bool,
+    ) -> Vec<String> {
+        if self.persists() {
+            return Vec::new();
+        }
+        let Ok(shard) = Shard::load(fs, self.root, uuid) else {
+            return Vec::new();
+        };
+        let own = release_tenant.then(|| tenant.to_owned());
+        let peers = (self.peers)(platform, tenant).into_iter();
+        own.into_iter()
+            .chain(peers.map(|peer| peer.tenant))
+            .filter(|name| shard.get(platform, name).is_none())
+            .collect()
+    }
+
+    /// The [`SHARD_KEPT`] warning for the rule *uuid* on *tenant* of
+    /// *platform* that no shard binds and production deploys on the tenant
+    /// *production*, as *why* says ([`unwritten_on`](Self::unwritten_on)).
+    #[must_use]
+    pub fn unwritten_kept(
+        uuid: &str,
+        (platform, tenant): (&str, &str),
+        production: &str,
+        why: &str,
+    ) -> StateError {
+        StateError {
+            code: SHARD_KEPT,
+            message: format!(
+                "no deployment shard binds rule {uuid} on {platform} tenant {:?}, and {why}, so \
+                 the rule tenant {:?} holds may be production's: this run cannot persist state, \
+                 and does not delete it. The production run (--strategy RELEASE on the default \
+                 branch) replaces it after merge.",
+                production.trim(),
+                tenant.trim(),
+            ),
+        }
+    }
+
     /// The id the shard of *uuid* binds on *tenant* of *platform*, or that
     /// [`bound_kept`](Self::bound_kept) reads on another tenant of its
     /// backend, read through *fs*: the rule row 3c keeps. `None` without one, or when the
