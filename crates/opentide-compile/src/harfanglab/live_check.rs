@@ -122,9 +122,8 @@ impl SigmaCheck {
     /// Why *text* is not one Sigma document, in words.
     pub fn of_document(text: &str, source: &str) -> Result<Self, String> {
         let document = opentide_schema::node::load(text).map_err(|error| error.to_string())?;
-        let mut document = match document.root_node().map(Json::from_node) {
-            Some(Json::Object(document)) => document,
-            _ => return Err("it is not a YAML mapping".to_owned()),
+        let Some(Json::Object(mut document)) = document.root_node().map(Json::from_node) else {
+            return Err("it is not a YAML mapping".to_owned());
         };
         for key in ["title", "logsource", "detection"] {
             if !document.contains_key(key) {

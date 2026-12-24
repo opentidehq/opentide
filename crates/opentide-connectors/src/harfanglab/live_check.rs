@@ -176,13 +176,11 @@ impl<'a> SigmaChecks<'a> {
                     return Err(refuse(Some(said)));
                 }
             }
-            404 => {
-                if is_rule_not_found(&answer) {
-                    let said = answer
-                        .quotable_json()
-                        .and_then(|body| body.get("detail").map(Json::to_text));
-                    return Err(refuse(said));
-                }
+            404 if is_rule_not_found(&answer) => {
+                let said = answer
+                    .quotable_json()
+                    .and_then(|body| body.get("detail").map(Json::to_text));
+                return Err(refuse(said));
             }
             _ => {}
         }
