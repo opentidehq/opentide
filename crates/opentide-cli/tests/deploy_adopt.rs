@@ -319,10 +319,21 @@ fn args_of(strategy: &str) -> Args {
 
 /// [`deploy`] with *args*: its result, what it printed and its log lines.
 fn deploy_with(ws: &Path, args: Args, env: &Env, registry: &Registry) -> (Sent, String, String) {
+    deploy_logging(ws, args, env, registry, false)
+}
+
+/// [`deploy_with`] under `--debug` (*debug*), which logs the `INFO` lines too.
+fn deploy_logging(
+    ws: &Path,
+    args: Args,
+    env: &Env,
+    registry: &Registry,
+    debug: bool,
+) -> (Sent, String, String) {
     let captured = Buffer::default();
     let layer = LogLayer::new(
         Config {
-            debug: false,
+            debug,
             quiet: false,
             json_lines: true,
         },
@@ -932,6 +943,23 @@ fn an_adoption_is_logged_at_warning_and_leaves_the_exit_code_alone() {
         );
         assert_exit(&run, Status::Completed, ExitCode::Success, place);
         assert_eq!(run.sent.result.get("warnings"), None, "{place}");
+    }
+}
+
+/// `--debug` logs the events of a rule's deploy too. The adoption's is its
+/// warning, so it is not logged a second time among them.
+#[test]
+fn a_debug_run_logs_an_adoption_once() {
+    for (place, env) in PLACES {
+        let ws = workspace("STAGING", None);
+        let (registry, _) = fake(true, vec![ids(&[FOUND])]);
+        let (_, _, log) =
+            deploy_logging(ws.path(), args_of("PREVIEW"), &env_of(env), &registry, true);
+        let adopted: Vec<&str> = (log.lines())
+            .filter(|line| line.contains("\"sentinel_one_rule_adopted\""))
+            .collect();
+        assert_eq!(adopted.len(), 1, "{place}: {log}");
+        assert!(adopted[0].contains("\"warning\""), "{place}: {log}");
     }
 }
 

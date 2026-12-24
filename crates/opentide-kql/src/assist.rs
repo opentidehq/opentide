@@ -68,8 +68,9 @@ fn lexemes_before(before: &str) -> Vec<Before> {
                 if string.starts_with(['"', '\''])
                     && let Some(line) = text.find('\n')
                 {
-                    out.push((kind, from + start, from + start + line));
-                    next = Some(from + start + line);
+                    let cut = from + start + line;
+                    out.push((kind, from + start, cut));
+                    next = Some(cut);
                     break;
                 }
             }
