@@ -6,6 +6,7 @@
 //! The result is immutable and shared ([`std::sync::Arc`]) by everything that
 //! reads the workspace.
 
+use std::io;
 use std::path::{Path, PathBuf};
 
 use opentide_schema::configuration::codes;
@@ -115,18 +116,41 @@ impl Configuration {
 /// Reads a configuration folder: each file directly in it or in a folder
 /// directly under it, and the names of those folders. `None` when it is not a
 /// folder.
+/// A folder that is there and cannot be read is an error, never an absent
+/// one; above the workspace (`own` false) only a link to nothing is, as a
+/// folder outside it may not be the user's to examine.
 fn read_folder(
     fs: &dyn FileSystem,
     dir: &Path,
+    own: bool,
     files_read: &mut usize,
 ) -> Result<Option<Folder>, ConfigError> {
-    if !fs.is_dir(dir) {
-        return Ok(None);
-    }
     let shown = dir.to_string_lossy().into_owned();
     let unreadable = |path: &Path, message: String| ConfigError::Unreadable {
         path: path.to_string_lossy().into_owned(),
         message,
+    };
+    if !fs.is_dir(dir) {
+        return match fs.kind_if_present(dir) {
+            Ok(None) => Ok(None),
+            Ok(Some(_)) if own => Err(unreadable(dir, "it is not a folder".to_owned())),
+            // `Other` is the link to nothing; the disk's errors have kinds of
+            // their own.
+            Err(error) if own || error.kind() == io::ErrorKind::Other => {
+                Err(unreadable(dir, error.to_string()))
+            }
+            Ok(Some(_)) | Err(_) => Ok(None),
+        };
+    }
+    // An entry that would be merged and leads to nothing, or cannot be
+    // examined; `.#name` is an editor's lock, a link to nothing by design.
+    let broken = |name: &str, path: &Path| -> Result<(), ConfigError> {
+        if name.starts_with(".#") {
+            return Ok(());
+        }
+        fs.kind_if_present(path)
+            .map(drop)
+            .map_err(|error| unreadable(path, error.to_string()))
     };
     let mut folder = Folder {
         path: shown,
@@ -170,6 +194,9 @@ fn read_folder(
                     // refused unread (`sysdig_falco::moved`, #3560).
                     let moved = format!("{}/{}", entry.name, file.name)
                         == opentide_schema::configuration::checks::MOVED_FALCO_FILE_KEY;
+                    if file.kind == EntryKind::Other && is_toml(&file.name) {
+                        broken(&file.name, &path.join(&file.file_name))?;
+                    }
                     if file.kind == EntryKind::File && is_toml(&file.name) && !moved {
                         let text = read(&path.join(&file.file_name))?;
                         folder
@@ -197,7 +224,17 @@ fn read_folder(
                 };
                 folder.files.push((entry.name, text));
             }
-            EntryKind::Other => {}
+            // A platform file, or the `platforms` folder. `sharing.toml` and
+            // `backtest.toml` are their own loaders' to refuse.
+            EntryKind::Other => {
+                if (is_toml(&entry.name)
+                    && entry.name != SHARING_FILE
+                    && entry.name != BACKTEST_FILE)
+                    || entry.name == "platforms"
+                {
+                    broken(&entry.name, &path)?;
+                }
+            }
         }
     }
     Ok(Some(folder))
@@ -241,10 +278,10 @@ fn read(fs: &dyn FileSystem, roots: &Roots) -> Result<Merged, ConfigError> {
         .parent()
         .filter(|parent| !roots.ceilings.iter().any(|ceiling| ceiling == parent))
         .map(|parent| parent.join(OPENTIDE_DIR).join("configurations"));
-    let own = read_folder(fs, &own_dir, &mut files_read)?;
+    let own = read_folder(fs, &own_dir, true, &mut files_read)?;
     // `parent_dir` is never `own_dir`: a folder's parent is not the folder.
     let parent = match &parent_dir {
-        Some(dir) if !roots.tide_workspace => read_folder(fs, dir, &mut files_read)?,
+        Some(dir) if !roots.tide_workspace => read_folder(fs, dir, false, &mut files_read)?,
         _ => None,
     };
     let resolved = resolve(&Instance {

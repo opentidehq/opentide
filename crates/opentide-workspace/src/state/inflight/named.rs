@@ -576,6 +576,8 @@ impl FalcoRecord {
     pub fn load(fs: &dyn FileSystem, workspace: &Path, tenant: &str) -> Result<Self, StateError> {
         let path = locate(&falco_record_dir(workspace), tenant)?;
         if !fs.is_file(&path) {
+            fs.kind_if_present(&path)
+                .map_err(|error| StateError::shape(&path, &format!("cannot be read: {error}")))?;
             return Ok(Self {
                 path,
                 tenant: tenant.to_owned(),
@@ -955,6 +957,8 @@ impl MacrosRecord {
     pub fn load(fs: &dyn FileSystem, workspace: &Path, tenant: &str) -> Result<Self, StateError> {
         let path = locate(&macros_record_dir(workspace), tenant)?;
         if !fs.is_file(&path) {
+            fs.kind_if_present(&path)
+                .map_err(|error| StateError::shape(&path, &format!("cannot be read: {error}")))?;
             return Ok(Self {
                 path,
                 tenant: tenant.to_owned(),

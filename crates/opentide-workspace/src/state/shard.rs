@@ -2469,6 +2469,10 @@ impl Shard {
             ));
         }
         if !(entries.contains(&name) && fs.is_file(&path)) {
+            // Absent only when nothing is there: a shard that cannot be read
+            // is never "not deployed".
+            fs.kind_if_present(&path)
+                .map_err(|error| StateError::shape(&path, &format!("cannot be read: {error}")))?;
             return Ok(Self {
                 path,
                 object_uuid: canonical,

@@ -693,6 +693,9 @@ impl DeploymentRecord {
             ));
         }
         if !(entries.contains(&name) && fs.is_file(&path)) {
+            // As a shard: absent only when nothing is there.
+            fs.kind_if_present(&path)
+                .map_err(|error| StateError::shape(&path, &format!("cannot be read: {error}")))?;
             return Ok(Self {
                 path,
                 object_uuid: canonical,
@@ -1433,6 +1436,10 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
     for name in names {
         let path = dir.join(&name);
         if !fs.is_file(&path) {
+            // A link to nothing is a record nobody can read, not an absent one.
+            if fs.kind_if_present(&path).is_err() {
+                unusable.push(name);
+            }
             continue;
         }
         let Ok(record) = DeploymentRecord::from_file(fs, &path, None) else {

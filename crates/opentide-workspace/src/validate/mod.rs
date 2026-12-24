@@ -3147,16 +3147,25 @@ fn sharing_findings(ws: &Workspace) -> Vec<Finding> {
         configuration::bundled::text("sharing.toml").map(str::to_owned),
         false,
     )];
+    let mut unread = Vec::new();
     for folder in &ws.configuration().folders {
         if !fs.is_dir(folder) {
             continue;
         }
         let file = folder.join("sharing.toml");
-        let text = fs
-            .is_file(&file)
-            .then(|| fs.read(&file).ok())
-            .flatten()
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        let text = match fs.read_if_present(&file) {
+            Ok(bytes) => bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
+            Err(error) => {
+                unread.push(Finding::new(
+                    configuration::codes::CONFIG_PARSE,
+                    configuration::Severity::Error,
+                    Vec::new(),
+                    format!("Could not read sharing.toml: {error}"),
+                    Some(&file.to_string_lossy()),
+                ));
+                None
+            }
+        };
         layers.push((
             folder.to_string_lossy().into_owned(),
             text,
@@ -3169,7 +3178,10 @@ fn sharing_findings(ws: &Workspace) -> Vec<Finding> {
         .get("deployment")
         .map(configuration::checks::status_names)
         .unwrap_or_else(configuration::checks::bundled_status_names);
-    configuration::checks::sharing_config_issues(&layers, &statuses)
+    unread.extend(configuration::checks::sharing_config_issues(
+        &layers, &statuses,
+    ));
+    unread
 }
 
 /// The findings of `backtest.toml` across the configuration folders (the
@@ -3185,19 +3197,32 @@ fn backtest_findings(
         "<bundled>/backtest.toml".to_owned(),
         configuration::bundled::text("backtest.toml").map(str::to_owned),
     )];
+    let mut unread = Vec::new();
     for folder in &ws.configuration().folders {
         if !fs.is_dir(folder) {
             continue;
         }
         let file = folder.join("backtest.toml");
-        let text = fs
-            .is_file(&file)
-            .then(|| fs.read(&file).ok())
-            .flatten()
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        let text = match fs.read_if_present(&file) {
+            Ok(bytes) => bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
+            Err(error) => {
+                unread.push(
+                    Finding::new(
+                        configuration::codes::BACKTEST_INVALID_VALUE,
+                        configuration::Severity::Error,
+                        Vec::new(),
+                        format!("Could not read backtest.toml: {error}."),
+                        Some(&file.to_string_lossy()),
+                    )
+                    .with("file", "backtest.toml"),
+                );
+                None
+            }
+        };
         layers.push((file.to_string_lossy().into_owned(), text));
     }
     let mut found = configuration::checks::backtest_config_issues(&layers, today);
+    found.extend(unread);
     // The checks that need the catalogue run on a file that holds no error,
     // which is the one `opentide backtest` would read.
     let Some(host) = host else {

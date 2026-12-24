@@ -175,13 +175,13 @@ fn ledger_file(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     if std::fs::create_dir_all(parent).is_err() || std::fs::write(&path, bytes).is_err() {
         return Ok(());
     }
-    let mut once = Ledger::load(&path);
+    let mut once = Ledger::load(&path).expect("a readable ledger");
     let records: Vec<Object> = once.records().into_iter().cloned().collect();
     // A ledger that was just loaded from a writable folder saves.
     once.save()
         .unwrap_or_else(|error| panic!("a loaded ledger does not save: {error}"));
     let written = read_back(&path);
-    let mut twice = Ledger::load(&path);
+    let mut twice = Ledger::load(&path).expect("a readable ledger");
     let again: Vec<Object> = twice.records().into_iter().cloned().collect();
     assert_eq!(
         records, again,
@@ -219,7 +219,7 @@ fn ledger_records(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         return Ok(());
     };
     let path = ledger::path(dir.path());
-    let mut ledger = Ledger::load(&path);
+    let mut ledger = Ledger::load(&path).expect("a readable ledger");
     let records = list(u, 6, |u| {
         let mut record = object(u, 2, KEYS)?;
         for key in IDENTITY {
@@ -249,7 +249,7 @@ fn ledger_records(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     ledger
         .save()
         .unwrap_or_else(|error| panic!("a ledger of put records does not save: {error}"));
-    let loaded = Ledger::load(&path);
+    let loaded = Ledger::load(&path).expect("a readable ledger");
     for (identity, record) in &last {
         assert_eq!(
             loaded

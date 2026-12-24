@@ -1,0 +1,194 @@
+//! A file or folder that is there and cannot be read is never taken for one
+//! that is not there (#4682).
+
+#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use opentide_workspace::discover::{self, FolderProblem};
+use opentide_workspace::fs::{DirEntry, EntryKind};
+use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
+
+fn object(name: &str) -> String {
+    format!("name: {name}\nmetadata:\n  uuid: 00000000-0000-4000-8000-00000000000{name}\n")
+}
+
+fn options(root: &str) -> Options {
+    Options {
+        roots: RootOptions {
+            repo: Some(PathBuf::from(root)),
+            cwd: PathBuf::from(root),
+            ..RootOptions::default()
+        },
+    }
+}
+
+/// A tree where `denied` answers "permission denied" to everything.
+struct Denied {
+    inner: MemoryFs,
+    denied: PathBuf,
+}
+
+impl Denied {
+    fn check(&self, path: &Path) -> io::Result<()> {
+        if path == self.denied {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    }
+}
+
+impl FileSystem for Denied {
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.check(path)?;
+        self.inner.read(path)
+    }
+    fn kind(&self, path: &Path) -> io::Result<EntryKind> {
+        self.inner.kind(path)
+    }
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<DirEntry>> {
+        self.check(path)?;
+        self.inner.read_dir(path)
+    }
+    fn resolve(&self, path: &Path) -> PathBuf {
+        self.inner.resolve(path)
+    }
+}
+
+fn denied(path: &str) -> Arc<Denied> {
+    let inner = MemoryFs::new();
+    inner.write("/ws/objects/rules/a.yaml", object("1"));
+    inner.write("/ws/objects/rules/team/b.yaml", object("2"));
+    inner.write("/ws/objects/rules/.hidden/c.yaml", object("3"));
+    Arc::new(Denied {
+        inner,
+        denied: PathBuf::from(path),
+    })
+}
+
+#[test]
+fn a_folder_that_cannot_be_listed_is_a_load_error() {
+    for folder in ["/ws/objects/rules", "/ws/objects/rules/team"] {
+        let workspace = Workspace::open(denied(folder), options("/ws")).unwrap();
+        let errors = &workspace.index().load_errors;
+        assert_eq!(errors.len(), 1, "{folder}: {errors:?}");
+        assert_eq!(errors[0].path, Path::new(folder));
+        assert_eq!(errors[0].family, "rule");
+        let message = errors[0].message();
+        assert!(
+            message.starts_with("Could not read object folder "),
+            "{message}"
+        );
+        assert!(message.contains("permission denied"), "{message}");
+    }
+    // A hidden folder holds no object.
+    let workspace = Workspace::open(denied("/ws/objects/rules/.hidden"), options("/ws")).unwrap();
+    assert!(workspace.index().load_errors.is_empty());
+}
+
+#[test]
+fn a_missing_folder_is_still_no_objects() {
+    let fs = MemoryFs::new();
+    fs.create_dir("/ws/.opentide");
+    assert_eq!(
+        discover::scan(&fs, Path::new("/ws/objects/rules")),
+        Err(FolderProblem::Missing)
+    );
+    assert_eq!(fs.read_if_present(Path::new("/ws/none")).unwrap(), None);
+    assert_eq!(fs.kind_if_present(Path::new("/ws/none/x")).unwrap(), None);
+    let workspace = Workspace::open(Arc::new(fs), options("/ws")).unwrap();
+    assert!(workspace.index().load_errors.is_empty());
+}
+
+#[cfg(unix)]
+mod links {
+    use std::os::unix::fs::symlink;
+
+    use opentide_workspace::Change;
+    use opentide_workspace::OsFs;
+
+    use super::*;
+
+    fn root() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = OsFs.resolve(dir.path());
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        (dir, root)
+    }
+
+    fn open(root: &Path) -> Workspace {
+        Workspace::open(Arc::new(OsFs), options(root.to_str().unwrap())).unwrap()
+    }
+
+    #[test]
+    fn a_link_to_nothing_is_there_and_cannot_be_read() {
+        let (_dir, root) = root();
+        symlink(root.join("gone"), root.join("link")).unwrap();
+        for path in [root.join("link"), root.join("link/under.toml")] {
+            let error = OsFs.read_if_present(&path).unwrap_err();
+            assert!(error.to_string().contains("symbolic link"), "{error}");
+        }
+        assert_eq!(OsFs.read_if_present(&root.join("none")).unwrap(), None);
+        // A link to a file that is there reads as the file.
+        std::fs::write(root.join("gone"), "x").unwrap();
+        assert_eq!(
+            OsFs.read_if_present(&root.join("link")).unwrap().unwrap(),
+            b"x"
+        );
+    }
+
+    #[test]
+    fn an_edit_that_gives_a_link_its_target_loads_as_a_fresh_load_does() {
+        let (_dir, root) = root();
+        std::fs::create_dir(root.join("shared")).unwrap();
+        let target = root.join("shared/rule.yaml");
+        let link = root.join("objects/rules/a.yaml");
+        symlink(&target, &link).unwrap();
+        let mut workspace = open(&root);
+        assert_eq!(workspace.index().load_errors.len(), 1);
+        assert_eq!(workspace.index().rules().count(), 0);
+
+        // Only the target is named: the link is not.
+        std::fs::write(&target, object("1")).unwrap();
+        workspace
+            .invalidate(&[Change::created(target.clone())])
+            .unwrap();
+        assert!(workspace.index().load_errors.is_empty());
+        assert_eq!(workspace.index().rules().count(), 1);
+        assert_eq!(open(&root).index().rules().count(), 1);
+
+        std::fs::remove_file(&target).unwrap();
+        workspace.invalidate(&[Change::deleted(target)]).unwrap();
+        assert_eq!(workspace.index().load_errors.len(), 1);
+        assert_eq!(workspace.index().rules().count(), 0);
+    }
+
+    #[test]
+    fn a_platforms_folder_that_is_a_link_to_nothing_stops_the_load() {
+        let (_dir, root) = root();
+        let configurations = root.join(".opentide/configurations");
+        std::fs::create_dir_all(&configurations).unwrap();
+        symlink(root.join("gone"), configurations.join("platforms")).unwrap();
+        let error = Workspace::open(Arc::new(OsFs), options(root.to_str().unwrap())).unwrap_err();
+        assert!(error.to_string().contains("platforms"), "{error}");
+    }
+
+    /// A state shard or an inflight record that is a link to nothing is named
+    /// as unusable, not read as nothing deployed.
+    #[test]
+    fn a_deployment_record_that_is_a_link_to_nothing_is_unusable() {
+        use opentide_workspace::state::{inflight, shard_bindings_whole};
+        let (_dir, root) = root();
+        let name = "00000000-0000-4000-8000-000000000001.json";
+        let states = root.join(".opentide/states/deployment");
+        let records = root.join(".opentide/inflight/deployment");
+        for folder in [&states, &records] {
+            std::fs::create_dir_all(folder).unwrap();
+            symlink(root.join("gone"), folder.join(name)).unwrap();
+        }
+        assert_eq!(shard_bindings_whole(&OsFs, &root).1, [name]);
+        assert_eq!(inflight::record_bindings(&OsFs, &root).1, [name]);
+    }
+}
