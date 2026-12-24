@@ -2081,6 +2081,16 @@ fn left_by_cleanup(
                 .unraised(),
             )
         }
+        RenameCleanup::Except { name, holder } => (name == old).then(|| {
+            DeployWarning::new(
+                RENAMED_KEPT,
+                format!(
+                    "saved search {old:?} on tenant {tenant:?} is the copy of rule {uuid} that \
+                     {holder} staged, which is open, so it was not deleted: opentide deploy \
+                     retire-staging does once no open change lists it"
+                ),
+            )
+        }),
         RenameCleanup::Nothing { .. } => Some(kept(", which accepts RELEASE")),
         RenameCleanup::NothingShared { shared, .. } => Some(kept(&format!(" ({shared})"))),
         RenameCleanup::Only { names } if names.iter().any(|name| name == old) => None,

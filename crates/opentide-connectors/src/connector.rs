@@ -135,6 +135,15 @@ pub enum RenameCleanup {
         /// The earlier names the run may delete.
         names: Vec<String>,
     },
+    /// Every earlier name but *name*, the copy that an open pull or merge
+    /// request staged: a run that persists state retires the rule, and
+    /// production's saved search has another name (#4794).
+    Except {
+        /// The name the inflight id record binds for *holder*.
+        name: String,
+        /// The open pull or merge request.
+        holder: String,
+    },
     /// As [`RenameCleanup::Nothing`], on a tenant whose backend another
     /// tenant that accepts `RELEASE` reaches, or may reach (deployment-state
     /// 1.45, #4606).
@@ -1004,7 +1013,8 @@ impl DeployError {
         let empty = partial.remote_id.is_none()
             && partial.warnings.is_empty()
             && partial.events.is_empty()
-            && partial.sysdig.is_none();
+            && partial.sysdig.is_none()
+            && partial.sysdig_beside.is_none();
         self.partial = (!empty).then(|| Box::new(partial));
         self
     }

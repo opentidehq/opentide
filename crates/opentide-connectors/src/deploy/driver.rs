@@ -20,6 +20,7 @@ use opentide_workspace::state::sysdig::{OffTenant, SysdigBinding};
 use opentide_workspace::state::{
     inflight_created, inflight_deleted, inflight_joined, inflight_released, inflight_sysdig,
     inflight_sysdig_used, inflight_used, record_created, record_deleted, record_sysdig,
+    settle_joined,
 };
 
 use super::outcome::{Keeps, Plan, RemoteId, RuleOutcome, StateChange, settle};
@@ -47,6 +48,10 @@ pub struct StateTarget<'a> {
     /// recorded"): a create, an adoption and a delete write the record, never
     /// the shard. `None`: the shard, as before.
     pub change: Option<&'a Change>,
+    /// The tenants of the same backend whose inflight id record entries a run
+    /// that persists state counted as its own
+    /// ([`DeployRequest::policies_known`]).
+    pub beside: &'a [String],
 }
 
 /// What applying a [`StateChange`] did.
@@ -260,19 +265,43 @@ pub fn drive(
         Some((binding, ended)) => apply_binding(target, outcome.state(), binding, ended),
         None => apply_state(target, outcome.state()),
     };
+    let effect = effect_or(effect, || settle_known(&outcome, target));
     // The policies it put the shard's rule in, which it cannot record there.
     let beside = (done.and_then(|done| done.sysdig_beside.as_ref()))
         .filter(|_| target.change.is_some())
         .and_then(|binding| {
             inflight_joined(target.fs, target.root, target.uuid, target.tenant, binding).err()
         });
-    let effect = match beside {
-        Some(error) if !matches!(effect, Some(StateEffect::Refused(_))) => {
-            Some(StateEffect::Refused(error))
-        }
-        _ => effect,
-    };
+    let effect = effect_or(effect, || beside);
     Driven { outcome, effect }
+}
+
+/// *effect*, or the refusal *then* gives when *effect* is not one.
+fn effect_or(
+    effect: Option<StateEffect>,
+    then: impl FnOnce() -> Option<StateError>,
+) -> Option<StateEffect> {
+    if matches!(effect, Some(StateEffect::Refused(_))) {
+        return effect;
+    }
+    then().map(StateEffect::Refused).or(effect)
+}
+
+/// Settles what the record says of the policies of the Sysdig rules this run
+/// deployed or ended, once it deployed the rule whole and wrote the shard.
+fn settle_known(outcome: &RuleOutcome, target: &StateTarget<'_>) -> Option<StateError> {
+    let RuleOutcome::Done { done, .. } = outcome else {
+        return None;
+    };
+    let (binding, ended) = done.sysdig.as_ref()?;
+    if target.change.is_some() {
+        return None;
+    }
+    let tenants: Vec<&str> = std::iter::once(target.tenant)
+        .chain(target.beside.iter().map(String::as_str))
+        .collect();
+    let settled = |id: &str| binding.id == id || ended.holds(id);
+    settle_joined(target.fs, target.root, target.uuid, &tenants, &settled).err()
 }
 
 /// Sends *request* for the rule through *deployer*, then [`drive`]s its
@@ -309,6 +338,9 @@ pub struct Prepared {
     /// The pull or merge request whose inflight id record the rule's state
     /// goes to ([`StateTarget::change`]); `None`: the shard.
     pub change: Option<Change>,
+    /// The tenants whose record entries the request counted beside its own
+    /// ([`StateTarget::beside`]).
+    pub beside: Vec<String>,
 }
 
 /// What the host made of one rule before it is sent.
@@ -537,6 +569,7 @@ impl Prepared {
             platform: &self.platform,
             tenant: &self.tenant,
             change: self.change.as_ref(),
+            beside: &self.beside,
         }
     }
 }
@@ -571,6 +604,7 @@ mod tests {
             platform,
             tenant: "lab",
             change: None,
+            beside: &[],
         }
     }
 
@@ -803,6 +837,7 @@ mod tests {
                     platform: "graylog".to_owned(),
                     tenant: "lab".to_owned(),
                     change: None,
+                    beside: Vec::new(),
                 }))),
             }
         }
@@ -1241,6 +1276,37 @@ mod tests {
                 .sysdig_binding("lab"),
             Some(binding("51"))
         );
+    }
+
+    /// #4781: only a run that writes the shard and deployed the rule whole
+    /// settles what the record says of its policies, on its tenant and on the
+    /// ones it counted; what is said of a rule it neither deployed nor ended
+    /// stays.
+    #[test]
+    fn a_whole_production_deploy_settles_the_policies_a_rule_joined() {
+        use opentide_workspace::state::inflight::DeploymentRecord;
+        let entry = |id: &str| serde_json::json!({"id": id, "name": "Rule", "policies": [7]});
+        let left = |deployed: Result<DeployOutcome, DeployError>| {
+            let dir = tempfile::tempdir().unwrap();
+            let mut record = DeploymentRecord::load(&OsFs, dir.path(), UUID).unwrap();
+            for tenant in ["lab", "staging", "other"] {
+                record
+                    .set_joined(tenant, vec![entry("41"), entry("42")])
+                    .unwrap();
+            }
+            record.save(&OsFs).unwrap();
+            let beside = ["staging".to_owned()];
+            let target = StateTarget {
+                beside: &beside,
+                ..target(dir.path(), "sysdig")
+            };
+            drive(deployed, &sysdig_plan(None), &target);
+            let record = DeploymentRecord::load(&OsFs, dir.path(), UUID).unwrap();
+            ["lab", "staging", "other"].map(|tenant| record.joined["sysdig"][tenant].len())
+        };
+        assert_eq!(left(Ok(sysdig_outcome())), [1, 1, 2]);
+        let failed = DeployError::rule(DeployFailure::new("sysdig_policy_failed", "m"));
+        assert_eq!(left(Err(failed.with_partial(sysdig_outcome()))), [2, 2, 2]);
     }
 
     /// A pull request run's state goes to the inflight id record, never the

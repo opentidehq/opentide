@@ -257,10 +257,17 @@ fn tenant(
     server: &wiremock::MockServer,
     setup: &str,
 ) -> (opentide_connectors::Tenant, opentide_connectors::HttpClient) {
+    tenant_at(&server.uri(), setup)
+}
+
+/// The tenant at *url*, its setup's policies *setup* (ids as TOML).
+fn tenant_at(
+    url: &str,
+    setup: &str,
+) -> (opentide_connectors::Tenant, opentide_connectors::HttpClient) {
     let env = opentide_connectors::Environment::from_pairs([(TOKEN.0, TOKEN.1)]);
     let setup: opentide_core::json::Object = toml::from_str(&format!(
-        "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n{setup}",
-        server.uri()
+        "url = \"{url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n{setup}"
     ))
     .unwrap();
     let tenant = opentide_connectors::Tenant::from_setup(
@@ -1054,6 +1061,104 @@ fn a_rule_leaves_every_policy_deployment_state_knows_it_in() {
     let done = through_deployer(&stand, "", request).unwrap();
     assert_eq!(done.sysdig().unwrap().recorded, recorded(&[102]).unwrap());
     assert_eq!(stand.holding(NAME), [102, 104, 105]);
+}
+
+/// A run that cannot write the shard records of the shard's rule only the
+/// policies it put it in: one a person did is production's to adopt, since the
+/// change may close (#4780). Any other run adopts it.
+#[test]
+fn a_pull_request_does_not_record_what_a_person_joined_productions_rule_to() {
+    let request = || {
+        DeployRequest::new(
+            "42",
+            Operation::Update,
+            serde_json::to_vec(&rule_body(NAME, false)).unwrap(),
+        )
+        .with_policies(Some(vec!["102".to_owned(), "103".to_owned()]))
+        .with_recorded(recorded(&[101]))
+    };
+    let kept = || {
+        let warning =
+            opentide_connectors::connector::DeployWarning::new("deployment_state_shard_kept", "");
+        request().keeping_bound(warning)
+    };
+    for (request, policies) in [
+        (request(), &[102, 103][..]),
+        (kept().with_shard_bound("42"), &[103]),
+        // The change's own copy.
+        (kept().with_shard_bound("40"), &[102, 103]),
+    ] {
+        let stand = Stand::new(&[(101, &[NAME]), (102, &[NAME]), (103, &[])]);
+        let done = through_deployer(&stand, "", request).unwrap();
+        assert_eq!(done.sysdig().unwrap().recorded.policies, policies);
+        assert_eq!(stand.holding(NAME), [102, 103]);
+    }
+}
+
+/// The address of a relay to *server* that cuts the end off the answer to
+/// every `PUT`, which *server* has taken by then.
+fn cutting_puts(server: std::net::SocketAddr) -> String {
+    use std::io::{Read as _, Write as _};
+    let relay = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", relay.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in relay.incoming().flatten() {
+            let (mut asked, mut byte) = (Vec::new(), [0]);
+            while !asked.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
+                asked.push(byte[0]);
+            }
+            let head = String::from_utf8(asked).unwrap().to_ascii_lowercase();
+            let length = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: "))
+                .map_or(0, |length| length.parse().unwrap());
+            let mut body = vec![0; length];
+            stream.read_exact(&mut body).unwrap();
+            // The method and the path are compared as they were sent.
+            let (line, headers) = head.split_once("\r\n").unwrap();
+            let line = line.replacen(" http/", " HTTP/", 1);
+            let (method, rest) = line.split_once(' ').unwrap();
+            let method = method.to_ascii_uppercase();
+            let mut up = std::net::TcpStream::connect(server).unwrap();
+            write!(up, "{method} {rest}\r\nconnection: close\r\n{headers}").unwrap();
+            up.write_all(&body).unwrap();
+            let mut answer = Vec::new();
+            up.read_to_end(&mut answer).unwrap();
+            if method == "PUT" {
+                answer.truncate(answer.len() - 5);
+            }
+            stream.write_all(&answer).unwrap();
+        }
+    });
+    url
+}
+
+/// #4783: a join whose answer is cut off after its status may have landed, so
+/// the failed deploy records it, though the deploy did nothing else.
+#[test]
+fn a_join_whose_answer_is_cut_off_is_recorded() {
+    let stand = Stand::new(&[(101, &[])]);
+    let (_rt, server) = stand.serve();
+    let (tenant, http) = tenant_at(&cutting_puts(*server.address()), "");
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let request = DeployRequest::new(
+        "42",
+        Operation::Update,
+        serde_json::to_vec(&rule_body(NAME, false)).unwrap(),
+    )
+    .with_policies(Some(vec!["101".to_owned()]))
+    .with_recorded(recorded(&[]));
+    let platform = sysdig::Sysdig::default();
+    let deployed = block_on(platform.deployer().unwrap().deploy(cx, &request)).unwrap();
+    let error = deployed.unwrap_err();
+    assert_eq!(stand.holding(NAME), [101]);
+    let binding = error.partial.as_deref().unwrap().sysdig().unwrap();
+    assert_eq!(binding.recorded.policies, [101]);
 }
 
 /// A failed deploy's partial carries the binding as far as it may have got.

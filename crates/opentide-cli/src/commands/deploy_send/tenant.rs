@@ -345,6 +345,7 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
             platform: self.platform.to_owned(),
             tenant: self.tenant.to_owned(),
             change,
+            beside: self.sender.sysdig_staging(self.platform, self.tenant),
         })))
     }
 
@@ -544,7 +545,6 @@ impl Sender<'_, '_> {
     /// Empty on any other platform; a file that does not read refused the
     /// rule before.
     fn policies_known(&self, platform: &str, tenant: &str, uuid: &str) -> Vec<(String, Recorded)> {
-        use opentide_compile::backend::{Holds, staging_peers};
         use opentide_workspace::state::{inflight::DeploymentRecord, shard::Shard};
         if platform != opentide_workspace::state::sysdig::PLATFORM {
             return Vec::new();
@@ -560,12 +560,25 @@ impl Sender<'_, '_> {
             return known;
         };
         known.extend(record.sysdig_known(tenant));
-        if record.exists && self.with_planning(|planning| planning.persists()) {
-            let env = |name: &str| self.cx.env.get(name).map(str::to_owned);
-            let peers = staging_peers(self.compile.config, platform, tenant, Holds::Rules, &env);
+        if record.exists {
+            let peers = self.sysdig_staging(platform, tenant);
             known.extend(peers.iter().flat_map(|peer| record.sysdig_known(peer)));
         }
         known
+    }
+
+    /// The tenants of *tenant*'s Sysdig backend that pull requests deploy to,
+    /// whose rules a run that persists state takes over; none in any other run
+    /// and on any other platform.
+    fn sysdig_staging(&self, platform: &str, tenant: &str) -> Vec<String> {
+        use opentide_compile::backend::{Holds, staging_peers};
+        if platform != opentide_workspace::state::sysdig::PLATFORM
+            || !self.with_planning(|planning| planning.persists())
+        {
+            return Vec::new();
+        }
+        let env = |name: &str| self.cx.env.get(name).map(str::to_owned);
+        staging_peers(self.compile.config, platform, tenant, Holds::Rules, &env)
     }
 
     /// The Sysdig tunings another tenant that certainly is of *tenant*'s

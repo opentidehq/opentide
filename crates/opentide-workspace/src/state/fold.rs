@@ -256,6 +256,26 @@ fn without_id(
     })
 }
 
+/// Keeps the policies that the record's binding, `displaced` and `duplicates`
+/// name for the Sysdig rule *id* and the shard, which binds it now, does not (#4780).
+fn keep_listed(
+    record: &mut DeploymentRecord,
+    shard: &Shard,
+    platform: &str,
+    tenant: &str,
+    id: &str,
+) -> Result<(), StateError> {
+    if platform != sysdig::PLATFORM {
+        return Ok(());
+    }
+    for (listed, recorded) in record.sysdig_known(tenant) {
+        if listed == id {
+            record.keep_joined(tenant, (id, &recorded), &shard.sysdig)?;
+        }
+    }
+    Ok(())
+}
+
 /// Drops *id* from the record's `displaced` and `duplicates` on the tenant:
 /// the shard binds it now, and the staging cleanup must not delete it.
 fn release_bound(
@@ -542,6 +562,7 @@ fn into_shard(
         outcome,
         Outcome::Moved | Outcome::Confirmed | Outcome::Displaced(_)
     ) {
+        keep_listed(record, shard, platform, tenant, &id)?;
         release_bound(record, platform, tenant, &id)?;
     }
     record.unbind(platform, tenant);
