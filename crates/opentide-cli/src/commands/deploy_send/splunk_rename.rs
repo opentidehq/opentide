@@ -128,7 +128,7 @@ pub(super) fn decide(
              names no change of its own"
         };
         let staged = if change.is_some() {
-            " The rename is staged by the first run in which this change holds the binding alone."
+            " The rename is staged by the first run in which no other open change holds the binding."
         } else {
             ""
         };

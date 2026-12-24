@@ -992,9 +992,6 @@ mod tests {
         }
     }
 
-    /// [`derived_address`](opentide_compile::derived::derived_address) is what
-    /// each request builder sends, for the compile corpus's rules (Defender's
-    /// is its connector fixture: the corpus holds none).
     /// #4695: sent as an update, a disable of a rule gone from the tenant
     /// would create it again (row 3b).
     #[test]
@@ -1017,6 +1014,9 @@ mod tests {
         }
     }
 
+    /// [`derived_address`](opentide_compile::derived::derived_address) is what
+    /// each request builder sends, for the compile corpus's rules (Defender's
+    /// is its connector fixture: the corpus holds none).
     #[test]
     #[expect(
         clippy::too_many_lines,
