@@ -1004,6 +1004,16 @@ impl Retiring<'_> {
                 return Ok(true);
             }
             for peer in self.guarding(shard, platform, tenant) {
+                // Production deploys the id the shard binds there, which is
+                // not this copy's (`as_reached` would have read it as
+                // *tenant*'s own): #4678. A Sysdig rule is told by its name.
+                if platform != opentide_workspace::state::sysdig::PLATFORM
+                    && shard
+                        .get(platform, &peer.tenant)
+                        .is_some_and(|bound| shard.get(platform, tenant) != Some(bound))
+                {
+                    continue;
+                }
                 if self.deploys(uuid, (platform, &peer.tenant), copy)? {
                     return Ok(true);
                 }

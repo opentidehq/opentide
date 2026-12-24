@@ -399,43 +399,25 @@ fn a_copy_of_a_rule_the_tip_retires_is_deleted_on_a_release_tenant() {
 }
 
 /// #4678: production's copy was deleted by hand, so a pull request's run
-/// created the rule again, under an id the shard does not bind. When the
-/// change closes, production may be adopting that copy, so it is not deleted
-/// yet, nor forgotten: the record lists it, and the next run deletes it, or
-/// drops the entry when the shard binds it by then.
+/// created the rule again, under an id the shard does not bind. Production
+/// does not deploy that id: the copy goes with its change.
 #[test]
-fn a_copy_beside_the_shards_binding_is_listed_then_deleted() {
-    for adopted in [false, true] {
-        let gz = tenant(&[(COPY, UUID)], None);
-        let ws = workspace(
-            "[\"PREVIEW\", \"RELEASE\"]",
-            &gz.server.uri(),
-            &[(UUID, "PRODUCTION")],
-        );
-        write_shard(ws.path(), UUID, "65f000000000000000000001");
-        let record = write_record(ws.path(), UUID, COPY, false, "");
-        commit_tip(ws.path());
-        let report = retire(ws.path(), &closed_41(), &[]);
-        assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
-        assert!(gz.calls().is_empty());
-        let held: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
-        assert_eq!(held["duplicates"]["bitdefender"]["lab"][0], COPY, "{held}");
-        assert_eq!(held["platforms"], serde_json::json!({}), "{held}");
-        if adopted {
-            write_shard(ws.path(), UUID, COPY);
-        }
-        commit_tip(ws.path());
-        let report = retire(ws.path(), &Args::default(), &[]);
-        assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
-        let sent: &[&str] = if adopted {
-            &[]
-        } else {
-            &["getCustomRulesList", "deleteCustomRule"]
-        };
-        assert_eq!(gz.calls(), sent, "adopted: {adopted}");
-        assert!(!record.exists(), "adopted: {adopted}");
-    }
+fn a_copy_beside_the_shards_binding_is_deleted_on_a_release_tenant() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace(
+        "[\"PREVIEW\", \"RELEASE\"]",
+        &gz.server.uri(),
+        &[(UUID, "PRODUCTION")],
+    );
+    write_shard(ws.path(), UUID, "65f000000000000000000001");
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    commit_tip(ws.path());
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(gz.calls(), ["getCustomRulesList", "deleteCustomRule"]);
+    let retired = entries(&report, "staging_retired");
+    assert_eq!(field(&retired[0], "outcome"), "deleted");
+    assert!(!record.exists());
 }
 
 /// An id another record binds is not this record's: left and forgotten,
@@ -1143,8 +1125,8 @@ fn a_merged_copy_of_a_rule_the_tip_does_not_have_is_pruned_on_a_release_tenant()
 /// #4606: the staging copy of `lab`, which takes `PREVIEW` alone, is left
 /// when `production`, a `RELEASE` tenant of the same backend, may deploy it:
 /// the tip deploys the rule there, or the shard binds the id there. It is
-/// deleted when `production` is another backend, or, where the setup does not
-/// tell, once the shard binds production's rule to another id.
+/// deleted when `production` is another backend, or once the shard binds
+/// production's rule to another id (#4678).
 #[test]
 fn a_copy_on_a_backend_production_shares_is_left() {
     const SAME: &str = "$GRAVITYZONE_API_KEY";
@@ -1161,6 +1143,7 @@ fn a_copy_on_a_backend_production_shares_is_left() {
         (UNSET, true, "", "PRODUCTION", Some(named("may reach"))),
         (SAME, true, COPY, "PRODUCTION", elsewhere()),
         (UNSET, true, COPY, "STAGING", elsewhere()),
+        (SAME, true, "cccccccccccccccccccccccc", "PRODUCTION", None),
         (UNSET, true, "cccccccccccccccccccccccc", "PRODUCTION", None),
         (SAME, true, "", "STAGING", None),
         (SAME, false, "", "PRODUCTION", None),

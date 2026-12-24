@@ -1168,10 +1168,10 @@ fn name_in(record: &DeploymentRecord, tenant: &str, id: &str) -> Option<(String,
     Some((old.name, old.tuning))
 }
 
-/// Whether the cleanup moves the rule `id`, the record's binding or the
-/// Sysdig rule that replaces, to `duplicates`: nobody holds it, and the tip
-/// deploys it on a `RELEASE` tenant, a Sysdig one by its name when the shard
-/// binds another (deployment-state 1.39), any other only when it does (1.48).
+/// Whether the cleanup moves the Sysdig rule `id`, the record's binding or
+/// the rule that replaces, to `duplicates`: nobody holds it, and the tip
+/// deploys it on a `RELEASE` tenant, by its name when the shard binds another
+/// (deployment-state 1.39).
 fn moves(
     (record, shard, answers): (&DeploymentRecord, &Shard, &Answers),
     (platform, tenant, id): (&str, &str, &str),
@@ -1179,7 +1179,7 @@ fn moves(
     let own = record.get(platform, tenant) == Some(id);
     let held = if own { Held::Binding } else { Held::Replaced };
     let place = (platform, tenant, id);
-    if derived(platform, id)
+    if platform != sysdig::PLATFORM
         || shard.get(platform, tenant) == Some(id)
         || (own && record.replaces_shards(shard, platform, tenant))
         || lists(record, List::Displaced, place)
@@ -1189,16 +1189,6 @@ fn moves(
         return false;
     }
     let beside = shard.get(platform, tenant).is_some();
-    if platform != sysdig::PLATFORM {
-        let copy = if platform == "harfanglab" {
-            TipCopy::YaraFile
-        } else {
-            TipCopy::Any
-        };
-        return beside
-            && answers.release(platform, tenant) == Some(true)
-            && answers.deploys(platform, tenant, copy) == Some(true);
-    }
     name_in(record, tenant, id).is_some_and(|(name, tuning)| {
         // With no rule of the shard's, any at the tip may be this one.
         let copy = if beside {
@@ -1248,7 +1238,12 @@ fn spares(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &Pl
                 let adopted = file
                     && retirement.held == Held::Duplicate
                     && shard.get(platform, tenant).is_none();
+                // Nor is an id beside another the shard binds, which production
+                // deploys (1.48); Sysdig's are told by name.
+                let beside = platform != sysdig::PLATFORM
+                    && (shard.get(platform, tenant)).is_some_and(|bound| bound != id);
                 let bound = from == Held::Binding
+                    && !beside
                     && !(retirement.held == Held::Binding
                         && record.replaces_shards(shard, platform, tenant));
                 let copy = if file {
@@ -1353,7 +1348,6 @@ fn complete(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &
                         record
                             .sysdig
                             .get(tenant)
-                            .filter(|_| platform == sysdig::PLATFORM)
                             .map(|object| (platform.as_str(), tenant.as_str(), object)),
                     );
                 }

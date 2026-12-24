@@ -406,10 +406,11 @@ fn to_take_back(
 /// not prove the rule a staging copy: production's write-back may be lost
 /// or racing, and its copy carries the same marker), but for a Sysdig
 /// binding that replaces the shard's own rule, since production deploys the
-/// shard's id. For any other Sysdig rule beside the one the shard binds, the
+/// shard's id. Nor, on any platform but Sysdig, for a binding beside another
+/// id the shard binds: production's was deleted by hand, and the change's run
+/// created the rule again (deployment-state 1.48, #4678). For any other Sysdig rule beside the one the shard binds, the
 /// tip must have that rule's name and kind, and the record goes on listing it
-/// ([`list_guarded`]), as it does on every platform that keeps ids for one
-/// beside another the shard binds. A `displaced` or `duplicates` entry, and the rule it
+/// ([`list_guarded`]). A `displaced` or `duplicates` entry, and the rule it
 /// replaces, is not guarded: the entry is the ownership proof, and
 /// production deploys the shard's id, not this one (deployment-state 1.28).
 ///
@@ -447,6 +448,10 @@ fn guarded(
         return (facts.tip_deploys)(platform, tenant, copy);
     }
     if held != Held::Binding && held != Held::Replaced {
+        return Ok(false);
+    }
+    if platform != sysdig::PLATFORM && shard.get(platform, tenant).is_some_and(|bound| bound != id)
+    {
         return Ok(false);
     }
     if held == Held::Binding && platform == sysdig::PLATFORM {
@@ -641,19 +646,13 @@ fn without_staying(
     Ok(retirements)
 }
 
-/// Moves from *retirements* to the `duplicates` of *next* each rule the guard
-/// leaves to production and the shard does not bind: a Sysdig one (the
-/// binding's, or the rule it replaces), and on every other platform that keeps
-/// ids one beside another id the shard binds. Forgotten, a rule production has
-/// not taken, or deploys under another name, would be named nowhere, and a
-/// tuning, which carries no marker, could never be taken. Listed, production
-/// takes it back, or a later cleanup deletes it (deployment-state 1.39). The
-/// rule a moved binding replaces, retired in this run, is listed until it is.
-///
-/// Beside the shard's id, production does not deploy this one: the shard's
-/// was deleted by hand, and the change's run created the rule again. It is
-/// listed rather than deleted, since a production run may just have adopted
-/// it and not have published its shard (deployment-state 1.48, #4678).
+/// Moves from *retirements* to the `duplicates` of *next* each Sysdig rule
+/// the guard leaves to production and the shard does not bind (the binding's,
+/// or the rule it replaces): forgotten, a rule production has not taken, or
+/// deploys under another name, would be named nowhere, and a tuning, which
+/// carries no marker, could never be taken. Listed, production takes it back, or a later cleanup deletes it
+/// (deployment-state 1.39). The rule a moved binding replaces, retired in
+/// this run, is listed until it is.
 fn list_guarded(
     shard: &Shard,
     next: &mut DeploymentRecord,
@@ -661,11 +660,10 @@ fn list_guarded(
 ) -> Result<(), StateError> {
     let guarded = |retirement: &Retirement| {
         let (platform, tenant, id) = at(retirement);
-        let bound = shard.get(platform, tenant);
-        matches!(retirement.held, Held::Binding | Held::Replaced)
+        platform == sysdig::PLATFORM
+            && matches!(retirement.held, Held::Binding | Held::Replaced)
             && retirement.action == Action::Leave(Left::Production)
-            && bound != Some(id)
-            && (platform == sysdig::PLATFORM || (bound.is_some() && !derived(next, platform, id)))
+            && shard.get(platform, tenant) != Some(id)
     };
     let (moved, rest): (Vec<_>, Vec<_>) = retirements.drain(..).partition(guarded);
     for retirement in &moved {
