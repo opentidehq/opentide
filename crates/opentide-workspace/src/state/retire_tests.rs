@@ -497,6 +497,41 @@ fn joined_policies_stay_while_the_shard_binds_their_rule() {
     }
 }
 
+/// Where two tenants are one backend, a closed change's binding of the rule
+/// the shard binds on the other goes, and what it alone knew of the rule's
+/// policies stays, on its own tenant, until production settles it (#4780).
+#[test]
+fn a_closed_changes_binding_of_production_s_rule_leaves_its_policies_known() {
+    let entry = |policies: &[i64]| json!({"id": "42", "name": "A", "policies": policies});
+    let of = |policies: &[i64]| SysdigBinding::new("42", Recorded::new("A", policies));
+    // Beside what the shard names, and joined to what was known already.
+    for (shards, before, left) in [
+        (Some(&[7][..]), &[][..], Some(entry(&[8]))),
+        (Some(&[7]), &[9], Some(entry(&[8, 9]))),
+        (Some(&[7, 8]), &[], None),
+        (None, &[9], None),
+    ] {
+        let mut record = record();
+        record.bind_sysdig(T, &of(&[7, 8]), change(7)).unwrap();
+        if !before.is_empty() {
+            record.set_joined(T, vec![entry(before)]).unwrap();
+        }
+        let mut shard = shard();
+        if let Some(policies) = shards {
+            shard.set_sysdig("prod", &of(policies)).unwrap();
+        }
+        let given = Given {
+            owned_elsewhere: true,
+            ..Given::default()
+        };
+        let plan = planned(&record, &shard, &given);
+        let settled = settle(&plan, &[Outcome::Left]).unwrap();
+        assert_eq!(settled.get(sysdig::PLATFORM, T), None);
+        let joined = settled.joined.get(sysdig::PLATFORM).map(|held| &held[T]);
+        assert_eq!(joined, left.map(|entry| vec![entry]).as_ref(), "{shards:?}");
+    }
+}
+
 /// A rule the shard binds stays under `duplicates` only while the record
 /// binds another, which tells the fold that binding is the older one: not
 /// with none, nor with one this plan retires.

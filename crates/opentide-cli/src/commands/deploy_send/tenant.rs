@@ -940,25 +940,25 @@ mod tests {
             ids.dedup();
             ids
         };
-        for staging in [true, false] {
-            let bound = bound_on(ws.path(), "sysdig", "lab", (staging, false));
-            assert_eq!(bound.unknown, None);
-            assert_eq!(bound.retiring_ids(), ["43", "44", "45", "46", "47"]);
-            assert_eq!(others(&bound, ONE), ["44", "45", "46", "47"]);
-            assert_eq!(others(&bound, TWO), ["43", "44", "45", "47"]);
-            assert_eq!(bound.own_displaced(ONE), []);
-        }
-        // A run that persists state takes its own displaced rule too, by its
-        // name whatever its marker.
-        let bound = bound_on(ws.path(), "sysdig", "lab", (false, true));
+        let bound = bound_on(ws.path(), "sysdig", "lab", (false, false));
+        assert_eq!(bound.unknown, None);
         assert_eq!(bound.retiring_ids(), ["43", "44", "45", "46", "47"]);
-        assert_eq!(others(&bound, ONE), ["44", "46", "47"]);
-        assert_eq!(others(&bound, TWO), ["43", "44", "45"]);
-        let displaced =
-            |id: &str| vec![(id.to_owned(), super::Recorded::new(format!("N{id}"), []))];
-        assert_eq!(bound.own_displaced(ONE), displaced("45"));
-        assert_eq!(bound.own_displaced(TWO), displaced("47"));
-        assert_eq!(bound.own_tunings(ONE, false), []);
+        assert_eq!(others(&bound, ONE), ["44", "45", "46", "47"]);
+        assert_eq!(others(&bound, TWO), ["43", "44", "45", "47"]);
+        assert_eq!(bound.own_displaced(ONE), []);
+        // A run that writes the shard, or the record (#4785), takes its own
+        // displaced rule too, by its name whatever its marker.
+        for (staging, persists) in [(false, true), (true, false)] {
+            let bound = bound_on(ws.path(), "sysdig", "lab", (staging, persists));
+            assert_eq!(bound.retiring_ids(), ["43", "44", "45", "46", "47"]);
+            assert_eq!(others(&bound, ONE), ["44", "46", "47"]);
+            assert_eq!(others(&bound, TWO), ["43", "44", "45"]);
+            let displaced =
+                |id: &str| vec![(id.to_owned(), super::Recorded::new(format!("N{id}"), []))];
+            assert_eq!(bound.own_displaced(ONE), displaced("45"));
+            assert_eq!(bound.own_displaced(TWO), displaced("47"));
+            assert_eq!(bound.own_tunings(ONE, false), []);
+        }
         record(ONE, Some("48"), &["43", "44"], "45");
         let bound = bound_on(ws.path(), "sysdig", "lab", (false, false));
         assert_eq!(others(&bound, ONE), ["44", "45", "46", "47"]);
@@ -969,7 +969,10 @@ mod tests {
         std::fs::write(&path, text.replace("N48", "N43")).unwrap();
         for staging in [true, false] {
             let bound = bound_on(ws.path(), "sysdig", "lab", (staging, false));
-            assert_eq!(others(&bound, ONE), bound.retiring_ids());
+            let mut left = bound.retiring_ids();
+            // The displaced one, which has another name, is still taken back.
+            left.retain(|id| !staging || *id != "45");
+            assert_eq!(others(&bound, ONE), left);
         }
         // Listed as tunings, they are named: by their own rule's record only.
         std::fs::write(
@@ -1005,7 +1008,9 @@ mod tests {
             assert_eq!(bound.unknown, None);
             assert_eq!(bound.retiring_ids(), ["43", "45", "46", "47"]);
             assert_eq!(bound.tunings, ["44"]);
-            assert_eq!(bound.own_tunings(ONE, false), []);
+            let own = [("45".to_owned(), "N45".to_owned())];
+            let taken = if staging { &own[..] } else { &[] };
+            assert_eq!(bound.own_tunings(ONE, false), taken);
         }
     }
 

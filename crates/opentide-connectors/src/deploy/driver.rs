@@ -1300,7 +1300,7 @@ mod tests {
                 beside: &beside,
                 ..target(dir.path(), "sysdig")
             };
-            drive(deployed, &sysdig_plan(None), &target);
+            let _ = drive(deployed, &sysdig_plan(None), &target);
             let record = DeploymentRecord::load(&OsFs, dir.path(), UUID).unwrap();
             ["lab", "staging", "other"].map(|tenant| record.joined["sysdig"][tenant].len())
         };
