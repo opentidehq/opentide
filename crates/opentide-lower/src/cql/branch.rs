@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
 use opentide_cql::ast;
+use opentide_cql::catalog::Function;
 use opentide_parse::ast::AstNode;
 
 use crate::form::{Constant, Op, Plan, Predicate, Term, Why};
@@ -37,15 +38,17 @@ const KEEPS_ROWS: [&str; 9] = [
     "asn",
 ];
 
-/// Filters this crate does not lower, which a branch still picks its rows by.
-const UNREAD_FILTERS: [&str; 2] = ["array:contains", "array:regex"];
-
 /// A branch: which rows it takes, and what it then does.
 struct Branch {
     when: Predicate,
     extracts: Vec<(String, Term)>,
     steps: Vec<ast::Step>,
     at: ByteSpan,
+}
+
+/// Whether a function only leaves rows out.
+pub(super) fn is_filter(of: &Function) -> bool {
+    of.kind.iter().any(|k| k == "filter")
 }
 
 impl Lowerer<'_> {
@@ -78,7 +81,9 @@ impl Lowerer<'_> {
                 ast::Step::FunctionCall(_) | ast::Step::FieldShorthand(_) => {
                     let call = self.branch_call(&step)?;
                     let cond = self.call_test(&call, cols).or_else(|| {
-                        UNREAD_FILTERS.contains(&call.name.as_str()).then(|| {
+                        // A filter that is not lowered still picks its rows.
+                        let filter = call.function.is_some_and(is_filter);
+                        filter.then(|| {
                             Cond::of(self.boxed_test(call.at, &call.name, Why::Unsupported))
                         })
                     });

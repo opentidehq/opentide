@@ -7,7 +7,7 @@ use opentide_cql::ast;
 use opentide_parse::ast::AstNode;
 
 use crate::form::{Choice, From, Keys, Limit, Order, Term, Why};
-use crate::words::{Dir, DropKeep, Maps, Place};
+use crate::words::{Dir, Place};
 
 use super::args::{Arg, Call};
 use super::expr::Ty;
@@ -202,26 +202,6 @@ impl Lowerer<'_> {
             flow.cols.set(&name, numeric && ty == Ty::Num);
             self.node(flow, at, |plan| plan.map(vec![(name, term)]));
         }
-    }
-
-    /// `split()` of a list an earlier `splitString()` made.
-    pub(super) fn split(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let field = call
-            .literal(self.query, "field")
-            .unwrap_or_else(|| "_events".to_owned());
-        // `split()` also adds `_index`, which `expand` does not.
-        if !call.only(&["field"])
-            || !flow.cols.lists.contains(&field)
-            || self.query.contains("_index")
-        {
-            return self.box_call(call, flow, at);
-        }
-        flow.cols.lists.remove(&field);
-        flow.cols.changed = true;
-        let column = vec![(field.clone(), field)];
-        self.node(flow, at, |plan| {
-            plan.expand(column, DropKeep::Drop, DropKeep::Drop, Maps::One)
-        });
     }
 
     /// `splitString()` without `index`: a list, which `split()` may take apart.

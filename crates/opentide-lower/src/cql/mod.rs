@@ -8,6 +8,7 @@
 //! makes is checked by `crate::seal`
 
 mod args;
+mod array;
 mod branch;
 mod call;
 mod expr;
@@ -90,6 +91,7 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
         depth: 0,
         tables: BTreeMap::new(),
         names: 0,
+        arrays: false,
     };
     outline(&mut of.s, &tree);
     let mut flow = Flow::new(Plan::source(&[SOURCE.to_owned()]));
@@ -224,6 +226,8 @@ struct Lowerer<'q> {
     tables: BTreeMap<String, join::Table>,
     /// How many names were made up.
     names: usize,
+    /// Whether the module says how many elements of an array it reads.
+    arrays: bool,
 }
 
 /// Where the event a row was made from is: a free-text search reads no field

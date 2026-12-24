@@ -188,25 +188,6 @@ impl Lowerer<'_> {
         self.node(flow, at, |plan| plan.filter(not));
     }
 
-    /// The filters of a `{ ... }` that has nothing else.
-    fn clause(
-        &mut self,
-        pipeline: &ast::Pipeline,
-        flow: &Flow,
-    ) -> Option<Vec<(Predicate, ByteSpan)>> {
-        pipeline
-            .steps()
-            .map(|step| match step {
-                ast::Step::Filter(filter) => {
-                    let at = super::text::span(super::filter::unparen(filter.clone()).syntax());
-                    let cond = self.condition(&filter, &flow.cols);
-                    cond.extracts.is_empty().then_some((cond.test, at))
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
     /// `selfJoinFilter()`: the events whose key has, for each clause, an event
     /// that meets it.
     pub(super) fn self_join_filter(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
@@ -224,7 +205,7 @@ impl Lowerer<'_> {
         };
         let Some(clauses) = pipelines
             .iter()
-            .map(|p| self.clause(p, flow))
+            .map(|p| self.filters(p, &flow.cols))
             .collect::<Option<Vec<_>>>()
         else {
             return self.box_call(call, flow, at);

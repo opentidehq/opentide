@@ -70,6 +70,8 @@ impl Lowerer<'_> {
                 let of = call.literal(self.query, "duration")?;
                 (self.constant_millis(&of, call.at)?, Ty::Num)
             }
+            "array:length" => self.array_length(call, cols)?,
+            "concatArray" => self.concat_array(call, cols)?,
             "formatTime" => self.format_time(call, cols)?,
             "parseTimestamp" => self.parse_timestamp(call, cols)?,
             "splitString" => self.split_part(call, cols)?,

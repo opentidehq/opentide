@@ -160,3 +160,7 @@ reason = "No page says what stdDev() gives for one value."
 [[open]]
 name = "parse_int_sign"
 reason = "The page says that the conversion is always unsigned, and not what a text with a minus gives."
+
+[[open]]
+name = "split_empty"
+reason = "Whether split() keeps an event that does not have the array is not said."

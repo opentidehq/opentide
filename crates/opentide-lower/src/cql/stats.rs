@@ -32,7 +32,7 @@ const SERIES: u32 = 10;
 
 /// The aggregates of one grouping.
 #[derive(Default)]
-struct Folds {
+pub(super) struct Folds {
     aggs: Vec<Aggregate>,
     /// Columns made from the aggregates.
     after: Vec<(String, Term)>,
@@ -163,6 +163,11 @@ impl Lowerer<'_> {
         }
         self.items(function, &from, folds, true)?;
         Some(limit)
+    }
+
+    /// The aggregates a `function=` asks for, over rows with these columns.
+    pub(super) fn folded(&mut self, of: &Arg, cols: &Columns, folds: &mut Folds) -> Option<()> {
+        self.items(of, &Source { cols, only: None }, folds, false)
     }
 
     /// The aggregates a `function=` asks for.
@@ -569,7 +574,7 @@ impl Lowerer<'_> {
 
     /// The grouping node, what is made from its aggregates, and the columns
     /// there are after it.
-    fn grouped(
+    pub(super) fn grouped(
         &mut self,
         flow: &mut Flow,
         at: ByteSpan,

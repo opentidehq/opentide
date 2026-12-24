@@ -4,6 +4,7 @@
 //! Verus: out of scope (rule 4): it is driven from `rowan` trees
 
 use opentide_core::ByteSpan;
+use opentide_cql::catalog::Function;
 use opentide_cql::{SyntaxKind, ast};
 use opentide_mir::Kind;
 use opentide_parse::ast::AstNode;
@@ -108,6 +109,8 @@ impl Lowerer<'_> {
             "default" => self.default_value(call, flow, at),
             "split" => self.split(call, flow, at),
             "splitString" if call.get("index").is_none() => self.split_list(call, flow, at),
+            "array:filter" | "array:append" => self.array_step(call, flow, at),
+            "array:reduceAll" => self.reduce_all(call, flow, at),
             "createEvents" => self.create_events(call, flow, at),
             "dropEvent" => self.drop_event(call, flow, at),
             "eval" => self.eval(call, flow, at),
@@ -205,6 +208,7 @@ impl Lowerer<'_> {
                 Argument::Named(name.clone(), term)
             });
         }
+        self.implied(call, cols, &mut args);
         match self.profile.row("function", &call.name).map(|r| &r.lowers) {
             Some(Lowers::Box(signature)) if why != Why::Unresolved => {
                 Signature::of(signature, &call.name, args)
@@ -213,12 +217,82 @@ impl Lowerer<'_> {
         }
     }
 
+    /// The field a call reads though it does not name it: `ip` of
+    /// `ipLocation()`. Its answer hangs on it as on an argument.
+    fn implied(&self, call: &Call, cols: &Columns, args: &mut Vec<Argument>) {
+        let parameter = call
+            .function
+            .and_then(Function::unnamed_parameter)
+            .filter(|p| p.ty == "field" && call.get(&p.name).is_none());
+        if let Some((name, field)) = parameter.and_then(|p| Some((&p.name, p.default.as_ref()?))) {
+            let read = self.read(field, cols, call.at).0;
+            args.push(Argument::Named(name.clone(), read));
+        }
+        // A key the event has already keeps its value, unless told.
+        if call.name == "kvParse" && call.flag(self.query, "override", false) != Some(true) {
+            args.push(Argument::Row);
+        }
+    }
+
+    /// What is known of the rows a call gives, and the columns it sets.
+    fn shape(&self, call: &Call) -> (BoxRows, Option<Vec<String>>) {
+        let Some(function) = call.function else {
+            return (BoxRows::Any, None);
+        };
+        let kind = |of: &str| function.kind.iter().any(|k| k == of);
+        let under = |names: &[&str]| {
+            let prefix = match call.get("as").or_else(|| call.get("field")) {
+                Some(prefix) => prefix.literal(self.query)?,
+                None => "ip".to_owned(),
+            };
+            Some(names.iter().map(|n| format!("{prefix}.{n}")).collect())
+        };
+        match call.name.as_str() {
+            "ipLocation" => (
+                BoxRows::Each,
+                under(&["country", "city", "lat", "lon", "state"]),
+            ),
+            "asn" => (BoxRows::Each, under(&["asn", "org"])),
+            "ioc:lookup" => match call.flag(self.query, "strict", false) {
+                Some(false) => (BoxRows::Each, None),
+                _ => (BoxRows::Some, None),
+            },
+            // These make rows, take columns away, or are not of the pipeline's rows.
+            "copyEvent" | "split" | "join" | "match" | "matchAsArray" | "regex" | "beta:param"
+            | "beta:repeating" | "drop" | "rename" | "select" | "array:drop" | "array:rename"
+            | "defineTable" | "remoteTable" | "setTimeInterval" => (BoxRows::Any, None),
+            _ if function.aggregate => (BoxRows::Any, None),
+            _ if kind("filter") => (BoxRows::Some, Some(Vec::new())),
+            // Both write more than one field.
+            "eventInternals" | "math:spherical2cartesian" => (BoxRows::Each, None),
+            _ if kind("field-computation") => (
+                BoxRows::Each,
+                call.output(self.query).map(|column| vec![column]),
+            ),
+            _ if kind("transformation") => (BoxRows::Each, None),
+            _ => (BoxRows::Any, None),
+        }
+    }
+
     /// A stage that is a box of a call.
     pub(super) fn box_call(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let of = self.signature_box(call, Why::Unsupported, &flow.cols);
-        let aggregate = call.function.is_some_and(|f| f.aggregate);
-        self.boxed_step(flow, at, of, BoxRows::Any);
-        flow.aggregated |= aggregate;
+        let (rows, sets) = self.shape(call);
+        if matches!(rows, BoxRows::Any) {
+            self.boxed_step(flow, at, of, rows);
+        } else {
+            for column in sets.iter().flatten() {
+                flow.cols.set(column, false);
+            }
+            self.node(flow, at, |plan| {
+                let plan = Plan::boxed(of, vec![plan], rows);
+                match sets {
+                    Some(sets) => plan.sets(sets),
+                    None => plan,
+                }
+            });
+        }
+        flow.aggregated |= call.function.is_some_and(|f| f.aggregate);
     }
 
     /// A call as a value, or its box.
@@ -263,6 +337,9 @@ impl Lowerer<'_> {
                 Cond::of(self.text_test(call, cols)?)
             }
             "regex" => self.regex_call(call, cols)?,
+            "array:contains" | "array:regex" | "array:exists" => {
+                Cond::of(self.array_test(call, cols)?)
+            }
             _ => return None,
         };
         let extracts = test.extracts;

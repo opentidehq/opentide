@@ -21,14 +21,14 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-appenda
 [[row]]
 of = "function"
 names = ["array:append"]
-box = { why = "unsupported" }
+code = "the elements up to the first gap, then those of the values that are there"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-append.html"
 
 [[row]]
 of = "function"
 names = ["array:contains"]
-box = { why = "unsupported" }
+code = "whether an element equals the text exactly; an array ends at its first gap, and the module reads its first 16 elements"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-contains.html"
 
@@ -56,14 +56,14 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-array-e
 [[row]]
 of = "function"
 names = ["array:exists"]
-box = { why = "unsupported" }
+code = "whether an element, by the name `var`, passes the pipeline of filters; without `var` a box"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-exists.html"
 
 [[row]]
 of = "function"
 names = ["array:filter"]
-box = { why = "unsupported" }
+code = "a list of the elements that pass the filters, in their order"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-filter.html"
 
@@ -77,14 +77,14 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-array-i
 [[row]]
 of = "function"
 names = ["array:length"]
-box = { why = "unsupported" }
+code = "the number of elements before the first gap, 0 for no array"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-length.html"
 
 [[row]]
 of = "function"
 names = ["array:reduceAll"]
-box = { why = "unsupported" }
+code = "a row for each element of every event, then the aggregates; a groupBy() or tail() in it is a box"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-reduceall.html"
 
@@ -105,7 +105,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-array-r
 [[row]]
 of = "function"
 names = ["array:regex"]
-box = { why = "unsupported" }
+code = "whether an element matches the expression"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-regex.html"
 
@@ -245,7 +245,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-concat.
 [[row]]
 of = "function"
 names = ["concatArray"]
-box = { why = "unsupported" }
+code = "the elements from one index to another joined by the separator, and nothing where the first is missing"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-concatarray.html"
 
@@ -1085,7 +1085,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-sort.ht
 [[row]]
 of = "function"
 names = ["split"]
-code = "a row for each element of the array"
+code = "a row for each element, with its place in `_index`; an array of objects, or `strip=true`, is a box"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-split.html"
 

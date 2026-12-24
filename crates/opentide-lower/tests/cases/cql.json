@@ -7914,5 +7914,506 @@
     "t": "main"
    }
   ]
+ },
+ {
+  "name": "array:contains looks at each element up to the first gap",
+  "query": "array:contains(\"x[]\", value=\"b\")",
+  "covers": [
+   "function::array:contains"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-contains.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "a",
+     "x[1]": "b"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "B",
+     "x[2]": "b"
+    }
+   },
+   {
+    "fields": {
+     "y": "b"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "5"
+    }
+   },
+   {
+    "fields": {
+     "x": "b"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "array:contains negated keeps the events without the array",
+  "query": "!array:contains(array=\"`x`[]\", value=\"b\")",
+  "covers": [
+   "function::array:contains"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-contains.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "a",
+     "x[1]": "b"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "B",
+     "x[2]": "b"
+    }
+   },
+   {
+    "fields": {
+     "y": "b"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "5"
+    }
+   },
+   {
+    "fields": {
+     "x": "b"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c",
+   "d",
+   "e"
+  ]
+ },
+ {
+  "name": "array:contains compares texts",
+  "query": "array:contains(\"x[]\", value=5)",
+  "covers": [
+   "function::array:contains"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-contains.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "a",
+     "x[1]": "b"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "B",
+     "x[2]": "b"
+    }
+   },
+   {
+    "fields": {
+     "y": "b"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "5"
+    }
+   },
+   {
+    "fields": {
+     "x": "b"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "5.0"
+    }
+   }
+  ],
+  "ids": [
+   "d"
+  ]
+ },
+ {
+  "name": "array:regex",
+  "query": "array:regex(\"x[]\", regex=\"^b\", flags=i)",
+  "covers": [
+   "function::array:regex"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-regex.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "a",
+     "x[1]": "b"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "B",
+     "x[2]": "b"
+    }
+   },
+   {
+    "fields": {
+     "y": "b"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "5"
+    }
+   },
+   {
+    "fields": {
+     "x": "b"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "array:exists over a pipeline",
+  "query": "array:exists(array=\"x[]\", var=v, condition={v>3 | v != 5 | !in(v, values=[\"7\"])})",
+  "covers": [
+   "function::array:exists"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-exists.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "5",
+     "x[1]": "4"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "5"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "1",
+     "x[1]": "7"
+    }
+   },
+   {
+    "fields": {
+     "v": "4"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "array:exists with a function and another field",
+  "query": "array:exists(array=\"x[]\", var=v, condition=text:contains(string=v, substring=y))",
+  "covers": [
+   "function::array:exists"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-exists.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "ab",
+     "y": "b"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "ab",
+     "y": "c"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "array:length stops at a gap",
+  "query": "array:length(\"x[]\")",
+  "covers": [
+   "function::array:length"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-length.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "a",
+     "x[1]": "b"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "B",
+     "x[2]": "b"
+    }
+   },
+   {
+    "fields": {
+     "y": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x[0]": "a",
+    "x[1]": "b",
+    "_length": 2
+   },
+   {
+    "x[0]": "B",
+    "x[2]": "b",
+    "_length": 1
+   },
+   {
+    "y": "b",
+    "_length": 0
+   }
+  ]
+ },
+ {
+  "name": "array:filter keeps the order",
+  "query": "array:filter(array=\"x[]\", function={v=/^b/}, var=v, asArray=\"z[]\") | concatArray(\"z\", separator=\"-\", as=w) | w=*  | n := z[1] | drop(z)",
+  "covers": [
+   "function::array:filter"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-filter.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "b1",
+     "x[1]": "a",
+     "x[2]": "b0"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "a"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x[0]": "b1",
+    "x[1]": "a",
+    "x[2]": "b0",
+    "w": "b1-b0",
+    "n": "b0"
+   }
+  ]
+ },
+ {
+  "name": "array:append starts at the first gap and skips what is missing",
+  "query": "array:append(\"a[]\", values=[\"x\", none, \"y\"]) | concatArray(a, separator=\",\", as=w) | w=*",
+  "covers": [
+   "function::array:append"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-append.html",
+  "events": [
+   {
+    "fields": {
+     "a[0]": "foo",
+     "a[1]": "bar",
+     "a[3]": "baz"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "array:append makes an array",
+  "query": "array:append(\"a[]\", values=[\"x\", none, \"y\"]) | concatArray(a, separator=\",\", as=w) | drop(a)",
+  "covers": [
+   "function::array:append"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-append.html",
+  "events": [
+   {
+    "fields": {
+     "b": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "b": "1",
+    "w": "x,y"
+   }
+  ]
+ },
+ {
+  "name": "concatArray stops at a gap",
+  "query": "concatArray(a, separator=\"|\", prefix=\"<\", suffix=\">\")",
+  "covers": [
+   "function::concatArray"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-concatarray.html",
+  "events": [
+   {
+    "fields": {
+     "a[0]": "1",
+     "a[1]": "2",
+     "a[3]": "4"
+    }
+   },
+   {
+    "fields": {
+     "a[1]": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a[0]": "1",
+    "a[1]": "2",
+    "a[3]": "4",
+    "_concatArray": "<1|2>"
+   },
+   {
+    "a[1]": "2"
+   }
+  ]
+ },
+ {
+  "name": "concatArray from one index to another",
+  "query": "concatArray(a, from=1, to=2, as=w)",
+  "covers": [
+   "function::concatArray"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-concatarray.html",
+  "events": [
+   {
+    "fields": {
+     "a[0]": "1",
+     "a[1]": "2",
+     "a[2]": "3",
+     "a[3]": "4"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a[0]": "1",
+    "a[1]": "2",
+    "a[2]": "3",
+    "a[3]": "4",
+    "w": "23"
+   }
+  ]
+ },
+ {
+  "name": "split gives an event for each element",
+  "query": "split(a) | i := @id | select([a, _index, i, k])",
+  "covers": [
+   "function::split"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [
+   {
+    "fields": {
+     "a[0]": "1",
+     "a[1]": "2",
+     "a[2]": "3",
+     "k": "z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "1",
+    "_index": 0,
+    "i": "a__0",
+    "k": "z"
+   },
+   {
+    "a": "2",
+    "_index": 1,
+    "i": "a__1",
+    "k": "z"
+   },
+   {
+    "a": "3",
+    "_index": 2,
+    "i": "a__2",
+    "k": "z"
+   }
+  ]
+ },
+ {
+  "name": "array:reduceAll folds every element of every event",
+  "query": "array:reduceAll(\"a[]\", function=avg(x), var=x)",
+  "covers": [
+   "function::array:reduceAll"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-reduceall.html",
+  "events": [
+   {
+    "fields": {
+     "a[0]": "1",
+     "a[1]": "4",
+     "a[2]": "2"
+    }
+   },
+   {
+    "fields": {
+     "a[0]": "3",
+     "a[1]": "5",
+     "a[2]": "2"
+    }
+   },
+   {
+    "fields": {
+     "a[0]": "5",
+     "a[1]": "2",
+     "a[2]": "3"
+    }
+   },
+   {
+    "fields": {
+     "x": "100"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_avg": 3.0
+   }
+  ]
  }
 ]
