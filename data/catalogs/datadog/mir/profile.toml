@@ -6,7 +6,7 @@ language = "datadog"
 
 [[answer]]
 to = 'letter case'
-says = 'Attribute values compare with their case. Tags and reserved attributes are taken to as well, as was measured of one: `source:OTPROBE` did not find `otprobe`. Free text and `*:` ignore case; beyond the ASCII letters that is open.'
+says = 'Attribute values compare with their case, and so do reserved attributes: `source:OTPROBE` did not find `otprobe` when it was asked. The page says it of attributes and not of tags, so the case of the value of a tag is open, and so is that of a key that the query writes with a capital. Free text and `*:` ignore case; beyond the ASCII letters that is open.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -24,7 +24,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[answer]]
 to = 'conversion'
-says = "An attribute's value is compared as text, so 200 matches `200`. Comparisons and ranges compare numbers; whether a text is read as one depends on the facet, which is open."
+says = "An attribute's value is compared as text, so 200 matches `200`. Comparisons and ranges compare numbers. What they make of a value that is a text depends on the facet, and is open."
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/facets/'
 
@@ -60,17 +60,17 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[answer]]
 to = 'fields'
-says = "`@a.b` is an attribute, read into maps at the dots. A bare key is a reserved attribute or a tag. `tags` is the list of an event's tags. `#name` is a calculated field. Free text reads `message`, `@title`, `@error.message` and `@error.stack`; `*:` reads every value. A template variable (`$x`, `{{x}}`) is not expanded: opentide sends the query as written."
+says = "`@a.b` is an attribute, read into maps at the dots. A bare key is a reserved attribute or a tag. `tags` is the list of an event's tags. `#name` is a calculated field. Free text reads `message`, `@title`, `@error.message` and `@error.stack`; `*:` reads every value: the page says every attribute and the message, and does not say whether tags are among them, which a module cannot leave open; here they are. A template variable (`$x`, `{{x}}`) is not expanded: opentide sends the query as written."
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[open]]
 name = 'facet_type'
-reason = 'Datadog compares numbers where the attribute is a numeric facet or measure. Whether a value that is a text is read as a number then depends on the facet, which the query does not say.'
+reason = 'A number compares as a number. A value that is a text may be read as a number, match nothing, or compare as a text, as in the open source of Datadog for Observability Pipelines (vectordotdev/vrl, src/stdlib/match_datadog_query.rs): the facet decides, which the query does not say.'
 
 [[open]]
 name = 'facet_unit'
-reason = 'A number written with a time unit is converted to the unit of the measure, which the query does not say.'
+reason = 'A number written with a time unit is converted to the unit of the measure, one of the eight units of time, or matches nothing where the field has no such measure. The query does not say which.'
 
 [[open]]
 name = 'range_of_text'
@@ -98,7 +98,19 @@ reason = '`**` matches across words. Nothing says whether what it matches starts
 
 [[open]]
 name = 'wildcard_separators'
-reason = 'A wildcard term that holds a separator of words: nothing says whether it matches within one word or across the message.'
+reason = 'A wildcard term that holds a separator of words may be a pattern of one word, which then finds nothing, or be cut into words that follow each other, as the page says of a query, or match across the message.'
+
+[[open]]
+name = 'tag_case'
+reason = 'The page says that searches of attributes are case-sensitive, and does not say it of tags.'
+
+[[open]]
+name = 'tag_key_case'
+reason = 'Datadog writes some tags in lower case. Nothing says whether a key with a capital in a query finds one.'
+
+[[open]]
+name = 'glued_quotes'
+reason = 'Quotes that touch the text before them are in the pages of Observability Pipelines (`tags:service\:"web-store"` finds the tag `service:web-store`), and in none of the log search syntax: they may group the text, or be characters of it, which in free text separate words.'
 
 [[open]]
 name = 'question_mark'
@@ -196,7 +208,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/calculated_fields/'
 [[row]]
 of = 'syntax'
 names = ['tag_key']
-code = 'The column of the tag or the reserved attribute, any of its values.'
+code = 'The column of the tag or the reserved attribute, any of its values. The letter case of a tag is open.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/getting_started/tagging/'
 
@@ -245,7 +257,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'syntax'
 names = ['term']
-code = 'A value of a field, or free text where no field is written.'
+code = 'A value of a field, or free text where no field is written. Quotes glued to it are open.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -308,7 +320,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'value'
 names = ['duration']
-code = "A number with a time unit: in a rule it matches nothing; in a search the unit is the measure's."
+code = "A number with a time unit: in a rule it matches nothing; in a search it is converted to the unit of the measure, which is open."
 status = 'measured'
 source = 'crates/testdata/oracles/datadog/expected.tsv'
 
@@ -329,14 +341,14 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'text'
 names = ['words']
-test = '{"test":{"call":"list_concat","args":[{"field":"message"},{"field":"@title"},{"field":"@error.message"},{"field":"@error.stack"}]},"op":"word","values":[{"arg":0}],"case":"simple","tokenizer":"uax29","part":"phrase","missing":false}'
+test = '{"test":{"call":"list_concat","args":[{"field":"message"},{"field":"@title"},{"field":"@error.message"},{"field":"@error.stack"}]},"op":"word","values":[{"arg":0}],"as":"string","case":"simple","tokenizer":"uax29","part":"phrase","missing":false}'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'text'
 names = ['all_attributes']
-test = '{"test":{"row":"values"},"op":"word","values":[{"arg":0}],"case":"simple","tokenizer":"uax29","part":"phrase","missing":false}'
+test = '{"test":{"row":"values"},"op":"word","values":[{"arg":0}],"as":"string","case":"simple","tokenizer":"uax29","part":"phrase","missing":false}'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -490,14 +502,14 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'attribute'
 names = ['env']
-code = 'The column of that name, compared with its case.'
+code = 'The tag of that name. The letter case of its values is open, as that of every tag.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'attribute'
 names = ['version']
-code = 'The column of that name, compared with its case.'
+code = 'The tag of that name. The letter case of its values is open, as that of every tag.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 

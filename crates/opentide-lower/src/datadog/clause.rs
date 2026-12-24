@@ -8,12 +8,12 @@ use opentide_core::ByteSpan;
 use opentide_datadog::Profile as Surface;
 use opentide_datadog::ast::{self, FieldValue, ValueExpr};
 
-use crate::form::{Choice, Op, Predicate, Term, Unknown, Value, Why, list};
+use crate::form::{Choice, Constant, Op, Predicate, Term, Value, Why, list};
 use crate::seal::Connective;
 use crate::words::{As, Case, Dialect, Span, Truth};
 
-use super::scan::{self, Operand, Written};
-use super::{DEEP, Lowering, span};
+use super::scan::{self, Num, Operand, Written};
+use super::{DEEP, Lowering, one_of, span};
 
 /// What a clause reads.
 pub(super) enum Target {
@@ -33,6 +33,15 @@ impl Target {
             Self::Column(name.to_owned())
         }
     }
+}
+
+/// The reserved attributes. Any other bare name is a tag's key.
+const RESERVED: [&str; 7] = [
+    "device", "host", "message", "service", "source", "status", "trace_id",
+];
+
+fn is_tag(name: &str) -> bool {
+    !name.starts_with(['@', '#']) && !RESERVED.contains(&name)
 }
 
 /// A value of a field that is a term or a phrase.
@@ -217,18 +226,24 @@ impl Lowering<'_> {
         if !matches!(value, ValueExpr::Term(_) | ValueExpr::Phrase(_)) {
             return self.boxed("_exists_", Why::Unsupported, at);
         }
-        let Target::Column(name) = Target::column(&scan::plain(self.source(value_span(value))))
-        else {
+        let written = scan::written(self.source(value_span(value)));
+        let Target::Column(name) = Target::column(&written.text) else {
             return self.boxed("_exists_", Why::Unsupported, at);
         };
-        let field = self.term_at(Term::field(&name, None), value_span(value));
-        let present = self.at(Predicate::present(field), at);
+        if written.wild {
+            // Which fields that would be is in no page.
+            return self.boxed("_exists_", Why::Closed, at);
+        }
+        let present = self.by_key(&name, at, |name| {
+            let field = self.term_at(Term::field(name, None), value_span(value));
+            self.at(Predicate::present(field), at)
+        });
         if word == "_exists_" {
             return present;
         }
         let why = self.unknown("missing_word", None);
         let absent = self.not(present, at);
-        let tag = self.attribute("_missing_", &[scan::written(&name)], at);
+        let tag = self.attribute("_missing_", &[written], at);
         self.at(Predicate::open(&why, absent, tag), at)
     }
 
@@ -289,33 +304,56 @@ impl Lowering<'_> {
     fn presence(&self, target: &Target, at: ByteSpan) -> Predicate {
         match target {
             Target::All => self.at(Predicate::literal(Truth::True), at),
-            Target::Column(name) => {
+            Target::Column(name) => self.by_key(name, at, |name| {
                 let field = self.term_at(Term::field(name, None), at);
                 let meets = self
                     .row("value", "presence", vec![field])
                     .unwrap_or_else(|| Predicate::present(Term::field(name, None)));
                 self.at(meets, at)
-            }
+            }),
         }
     }
 
     /// `value!rest`: the value, and not the free text after the `!`.
     fn bang(&self, target: &Target, written: &Written, at: ByteSpan) -> Predicate {
-        let parts: Vec<&str> = written.text.split('!').collect();
-        let [value, rest] = parts.as_slice() else {
+        let Some((value, rest)) = scan::around_bang(written) else {
             return self.boxed("!", Why::Closed, at);
         };
-        if value.is_empty() || rest.is_empty() || written.wild {
-            return self.boxed("!", Why::Closed, at);
-        }
-        let has = self.matches(target, &[scan::written(value)], at);
-        let free = self.free(&scan::written(rest), false, at);
+        let has = if value.stars {
+            self.presence(target, at)
+        } else {
+            self.matches(target, &[value], at)
+        };
+        let free = self.free(&rest, false, at);
         let not = self.not(free, at);
         self.at(Predicate::all(vec![has, not]), at)
     }
 
+    /// A test of a tag, whose key in another letter case may be another tag.
+    fn by_key(&self, name: &str, at: ByteSpan, test: impl Fn(&str) -> Predicate) -> Predicate {
+        let as_written = test(name);
+        if !is_tag(name) || !name.chars().any(char::is_uppercase) {
+            return as_written;
+        }
+        let why = self.unknown("tag_key_case", None);
+        let lower = test(&name.to_lowercase());
+        self.at(Predicate::open(&why, as_written, lower), at)
+    }
+
     /// Whether what a clause reads is one of some texts.
     fn matches(&self, target: &Target, values: &[Written], at: ByteSpan) -> Predicate {
+        let without = self.matches_text(target, values, at);
+        if values.iter().all(|v| v.kept.is_none()) {
+            return without;
+        }
+        // Quotes glued to a term group its text, or are characters of it.
+        let why = self.unknown("glued_quotes", None);
+        let kept: Vec<Written> = values.iter().map(Written::with_quotes).collect();
+        let with = self.matches_text(target, &kept, at);
+        self.at(Predicate::open(&why, without, with), at)
+    }
+
+    fn matches_text(&self, target: &Target, values: &[Written], at: ByteSpan) -> Predicate {
         match target {
             Target::All => self.search(values, at),
             Target::Column(name) if name == "message" => {
@@ -331,6 +369,25 @@ impl Lowering<'_> {
 
     /// A column compared, as text, with some values.
     fn attribute(&self, name: &str, values: &[Written], at: ByteSpan) -> Predicate {
+        self.by_key(name, at, |name| self.column(name, values, at))
+    }
+
+    /// The letter case a column's values compare with, where it is open.
+    fn value_case(&self, name: &str, values: &[Written]) -> Option<Choice<Case>> {
+        let any = |of: fn(char) -> bool| values.iter().any(|v| v.text.chars().any(of));
+        let why = if name == "status" && any(char::is_uppercase) {
+            // Datadog writes a status in lower case.
+            "status_case"
+        } else if is_tag(name) && any(|c| c.is_uppercase() || c.is_lowercase()) {
+            "tag_case"
+        } else {
+            return None;
+        };
+        let why = self.unknown(why, None);
+        Some(Choice::open(&why, Case::Exact, Case::Simple))
+    }
+
+    fn column(&self, name: &str, values: &[Written], at: ByteSpan) -> Predicate {
         let wild = values.iter().any(|v| v.wild);
         let constant = |v: &Written| {
             let of = if wild { &v.pattern } else { &v.text };
@@ -346,14 +403,8 @@ impl Lowering<'_> {
             "values",
             list(values.iter().map(|v| constant(v).json()).collect()),
         );
-        // Datadog writes a status in lower case.
-        if name == "status"
-            && values
-                .iter()
-                .any(|v| v.text.chars().any(char::is_uppercase))
-        {
-            let why = self.unknown("status_case", None);
-            test = test.with("case", Choice::open(&why, Case::Exact, Case::Simple));
+        if let Some(case) = self.value_case(name, values) {
+            test = test.with("case", case);
         }
         let test = self.at(test, at);
         if !values.iter().any(|v| v.question) {
@@ -368,7 +419,12 @@ impl Lowering<'_> {
         let field = self.term_at(Term::field(name, None), at);
         let special = Predicate::test(
             field,
-            Op::Regex(Case::Exact.into(), Dialect::Re2, "s", Span::Whole),
+            Op::Regex(
+                self.value_case(name, values).unwrap_or(Case::Exact.into()),
+                Dialect::Re2,
+                "s",
+                Span::Whole,
+            ),
             patterns,
             Truth::False,
         )
@@ -390,7 +446,7 @@ impl Lowering<'_> {
             "<" => Sign::Lt,
             _ => Sign::Le,
         };
-        let bound = Bound::new(op, scan::operand(self.source(span(&term))), span(&term));
+        let bound = Bound::new(op, self.source(span(&term)), span(&term));
         self.bounded(name, &[bound], at)
     }
 
@@ -414,7 +470,7 @@ impl Lowering<'_> {
         let bounds: Vec<Bound> = [(low, span(&lower)), (high, span(&upper))]
             .into_iter()
             .filter(|(_, at)| self.source(*at) != "*")
-            .map(|(sign, at)| Bound::new(sign, scan::operand(self.source(at)), at))
+            .map(|(sign, at)| Bound::new(sign, self.source(at), at))
             .collect();
         if bounds.is_empty() {
             return self.presence(target, at);
@@ -425,73 +481,81 @@ impl Lowering<'_> {
     /// A column within one bound or two. Where the column has several values,
     /// one of them is within both.
     fn bounded(&self, name: &str, bounds: &[Bound], at: ByteSpan) -> Predicate {
+        self.by_key(name, at, |name| self.column_within(name, bounds, at))
+    }
+
+    fn column_within(&self, name: &str, bounds: &[Bound], at: ByteSpan) -> Predicate {
         let text = bounds
             .iter()
             .any(|b| matches!(b.operand, Operand::Other(_)));
         let number = bounds
             .iter()
             .any(|b| matches!(b.operand, Operand::Number(_)));
-        let within = |converted: bool| self.within(name, bounds, converted, at);
+        let within = |reads: &[Reading]| self.within(name, bounds, reads, at);
         if text {
             let why = self.unknown("range_of_text", None);
-            let as_text = within(false);
-            let as_number = within(true);
+            let as_text = within(&[Reading::Text]);
+            let as_number = within(&[Reading::Number]);
             return self.at(Predicate::open(&why, as_text, as_number), at);
         }
         if number {
-            // Whether a text is read as a number is the facet's to say.
+            // What becomes of a text is the facet's to say.
             let why = self.unknown("facet_type", Some(name));
-            let as_number = within(true);
-            let as_it_is = within(false);
-            return self.at(Predicate::open(&why, as_number, as_it_is), at);
+            let as_number = within(&[Reading::Number]);
+            let numbers_only = within(&[Reading::AsItIs]);
+            let as_text = within(&[Reading::AsItIs, Reading::Text]);
+            let any = one_of(&why, vec![as_number, numbers_only, as_text]);
+            return self.at(any, at);
         }
-        within(true)
+        within(&[Reading::Number])
     }
 
-    fn within(&self, name: &str, bounds: &[Bound], converted: bool, at: ByteSpan) -> Predicate {
+    /// Whether one value is within all bounds, in one of some readings.
+    fn within(&self, name: &str, bounds: &[Bound], reads: &[Reading], at: ByteSpan) -> Predicate {
         let field = self.term_at(Term::field(name, None), at);
         let several = bounds.len() > 1;
-        let tests: Vec<Predicate> = bounds
+        let of = if several {
+            self.term_at(Term::element("e"), at)
+        } else {
+            field.again()
+        };
+        let every = |mut tests: Vec<Predicate>, of: fn(Vec<Predicate>) -> Predicate| {
+            if tests.len() == 1 {
+                tests.remove(0)
+            } else {
+                self.at(of(tests), at)
+            }
+        };
+        let read = reads
             .iter()
-            .map(|bound| {
-                let of = if several {
-                    self.term_at(Term::element("e"), at)
-                } else {
-                    field.again()
-                };
-                self.test(name, of, bound, converted, at)
+            .map(|read| {
+                let tests = bounds
+                    .iter()
+                    .map(|bound| self.test(name, of.again(), bound, *read, at))
+                    .collect();
+                every(tests, Predicate::all)
             })
             .collect();
-        match <[Predicate; 1]>::try_from(tests) {
-            Ok([one]) => one,
-            Err(tests) => {
-                let both = self.at(Predicate::all(tests), at);
-                let some = self.at(Predicate::some(field, "e", both), at);
-                self.at(Predicate::settle(some), at)
-            }
+        let meets = every(read, Predicate::some_of);
+        if !several {
+            return meets;
         }
+        let some = self.at(Predicate::some(field, "e", meets), at);
+        self.at(Predicate::settle(some), at)
     }
 
-    fn test(
-        &self,
-        name: &str,
-        of: Term,
-        bound: &Bound,
-        converted: bool,
-        at: ByteSpan,
-    ) -> Predicate {
-        // A time unit is read in a search, in the unit of the measure, and
-        // matches nothing in a rule: there the text is no number.
+    fn test(&self, name: &str, of: Term, bound: &Bound, read: Reading, at: ByteSpan) -> Predicate {
+        let as_number = read == Reading::Number;
         let (value, number) = match &bound.operand {
-            Operand::Number(n) => (Term::constant(n.constant()), converted),
-            Operand::Duration(text) => match self.surface {
+            Operand::Number(_) if read == Reading::Text => (Term::text(&bound.text), false),
+            Operand::Number(n) => (Term::constant(n.constant()), as_number),
+            // A time unit is read in a search, in the unit of the measure, and
+            // matches nothing in a rule: there the text is no number.
+            Operand::Duration(text, n, unit) => match self.surface {
                 Surface::Rule => (Term::text(text), true),
-                Surface::Search => {
-                    let why: Unknown = self.unknown("facet_unit", Some(name));
-                    (Term::any(&why), true)
-                }
+                Surface::Search => (self.measured(name, *n, *unit), true),
             },
-            Operand::Other(text) => (Term::text(text), converted),
+            Operand::Other(text) => (Term::text(text), as_number),
         };
         let value = self.term_at(value, bound.at);
         let op = match bound.sign {
@@ -505,6 +569,20 @@ impl Lowering<'_> {
             test = test.converted(As::Number);
         }
         self.at(test, at)
+    }
+
+    /// A number with a time unit, in the unit of the field's measure: one of
+    /// those that a measure has, or no value where it has none. Every number of
+    /// one field has the same.
+    fn measured(&self, name: &str, n: Num, unit: i64) -> Term {
+        let why = self.unknown("facet_unit", Some(name));
+        let mut of: Vec<_> = scan::MEASURES
+            .iter()
+            .map(|measure| Term::constant(scan::in_measure(n, unit, *measure).constant()).json())
+            .collect();
+        of.push(Term::constant(Constant::Missing).json());
+        let none = || Term::constant(Constant::Missing);
+        Term::open(&why, none(), none()).with("open", list(of))
     }
 
     pub(super) fn cidr(&self, of: &ast::CidrCall, at: ByteSpan) -> Predicate {
@@ -533,6 +611,17 @@ impl Lowering<'_> {
     }
 }
 
+/// How the two sides of a comparison are read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// Both as numbers.
+    Number,
+    /// As they are: a text is not a number.
+    AsItIs,
+    /// The bound as a text, which only a text compares with.
+    Text,
+}
+
 #[derive(Clone, Copy)]
 enum Sign {
     Gt,
@@ -544,11 +633,18 @@ enum Sign {
 struct Bound {
     sign: Sign,
     operand: Operand,
+    /// The operand as a text.
+    text: String,
     at: ByteSpan,
 }
 
 impl Bound {
-    fn new(sign: Sign, operand: Operand, at: ByteSpan) -> Self {
-        Self { sign, operand, at }
+    fn new(sign: Sign, source: &str, at: ByteSpan) -> Self {
+        Self {
+            sign,
+            operand: scan::operand(source),
+            text: scan::plain(source),
+            at,
+        }
     }
 }

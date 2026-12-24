@@ -17,7 +17,7 @@ use opentide_core::ByteSpan;
 use opentide_datadog::ast::{self, Expr};
 use opentide_datadog::{AstNode, Profile as Surface};
 
-use crate::form::{Argument, Boxed, Plan, Predicate, Term, Unknown, Why};
+use crate::form::{Argument, Boxed, Plan, Predicate, Term, Unknown, Value, Why, list};
 use crate::profile::{Given, Profile, Wrong};
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
@@ -27,7 +27,7 @@ use self::clause::Target;
 
 /// How deep in predicates a connective may be and still be lowered, `not`
 /// counting two since it settles what it negates. What is deeper is a box. A
-/// module may nest 400 deep, but the checker of `opentide-mir` takes a stack
+/// module may nest 64 deep (`opentide_mir::DEEPEST`), and the checker of `opentide-mir` takes a stack
 /// frame or more for each predicate, and a debug build overflows 1 MB a little
 /// above 20.
 const DEEP: usize = 14;
@@ -79,6 +79,13 @@ struct Lowering<'q> {
     session: Session<'q>,
     surface: Surface,
     query: &'q str,
+}
+
+/// One of several predicates, nobody says which.
+fn one_of(why: &Unknown, candidates: Vec<Predicate>) -> Predicate {
+    let false_ = || Predicate::literal(Truth::False);
+    let of = candidates.into_iter().map(Value::json).collect();
+    Predicate::open(why, false_(), false_()).with("open", list(of))
 }
 
 /// Where a node is.
