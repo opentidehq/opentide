@@ -174,6 +174,30 @@ fn a_rule_the_watchlist_does_not_hold_is_missing() {
 
 /// A rule the compile gives no deploy body (no query) is `unreadable`, never
 /// `in_sync`, and the tenant is not asked.
+/// #4653: a report of the rule's title without its IOC is a person's: the
+/// rule is missing, never drifted against it.
+#[test]
+fn a_persons_report_of_the_rules_title_is_not_the_rule() {
+    let runtime = runtime();
+    let mut theirs = report("Encoded PowerShell command lines.");
+    theirs["iocs_v2"][0]["id"] = serde_json::json!("ioc-person");
+    let server = tenant(&runtime, Some(theirs));
+    let ws = workspace(&server.uri());
+    assert_eq!(state(&drift(ws.path())).0, "missing");
+}
+
+/// #4653: a report of the title whose IOCs do not read could be the rule's:
+/// unreadable, never missing.
+#[test]
+fn a_report_of_the_rules_title_whose_iocs_do_not_read_is_unreadable() {
+    let runtime = runtime();
+    let mut held = report("cmd.exe starting powershell.exe.");
+    held["iocs_v2"] = serde_json::json!("none");
+    let server = tenant(&runtime, Some(held));
+    let ws = workspace(&server.uri());
+    assert_eq!(state(&drift(ws.path())).0, "unreadable");
+}
+
 #[test]
 fn a_rule_with_no_deploy_body_is_unreadable_and_asks_nothing() {
     let runtime = runtime();

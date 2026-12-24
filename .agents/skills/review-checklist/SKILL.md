@@ -265,9 +265,12 @@ contract, the files a command writes, exit codes and a small rendering set; the 
    ([process](https://github.com/opentidehq/skills/blob/main/AGENTS.md#keeping-skills-in-step-with-opentide)).
 8. A platform added, or a platform's block fields, deploy calls or query language changed → a
    companion pull request on [opentidehq/specifications](https://github.com/opentidehq/specifications),
-   linked from this one: a platform RFC to its `platform-rfc` skill, `specs/platforms/<id>-1.0.md`
-   (and `specs/languages/<id>-1.0.md` for a new language), the fixtures and request goldens. It
-   merges first: specs are canonical and opentide implements them. An RFC written in this
+   linked from this one: `specs/platforms/<id>-1.0.md`
+   (and `specs/languages/<id>-1.0.md` for a new language), the fixtures and request goldens. Only
+   a new platform or a new major revision of its block also takes a platform RFC, to its
+   `platform-rfc` skill; a correction is a spec update with no RFC, even when it is breaking
+   ([the test](https://github.com/opentidehq/specifications/blob/main/GOVERNANCE.md#when-a-change-needs-an-rfc)).
+   The companion merges first: specs are canonical and opentide implements them. An RFC written in this
    repository's `docs/internal/` is a draft, not the spec; plan its move as a tracked issue, not
    as a "phase 0" inside another one. `cargo xtask spec-fields` fails while any platform of the
    registry has no spec with a row matching its model (`datadog` shipped in 1.2.0 without one,

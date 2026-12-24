@@ -667,6 +667,116 @@ mod validate {
         }
     }
 
+    /// #4689: a frequency Splunk refuses fails the schema check, and one that
+    /// does not run evenly is a warning that fails nothing, both at the key.
+    #[test]
+    fn splunk_frequencies_fail_or_warn_at_the_key() {
+        let cases = [
+            (
+                "frequency: 90m",
+                Some(("splunk_frequency", Severity::Error)),
+            ),
+            (
+                "frequency: hourly",
+                Some(("splunk_frequency", Severity::Error)),
+            ),
+            (
+                "frequency: 45m",
+                Some(("splunk_frequency_uneven", Severity::Warning)),
+            ),
+            ("frequency: 30m", None),
+            ("frequency: 90m, cron: '0 */2 * * *'", None),
+        ];
+        for (schedule, expected) in cases {
+            let fs = workspace();
+            fs.write(
+                "/ws/objects/rules/a.yaml",
+                format!(
+                    "{}configurations:\n  splunk:\n    status: X\n    query: index=main\n    \
+                     scheduling:\n      schedule: {{{schedule}}}\n",
+                    rule(U1, "A")
+                ),
+            );
+            let validation = run(&fs, &Options::default());
+            let found: Vec<(String, String, Severity)> = all(&validation)
+                .into_iter()
+                .filter(|d| d.code.starts_with("splunk_"))
+                .map(|d| (d.code.clone(), d.field_path.join("."), d.severity))
+                .collect();
+            let expected: Vec<(String, String, Severity)> = expected
+                .into_iter()
+                .map(|(code, severity)| {
+                    let path = "configurations.splunk.scheduling.schedule.frequency";
+                    (code.to_owned(), path.to_owned(), severity)
+                })
+                .collect();
+            assert_eq!(found, expected, "{schedule}");
+            if expected.iter().any(|found| found.2 == Severity::Error) {
+                assert_eq!(status(&validation, Check::Schema), "failed", "{schedule}");
+            }
+        }
+    }
+
+    /// Microsoft's limits on a Sentinel rule (#4693): each is an error at its
+    /// key that fails the `schema` check, both at once.
+    #[test]
+    fn sentinel_limits_fail_the_schema_check() {
+        let block = |mappings: usize, details: usize| {
+            let mut text = String::from(
+                "configurations:\n  sentinel:\n    status: X\n    query: SecurityEvent\n    \
+                 scheduling:\n      nrt: true\n    alert:\n      title: T\n      \
+                 custom_details:\n",
+            );
+            for index in 0..details {
+                text.push_str(&format!("        - {{key: K{index}, column: Computer}}\n"));
+            }
+            text.push_str("    entities:\n");
+            for _ in 0..mappings {
+                text.push_str(
+                    "      - entity: Host\n        mappings:\n          - {identifier: HostName, column: Computer}\n",
+                );
+            }
+            text
+        };
+        for (mappings, details, expected) in [
+            (10, 20, vec![]),
+            (
+                11,
+                21,
+                vec![
+                    (
+                        "sentinel_custom_details_limit",
+                        "configurations.sentinel.alert.custom_details",
+                    ),
+                    (
+                        "sentinel_entity_mapping_limit",
+                        "configurations.sentinel.entities",
+                    ),
+                ],
+            ),
+        ] {
+            let fs = workspace();
+            fs.write(
+                "/ws/objects/rules/a.yaml",
+                format!("{}{}", rule(U1, "A"), block(mappings, details)),
+            );
+            let validation = run(&fs, &Options::default());
+            let found: Vec<(String, String)> = all(&validation)
+                .into_iter()
+                .filter(|d| d.code.starts_with("sentinel_"))
+                .map(|d| (d.code.clone(), d.field_path.join(".")))
+                .collect();
+            let expected: Vec<(String, String)> = expected
+                .into_iter()
+                .map(|(code, path)| (code.to_owned(), path.to_owned()))
+                .collect();
+            assert_eq!(found, expected);
+            if !expected.is_empty() {
+                assert_eq!(status(&validation, Check::Schema), "failed");
+            }
+        }
+    }
+
     /// Sentinel's documented scheduled-rule bounds (#1916): frequency and
     /// lookback each 5 minutes to 14 days, the lookback at least the
     /// frequency. Each is an error at its key that fails the `schema` check;

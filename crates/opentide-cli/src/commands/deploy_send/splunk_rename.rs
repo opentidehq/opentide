@@ -8,9 +8,10 @@
 //! when this change alone recorded it, the record moves it to its
 //! `duplicates` for the staging cleanup. On a `PREVIEW`-only tenant a pull
 //! or merge request run deletes only the name the record binds for this
-//! change alone, and a binding another change also holds is not renamed at
-//! all: the record has one binding for the rule on the tenant, which that
-//! change reads as its copy.
+//! change, with no other but merged ones, and those under its `duplicates`,
+//! and a binding another open change also holds is not renamed at all: the
+//! record has one binding for the rule on the tenant, which that change reads
+//! as its copy.
 
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::RenameCleanup;
@@ -55,16 +56,18 @@ pub(super) fn decide(
     (deleting, staged): (bool, &dyn Fn(&str) -> bool),
 ) -> Rename {
     let read = record.and_then(Result::ok);
-    // The earlier name the record binds for this change alone.
-    let own = || {
+    // The earlier name the record binds, when *held* says its changes leave
+    // it to this one.
+    let earlier = |held: &dyn Fn(&DeploymentRecord, ChangeId) -> bool| {
         let record = read?;
-        let change = change?;
-        held_by(record, PLATFORM, tenant, change)
+        held(record, change?)
             .then(|| record.get(PLATFORM, tenant))
             .flatten()
             .filter(|held| *held != address)
             .map(str::to_owned)
     };
+    // For this change alone.
+    let own = || earlier(&|record, change| held_by(record, PLATFORM, tenant, change));
     if leaves_production {
         return Rename::Send(RenameCleanup::Nothing {
             own: own().filter(|own| staged(own)),
@@ -73,8 +76,30 @@ pub(super) fn decide(
     let Some(record) = record else {
         return Rename::Send(RenameCleanup::All);
     };
+    // An earlier name under `duplicates` is the cleanup's to delete whatever
+    // change made it: a rename whose delete failed left it there (#4646), or
+    // a replay that kept another run's name. A change that still uses it
+    // creates it again on its next run.
+    let names = || {
+        let listed = read
+            .and_then(|record| record.duplicates.get(PLATFORM)?.get(tenant.trim()))
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry.as_str())
+            .filter(|listed| *listed != address)
+            .map(str::to_owned);
+        // A merged change's copy is the tenant's state, which a rename
+        // moves, as an update by id does (#4694). A retirement leaves it to
+        // the staging cleanup, once this change has merged.
+        let moved = if deleting {
+            own()
+        } else {
+            earlier(&|record, change| !held_by_another(record, tenant, Some(change)))
+        };
+        moved.into_iter().chain(listed).collect()
+    };
     if deleting {
-        return Rename::Send(RenameCleanup::Only { name: own() });
+        return Rename::Send(RenameCleanup::Only { names: names() });
     }
     let record = match record {
         Ok(record) => record,
@@ -94,10 +119,7 @@ pub(super) fn decide(
         }
     };
     if let Some(held) = record.get(PLATFORM, tenant).filter(|held| *held != address)
-        && record
-            .changes_of(PLATFORM, tenant)
-            .iter()
-            .any(|listed| change != Some((listed.forge, listed.number)))
+        && held_by_another(record, tenant, change)
     {
         let why = if change.is_some() {
             "which another open pull or merge request also holds in the inflight id record"
@@ -106,7 +128,7 @@ pub(super) fn decide(
              names no change of its own"
         };
         let staged = if change.is_some() {
-            " The rename is staged by the first run in which this change holds the binding alone."
+            " The rename is staged by the first run in which no other open change holds the binding."
         } else {
             ""
         };
@@ -119,7 +141,17 @@ pub(super) fn decide(
             ),
         });
     }
-    Rename::Send(RenameCleanup::Only { name: own() })
+    Rename::Send(RenameCleanup::Only { names: names() })
+}
+
+/// Whether a change other than *change* holds *record*'s binding of the rule
+/// on *tenant*: one that has not merged, whose copy it is. A merged one holds
+/// nothing back (#4694), but from a run that names no change of its own,
+/// which has nothing to bind a new name to.
+fn held_by_another(record: &DeploymentRecord, tenant: &str, change: Option<ChangeId>) -> bool {
+    record.changes_of(PLATFORM, tenant).iter().any(|listed| {
+        change.is_none_or(|change| change != (listed.forge, listed.number) && !listed.merged)
+    })
 }
 
 impl Sender<'_, '_> {
@@ -155,21 +187,20 @@ impl Sender<'_, '_> {
         }
     }
 
-    /// A `--prune` retirement's *request* on *platform*: on Splunk, its
-    /// rename cleanup limited as [`decide`] says for a retirement of the rule
-    /// *uuid* on the tenant of *batch*, as a `DELETION` status's is. A
-    /// retirement is never held back.
+    /// The *request* of a `--prune` *retirement* on *platform*: on Splunk,
+    /// its rename cleanup limited as [`decide`] says on the tenant of
+    /// *batch*, as a `DELETION` status's is. A retirement is never held back.
     pub(super) fn splunk_retirement(
         &self,
         platform: &str,
         batch: &Batch,
-        uuid: &str,
+        retirement: &super::super::deploy_retire::Retirement,
         request: opentide_connectors::connector::DeployRequest,
     ) -> opentide_connectors::connector::DeployRequest {
         if platform != PLATFORM {
             return request;
         }
-        match self.splunk_rename(batch, uuid, &request.rule_id, true) {
+        match self.splunk_rename(batch, &retirement.uuid, &request.rule_id, true) {
             Rename::Send(cleanup) => request.with_rename_cleanup(cleanup),
             Rename::Shared(_) => request,
         }
@@ -303,12 +334,26 @@ mod tests {
     /// A record binding `splunk`'s tenant `lab` to *name*, held by the
     /// GitHub pull requests *numbers*.
     fn record(name: &str, numbers: &[u64]) -> (tempfile::TempDir, DeploymentRecord) {
+        record_with(name, numbers, &[])
+    }
+
+    /// As [`record`], those of *merged* marked merged.
+    fn record_with(
+        name: &str,
+        numbers: &[u64],
+        merged: &[u64],
+    ) -> (tempfile::TempDir, DeploymentRecord) {
         let dir = tempfile::tempdir().unwrap();
         let changes: Vec<String> = numbers
             .iter()
             .map(|number| {
+                let merged = if merged.contains(number) {
+                    "\"merged\": true, "
+                } else {
+                    ""
+                };
                 format!(
-                    "{{\"number\": {number}, \"platform\": \"github\", \"recorded_at\": \
+                    "{{{merged}\"number\": {number}, \"platform\": \"github\", \"recorded_at\": \
                      \"2026-12-21T10:15:00+00:00\", \"url\": \"https://github.com/o/r/pull/{number}\", \
                      \"version\": 1}}"
                 )
@@ -367,9 +412,47 @@ mod tests {
         let (_dir, record) = record("Old", &[7]);
         assert_eq!(
             preview(&record, pr(41), true),
-            Rename::Send(RenameCleanup::Only { name: None })
+            Rename::Send(RenameCleanup::Only { names: Vec::new() })
         );
         assert!(matches!(preview(&record, pr(41), false), Rename::Shared(_)));
+    }
+
+    /// #4694: on a `PREVIEW`-only tenant a merged change's copy is the
+    /// tenant's state, which a later change renames; another open change, or
+    /// a run that names none, still holds it back. A retirement, and a run on
+    /// a tenant that accepts `RELEASE`, take only this change's own.
+    #[test]
+    fn a_merged_changes_binding_does_not_hold_a_rename_back() {
+        let only = |names: &[&str]| {
+            Rename::Send(RenameCleanup::Only {
+                names: names.iter().map(|name| (*name).to_owned()).collect(),
+            })
+        };
+        for (numbers, merged, held) in [
+            (&[7][..], &[7][..], false),
+            (&[7, 41], &[7], false),
+            (&[7, 8], &[7, 8], false),
+            (&[7, 8], &[7], true),
+            (&[7, 41], &[], true),
+            (&[7, 41], &[41], true),
+        ] {
+            let (_dir, record) = record_with("Old", numbers, merged);
+            let rename = preview(&record, pr(41), false);
+            if held {
+                assert!(
+                    matches!(rename, Rename::Shared(_)),
+                    "{numbers:?} {merged:?}"
+                );
+            } else {
+                assert_eq!(rename, only(&["Old"]), "{numbers:?} {merged:?}");
+            }
+            assert!(matches!(preview(&record, None, false), Rename::Shared(_)));
+            assert_eq!(preview(&record, pr(41), true), only(&[]));
+            assert_eq!(
+                release(&record, pr(41), &|_| true),
+                Rename::Send(RenameCleanup::Nothing { own: None })
+            );
+        }
     }
 
     #[test]
@@ -414,7 +497,7 @@ mod tests {
         );
         assert_eq!(
             unread(true),
-            Rename::Send(RenameCleanup::Only { name: None })
+            Rename::Send(RenameCleanup::Only { names: Vec::new() })
         );
     }
 
@@ -423,7 +506,7 @@ mod tests {
         let (_dir, record) = record("New", &[7, 41]);
         assert_eq!(
             preview(&record, pr(41), false),
-            Rename::Send(RenameCleanup::Only { name: None })
+            Rename::Send(RenameCleanup::Only { names: Vec::new() })
         );
         let (_dir, alone) = record_alone();
         assert_eq!(
@@ -443,7 +526,7 @@ mod tests {
         assert_eq!(
             preview(&record, pr(41), false),
             Rename::Send(RenameCleanup::Only {
-                name: Some("Old".to_owned())
+                names: vec!["Old".to_owned()]
             })
         );
         assert_eq!(

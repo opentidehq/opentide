@@ -3,6 +3,7 @@
 # Behaviour: a string that says index=risk is not a read of the risk index: the search is replayed
 platform: splunk
 block:
+  status: RELEASE
   query: "index=main | eval x=\"index=risk\" | stats count"
   scheduling:
     schedule:

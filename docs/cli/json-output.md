@@ -92,6 +92,7 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | `issues_found` | 1 | The command failed on what it found: `validate` errors (or warnings under `--strict`), `validate query` errors (or warnings under `--strict`), `lint --strict` findings, `info --strict` load errors. The findings are in the document |
 | `engine_unavailable` | 1 | The analysis engine compiled into opentide does not load: `validate query` offline, `lint` (its `queries` check). In `validate`, an `engine_unavailable` issue instead. `advice` names the reinstall command |
 | `config_parse` | 1 | A configuration TOML file does not parse. `diagnostics` holds the file, line and column; the text modes draw it as a code frame above the `✗` line |
+| `retired_configuration_file` | 1 (`drift`, `drift fix`: 2) | `.opentide/configurations/` holds a file or folder opentide no longer reads (`global.toml`, `schema.toml`, `systems/`); the message names what replaces it |
 | `yaml_parse` | 1 | `deploy` or `validate query --live` read a rule file whose YAML does not parse or is not one mapping. The message starts with `path:line:column`, and `diagnostics` holds the file, line and column, as `validate` reports them |
 | `not_run` | non-zero | The command was skipped and says why in `message` |
 | `command_failed` | 1 | Any other failure |
@@ -313,6 +314,8 @@ Only a placeholder that is the whole string can stand for a value of another typ
 | `<tenant-read:version>` | Datadog: the `version` of the rule the tenant holds, a number, sent with a disable |
 | `<tenant:url>`, `<tenant:port>`, `<tenant:app>`, `<tenant:api>`, `<tenant:customer_id>`, `<tenant:site_id>`, `<tenant:sigma_source_id>`, `<tenant:yara_source_id>`, `<tenant:org_key>` | The tenant's `setup` value of that key, when the run reaches no tenant of the platform |
 | `<tenant:KEY>`, any `setup` key | The tenant's `setup.KEY` when it names an environment variable (`$NAME` or `${NAME}`): a dry run resolves no variable, set or not |
+
+A Datadog query that names other rules in `rules` also holds `<rule:UUID>`, in the place of the id the tenant gave the rule `UUID`: match it with `<rule:[0-9a-f-]+>`.
 
 The entry that holds a `<tenant:KEY>` placeholder lists its keys in `unresolved.setup`, with the reason in `unresolved.reason`.
 

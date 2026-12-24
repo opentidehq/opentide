@@ -94,7 +94,7 @@ fn run_deriving(
         tip,
         &|platform, tenant, copy| match copy {
             ProductionCopy::Address(address) => Some(derives(platform, tenant, address)),
-            ProductionCopy::SysdigRule { .. } => Some(true),
+            ProductionCopy::SysdigRule { .. } | ProductionCopy::Rule => Some(true),
         },
     )
     .expect("folds");
@@ -519,6 +519,51 @@ fn a_sysdig_rule_production_took_back_is_not_displaced_by_a_stale_binding() {
     }
 }
 
+/// A rule the shard binds and the record lists as displaced, as a fold whose
+/// shard did not save leaves it (or production, once it took the rule back):
+/// a merged binding of the name production deploys still displaces it, and
+/// any other is set aside, the shard's rule leaving the list.
+#[test]
+fn a_sysdig_rule_displaced_and_still_bound_is_displaced_again_or_released() {
+    let of = |id: &str| SysdigBinding::new(id, Recorded::new(id, [7]));
+    let entry = |id: &str| json!({"id": id, "name": id, "policies": [7]});
+    for (production, shards, displaced, duplicates) in [
+        ("43", "43", Some("42"), None),
+        ("42", "42", None, Some("43")),
+    ] {
+        let mut record = record();
+        record.bind_sysdig(T, &of("43"), change(1, 2)).unwrap();
+        record
+            .set_displaced(sysdig::PLATFORM, T, vec![entry("42")])
+            .unwrap();
+        let mut shard = shard();
+        shard.set_sysdig(T, &of("42")).unwrap();
+        fold(
+            &mut record,
+            &mut shard,
+            &|_| Merged::MergedIntoDefault,
+            &|_, _| true,
+            None,
+            &|_, _, copy| {
+                Some(matches!(copy, ProductionCopy::SysdigRule { name, .. } if name == production))
+            },
+        )
+        .unwrap();
+        assert_eq!(shard.get(sysdig::PLATFORM, T), Some(shards));
+        for (list, held) in [
+            (&record.displaced, displaced),
+            (&record.duplicates, duplicates),
+        ] {
+            let list = list.get(sysdig::PLATFORM).map(|tenants| &tenants[T]);
+            assert_eq!(
+                list,
+                held.map(|id| vec![entry(id)]).as_ref(),
+                "{production}"
+            );
+        }
+    }
+}
+
 /// A pending replacement the record holds (a kept rename) reaches an empty
 /// shard whole, for the production run to finish.
 #[test]
@@ -545,6 +590,34 @@ fn a_sysdig_replacement_moves_into_an_empty_shard_with_its_replaces() {
     assert_eq!(object["replaces"], json!("42"));
     assert_eq!(object["replaces_name"], json!("Old"));
     assert_eq!(object["replaces_tuning"], json!(true));
+}
+
+/// #4644: a Sysdig binding the empty shard does not take stays whole in the
+/// record, its `replaces` and `replaces_tuning` with it.
+#[test]
+fn a_sysdig_binding_of_a_rule_production_does_not_have_is_kept_whole() {
+    let replaced = Replaced::new("42", "Old").with_tuning(true);
+    let binding = SysdigBinding::new("43", Recorded::new("New", [7]).replacing(Some(replaced)));
+    let mut record = record();
+    record
+        .bind_sysdig(T, &binding, change(1, 2))
+        .expect("binds");
+    let mut shard = shard();
+    let folded = fold(
+        &mut record,
+        &mut shard,
+        &|_| Merged::MergedIntoDefault,
+        &|_, _| true,
+        None,
+        &|_, _, copy| Some(copy != ProductionCopy::Rule),
+    )
+    .expect("folds");
+    assert_eq!(outcome(&folded), Outcome::Kept);
+    assert_eq!(shard.sysdig_binding(T), None);
+    assert_eq!(record.sysdig_binding(T), Some(binding));
+    assert!(record.duplicates.is_empty() && record.displaced.is_empty());
+    let changes = record.changes_of(sysdig::PLATFORM, T);
+    assert!(changes.iter().all(|change| change.merged), "{changes:?}");
 }
 
 /// deployment-state 1.43: the shard's binding was still replacing 42 when a
@@ -1421,4 +1494,60 @@ fn a_sysdig_binding_stays_whole_while_productions_rule_cannot_be_read() {
         assert!(list.is_empty(), "{numbers:?}");
         assert_eq!(bound, binding);
     }
+}
+
+/// #4644 (deployment-state 1.47): a merged binding fills an empty shard slot
+/// only when production has the rule for the tenant. Without it (its change
+/// took the rule back before the merge, or merged after the commit this push
+/// deploys) the binding stays with all its changes, and a later push that has
+/// the rule moves it. So does one whose rule cannot be read.
+#[test]
+fn a_merged_binding_of_a_rule_production_does_not_have_stays_out_of_the_shard() {
+    let merged = (1, Merged::MergedIntoDefault);
+    let fold_with = |record: &mut DeploymentRecord, shard: &mut Shard, has: Option<bool>| {
+        let folded = fold(
+            record,
+            shard,
+            &|change| {
+                if change.number == merged.0 {
+                    merged.1
+                } else {
+                    Merged::Open
+                }
+            },
+            &|_, _| true,
+            None,
+            &|platform, tenant, copy| {
+                assert_eq!((platform, tenant), (S1, T));
+                assert_eq!(copy, ProductionCopy::Rule);
+                has
+            },
+        )
+        .expect("folds");
+        record.validate().expect("a valid record");
+        outcome(&folded)
+    };
+    for has in [Some(false), None] {
+        let (mut record, mut empty) = (bound(S1, "41", &[change(1, 2)]), shard());
+        assert_eq!(fold_with(&mut record, &mut empty, has), Outcome::Kept);
+        assert_eq!(empty.get(S1, T), None, "{has:?}");
+        assert_eq!(record.get(S1, T), Some("41"), "{has:?}");
+        assert_eq!(states(&record), [(1, true)], "{has:?}");
+        assert!(record.duplicates.is_empty(), "{has:?}");
+        let moved = fold_with(&mut record, &mut empty, Some(true));
+        assert_eq!(moved, Outcome::Moved, "{has:?}");
+        assert_eq!(empty.get(S1, T), Some("41"), "{has:?}");
+        assert!(record.is_empty(), "{has:?}");
+    }
+    let mut empty = shard();
+    // Another open change deploys the rule still.
+    let mut record = bound(S1, "41", &[change(1, 2), change(2, 3)]);
+    assert_eq!(
+        fold_with(&mut record, &mut empty, Some(false)),
+        Outcome::Kept
+    );
+    assert_eq!(empty.get(S1, T), None);
+    assert_eq!(record.get(S1, T), Some("41"));
+    assert_eq!(states(&record), [(1, true), (2, false)]);
+    assert!(record.duplicates.is_empty());
 }

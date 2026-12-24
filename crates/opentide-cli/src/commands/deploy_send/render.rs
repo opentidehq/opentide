@@ -18,7 +18,7 @@ use opentide_connectors::tenant_codes;
 use opentide_schema::platforms::PlatformId;
 
 use super::{
-    ALREADY_GONE, Connection, DeployLog, Raised, RuleResult, Sender, Stops, TenantCause, UNCHANGED,
+    Connection, DeployLog, Raised, RuleResult, Sender, Stops, TenantCause, UNCHANGED,
     coded_failure, coded_rule_text, coded_text, raised, scoped,
 };
 use crate::commands::deploy_state::StateError;
@@ -97,9 +97,11 @@ pub(super) enum WarningLine {
     ElasticChecks,
     /// The message as `detail`, no rule.
     Detail,
-    /// The message as `name` (the saved search Splunk deleted).
+    /// The message as `name` (the saved search Splunk deleted); a warning
+    /// that raises the run's reads as [`WarningLine::Rule`].
     Name,
-    /// The message as `report` (Carbon Black Cloud's).
+    /// The message as `report` (Carbon Black Cloud's); a warning that raises
+    /// the run's reads as [`WarningLine::Rule`].
     Report,
     /// Not logged here (the request's own warnings were).
     Silent,
@@ -410,7 +412,7 @@ impl Sender<'_, '_> {
                     // A delete the tenant answered with its own "no such
                     // rule": skipped as a retirement it answers `404` is
                     // (`retire.rs`), the binding forgotten below.
-                    Applied::Gone => result.skip(ALREADY_GONE),
+                    Applied::Gone => result.skip(super::retire::gone_reason(&done)),
                     // Only where the deploy said which (its events): a plain
                     // `upsert` stays one (Splunk's).
                     _ if log.planned_action(platform, Some(at.tenant), &at.rule.uuid)
@@ -560,7 +562,14 @@ impl Sender<'_, '_> {
                 continue;
             }
             let detail = message.as_str();
-            match rendering.warning {
+            // A line that is only a name (a saved search's, a report's) says
+            // what was done. A warning that raises the run's is a sentence
+            // that needs its rule and tenant (#4653).
+            let line = match rendering.warning {
+                WarningLine::Name | WarningLine::Report if warning.raised => WarningLine::Rule,
+                line => line,
+            };
+            match line {
                 WarningLine::Silent => {}
                 WarningLine::ElasticChecks => {
                     if code == opentide_connectors::elastic::CHECK_WARNING {

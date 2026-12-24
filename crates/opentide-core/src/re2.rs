@@ -684,7 +684,7 @@ fn find_posix_end(chars: &[char], from: usize) -> Option<usize> {
             posix_from(chars@, from as int) == posix_from(chars@, at as int),
         decreases chars@.len() - at,
     ))]
-    while at < chars.len() && chars.len() - at >= 2 {
+    while chars.len().saturating_sub(at) >= 2 {
         if chars[at] == ':' && chars[at + 1] == ']' {
             return Some(at);
         }
@@ -719,21 +719,28 @@ fn is_group_name(chars: &[char], from: usize, to: usize) -> bool {
 }
 
 /// Whether a group already took the name `chars[from..to]`.
-#[verus_spec(
+#[verus_spec(r =>
     requires
         from <= to <= chars@.len(),
         names_within(names@, chars@.len() as int),
+    ensures
+        r == name_taken(chars@, names@, from as int, to as int),
 )]
 fn named_before(chars: &[char], names: &[(usize, usize)], from: usize, to: usize) -> bool {
+    proof_decl! { let ghost name = chars@.subrange(from as int, to as int); }
     let mut n = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             from <= to <= chars@.len(),
             names_within(names@, chars@.len() as int),
+            name == chars@.subrange(from as int, to as int),
+            n <= names@.len(),
+            forall|m: int| 0 <= m < n ==> #[trigger] name_at(chars@, names@[m]) != name,
         decreases names@.len() - n,
     ))]
     while n < names.len() {
         let (a, b) = names[n];
+        proof_decl! { let ghost other = name_at(chars@, names@[n as int]); }
         if b - a == to - from {
             let mut k = 0;
             #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -742,14 +749,22 @@ fn named_before(chars: &[char], names: &[(usize, usize)], from: usize, to: usize
                     b - a == to - from,
                     a <= b <= chars@.len(),
                     from <= to <= chars@.len(),
+                    forall|m: int| 0 <= m < k ==> #[trigger] chars@[a + m] == chars@[from + m],
                 decreases to - from - k,
             ))]
             while k < to - from && chars[a + k] == chars[from + k] {
                 k += 1;
             }
             if k == to - from {
+                proof! {
+                    assert forall|m: int| 0 <= m < other.len() implies other[m] == name[m] by {
+                        assert(chars@[a + m] == chars@[from + m]);
+                    }
+                    assert(other =~= name);
+                }
                 return true;
             }
+            proof! { assert(other[k as int] != name[k as int]); }
         }
         n += 1;
     }
@@ -960,6 +975,7 @@ fn octal_value(chars: &[char], at: usize, count: usize) -> u32 {
         done(Some(d), chars@, i as int, old(out)@),
     ensures
         r matches Ok(j) ==> i < j && done(Some(d), chars@, j as int, final(out)@),
+        r matches Err(e) ==> !(e is NestedRepetition),
 )]
 #[expect(
     clippy::too_many_lines,
@@ -1146,6 +1162,7 @@ fn escape(
         *old(gone) ==> no_posix_end_from(chars@, i as int + 2),
     ensures
         r matches Ok(next) ==> i < next.0 && done(Some(d), chars@, next.0 as int, final(out)@),
+        r matches Err(e) ==> !(e is NestedRepetition),
         *final(gone) ==> no_posix_end_from(chars@, i as int + 2),
 )]
 fn class_item(
@@ -1201,6 +1218,9 @@ fn class_item(
 
 /// The group, or the flags, that `(?` opens at `i`, rewritten: the index after what it read, or
 /// why RE2 refuses it. A named group adds its name to `names`, and a group one to `depth`.
+///
+/// Proved: a name is refused as a duplicate only when a group took it, and `names` never holds
+/// one name twice.
 #[verus_spec(r =>
     requires
         d.refuse,
@@ -1209,11 +1229,16 @@ fn class_item(
         chars@[i + 1] == '?',
         *old(depth) <= MAX_DEPTH,
         names_within(old(names)@, chars@.len() as int),
+        names_once(chars@, old(names)@),
         done(Some(d), chars@, i as int, old(out)@),
     ensures
         r matches Ok(j) ==> i < j && done(Some(d), chars@, j as int, final(out)@),
+        r matches Err(e) ==> !(e is NestedRepetition),
         *final(depth) <= MAX_DEPTH,
         names_within(final(names)@, chars@.len() as int),
+        r is Ok ==> names_once(chars@, final(names)@),
+        r matches Err(Refusal::DuplicateGroupName(from, to)) ==> from <= to <= chars@.len()
+            && name_taken(chars@, old(names)@, from as int, to as int),
 )]
 #[expect(
     clippy::collapsible_if,
@@ -1277,18 +1302,8 @@ fn group(
         proof! {
             lemma_piece(Some(d), chars@, start as int, close + 1, was, chars@.subrange(start as int, close + 1));
         }
-        proof_decl! { let ghost named = names@; }
+        proof! { lemma_name_pushed(chars@, names@, start, close); }
         names.push((start, close));
-        proof! {
-            assert forall|n: int| 0 <= n < names@.len() implies #[trigger] names@[n].0
-                <= names@[n].1 <= chars@.len() by {
-                assert(named.len() + 1 == names@.len());
-                if n < named.len() {
-                    assert(names@[n] == named[n]);
-                }
-            }
-            assert(names_within(names@, chars@.len() as int));
-        }
         if *depth >= MAX_DEPTH {
             return Err(Refusal::TooDeep);
         }
@@ -1383,6 +1398,7 @@ fn open_class(chars: &[char], i: usize, d: Dialect, out: &mut String) -> usize {
         done(Some(d), chars@, i as int, old(out)@),
     ensures
         r matches Ok(j) ==> i < j && done(Some(d), chars@, j as int, final(out)@),
+        r matches Err(e) ==> !(e is NestedRepetition),
 )]
 #[cfg_attr(
     not(verus_keep_ghost),
@@ -1432,6 +1448,7 @@ fn operator(
         done(Some(d), chars@, i as int, old(out)@),
     ensures
         r matches Ok(next) ==> i < next.0 && done(Some(d), chars@, next.0 as int, final(out)@),
+        r matches Err(e) ==> !(e is NestedRepetition),
 )]
 fn counted(
     chars: &[char],
@@ -1528,6 +1545,7 @@ fn plain(chars: &[char], i: usize, d: Dialect, out: &mut String) -> usize {
         old(out)@.len() == 0,
     ensures
         r is Ok ==> rewrites(Some(d), chars@, final(out)@),
+        r matches Err(e) ==> !(e is NestedRepetition),
 )]
 pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refusal> {
     let len = chars.len();
@@ -1552,6 +1570,7 @@ pub fn rewrite(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refus
             done(Some(d), chars@, i as int, out@),
             depth <= MAX_DEPTH,
             names_within(names@, len as int),
+            names_once(chars@, names@),
             gone ==> no_posix_end_from(chars@, i as int + 2),
         decreases len - i,
     ))]
@@ -1624,7 +1643,7 @@ impl Scripts for AnyScript {
 /// reason first is not looked at further (the caller's parser answers for it).
 #[verus_spec(r =>
     ensures
-        r matches Some(span) ==> span.0 < span.1 <= chars@.len(),
+        r matches Some(span) ==> span.0 < span.1 <= chars@.len() && chars@[span.0 as int] == '{',
 )]
 pub fn nested_counts(chars: &[char]) -> Option<(usize, usize)> {
     let mut scratch = String::new();
@@ -1649,17 +1668,23 @@ pub fn nested_counts(chars: &[char]) -> Option<(usize, usize)> {
 /// needs a counted repetition of a group that holds another, so a pattern without one has none,
 /// and [`check`] skips [`nested_counts`]' second read of it (and that read's allocations): most
 /// patterns hold no count at all.
-#[verus_spec]
+#[verus_spec(r => ensures r == counts_group(chars@))]
 fn counts_a_group(chars: &[char]) -> bool {
     let mut seen = false;
     let mut k = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             k <= chars@.len(),
+            seen == exists|i: int| 0 <= i < k && #[trigger] chars@[i] == '{',
+            forall|i: int, j: int| 0 <= i < j < k ==> !group_counted_at(chars@, i, j),
         decreases chars@.len() - k,
     ))]
     while k < chars.len() {
         if seen && chars[k] == ')' && k + 1 < chars.len() && chars[k + 1] == '{' {
+            proof! {
+                let i = choose|i: int| 0 <= i < k && #[trigger] chars@[i] == '{';
+                assert(group_counted_at(chars@, i, k as int));
+            }
             return true;
         }
         if chars[k] == '{' {
@@ -1672,11 +1697,16 @@ fn counts_a_group(chars: &[char]) -> bool {
 
 /// [`rewrite`], and for a dialect that refuses, RE2's bound on nested counts
 /// ([`nested_counts`]): `(a{500}){3}` is [`Refusal::NestedRepetition`].
+///
+/// Proved: only a dialect that refuses gives that refusal, only for a pattern with a counted group
+/// that holds a `{` (`counts_group`), and its span starts at a `{` of the pattern.
 #[verus_spec(r =>
     requires
         old(out)@.len() == 0,
     ensures
         r is Ok ==> rewrites(Some(d), chars@, final(out)@),
+        r matches Err(Refusal::NestedRepetition(from, to)) ==> d.refuse && counts_group(chars@)
+            && from < to <= chars@.len() && chars@[from as int] == '{',
 )]
 pub fn check(chars: &[char], d: Dialect, out: &mut String) -> Result<(), Refusal> {
     rewrite(chars, d, out)?;
@@ -1883,6 +1913,54 @@ pub open spec fn done(m: Option<Dialect>, chars: Seq<char>, i: int, out: Seq<cha
 /// Every name span in `names` lies inside a pattern of `len` characters.
 pub open spec fn names_within(names: Seq<(usize, usize)>, len: int) -> bool {
     forall|n: int| 0 <= n < names.len() ==> #[trigger] names[n].0 <= names[n].1 <= len
+}
+
+/// The name a group took: the text of its span.
+pub open spec fn name_at(chars: Seq<char>, name: (usize, usize)) -> Seq<char> {
+    chars.subrange(name.0 as int, name.1 as int)
+}
+
+/// Whether one of `names` is the text `chars[from..to]`.
+pub open spec fn name_taken(
+    chars: Seq<char>,
+    names: Seq<(usize, usize)>,
+    from: int,
+    to: int,
+) -> bool {
+    exists|n: int|
+        0 <= n < names.len() && #[trigger] name_at(chars, names[n]) == chars.subrange(from, to)
+}
+
+/// No two groups took the same name.
+pub open spec fn names_once(chars: Seq<char>, names: Seq<(usize, usize)>) -> bool {
+    forall|a: int, b: int|
+        0 <= a < b < names.len() ==> #[trigger] name_at(chars, names[a]) != #[trigger] name_at(
+            chars,
+            names[b],
+        )
+}
+
+/// A name no group took, added: the names stay inside the pattern and distinct.
+proof fn lemma_name_pushed(chars: Seq<char>, names: Seq<(usize, usize)>, from: usize, to: usize)
+    requires
+        from <= to <= chars.len(),
+        names_within(names, chars.len() as int),
+        names_once(chars, names),
+        !name_taken(chars, names, from as int, to as int),
+    ensures
+        names_within(names.push((from, to)), chars.len() as int),
+        names_once(chars, names.push((from, to))),
+{
+}
+
+/// A `{` at `i` before a `){` at `j`.
+pub open spec fn group_counted_at(chars: Seq<char>, i: int, j: int) -> bool {
+    0 <= i < j && j + 1 < chars.len() && chars[i] == '{' && chars[j] == ')' && chars[j + 1] == '{'
+}
+
+/// Whether `chars` holds a `{` before a `){`.
+pub open spec fn counts_group(chars: Seq<char>) -> bool {
+    exists|i: int, j: int| #[trigger] group_counted_at(chars, i, j)
 }
 
 /// The first index at or after `from` that holds `c`, or the length when there is none: what
@@ -2133,6 +2211,22 @@ mod tests {
 
     fn chars(text: &str) -> Vec<char> {
         text.chars().collect()
+    }
+
+    /// A group's name is taken once: the second group of that name is refused at its name, and a
+    /// name that only starts or ends like another, or is as long, is another name.
+    #[test]
+    fn a_group_name_is_taken_once() {
+        for d in [Dialect::EXABEAM, Dialect::YARAL] {
+            assert_eq!(
+                checked("(?P<n>a)(?P<nn>b)(?P<m>c)(?<mn>d)", d).as_deref(),
+                Ok("(?P<n_n>a)(?P<n_nn>b)(?P<n_m>c)(?P<n_mn>d)")
+            );
+            assert_eq!(
+                checked("(?P<nm>a)(?P<n>b)(?<nm>c)", d),
+                Err(Refusal::DuplicateGroupName(20, 22))
+            );
+        }
     }
 
     /// RE2's flags are `i`, `m`, `s` and `U` (and `-` before the ones turned off): each passes,

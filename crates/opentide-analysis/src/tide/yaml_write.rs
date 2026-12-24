@@ -86,26 +86,26 @@ pub(crate) fn style_of(s: &str) -> Style {
     if matches!(s, "." | "#" | "-") {
         return Style::Single;
     }
-    if is_plain_value_safe(s, false, false) {
+    if is_plain_value_safe(s, false) {
         Style::Plain
     } else {
         Style::Double
     }
 }
 
-/// How deploy writes `s` as a mapping key: plain or double-quoted.
+/// How deploy writes `s` as a mapping key: plain or double-quoted. A `:` anywhere quotes a key,
+/// and so does what a flow collection takes for structure.
 pub(crate) fn key_style_of(s: &str) -> Style {
-    if is_plain_safe(s) && is_plain_value_safe(s, false, true) {
+    if !s.contains(':') && is_plain_value_safe(s, true) {
         Style::Plain
     } else {
         Style::Double
     }
 }
 
-/// Whether `s` is numeric to a YAML reader (`yaml_12`: of YAML 1.2, else 1.1, with its base 60
-/// numbers and `_` separators), without the magnitude: an overflow does not make a string
-/// plain.
-fn is_numeric(s: &str, yaml_12: bool) -> bool {
+/// Whether `s` is numeric to a YAML 1.1 reader, with its base 60 numbers and `_` separators,
+/// without the magnitude: an overflow does not make a string plain.
+fn is_numeric(s: &str) -> bool {
     if !matches!(
         s.as_bytes().first(),
         Some(b'0'..=b'9' | b'+' | b'-' | b'.' | b'_')
@@ -116,39 +116,28 @@ fn is_numeric(s: &str, yaml_12: bool) -> bool {
     if unsigned.eq_ignore_ascii_case(".inf") || unsigned.eq_ignore_ascii_case(".nan") {
         return true;
     }
-    if !yaml_12 {
-        if is_sexagesimal(s) {
-            return true;
-        }
-        // The radix productions of YAML 1.1 take `_` for a digit, even a run of nothing else.
-        if let Some((radix, digits)) = radix_digits(unsigned)
-            && is_digit_run(digits, radix, false)
-        {
-            return true;
-        }
+    // The radix productions take `_` for a digit, even a run of nothing else.
+    if is_sexagesimal(s)
+        || radix_digits(unsigned).is_some_and(|(radix, digits)| is_digit_run(digits, radix))
+    {
+        return true;
     }
-    // YAML 1.1 readers drop the `_`s before they read a number.
-    let normalized;
-    let s = if !yaml_12 && s.contains('_') {
-        normalized = s.replace('_', "");
-        normalized.as_str()
-    } else {
-        s
-    };
-    let unsigned = s.strip_prefix(['+', '-']).unwrap_or(s);
+    // A reader drops the `_`s before it reads a number.
+    let s = s.replace('_', "");
+    let unsigned = s.strip_prefix(['+', '-']).unwrap_or(&s);
     if let Some((radix, digits)) = radix_digits(unsigned) {
         // A sign after a lowercase `0b` or `0o`, which some readers take.
-        let digits = if !yaml_12 && (s.starts_with("0b") || s.starts_with("0o")) {
+        let digits = if s.starts_with("0b") || s.starts_with("0o") {
             digits.strip_prefix(['+', '-']).unwrap_or(digits)
         } else {
             digits
         };
-        return is_digit_run(digits, radix, true);
+        return is_digit_run(digits, radix);
     }
     let mantissa = match unsigned.split_once(['e', 'E']) {
         Some((mantissa, exponent)) => {
             let exponent = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
-            if !is_digit_run(exponent, 10, true) {
+            if !is_digit_run(exponent, 10) {
                 return false;
             }
             mantissa
@@ -157,18 +146,10 @@ fn is_numeric(s: &str, yaml_12: bool) -> bool {
     };
     match mantissa.split_once('.') {
         Some((whole, fraction)) => {
-            if !whole.is_empty() && !is_digit_run(whole, 10, true) {
-                return false;
-            }
-            if !yaml_12 {
-                fraction.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-            } else if fraction.is_empty() {
-                !whole.is_empty()
-            } else {
-                is_digit_run(fraction, 10, true)
-            }
+            (whole.is_empty() || is_digit_run(whole, 10))
+                && fraction.bytes().all(|b| b.is_ascii_digit() || b == b'.')
         }
-        None => is_digit_run(mantissa, 10, true),
+        None => is_digit_run(mantissa, 10),
     }
 }
 
@@ -183,19 +164,9 @@ fn radix_digits(s: &str) -> Option<(u32, &str)> {
     }
 }
 
-/// Digits of `radix` (and `_`, but a strict run has one only between two digits), at least one.
-fn is_digit_run(s: &str, radix: u32, strict_underscores: bool) -> bool {
-    let is_digit = |b: u8| b.is_ascii() && char::from(b).is_digit(radix);
-    let bytes = s.as_bytes();
-    !bytes.is_empty()
-        && bytes.iter().enumerate().all(|(i, &b)| {
-            is_digit(b)
-                || (b == b'_'
-                    // At 0 the byte before is the `_` itself, which is no digit.
-                    && (!strict_underscores
-                        || (is_digit(bytes[i.saturating_sub(1)])
-                            && bytes.get(i + 1).is_some_and(|&next| is_digit(next)))))
-        })
+/// Digits of `radix` and `_`, at least one.
+fn is_digit_run(s: &str, radix: u32) -> bool {
+    !s.is_empty() && s.chars().all(|c| c == '_' || c.is_digit(radix))
 }
 
 /// `1:30`, `190:20:30.15`: YAML 1.1's base 60 numbers.
@@ -290,23 +261,23 @@ fn is_timestamp(s: &str) -> bool {
 
 /// Whether a reader that resolves plain scalars could take `s` for something other than a
 /// string.
-fn is_ambiguous(s: &str, yaml_12: bool) -> bool {
+fn is_ambiguous(s: &str) -> bool {
     s.is_empty()
         || s == "~"
         || s.eq_ignore_ascii_case("null")
         || s.eq_ignore_ascii_case("true")
         || s.eq_ignore_ascii_case("false")
-        || is_numeric(s, yaml_12)
+        || is_numeric(s)
         || s.eq_ignore_ascii_case("nan")
         || s.eq_ignore_ascii_case("inf")
         || s.eq_ignore_ascii_case("+inf")
         || s.eq_ignore_ascii_case("-inf")
-        || (!yaml_12
-            && (["yes", "y", "on", "no", "n", "off"].iter().any(|word| {
-                s.trim_matches([' ', '\t', '\r', '\n'])
-                    .eq_ignore_ascii_case(word)
-            }) || is_timestamp(s)
-                || matches!(s, "<<" | "=")))
+        || ["yes", "y", "on", "no", "n", "off"].iter().any(|word| {
+            s.trim_matches([' ', '\t', '\r', '\n'])
+                .eq_ignore_ascii_case(word)
+        })
+        || is_timestamp(s)
+        || matches!(s, "<<" | "=")
 }
 
 /// Whether `c` is a character that cannot stand raw in a plain or single-quoted scalar.
@@ -341,8 +312,8 @@ fn has_any(s: &str, more: &[char]) -> bool {
 
 /// Whether `s` is a plain scalar as a mapping value (`in_flow`: inside a flow collection,
 /// where `,`, `[`, `]`, `{` and `}` are structure).
-fn is_plain_value_safe(s: &str, yaml_12: bool, in_flow: bool) -> bool {
-    if is_ambiguous(s, yaml_12) || starts_with_document_marker(s) {
+fn is_plain_value_safe(s: &str, in_flow: bool) -> bool {
+    if is_ambiguous(s) || starts_with_document_marker(s) {
         return false;
     }
     let bytes = s.as_bytes();
@@ -369,30 +340,6 @@ fn is_plain_value_safe(s: &str, yaml_12: bool, in_flow: bool) -> bool {
     } else {
         !has_any(s, &[]) && !has_comment_start(s)
     }
-}
-
-/// Whether `s` is a plain scalar as a mapping key, as YAML 1.2 reads it: a `:` anywhere ends it.
-fn is_plain_safe(s: &str) -> bool {
-    if is_ambiguous(s, true) || s == "<<" || starts_with_document_marker(s) {
-        return false;
-    }
-    let bytes = s.as_bytes();
-    if bytes.first().is_some_and(u8::is_ascii_whitespace)
-        || bytes.last().is_some_and(u8::is_ascii_whitespace)
-    {
-        return false;
-    }
-    match bytes {
-        [b'-' | b'?'] => return false,
-        [b'-' | b'?', b1, ..] if b1.is_ascii_whitespace() => return false,
-        [
-            b',' | b':' | b'[' | b']' | b'{' | b'}' | b'#' | b'&' | b'*' | b'!' | b'|' | b'>'
-            | b'\'' | b'"' | b'%' | b'@' | b'`',
-            ..,
-        ] => return false,
-        _ => {}
-    }
-    !has_any(s, &[':']) && !has_comment_start(s)
 }
 
 /// Whether the characters of `s` can stand in a literal block scalar.
@@ -482,6 +429,8 @@ mod tests {
             "-enc",
             "1abc",
             "7z.exe",
+            // A number before the dot, a name after it.
+            "1.dll",
             "2024-01",
             "a#b",
             "selection and not filter",
@@ -493,13 +442,11 @@ mod tests {
     }
 
     #[test]
-    fn a_signed_infinity_is_ambiguous_to_every_reader() {
-        for yaml_12 in [false, true] {
-            for text in ["inf", "+inf", "-inf", "-INF"] {
-                assert!(is_ambiguous(text, yaml_12), "{text:?} {yaml_12}");
-            }
-            assert!(!is_ambiguous("-info", yaml_12), "{yaml_12}");
+    fn a_signed_infinity_is_ambiguous() {
+        for text in ["inf", "+inf", "-inf", "-INF"] {
+            assert!(is_ambiguous(text), "{text:?}");
         }
+        assert!(!is_ambiguous("-info"));
     }
 
     #[test]
@@ -612,38 +559,103 @@ mod tests {
     #[test]
     fn a_key_a_reader_would_retype_or_merge_is_not_plain() {
         for text in ["<<", "123", "true", "--- a"] {
-            assert!(!is_plain_safe(text), "{text:?}");
+            assert_eq!(key_style_of(text), Style::Double, "{text:?}");
         }
-        assert!(is_plain_safe("<a"));
+        assert_eq!(key_style_of("<a"), Style::Plain);
         for text in [" a", "a ", "\ta"] {
-            assert!(!is_plain_safe(text), "{text:?}");
+            assert_eq!(key_style_of(text), Style::Double, "{text:?}");
+        }
+    }
+
+    /// `-` and `?` start a structure only alone or before a blank: `-enc` is a name as it is.
+    #[test]
+    fn a_key_that_starts_with_a_dash_or_a_question_mark_is_plain_unless_a_blank_follows() {
+        for text in ["-enc", "?x", "--force"] {
+            assert_eq!(key_style_of(text), Style::Plain, "{text:?}");
+        }
+        for text in ["-", "?", "- a", "? a"] {
+            assert_eq!(key_style_of(text), Style::Double, "{text:?}");
+        }
+    }
+
+    /// The characters that decide a style, in every string of up to three of them: what is
+    /// written for one, as a value and as a key, reads back as that string.
+    #[test]
+    fn a_short_string_reads_back_from_the_style_it_is_written_in() {
+        let written = |text: &str, style: Style| match style {
+            Style::Plain => text.to_owned(),
+            Style::Single => format!("'{text}'"),
+            Style::Double => {
+                let escaped: String = text
+                    .chars()
+                    .map(|c| escape_of(c).unwrap_or_else(|| c.to_string()))
+                    .collect();
+                format!("\"{escaped}\"")
+            }
+            Style::Block { .. } => unreachable!("no line break"),
+        };
+        let alphabet = [
+            '-', '?', ':', ' ', '\t', '#', ',', '[', ']', '{', '}', '&', '*', '!', '|', '>', '\'',
+            '"', '%', '@', '`', '<', '=', '~', '.', '+', '_', '\\', '0', '1', 'a', 'e', 'x', 'é',
+            '\u{a0}', '\u{85}', '\u{feff}',
+        ];
+        let mut texts = vec![String::new()];
+        let mut last = 0;
+        for _ in 0..3 {
+            let next: Vec<String> = texts[last..]
+                .iter()
+                .flat_map(|head| alphabet.iter().map(move |c| format!("{head}{c}")))
+                .collect();
+            last = texts.len();
+            texts.extend(next);
+        }
+        for text in &texts {
+            let value = format!("k: {}\n", written(text, style_of(text)));
+            let read = opentide_core::node::load(&value).ok();
+            let read = read.as_ref().and_then(|document| document.root_node());
+            assert_eq!(
+                read.and_then(|root| root.get("k")).and_then(|v| v.as_str()),
+                Some(text.as_str()),
+                "{value:?}"
+            );
+            let key = format!("{}: 1\n", written(text, key_style_of(text)));
+            let read = opentide_core::node::load(&key).ok();
+            let read = read.as_ref().and_then(|document| document.root_node());
+            assert_eq!(
+                read.and_then(|root| root.entries())
+                    .and_then(|entries| entries.first())
+                    .and_then(|entry| entry.key.as_str()),
+                Some(text.as_str()),
+                "{key:?}"
+            );
         }
     }
 
     #[test]
-    fn a_yaml_1_1_reader_takes_a_sign_after_a_lowercase_binary_or_octal_prefix() {
-        assert!(is_numeric("0b+1", false));
-        assert!(is_numeric("0o-7", false));
-        assert!(!is_numeric("0b+1", true));
-        assert!(!is_numeric("0x+1", false));
+    fn a_sign_after_a_lowercase_binary_or_octal_prefix_is_a_number() {
+        assert!(is_numeric("0b+1"));
+        assert!(is_numeric("0o-7"));
+        assert!(!is_numeric("0x+1"));
     }
 
-    /// A YAML 1.1 reader drops every `_` before it reads a number; a 1.2 reader keeps them, so a
-    /// run of two is no number to it.
+    /// A YAML 1.1 reader drops every `_` before it reads a number, and takes a run of nothing
+    /// else for the digits of a `0x` one.
     #[test]
-    fn only_a_yaml_1_1_reader_drops_the_underscores_of_a_number() {
-        assert!(is_numeric("1__0", false));
-        assert!(!is_numeric("1__0", true));
-        assert!(is_numeric("1_0", true));
+    fn a_number_is_read_with_its_underscores_dropped() {
+        for text in ["1_0", "1__0", "_1", "1_", "0x_"] {
+            assert!(is_numeric(text), "{text:?}");
+        }
+        for text in ["_", "0x", "1_a"] {
+            assert!(!is_numeric(text), "{text:?}");
+        }
     }
 
     #[test]
-    fn a_strict_digit_run_has_an_underscore_only_between_two_digits() {
-        assert!(is_digit_run("1_0", 10, true));
-        assert!(!is_digit_run("_1", 10, true));
-        assert!(!is_digit_run("1_", 10, true));
-        assert!(!is_digit_run("1__0", 10, true));
-        assert!(is_digit_run("_1", 10, false));
+    fn a_digit_run_is_digits_of_its_radix_and_underscores() {
+        assert!(is_digit_run("1_0", 2));
+        assert!(is_digit_run("_", 10));
+        assert!(!is_digit_run("", 10));
+        assert!(!is_digit_run("12", 2));
     }
 
     #[test]

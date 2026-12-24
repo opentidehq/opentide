@@ -209,7 +209,12 @@ pub fn shard_bindings_whole(
         .join("states")
         .join("deployment");
     let Ok(mut entries) = fs.read_dir(&folder) else {
-        return (HashMap::new(), Vec::new());
+        // No folder, no shards; one that cannot be listed holds unknown ones.
+        let unusable = match fs.kind_if_present(&folder) {
+            Ok(None) => Vec::new(),
+            _ => vec![folder.to_string_lossy().into_owned()],
+        };
+        return (HashMap::new(), unusable);
     };
     entries.sort_by(|a, b| a.file_name.cmp(&b.file_name));
     let mut out = HashMap::new();
@@ -218,7 +223,9 @@ pub fn shard_bindings_whole(
         let Some(stem) = entry.name.strip_suffix(".json") else {
             continue;
         };
-        if entry.kind != EntryKind::File || !is_canonical_uuid(stem) {
+        let broken =
+            entry.kind == EntryKind::Other && fs.kind(&folder.join(&entry.file_name)).is_err();
+        if !(entry.kind == EntryKind::File || broken) || !is_canonical_uuid(stem) {
             continue;
         }
         let found = fs

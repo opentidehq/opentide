@@ -22,6 +22,11 @@ fn rule(action: &str, body: &str) -> Expected {
     }
 }
 
+/// The id the shard alone gives *rule*.
+fn remote_id(root: &Path, rule: &Expected) -> Option<String> {
+    seen_remote_id(root, rule, false).unwrap()
+}
+
 fn write(url: &str) -> String {
     format!(
         r#"[{{"method": "PUT", "url": "https://hl.invalid/api/data/threat_intelligence/{url}", "body": {{"name": "r"}}}}]"#

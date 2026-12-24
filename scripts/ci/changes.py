@@ -254,6 +254,10 @@ CRATE_PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # its change runs their tests too.
     ("crates/opentide-wasm/*", ("wasm", "ts_packages")),
     ("crates/*wasi*", ("wasm",)),
+    # The browser has no filesystem: only the clients' tests run the server and
+    # the workspace it loads there (#4768).
+    ("crates/opentide-lsp/src/*", ("ts_packages",)),
+    ("crates/opentide-workspace/src/*", ("ts_packages",)),
     # The parser layer and the query languages: their C (or its absence) and
     # their stack depth show only in the WebAssembly builds (ADR 0012).
     *((f"crates/{crate}/*", ("wasm",)) for crate in PARSER_CRATES),

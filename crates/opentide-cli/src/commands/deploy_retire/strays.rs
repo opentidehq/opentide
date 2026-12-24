@@ -1,0 +1,254 @@
+//! The files that hold a rule deploy does not read (#4728): under the rules
+//! folder but in a subfolder (a linked one included) or named `x.YAML`, or in
+//! another family's folder, or in the checked-out commit and not in the work
+//! tree, as a sparse checkout leaves them (#4729). Their rules are not deployed, and not deleted either.
+//!
+//! Verus: out of scope (rule 4): walks the rules folder and parses the files in it.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use opentide_schema::tree::Value;
+use opentide_workspace::discover::{
+    DEBUG_SUFFIXES, MAX_DEPTH, OBJECT_SUFFIXES, is_object_file_name,
+};
+use opentide_workspace::fs::EntryKind;
+use opentide_workspace::{FileSystem, Workspace};
+
+use super::super::deploy_state;
+use crate::env::Env;
+
+/// The rules of the files deploy does not read.
+#[derive(Debug, Default)]
+pub(super) struct Strays {
+    /// Each rule's canonical UUID, with the first file that holds it.
+    pub rules: HashMap<String, PathBuf>,
+    /// The same for the files only the checked-out commit holds.
+    pub left_out: HashMap<String, PathBuf>,
+    /// The files and folders that could not be read, so what they hold is
+    /// not known.
+    pub unread: Vec<PathBuf>,
+    /// Why the checked-out commit could not be read, if it could not.
+    pub commit_error: Option<String>,
+}
+
+/// Whether *name* is a YAML file's in any case, but not debug output.
+fn named_yaml(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let ends = |suffixes: [&str; 2]| suffixes.iter().any(|suffix| name.ends_with(suffix));
+    ends(OBJECT_SUFFIXES) && !ends(DEBUG_SUFFIXES)
+}
+
+/// How the pointer file of Git LFS starts.
+const LFS_POINTER: &[u8] = b"version https://git-lfs.github.com/spec/";
+
+/// How many entries the walk under the rules folder lists: a link may lead to
+/// anywhere, and what is past the bound is not known.
+const MAX_ENTRIES: usize = 20_000;
+
+/// Whether *path*, from the git top level, names a file under the rules folder
+/// *folder* that deploy does not read ([`strays`]).
+pub(super) fn is_stray(path: &str, folder: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if !named_yaml(name) {
+        return false;
+    }
+    // The folder alone decides: `x.YAML` is as good as `x.yaml`.
+    let beside = path.strip_suffix(name).unwrap_or_default();
+    let (top, nested) =
+        opentide_compile::git::split_rule_paths(&[format!("{beside}x.yaml")], folder);
+    !nested.is_empty() || (!top.is_empty() && !is_object_file_name(name))
+}
+
+/// The strays of *workspace*. A file that names no UUID holds no rule; one
+/// that looks like a rule and does not parse, or whose UUID is mistyped, may.
+pub(super) fn strays(workspace: &Workspace, env: &Env) -> Strays {
+    let fs = workspace.fs().as_ref();
+    let index = workspace.index();
+    let mut strays = Strays::default();
+    // An object of another family's folder.
+    let read: HashSet<&Path> = (index.rules())
+        .map(|object| object.path.as_path())
+        .collect();
+    for (uuid, path) in &index.file_paths {
+        if read.contains(path.as_path()) {
+            continue;
+        }
+        if let Some(uuid) = deploy_state::canonical(uuid) {
+            strays.rules.entry(uuid).or_insert_with(|| path.clone());
+        }
+    }
+    let (folder, _) = opentide_compile::dry_run::rules_folder(workspace);
+    let mut listed = 0usize;
+    let mut entered = HashSet::from([fs.resolve(&folder)]);
+    let mut stack = vec![(folder, 0usize)];
+    while let Some((folder, depth)) = stack.pop() {
+        let Ok(mut entries) = fs.read_dir(&folder) else {
+            // No rules folder holds no stray.
+            if depth > 0 {
+                strays.unread.push(folder);
+            }
+            continue;
+        };
+        if depth > 0 {
+            listed += entries.len();
+        }
+        if listed > MAX_ENTRIES {
+            strays.unread.push(folder);
+            break;
+        }
+        entries.sort_by(|a, b| a.file_name.cmp(&b.file_name));
+        for entry in entries {
+            let path = folder.join(&entry.file_name);
+            if entry.kind == EntryKind::Dir {
+                if depth == MAX_DEPTH {
+                    strays.unread.push(path);
+                } else if entered.insert(fs.resolve(&path)) {
+                    // A link may lead back to a folder already entered.
+                    stack.push((path, depth + 1));
+                }
+                continue;
+            }
+            if entry.kind == EntryKind::Other {
+                // A broken link: to a rule file, or to a folder of them.
+                if entry.symlink {
+                    strays.unread.push(path);
+                }
+                continue;
+            }
+            if (depth == 0 && is_object_file_name(&entry.name)) || !named_yaml(&entry.name) {
+                continue;
+            }
+            match uuids(fs, &path) {
+                Some(uuids) => {
+                    for uuid in uuids {
+                        strays.rules.entry(uuid).or_insert_with(|| path.clone());
+                    }
+                }
+                None => strays.unread.push(path),
+            }
+        }
+    }
+    add_left_out(&mut strays, workspace, env, entered);
+    // A rule file that mistypes its UUID holds one the index does not. A
+    // template's placeholder is no rule's.
+    let typos = (index.rules())
+        .filter(|object| deploy_state::canonical(&object.uuid).is_none() && mistyped(&object.uuid));
+    strays
+        .unread
+        .extend(typos.map(|object| object.path.clone()));
+    strays
+}
+
+/// Adds to *strays* what the checked-out commit holds in the object folders
+/// of *workspace*, and in the folders *entered* from them, and the work tree
+/// does not.
+fn add_left_out(strays: &mut Strays, workspace: &Workspace, env: &Env, entered: HashSet<PathBuf>) {
+    let fs = workspace.fs().as_ref();
+    let objects = workspace.configuration().object_folders.iter();
+    let objects: HashSet<PathBuf> = (objects.filter_map(|folder| folder.path.as_deref()))
+        .chain([opentide_compile::dry_run::rules_folder(workspace)
+            .0
+            .as_path()])
+        .map(|folder| fs.resolve(folder))
+        .collect();
+    let folders: Vec<PathBuf> = objects.iter().cloned().chain(entered).collect();
+    let lookup = |name: &str| env.get(name).map(str::to_owned);
+    let files =
+        opentide_compile::git::left_out_files(workspace.root(), &lookup, &folders, &named_yaml);
+    let files = match files {
+        Ok(files) => files,
+        Err(error) => {
+            strays.commit_error = Some(error.message());
+            return;
+        }
+    };
+    let root = fs.resolve(workspace.root());
+    for file in files {
+        let name = file.path.file_name().unwrap_or_default().to_string_lossy();
+        // In the work tree it would be an object file, and an error when it is
+        // no mapping.
+        let object = (file.path.parent()).is_some_and(|folder| objects.contains(folder))
+            && is_object_file_name(&name);
+        let uuids = (file.bytes.as_deref())
+            .filter(|bytes| !object || is_mapping(bytes))
+            .and_then(uuids_of);
+        // As the workspace spells it, for the warnings.
+        let path = match file.path.strip_prefix(&root) {
+            Ok(below) => workspace.root().join(below),
+            Err(_) => file.path.clone(),
+        };
+        match uuids {
+            Some(uuids) => {
+                for uuid in uuids {
+                    (strays.left_out.entry(uuid)).or_insert_with(|| path.clone());
+                }
+            }
+            None => strays.unread.push(path),
+        }
+    }
+}
+
+/// Whether *bytes* are a YAML mapping.
+fn is_mapping(bytes: &[u8]) -> bool {
+    opentide_schema::node::load_bytes(bytes).is_ok_and(|document| {
+        (document.root_node()).is_some_and(|root| matches!(root.value(), Value::Map(_)))
+    })
+}
+
+/// [`uuids_of`] the file at *path*; `None` too when it cannot be read.
+fn uuids(fs: &dyn FileSystem, path: &Path) -> Option<Vec<String>> {
+    uuids_of(&fs.read(path).ok()?)
+}
+
+/// The UUIDs a file of *bytes* gives itself (`uuid` and `metadata.uuid`),
+/// canonical; `None` when it looks like a rule (`configurations`) and does
+/// not parse or mistypes its UUID, when it is no UTF-8, and for the pointer Git
+/// LFS leaves in place of a file.
+fn uuids_of(bytes: &[u8]) -> Option<Vec<String>> {
+    // UTF-16 of ASCII is UTF-8 too, with a NUL in each character.
+    let text = std::str::from_utf8(bytes).is_ok_and(|text| !text.contains('\0'));
+    if !text || bytes.starts_with(LFS_POINTER) {
+        return None;
+    }
+    let Ok(document) = opentide_schema::node::load_bytes(bytes) else {
+        // A chart's template or a file of several documents is no rule.
+        let rule = String::from_utf8_lossy(bytes).contains("configurations");
+        return (!rule).then(Vec::new);
+    };
+    let Some(root) = document.root_node() else {
+        return Some(Vec::new());
+    };
+    let rule = root.get("configurations").is_some();
+    let metadata = root.get("metadata");
+    let mut uuids = Vec::new();
+    for value in [
+        root.get("uuid"),
+        metadata.and_then(|metadata| metadata.get("uuid")),
+    ] {
+        let Some(value) = value else {
+            continue;
+        };
+        match value.as_str().and_then(deploy_state::canonical) {
+            Some(uuid) => uuids.push(uuid),
+            None if rule && may_be_mistyped(&value.value()) => return None,
+            None => {}
+        }
+    }
+    Some(uuids)
+}
+
+/// Whether *value*, which is not a UUID, may have been one ([`mistyped`]).
+fn may_be_mistyped(value: &Value<'_>) -> bool {
+    match value {
+        Value::Str(text) => mistyped(text),
+        Value::Null | Value::Bool(_) => false,
+        _ => true,
+    }
+}
+
+/// Whether *text*, which is not a UUID, may have been one: a template's
+/// placeholder (`<uuid>`) has no digit.
+fn mistyped(text: &str) -> bool {
+    text.contains(|c: char| c.is_ascii_digit())
+}

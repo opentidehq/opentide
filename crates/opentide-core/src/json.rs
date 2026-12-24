@@ -32,6 +32,8 @@ use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 use serde_json::ser::PrettyFormatter;
 
 #[cfg(verus_keep_ghost)]
+use opentide_spec::std_specs::lex;
+#[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
@@ -366,15 +368,18 @@ impl Object {
     }
 
     /// The members sorted by key. Trusted adapter: `IndexMap::sort_unstable_keys`
-    /// reorders the members.
+    /// (indexmap 2.14, "Sort the map's key-value pairs by the default ordering
+    /// of the keys") reorders the members, no key before a lesser one by
+    /// `String`'s `Ord`, which is `str`'s (`lex`).
     #[verus_verify(external_body)]
     #[verus_spec(
         ensures
-            exists|p: Seq<int>|
-                permutes(p, old(self)@.len() as int) && final(self)@ == Seq::new(
-                    old(self)@.len(),
-                    |i: int| old(self)@[p[i]],
-                ),
+            reorders(old(self)@, final(self)@),
+            forall|i: int, j: int|
+                0 <= i < j < final(self)@.len() ==> !(lex(
+                    (#[trigger] final(self)@[i]).0@,
+                    (#[trigger] final(self)@[j]).0@,
+                ) is Greater),
     )]
     fn sort_by_key(&mut self) {
         self.0.sort_unstable_keys();
@@ -382,13 +387,15 @@ impl Object {
 
     /// The members sorted by key, when they are not: a TOML table's order.
     ///
-    /// Proved: the keys stay unique.
+    /// Proved: the same members, reordered (`reorders`), their keys strictly
+    /// ascending (`sorted_keys`), so still unique.
     #[verus_spec(
         requires
             unique_keys(old(self)@),
         ensures
             unique_keys(final(self)@),
-            final(self)@.len() == old(self)@.len(),
+            sorted_keys(final(self)@),
+            reorders(old(self)@, final(self)@),
     )]
     pub(crate) fn sort_keys(&mut self) {
         proof_decl! { let ghost before = self@; }
@@ -400,6 +407,12 @@ impl Object {
                     |i: int| before[p[i]],
                 );
             lemma_permuted_unique(before, p);
+            assert forall|i: int, j: int| 0 <= i < j < self@.len() implies lex(
+                (#[trigger] self@[i]).0@,
+                (#[trigger] self@[j]).0@,
+            ) is Less by {
+                lemma_lex_equal(self@[i].0@, self@[j].0@);
+            }
         };
     }
 }
@@ -804,6 +817,38 @@ pub open spec fn permutes(p: Seq<int>, n: int) -> bool {
     &&& p.len() == n
     &&& forall|i: int| 0 <= i < n ==> 0 <= #[trigger] p[i] < n
     &&& forall|i: int, j: int| 0 <= i < j < n ==> #[trigger] p[i] != #[trigger] p[j]
+}
+
+/// `after` holds the members of `before`, each once, in some order.
+pub open spec fn reorders(before: Seq<(String, Json)>, after: Seq<(String, Json)>) -> bool {
+    exists|p: Seq<int>| #[trigger]
+        permutes(p, before.len() as int) && after == Seq::new(before.len(), |i: int| before[p[i]])
+}
+
+/// The keys ascend strictly, in `str`'s order.
+pub open spec fn sorted_keys(members: Seq<(String, Json)>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < j < members.len() ==> lex(
+            (#[trigger] members[i]).0@,
+            (#[trigger] members[j]).0@,
+        ) is Less
+}
+
+/// Two texts that compare equal are the same text.
+proof fn lemma_lex_equal(a: Seq<char>, b: Seq<char>)
+    ensures
+        lex(a, b) is Equal ==> a == b,
+    decreases a.len(),
+{
+    if a.len() > 0 && b.len() > 0 && a[0] == b[0] {
+        lemma_lex_equal(a.drop_first(), b.drop_first());
+        if lex(a, b) is Equal {
+            assert(a =~= seq![a[0]] + a.drop_first());
+            assert(b =~= seq![b[0]] + b.drop_first());
+        }
+    } else if a.len() == 0 && b.len() == 0 {
+        assert(a =~= b);
+    }
 }
 
 /// Reordered members keep their keys unique.
@@ -1742,6 +1787,20 @@ list = [1, "é", [2.5], { k = "v" }]
                 .get("deeper")
                 .and_then(|deeper| deeper.get("dotted.key")),
             Some(&Json::str("x"))
+        );
+    }
+
+    /// A table whose deserializer hands its members out of key order is read in
+    /// key order all the same, each value with its key (`toml` itself may be
+    /// built to keep the document's order).
+    #[test]
+    fn a_table_handed_out_of_key_order_is_read_in_key_order() {
+        let members = [("b", 1_i64), ("é", 2), ("a", 3), ("B", 4)].into_iter();
+        let map = serde::de::value::MapDeserializer::<_, serde::de::value::Error>::new(members);
+        let TomlTable(read) = TomlTable::deserialize(map).unwrap();
+        assert_eq!(
+            Json::Object(read).to_compact(),
+            r#"{"B":4,"a":3,"b":1,"é":2}"#
         );
     }
 

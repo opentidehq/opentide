@@ -384,7 +384,7 @@ fn context(text: &str, max: usize) -> String {
 }
 
 /// Runs `command`, echoing what it prints and returning it.
-fn tee(mut command: Command) -> Result<(std::process::ExitStatus, String)> {
+pub(crate) fn tee(mut command: Command) -> Result<(std::process::ExitStatus, String)> {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().context("spawn the command")?;
     let stdout = child.stdout.take().context("stdout")?;

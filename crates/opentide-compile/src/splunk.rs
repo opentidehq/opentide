@@ -9,7 +9,7 @@
 
 use opentide_schema::objects::platform::splunk::{
     LookbackError, SavedSearchValue, SplunkActions, SplunkConfig, SplunkScheduling, SplunkTrigger,
-    lookback_minutes, lookback_parts, whole_count,
+    is_real_time, is_real_time_bound, lookback_minutes, lookback_parts, whole_count,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_schema::objects::platform::splunk::{lookback_spec, whole_count_spec};
@@ -352,6 +352,19 @@ fn timeframe(
     })
 }
 
+/// The times of a real-time search that watches the last `lookback`, as Splunk
+/// Web writes them (`rt-5m`, `rt-0m`): Splunk refuses a search where one of the
+/// two is real-time and the other is not (#4701). The tenant's skew and offset
+/// make room for late runs, which a search that never stops does not have.
+fn real_time_window(lookback: &str) -> Result<(String, String), CompileError> {
+    // Refuses the lookbacks a scheduled search refuses, with its messages.
+    splunk_timerange(lookback, None, 0)?;
+    let (count, unit) = lookback_parts(lookback);
+    let count = whole_count(count.as_bytes()).unwrap_or_default();
+    let unit = unit.map(String::from).unwrap_or_default();
+    Ok((format!("rt-{count}{unit}"), format!("rt-0{unit}")))
+}
+
 /// The earliest time of a lookback (`splunk_timerange`): `-<minutes>m@m`,
 /// the minutes stretched by `skew` (0.1 for 10 %; `None` for no skew) and
 /// moved by `offset`, rounded half to even. The minutes are
@@ -416,17 +429,39 @@ fn stretch(minutes: i64, skew: f64) -> Option<i64> {
 struct Settings {
     actions: Vec<String>,
     default_actions: Vec<String>,
+    timing: Timing,
+    enterprise_security: bool,
+}
+
+/// What a tenant's `setup` changes of when a rule runs and what it reads.
+struct Timing {
+    /// `frequency_scheduling` ([`timerange_mode`]).
     mode: String,
     /// `allow_skew`; `None` when unset or `0`.
     skew: Option<f64>,
+    /// `schedule_offset`, in minutes.
     offset: i64,
-    enterprise_security: bool,
+}
+
+impl Timing {
+    /// The timing a tenant's `setup` table sets ([`Json::Null`] for none).
+    fn read(setup: &Json) -> Result<Self, CompileError> {
+        let (skew, offset) = skew_and_offset(setup)?;
+        let mode = setup
+            .get("frequency_scheduling")
+            .filter(|value| !value.is_null());
+        Ok(Self {
+            mode: timerange_mode(mode).to_owned(),
+            skew,
+            offset,
+        })
+    }
 }
 
 /// The tenant's `allow_skew` (0.1 for 10 %; `None` when unset or 0) and
 /// `schedule_offset` (minutes), read from its `setup`: what deploy writes into
-/// `dispatch.earliest_time`, and what a backtest's schedule extraction reads.
-pub(crate) fn skew_and_offset(setup: &Json) -> Result<(Option<f64>, i64), CompileError> {
+/// `dispatch.earliest_time`.
+fn skew_and_offset(setup: &Json) -> Result<(Option<f64>, i64), CompileError> {
     let value = |key: &str| setup.get(key).filter(|value| !value.is_null());
     let skew = match value("allow_skew").filter(|value| value.is_filled()) {
         Some(value) => Json::to_text(value)
@@ -457,13 +492,10 @@ pub(crate) fn skew_and_offset(setup: &Json) -> Result<(Option<f64>, i64), Compil
 }
 
 fn settings(tenant: &Tenant) -> Result<Settings, CompileError> {
-    let (skew, offset) = skew_and_offset(&tenant.setup)?;
     Ok(Settings {
         actions: deploy::texts(deploy::setup(tenant, "actions_enabled")),
         default_actions: deploy::texts(deploy::setup(tenant, "default_actions")),
-        mode: timerange_mode(deploy::setup(tenant, "frequency_scheduling")).to_owned(),
-        skew,
-        offset,
+        timing: Timing::read(&tenant.setup)?,
         enterprise_security: enterprise_security(tenant)?,
     })
 }
@@ -537,15 +569,17 @@ pub fn retired_description(rule: &Rule) -> String {
 }
 
 /// The rule a saved search's *description* names ([`described`]): the
-/// UUID on its last line, when that line is the marker's.
+/// UUID on its last line that is not blank, when that line is the marker's.
+/// Text after the marker that is not a UUID names no rule: a person wrote it.
 pub fn marked_rule(description: &str) -> Option<&str> {
     description
         .lines()
-        .last()?
-        .trim()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?
         .strip_prefix(RULE_MARKER)
         .map(str::trim)
-        .filter(|uuid| !uuid.is_empty())
+        .filter(|uuid| opentide_core::ids::canonical(uuid).is_some())
 }
 
 /// The saved search's settings from the block, as the model reads it and as
@@ -568,12 +602,14 @@ fn saved_search_settings(
 ) -> Result<Object, CompileError> {
     let mut config = Object::new();
     let name = rule.name.trim();
-    if let Some(scheduling) = &block.scheduling {
-        scheduling_settings(&mut config, rule, scheduling, written, settings, clock)?;
-    }
-    if let Some(trigger) = &block.trigger {
-        trigger_settings(&mut config, trigger);
-    }
+    run_settings(
+        &mut config,
+        &rule.uuid,
+        block,
+        written,
+        &settings.timing,
+        clock,
+    )?;
     if !config.contains_key("alert.severity") && rule.response().is_some() {
         let severity = match rule.alert_severity() {
             "Informational" => 2,
@@ -598,20 +634,71 @@ fn saved_search_settings(
     // (which put the rule's responders here) would otherwise keep them.
     // `advanced` can still set it.
     config.insert("alert.managedBy".into(), "".into());
+    advanced_settings(&mut config, block);
+    config.insert("description".into(), rule.description().into());
+    Ok(config)
+}
+
+/// The settings that say when the search runs, what it reads and when it
+/// alerts, from the block's `scheduling` and `trigger`; a key `advanced` sets
+/// too takes that value ([`advanced_settings`]).
+fn run_settings(
+    config: &mut Object,
+    uuid: &str,
+    block: &SplunkConfig,
+    written: &Json,
+    timing: &Timing,
+    clock: Option<Clock>,
+) -> Result<(), CompileError> {
+    if let Some(scheduling) = &block.scheduling {
+        scheduling_settings(config, uuid, scheduling, written, timing, clock)?;
+    }
+    if let Some(trigger) = &block.trigger {
+        trigger_settings(config, trigger);
+    }
+    Ok(())
+}
+
+/// The block's `advanced` table, which wins over the keys already in `config`.
+fn advanced_settings(config: &mut Object, block: &SplunkConfig) {
     for (key, value) in block.advanced.iter().flatten() {
         config.insert(key.clone(), saved_search_value(value.as_ref()).into());
     }
-    config.insert("description".into(), rule.description().into());
+}
+
+/// The settings of the saved search a deploy writes for the rule `uuid` that
+/// say when it runs, what it reads and when it alerts: those of [`compile`]'s
+/// writes, built by the same functions, `advanced` last. What a backtest reads
+/// its schedule and its alert model from (#4687), so that it replays what is
+/// deployed and not a second reading of the block. `written` is the block as
+/// the tenant receives it, and `setup` the tenant's. There is no clock: under
+/// `frequency_scheduling = "current"` the schedule holds the placeholders of
+/// a dry run ([`cron_to_timeframe`]).
+///
+/// # Errors
+///
+/// What [`compile`] refuses of the block's shape, its schedule, its time range
+/// and the tenant's timing.
+pub(crate) fn deployed_run_settings(
+    uuid: &str,
+    written: &Json,
+    setup: &Json,
+) -> Result<Object, CompileError> {
+    let block: SplunkConfig = typed::read_block(written, PLATFORM, DISPLAY)?;
+    let timing = Timing::read(setup)?;
+    let mut config = Object::new();
+    run_settings(&mut config, uuid, &block, written, &timing, None)?;
+    advanced_settings(&mut config, &block);
     Ok(config)
 }
 
 /// The settings of the block's `scheduling`.
 fn scheduling_settings(
     config: &mut Object,
-    rule: &Rule,
+    uuid: &str,
     scheduling: &SplunkScheduling,
     written: &Json,
-    settings: &Settings,
+    timing: &Timing,
     clock: Option<Clock>,
 ) -> Result<(), CompileError> {
     let kind = set(scheduling.r#type.as_ref());
@@ -619,9 +706,27 @@ fn scheduling_settings(
         .get("scheduling")
         .and_then(|scheduling| scheduling.get("schedule"))
         .is_some_and(Json::is_filled);
-    if kind.map(str::to_lowercase).as_deref() == Some("real time") {
+    let real_time = kind.is_some_and(is_real_time);
+    // An ordinary time the block writes makes it an ordinary search, whose
+    // times are sent as they always were: scheduled every minute, it would
+    // alert again and again for one event (`splunk_real_time_bounds`).
+    let streams = real_time
+        && scheduling.timerange.as_ref().is_none_or(|timerange| {
+            [&timerange.earliest, &timerange.latest]
+                .into_iter()
+                .filter_map(|time| set(time.as_ref()))
+                .all(is_real_time_bound)
+        });
+    if real_time {
         config.insert("dispatch.earliest_time".into(), "rt".into());
         config.insert("dispatch.latest_time".into(), "rt".into());
+        if streams {
+            // Splunk starts a real-time search as it does any other, by its
+            // schedule: without one it never runs (#4701). It then keeps
+            // running, so the schedule only says how soon it starts.
+            config.insert("is_scheduled".into(), Json::Int(1));
+            config.insert("cron_schedule".into(), "* * * * *".into());
+        }
     } else if kind.is_some() || scheduled {
         config.insert("is_scheduled".into(), Json::Int(1));
     }
@@ -634,21 +739,24 @@ fn scheduling_settings(
         } else if let Some(frequency) = set(schedule.frequency.as_ref()) {
             // A drawn schedule is the rule's own, known without a
             // clock; the current one is the send's (#1711).
-            let random =
-                clock.map_or_else(|| rule_minute_and_hour(&rule.uuid), |clock| clock.random);
+            let random = clock.map_or_else(|| rule_minute_and_hour(uuid), |clock| clock.random);
             let now = clock.map(|clock| clock.now);
             let cron = match set(schedule.custom_time.as_ref()) {
                 Some(custom) => timeframe(frequency, "custom", Some(custom), Some(random), now)?,
-                None => timeframe(frequency, &settings.mode, None, Some(random), now)?,
+                None => timeframe(frequency, &timing.mode, None, Some(random), now)?,
             };
             config.insert("cron_schedule".into(), cron.into());
         }
     }
     if let Some(timerange) = &scheduling.timerange {
-        if let Some(lookback) = set(timerange.lookback.as_ref()) {
+        if let Some(lookback) = set(timerange.lookback.as_ref()).filter(|_| streams) {
+            let (earliest, latest) = real_time_window(lookback)?;
+            config.insert("dispatch.earliest_time".into(), earliest.into());
+            config.insert("dispatch.latest_time".into(), latest.into());
+        } else if let Some(lookback) = set(timerange.lookback.as_ref()) {
             config.insert(
                 "dispatch.earliest_time".into(),
-                splunk_timerange(lookback, settings.skew, settings.offset)?.into(),
+                splunk_timerange(lookback, timing.skew, timing.offset)?.into(),
             );
         }
         if let Some(earliest) = set(timerange.earliest.as_ref()) {
@@ -915,8 +1023,8 @@ fn actions_config(
 }
 
 /// The writes a deploy sends for `rule` to `tenant` when the saved search
-/// does not exist yet: the create (`POST .../saved/searches/`, name and
-/// search), then the two updates of its settings
+/// does not exist yet: the create (`POST .../saved/searches/`, name,
+/// search and description), then the two updates of its settings
 /// (`POST .../saved/searches/<name>`), each with the `search` first; for a
 /// DELETION status, the `DELETE` of the saved search (`delete_writes`). Without a `clock` (a dry run), a schedule read
 /// at send time (`current`) is written with placeholders
@@ -997,6 +1105,11 @@ pub fn compile(
     let mut create = Object::new();
     create.insert("name".into(), name.clone().into());
     create.insert("search".into(), query.clone().into());
+    // The marker goes with the create, so that a saved search whose updates
+    // then fail is known as the rule's (#4653).
+    if let Some(description) = first.get("description") {
+        create.insert("description".into(), description.clone());
+    }
     let unsendable = |error: NotASegment| CompileError::failed(DISPLAY, &error.to_string());
     let collection = saved_searches(tenant).map_err(unsendable)?;
     let path = format!("{collection}{}", segment(&name).map_err(unsendable)?);
@@ -1191,6 +1304,88 @@ mod tests {
         assert!(cron_to_timeframe("xh", "random", None, Some(CLOCK)).is_err());
     }
 
+    /// #4701: Splunk starts a real-time search by its schedule, and takes a
+    /// real-time earliest time only beside a real-time latest one. Whatever
+    /// the block sets, a `Real Time` search is sent with both, unless the
+    /// block writes a time itself.
+    #[test]
+    fn a_real_time_search_is_scheduled_with_two_real_time_bounds() {
+        let json = |text: &str| serde_json::from_str::<Json>(text).unwrap();
+        let sent = |scheduling: &str, setup: &str| {
+            let written = json(&format!(
+                r#"{{"status":"RELEASE","query":"index=main","scheduling":{scheduling}}}"#
+            ));
+            let settings = deployed_run_settings(
+                "00000000-0000-4000-8005-000000000902",
+                &written,
+                &json(setup),
+            )
+            .unwrap();
+            [
+                "is_scheduled",
+                "cron_schedule",
+                "dispatch.earliest_time",
+                "dispatch.latest_time",
+            ]
+            .map(|key| match settings.get(key) {
+                Some(Json::Str(text)) => text.clone(),
+                Some(Json::Int(number)) => number.to_string(),
+                other => panic!("{key}: {other:?}"),
+            })
+            .join(" | ")
+        };
+        for (scheduling, expected) in [
+            (r#"{"type":"Real Time"}"#, "1 | * * * * * | rt | rt"),
+            (
+                r#"{"type":"real time","schedule":{"frequency":"5m"}}"#,
+                "1 | */5 * * * * | rt | rt",
+            ),
+            (
+                r#"{"type":"Real Time","schedule":{"cron":"0 * * * *"}}"#,
+                "1 | 0 * * * * | rt | rt",
+            ),
+            (
+                r#"{"type":"Real Time","timerange":{"lookback":"1h"}}"#,
+                "1 | * * * * * | rt-1h | rt-0h",
+            ),
+            (
+                r#"{"type":"Real Time","timerange":{"lookback":"30m","latest":"rt-5m"}}"#,
+                "1 | * * * * * | rt-30m | rt-5m",
+            ),
+            (
+                r#"{"type":"Real Time","timerange":{"earliest":"rt-10m@m"}}"#,
+                "1 | * * * * * | rt-10m@m | rt",
+            ),
+        ] {
+            assert_eq!(sent(scheduling, "{}"), expected, "{scheduling}");
+            // Neither the tenant's skew nor its offset moves the window.
+            let setup = r#"{"allow_skew":"50%","schedule_offset":5}"#;
+            assert_eq!(sent(scheduling, setup), expected, "{scheduling}");
+        }
+        // An ordinary time: sent as before, and not scheduled.
+        for (timerange, earliest, latest) in [
+            (r#"{"lookback":"60m","latest":"now"}"#, "-60m@m", "now"),
+            (r#"{"earliest":"-15m","latest":"now"}"#, "-15m", "now"),
+            (r#"{"earliest":"-15m"}"#, "-15m", "rt"),
+        ] {
+            let settings = deployed_run_settings(
+                "00000000-0000-4000-8005-000000000902",
+                &json(&format!(
+                    r#"{{"status":"RELEASE","query":"index=main","scheduling":{{"type":"Real Time","timerange":{timerange}}}}}"#
+                )),
+                &json("{}"),
+            )
+            .unwrap();
+            let text = |key: &str| settings.get(key).and_then(Json::as_str);
+            assert_eq!(text("dispatch.earliest_time"), Some(earliest));
+            assert_eq!(text("dispatch.latest_time"), Some(latest));
+            assert_eq!(settings.get("is_scheduled"), None, "{timerange}");
+            assert_eq!(settings.get("cron_schedule"), None, "{timerange}");
+        }
+        assert!(real_time_window("1w").is_err());
+        assert!(real_time_window("-5m").is_err());
+    }
+
     #[test]
     fn lookbacks_stretch_and_round_half_to_even() {
         assert_eq!(splunk_timerange("1h", Some(0.1), 2).unwrap(), "-68m@m");
@@ -1326,7 +1521,7 @@ mod tests {
         assert_eq!(splunk_timerange(" 05m", None, 0).unwrap(), "-5m@m");
         // The offset itself may be negative.
         let read = settings(&es_tenant(r#""schedule_offset":" -2 ""#)).unwrap();
-        assert_eq!(read.offset, -2);
+        assert_eq!(read.timing.offset, -2);
     }
 
     /// A count or a setting that does not read as a number names itself
@@ -1359,14 +1554,21 @@ mod tests {
              \"lots\""
         );
         let read = settings(&tenant(r#""allow_skew":"10%","schedule_offset":" 2 ""#)).unwrap();
-        assert!(read.skew.is_some_and(|skew| (skew - 0.1).abs() < 1e-9));
-        assert_eq!(read.offset, 2);
+        assert!(
+            read.timing
+                .skew
+                .is_some_and(|skew| (skew - 0.1).abs() < 1e-9)
+        );
+        assert_eq!(read.timing.offset, 2);
         // No skew and a skew of 0 are the same: none.
         assert_eq!(
-            settings(&tenant(r#""allow_skew":"0%""#)).unwrap().skew,
+            settings(&tenant(r#""allow_skew":"0%""#))
+                .unwrap()
+                .timing
+                .skew,
             None
         );
-        assert_eq!(settings(&tenant("")).unwrap().skew, None);
+        assert_eq!(settings(&tenant("")).unwrap().timing.skew, None);
     }
 
     #[test]

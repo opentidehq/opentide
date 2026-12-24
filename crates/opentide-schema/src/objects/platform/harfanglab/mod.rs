@@ -220,7 +220,7 @@ pub struct HarfangLabSigmaSelection {
 }
 
 /// The codes the `sigma` object reports on its selections' `group` (harfanglab-1.0 1.14,
-/// RFC 0043, #4204), each at the entry it is about.
+/// #4204), each at the entry it is about.
 pub mod sigma_codes {
     /// A name with entries both with and without a `group`.
     pub const GROUP_MIXED: &str = "harfanglab_sigma_group_mixed";

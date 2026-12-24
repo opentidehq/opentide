@@ -207,7 +207,10 @@ pub struct Index {
     pub sources: Vec<Source>,
     /// The families of `[metaschemas]`, in order.
     pub families: Vec<String>,
-    /// Objects by family, then by UUID, in the order the registry met them.
+    /// Objects by family, then by UUID, in the order the registry met them. Put an object in
+    /// place with [`Index::overlay`]: of an edit of this map, [`Index::object`] sees that a
+    /// family's count or its last object changed, so an object that replaces another in the
+    /// middle is found by its UUID as written only, not in another case.
     pub objects: IndexMap<String, IndexMap<String, Object>>,
     /// The file each UUID was last read from, across families
     /// (`file_paths`).
@@ -1519,16 +1522,35 @@ pub fn assemble<S: std::hash::BuildHasher>(
     }
     for family_scan in scans {
         match &family_scan.scan {
-            Ok(scan) => index.nested.extend(scan.nested.iter().map(|path| Nested {
-                path: path.clone(),
-                folder: family_scan.folder.clone().unwrap_or_default(),
-                family: family_scan.family.clone(),
-            })),
-            Err(problem) => index.skipped_folders.push(SkippedFolder {
-                family: family_scan.family.clone(),
-                path: family_scan.folder.clone(),
-                problem: problem.clone(),
-            }),
+            Ok(scan) => {
+                index.nested.extend(scan.nested.iter().map(|path| Nested {
+                    path: path.clone(),
+                    folder: family_scan.folder.clone().unwrap_or_default(),
+                    family: family_scan.family.clone(),
+                }));
+                for (path, cause) in &scan.unreadable {
+                    index
+                        .load_errors
+                        .push(unread_folder(family_scan, path, cause, display_base));
+                }
+            }
+            Err(problem) => {
+                let cause = match problem {
+                    FolderProblem::Missing => None,
+                    FolderProblem::NotADirectory => Some("it is not a folder"),
+                    FolderProblem::Unreadable(cause) => Some(cause.as_str()),
+                };
+                if let (Some(path), Some(cause)) = (&family_scan.folder, cause) {
+                    index
+                        .load_errors
+                        .push(unread_folder(family_scan, path, cause, display_base));
+                }
+                index.skipped_folders.push(SkippedFolder {
+                    family: family_scan.family.clone(),
+                    path: family_scan.folder.clone(),
+                    problem: problem.clone(),
+                });
+            }
         }
     }
     // The parses, in discovery order (`ingest_all`, proved).
@@ -1536,6 +1558,27 @@ pub fn assemble<S: std::hash::BuildHasher>(
     index.rebuild_signals();
     references(&mut index);
     index
+}
+
+/// The load error of a folder whose objects could not be listed: what is in
+/// it is unknown, not absent.
+fn unread_folder(
+    family_scan: &FamilyScan,
+    path: &Path,
+    cause: &str,
+    display_base: &Path,
+) -> LoadError {
+    LoadError {
+        path: path.to_path_buf(),
+        family: family_scan.family.clone(),
+        code: YAML_PARSE,
+        error: cause.to_owned(),
+        message: Some(format!(
+            "Could not read object folder {}: {cause}",
+            shown_path(path, display_base)
+        )),
+        failure: Some(crate::load::FailureKind::Unreadable),
+    }
 }
 
 /// Takes in one listed file's parse: a load error for a file that did not
@@ -1637,6 +1680,24 @@ fn ingest(
 /// [`opentide_core::ids::fold_case`], the one fold `validate` and the editor share. Borrowed
 /// when it is lower case already, which a lookup of a canonical UUID always is.
 pub use opentide_core::ids::fold_case as fold_uuid;
+
+thread_local! {
+    /// How many families [`Index::object`] scanned object by object on this thread: the test that
+    /// holds a UUID no object has to none reads it (a work count, not a wall clock).
+    static FAMILY_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether every object of `bucket`, a family's, is filed in `filed` under a folded UUID of its
+/// own: then a folded UUID `filed` lacks names none of them. Asked at every miss, so of the count
+/// and the last object alone, one of which an object removed or added changes
+/// ([`Index::objects`] says what stays unseen).
+fn all_filed(bucket: &IndexMap<String, Object>, filed: Option<&IndexMap<String, usize>>) -> bool {
+    bucket.last().is_none_or(|(last, _)| {
+        filed.is_some_and(|filed| {
+            filed.len() == bucket.len() && filed.contains_key(fold_uuid(last).as_ref())
+        })
+    })
+}
 
 /// Files the object `uuid` of `family` under its folded UUID in `folded`, unless an earlier
 /// object of the family already is (the first of two that fold together keeps the key).
@@ -2199,10 +2260,14 @@ impl Index {
             return Some(object);
         }
         let folded = fold_uuid(uuid);
-        let hit = self
-            .folded_objects
-            .get(family)
-            .and_then(|folded_family| folded_family.get(folded.as_ref()))
+        let filed = self.folded_objects.get(family);
+        let at = filed.and_then(|filed| filed.get(folded.as_ref()));
+        // A UUID no object of the family has is the common answer (`find` asks family after
+        // family): it costs lookups, never the scan below.
+        if at.is_none() && all_filed(bucket, filed) {
+            return None;
+        }
+        let hit = at
             .and_then(|at| bucket.get_index(*at))
             .filter(|(key, _)| fold_uuid(key) == folded);
         match hit {
@@ -2210,10 +2275,13 @@ impl Index {
             // `objects` is public, and an edit of it that left `folded_objects` behind (an
             // object removed, one inserted before another) must not answer with another
             // object: the first object in index order that folds to the key, by a scan.
-            None => bucket
-                .iter()
-                .find(|(key, _)| fold_uuid(key) == folded)
-                .map(|(_, object)| object),
+            None => {
+                FAMILY_SCANS.set(FAMILY_SCANS.get() + 1);
+                bucket
+                    .iter()
+                    .find(|(key, _)| fold_uuid(key) == folded)
+                    .map(|(_, object)| object)
+            }
         }
     }
 
@@ -2328,5 +2396,97 @@ mod definition_tests {
         assert_eq!(defined("{uuid: ''}"), None);
         assert_eq!(defined("[s-1]"), None);
         assert_eq!(defined("s-1"), None);
+    }
+}
+
+#[cfg(test)]
+mod lookup_tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use super::{FAMILY_SCANS, Index};
+    use crate::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
+
+    /// The index of threats `AAA`, `bbb` and `CCC`, and of a rule `RRR`.
+    fn index() -> Index {
+        let fs = Arc::new(MemoryFs::new());
+        for (path, uuid) in [
+            ("threats/a", "AAA"),
+            ("threats/b", "bbb"),
+            ("threats/c", "CCC"),
+            ("rules/r", "RRR"),
+        ] {
+            fs.write(
+                format!("/ws/objects/{path}.yaml"),
+                format!("metadata:\n  uuid: {uuid}\n"),
+            );
+        }
+        let options = Options {
+            roots: RootOptions {
+                repo: Some(PathBuf::from("/ws")),
+                cwd: PathBuf::from("/ws"),
+                ..RootOptions::default()
+            },
+        };
+        let workspace = Workspace::open(fs as Arc<dyn FileSystem>, options).expect("opens");
+        (**workspace.index()).clone()
+    }
+
+    /// How many families `lookup` scans.
+    fn scans(lookup: impl FnOnce()) -> usize {
+        FAMILY_SCANS.set(0);
+        lookup();
+        FAMILY_SCANS.get()
+    }
+
+    /// A UUID no object of a family has is the common answer: `find` asks family after family,
+    /// and `generate docs` and the ATT&CK resolver look up every object's links. It scanned the
+    /// family each time: `generate docs` took 2 s for 500 rules and 126 s for 5,000.
+    #[test]
+    fn a_uuid_no_object_has_is_answered_without_a_scan() {
+        let index = index();
+        let scanned = scans(|| {
+            assert_eq!(index.find("rrr").expect("the rule").uuid, "RRR");
+            assert!(index.find("no-object").is_none());
+            assert!(index.object("objective", "aaa").is_none());
+        });
+        assert_eq!(scanned, 0);
+    }
+
+    /// An edit of the public `objects` leaves the folded UUIDs behind: a scan answers.
+    #[test]
+    fn an_edit_of_the_objects_is_answered_by_a_scan() {
+        let found = |index: &Index, uuid: &str| {
+            let mut found = None;
+            let scanned = scans(|| {
+                found = index
+                    .object("threat", uuid)
+                    .map(|object| object.uuid.clone());
+            });
+            (found, scanned)
+        };
+        let named = |uuid: &str| Some(uuid.to_owned());
+        let mut removed = index();
+        let threats = removed.objects.get_mut("threat").expect("the threats");
+        let mut new = threats.shift_remove("AAA").expect("the object");
+        assert_eq!(found(&removed, "aaa"), (None, 1));
+        assert_eq!(found(&removed, "ddd"), (None, 1));
+        // As many objects as before, the last a new one.
+        "DDD".clone_into(&mut new.uuid);
+        let mut replaced = removed.clone();
+        let threats = replaced.objects.get_mut("threat").expect("the threats");
+        threats.insert("DDD".to_owned(), new.clone());
+        assert_eq!(found(&replaced, "ddd"), (named("DDD"), 1));
+        // The last object as before, one more in front.
+        let mut added = index();
+        let threats = added.objects.get_mut("threat").expect("the threats");
+        threats.shift_insert(0, "DDD".to_owned(), new);
+        assert_eq!(found(&added, "ddd"), (named("DDD"), 1));
+        // An index made of its public fields alone has no folded UUID.
+        let made = Index {
+            objects: index().objects,
+            ..Index::default()
+        };
+        assert_eq!(found(&made, "aaa"), (named("AAA"), 1));
     }
 }

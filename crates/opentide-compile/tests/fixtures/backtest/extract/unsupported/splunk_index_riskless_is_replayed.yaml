@@ -3,6 +3,7 @@
 # Behaviour: an index that only starts with risk is replayed
 platform: splunk
 block:
+  status: RELEASE
   query: "index=riskless | stats count"
   scheduling:
     schedule:

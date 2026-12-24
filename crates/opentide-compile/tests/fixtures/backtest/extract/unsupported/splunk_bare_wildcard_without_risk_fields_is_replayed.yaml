@@ -3,6 +3,7 @@
 # Behaviour: a bare index=* with no risk-event field is replayed: a known hole
 platform: splunk
 block:
+  status: RELEASE
   query: "index=* | stats count"
   scheduling:
     schedule:

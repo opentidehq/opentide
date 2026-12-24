@@ -15,7 +15,7 @@
 //! ancestors.
 
 use crate::highlight::{capture, looks_like_macro};
-use crate::parser::parse;
+use crate::parser::{folded, parse};
 use crate::syntax::SyntaxKind as K;
 use crate::syntax::{Lang, SyntaxNode, SyntaxToken};
 use crate::{AnalyzeResult, Catalog, ast};
@@ -310,7 +310,7 @@ fn describe(root: &SyntaxNode, index: &TreeIndex, error: &SyntaxError) -> (ByteS
     let gap_start = usize::from(error.gap.start());
     for (closer, opener, open) in [("`)`", "(", K::L_PAREN), ("`]`", "[", K::L_BRACKET)] {
         if error.message == format!("missing {closer}")
-            && let Some(at) = unclosed(root, gap_start, open)
+            && let Some(at) = unclosed(root, index, gap_start, open)
         {
             return (
                 shown(at),
@@ -343,8 +343,10 @@ fn describe(root: &SyntaxNode, index: &TreeIndex, error: &SyntaxError) -> (ByteS
 }
 
 /// The `(` or `[` that the token ending at `offset` is inside of and that
-/// no closer follows: the innermost node holding it.
-fn unclosed(root: &SyntaxNode, offset: usize, open: K) -> Option<TextRange> {
+/// no closer follows: the innermost node holding it. There is none when the
+/// text closes it and every one around it, past what the parser could not
+/// read: `(=)`. In `f(g(, 0)` one of the two is left open, and it is `g`'s.
+fn unclosed(root: &SyntaxNode, index: &TreeIndex, offset: usize, open: K) -> Option<TextRange> {
     let close = if open == K::L_PAREN {
         K::R_PAREN
     } else {
@@ -355,24 +357,46 @@ fn unclosed(root: &SyntaxNode, offset: usize, open: K) -> Option<TextRange> {
         .filter_map(NodeOrToken::into_token)
         .filter(|t| usize::from(t.text_range().end()) <= offset && !trivia(t.kind()))
         .last()?;
-    let mut node = token.parent();
-    while let Some(n) = node {
-        let opener = n
-            .children_with_tokens()
+    let of = |node: &SyntaxNode, kind: K| {
+        node.children_with_tokens()
             .filter_map(NodeOrToken::into_token)
-            .find(|t| t.kind() == open);
-        let closed = n
-            .children_with_tokens()
-            .filter_map(NodeOrToken::into_token)
-            .any(|t| t.kind() == close);
-        if let Some(opener) = opener
-            && !closed
-        {
-            return Some(opener.text_range());
+            .find(|t| t.kind() == kind)
+    };
+    // The parser gives `f(g(, 0)`'s one closer to `f`; the text gives it to `g`.
+    let mut around = token
+        .parent_ancestors()
+        .skip_while(|node| of(node, open).is_none() || of(node, close).is_some())
+        .filter_map(|node| of(&node, open));
+    let innermost = around.next()?;
+    // A subsearch takes everything up to its `]`, so only a `(` can have its closer further on.
+    let left_open = |opener: &SyntaxToken| open == K::L_BRACKET || !closes_later(index, opener);
+    (left_open(&innermost) || around.any(|opener| left_open(&opener)))
+        .then(|| innermost.text_range())
+}
+
+/// Whether the text closes the `(` that is `opener`: Splunk ends a
+/// stage at its `|`, and a subsearch at its `]`, whatever parentheses are open.
+fn closes_later(index: &TreeIndex, opener: &SyntaxToken) -> bool {
+    let from = opener.text_range().end();
+    let first = index
+        .tokens
+        .partition_point(|token| token.text_range().end() <= from);
+    let (mut parens, mut brackets) = (0_usize, 0_usize);
+    for token in &index.tokens[first..] {
+        match token.kind() {
+            K::L_BRACKET => brackets += 1,
+            K::R_BRACKET if brackets == 0 => return false,
+            K::R_BRACKET => brackets -= 1,
+            // What is inside a subsearch is its own.
+            _ if brackets > 0 => {}
+            K::PIPE => return false,
+            K::L_PAREN => parens += 1,
+            K::R_PAREN if parens == 0 => return true,
+            K::R_PAREN => parens -= 1,
+            _ => {}
         }
-        node = n.parent();
     }
-    None
+    false
 }
 
 fn quoted(text: &str) -> String {
@@ -512,7 +536,7 @@ fn empty_command(node: &SyntaxNode) -> Option<(String, &'static str, bool)> {
             let token = c.stats_token();
             let empty = c.stats_items().next().is_none()
                 && matches!(
-                    token_text(token.as_ref()),
+                    folded(token_text(token.as_ref())).as_ref(),
                     "stats" | "eventstats" | "streamstats" | "sistats"
                 );
             (token, empty)
@@ -523,7 +547,7 @@ fn empty_command(node: &SyntaxNode) -> Option<(String, &'static str, bool)> {
         return None;
     }
     let name = token_text(token.as_ref());
-    let (what, error) = match name {
+    let (what, error) = match folded(name).as_ref() {
         "stats" => ("returns no results", true),
         "inputlookup" => ("fails at run time: Splunk needs a lookup table", true),
         "sistats" => ("computes nothing to summarize", false),
@@ -915,6 +939,68 @@ mod tests {
             "{errors:?}"
         );
         assert_eq!(errors[0].range.start.character, 18, "{errors:?}");
+    }
+
+    /// The first syntax error of `source`: the column it is at, and its message.
+    fn first_error(source: &str) -> (usize, String) {
+        let error = analyze(source)
+            .diagnostics
+            .into_iter()
+            .find(|d| d.code == codes::SPL_PARSE_ERROR)
+            .expect("a syntax error");
+        (error.range.start.character as usize, error.message)
+    }
+
+    /// A bracket is "never closed" only when the text does not close it: past what cannot be read
+    /// inside it, its closer still stands.
+    #[test]
+    fn a_bracket_that_closes_past_an_error_is_not_unclosed() {
+        for source in [
+            "(=)",
+            "(= (a))",
+            "(= [search b] )",
+            "(= [search b | head 1] )",
+            "(= [search (b] )",
+            "[=]",
+            "[= | head 1]",
+            "[= (a) [b] ]",
+            "([=])",
+            "[[=]]",
+        ] {
+            let (at, message) = first_error(source);
+            assert_eq!(Some(at), source.find('='), "{source}: {message}");
+            assert!(!message.contains("never closed"), "{source}: {message}");
+        }
+    }
+
+    /// A `|` ends the stage and a `]` the subsearch, whatever parentheses are open.
+    #[test]
+    fn a_paren_its_stage_or_subsearch_does_not_close_is_never_closed() {
+        for (source, column) in [
+            ("(=", 0),
+            ("(= (a)", 0),
+            ("(= | head 1)", 0),
+            ("(= [search b)", 0),
+            ("(= [search b] | head 1)", 0),
+            ("index=a [search (= ] )", 16),
+            // One of the two is left open: the one the error is in.
+            ("index=a | eval s=case(1, true(, 0)", 29),
+        ] {
+            let (at, message) = first_error(source);
+            assert_eq!(at, column, "{source}: {message}");
+            assert!(
+                message.contains("'(' is never closed"),
+                "{source}: {message}"
+            );
+        }
+        for source in ["[search a", "[search [search a]"] {
+            let (at, message) = first_error(source);
+            assert_eq!(at, 0, "{source}: {message}");
+            assert!(
+                message.contains("'[' is never closed"),
+                "{source}: {message}"
+            );
+        }
     }
 
     #[test]

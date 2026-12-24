@@ -382,6 +382,26 @@ fn each_platform_tells_its_backends_apart_by_its_key() {
             two(("site", "\"datadoghq.eu\""), ("api_key", "\"k\"")),
             Some(false),
         ),
+        // Two unset variables may hold two values, and one variable read as a
+        // site and as an address names two APIs.
+        (
+            "datadog",
+            two(("site", "\"$UNSET\""), ("api_key", "\"k\"")),
+            two(("site", "\"$OTHER\""), ("api_key", "\"k\"")),
+            Some(false),
+        ),
+        (
+            "datadog",
+            two(("site", "\"$UNSET\""), ("api_key", "\"k\"")),
+            two(("api_url", "\"$UNSET\""), ("api_key", "\"k\"")),
+            Some(false),
+        ),
+        (
+            "exabeam",
+            two(("api_url", "\"$UNSET\""), ("client_id", "\"c\"")),
+            two(("api_url", "\"$UNSET\""), ("client_id", "\"c\"")),
+            Some(true),
+        ),
     ];
     let mut covered = std::collections::BTreeSet::new();
     for (platform, a, b, expected) in &rows {
@@ -444,6 +464,18 @@ fn the_peers_are_the_other_release_tenants_the_certain_first() {
         [peer("silent", true), peer("unknown", false)]
     );
     assert_eq!(names("missing"), []);
+    // Whatever strategies they accept, for a delete.
+    let every: Vec<(String, bool)> = backend_peers(&all, "graylog", "both", &env)
+        .into_iter()
+        .map(|peer| (peer.tenant, peer.certain))
+        .collect();
+    let expected = [
+        peer("staging", true),
+        peer("preview", true),
+        peer("silent", true),
+        peer("unknown", false),
+    ];
+    assert_eq!(every, expected);
     let plugin = config(
         "acme",
         &[("a", "\"PREVIEW\"", one), ("b", "\"RELEASE\"", one)],

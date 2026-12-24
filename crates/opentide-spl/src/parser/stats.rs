@@ -66,9 +66,19 @@ pub(super) fn at_call(p: &Parser<'_>) -> bool {
     p.current() == K::IDENT.raw() && p.nth(1) == K::L_PAREN.raw()
 }
 
-/// The keyword `PREFIX`, which wants its `(`.
+/// The keyword `PREFIX`, which wants its `(`. In another case it is the
+/// keyword only in `tstats` and with one, where the lexer reads what it holds
+/// as raw text: `by prefix` groups by a field, and `stats` has no `prefix`.
+#[inline]
 fn at_prefix(p: &Parser<'_>) -> bool {
-    p.current() == K::IDENT.raw() && p.current_text() == "PREFIX"
+    // Asked at every field: most are told by their length.
+    p.current() == K::IDENT.raw()
+        && p.current_text().len() == "PREFIX".len()
+        && (p.current_text() == "PREFIX" || at_prefix_in_another_case(p))
+}
+
+fn at_prefix_in_another_case(p: &Parser<'_>) -> bool {
+    at_call(p) && super::at_word(p, "PREFIX") && p.nth(2) == K::TERM_TEXT_TOKEN.raw()
 }
 
 pub(super) fn commas(p: &mut Parser<'_>) {
@@ -427,10 +437,11 @@ fn aggregates(p: &mut Parser<'_>, chart: bool) -> bool {
     any
 }
 
-/// `stats`, `chart`, `geostats` and their variants.
-pub(super) fn stats_command(p: &mut Parser<'_>) {
+/// `stats`, `chart`, `geostats` and their variants; `name` is the command in
+/// lower case.
+pub(super) fn stats_command(p: &mut Parser<'_>, name: &str) {
     let m = p.start();
-    let (word, keyword) = match p.current_text() {
+    let (word, keyword) = match name {
         "chart" | "timechart" | "sichart" | "sitimechart" => (Family::Chart, K::CHART_KW),
         "geostats" => (Family::Geostats, K::GEOSTATS_KW),
         _ => (Family::Stats, K::STATS_KW),
@@ -463,18 +474,26 @@ enum Family {
     Geostats,
 }
 
-/// The options only tstats has: keywords, so they want their `=`.
+/// The options only tstats has: keywords, so they want their `=`. In another
+/// case than lower they are options only with one.
+#[inline]
 fn tstats_keyword(p: &Parser<'_>) -> Option<K> {
     if p.current() != K::IDENT.raw() {
         return None;
     }
-    match p.current_text() {
+    let named = |name: &str| match name {
         "summariesonly" => Some(K::SUMMARIESONLY_KW),
         "prestats" => Some(K::PRESTATS_KW),
         "allow_old_summaries" => Some(K::ALLOW_OLD_SUMMARIES_KW),
         "fillnull_value" => Some(K::FILLNULL_VALUE_KW),
         _ => None,
-    }
+    };
+    let word = p.current_text();
+    named(word).or_else(|| {
+        (p.nth(1) == K::EQ.raw())
+            .then(|| named(super::folded(word).as_ref()))
+            .flatten()
+    })
 }
 
 /// Macros and options before or after tstats's aggregates.
@@ -536,7 +555,7 @@ pub(super) fn tstats_command(p: &mut Parser<'_>) {
     if kw(p, "from") {
         p.bump_as(K::FROM_KW.raw());
         // `datamodel` is a keyword here, and wants its `=`.
-        if p.current() == K::IDENT.raw() && p.current_text() == "datamodel" {
+        if super::at_word(p, "datamodel") {
             p.bump_as(K::DATAMODEL_KW.raw());
             if !p.eat(K::EQ.raw()) {
                 p.error("expected `=`");

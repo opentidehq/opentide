@@ -7,6 +7,7 @@ use opentide_connectors::connector::{DeployRequest, Deployer, Operation};
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 
 use super::deploy_retire::Binding;
+use super::log::Retired;
 use super::tenant::bound_on;
 use super::{
     Connection, DeployLog, Raised, RuleResult, Sender, coded_failure, raised, tenant_batch,
@@ -54,7 +55,7 @@ impl Sender<'_, '_> {
                 let mut result =
                     RuleResult::new(platform, Some(tenant), &retirement.uuid, &retirement.name);
                 result.action = Some("delete".to_owned());
-                result.retired = true;
+                result.retired = Some(Retired::of(retirement));
                 result
             };
             // A platform that cannot retire it says so, before any tenant
@@ -111,7 +112,7 @@ impl Sender<'_, '_> {
                     self.sysdig_retirement(platform, retirement, binding, &listing, request);
                 let request =
                     self.yara_retirement(platform, retirement, (body, state), &yara, request);
-                let request = self.splunk_retirement(platform, &batch, &retirement.uuid, request);
+                let request = self.splunk_retirement(platform, &batch, retirement, request);
                 let outcome = self.retire_rule(
                     platform,
                     tenant,
@@ -187,7 +188,7 @@ impl Sender<'_, '_> {
                 &retirement.name,
             );
             result.action = Some("delete".to_owned());
-            result.retired = true;
+            result.retired = Some(Retired::of(retirement));
             result.skip(&error.message);
             result.seconds = Some(0.0);
             log.finished(result);
@@ -212,7 +213,12 @@ impl Sender<'_, '_> {
             return request;
         }
         // HarfangLab: no tuning, so no record's tuning to read.
-        let bound = bound_on(self.workspace.root(), platform, &retirement.tenant, false);
+        let bound = bound_on(
+            self.workspace.root(),
+            platform,
+            &retirement.tenant,
+            (false, false),
+        );
         let elsewhere = bound
             .ids
             .into_iter()
@@ -341,11 +347,13 @@ impl Sender<'_, '_> {
                         result.removed.push(warning.message.clone());
                     } else if [
                         opentide_connectors::splunk::RENAMED_KEPT,
+                        opentide_connectors::splunk::NOT_THE_RULES,
                         opentide_compile::state_plan::SHARD_KEPT,
                     ]
                     .contains(&code)
                     {
-                        // A copy the rename cleanup left (#4587), logged as
+                        // A copy the rename cleanup left (#4587), or one that
+                        // is not the rule's (#4709), logged as
                         // a status-driven delete's is.
                         self.warned |= warning.raised;
                         tracing::warn!(name = warning.message.as_str(), "{}", code);
@@ -354,7 +362,7 @@ impl Sender<'_, '_> {
                 // The connector read the tenant's own "no such rule": nothing
                 // was deleted, as on a status-driven delete (#3910).
                 if done.gone() {
-                    result.skip(super::ALREADY_GONE);
+                    result.skip(gone_reason(&done));
                 }
             }
             // Gone already: nothing to retire, and nothing to keep. A
@@ -404,12 +412,13 @@ pub(crate) fn unfinished_kept(
     Some(opentide_workspace::state::shard::StateError {
         code: opentide_compile::state_plan::SHARD_KEPT,
         message: format!(
-            "rule {} has no file; its inflight id record binds sysdig id {id} on tenant {:?}, \
+            "rule {} {}; its inflight id record binds sysdig id {id} on tenant {:?}, \
              on whose backend the deployment shard's binding still replaces id {old}: production has not \
              finished, and this pull or merge request run cannot persist state, so nothing was \
              sent. The production run (--strategy RELEASE on the default branch) finishes after \
              merge, and opentide deploy retire-staging deletes the copies left.",
             retirement.uuid,
+            super::deploy_retire::lost(retirement.deselected),
             retirement.tenant.trim(),
         ),
     })
@@ -427,12 +436,13 @@ pub(crate) fn replaced_kept(
     opentide_workspace::state::shard::StateError {
         code: opentide_compile::state_plan::SHARD_KEPT,
         message: format!(
-            "rule {} has no file; its inflight id record binds sysdig id {id} on tenant {:?}, \
+            "rule {} {}; its inflight id record binds sysdig id {id} on tenant {:?}, \
              which replaces id {kept} that the deployment shard binds, and this pull or merge \
              request run cannot persist state: it deletes rule {id} alone and leaves rule \
              {kept} and its binding. The production run (--strategy RELEASE on the default \
              branch) deletes it after merge.",
             retirement.uuid,
+            super::deploy_retire::lost(retirement.deselected),
             retirement.tenant.trim(),
         ),
     }
@@ -481,6 +491,18 @@ pub(crate) fn accepts_release(tables: &[opentide_compile::config::Tenant], tenan
                 .strategies
                 .contains(&StatusStrategy::Release)
         })
+}
+
+/// Why the delete *done*, which deleted nothing, is skipped: the tenant has no
+/// such rule, or (Splunk) the saved search under its name is not the rule's
+/// and was left ([`NOT_THE_RULES`], #4709).
+///
+/// [`NOT_THE_RULES`]: opentide_connectors::splunk::NOT_THE_RULES
+pub(super) fn gone_reason(done: &opentide_connectors::connector::DeployOutcome) -> &str {
+    done.warnings
+        .iter()
+        .find(|warning| warning.code == opentide_connectors::splunk::NOT_THE_RULES)
+        .map_or(super::ALREADY_GONE, |left| left.message.as_str())
 }
 
 /// The saved searches a Splunk deploy kept on purpose, as its events name

@@ -14487,21 +14487,23 @@ enum Held {
     OtherDuplicates,
     /// This rule's own record binds it as a tuning (a pull request's copy).
     OwnRecord,
+    /// Another rule's record binds it as a tuning.
+    OtherRecord,
     /// Another rule's shard binds it, but not as a tuning.
     OtherShardNotTuning,
 }
 
 /// A renamed tuning beside a tuning of the new base rule, 43: a shard's
-/// tuning binding names it in any run, and this rule's own record's in the
-/// pull-request run that writes the record, so the two coexist. A run that
-/// persists state reads no record's tuning as its own, so there the record's
-/// holds the name, as do one listed under a record's `duplicates`, which is
-/// no binding, and one bound by a binding that is not a tuning's
-/// (sysdig 1.22, sysdig-1.1 line 591).
+/// tuning binding names it in any run, as does another rule's record's, and
+/// this rule's own record's in the pull-request run that writes the record,
+/// so the two coexist. A run that persists state takes the one its own record
+/// binds, a copy an open change made of this very rename (#4630). One listed
+/// under another rule's `duplicates`, which is no binding, and one bound by a
+/// binding that is not a tuning's hold the name (sysdig-1.1, line 591).
 #[test]
 #[expect(
     clippy::too_many_lines,
-    reason = "four placements of one tuning, in two runs"
+    reason = "five placements of one tuning, in two runs"
 )]
 fn sysdig_a_renamed_tuning_coexists_with_a_bound_tuning_only() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -14514,6 +14516,8 @@ fn sysdig_a_renamed_tuning_coexists_with_a_bound_tuning_only() {
         (Held::OtherDuplicates, false),
         (Held::OwnRecord, true),
         (Held::OwnRecord, false),
+        (Held::OtherRecord, true),
+        (Held::OtherRecord, false),
         (Held::OtherShardNotTuning, false),
     ] {
         let stand = SysdigPolicies::new("Old base", &[]);
@@ -14551,13 +14555,16 @@ fn sysdig_a_renamed_tuning_coexists_with_a_bound_tuning_only() {
                     r#"{{"object_uuid": "{other}", "platforms": {{}}, "changes": {{}}, "duplicates": {{"sysdig": {{"lab": [{tuning}]}}}}, "schema": "inflight.deployment::1.0"}}"#
                 ),
             ),
-            Held::OwnRecord => (
-                ".opentide/inflight/deployment",
-                uuid,
-                format!(
-                    r#"{{"object_uuid": "{uuid}", "platforms": {{"sysdig": {{"lab": {tuning}}}}}, "changes": {{"sysdig": {{"lab": [{{"platform": "github", "number": 41, "url": "https://github.com/acme/rules/pull/41", "version": 1, "recorded_at": "2026-12-21T10:00:00+00:00"}}]}}}}, "schema": "inflight.deployment::1.0"}}"#
-                ),
-            ),
+            Held::OwnRecord | Held::OtherRecord => {
+                let owner = if held == Held::OwnRecord { uuid } else { other };
+                (
+                    ".opentide/inflight/deployment",
+                    owner,
+                    format!(
+                        r#"{{"object_uuid": "{owner}", "platforms": {{"sysdig": {{"lab": {tuning}}}}}, "changes": {{"sysdig": {{"lab": [{{"platform": "github", "number": 41, "url": "https://github.com/acme/rules/pull/41", "version": 1, "recorded_at": "2026-12-21T10:00:00+00:00"}}]}}}}, "schema": "inflight.deployment::1.0"}}"#
+                    ),
+                )
+            }
             Held::OtherShardNotTuning => (
                 ".opentide/states/deployment",
                 other,
@@ -14575,7 +14582,7 @@ fn sysdig_a_renamed_tuning_coexists_with_a_bound_tuning_only() {
         assert_eq!(unusable, Vec::<String>::new());
         assert_eq!(
             bound.iter().any(|binding| binding.tuning),
-            held == Held::OwnRecord,
+            matches!(held, Held::OwnRecord | Held::OtherRecord),
             "{held:?}"
         );
         let events = tempfile::tempdir().unwrap();
@@ -14621,7 +14628,9 @@ fn sysdig_a_renamed_tuning_coexists_with_a_bound_tuning_only() {
             (Held::OtherShard, false, "deployed", vec!["43", "44"]),
             (Held::OtherDuplicates, false, "failed", vec!["42", "43"]),
             (Held::OwnRecord, true, "deployed", vec!["42", "43", "44"]),
-            (Held::OwnRecord, false, "failed", vec!["42", "43"]),
+            (Held::OwnRecord, false, "deployed", vec!["43"]),
+            (Held::OtherRecord, true, "deployed", vec!["42", "43", "44"]),
+            (Held::OtherRecord, false, "deployed", vec!["43", "44"]),
             (Held::OtherShardNotTuning, false, "failed", vec!["42", "43"]),
         ]
     );
@@ -16263,6 +16272,65 @@ fn sysdig_a_merge_after_production_took_a_rename_back_replaces_it_once() {
     }
 }
 
+/// #4702: a merged rename displaced production's rule, 44, and the next push
+/// takes the rename back, before or after a staging cleanup: production takes
+/// 44 back rather than fail on its name, a tuning by the record's list, a rule
+/// also when it carries no marker. The merge's rule goes, and nothing stays
+/// for a cleanup.
+#[test]
+fn sysdig_production_takes_a_displaced_rule_back() {
+    for (tuning, marked) in [(false, true), (false, false), (true, false)] {
+        for cleanup in [false, true] {
+            let case = format!("{tuning} {marked} {cleanup}");
+            let run = SysdigRename::new("00000000-0000-4000-8099-000000000327", tuning);
+            run.pull_request(41, "New name");
+            run.production("Third name", Some(r#"{"github": {"41": "open"}}"#));
+            assert_eq!(run.left().0, "44", "{case}");
+            let merged = Some(r#"{"github": {"41": "merged"}}"#);
+            run.production("New name", merged);
+            assert_eq!(run.left().0, "43", "{case}");
+            let record: serde_json::Value =
+                serde_json::from_str(&record_of(run.ws.path(), run.uuid)).unwrap();
+            assert_eq!(record["displaced"]["sysdig"]["lab"][0]["id"], "44");
+            if !marked && !tuning {
+                let mut held = run.stand.0.lock().unwrap();
+                if let Json::Object(rules) = &mut held.0 {
+                    let rule = r#"{"id": 44, "version": 1, "name": "Third name", "tags": []}"#;
+                    rules.insert("44".to_owned(), Json::parse(rule).unwrap());
+                }
+            }
+            if cleanup {
+                // It reads the tip that deploys the name again, and leaves 44.
+                run.named("Third name", "PRODUCTION");
+                retire_staging(run.ws.path(), Vec::new());
+                assert!(run.stand.rules().contains(&"44".to_owned()), "{case}");
+            }
+            run.production("Third name", None);
+            let only = vec![("44".to_owned(), "Third name".to_owned())];
+            assert_eq!(run.left(), ("44".to_owned(), only), "{case}");
+            assert_eq!(record_of(run.ws.path(), run.uuid), "", "{case}");
+        }
+    }
+}
+
+/// #4702: while the default branch deploys a displaced rule's name disabled,
+/// the cleanup keeps a rule, which production disables, and deletes a tuning,
+/// which production only removes: kept, it would run on for good.
+#[test]
+fn sysdig_a_cleanup_deletes_the_displaced_tuning_a_disabled_block_names() {
+    for tuning in [false, true] {
+        let run = SysdigRename::new("00000000-0000-4000-8099-000000000328", tuning);
+        run.pull_request(41, "New name");
+        run.production("Third name", Some(r#"{"github": {"41": "open"}}"#));
+        run.production("New name", Some(r#"{"github": {"41": "merged"}}"#));
+        run.named("Third name", "DISABLED");
+        retire_staging(run.ws.path(), Vec::new());
+        let left = run.stand.rules();
+        assert!(left.contains(&"43".to_owned()), "{left:?}");
+        assert_eq!(left.contains(&"44".to_owned()), !tuning, "{left:?}");
+    }
+}
+
 /// A rename to a second name, a third and back to the second in one pull
 /// request: the last run takes 43 back, a tuning too, which it finds by the
 /// record's list and the name the tenant holds it under. Closed, the pull
@@ -17270,6 +17338,9 @@ struct DerivedRun<'a> {
     rules: Vec<(&'a str, String)>,
     /// The binding the rule's record holds on `lab` before the run.
     held: Option<&'a str>,
+    /// Whether `[promotion]` is on, at the tip and in the work tree; the
+    /// default when `None`.
+    promotes: Option<bool>,
 }
 
 impl Default for DerivedRun<'_> {
@@ -17281,6 +17352,7 @@ impl Default for DerivedRun<'_> {
             config: None,
             rules: Vec::new(),
             held: None,
+            promotes: None,
         }
     }
 }
@@ -17309,6 +17381,9 @@ fn derived_run(run: &DerivedRun<'_>) -> (String, String) {
     let config = root.join(".opentide/configurations/platforms/splunk.toml");
     if let Some(text) = &run.config {
         std::fs::write(&config, text).unwrap();
+    }
+    if let Some(enabled) = run.promotes {
+        promotion(&root, enabled);
     }
     let git = |args: &[&str]| {
         let output = isolate::command(&mut std::process::Command::new("git"))
@@ -17449,7 +17524,7 @@ fn a_pull_request_records_a_derived_address_on_a_release_tenant_only_when_produc
     assert_eq!(record, "", "{text}");
     let (record, text) = derived_on_a_release_tenant(&[], Fetched::Remote, false);
     assert!(record.contains(bound), "{record}{text}");
-    let (record, text) = derived_on_a_release_tenant(&at("STAGING"), Fetched::Remote, false);
+    let (record, text) = derived_on_a_release_tenant(&at("REMOVED"), Fetched::Remote, false);
     assert!(record.contains(bound), "{record}{text}");
 }
 
@@ -17733,21 +17808,37 @@ fn a_push_drops_a_derived_address_only_when_production_derives_it() {
     }
 }
 
+/// Turns `[promotion]` on or off in *ws*.
+fn promotion(ws: &Path, enabled: bool) {
+    std::fs::write(
+        ws.join(".opentide/configurations/deployment.toml"),
+        format!("[promotion]\nenabled = {enabled}\npromotion_target = \"PRODUCTION\"\n"),
+    )
+    .unwrap();
+}
+
 /// deployment-state 1.26: the fold asks what the push deploys under the
 /// strategies it runs, not RELEASE alone. A rule at STAGING (PREVIEW) that
 /// a `--strategy PREVIEW --strategy RELEASE` push deploys to a tenant taking
 /// both is production's there: its merged binding is dropped. A RELEASE-only
-/// push does not deploy it, so the address goes to `duplicates`.
+/// push does not deploy it, so the address goes to `duplicates`, unless
+/// `[promotion]` moves the rule to a status it does deploy (#4643): the push
+/// that merged it may have failed.
 #[test]
 fn the_fold_asks_what_the_push_deploys_under_its_own_strategies() {
     let uuid = "00000000-0000-4000-8099-000000000404";
-    for (strategies, dropped) in [(vec!["RELEASE"], false), (vec!["PREVIEW", "RELEASE"], true)] {
+    for (strategies, promotes, dropped) in [
+        (vec!["RELEASE"], false, false),
+        (vec!["RELEASE"], true, true),
+        (vec!["PREVIEW", "RELEASE"], false, true),
+    ] {
         let ws = workspace(
             "splunk",
             "lab",
             "url = \"splunk.invalid\"\ntoken = \"token\"\n",
             &[("a.yaml", staged(uuid, "Staged search", "STAGING"))],
         );
+        promotion(ws.path(), promotes);
         write_record(ws.path(), uuid, "splunk", "lab", "\"Staged search\"");
         let (registry, _) = scripted("splunk", Vec::new());
         let args = Args {
@@ -18502,5 +18593,176 @@ fn sysdig_a_tuning_rename_merged_with_an_unreadable_rule_finishes_once_it_reads(
         let (bound, rules) = run.left();
         let only = vec![("43".to_owned(), "New name".to_owned())];
         assert_eq!((bound.as_str(), rules), ("43", only), "{block}");
+    }
+}
+
+/// #4630 (deployment-state 1.49): production renames a rule to the name an open
+/// pull request's copy holds. It takes that copy, a tuning as well as a rule,
+/// instead of failing `sysdig_rule_name_taken` until the pull request closes.
+/// However that ends, production's rule stays and nothing else is left.
+#[test]
+fn sysdig_production_takes_the_copy_an_open_change_made_of_its_rename() {
+    const OPEN: Option<&str> = Some(r#"{"github": {"41": "open"}}"#);
+    const MERGED: Option<&str> = Some(r#"{"github": {"41": "merged"}}"#);
+    let taken = || vec![("43".to_owned(), "New name".to_owned())];
+    for tuning in [false, true] {
+        for end in ["closed", "merged", "renamed", "cleanup"] {
+            let run = SysdigRename::new("00000000-0000-4000-8099-000000000351", tuning);
+            run.pull_request(41, "New name");
+            assert_eq!(run.stand.rules(), ["42", "43"]);
+            run.production("New name", OPEN);
+            assert_eq!(run.left(), ("43".to_owned(), taken()), "{tuning}");
+            // The pull request goes by production's rule from then on.
+            if end != "cleanup" {
+                run.pull_request(41, "New name");
+                assert_eq!(run.left(), ("43".to_owned(), taken()), "{tuning}");
+            }
+            if end == "renamed" {
+                run.pull_request(41, "Third name");
+                assert_eq!(run.stand.rules(), ["43", "44"], "{tuning}");
+            }
+            if end == "merged" {
+                run.production("New name", MERGED);
+            }
+            run.named("New name", "PRODUCTION");
+            let closed = if end == "merged" { vec![] } else { vec![41] };
+            retire_staging(run.ws.path(), closed);
+            assert_eq!(run.left(), ("43".to_owned(), taken()), "{tuning} {end}");
+            assert_eq!(record_of(run.ws.path(), run.uuid), "", "{tuning} {end}");
+        }
+    }
+}
+
+/// Production takes an open pull request's copy, and the pull request closes
+/// before the shard that binds it is on the default branch (its write-back is
+/// late, or failed). The cleanup reads the shard that still binds 42, which is
+/// gone, and leaves the copy: it is the one that runs (deployment-state 1.49).
+#[test]
+fn sysdig_the_cleanup_leaves_a_copy_production_took_before_the_shard_says_so() {
+    for tuning in [false, true] {
+        let run = SysdigRename::new("00000000-0000-4000-8099-000000000352", tuning);
+        let files = ["states", "inflight"]
+            .map(|kind| format!(".opentide/{kind}/deployment/{}.json", run.uuid))
+            .map(|file| run.ws.path().join(file));
+        run.pull_request(41, "New name");
+        let before = files.clone().map(|file| std::fs::read(file).unwrap());
+        run.production("New name", Some(r#"{"github": {"41": "open"}}"#));
+        assert_eq!(run.stand.rules(), ["43"], "{tuning}");
+        for (file, text) in files.iter().zip(before) {
+            std::fs::write(file, text).unwrap();
+        }
+        retire_staging(run.ws.path(), vec![41]);
+        assert_eq!(run.stand.rules(), ["43"], "{tuning}");
+        // The next push takes it again, and the cleanup after it has nothing
+        // left to delete.
+        run.production("New name", None);
+        retire_staging(run.ws.path(), vec![]);
+        let only = vec![("43".to_owned(), "New name".to_owned())];
+        assert_eq!(run.left(), ("43".to_owned(), only), "{tuning}");
+        assert_eq!(record_of(run.ws.path(), run.uuid), "", "{tuning}");
+    }
+}
+
+/// #4643 (deployment-state 1.47): a merged rule whose production job failed is
+/// at the tip under its staging status still. Its address is production's
+/// all the same, so another pull request on the rule does not record it as a
+/// staging copy its cleanup would delete. With promotion off, or a status
+/// that deletes the rule (#4645), the copy is the pull request's.
+#[test]
+fn a_rule_the_tip_has_still_to_promote_is_production_s() {
+    for (status, promotes, recorded) in [
+        ("STAGING", true, false),
+        ("STAGING", false, true),
+        ("REMOVED", true, true),
+    ] {
+        let tip = [(
+            "objects/rules/a.yaml",
+            staged(DERIVED_UUID, "Staged search", status),
+        )];
+        let (record, text) = derived_run(&DerivedRun {
+            tip: &tip,
+            promotes: Some(promotes),
+            ..DerivedRun::default()
+        });
+        assert_eq!(
+            record.contains("\"lab\": \"Staged search\""),
+            recorded,
+            "{status} {promotes}: {record}{text}"
+        );
+    }
+}
+
+/// #4644 (deployment-state 1.47): the pull request that deployed a rule took
+/// its file back, or left the tenant out, and merged for its other changes.
+/// The push writes no shard for its copy, which the record keeps for the
+/// staging cleanup, as it does that of a rule that may be in a file that does
+/// not read.
+#[test]
+fn a_push_leaves_a_rule_the_default_branch_does_not_have_to_the_cleanup() {
+    let uuid = "00000000-0000-4000-8099-000000004644";
+    let other = "00000000-0000-4000-8099-000000004645";
+    let bound = "65f1c0de0000000000004644";
+    let block = |tenants: &str| {
+        format!(
+            "  graylog:\n    schema: platform::graylog::1.0\n    status: STAGING\n{tenants}    \
+             query: source:a\n"
+        )
+    };
+    let has = rule("Kept", uuid, "Kept.", &block(""));
+    let elsewhere = rule("Kept", uuid, "Kept.", &block("    tenants: [west]\n"));
+    for (case, text, to_shard) in [
+        ("the rule", has.clone(), true),
+        ("no rule", rule("Other", other, "Other.", &block("")), false),
+        ("another tenant", elsewhere, false),
+        ("an unread file", "name: [\n".to_owned(), false),
+    ] {
+        let ws = workspace(
+            "graylog",
+            "lab",
+            "url = \"https://graylog.invalid\"\ntoken = \"token\"\n",
+            &[("a.yaml", text)],
+        );
+        promotion(ws.path(), false);
+        write_record(ws.path(), uuid, "graylog", "lab", &format!("{bound:?}"));
+        let states = ws.path().join("states.json");
+        std::fs::write(&states, "{\"github\": {\"41\": \"merged\"}}").unwrap();
+        let (registry, _) = scripted("graylog", Vec::new());
+        let args = Args {
+            strategies: vec!["RELEASE".into()],
+            all: true,
+            platform: Some("graylog".into()),
+            change_states: Some(states.to_str().unwrap().to_owned()),
+            ..Args::default()
+        };
+        let push = Env::from_pairs([
+            ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+            ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
+        ]);
+        let (_, text) = deploy_with(ws.path(), &args, &push, &registry, 0);
+        let (shard, record) = (shard_of(ws.path(), uuid), record_of(ws.path(), uuid));
+        assert_eq!(
+            shard.contains(bound),
+            to_shard,
+            "{case}: {shard}{record}{text}"
+        );
+        if to_shard {
+            assert_eq!(record, "", "{case}: {text}");
+        } else {
+            let record: serde_json::Value = serde_json::from_str(&record).expect(&text);
+            assert_eq!(
+                record["platforms"]["graylog"]["lab"], bound,
+                "{case}: {text}"
+            );
+            assert_eq!(
+                record["changes"]["graylog"]["lab"][0]["merged"], true,
+                "{case}: {text}"
+            );
+            // The next push has the rule: its change merged after the commit
+            // the first one deployed.
+            std::fs::write(ws.path().join("objects/rules/a.yaml"), &has).unwrap();
+            let (_, text) = deploy_with(ws.path(), &args, &push, &registry, 0);
+            assert!(shard_of(ws.path(), uuid).contains(bound), "{case}: {text}");
+            assert_eq!(record_of(ws.path(), uuid), "", "{case}: {text}");
+        }
     }
 }

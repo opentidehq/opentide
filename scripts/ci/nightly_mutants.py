@@ -852,7 +852,10 @@ def proved_exclusions(root: Path = ROOT) -> list[str]:
         if not crate.is_dir():
             raise ValueError(f"xtask/verus.toml lists {name}, which has no directory under crates/")
         for file in sorted((crate / "src").rglob("*.rs")):
-            names = proved_functions(file.read_text(encoding="utf-8"))
+            source = file.read_text(encoding="utf-8")
+            if "verus_spec" not in source and "verus_verify" not in source:
+                continue  # Most files: reading their items took 20 s of each job.
+            names = proved_functions(source)
             if not names:
                 continue
             owned = sorted({fn for owner, fn in names if owner is None})
@@ -881,6 +884,28 @@ def selection_args(root: Path = ROOT) -> list[str]:
     selects every mutant, so a caller must not run cargo-mutants on it.
     """
     return [arg for pattern in proved_exclusions(root) for arg in ("--re", pattern)]
+
+
+def night_args(kind: Kind, root: Path = ROOT) -> list[str]:
+    """The arguments that keep a night to its own functions."""
+    return exclusion_args(root) if kind is TESTS else selection_args(root)
+
+
+def in_the_night(kind: Kind, arguments: Sequence[str]) -> Callable[[str], bool]:
+    """Whether the mutant of a name is the night's to test, by the night's `arguments`.
+
+    cargo-mutants (27.1.0) holds every mutant to `--re` and `--exclude-re` but one kind, the
+    deleted fields of a struct expression, so its list has those of every function. In run
+    51480787614 the spec-gap night planned `opentide-fuzz` and `xtask-verus` for one each: they
+    have no proof, and the baseline of their two shards failed. The plan and the report read
+    the list again here. With nothing proved the patterns tell nothing: the plan of a spec-gap
+    night stops before this, and the tests' night takes every mutant.
+    """
+    patterns = [re.compile(pattern) for pattern in arguments[1::2]]
+    if not patterns:
+        return lambda _name: True
+    proved = kind is SPEC
+    return lambda name: any(pattern.search(name) for pattern in patterns) is proved
 
 
 #: The seconds a spec-gap mutant is planned to take when its crate's proof budget is unknown:
@@ -1078,7 +1103,7 @@ def plan(
     costs = costs_from((state or {}).get("costs", {}), seeds)
     # The tests' night mutates all but the proved functions; the spec-gap night only those,
     # and with none proved an empty `--re` would select everything: it lists nothing.
-    selection = exclusion_args(root) if kind is TESTS else selection_args(root)
+    selection = night_args(kind, root)
     (out / BASES_FILE).write_text(json.dumps(carried, indent=2) + "\n", encoding="utf-8")
     if base is not None:
         diff = night_diff(base, head, carried, git)
@@ -1093,7 +1118,10 @@ def plan(
                 "--in-diff",
                 str(out / "mutants.diff"),
             )
+            ours = in_the_night(kind, selection)
             for mutant in json.loads(listed or "[]"):
+                if not ours(str(mutant["name"])):
+                    continue
                 package = str(mutant.get("package") or "")
                 if not package:
                     raise ValueError(f"a mutant without a package: {mutant.get('name')!r}")
@@ -1509,6 +1537,10 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
     shards = [
         read_shard(args.shards / f"{kind.shard_prefix}-{i}", i) for i in range(args.shard_count)
     ]
+    ours = in_the_night(kind, night_args(kind, root))
+    for shard in shards:
+        shard.listed = [m for m in shard.listed if ours(m.name)]
+        shard.outcomes = {name: o for name, o in shard.outcomes.items() if ours(name)}
     missing = [s.index for s in shards if not s.reported]
     listed = [m for s in shards for m in s.listed]
     outcomes = {name: o for s in shards for name, o in s.outcomes.items()}

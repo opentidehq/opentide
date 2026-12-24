@@ -30,6 +30,7 @@ use serde::Deserialize;
 
 use crate::json::{Json, Object};
 use crate::modifiers::Modifiers;
+use opentide_schema::configuration::checks;
 use opentide_schema::configuration::codes::SCHEMA_VALIDATION;
 use opentide_schema::configuration::modifiers as spec;
 use opentide_schema::platforms::PlatformId;
@@ -383,6 +384,19 @@ fn platform(id: &str, file: &Json, statuses: &[String]) -> Result<Platform, Conf
         for (position, item) in items.iter().enumerate() {
             out.tenants
                 .push(tenant(&name, &format!("tenants.{position}"), item, true)?);
+        }
+        // Every command that reaches a tenant reads it here: a name that is
+        // padded or taken stops it before any request (#4684).
+        let names = out.tenants.iter().map(|tenant| Some(tenant.name.as_str()));
+        if let Some((position, code, message)) =
+            checks::tenant_name_faults(names).into_iter().next()
+        {
+            return Err(ConfigError {
+                code,
+                file: name,
+                key: format!("tenants.{position}.name"),
+                message,
+            });
         }
     }
     if let Some(value) = member(table, "modifiers") {

@@ -1499,13 +1499,9 @@ impl Deployer for HarfangLab {
             let (kind, rule) = read_request(request)?;
             if kind == Kind::Yara {
                 let mut done = yara::deploy(cx, request, &rule).await?;
-                // A disable with no file to write to sent nothing ([`yara`]).
-                let written = request.operation != Operation::Delete
-                    && !done
-                        .warnings
-                        .iter()
-                        .any(|warning| warning.code == crate::deploy::adopt::MISSING);
-                if written {
+                // A disable with no file to write to sent nothing and failed
+                // above ([`yara`]), so every other write than a delete is one.
+                if request.operation != Operation::Delete {
                     let uuid = request.uuid.as_deref().unwrap_or(&request.rule_id);
                     leftover_sigma(cx, uuid, &mut done).await;
                 }

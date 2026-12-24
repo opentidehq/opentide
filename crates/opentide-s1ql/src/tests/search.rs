@@ -160,6 +160,57 @@ fn a_hunt_that_does_not_parse_has_one_finding() {
     }
 }
 
+/// A list of negative numbers starts with a `-`, as a subquery's filter can.
+#[test]
+fn a_list_of_negative_numbers_is_no_subquery() {
+    accepted("a = 1 | filter x in (-1)");
+    accepted("a = 1 | filter x in (-1, -2)");
+}
+
+/// A text search can be a negative number: what follows it tells the query from the list.
+#[test]
+fn a_subquery_can_start_with_a_negative_number() {
+    accepted("a = 1 | filter x in (-1 and b = 2 | columns x)");
+}
+
+/// One name, or `null`, in the parentheses is a list that holds no literal, not a subquery that
+/// lacks its `|`.
+#[test]
+fn a_list_of_one_name_or_null_is_reported_at_it() {
+    for (source, at) in [
+        ("a = 1 | filter x in (y)", "y"),
+        ("a = 1 | filter x in (null)", "null"),
+    ] {
+        let found = only(source);
+        assert_eq!(&source[found.span.start..found.span.end], at, "{source:?}");
+        assert!(found.message.contains("holds literals only"), "{source:?}");
+    }
+}
+
+#[test]
+fn a_hunt_names_what_is_wrong_with_a_token_it_cannot_read() {
+    for (source, at, says) in [
+        ("a = 'abc", "'", "the string is never closed"),
+        ("a = r'abc", "r", "the raw string is never closed"),
+        ("a = 1 | filter @", "@", "a character no S1QL token holds"),
+        ("$ name = 1", "$", "a `$` stands only"),
+        (
+            "a -> b",
+            "->",
+            "a lambda is written `func(x) -> expression`",
+        ),
+    ] {
+        let found = only(source);
+        assert_eq!(found.code, codes::S1QL_PARSE_ERROR, "{source:?}");
+        assert_eq!(&source[found.span.start..found.span.end], at, "{source:?}");
+        assert!(
+            found.message.contains(says),
+            "{source:?}: {}",
+            found.message
+        );
+    }
+}
+
 /// `|` is a rule body's syntax error, with its own code, and nothing in a hunt.
 #[test]
 fn a_pipe_is_refused_in_a_rule_body_only() {
@@ -655,6 +706,12 @@ fn a_contradiction_is_judged_in_each_initial_filter() {
     );
     accepted("a = 1 | filter a = 2");
     accepted("a = 1 a = 2 or b = 1");
+    accepted("a = 1 a = 2 and (b = 1 or c = 1)");
+    refused(
+        "a = 1 a = 2 b in (c = 1 or d = 1 | columns b)",
+        codes::S1QL_CONTRADICTION,
+        "a = 2",
+    );
     accepted("a = 1 a = 1");
     accepted("| union (a = 1), (a = 2)");
 }
@@ -837,6 +894,24 @@ fn a_pipeline_has_the_captures_of_the_other_piped_languages() {
         rule.last().map(|t| t.capture.clone()).as_deref(),
         Some("error")
     );
+}
+
+/// A segment with no `(` after a call is a path into what the call returns, not a function.
+#[test]
+fn a_path_into_a_value_is_a_property() {
+    let source = "a = 1 | let n = array_get(resources, 0).name, m = (a + b).len()";
+    let found = captures(source);
+    for expected in [
+        ("array_get", "function.builtin"),
+        ("resources", "property"),
+        (".name", "property"),
+        (".len", "function.builtin"),
+    ] {
+        assert!(
+            found.contains(&(expected.0, expected.1.to_owned())),
+            "{expected:?}: {found:?}"
+        );
+    }
 }
 
 // ---- Hover, completion, signature help -----------------------------------------------------

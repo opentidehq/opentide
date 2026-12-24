@@ -265,6 +265,16 @@ fn outcome_name(outcome: Outcome) -> &'static str {
     }
 }
 
+/// Whether production deploys the rule of *shard* on *tenant* under an id
+/// that is not the copy asked about: the shard binds one there, and the
+/// ownership check, asked first, leaves a copy of that id. Production's rule
+/// was then deleted by hand, and a pull request's run created the copy
+/// (deployment-state 1.48, #4678). Never of a Sysdig rule, which is told by
+/// its name.
+fn deploys_another(shard: &Shard, platform: &str, tenant: &str) -> bool {
+    platform != opentide_workspace::state::sysdig::PLATFORM && shard.get(platform, tenant).is_some()
+}
+
 fn left_reason(left: Left) -> &'static str {
     match left {
         Left::OwnedElsewhere => "bound elsewhere",
@@ -640,7 +650,7 @@ fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
         .map_err(|message| ("change_states_invalid", message))?;
     forge_agrees(args, forge, &states)?;
     let (_, options) = super::placement(cx.repo, cx.env, cx.cwd);
-    let workspace = super::open(options).map_err(|message| (super::COMMAND_FAILED, message))?;
+    let workspace = super::open_coded(COMMAND, options)?;
     let root = workspace.root().to_path_buf();
     let lookup = |name: &str| cx.env.get(name).map(str::to_owned);
     let (_, rules_folder) = opentide_compile::dry_run::rules_folder(&workspace);
@@ -668,12 +678,7 @@ fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
     )
-    .map_err(|error| {
-        (
-            opentide_schema::configuration::codes::SCHEMA_VALIDATION,
-            error.to_string(),
-        )
-    })?;
+    .map_err(|error| (error.code(), error.to_string()))?;
     let paths = record_paths(&root).map_err(|message| (super::COMMAND_FAILED, message))?;
     let (mut owners, records, mut unread) = read_all(&root, &paths);
     let named = named::read(&root, &mut unread);
@@ -895,7 +900,8 @@ impl Retiring<'_> {
 
     /// Whether the tip deploys the rule *uuid* to the Sysdig tenant under
     /// *name*, as a tuning of it when *tuning*. One to delete is not: its run
-    /// deletes the rule the shard binds. One whose status maps to no strategy
+    /// deletes the rule the shard binds. Nor is a disabled tuning, which its
+    /// run removes. One whose status maps to no strategy
     /// cannot be told, whatever its name.
     fn routes_named(&self, uuid: &str, at: (&str, &str), (name, tuning): (&str, bool)) -> Answer {
         self.routes_as(uuid, at, |sent| {
@@ -906,7 +912,9 @@ impl Retiring<'_> {
             let strategy = self.compile.statuses.strategy(&status);
             let strategy = strategy
                 .map_err(|_| format!("the {} status {status:?} maps to no strategy", at.0))?;
-            if strategy == StatusStrategy::Deletion {
+            if strategy == StatusStrategy::Deletion
+                || tuning && strategy == StatusStrategy::Disablement
+            {
                 return Ok(false);
             }
             opentide_compile::sysdig::deployed_name(sent)
@@ -975,6 +983,22 @@ impl Retiring<'_> {
         let targets = |platform: &str, tenant: &str| {
             self.routes(uuid, (platform, tenant), StatusStrategy::Preview)
         };
+        // A tenant the configuration no longer has takes no delete: its
+        // binding is kept, not a failure of every run.
+        let has = |platform: &str, tenant: &str| -> Answer {
+            let tables =
+                opentide_compile::plan::tenants(self.compile.config, &PlatformKey::new(platform));
+            if tables.iter().all(|table| table.name != tenant) {
+                return Ok(true);
+            }
+            let rules = self.rules.as_ref().map_err(Clone::clone)?;
+            Ok(super::deploy_send::selects(
+                &self.compile,
+                rules,
+                uuid,
+                (platform, tenant),
+            ))
+        };
         // A tenant's own prune asks about that tenant; the guard asks
         // about every tenant of its backend.
         let release_tenant =
@@ -984,11 +1008,12 @@ impl Retiring<'_> {
                 || !self.guarding(shard, platform, tenant).is_empty())
         };
         let deploys = |platform: &str, tenant: &str, copy: TipCopy<'_>| -> Answer {
-            if self.deploys(uuid, (platform, tenant), copy)? {
-                return Ok(true);
-            }
-            for peer in self.guarding(shard, platform, tenant) {
-                if self.deploys(uuid, (platform, &peer.tenant), copy)? {
+            let peers = self.guarding(shard, platform, tenant);
+            let names = std::iter::once(tenant).chain(peers.iter().map(|peer| &*peer.tenant));
+            for name in names {
+                if !deploys_another(shard, platform, name)
+                    && self.deploys(uuid, (platform, name), copy)?
+                {
                     return Ok(true);
                 }
             }
@@ -1008,11 +1033,12 @@ impl Retiring<'_> {
                     return Ok(true);
                 }
             }
-            Ok(false)
+            Ok(self.held_beside(record, (platform, tenant, id), &is_closed))
         };
         let facts = Facts {
             closed: &is_closed,
             tip_targets: &targets,
+            tip_has: &has,
             release_tenant: &release_tenant,
             release_in_org: &release_in_org,
             tip_deploys: &deploys,
@@ -1130,6 +1156,27 @@ impl Retiring<'_> {
             .collect()
     }
 
+    /// Whether a change that is not closed holds *id* in *record* through
+    /// another tenant of the backend of *tenant*: two pull requests can reach
+    /// one copy through two tenants, and it goes with the last of them.
+    fn held_beside(
+        &self,
+        record: &DeploymentRecord,
+        (platform, tenant, id): (&str, &str, &str),
+        is_closed: &dyn Fn(&Change) -> bool,
+    ) -> bool {
+        let Some(bound) = record.platforms.get(platform) else {
+            return false;
+        };
+        let backend = self.on_backend(platform, tenant);
+        bound.iter().any(|(name, held)| {
+            held == id
+                && name != tenant
+                && !(record.changes_of(platform, name).iter()).all(is_closed)
+                && (self.on_backend(platform, name).iter()).any(|other| backend.contains(other))
+        })
+    }
+
     fn peers(&self, platform: &str, tenant: &str) -> Vec<Peer> {
         super::deploy_send::release_peers(self.compile.config, platform, tenant, self.env)
     }
@@ -1192,8 +1239,10 @@ impl Retiring<'_> {
         let reason = left_reason(left);
         let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
         let deploys = |name: &str| {
-            self.routes(uuid, (platform, name), StatusStrategy::Release)
-                .unwrap_or(false)
+            (!deploys_another(shard, platform, name)
+                && self
+                    .routes(uuid, (platform, name), StatusStrategy::Release)
+                    .unwrap_or(false))
                 || self
                     .derives(platform, name, &retirement.id)
                     .unwrap_or(false)
@@ -1283,7 +1332,7 @@ fn rules_of(workspace: &Workspace) -> Result<Vec<Rule>, String> {
 /// of the strategies *run*: it holds the rule with a block for the platform
 /// whose status maps to a strategy such a run routes to that tenant
 /// (`[RELEASE]`: the tip deploys it there; `[PREVIEW]`: it still targets a
-/// `PREVIEW`-only tenant).
+/// `PREVIEW`-only tenant). A rule whose status deletes it is not deployed.
 ///
 /// # Errors
 ///
@@ -1305,6 +1354,10 @@ fn tip_routes(
             .statuses
             .strategy(&status)
             .map_err(|_| format!("the {platform} status {status:?} maps to no strategy"))?;
+        // Production deletes it: a copy is not the one it deploys (#4645).
+        if strategy == StatusStrategy::Deletion {
+            continue;
+        }
         let tables = opentide_compile::plan::tenants(compile.config, &PlatformKey::new(platform));
         let routed: Vec<_> = tables
             .iter()

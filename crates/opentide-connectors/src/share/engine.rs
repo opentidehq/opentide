@@ -1684,7 +1684,7 @@ mod tests {
 
     fn ledger() -> (tempfile::TempDir, Ledger) {
         let dir = tempfile::tempdir().unwrap();
-        let ledger = Ledger::load(&super::super::ledger::path(dir.path()));
+        let ledger = Ledger::load(&super::super::ledger::path(dir.path())).unwrap();
         (dir, ledger)
     }
 
@@ -2053,7 +2053,7 @@ mod tests {
         let owner_a = ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"];
         let owner_b = ["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"];
         let push = |owners: &[&str]| {
-            let ledger = Ledger::load(&path);
+            let ledger = Ledger::load(&path).unwrap();
             let (outcome, _) = run_documents(fake(), &document(owners), &opts, ledger);
             outcome.records[0].action.clone()
         };
@@ -2061,6 +2061,7 @@ mod tests {
         // Nothing in the ledger yet: the event is edited to the document's.
         assert_eq!(push(&owner_a), "updated");
         let line = Ledger::load(&path)
+            .unwrap()
             .get(uuid, INTEGRATION_MISP, "t")
             .unwrap();
         let documents = document(&owner_a);
@@ -2083,6 +2084,7 @@ mod tests {
         // A ledger line holds the field only for an object that has owners, so a line without it
         // (an older ledger's, or one of an object with none) holds an object without owners.
         let line = Ledger::load(&path)
+            .unwrap()
             .get(uuid, INTEGRATION_MISP, "t")
             .unwrap();
         assert!(line.get("relations_hash").is_none(), "{line:?}");
@@ -2093,7 +2095,13 @@ mod tests {
         let documents = document(&owner_b);
         let selected: Vec<&TideDocument> = documents.iter().collect();
         assert_eq!(
-            preview(&selected, &[block("t")], &Ledger::load(&path), None)[0].action,
+            preview(
+                &selected,
+                &[block("t")],
+                &Ledger::load(&path).unwrap(),
+                None
+            )[0]
+            .action,
             "updated"
         );
     }

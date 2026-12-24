@@ -1816,8 +1816,36 @@ impl CharLines {
     }
 
     /// The first byte of 0-based line `line`, or 0 past the last line.
+    ///
+    /// Proved: for the text the table was built from, the byte of the char
+    /// index at position (`line`, 0) (`line_starts_at`) when the text has that
+    /// line, else 0.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            forall|t: Seq<char>| #[trigger]
+                self.wf(t) ==> if line <= opentide_spec::pos_after(t, t.len() as int).0 {
+                    line_starts_at(t, line as nat, r as nat)
+                } else {
+                    r == 0
+                },
+    )]
     pub fn line_start_byte(&self, line: usize) -> usize {
+        proof! {
+            assert forall|t: Seq<char>| #[trigger] self.wf(t) implies if line
+                <= opentide_spec::pos_after(t, t.len() as int).0 {
+                line < self.starts@.len() && line_starts_at(t, line as nat, self.starts@[line as int] as nat)
+            } else {
+                line >= self.starts@.len()
+            } by {
+                let ls = self.line_chars@;
+                lemma_lines_pos(t, ls, t.len() as int, ls.len() - 1);
+                if line < ls.len() {
+                    lemma_lines_start(t, ls, line as int);
+                    assert(self.starts@[line as int] == opentide_spec::utf8_len(t.take(ls[line as int])));
+                }
+            }
+        }
         if line < self.starts.len() {
             self.starts[line]
         } else {
@@ -3361,6 +3389,17 @@ proof fn lemma_lines_start(t: Seq<char>, ls: Seq<int>, l: int)
     }
 }
 
+/// Line `line` of `t` starts at byte `byte`: the bytes before the char index
+/// at position (`line`, 0), not between a `\r` and its `\n` (which reads as
+/// where the `\r` starts).
+pub open spec fn line_starts_at(t: Seq<char>, line: nat, byte: nat) -> bool {
+    exists|k: int|
+        0 <= k <= t.len() && !opentide_spec::in_crlf(t, k) && #[trigger] opentide_spec::pos_after(
+            t,
+            k,
+        ) == (line, 0nat) && byte == opentide_spec::utf8_len(t.take(k))
+}
+
 /// Along a line, its start stays where it is.
 proof fn lemma_line_start_along(t: Seq<char>, a: int, k: int)
     requires
@@ -3986,16 +4025,28 @@ pub mod codes {
         };
     }
 
+    /// Whether a code declares `marks deprecated`.
+    macro_rules! marks_deprecated {
+        () => {
+            false
+        };
+        (deprecated) => {
+            true
+        };
+    }
+
     /// Declares every code once: its constant (with its doc comment), its
     /// entry in [`ALL`], its sentence in [`describe`] (#1960) and, for a
     /// code whose findings carry a suggestion, its [`suggestion_kind`]
-    /// (`suggests Replacement` or `suggests Step`, #1950).
+    /// (`suggests Replacement` or `suggests Step`, #1950); a code whose
+    /// findings cover something deprecated also says `marks deprecated`
+    /// ([`marks_deprecated`]).
     ///
     /// The table below has one `// --- <language or area>` section each, and a new code goes at
     /// the end of its own section: two changes that add codes for different languages then touch
     /// different lines, so they never conflict (#2028). [`ALL`] lists the codes in that order.
     macro_rules! codes {
-        ($($(#[$meta:meta])* $name:ident = $code:literal $(suggests $kind:ident)? => $text:literal;)*) => {
+        ($($(#[$meta:meta])* $name:ident = $code:literal $(suggests $kind:ident)? $(marks $tag:ident)? => $text:literal;)*) => {
             $($(#[$meta])* pub const $name: &str = $code;)*
 
             /// Every code above, in declaration order.
@@ -4019,6 +4070,16 @@ pub mod codes {
                 match code {
                     $($code => suggestion_kind!($($kind)?),)*
                     _ => None,
+                }
+            }
+
+            /// Whether a finding with `code` covers something deprecated,
+            /// which an editor strikes through: the code declares it.
+            #[must_use]
+            pub fn marks_deprecated(code: &str) -> bool {
+                match code {
+                    $($code => marks_deprecated!($($tag)?),)*
+                    _ => false,
                 }
             }
         };
@@ -4046,9 +4107,9 @@ pub mod codes {
         INVALID_REF = "invalid_ref" => "A reference names an object the workspace does not have.";
         CHAINING_RELATION_UNKNOWN = "chaining_relation_unknown"
             => "A threat chaining relation is not in the chaining_relations vocabulary.";
-        CHAINING_RELATION_DEPRECATED = "chaining_relation_deprecated"
+        CHAINING_RELATION_DEPRECATED = "chaining_relation_deprecated" marks deprecated
             => "A threat chaining relation is a deprecated spelling that its schema revision still accepts (`preceeds` on threat::1.0).";
-        DEPRECATED_FIELD = "deprecated_field" => "The field is deprecated in its schema revision.";
+        DEPRECATED_FIELD = "deprecated_field" marks deprecated => "The field is deprecated in its schema revision.";
         // The Sysdig Falco definitions, the `[[macros]]` and `[[lists]]` of
         // `platforms/sysdig.toml` (sysdig-1.1 1.13; sysdig-falco-1.0 rev. 3).
         FALCO_DEFINITION_NAME = "falco_definition_name"
@@ -4105,6 +4166,11 @@ pub mod codes {
         BACKTEST_INVALID_VALUE = "backtest_invalid_value"
             => "A tenant's `[tenants.backtest]` value is of the wrong type (a `native_jobs` that is not a boolean, a credential written as a literal secret instead of a `$NAME` placeholder), or `backtest.toml` is not valid TOML or has a value of the wrong type or out of range: a level, a duration, a number, a date, a rule UUID, an empty or blank name, reason or owner.";
 
+        // --- a platform file's `[[tenants]]` names.
+        TENANT_DUPLICATE_NAME = "tenant_duplicate_name"
+            => "Two `[[tenants]]` of one platform file have the same `name`.";
+        TENANT_NAME_PADDED = "tenant_name_padded"
+            => "A tenant `name` has white space at the start or the end.";
         // --- backtest.toml, decided from the file alone (its `backtest_unknown_key`
         // and `backtest_invalid_value` are the codes above).
         BACKTEST_MISSING_KEY = "backtest_missing_key"
@@ -4146,11 +4212,11 @@ pub mod codes {
             => "The KQL tabular operator is not one Kusto knows.";
         KQL_UNKNOWN_FUNCTION = "kql_unknown_function" suggests Replacement
             => "The KQL function is not in the Kusto function catalog.";
-        KQL_DEPRECATED_FUNCTION = "kql_deprecated_function" suggests Replacement
+        KQL_DEPRECATED_FUNCTION = "kql_deprecated_function" suggests Replacement marks deprecated
             => "The KQL function is a deprecated alias; Microsoft Learn names its replacement.";
         KQL_FUNCTION_UNAVAILABLE = "kql_function_unavailable"
             => "The KQL function is another dialect's: a Microsoft Defender advanced hunting function in a Microsoft Sentinel query.";
-        KQL_DEPRECATED_OPERATOR = "kql_deprecated_operator" suggests Step
+        KQL_DEPRECATED_OPERATOR = "kql_deprecated_operator" suggests Step marks deprecated
             => "The KQL scalar operator is a legacy spelling (containscs); use the current name (contains_cs).";
         KQL_UNKNOWN_TABLE = "kql_unknown_table" suggests Replacement
             => "The table is neither one the engine knows for the platform nor one the workspace declares in visibility.toml: a warning under Sentinel, whose workspaces hold tables no catalog lists; an error under Defender's advanced hunting schema. Declaring it in visibility.toml makes it known.";
@@ -4420,7 +4486,7 @@ pub mod codes {
             => "A constant value that is a field name: compare with `val(field)` to read the field.";
         FALCO_TRANSFORMER_AS_VALUE = "falco_transformer_as_value"
             => "A constant value that looks like a transformer call, compared as text.";
-        FALCO_DEPRECATED_FIELD = "falco_deprecated_field"
+        FALCO_DEPRECATED_FIELD = "falco_deprecated_field" marks deprecated
             => "A field Falco deprecates (`evt.dir`, `evt.latency`): it no longer carries the value it used to.";
         FALCO_UNSAFE_NA_CHECK = "falco_unsafe_na_check"
             => "A `ka.` or `jevt.` field compared with `<NA>`, which Falco warns about: the field may hold that text.";
@@ -4540,7 +4606,7 @@ pub mod codes {
             => "No CQL function has this name; function names are matched without regard to case.";
         CQL_REMOVED_FUNCTION = "cql_removed_function" suggests Step
             => "The CQL function was removed from LogScale and Next-Gen SIEM no longer runs it.";
-        CQL_DEPRECATED_FUNCTION = "cql_deprecated_function"
+        CQL_DEPRECATED_FUNCTION = "cql_deprecated_function" marks deprecated
             => "CrowdStrike's reference marks the CQL function deprecated.";
         CQL_UNKNOWN_PARAMETER = "cql_unknown_parameter" suggests Replacement
             => "The CQL function has no parameter with this name.";
@@ -4625,7 +4691,7 @@ pub mod codes {
             => "This YARA uses syntax only YARA-X has, and the platform profile has yara_x_syntax refused: the platform may not accept it.";
         YARA_SLOW_PATTERN = "yara_slow_pattern"
             => "libyara warns that this YARA string or loop may slow scanning down.";
-        YARA_ENTRYPOINT_DEPRECATED = "yara_entrypoint_deprecated"
+        YARA_ENTRYPOINT_DEPRECATED = "yara_entrypoint_deprecated" marks deprecated
             => "entrypoint is deprecated in libyara and refused by YARA-X (yara_undefined_identifier); use pe.entry_point or elf.entry_point.";
         YARA_SUSPICIOUS_EXPRESSION = "yara_suspicious_expression"
             => "A YARA condition is invariant, unsatisfiable or not boolean, or compares an integer with a boolean.";
@@ -4827,12 +4893,12 @@ pub mod codes {
             => "An `export` `write_row` value is not an outcome variable: Google exports outcome variables only.";
         YARAL_WINDOW_BOUND = "yaral_window_bound"
             => "`window_start` or `window_end` is used in `events`, or in a rule or search with no `match` window.";
-        YARAL_DEPRECATED_FIELD = "yaral_deprecated_field" => "The UDM field is deprecated.";
+        YARAL_DEPRECATED_FIELD = "yaral_deprecated_field" marks deprecated => "The UDM field is deprecated.";
         YARAL_UNFILTERED_EVENT = "yaral_unfiltered_event"
             => "An event variable has no equality on `metadata.event_type`, `metadata.log_type` or `metadata.product_name`, so the rule scans every event.";
         YARAL_LEADING_WILDCARD_REGEX = "yaral_leading_wildcard_regex"
             => "The regular expression starts with `.*` without an anchor: RE2 matches anywhere already, and the prefix only costs time.";
-        YARAL_REFERENCE_LIST_DEPRECATED = "yaral_reference_list_deprecated"
+        YARAL_REFERENCE_LIST_DEPRECATED = "yaral_reference_list_deprecated" marks deprecated
             => "Reference lists are deprecated from May 2027 and migrate to data tables by July 2027: use a data table (`%table.column`).";
         // The constraints and advisories of google-secops-1.0.
         GOOGLE_SECOPS_RULE_NAME = "google_secops_rule_name"
@@ -4858,6 +4924,21 @@ pub mod codes {
             => "`scheduling.frequency` is shorter than 5 minutes or longer than 14 days.";
         SENTINEL_LOOKBACK = "sentinel_lookback"
             => "`scheduling.lookback` is shorter than 5 minutes, longer than 14 days, or shorter than `frequency`.";
+        // The limits Microsoft documents for a rule (#4693).
+        SENTINEL_ENTITY_MAPPING_LIMIT = "sentinel_entity_mapping_limit"
+            => "`entities` has more than 10 mappings, or a mapping has more than 3 identifiers.";
+        SENTINEL_CUSTOM_DETAILS_LIMIT = "sentinel_custom_details_limit"
+            => "`alert.custom_details` has more than 20 details.";
+
+        // --- Splunk rule blocks.
+        // The frequencies of splunk-1.0 (#4689).
+        SPLUNK_FREQUENCY = "splunk_frequency"
+            => "A Splunk block's `scheduling.schedule.frequency` is not 1 to 60 minutes, 1 to 24 hours or 1 to 30 days, so Splunk refuses the rule.";
+        SPLUNK_FREQUENCY_UNEVEN = "splunk_frequency_uneven"
+            => "A Splunk block's `scheduling.schedule.frequency` does not divide its hour or day, or is more than one day, so the rule's runs are not that far apart.";
+        // Real-time rules (#4701).
+        SPLUNK_REAL_TIME_BOUNDS = "splunk_real_time_bounds"
+            => "A Splunk `Real Time` rule writes an `earliest` or `latest` time that is not a real-time one, so it never runs.";
 
         // --- Microsoft Defender rule blocks.
         DEFENDER_OUTPUT_COLUMNS = "defender_output_columns"
@@ -5128,9 +5209,9 @@ pub mod codes {
         SIGMA_MODIFIER_UNSUPPORTED = "sigma_modifier_unsupported"
             => "A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers, less those a 6.3.25 tenant refuses although its documentation lists them): an error, since the tenant refuses the rule.";
         SIGMA_UNKNOWN_LOGSOURCE = "sigma_unknown_logsource" suggests Replacement
-            => "A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`, and an error for a service HarfangLab's tenant refuses; a hint under the standard taxonomy).";
+            => "A Sigma log source's product, category or service is outside the dialect's catalogue (under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`: an error where its tenant refuses the log source, and a warning where that is not known; a hint under the standard taxonomy).";
         SIGMA_UNKNOWN_FIELD = "sigma_unknown_field" suggests Replacement
-            => "A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue, and an error for one its tenant refuses: under a service alone, or an `event_data.` or `user_data.` field outside a service and `eventlog`; a hint under the standard taxonomy, only where it lists that log source's fields).";
+            => "A Sigma field is not among the fields of its log source (under HarfangLab's catalogue: an error for one its tenant refuses, such as a field of another category, and a warning for a name not known to have been tried; a hint under the standard taxonomy, only where it lists that log source's fields).";
         SIGMA_UNUSED_IDENTIFIER = "sigma_unused_identifier"
             => "A Sigma search identifier is defined but no condition reaches it: not named, not covered by `them` or a pattern, and not prefixed with an underscore.";
         SIGMA_ALL_OF_THEM = "sigma_all_of_them"
@@ -5386,6 +5467,15 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A line starts after the break before it (`\n`, `\r\n` or a lone `\r`),
+    /// in bytes; past the last line the answer is 0.
+    #[test]
+    fn a_line_starts_at_the_byte_after_the_break_before_it() {
+        let lines = CharLines::new("a\r\né\rb\n");
+        let starts: Vec<usize> = (0..6).map(|line| lines.line_start_byte(line)).collect();
+        assert_eq!(starts, [0, 3, 6, 8, 0, 0]);
     }
 
     /// An empty or reversed range marks one character; an end at column 1

@@ -36,9 +36,11 @@ ADR 0017's tests: `tests/lexer_corpus.rs` (the lexemes tile every corpus file an
 `tests/parser_corpus.rs`, `tests/parser_depth.rs` (the nesting limit on a 1 MB stack),
 `tests/long_runs.rs`, `tests/keywords.rs` (the `KEYWORDS` table against the lexer and the
 highlight) and `tests/trees.rs` (snapshots in `tests/snapshots/`).
-`tests/lucene_queryparser_cases.rs` and `tests/regexp_oracle.rs` hold Lucene's own cases and
-recorded verdicts; `tests/external_carbon_black.rs` runs the converted SigmaHQ corpus;
-`tests/sigma_sweep.rs` is an opt-in sweep (`OPENTIDE_SIGMA_LUCENE`).
+`tests/lucene_queryparser_cases.rs` holds Lucene's own cases; `tests/external_carbon_black.rs` runs
+the converted SigmaHQ corpus. The nightly compares the parser with Lucene's
+(`scripts/engine/ci-oracle.sh lucene`, SigmaHQ's rules among its queries) and `src/regexp.rs` with
+both Lucenes Elasticsearch ships (`ci-oracle.sh regexp`, which runs `tests/regexp_oracle.rs`). Run
+the latter after any change to `regexp.rs`: it takes a minute and needs java.
 
 ## Do not
 

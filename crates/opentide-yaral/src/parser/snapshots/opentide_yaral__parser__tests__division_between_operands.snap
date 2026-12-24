@@ -1,0 +1,20 @@
+---
+source: crates/opentide-yaral/src/parser/tests.rs
+expression: "show(\"$a / $b / $c\")"
+---
+SOURCE_FILE@0..12
+  SEARCH_QUERY@0..12
+    SEARCH_EVENTS@0..12
+      BINARY_EXPR@0..12
+        VARIABLE@0..2
+          VAR_TOKEN@0..2 "$a"
+        WHITESPACE@2..3 " "
+        SLASH@3..4 "/"
+        WHITESPACE@4..5 " "
+        VARIABLE@5..7
+          VAR_TOKEN@5..7 "$b"
+        WHITESPACE@7..8 " "
+        SLASH@8..9 "/"
+        WHITESPACE@9..10 " "
+        VARIABLE@10..12
+          VAR_TOKEN@10..12 "$c"

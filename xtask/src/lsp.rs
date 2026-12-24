@@ -189,12 +189,7 @@ fn validate(dir: &Path, files: &[PathBuf]) -> Option<ByFile> {
         workspace.configuration().resolved.get("lint"),
     ) {
         for file in files {
-            let found = opentide_workspace::lint::lint_file(
-                workspace.fs().as_ref(),
-                workspace.root(),
-                &config,
-                file,
-            );
+            let found = workspace.lint_file(&config, file);
             for finding in found {
                 let file = finding.diagnostic.file_path.clone().unwrap_or(file.clone());
                 by_file.entry(file).or_default().push(finding.diagnostic);

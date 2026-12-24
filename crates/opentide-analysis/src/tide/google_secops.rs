@@ -14,9 +14,9 @@
 //!   came from (a `match.group_by` item when the finding names it), else on
 //!   the key; one on a section label lands on the section's key
 //!   ([`Assembled::block`]);
-//! - one in the generated header or meta is a platform constraint, which the
-//!   block's own checks report, and is dropped; a syntax error there moves to
-//!   the first section the author wrote.
+//! - the generated header and meta are not the block's `name` and `meta`: a bad
+//!   one is a platform constraint, which the block's own checks report
+//!   ([`header`] gives it to a caller that does not run them).
 //!
 //! The engine of opentide 0.28.1 checks a block the same way, and these
 //! rules follow it:
@@ -38,6 +38,8 @@ use opentide_core::{Diagnostic, Position, Range, codes};
 use opentide_schema::objects::platform::google_secops::assemble::{
     AssembledRule, RuleFacts, assemble_present,
 };
+#[cfg(feature = "queries")]
+use opentide_schema::objects::platform::google_secops::block_findings;
 use opentide_schema::objects::platform::google_secops::yaral::section_header_line;
 
 use crate::tide::yaml::YamlNode;
@@ -160,6 +162,46 @@ const BLOCK_CODES: [&str; 5] = [
     codes::YARAL_MATCH_SHAPE,
 ];
 
+/// The keys the generated header and meta are written from. The block's own
+/// checks read them (`google_secops_rule_name`, `google_secops_meta_key`), and
+/// the engine never does: a bad one would break the header, and its syntax
+/// error be reported a second time on a section that is right (#4676).
+const HEADER_KEYS: [&str; 2] = ["name", "meta"];
+
+/// What the block's own checks report on [`HEADER_KEYS`]: the rule name or
+/// `meta` key deploy cannot write. `opentide validate` reports it as the
+/// object's schema check; `opentide validate query` runs no schema check, and
+/// a rule with one is no rule there either.
+#[cfg(feature = "queries")]
+pub(crate) fn header(source: &str) -> Vec<Diagnostic> {
+    let Some(root) = crate::tide::yaml::parse(source) else {
+        return Vec::new();
+    };
+    let Some(block) = root
+        .node()
+        .get("configurations")
+        .and_then(|configurations| configurations.get(PLATFORM))
+    else {
+        return Vec::new();
+    };
+    block_findings(block)
+        .into_iter()
+        .filter(|finding| {
+            finding
+                .path
+                .first()
+                .is_some_and(|key| HEADER_KEYS.contains(&key.as_str()))
+        })
+        .map(|finding| {
+            let relative: Vec<&str> = finding.path.iter().map(String::as_str).collect();
+            let target = path(&relative);
+            let parts: Vec<&str> = target.iter().map(String::as_str).collect();
+            let range = crate::tide::elastic::path_range(source, &parts);
+            Diagnostic::error(finding.code, finding.message, range).with_field_path(target)
+        })
+        .collect()
+}
+
 /// Whether `entry`'s value is a YAML alias: an alias resolves to the node its
 /// anchor names, which starts before the entry's own key ends.
 fn is_alias(entry: Entry<'_>) -> bool {
@@ -167,7 +209,8 @@ fn is_alias(entry: Entry<'_>) -> bool {
 }
 
 /// The block as the engine reads it: its text sections that are YAML
-/// aliases left out. `None` when it is not a mapping, has no `events` text,
+/// aliases left out, and the `name` and `meta` the generated header is written
+/// from ([`HEADER_KEYS`]). `None` when it is not a mapping, has no `events` text,
 /// or a section text holds a label, a `rule` header or a lone brace.
 fn checked_block(block: Node<'_>) -> Option<NodeRef> {
     let Value::Map(entries) = block.value() else {
@@ -176,6 +219,9 @@ fn checked_block(block: Node<'_>) -> Option<NodeRef> {
     let mut kept = Vec::with_capacity(entries.len());
     for entry in entries {
         let key = entry.key.as_str().unwrap_or_default();
+        if HEADER_KEYS.contains(&key) {
+            continue;
+        }
         if TEXT_SECTIONS.contains(&key) {
             if is_alias(entry) {
                 continue;
@@ -207,14 +253,10 @@ fn checked_block(block: Node<'_>) -> Option<NodeRef> {
         .then_some(block)
 }
 
-/// Whether the source's Google SecOps block is checked as a rule, so that its
+/// Whether the Google SecOps block of the object `root` is checked as a rule, so that its
 /// sections are queries: see [`checked_block`].
-pub(crate) fn checked(source: &str) -> bool {
-    crate::tide::yaml::parse(source)
-        .and_then(|root| {
-            let block = root.node().get("configurations")?.get(PLATFORM)?;
-            checked_block(block)
-        })
+pub(crate) fn checked(root: Option<Node<'_>>) -> bool {
+    root.and_then(|root| checked_block(root.get("configurations")?.get(PLATFORM)?))
         .is_some()
 }
 
@@ -413,13 +455,13 @@ mod tests {
         let source = "configurations:\n  google_secops:\n    condition: |\n      $e\n";
         let root = crate::tide::yaml::parse(source).unwrap();
         assert!(assembled(source, root.node().get("configurations")).is_none());
-        assert!(!checked(source));
+        assert!(!checked(Some(root.node())));
         assert!(assembled(source, None).is_none());
         let header = "configurations:\n  google_secops:\n    events: |\n      \
                       $e.metadata.event_type = \"USER_LOGIN\"\n      condition:\n      $e\n";
         let root = crate::tide::yaml::parse(header).unwrap();
         assert!(assembled(header, root.node().get("configurations")).is_none());
-        assert!(!checked(header));
+        assert!(!checked(Some(root.node())));
     }
 
     #[test]
@@ -464,6 +506,49 @@ mod tests {
             .chain(found.block.iter().map(|d| d.code.as_str()))
             .collect();
         assert!(!all.contains(&"yaral_multi_event_match"), "{all:?}");
+    }
+
+    /// A `name` or a `meta` key deploy cannot write is the block's own check to
+    /// report: the sections are read as they are with a good one (#4676).
+    #[test]
+    fn a_bad_name_or_meta_key_hides_and_adds_nothing() {
+        let bad = [
+            "    name: not a name 1!\n",
+            "    meta:\n      bad key: x\n",
+            "    meta:\n      a: [1, {b: c}]\n",
+        ];
+        for header in bad {
+            let (_, found) = block(&format!(
+                "{header}    events: |\n      $e.metadata.event_type = \"PROCESS_LAUNCH\"\n    \
+                 condition: |\n      $e\n"
+            ));
+            assert!(found.sections.is_empty(), "{:?}", found.sections);
+            assert!(found.block.is_empty(), "{:?}", found.block);
+            // A fault of a section is still found, in its text.
+            for (events, condition, key, code) in [
+                (
+                    "$e.principal.hostnam = \"h\"",
+                    "$e",
+                    "events",
+                    codes::YARAL_UNKNOWN_UDM_FIELD,
+                ),
+                (
+                    "$e.metadata.event_type = \"PROCESS_LAUNCH\"",
+                    "$e and and $e",
+                    "condition",
+                    codes::YARAL_PARSE_ERROR,
+                ),
+            ] {
+                let (_, found) = block(&format!(
+                    "{header}    events: |\n      {events}\n    condition: |\n      {condition}\n"
+                ));
+                assert!(
+                    found.section(key).iter().any(|d| d.code == code),
+                    "{header}: {found:?}"
+                );
+                assert!(found.block.is_empty(), "{header}: {found:?}");
+            }
+        }
     }
 
     #[test]

@@ -2422,9 +2422,9 @@ fn a_broken_shard_on_disk_is_in_the_first_pull_and_a_document_pull() {
 
 /// Typing in an object checks that object, not every object of the workspace
 /// again: the findings of every object are made once, and an edit that leaves
-/// what other objects' checks read as it was (a UUID, a name) checks the file
-/// it changed alone; one that changes a name checks them all again, as the
-/// other objects may now be told of it.
+/// what other objects' checks read as it was checks the file it changed alone;
+/// one that changes a name checks the files that may be told of it too; one
+/// that changes a UUID checks them all again.
 #[test]
 fn a_keystroke_checks_the_file_it_changed_not_every_object() {
     let scratch = workspace("workspace-pull-incremental", true);
@@ -2471,8 +2471,16 @@ fn a_keystroke_checks_the_file_it_changed_not_every_object() {
     edit(&mut lsp, 4, &renamed);
     assert_eq!(
         validations(&mut lsp),
-        (2, 2),
-        "a new name did not check every object again"
+        (1, 3),
+        "a new name checked every object again"
+    );
+    let other = renamed.replacen("8002-000000000001", "8002-0000000000ff", 1);
+    assert_ne!(other, renamed, "the fixture has a UUID");
+    edit(&mut lsp, 5, &other);
+    assert_eq!(
+        validations(&mut lsp),
+        (2, 3),
+        "a new UUID did not check every object again"
     );
 }
 
@@ -5158,6 +5166,217 @@ fn pull_kinds(report: &Value) -> Vec<(String, String)> {
 fn an_unchanged_workspace_pull_visits_no_file() {
     let scratch = workspace("workspace-pull-visits", true);
     unchanged_pull_visits_no_file(&scratch.0);
+}
+
+/// A pull that repeats the last one is answered from the kept bytes, whatever
+/// its token: with this request's own id, and no longer once a file changed
+/// or the client holds other ids.
+#[test]
+fn a_repeated_workspace_pull_is_answered_as_the_first_was() {
+    let scratch = workspace("workspace-pull-repeated", true);
+    let root = &scratch.0;
+    let (mut lsp, _) =
+        start(json!({ "capabilities": watching_relative(), "rootUri": file_uri(root) }));
+    let hits = |lsp: &mut Lsp| {
+        lsp.request("opentide/__stats", Value::Null)["result"]["repeatedPulls"]
+            .as_u64()
+            .unwrap()
+    };
+    let pull = |lsp: &mut Lsp, previous: &[Value], token: &str| {
+        lsp.request(
+            "workspace/diagnostic",
+            json!({ "previousResultIds": previous, "partialResultToken": token }),
+        )
+    };
+    let first = pull(&mut lsp, &[], "a");
+    let held = pull_ids(&first);
+    let unchanged = pull(&mut lsp, &held, "b");
+    assert_eq!(hits(&mut lsp), 0, "the first pull with these ids");
+    let repeated = pull(&mut lsp, &held, "c");
+    assert_eq!(hits(&mut lsp), 1);
+    assert_eq!(repeated["result"], unchanged["result"]);
+    assert_ne!(repeated["id"], unchanged["id"]);
+
+    // The client lost what it held: every file in full, as at first.
+    let full = pull(&mut lsp, &[], "d");
+    assert_eq!(hits(&mut lsp), 1);
+    assert_eq!(full["result"], first["result"]);
+
+    // A file changed: the ids are those of the kept answer, the answer is not.
+    pull(&mut lsp, &held, "e");
+    let before = hits(&mut lsp);
+    let rule = root.join("objects/rules/rule-1.0.yaml");
+    std::fs::write(
+        &rule,
+        fixture(RULE).replace("severity: High", "severity: Nope"),
+    )
+    .unwrap();
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({ "changes": [{ "uri": file_uri(&rule), "type": 2 }] }),
+    );
+    let written = pull(&mut lsp, &held, "f");
+    assert_eq!(hits(&mut lsp), before);
+    let full: Vec<String> = pull_kinds(&written)
+        .into_iter()
+        .filter(|(_, kind)| kind == "full")
+        .map(|(uri, _)| uri)
+        .collect();
+    assert_eq!(full, vec![file_uri(&rule)]);
+}
+
+/// A duplicate's finding on a closed file points at the UUID's line in the
+/// open one: a line typed above it moves that, and the next workspace pull
+/// says so, as a fresh server's does.
+#[test]
+fn a_closed_duplicate_points_at_the_open_files_line_as_it_moves() {
+    let scratch = workspace("workspace-pull-duplicate", true);
+    let root = &scratch.0;
+    let copy = root.join("objects/rules/zz-copy.yaml");
+    std::fs::write(&copy, fixture(RULE)).unwrap();
+    let mut capabilities = watching_relative();
+    capabilities["textDocument"]["publishDiagnostics"] = json!({ "relatedInformation": true });
+    capabilities["textDocument"]["diagnostic"]["relatedInformation"] = json!(true);
+    let params = json!({ "capabilities": capabilities, "rootUri": file_uri(root) });
+    let rule = file_uri(&root.join("objects/rules/rule-1.0.yaml"));
+    // The line each closed file's finding points at.
+    let pointed = |lsp: &mut Lsp| -> Vec<u64> {
+        let report = lsp.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
+        report["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["uri"] == file_uri(&copy).as_str())
+            .flat_map(|item| item["items"].as_array().unwrap())
+            .filter(|found| found["code"] == "duplicate_id")
+            .flat_map(|found| found["relatedInformation"].as_array().unwrap())
+            .map(|related| {
+                related["location"]["range"]["start"]["line"]
+                    .as_u64()
+                    .unwrap()
+            })
+            .collect()
+    };
+    let (mut lsp, _) = start(params.clone());
+    open(&mut lsp, &rule, "opentide-yaml", &fixture(RULE));
+    let before = pointed(&mut lsp);
+    assert_eq!(before.len(), 1);
+    let typed = format!("# typed\n{}", fixture(RULE));
+    lsp.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": rule, "version": 2 },
+                "contentChanges": [{ "text": typed }] }),
+    );
+    let after = pointed(&mut lsp);
+    let (mut fresh, _) = start(params);
+    open(&mut fresh, &rule, "opentide-yaml", &typed);
+    assert_eq!(after, pointed(&mut fresh));
+    assert_eq!(after, [before[0] + 1]);
+}
+
+/// The first pull of a client that watches files analyses the closed ones on
+/// several threads; that of a client that watches nothing, one after another.
+/// Both find the same, in rules that read each configuration the analysis
+/// takes from the workspace: Elastic's tenants, Sysdig's definitions and
+/// policies, Splunk's macros.
+#[test]
+fn closed_files_analysed_side_by_side_find_what_one_after_another_does() {
+    let scratch = workspace("workspace-pull-parallel", true);
+    let root = &scratch.0;
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let platforms = ".opentide/configurations/platforms";
+    write(
+        &format!("{platforms}/elastic.toml"),
+        "[[tenants]]\nname = \"old\"\n[tenants.setup]\nversion = \"8.19\"\n",
+    );
+    write(
+        &format!("{platforms}/splunk.toml"),
+        "[[tenants]]\nname = \"prod\"\n\n[[macros]]\nname = \"corp_hosts\"\nargs = [\"site\"]\ndefinition = \"host=$site$-*\"\ntenants = [\"prod\"]\n",
+    );
+    write(
+        &format!("{platforms}/sysdig.toml"),
+        "[[tenants]]\nname = \"eu3\"\n[[tenants]]\nname = \"us2\"\n\n[[macros]]\nname = \"ws_macro\"\ntenants = [\"eu3\"]\ncondition = \"evt.type = execve\"\n",
+    );
+    let snapshot = ".opentide/catalogs/sysdig/us2";
+    write(
+        &format!("{snapshot}/meta.json"),
+        r#"{"taken": "t", "tenant": "us2", "url": "https://sysdig.invalid"}"#,
+    );
+    write(
+        &format!("{snapshot}/policies.json"),
+        r#"[{"enabled": false, "id": 102, "managed": false, "name": "Quiet", "type": "falco"}]"#,
+    );
+    // Enough of each for more than one batch.
+    for n in 0..50 {
+        let head = |kind: char| {
+            format!(
+                "name: {kind} {n}\nmetadata:\n  uuid: 00000000-0000-4000-8003-0000000{kind}{n:04}\n  schema: rule::1.0\nconfigurations:\n"
+            )
+        };
+        write(
+            &format!("objects/rules/elastic-{n}.yaml"),
+            &format!(
+                "{}  elastic:\n    type: esql\n    query: 'FROM logs-* | STATS a = ABSENT(host.name)'\n",
+                head('a')
+            ),
+        );
+        write(
+            &format!("objects/rules/splunk-{n}.yaml"),
+            &format!(
+                "{}  splunk:\n    query: 'index=a `corp_hosts` `corp_nope`'\n",
+                head('b')
+            ),
+        );
+        write(
+            &format!("objects/rules/sysdig-{n}.yaml"),
+            &format!(
+                "{}  sysdig:\n    schema: platform::sysdig::1.1\n    tenants: [us2]\n    condition: ws_macro and proc.name = bash\n    output: shell %proc.name\n    policies:\n      - 102\n",
+                head('c')
+            ),
+        );
+    }
+    let found = |capabilities: Value| -> std::collections::BTreeMap<String, Value> {
+        let (mut lsp, _) =
+            start(json!({ "capabilities": capabilities, "rootUri": file_uri(root) }));
+        let report = lsp.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
+        report["result"]["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{report}"))
+            .iter()
+            .map(|item| {
+                (
+                    item["uri"].as_str().unwrap().to_owned(),
+                    item["items"].clone(),
+                )
+            })
+            .collect()
+    };
+    let side_by_side = found(watching_relative());
+    let one_by_one = found(json!({
+        "textDocument": { "diagnostic": { "dynamicRegistration": false } },
+        "workspace": { "diagnostics": { "refreshSupport": true } }
+    }));
+    for (name, code) in [
+        ("elastic-7", "esql_unavailable"),
+        ("splunk-7", "splunk_macro_arity"),
+        ("sysdig-7", "sysdig_falco_not_deployed"),
+        ("sysdig-7", "sysdig_policy_disabled"),
+    ] {
+        let uri = file_uri(&root.join(format!("objects/rules/{name}.yaml")));
+        let codes = codes_of(side_by_side[&uri].as_array().unwrap());
+        assert!(
+            codes.iter().any(|found| found.contains(code)),
+            "{name}: no {code} in {codes:?}"
+        );
+    }
+    assert_eq!(side_by_side.len(), one_by_one.len());
+    for (uri, items) in &one_by_one {
+        assert_eq!(&side_by_side[uri], items, "{uri}");
+    }
 }
 
 /// The same with the root named through a symbolic link, as macOS's

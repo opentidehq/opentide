@@ -2,12 +2,13 @@
 # CI-only differential oracles (.github/workflows/oracle.yml): the engine
 # against Microsoft Kusto.Language (kql), Splunk's search parser (spl),
 # @elastic/esql (esql), Elasticsearch's EqlBase.g4 (eql), Kibana's kuery
-# grammar.peggy (kuery), Lucene's QueryParser (lucene), and a Carbon Black
+# grammar.peggy (kuery), Lucene's QueryParser (lucene) and its regexps
+# (regexp: both Lucenes Elasticsearch ships), and a Carbon Black
 # Cloud tenant's search_validation (carbon_black). YARA and Falco have their
 # own scripts (scripts/engine/oracles/yara/oracle.py, falco/oracle.py).
 # See scripts/engine/oracles/README.md.
 #
-#   scripts/engine/ci-oracle.sh [kql] [spl] [esql] [eql] [kuery] [lucene] [carbon_black]
+#   scripts/engine/ci-oracle.sh [kql] [spl] [esql] [eql] [kuery] [lucene] [regexp] [carbon_black]
 #                                                     default: all but carbon_black
 #   scripts/engine/ci-oracle.sh --manifests-only      the manifest check alone
 #
@@ -17,7 +18,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 languages=("$@")
-[[ ${#languages[@]} -gt 0 ]] || languages=(kql spl esql eql kuery lucene)
+[[ ${#languages[@]} -gt 0 ]] || languages=(kql spl esql eql kuery lucene regexp)
 
 # The oracles are the only place the references may appear. No Rust or npm
 # manifest that feeds a release may depend on them.
@@ -66,9 +67,9 @@ for language in "${languages[@]}"; do
         unavailable "$language: node not available"
         continue
       fi ;;
-    lucene)
+    lucene | regexp)
       if ! command -v java >/dev/null 2>&1; then
-        unavailable "lucene: java not available"
+        unavailable "$language: java not available"
         continue
       fi ;;
     carbon_black)
@@ -78,9 +79,13 @@ for language in "${languages[@]}"; do
         continue
       fi ;;
     *)
-      echo "unknown oracle language: $language (kql, spl, esql, eql, kuery, lucene, or carbon_black)"
+      echo "unknown oracle language: $language (kql, spl, esql, eql, kuery, lucene, regexp, or carbon_black)"
       exit 2 ;;
   esac
+  if [[ "$language" == regexp ]]; then
+    python3 "$root/scripts/engine/oracles/elastic/regexp.py" || status=1
+    continue
+  fi
   DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     python3 "$root/scripts/engine/oracles/oracle.py" "$language" || status=1
 done

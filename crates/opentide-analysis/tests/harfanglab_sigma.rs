@@ -293,7 +293,7 @@ fn a_category_the_product_lacks_is_reported_on_the_category() {
             .collect::<Vec<_>>(),
         [&found(
             "sigma_unknown_logsource",
-            "warning",
+            "error",
             "logsource.category",
             "dns",
             at(&source, "dns", 0)

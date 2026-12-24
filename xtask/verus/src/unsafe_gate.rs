@@ -208,10 +208,10 @@ fn attribute_at(code: &str, at: usize) -> Option<String> {
     while i < bytes.len() {
         if bytes[i] == b'#' {
             let mut j = i + 1;
-            if bytes.get(j) == Some(&b'!') {
-                j += 1;
-            }
-            while bytes.get(j).is_some_and(u8::is_ascii_whitespace) {
+            while bytes
+                .get(j)
+                .is_some_and(|b| *b == b'!' || b.is_ascii_whitespace())
+            {
                 j += 1;
             }
             if bytes.get(j) == Some(&b'[') {
@@ -438,6 +438,39 @@ mod tests {
             ]
         );
         assert!(bad("#[allow(unsafe_code)]\n")[0].starts_with("crates/x/src/lib.rs:1: "));
+    }
+
+    #[test]
+    fn the_specs_attribute_is_read_however_it_is_spaced() {
+        for attribute in [
+            SPECS_ALLOW.to_string(),
+            SPECS_ALLOW.replacen("#![", "#! [", 1),
+            SPECS_ALLOW.replacen("#![", "# ![", 1),
+            SPECS_ALLOW.replacen("#![", "#!\n[", 1),
+        ] {
+            assert_eq!(
+                check_file(SPECS_MODULE, &attribute, true, false),
+                Vec::<String>::new(),
+                "{attribute:?}"
+            );
+        }
+    }
+
+    /// An `allow` that no attribute holds, or one left open, is not the one the module may
+    /// carry.
+    #[test]
+    fn an_allow_that_no_whole_attribute_holds_is_reported() {
+        for text in [
+            format!("{SPECS_ALLOW}\nm!(allow(unsafe_code));\n"),
+            format!("{SPECS_ALLOW}\n#![allow(unsafe_code)\n"),
+        ] {
+            let problems = check_file(SPECS_MODULE, &text, true, false);
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            assert!(
+                problems[0].starts_with(&format!("{SPECS_MODULE}:2: ")),
+                "{problems:?}"
+            );
+        }
     }
 
     #[test]

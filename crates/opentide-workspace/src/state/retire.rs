@@ -29,7 +29,7 @@
 //! - It never deletes the id the rule's shard binds on that platform and
 //!   tenant, nor the rule a shard's Sysdig binding `replaces`. A Sysdig
 //!   binding that replaces the shard's rule is deleted, since its id is the
-//!   record's new rule; its `replaces` keys are taken out of the binding the
+//!   record's new rule (unless the tip deploys its name, `guarded`); its `replaces` keys are taken out of the binding the
 //!   plan hands on, so a delete never reaches the shard's rule through them.
 //! - A `displaced` or `duplicates` entry that names the id the record still
 //!   binds on the same platform and tenant is left (and forgotten): the
@@ -219,13 +219,21 @@ pub struct Facts<'f> {
     pub release_in_org: &'f dyn Fn(&str, &str) -> Answer,
     /// Whether the tip deploys this record's rule on `(platform, tenant)`: it
     /// holds the rule with a block whose status a `RELEASE` run deploys
-    /// there, and the block is of the copy's kind.
+    /// there, and the block is of the copy's kind. A caller answers `false`
+    /// where the shard binds the rule to another id than the copy's, but for
+    /// Sysdig, whose rules are told by name (deployment-state 1.48, #4678).
     pub tip_deploys: &'f dyn Fn(&str, &str, TipCopy<'_>) -> Answer,
     /// Whether the tip holds this record's rule with a block whose status a
     /// `PREVIEW` run routes to `(platform, tenant)`: asked only of a
     /// `PREVIEW`-only tenant, whose binding no open change lists (its own
     /// prune).
     pub tip_targets: &'f dyn Fn(&str, &str) -> Answer,
+    /// Whether the tip holds this record's rule with a block that selects
+    /// `(platform, tenant)`, whatever its status, or the tenant is no longer
+    /// configured, so nothing can be deleted there: asked of a tenant that
+    /// accepts `RELEASE`, whose binding only merged changes list and no
+    /// shard binds.
+    pub tip_has: &'f dyn Fn(&str, &str) -> Answer,
     /// Whether the tip deploys the address `(platform, tenant, address)` on a
     /// platform that keeps no id, whichever rule derives it.
     pub tip_derives: &'f dyn Fn(&str, &str, &str) -> Answer,
@@ -301,14 +309,14 @@ fn derived(record: &DeploymentRecord, platform: &str, id: &str) -> bool {
 }
 
 /// Whether the record goes on listing *retirement*, a Sysdig rule under
-/// `duplicates`, which is then not retired, nor as the rule another entry
-/// replaces (deployment-state 1.39):
+/// `duplicates` or `displaced`, which is then not retired, nor as the rule
+/// another entry replaces (deployment-state 1.39):
 ///
 /// - a production run is about to take it back ([`to_take_back`]): the
 ///   tenant accepts `RELEASE`, and the tip deploys its name. Deleted now, the
 ///   run that has just taken it would lose it; forgotten, a tuning, which
 ///   carries no marker, could never be taken;
-/// - the shard binds it while the record binds another rule, which
+/// - under `duplicates`, the shard binds it while the record binds another rule, which
 ///   *planned*, every retirement, does not hold: the list is how the fold
 ///   knows that binding is older than the shard's.
 ///
@@ -324,17 +332,20 @@ fn stays_listed(
 ) -> Result<bool, StateError> {
     let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
     let id = retirement.id.as_str();
-    let listed = platform == sysdig::PLATFORM
-        && matches!(retirement.held, Held::Duplicate | Held::Replaced)
-        && record
-            .duplicates
+    let lists = |section: &Section| {
+        section
             .get(platform)
             .and_then(|tenants| tenants.get(tenant))
-            .is_some_and(|list| list.iter().any(|entry| id_of(entry) == id));
-    if !listed {
+            .is_some_and(|list| list.iter().any(|entry| id_of(entry) == id))
+    };
+    let duplicate = lists(&record.duplicates);
+    if platform != sysdig::PLATFORM
+        || retirement.held == Held::Binding
+        || !(duplicate || lists(&record.displaced))
+    {
         return Ok(false);
     }
-    if shard.get(platform, tenant) == Some(id) {
+    if duplicate && shard.get(platform, tenant) == Some(id) {
         let bound = record.get(platform, tenant).filter(|bound| *bound != id);
         return Ok(bound.is_some_and(|bound| {
             !planned
@@ -365,8 +376,8 @@ fn at(retirement: &Retirement) -> (&str, &str, &str) {
     (&retirement.platform, &retirement.tenant, &retirement.id)
 }
 
-/// The name of the Sysdig rule *id* the record lists under `duplicates`, and
-/// whether it is a tuning, when a production run that deploys that name takes
+/// The name of the Sysdig rule *id* the record lists under `duplicates` or
+/// `displaced`, and whether it is a tuning, when a production run that deploys that name takes
 /// it back: the record's binding does not have the name, the shard's rule not
 /// the name and the kind (production would only update that one), and no other
 /// entry both, of which the run could not tell it.
@@ -376,11 +387,10 @@ fn to_take_back(
     tenant: &str,
     id: &str,
 ) -> Option<(String, bool)> {
-    let entries: Vec<_> = record
-        .duplicates
-        .get(sysdig::PLATFORM)?
-        .get(tenant)?
-        .iter()
+    let entries: Vec<_> = [&record.displaced, &record.duplicates]
+        .into_iter()
+        .filter_map(|section| section.get(sysdig::PLATFORM)?.get(tenant))
+        .flatten()
         .filter_map(|entry| sysdig::read(entry).ok())
         .collect();
     let (_, listed) = entries.iter().find(|(held, _)| held == id)?;
@@ -398,11 +408,11 @@ fn to_take_back(
 /// record binding or the rule a Sysdig binding replaces ([`Held::Replaced`]
 /// for a binding), when the tip deploys the rule there (an empty shard does
 /// not prove the rule a staging copy: production's write-back may be lost
-/// or racing, and its copy carries the same marker), but for a Sysdig
-/// binding that replaces the shard's own rule, since production deploys the
-/// shard's id. For any other Sysdig rule beside the one the shard binds, the
-/// tip must have that rule's name and kind, and the record goes on listing it
-/// ([`list_guarded`]). A `displaced` or `duplicates` entry, and the rule it
+/// or racing, and its copy carries the same marker). For a Sysdig rule beside
+/// the one the shard binds, the tip must have that rule's name and kind, and
+/// the record goes on listing it ([`list_guarded`]); one that replaces the
+/// shard's own rule under the same name and kind is not guarded, since
+/// production deploys the shard's id. A `displaced` or `duplicates` entry, and the rule it
 /// replaces, is not guarded: the entry is the ownership proof, and
 /// production deploys the shard's id, not this one (deployment-state 1.28).
 ///
@@ -442,15 +452,17 @@ fn guarded(
     if held != Held::Binding && held != Held::Replaced {
         return Ok(false);
     }
-    if held == Held::Binding && platform == sysdig::PLATFORM {
-        let replaces = record
-            .sysdig
-            .get(tenant)
-            .and_then(|object| object.get("replaces"))
-            .and_then(Value::as_str);
-        if replaces.is_some() && replaces == shard.get(platform, tenant) {
-            return Ok(false);
-        }
+    // The shard's rule created again under its own name and kind: the tip's
+    // name says nothing of the copy, and production deploys the shard's id.
+    if held == Held::Binding
+        && platform == sysdig::PLATFORM
+        && let Some(recorded) = record.sysdig_binding(tenant).map(|bound| bound.recorded)
+        && let Some(old) = &recorded.replaces
+        && shard.get(platform, tenant) == Some(old.id.as_str())
+        && old.name == recorded.name
+        && old.tuning == recorded.tuning
+    {
+        return Ok(false);
     }
     // Production deploys the rule the shard binds, so this one is its own only
     // when the tip has its name: a run that has just adopted it and not
@@ -480,12 +492,14 @@ fn held_name(record: &DeploymentRecord, tenant: &str, id: &str) -> Option<(Strin
 }
 
 /// Whether a binding of *platform*'s *tenant* that only merged changes hold
-/// is pruned: the tenant accepts only `PREVIEW`, and the tip holds the rule
-/// without a block a `PREVIEW` run routes there. A tenant that accepts
-/// `RELEASE` keeps it: the fold takes it.
-fn pruned(facts: &Facts<'_>, platform: &str, tenant: &str) -> Answer {
+/// is pruned: the tenant accepts only `PREVIEW`, and the tip holds no block of
+/// the rule a `PREVIEW` run routes there. A tenant that accepts `RELEASE`
+/// keeps it for the fold, which takes it, unless the tip does not have the
+/// rule for the tenant and no shard binds one: its change took the rule back
+/// before it merged, and no push will ever move it (deployment-state 1.47).
+fn pruned(facts: &Facts<'_>, shard: &Shard, platform: &str, tenant: &str) -> Answer {
     if (facts.release_tenant)(platform, tenant)? {
-        return Ok(false);
+        return Ok(shard.get(platform, tenant).is_none() && !(facts.tip_has)(platform, tenant)?);
     }
     Ok(!(facts.tip_targets)(platform, tenant)?)
 }
@@ -542,13 +556,13 @@ pub fn plan(
                     .filter(|change| change.merged && (facts.closed)(change))
                     .map(|change| (platform.clone(), tenant.clone(), change.clone())),
             );
-            // A `PREVIEW`-only tenant's own prune (deployment-state, "Closed
-            // without merging", step 5): a binding only merged changes hold,
-            // whose rule the tip no longer routes there.
+            // The tenant's own prune (deployment-state, "Closed without
+            // merging", step 5): a binding only merged changes hold, whose
+            // rule the tip no longer routes there, or does not have.
             let id = record.get(platform, tenant).unwrap_or_default();
             let pruned = !kept.is_empty()
                 && kept.iter().all(|change| change.merged)
-                && pruned(facts, platform, tenant)
+                && pruned(facts, shard, platform, tenant)
                     .map_err(|why| unread(record, (platform, tenant, id), why))?;
             if closed.is_empty() && !pruned {
                 continue;

@@ -1383,6 +1383,11 @@ pub struct NameTable {
     first: std::collections::HashMap<String, usize>,
 }
 
+/// What two Exabeam rule names are compared by: full case folding.
+pub fn name_key(name: &str) -> String {
+    caseless::default_case_fold_str(name)
+}
+
 impl NameTable {
     /// Groups `rules` (UUID and document) by their enabled block's name.
     pub fn new(rules: &[(&str, Node<'_>)]) -> Self {
@@ -1395,7 +1400,7 @@ impl NameTable {
             if let Some(name) = rule_exabeam_name(*rule, true) {
                 table
                     .by_name
-                    .entry(caseless::default_case_fold_str(&name))
+                    .entry(name_key(&name))
                     .or_default()
                     .push((*uuid).to_owned());
             }
@@ -1438,7 +1443,7 @@ impl NameTable {
             };
             let mut others: Vec<&str> = self
                 .by_name
-                .get(&caseless::default_case_fold_str(&name))
+                .get(&name_key(&name))
                 .map(|uuids| {
                     uuids
                         .iter()

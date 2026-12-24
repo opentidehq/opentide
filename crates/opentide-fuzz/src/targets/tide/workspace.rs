@@ -29,7 +29,7 @@ use arbitrary::Unstructured;
 use opentide_analysis::{MemoryWorkspace, analyze_blocks, workspace_index};
 use opentide_schema::configuration::lint::parse_lint_config;
 use opentide_schema::node;
-use opentide_workspace::lint::{LintFinding, LintOptions, codes, lint_file};
+use opentide_workspace::lint::{LintFinding, LintOptions, codes};
 use opentide_workspace::validate::Options as ValidateOptions;
 use opentide_workspace::{
     Change, Diagnostic as WorkspaceDiagnostic, FileSystem, MemoryFs, Workspace, fix,
@@ -130,7 +130,7 @@ fn text_of(fs: &MemoryFs, path: &Path) -> Option<String> {
 // --- lint ---------------------------------------------------------------------
 
 /// The codes the editor keeps of lint's findings
-/// (`opentide_workspace::lint::lint_file`).
+/// (`Workspace::lint_file`).
 const EDITOR_CODES: [&str; 4] = [
     codes::FILENAME,
     codes::METADATA,
@@ -187,7 +187,7 @@ pub fn lint_check(generated: &Generated, reach: &mut Reach) {
     findings_check(&fs, &report);
     editor_check(&workspace, &report);
     reach.mark("editor-compared");
-    files_check(generated, &fs, &workspace, &config, &report, reach);
+    files_check(generated, &workspace, &config, &report, reach);
     // The same findings twice: lint is a function of the files.
     check!(
         "lint_repeat",
@@ -284,7 +284,6 @@ fn editor_check(workspace: &Workspace, report: &opentide_workspace::lint::LintRe
 /// whole folder. All three say the same of it.
 fn files_check(
     generated: &Generated,
-    fs: &MemoryFs,
     workspace: &Workspace,
     config: &opentide_schema::configuration::lint::LintConfig,
     report: &opentide_workspace::lint::LintReport,
@@ -292,7 +291,7 @@ fn files_check(
 ) {
     for entry in generated.entries.iter().take(8) {
         let file = absolute(&entry.path);
-        let alone = keys(&lint_file(fs, Path::new(ROOT), config, &file));
+        let alone = keys(&workspace.lint_file(config, &file));
         let whole = keys(
             report
                 .findings

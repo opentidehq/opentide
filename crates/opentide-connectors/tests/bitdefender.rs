@@ -1676,10 +1676,10 @@ fn a_rule_deleted_in_the_run_is_not_found_by_its_marker_after() {
     );
 }
 
-/// A rule the run finds gone leaves the run's listing too (#4323): create
-/// X, the console loses it, a delete of it by its id finds it gone, then
-/// adopt X again. The adoption creates it again; it never addresses the gone
-/// id.
+/// A rule the run finds gone has the tenant listed again (#4323, #4724):
+/// create X, the console loses it, a delete of it by its id finds it gone,
+/// then adopt X again. The adoption creates it again; it never addresses the
+/// gone id.
 #[test]
 fn a_rule_found_gone_in_the_run_is_not_found_by_its_marker_after() {
     use opentide_connectors::connector::{DeployRequest, Operation};
@@ -1698,14 +1698,15 @@ fn a_rule_found_gone_in_the_run_is_not_found_by_its_marker_after() {
             "getCustomRulesList",
             "createCustomRule",
             "deleteCustomRule",
+            "getCustomRulesList",
             "createCustomRule"
         ]
     );
 }
 
 /// So does the rule a create refused for its name found by its marker, gone
-/// when it was updated (#4305): a later adoption in the run creates the rule
-/// from the listing it has; it never addresses the gone id.
+/// when it was updated (#4305): a later adoption in the run lists the
+/// console again and creates the rule; it never addresses the gone id.
 #[test]
 fn a_rule_gone_on_a_name_conflict_is_not_found_by_its_marker_after() {
     use opentide_connectors::connector::Operation;
@@ -1724,6 +1725,7 @@ fn a_rule_gone_on_a_name_conflict_is_not_found_by_its_marker_after() {
             "createCustomRule",
             "getCustomRulesList",
             "updateCustomRule",
+            "getCustomRulesList",
             "createCustomRule"
         ]
     );
@@ -2768,7 +2770,7 @@ fn a_retired_copy_is_never_adopted_later_in_the_run() {
         ]
     );
 
-    // Already gone (`-32002`): forgotten all the same.
+    // Already gone (`-32002`): the console is listed again (#4724).
     let run = Run::new();
     run.hold(HELD_ID, "staged", &[marker(UUID)]);
     run.hold(TWIN_ID, "another staged", &[marker(OTHER_UUID)]);
@@ -2778,6 +2780,7 @@ fn a_retired_copy_is_never_adopted_later_in_the_run() {
     run.script(|body| answer(200, &error(&body["id"], -32002, "Resource not found", None)));
     let gone = run.retire_bitdefender(&platform, &StagedDelete::new(HELD_ID, UUID));
     assert_eq!(gone.unwrap(), Retired::Gone);
+    run.state().rules.remove(HELD_ID);
     run.send(&platform, &adoption(Operation::Create)).unwrap();
     assert_eq!(
         run.methods(),
@@ -2785,6 +2788,7 @@ fn a_retired_copy_is_never_adopted_later_in_the_run() {
             "getCustomRulesList",
             "deleteCustomRule",
             "deleteCustomRule",
+            "getCustomRulesList",
             "createCustomRule"
         ]
     );

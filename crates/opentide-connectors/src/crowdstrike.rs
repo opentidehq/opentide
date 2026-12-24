@@ -814,9 +814,18 @@ fn added(at: &[Segment], held: &Json) -> Difference {
 
 /// The verdict on the rule the tenant holds (`held`, `None` when it has
 /// none): [`unchanged`] decides, on the rule an update would send
-/// ([`sent_by_update`]); [`differences`] lists the fields. A CrowdStrike
-/// rule that is gone is missing even when expected disabled.
+/// ([`sent_by_update`]); [`differences`] lists the fields. A rule
+/// expected disabled is in sync when it is gone too: a disable creates
+/// nothing (deployment-state row 3b, #4695).
 pub fn audit_held(request: &AuditRequest, held: Option<&Json>) -> Audit {
+    if held.is_none() && request.expect == crate::connector::Expect::Present && request.disabled {
+        return Audit {
+            found: None,
+            state: crate::connector::AuditState::InSync,
+            differences: Vec::new(),
+            held: None,
+        };
+    }
     Audit::of(
         request.expect,
         held,
@@ -1799,12 +1808,12 @@ impl Deployer for Crowdstrike {
                             lookup.created(id);
                         }
                     }
-                    // A rule the run deleted, or found gone, is never found
-                    // again in the run (a delete then a create of the same
-                    // rule on one SDK connection).
+                    // A rule the run deleted is never found again in the run
+                    // (a delete then a create of the same rule on one SDK
+                    // connection); one answered not found is listed again.
                     (Some(id), Ok(Sent::Gone(_))) => {
                         if lookup.is_none() || !adopt::looks_up_gone(request, id) {
-                            forget(id);
+                            self.marked.doubt(tenant, id);
                         }
                     }
                     // A rule recreated (a stop bound the block no longer sets,
@@ -1891,7 +1900,7 @@ impl Crowdstrike {
         let session = self.session(cx)?;
         if request.marker_required() {
             let Some(rule) = read_staged(&session, id).await? else {
-                self.marked.forget(tenant, id);
+                self.marked.doubt(tenant, id);
                 return Ok(Retired::Gone);
             };
             let description = rule.get("description").and_then(Json::as_str);
@@ -1920,7 +1929,11 @@ impl Crowdstrike {
             }
             failed
         })?;
-        self.marked.forget(tenant, id);
+        if gone {
+            self.marked.doubt(tenant, id);
+        } else {
+            self.marked.forget(tenant, id);
+        }
         Ok(if gone {
             Retired::Gone
         } else {
@@ -2088,17 +2101,6 @@ fn create_body(body: &[u8]) -> Vec<u8> {
         .unwrap_or_else(|| body.to_vec())
 }
 
-/// The outcome for a recorded rule the tenant no longer holds, nothing
-/// written: an update has nothing to report; a disable forgets the rule's id
-/// (with nothing found, the seam fails it `external_id_missing`).
-fn gone(request: &DeployRequest, id: &str) -> DeployOutcome {
-    if request.operation == Operation::Disable {
-        DeployOutcome::with_id_change(IdChange::Forget, id, request.operation)
-    } else {
-        DeployOutcome::new(None, request.operation)
-    }
-}
-
 /// The warning for the rule *id* of *tenant*, updated but for the stop bound
 /// its block no longer sets.
 fn stop_kept(tenant: &str, id: &str) -> DeployWarning {
@@ -2157,7 +2159,7 @@ async fn apply(
                 // Nothing written: the seam looks the rule up. A request
                 // that names no rule UUID (the SDK's) is never looked up: its
                 // update is written as before, and the tenant answers it.
-                return Ok(Sent::Gone(gone(request, &id)));
+                return Ok(Sent::Gone(DeployOutcome::new(None, request.operation)));
             }
             let body = update_body(&request.body, &id);
             let recreated = held.as_ref().and_then(|held| recreation(&body, held));
@@ -2691,12 +2693,13 @@ mod tests {
         let audited = audit_held(&broken, Some(&held));
         assert_eq!(audited.state, AuditState::Drifted);
         assert!(audited.differences.is_empty());
-        // Absent rules: expected present is missing (disabled or not), expected
-        // gone and absent is in sync, expected gone and held is lingering.
-        for disabled in [false, true] {
+        // Absent rules: expected present is missing, or in sync when expected
+        // disabled (a disable creates nothing, #4695); expected gone and absent
+        // is in sync, expected gone and held is lingering.
+        for (disabled, state) in [(false, AuditState::Missing), (true, AuditState::InSync)] {
             let body = r#"{"status":"inactive"}"#;
-            let missing = audit_request(body, Expect::Present, disabled);
-            assert_eq!(audit_held(&missing, None).state, AuditState::Missing);
+            let absent = audit_request(body, Expect::Present, disabled);
+            assert_eq!(audit_held(&absent, None).state, state);
         }
         let gone = audit_request("null", Expect::Absent, false);
         assert_eq!(audit_held(&gone, None).state, AuditState::InSync);

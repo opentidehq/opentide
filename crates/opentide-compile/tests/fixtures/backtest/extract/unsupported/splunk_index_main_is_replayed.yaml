@@ -3,6 +3,7 @@
 # Behaviour: an index that is not risk is replayed
 platform: splunk
 block:
+  status: RELEASE
   query: "index=main | stats count"
   scheduling:
     schedule:

@@ -587,6 +587,9 @@ pub struct Client<'a> {
     /// The tunings the rule may take back, by id and name
     /// ([`DeployRequest::tunings_listed`]).
     listed: Vec<(String, String)>,
+    /// The displaced rules the rule may take back, by id
+    /// ([`DeployRequest::rules_displaced`]).
+    displaced: Vec<(String, Recorded)>,
     /// The rule's marker tag, for a request that names it: a replacement
     /// looks the new name up by it before it creates.
     marker: Option<String>,
@@ -638,6 +641,7 @@ impl<'a> Client<'a> {
             retiring: BTreeSet::new(),
             tunings: BTreeSet::new(),
             listed: Vec::new(),
+            displaced: Vec::new(),
             marker: None,
             owner: String::new(),
             unknown: None,
@@ -1598,10 +1602,13 @@ impl Client<'_> {
         rule: &RuleDeploy,
         stance: &Stance,
     ) -> Result<RuleOutcome, ConnectorError> {
+        // A rule replaces nothing of its own id: the old rule found by its
+        // marker in place of a new one the tenant lost is not retired.
         let pending = rule
             .recorded
             .as_ref()
-            .and_then(|recorded| recorded.replaces.clone());
+            .and_then(|recorded| recorded.replaces.clone())
+            .filter(|old| !matches!(&rule.action, Action::Update(id) if *id == old.id));
         let mut outcome = RuleOutcome {
             state: IdChange::Keep,
             binding: None,
@@ -1754,6 +1761,8 @@ async fn run(
                 outcome
                     .warnings
                     .push(shard_kept(event, rule_id, &rule.name));
+                // Nothing deleted: reported kept, its id not forgotten (#4725).
+                outcome.kept = true;
                 return Ok(());
             }
             // A pending replacement's old rule is retired first, so that a
@@ -1805,13 +1814,18 @@ async fn run(
         if rule.disable {
             // Row 3b: a rule the tenant still lists is not known to be gone
             // (#4507); else a copy that carries the marker is disabled in its
-            // place, before the old rule is retired.
+            // place, before the old rule is retired. A tuning cannot be
+            // disabled, so none is taken: the one replaced is retired, and the
+            // record goes on listing its own.
             if *stance == Stance::Probe {
                 refuse_still_listed(client, rule, rule_id).await?;
             }
             outcome.ended.gone.push(rule_id.clone());
-            if let Some(copy) = marked_copy(client, rule, rule_id, outcome).await? {
+            if !rule.tuning
+                && let Some(copy) = marked_copy(client, rule, rule_id, outcome).await?
+            {
                 update_copy(client, rule, &copy).await?;
+                outcome.replaces.take_if(|old| old.id == copy);
                 outcome.state = IdChange::Record(copy);
                 let recorded = rule
                     .recorded
@@ -1859,8 +1873,13 @@ async fn run(
     // The shard's rule taken back (sysdig-1.1 1.28): the replacement pending
     // is undone, not finished, so this change's rule joins nothing more.
     let back = taking_back(client, rule, outcome.replaces.as_ref(), rule_id);
-    // A pending replacement is finished before anything else.
+    // A pending replacement is finished before anything else, unless that
+    // would retire the one rule that runs before the block's has joined its
+    // policies: it is then undone, and the block replaces the old rule.
     if back.is_none() {
+        if let Some((kept, remote)) = still_running(client, rule, &old, outcome).await? {
+            return undo(client, rule, &old, (kept, &remote), outcome).await;
+        }
         finish(client, rule, (&held, held_tuning), outcome).await?;
     }
     // A disabled tuning back under the shard's tuning's name: the shard's is
@@ -2138,8 +2157,9 @@ fn unidentified(name: &str) -> Failure {
     .into()
 }
 
-/// The ids of the rules named *name* that carry *marker* and are not bound
-/// elsewhere ([`preflight::candidates`]).
+/// The ids of the rules named *name* that carry *marker*, or that the rule's
+/// own record lists as displaced by that name, and are not bound elsewhere
+/// ([`preflight::candidates`]).
 ///
 /// # Errors
 ///
@@ -2150,7 +2170,13 @@ async fn marked_ids(client: &Client<'_>, name: &str, marker: &str) -> Result<Vec
     let answer = named_answer(client, name).await?;
     let rules = preflight::identified_rules(&answer).ok_or_else(|| unidentified(name))?;
     let elsewhere = client.elsewhere.clone().unwrap_or_default();
-    Ok(preflight::candidates(&rules, name, marker, &elsewhere))
+    let displaced = (client.displaced.iter())
+        .filter(|(_, held)| held.name == name)
+        .map(|(id, _)| id.as_str())
+        .collect();
+    Ok(preflight::candidates(
+        &rules, name, marker, &displaced, &elsewhere,
+    ))
 }
 
 /// The tuning of the rule *name* that the rule being deployed takes back: one
@@ -2374,9 +2400,14 @@ async fn create_rule_id(client: &Client<'_>, rule: &RuleDeploy) -> Result<String
                 "create rule: the response carries no rule id".to_owned(),
             )
         })?;
-    client.landed(format!("rule {id} created"));
+    client.landed(created_write(&id));
     client.policies.note_created(&id, &client.owner);
     Ok(id)
+}
+
+/// The write [`RuleOutcome::landed`] lists for the create of rule *id*.
+fn created_write(id: &str) -> String {
+    format!("rule {id} created")
 }
 
 /// The steps of a replacement still to do, in order. A step that fails
@@ -2927,6 +2958,124 @@ async fn keep_disabled(
     Ok(())
 }
 
+/// The rule the replacement pending in *outcome* retires, and what the tenant
+/// holds of it, when finishing that replacement by *held*, the rule bound,
+/// would leave the block's detection in no policy until the block's own rule
+/// is made (sysdig-1.1, Replacement, "in zero policies"; #4627). The block is
+/// no longer of *held*'s kind (a tuning, or not), so [`finish`] joins *held*
+/// to nothing, while the old rule still runs and *held* runs nowhere it does
+/// not. `None` when finishing loses nothing: *held* is of the block's kind,
+/// the block is disabled, the old rule is out of its policies or gone, or the
+/// run keeps it anyway (row 3c).
+async fn still_running(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    held: &Replaced,
+    outcome: &RuleOutcome,
+) -> Result<Option<(Replaced, Json)>, Failure> {
+    let Some(old) = outcome.replaces.clone() else {
+        return Ok(None);
+    };
+    if client.kept.is_some() || rule.disable || held.tuning == rule.tuning {
+        return Ok(None);
+    }
+    // A tuning runs while it is on the tenant, in place of another tuning too.
+    if held.tuning && old.tuning {
+        return Ok(None);
+    }
+    let listed = client.listed_policies().await?;
+    if !outlives(&old, held, &listed) {
+        return Ok(None);
+    }
+    // Not found while the tenant still lists it: not known to be gone.
+    let Some(remote) = client.get_rule(&old.id).await? else {
+        return if still_named(client, &old.name, None, &old.id).await? {
+            Err(lookup_failed(
+                client,
+                None,
+                &format!(
+                    "the tenant answered not found for Sysdig rule {}, which the pending \
+                     replacement retires, but still lists it, so it is not known to be gone. \
+                     Check that the token can read that rule, then deploy again.",
+                    old.id
+                ),
+            ))
+        } else {
+            Ok(None)
+        };
+    };
+    Ok(Some((old, remote)))
+}
+
+/// Whether *old*, the rule a pending replacement retires, still runs, and
+/// *held*, the one that replaces it, runs in no policy *old* is not in
+/// (*listed*, the tenant's policies). A tuning runs in none of its own: the
+/// policies that hold its name hold the rule it tunes.
+fn outlives(old: &Replaced, held: &Replaced, listed: &[Object]) -> bool {
+    let places = |of: &Replaced| -> BTreeSet<i64> {
+        if of.tuning {
+            return BTreeSet::new();
+        }
+        holding(listed, &of.name)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect()
+    };
+    let old_places = places(old);
+    (old.tuning || !old_places.is_empty()) && places(held).is_subset(&old_places)
+}
+
+/// Undoes the replacement of *kept*, which the tenant holds as *remote* and
+/// which still runs ([`still_running`]), by *held*, the rule bound: once the
+/// block's own preflight passes, *held* is retired and *kept* is bound again.
+/// The block then updates *kept*, under its name and kind, or replaces it, so
+/// that it runs until the block's rule has joined its policies. A step that
+/// fails before *held* is deleted leaves the binding as recorded; one after it
+/// leaves *kept* bound. Which policies deployment state had recorded for
+/// *kept* is not known any more: those the block does not name are reported,
+/// and left ([`reconcile`]).
+async fn undo(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    held: &Replaced,
+    (kept, remote): (Replaced, &Json),
+    outcome: &mut RuleOutcome,
+) -> Result<(), Failure> {
+    let same = kept.name == rule.name && kept.tuning == rule.tuning;
+    let wanted = policy_refs(joins(rule))?;
+    check_policies(client, rule, &wanted, outcome).await?;
+    if !same
+        && marked_copy(client, rule, &kept.id, outcome)
+            .await?
+            .is_none()
+    {
+        check_name(client, rule, Some(&kept.id)).await?;
+    }
+    // Not adopted yet: no event says it is.
+    outcome.marked.clear();
+    let body = update_body(rule, &kept.id, remote)?;
+    let steps = Steps::new(retire_steps(held));
+    retire(client, &held.id, &held.name, held.tuning, Read::Found)
+        .await
+        .map_err(|failure| steps.unfinished(failure, client.has_landed()))?;
+    outcome.ended.retired.push(held.id.clone());
+    let recorded = Recorded::new(kept.name.clone(), Vec::new()).with_tuning(kept.tuning);
+    outcome.state = IdChange::Record(kept.id.clone());
+    outcome.binding = Some(recorded.clone());
+    outcome.replaces = None;
+    let rule = &RuleDeploy {
+        recorded: Some(recorded),
+        ..rule.clone()
+    };
+    if !same {
+        return replace(client, rule, kept, outcome).await;
+    }
+    if !unchanged(&body, remote) {
+        client.update_rule(&kept.id, &body).await?;
+    }
+    reconcile(client, rule, &[], outcome).await
+}
+
 /// Finishes the replacement pending in *outcome* (the recorded binding's
 /// `replaces`):
 /// the rule the binding names, which the tenant holds as *name*, joins
@@ -3152,7 +3301,9 @@ fn binding_named(name: &str, rule: &RuleDeploy, held: BTreeSet<i64>) -> Recorded
 /// - a policy that holds the rule and is neither recorded nor desired was
 ///   joined by hand: it is left alone and named by `sysdig_policy_unrecorded`.
 ///
-/// A tuning joins and leaves no policy, and records none.
+/// A tuning joins and leaves no policy, and records none. A rule taken back
+/// from its record's `displaced` was joined to the policies listed there, by an
+/// earlier run: they count as *recorded* (#4702).
 async fn reconcile(
     client: &Client<'_>,
     rule: &RuleDeploy,
@@ -3171,7 +3322,8 @@ async fn reconcile(
     let recorded: BTreeSet<i64> = if rule.tuning {
         BTreeSet::new()
     } else {
-        recorded.iter().copied().collect()
+        let taken = displaced_policies(client, rule, outcome);
+        recorded.iter().copied().chain(taken).collect()
     };
     let mut held = recorded.clone();
     outcome.binding = Some(binding(rule, held.clone()));
@@ -3206,6 +3358,21 @@ async fn reconcile(
         unrecorded(client, rule, &known, outcome).await?;
     }
     Ok(())
+}
+
+/// The policies its own record lists for the displaced rule that *rule* is now:
+/// the one it updates, or the one this run records.
+fn displaced_policies(client: &Client<'_>, rule: &RuleDeploy, outcome: &RuleOutcome) -> Vec<i64> {
+    let ((IdChange::Record(id), _) | (_, Action::Update(id))) = (&outcome.state, &rule.action)
+    else {
+        return Vec::new();
+    };
+    client
+        .displaced
+        .iter()
+        .filter(|(listed, held)| listed == id && held.name == rule.name)
+        .flat_map(|(_, held)| held.policies.iter().copied())
+        .collect()
 }
 
 /// The name of the listed policy *id*, `None` when the tenant does not list
@@ -3814,7 +3981,8 @@ impl Deployer for Sysdig {
                     request.bound_unknown.as_deref(),
                 );
             }
-            client.listed.clone_from(&request.tunings_listed);
+            client.listed = tunings_listed(request);
+            client.displaced.clone_from(&request.rules_displaced);
             if request.keep_bound.is_some() {
                 client = client.keeping(request);
             }
@@ -4132,6 +4300,20 @@ async fn name_held_alone(
     .into())
 }
 
+/// The tunings *request*'s rule may take back, by id and name: those it lists
+/// ([`DeployRequest::tunings_listed`]), and the one its pending replacement
+/// retires, which is its own too. That one is taken again when the rule that
+/// replaced it is gone, as a rule is by its marker.
+fn tunings_listed(request: &DeployRequest) -> Vec<(String, String)> {
+    let replaced = (request.recorded.as_ref())
+        .and_then(|recorded| recorded.replaces.as_ref())
+        .filter(|old| old.tuning)
+        .map(|old| (old.id.clone(), old.name.clone()));
+    (request.tunings_listed.iter().cloned())
+        .chain(replaced)
+        .collect()
+}
+
 /// The rule's UUID, its marker: the request's own for a lookup, else the one
 /// it names ([`DeployRequest::uuid`]).
 fn marker_uuid(request: &DeployRequest) -> &str {
@@ -4348,6 +4530,7 @@ fn events(
         .chain(
             recorded
                 .filter(|_| adopted.is_none())
+                .filter(|id| outcome.landed.contains(&created_write(id)))
                 .map(|id| DeployEvent::new(RULE_CREATED).with_field("rule_id", id)),
         )
         .chain(held_as_requested(request, outcome).then(|| DeployEvent::new(RULE_UNCHANGED)))

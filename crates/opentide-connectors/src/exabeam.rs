@@ -53,6 +53,7 @@ use crate::connector::{
     QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext, columns_of, flatten,
 };
 use crate::deploy::adopt::{Listing, Sent, Target, looks_up_gone};
+use crate::deploy::listing::ListedRule;
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::pace::Pacer;
@@ -1146,17 +1147,25 @@ pub fn marked_ids(rules: &[Object], uuid: &str) -> Vec<String> {
     rules
         .iter()
         .filter(|rule| holds_marker(rule, uuid))
-        .filter_map(|rule| {
-            let id = rule.get("id")?.to_text();
-            let id = id.trim();
-            // The id as deployment state keeps it: a canonical lower-case
-            // UUID, however the listing spells it.
-            let canonical = opentide_core::ids::is_hyphenated(id)
-                .then(|| opentide_core::ids::canonical(id))
-                .flatten();
-            (!id.is_empty()).then(|| canonical.unwrap_or_else(|| id.to_owned()))
-        })
+        .filter_map(listed_id)
         .collect()
+}
+
+/// *rule*'s id as deployment state keeps it ([`canonical_id`]); `None` when
+/// it has none.
+fn listed_id(rule: &Object) -> Option<String> {
+    let id = canonical_id(&rule.get("id")?.to_text());
+    (!id.is_empty()).then_some(id)
+}
+
+/// *id* as deployment state keeps it: a canonical lower-case UUID, however
+/// the tenant spells it; any other id trimmed.
+fn canonical_id(id: &str) -> String {
+    let id = id.trim();
+    opentide_core::ids::is_hyphenated(id)
+        .then(|| opentide_core::ids::canonical(id))
+        .flatten()
+        .unwrap_or_else(|| id.to_owned())
 }
 
 /// One run's tenant listings, by name and base URL: each tenant's unfiltered
@@ -1164,22 +1173,23 @@ pub fn marked_ids(rules: &[Object], uuid: &str) -> Vec<String> {
 /// lookup lists again.
 pub type Listings = crate::deploy::listing::Listings<Vec<Object>>;
 
-impl crate::deploy::listing::ListedRule for Object {
+impl ListedRule for Object {
     fn is(&self, id: &str) -> bool {
-        self.get("id").map(Json::to_text).as_deref() == Some(id)
+        listed_id(self).is_some_and(|listed| listed == canonical_id(id))
     }
 }
 
 /// Keeps the tenant's listing in step with what deploying *target* did: a
 /// rule recorded under *state* that is not *target* (a create, the first or a
 /// retried one, or a rule gone created again) is recorded from *body*;
-/// *target* deleted or found gone (*forgotten*) is forgotten, so a later
-/// lookup of its marker does not adopt a rule that is no longer there.
+/// *target* deleted or confirmed gone is forgotten, so a later lookup of its marker does not
+/// adopt a rule that is no longer there; *target* only answered not
+/// found (*gone*) has the tenant listed again.
 fn noted(
     listings: &Listings,
     session: &Session<'_>,
     target: &str,
-    (state, forgotten): (&IdChange, bool),
+    (state, gone): (&IdChange, bool),
     body: &Json,
 ) {
     let tenant = listing_key(session);
@@ -1189,7 +1199,10 @@ fn noted(
             listings.forget(&tenant, target);
             listings.record(&tenant, id, listed(id, body));
         }
-        _ if forgotten || matches!(state, IdChange::Forget) => listings.forget(&tenant, target),
+        // Deleted, or answered not found and confirmed gone by the tenant's
+        // rule list ([`unconfirmed_gone`]).
+        IdChange::Forget => listings.forget(&tenant, target),
+        _ if gone => listings.doubt(&tenant, target),
         _ => {}
     }
 }
@@ -1740,11 +1753,7 @@ async fn unconfirmed_gone(
     error: &ApiError,
 ) -> Result<Option<Event>, Failure> {
     let shown = match session.all_rules().await {
-        Ok(rules)
-            if !rules
-                .iter()
-                .any(|rule| rule.get("id").map(Json::to_text).as_deref() == Some(rule_id)) =>
-        {
+        Ok(rules) if !rules.iter().any(|rule| rule.is(rule_id)) => {
             return Ok(None);
         }
         Ok(_) => "the tenant's rule list still holds the rule".to_owned(),

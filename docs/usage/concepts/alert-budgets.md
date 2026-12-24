@@ -49,7 +49,7 @@ Past `max_queries_per_rule` runs (200 by default) the planner samples runs and e
 
 ## Schedules, time zones and clock changes
 
-A run time is a real instant, and its window is absolute, whatever the zone. A schedule is read on the clock of its zone: a Datadog `schedule.rrule` in `schedule.timezone`, a Graylog cron expression in `schedule.timezone` (UTC when it names none). A Splunk cron expression is read in UTC, which Splunk does not state (unverified, and the plan says so). The zone's rules come from the IANA time-zone database that opentide embeds, never from the machine it runs on, so a run's time does not depend on the host's tzdata.
+A run time is a real instant, and its window is absolute, whatever the zone. A schedule is read on the clock of its zone: a Datadog `schedule.rrule` in `schedule.timezone`, a Graylog cron expression in `schedule.timezone` (UTC when it names none). A Splunk rule runs on the cron expression a deploy sends, and a `frequency` is one too: `45m` is `*/45 * * * *`, which runs at `:00` and `:45` of every hour, 48 times a day. The expression is read in UTC, which Splunk does not state (unverified, and the plan says so). The zone's rules come from the IANA time-zone database that opentide embeds, never from the machine it runs on, so a run's time does not depend on the host's tzdata.
 
 Most rules never notice a clock change. Where a zone's clock does change, one principle decides it: a schedule that fires several times a day never loses a run to the change.
 
@@ -289,7 +289,7 @@ How the alert model reaches each platform's count, in one line each:
 
 - **Sentinel** applies the trigger per run, `AlertPerResult` capped at 150 (30 for near-real-time rules; both caps unverified), suppression for the whole rule, and no deduplication across runs: overlapping lookbacks raise duplicates, as Microsoft documents.
 - **Microsoft Defender** counts one alert per result, or one per run for `single_alert`. A cap of 150 per run and entity deduplication are unverified and left off.
-- **Splunk** applies the trigger, one notable per run that returns a result (`trigger.type` `once`, or unset: a deploy leaves Splunk's `alert.digest_mode` at its default of 1) or per result (any other type), and throttling per group, statefully. A relative time modifier is reproduced exactly because each run sets `now`.
+- **Splunk** applies the trigger, one notable per run that returns a result (`trigger.type` `once`, or unset: a deploy leaves Splunk's `alert.digest_mode` at its default of 1) or per result (any other type), and throttling per group, statefully. All of it is read from the saved search a deploy writes, so a key of the block's `advanced` table counts as it does in Splunk. A relative time modifier is reproduced exactly because each run sets `now`.
 - **Elastic** is Elastic's own: the per-run cap, thresholds, new terms, sequences, suppression and document deduplication.
 - **Google SecOps** counts detections only when the block's `alerting` is on in the measured strategy.
 - **Datadog** counts matches per window and group, then keeps an open signal for `keep_alive` (1 hour by default), up to `max_duration` (1 day). `new_value` and `sequence` rules are estimated. `signal.downgrade_non_production` changes a signal's severity, not its count.
@@ -316,6 +316,7 @@ A platform or a rule type with no backtest is `unsupported` with a reason, never
 | `sysdig` | Falco runs on system calls that are not stored. |
 | `bitdefender` | Raw events need a paid retention add-on, and YARA rules scan files. |
 | Splunk finding-based (risk) detections | They are built on other rules' alerts. |
+| A Splunk rule whose `advanced` sets `dispatch.index_earliest` or `dispatch.index_latest`, or turns the search off (`disabled`, `is_scheduled`) | A replay does not bound a run by index time, and a search that never runs has no count. |
 | Datadog rules with a `from: signals` query, and `third_party` rules | They are built on other rules' or products' findings. |
 | Datadog `anomaly` and `impossible_travel`; Elastic `machine_learning` | They depend on a learned baseline, and they are `unsupported` today. A later release may replay them natively where the vendor's engine can (Datadog's historical job, Elastic's rule preview). |
 | An `HOURLY`, `MINUTELY` or `SECONDLY` recurrence with `INTERVAL` above 1, where the zone changes its offset between the day before `schedule.start` and the end of the window | Its steps are counted in local time, which no arithmetic on instants reproduces ([clock changes](#schedules-time-zones-and-clock-changes)). |

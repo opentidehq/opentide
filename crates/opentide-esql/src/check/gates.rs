@@ -608,6 +608,12 @@ fn metadata_gate(c: &NodeParts<'_>, out: &mut Vec<Gate>) {
         .filter(|n| n.kind() == K::METADATA_FIELD)
         .map(|f| text_of(f, c.source))
         .collect();
+    // `FROM a[METADATA _id]`: the bracket was what ended the source.
+    let glued = c
+        .source
+        .get(..c.span.start)
+        .is_some_and(|before| before.ends_with(|b: char| !b.is_whitespace()));
+    let space = if glued { " " } else { "" };
     out.push(
         Gate::new(
             "`[METADATA …]` in brackets",
@@ -615,7 +621,7 @@ fn metadata_gate(c: &NodeParts<'_>, out: &mut Vec<Gate>) {
             c.span,
         )
         .note("drop the brackets")
-        .suggest(format!("METADATA {}", fields.join(", "))),
+        .suggest(format!("{space}METADATA {}", fields.join(", "))),
     );
 }
 
@@ -678,7 +684,7 @@ fn subquery_gate(node: &SyntaxNode, nodes: &[&SyntaxNode]) -> Option<Gate> {
 /// `where(x` beats the keyword `where`. 9.6 also stops the run at `(` and `)`.
 pub(crate) enum Spacing {
     /// `(` or `)`: 9.6 and later only.
-    Paren,
+    Paren(char),
     /// `|` or `"`: one unknown word on every release.
     Never(char),
 }
@@ -697,7 +703,7 @@ pub(crate) fn command_spacing(node: &SyntaxNode, source: &str) -> Option<(Spacin
     let next = source.get(span.end..)?.chars().next()?;
     let span = ByteSpan::new(span.start, span.end + next.len_utf8());
     match next {
-        '(' | ')' => Some((Spacing::Paren, span)),
+        '(' | ')' => Some((Spacing::Paren(next), span)),
         '|' | '"' => Some((Spacing::Never(next), span)),
         _ => None,
     }
@@ -710,7 +716,7 @@ pub(crate) fn spacing_gate(
     range: Range,
 ) -> Result<Gate, Box<Diagnostic>> {
     match spacing {
-        Spacing::Paren => Ok(Gate::new(
+        Spacing::Paren(c) => Ok(Gate::new(
             format!("`{word}(` with no space"),
             Availability::since_9(6),
             span,
@@ -718,7 +724,7 @@ pub(crate) fn spacing_gate(
         .note(format!(
             "earlier lexers read `{word}(…` as one unknown command, and Kibana 9.4 and 9.5 may then run a non-aggregating rule without it; add a space"
         ))
-        .suggest(format!("{word} ("))
+        .suggest(format!("{word} {c}"))
         .severity(Severity::Warning)),
         Spacing::Never(c) => Err(Box::new(Diagnostic::error(
             codes::ESQL_PARSE_ERROR,

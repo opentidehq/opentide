@@ -820,8 +820,11 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
         return None;
     }
     // `import "pe"`.
-    let line = line_at(source, start).unwrap_or("");
-    if line.trim_start().starts_with("import") && catalog.known_modules.contains(word) {
+    if catalog.known_modules.contains(word)
+        && crate::cst::imports(source)
+            .iter()
+            .any(|string| string.span().start() < start && start < string.span().end())
+    {
         return Some(module_hover(word));
     }
     // A module chain up to the end of this word.
@@ -912,17 +915,28 @@ fn item(label: &str, kind: &str, detail: Option<String>, doc: Option<String>) ->
 }
 
 fn imported(source: &str) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    for line in source.lines() {
-        let t = line.trim_start();
-        if let Some(rest) = t.strip_prefix("import") {
-            let m = rest.trim().trim_matches('"');
-            if !m.is_empty() {
-                out.insert(m.to_string());
-            }
-        }
-    }
-    out
+    crate::cst::imports(source)
+        .iter()
+        .map(|string| string.text().trim_matches('"').to_string())
+        .filter(|module| !module.is_empty())
+        .collect()
+}
+
+/// Whether `offset` is where an import's module is written: after the keyword
+/// and on its line, with nothing between them but an opening quote and part of
+/// a name. After the closing quote the import is over, and what follows on the
+/// line is not one (#4692).
+fn in_import(source: &str, offset: usize) -> bool {
+    let Some((_, end)) = crate::cst::last_import(source, offset) else {
+        return false;
+    };
+    let typed = source.get(end..offset).unwrap_or_default();
+    let typed = typed.trim_start_matches([' ', '\t']);
+    typed
+        .strip_prefix('"')
+        .unwrap_or(typed)
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// The text of the rule being edited at `offset`: from the last `rule` keyword
@@ -981,13 +995,12 @@ pub fn completions_for(
 ) -> Vec<CompletionItem> {
     let offset = offset.min(source.len());
     // An offset inside a character (a decoded escape) completes nothing.
-    let Some(head) = source.get(..offset) else {
+    if !source.is_char_boundary(offset) {
         return Vec::new();
-    };
+    }
     let catalog = Catalog::cached();
-    let before = head.rsplit_once('\n').map_or(head, |(_, line)| line);
     // `import "`.
-    if before.trim_start().starts_with("import") {
+    if in_import(source, offset) {
         return catalog
             .known_modules
             .iter()
@@ -1428,6 +1441,65 @@ mod tests {
         assert_eq!(l, ["#ab"]);
         let l = labels("rule p { condition: true }\nrule a { condition: ");
         assert!(l.contains(&"p".to_string()) && l.contains(&"filesize".to_string()));
+    }
+
+    /// Modules are offered where an import's string is typed, and nowhere else
+    /// on its line (#4692).
+    #[test]
+    fn modules_are_offered_in_the_import_only() {
+        for text in [
+            "import \"|",
+            "import |",
+            "import \"p|",
+            "import \"p|e\"",
+            "import \"|\"\nrule a { condition: true }",
+            "import \"pe\" import \"|",
+            "  import\t\"|",
+            "rule a { condition: true } import \"|",
+        ] {
+            assert!(offered(text, "module").contains(&"dotnet".into()), "{text}");
+        }
+        for text in [
+            "import \"pe\" rule a { condition: pe.| }",
+            "import \"pe\" rule a { condition: pe.|",
+            "import \"dotnet\" import \"pe\" rule a { condition: pe.| }",
+        ] {
+            assert!(offered(text, "module").is_empty(), "{text}");
+            let labels: Vec<String> = {
+                let (head, tail) = text.split_once('|').unwrap();
+                completions(&format!("{head}{tail}"), head.len())
+                    .into_iter()
+                    .map(|c| c.label)
+                    .collect()
+            };
+            assert!(labels.contains(&"imphash".into()), "{text}: {labels:?}");
+        }
+        // The imported modules, however the imports share lines; one in a
+        // comment is none.
+        for (text, modules) in [
+            (
+                "import \"pe\" import \"math\" rule a { condition: | }",
+                vec!["math", "pe"],
+            ),
+            (
+                "import \"pe\" // import \"math\"\nrule a { condition: | }",
+                vec!["pe"],
+            ),
+            ("// import \"pe\"\nrule a { condition: | }", vec![]),
+            ("import \"\" rule a { condition: | }", vec![]),
+            ("import \"pe\"\n|", vec!["pe"]),
+        ] {
+            assert_eq!(offered(text, "module"), modules, "{text}");
+        }
+    }
+
+    /// The hover of an import's module, and not of a word beside one.
+    #[test]
+    fn the_hover_of_an_import_is_its_strings() {
+        let source = "import \"pe\" rule math { condition: true }";
+        let at = |needle: &str| source.find(needle).unwrap();
+        assert_eq!(hover(source, at("pe")), Some(module_hover("pe")));
+        assert_ne!(hover(source, at("math")), Some(module_hover("math")));
     }
 
     /// The labels of `kind` completion offers at the `|` of `text`.
