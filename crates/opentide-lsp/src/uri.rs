@@ -145,7 +145,6 @@ mod tests {
         /// A plain path's URI is the one `url` makes of it.
         #[test]
         fn a_plain_path_is_its_uri(path in "(/?[a-c.% é_-]{0,3}){1,5}/?") {
-            #[cfg(any(unix, target_os = "wasi"))]
             if is_plain_absolute(&path) {
                 proptest::prop_assert_eq!(Some(path_to_uri(&path)), file_uri_of(&path));
             }

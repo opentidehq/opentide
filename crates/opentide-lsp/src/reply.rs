@@ -2,6 +2,9 @@
 //! client reads. `lsp-server`'s `Response` holds a tree of values: a list of
 //! a few thousand items was built as a tree, copied and written out, which
 //! was most of what a completion or a workspace pull cost.
+//!
+//! Verus: out of scope (rule 4): the text is `serde_json`'s, compared with `lsp-server`'s own by the
+//! tests.
 
 use std::io::{self, Write};
 

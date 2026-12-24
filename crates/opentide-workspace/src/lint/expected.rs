@@ -5,6 +5,9 @@
 //! gets `-{uuid[:8]}`, and a counter when that is taken too. So a file's stem
 //! depends on the other files of its folder, and a rename may move theirs:
 //! [`Stems::rename`] says which.
+//!
+//! Verus: out of scope (rule 2): a wrong stem is a visible suggestion about a file's name; a rename is
+//! held equal to a run from the start by a property test.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
