@@ -238,7 +238,8 @@ verified = [
   # `<details>` closed; `commands::result`/`envelope`: exit codes read back,
   # a non-zero exit carries `error` and `failure`, the envelope's key order;
   # `commands::deploy_send::verdict`: a completed deploy has no failed row;
-  # `commands::deploy_send::phases`: nothing is taken away after a failed phase.
+  # `commands::deploy_send::phases`: nothing is taken away after a failed phase;
+  # `commands::deploy_order`: each entry once, after what it needs.
   "opentide-cli",
 ]
 
