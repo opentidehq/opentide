@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use opentide_core::ByteSpan;
 use opentide_yaral::catalog::{TypeKind, Udm};
 
-use crate::form::{Choice, Constant, Plan, Predicate, Term, Unknown};
+use crate::form::{Constant, Plan, Predicate, Term};
 use crate::profile::Profile;
 use crate::words::{DropKeep, Maps, Truth};
 
@@ -456,7 +456,10 @@ impl Input {
     }
 
     /// The source with its zero values and its unnesting, over `from`.
-    pub(super) fn plan(&self, from: Plan, at: ByteSpan, empty: &Unknown) -> Plan {
+    ///
+    /// An event with no element stays: the page's copies of an event include
+    /// the one whose second `about` has no `ip`, with "" for it.
+    pub(super) fn plan(&self, from: Plan, at: ByteSpan) -> Plan {
         let mut plan = from;
         for (set, lists) in &self.depths {
             if !set.is_empty() {
@@ -468,8 +471,7 @@ impl Input {
                     .expand(
                         vec![(list.clone(), element.clone())],
                         DropKeep::Keep,
-                        // Whether an event with no element stays.
-                        Choice::open(empty, DropKeep::Keep, DropKeep::Drop),
+                        DropKeep::Keep,
                         Maps::One,
                     )
                     .at(at, &[]);

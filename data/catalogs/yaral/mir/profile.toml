@@ -24,7 +24,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax; http
 
 [[answer]]
 to = "lists"
-says = "A repeated field gives one copy of the event for each element, and every test that does not say `any` or `all` must hold on the same copy. A nested repeated field unnests level by level. `any` and `all` test the list of the original event. `[n]` reads one element and gives the zero value out of bounds. What `any` or `all` give on an empty list is open, and so is whether an event with no element is kept when the field is unnested."
+says = "A repeated field gives one copy of the event for each element, and every test that does not say `any` or `all` must hold on the same copy. A nested repeated field unnests level by level. `any` and `all` test the list of the original event. `[n]` reads one element and gives the zero value out of bounds. An event with no element keeps one copy, in which the field has its zero value. What `any` or `all` give on an empty list is open."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields; https://docs.cloud.google.com/chronicle/docs/detection/yara-l-issues"
 
@@ -87,10 +87,6 @@ reason = "The zero value of an enum is its first value, and no page says it for 
 [[open]]
 name = "uncatalogued_type"
 reason = "The catalogue of UDM fields does not have this field, so its zero value is not known."
-
-[[open]]
-name = "empty_repeated"
-reason = "No page says whether an event with no element in a repeated field stays when the field is unnested."
 
 [[open]]
 name = "empty_list"

@@ -1,8 +1,7 @@
 ---
-source: crates/opentide-lower/tests/common/mod.rs
+source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-135 queries: 12 with neither, 8 with a box, 119 with an open value
-    71  open yaral:empty_repeated
+135 queries: 23 with neither, 8 with a box, 108 with an open value
     68  open yaral:hop_origin
     68  open yaral:hop_step
     38  open yaral:case_folding

@@ -1334,69 +1334,6 @@
   }
  },
  {
-  "name": "an event with no element of an unnested field: keep",
-  "query": "rule r {\n  events:\n    $e.network.email.to != \"x\"\n  condition:\n    $e\n}",
-  "covers": [],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
-  "events": [
-   {
-    "fields": {
-     "network.email.to": [
-      "s@x"
-     ]
-    }
-   },
-   {
-    "fields": {
-     "network.email.from": "s@x"
-    }
-   }
-  ],
-  "ids": [
-   "a",
-   "b"
-  ],
-  "environment": {
-   "open": {
-    "yaral:empty_repeated": {
-     "value": "keep"
-    }
-   }
-  }
- },
- {
-  "name": "an event with no element of an unnested field: drop",
-  "query": "rule r {\n  events:\n    $e.network.email.to != \"x\"\n  condition:\n    $e\n}",
-  "covers": [],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
-  "events": [
-   {
-    "fields": {
-     "network.email.to": [
-      "s@x"
-     ]
-    }
-   },
-   {
-    "fields": {
-     "network.email.from": "s@x"
-    }
-   }
-  ],
-  "ids": [
-   "a"
-  ],
-  "environment": {
-   "open": {
-    "yaral:empty_repeated": {
-     "value": "drop"
-    }
-   }
-  }
- },
- {
   "name": "split and join",
   "query": "rule r {\n  events:\n    arrays.join_string(strings.split($e.principal.hostname, \":\"), \"-\") = \"a-b-c\"\n  condition:\n    $e\n}",
   "covers": [
@@ -4867,6 +4804,123 @@
     "window_start": "2026-01-01T00:00:00Z",
     "window_end": "2026-01-01T01:00:00Z"
    }
+  ]
+ },
+ {
+  "name": "an event with no element keeps a copy with the zero value",
+  "query": "rule r {\n  events:\n    $e.network.email.to != \"x\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "network.email.to": [
+      "s@x"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "network.email.from": "s@x"
+    }
+   },
+   {
+    "fields": {
+     "network.email.to": [
+      "x"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a repeated message without the inner field has its copy",
+  "query": "rule r {\n  events:\n    $e.about.ip = \"\"\n    $e.about.hostname = \"bob\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "ip": [
+        "192.0.2.1",
+        "192.0.2.2",
+        "192.0.2.3"
+       ],
+       "hostname": "alice"
+      },
+      {
+       "hostname": "bob"
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "no copy has the address of one message and the name of another",
+  "query": "rule r {\n  events:\n    $e.about.ip = \"192.0.2.1\"\n    $e.about.hostname = \"bob\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "ip": [
+        "192.0.2.1",
+        "192.0.2.2",
+        "192.0.2.3"
+       ],
+       "hostname": "alice"
+      },
+      {
+       "hostname": "bob"
+      }
+     ]
+    }
+   }
+  ],
+  "ids": []
+ },
+ {
+  "name": "an indexed message is beside each copy",
+  "query": "rule r {\n  events:\n    $e.about.ip = \"192.0.2.1\"\n    $e.about[1].hostname = \"bob\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "ip": [
+        "192.0.2.1",
+        "192.0.2.2",
+        "192.0.2.3"
+       ],
+       "hostname": "alice"
+      },
+      {
+       "hostname": "bob"
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
   ]
  }
 ]
