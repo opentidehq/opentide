@@ -173,7 +173,7 @@ pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
         return Vec::new();
     };
     let text = |key| match schedule.get(key).map(|node| node.value()) {
-        Some(Value::Str(text)) => Some(text.as_ref()),
+        Some(Value::Str(text)) => Some(text),
         _ => None,
     };
     let Some(value) = frequency_read(text("cron"), text("frequency")) else {
