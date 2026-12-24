@@ -1,0 +1,1 @@
+- **SentinelOne and CrowdStrike no longer create a rule again to disable it.** When a deployed rule had been deleted on the tenant by hand, a deploy whose status disables it created it again, disabled. It now creates nothing, warns `external_id_missing` and forgets the recorded id, as on the other platforms ([#4695](https://github.com/opentidehq/opentide/issues/4695)).
