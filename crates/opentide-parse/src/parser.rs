@@ -1,12 +1,21 @@
 //! The [`Parser`] a grammar drives, its [`Marker`]s and the [`Event`]s it
 //! records.
+//!
+//! Proved (docs/internal/proofs.md): what each call does to the [`Cursor`] a
+//! grammar's proof reads (the tokens, where the parser is, the errors it
+//! recorded), so that a language can prove its parser accepts exactly its
+//! grammar.
 
-use crate::fuel::Fuel;
+use crate::fuel::Tank;
+#[cfg(verus_keep_ghost)]
+use crate::input::{Tok, eof_of, kind_in, max_depth_of, range_in, text_in, tokens_of};
 use crate::record::{NONE, Precede, Recorder};
+#[cfg(verus_keep_ghost)]
+use crate::record::{errors_in, replayable};
 use crate::tree::note_repair;
 use crate::{Input, TokenKind, TokenSet};
 use rowan::{SyntaxKind, TextRange};
-use std::cell::Cell;
+use vstd::prelude::*;
 
 /// Why the toolkit itself recorded an error (the grammar's own errors are
 /// [`ErrorKind::Syntax`]): a language maps these to its diagnostic codes.
@@ -81,6 +90,7 @@ pub enum Event {
 /// Lookups without progress before the parser stops: a grammar loop that
 /// never consumes ends with [`ErrorKind::Stalled`] instead of hanging. Far
 /// above what unwinding the deepest legitimate nesting at end of input costs.
+#[verus_verify]
 const FUEL: u32 = 1 << 24;
 
 /// The deepest tree [`Parser::enter`] and [`CompletedMarker::precede`] let a
@@ -91,14 +101,54 @@ const FUEL: u32 = 1 << 24;
 /// [`ErrorKind::TreeTooDeep`]: the floor `max_depth` promises holds for
 /// parenthesised nesting, and a shape that opens more nodes a level stops
 /// earlier, cleanly (#1427).
+#[verus_verify]
 pub const TREE_BUDGET: usize = crate::MAX_TREE_DEPTH - 64;
 
 /// The message of [`ErrorKind::Stalled`].
 const STALLED: &str =
     "the parser stopped making progress here (an engine bug: please report this query)";
 
+/// [`STALLED`], as an event holds it.
+#[cold]
+#[verus_verify(external_body)]
+fn stalled_message() -> String {
+    STALLED.to_owned()
+}
+
+/// The message of a [`ErrorKind::TooDeep`] at `max_depth` levels.
+#[cold]
+#[verus_verify(external_body)]
+fn levels_message(limit: u32) -> String {
+    format!("nesting deeper than {limit} levels")
+}
+
+/// The message of a [`ErrorKind::TooDeep`] at [`TREE_BUDGET`] nodes, and that
+/// limit.
+#[cold]
+#[verus_verify(external_body)]
+fn nodes_message() -> (u32, String) {
+    let limit = u32::try_from(TREE_BUDGET).unwrap_or(u32::MAX);
+    let message = format!("nesting deeper than the syntax tree allows ({limit} nodes)");
+    (limit, message)
+}
+
+/// "expected *what*", in one allocation of its size.
+#[verus_verify(external_body)]
+fn expected_message(what: &str) -> String {
+    ["expected ", what].concat()
+}
+
+/// The text of a message.
+#[inline]
+#[verus_verify(external_body)]
+fn text_of(message: impl Into<String>) -> String {
+    message.into()
+}
+
 /// A grammar's cursor over an [`Input`]: lookahead, consumption, markers,
 /// errors with the expected set, the nesting guard and the fuel guard.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug)]
 pub struct Parser<'i> {
     input: &'i Input<'i>,
@@ -107,29 +157,52 @@ pub struct Parser<'i> {
     /// nests past [`MAX_TREE_DEPTH`](crate::MAX_TREE_DEPTH)).
     rec: Recorder,
     expected: TokenSet,
-    /// The fuel guard ([`Fuel`]): a look-up burns a unit, a token consumed
-    /// refills it. A `Cell`, since look-ups take `&self`.
-    fuel: Cell<Fuel>,
+    /// The fuel guard ([`Tank`]): a look-up burns a unit, a token consumed
+    /// refills it.
+    fuel: Tank,
     stall_reported: bool,
     depth: u32,
     poisoned: bool,
 }
 
+#[verus_verify]
 impl<'i> Parser<'i> {
     /// A parser at the start of `input`.
+    #[verus_spec(r =>
+        ensures
+            r.wf(),
+            r@.toks == tokens_of(*input),
+            r@.eof == eof_of(*input),
+            r@.max_depth == max_depth_of(*input),
+            r@.pos == 0,
+            r@.depth == 0,
+            !r@.halted,
+            r@.errors == Seq::<ErrorKind>::empty(),
+    )]
     pub fn new(input: &'i Input<'i>) -> Self {
         Self::with_fuel(input, FUEL)
     }
 
     /// A parser that stops after `fuel` lookups without progress (the default
     /// is 2²⁴): for tests of a grammar's loops.
+    #[verus_spec(r =>
+        ensures
+            r.wf(),
+            r@.toks == tokens_of(*input),
+            r@.eof == eof_of(*input),
+            r@.max_depth == max_depth_of(*input),
+            r@.pos == 0,
+            r@.depth == 0,
+            !r@.halted,
+            r@.errors == Seq::<ErrorKind>::empty(),
+    )]
     pub fn with_fuel(input: &'i Input<'i>, fuel: u32) -> Self {
         Self {
             input,
             pos: 0,
             rec: Recorder::new(),
-            expected: TokenSet::EMPTY,
-            fuel: Cell::new(Fuel::new(fuel)),
+            expected: TokenSet::empty(),
+            fuel: Tank::new(fuel),
             stall_reported: false,
             depth: 0,
             poisoned: false,
@@ -138,38 +211,68 @@ impl<'i> Parser<'i> {
 
     /// The kind of the `n`th significant token ahead; end of input past the
     /// last one, and once the parser has stalled.
+    #[verus_spec(r =>
+        requires
+            self.wf(),
+            n <= 0xffff,
+        ensures
+            r == self@.kind(n as int) || self@.stalls && r == self@.eof,
+            self@.halted ==> r == self@.eof,
+    )]
     pub fn nth(&self, n: usize) -> SyntaxKind {
         if !self.look() {
-            return self.input.grammar.eof;
+            return self.input.eof();
         }
-        self.input
-            .significant(self.pos + n)
-            .map_or(self.input.grammar.eof, |l| l.kind)
+        self.input.kind_after(self.pos, n)
     }
 
     /// The kind of the current token.
+    #[verus_spec(r =>
+        requires
+            self.wf(),
+        ensures
+            r == self@.kind(0) || self@.stalls && r == self@.eof,
+            self@.halted ==> r == self@.eof,
+    )]
     pub fn current(&self) -> SyntaxKind {
         self.nth(0)
     }
 
     /// The text of the `n`th significant token ahead (`""` past the last):
     /// for contextual keywords, which a language lexes as words.
+    #[verus_spec(r =>
+        requires
+            self.wf(),
+            n <= 0xffff,
+        ensures
+            r@ == self@.text(n as int) || self@.stalls,
+    )]
     pub fn nth_text(&self, n: usize) -> &'i str {
         if self.stalled() {
             return "";
         }
-        self.input
-            .significant(self.pos + n)
-            .map_or("", |l| self.input.text(l))
+        self.input.text_after(self.pos, n)
     }
 
     /// The text of the current token.
+    #[verus_spec(r =>
+        requires
+            self.wf(),
+        ensures
+            r@ == self@.text(0) || self@.stalls,
+    )]
     pub fn current_text(&self) -> &'i str {
         self.nth_text(0)
     }
 
     /// Where the current token is; `None` at end of input, and once the
     /// parser has stalled (as [`Parser::nth`]).
+    #[verus_spec(r =>
+        requires
+            self.wf(),
+        ensures
+            r == self@.range(0) || self@.stalls,
+    )]
     pub fn current_range(&self) -> Option<TextRange> {
         self.nth_range(0)
     }
@@ -179,17 +282,25 @@ impl<'i> Parser<'i> {
     /// grammar read layout the kinds do not carry: whether two tokens touch
     /// (`nth_range(0)` ends where `nth_range(1)` starts) or what follows a
     /// keyword in the source (a context keyword, Kibana's trailing `or`).
+    #[verus_spec(r =>
+        requires
+            self.wf(),
+            n <= 0xffff,
+        ensures
+            r == self@.range(n as int) || self@.stalls,
+    )]
     pub fn nth_range(&self, n: usize) -> Option<TextRange> {
         // Look-ahead like `nth`: it burns fuel, so a loop that only reads
         // ranges stalls instead of hanging.
         if !self.look() {
             return None;
         }
-        self.input.significant(self.pos + n).map(|l| l.range)
+        self.input.range_after(self.pos, n)
     }
 
     /// The source text, for a grammar that must look past the tokens (the
     /// byte after a keyword) with [`Parser::nth_range`].
+    #[verus_verify(external_body)]
     pub fn source(&self) -> &'i str {
         self.input.source()
     }
@@ -197,17 +308,36 @@ impl<'i> Parser<'i> {
     /// Whether the current token is `kind`; a miss adds `kind` to the
     /// expected set of the next error. A kind no [`TokenSet`] holds (a node
     /// kind: [`TokenKind::new`]) is compared and never expected.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self)@.quiet(old(self)@),
+            r == (old(self)@.kind(0) == kind) || final(self)@.cut(),
+            r ==> kind == old(self)@.eof || final(self)@.on(kind),
+    )]
     pub fn at(&mut self, kind: SyntaxKind) -> bool {
         match TokenKind::new(kind) {
-            Some(token) => self.at_set(TokenSet::EMPTY.with(token)),
+            Some(token) => self.at_set(TokenSet::empty().with(token)),
             None => {
                 self.check_stall();
-                self.current() == kind
+                self.current().0 == kind.0
             }
         }
     }
 
     /// Whether the current token is in `set` (recorded as [`Parser::at`]).
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self)@.quiet(old(self)@),
+            r == set@.contains(old(self)@.kind(0).0) || final(self)@.cut(),
+            r ==> set@.contains(old(self)@.eof.0) || !final(self)@.halted && old(self)@.pos
+                < old(self)@.toks.len() && set@.contains(old(self)@.kind(0).0),
+    )]
     pub fn at_set(&mut self, set: TokenSet) -> bool {
         self.check_stall();
         self.expected = self.expected.union(set);
@@ -215,11 +345,25 @@ impl<'i> Parser<'i> {
     }
 
     /// Whether the input is consumed.
+    #[verus_spec(r =>
+        requires
+            self.wf(),
+        ensures
+            r == (self@.kind(0) == self@.eof) || self@.stalls && r,
+            !r ==> !self@.halted && self@.pos < self@.toks.len(),
+    )]
     pub fn at_eof(&self) -> bool {
-        self.current() == self.input.grammar.eof
+        self.current().0 == self.input.eof().0
     }
 
     /// Consumes the current token as it was lexed.
+    #[verus_spec(
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self)@.bumped(old(self)@),
+    )]
     pub fn bump(&mut self) {
         let kind = self.current();
         self.bump_as(kind);
@@ -227,18 +371,33 @@ impl<'i> Parser<'i> {
 
     /// Consumes the current token as `kind` (a keyword read as a word).
     /// Nothing at end of input, or once the parser has stalled.
+    #[verus_spec(
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self)@.bumped(old(self)@),
+    )]
     pub fn bump_as(&mut self, kind: SyntaxKind) {
-        self.check_stall();
-        if self.stalled() || self.pos >= self.input.significant.len() {
+        if self.check_stall() || self.pos >= self.input.token_count() {
             return;
         }
         self.rec.token(kind);
         self.pos += 1;
-        self.expected = TokenSet::EMPTY;
-        self.fuel.set(self.fuel.get().progress());
+        self.expected = TokenSet::empty();
+        self.fuel.progress();
     }
 
     /// Consumes the current token if it is `kind`.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            r == (old(self)@.kind(0) == kind) || final(self)@.cut(),
+            !r ==> final(self)@.quiet(old(self)@),
+            r ==> final(self)@.bumped(old(self)@) && (kind == old(self)@.eof || old(self)@.on(kind)),
+    )]
     pub fn eat(&mut self, kind: SyntaxKind) -> bool {
         let found = self.at(kind);
         if found {
@@ -248,6 +407,15 @@ impl<'i> Parser<'i> {
     }
 
     /// Consumes `kind`, or records `message` without consuming.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            r == (old(self)@.kind(0) == kind) || final(self)@.cut(),
+            !r ==> final(self)@.erred(old(self)@),
+            r ==> final(self)@.bumped(old(self)@) && (kind == old(self)@.eof || old(self)@.on(kind)),
+    )]
     pub fn expect(&mut self, kind: SyntaxKind, message: impl Into<String>) -> bool {
         let found = self.eat(kind);
         if !found {
@@ -259,38 +427,77 @@ impl<'i> Parser<'i> {
     /// Records an error before the current token, with the expected set.
     /// After the nesting or fuel guard has fired, errors are dropped: one is
     /// enough.
+    #[verus_spec(
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self)@.erred(old(self)@),
+    )]
     pub fn error(&mut self, message: impl Into<String>) {
         self.check_stall();
-        self.push_error(ErrorKind::Syntax, message.into(), false);
+        self.push_error(ErrorKind::Syntax, text_of(message), false);
     }
 
     /// Records an error whose message already says what to write instead, as
     /// [`Parser::error`] does: the expected set would only blur it
     /// ([`SyntaxError::says_expected`](crate::SyntaxError)).
+    #[verus_spec(
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self)@.erred(old(self)@),
+    )]
     pub fn error_with_advice(&mut self, message: impl Into<String>) {
         self.check_stall();
-        self.push_error(ErrorKind::Syntax, message.into(), true);
+        self.push_error(ErrorKind::Syntax, text_of(message), true);
     }
 
     /// Records the error "expected *what*" before the current token, as
     /// [`Parser::error`] does, and marks it as one whose message says what
     /// was expected ([`SyntaxError::says_expected`](crate::SyntaxError)).
+    #[verus_spec(
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self)@.erred(old(self)@),
+    )]
     pub fn expected(&mut self, what: &str) {
         self.check_stall();
-        // One allocation of the message's size, as `error`'s own string is.
-        self.push_error(ErrorKind::Syntax, ["expected ", what].concat(), true);
+        self.push_error(ErrorKind::Syntax, expected_message(what), true);
     }
 
     /// Records an error and wraps the current token in an error node.
+    #[verus_spec(
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self)@.follows(old(self)@),
+            final(self)@.failed(),
+            final(self)@.grew(old(self)@),
+            final(self)@.advanced(old(self)@),
+    )]
     pub fn err_and_bump(&mut self, message: impl Into<String>) {
         let m = self.start();
         self.error(message);
         self.bump();
-        m.complete(self, self.input.grammar.error);
+        m.complete(self, self.input.error_kind());
     }
 
     /// Records an error; wraps the current token in an error node unless it
     /// is in `recovery`, where an enclosing rule takes over.
+    #[verus_spec(
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self)@.follows(old(self)@),
+            final(self)@.failed(),
+            final(self)@.grew(old(self)@),
+    )]
     pub fn err_recover(&mut self, message: impl Into<String>, recovery: TokenSet) {
         if self.at_eof() || recovery.contains(self.current()) {
             self.error(message);
@@ -301,13 +508,30 @@ impl<'i> Parser<'i> {
 
     /// Records an error and wraps the tokens up to one in `stop` (or the end)
     /// in an error node.
+    #[verus_spec(
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self)@.follows(old(self)@),
+            final(self)@.failed(),
+            final(self)@.grew(old(self)@),
+    )]
     pub fn err_until(&mut self, message: impl Into<String>, stop: TokenSet) {
         let m = self.start();
         self.error(message);
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.wf(),
+                self@.follows(old(self)@),
+                self@.failed(),
+                self@.grew(old(self)@),
+            decreases self@.left(),
+        ))]
         while !self.at_eof() && !stop.contains(self.current()) {
             self.bump();
         }
-        m.complete(self, self.input.grammar.error);
+        m.complete(self, self.input.error_kind());
     }
 
     /// Opens a node.
@@ -316,6 +540,13 @@ impl<'i> Parser<'i> {
     /// headroom of [`TREE_BUDGET`] assumes under 64 (the grammars open at most
     /// 9). Past it (a grammar's bug) nothing opens: the parse ends in one
     /// [`ErrorKind::TooDeep`], and [`repairs`](crate::repairs) counts it.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self)@.opened(old(self)@),
+    )]
     pub fn start(&mut self) -> Marker {
         self.check_stall();
         let pos = self.rec.start();
@@ -339,12 +570,23 @@ impl<'i> Parser<'i> {
     ///
     /// A level is also charged the tree nodes open above it: past
     /// [`TREE_BUDGET`] it is the same one error, naming that limit.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self)@.follows(old(self)@),
+            r ==> final(self)@.pos == old(self)@.pos && final(self)@.kept(old(self)@),
+            r ==> final(self)@.depth <= old(self)@.max_depth,
+            r && old(self)@.depth < u32::MAX ==> final(self)@.depth == old(self)@.depth + 1,
+            !r ==> final(self)@.cut(),
+    )]
     pub fn enter(&mut self) -> bool {
         self.check_stall();
         self.depth = self.depth.saturating_add(1);
-        let limit = self.input.grammar.max_depth;
+        let limit = self.input.max_depth();
         if self.depth > limit {
-            self.too_deep(limit, format!("nesting deeper than {limit} levels"));
+            self.too_deep(limit, levels_message(limit));
             return false;
         }
         if self.rec.open_nodes() >= TREE_BUDGET {
@@ -356,6 +598,15 @@ impl<'i> Parser<'i> {
 
     /// Stops the parse: one [`ErrorKind::TooDeep`] error and the rest of the
     /// input in an error node.
+    #[verus_spec(
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self)@.follows(old(self)@),
+            final(self)@.depth == old(self)@.depth,
+            limited(final(self)@.errors),
+    )]
     fn too_deep(&mut self, limit: u32, message: String) {
         if self.poisoned {
             return;
@@ -364,50 +615,122 @@ impl<'i> Parser<'i> {
         // node open instead.
         let pos = self.rec.start();
         self.push_error(ErrorKind::TooDeep { limit }, message, false);
+        proof! { lemma_limited_push(old(self)@.errors, ErrorKind::TooDeep { limit }); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.wf(),
+                self@.follows(old(self)@),
+                self@.depth == old(self)@.depth,
+                limited(self@.errors),
+            decreases self@.left(),
+        ))]
         while !self.at_eof() {
             self.bump();
         }
-        let _ = self.rec.complete(pos, self.input.grammar.error);
+        let _ = self.rec.complete(pos, self.input.error_kind());
         self.poisoned = true;
     }
 
+    #[verus_spec(
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self)@.follows(old(self)@),
+            final(self)@.depth == old(self)@.depth,
+            limited(final(self)@.errors),
+    )]
     fn too_many_nodes(&mut self) {
-        let limit = u32::try_from(TREE_BUDGET).unwrap_or(u32::MAX);
-        self.too_deep(
-            limit,
-            format!("nesting deeper than the syntax tree allows ({limit} nodes)"),
-        );
+        let (limit, message) = nodes_message();
+        self.too_deep(limit, message);
     }
 
     /// One level up, after an [`Parser::enter`] that returned `true`.
+    #[verus_spec(
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self)@.follows(old(self)@),
+            final(self)@.pos == old(self)@.pos,
+            final(self)@.errors == old(self)@.errors,
+            final(self)@.halted == old(self)@.halted,
+            final(self)@.depth == if old(self)@.depth > 0 {
+                old(self)@.depth - 1
+            } else {
+                0
+            },
+    )]
     pub fn exit(&mut self) {
         self.depth = self.depth.saturating_sub(1);
     }
 
     /// Whether the fuel guard has fired.
+    #[verus_spec(r => requires self.wf(), ensures r ==> self@.stalls)]
     pub fn stalled(&self) -> bool {
-        self.fuel.get().stalled()
+        self.fuel.stalled()
     }
 
-    /// One look-up's fuel (the glue to the proved [`Fuel::look`]): `false`
-    /// once it has run out, and on every look-up after.
+    /// One look-up's fuel: `false` once it has run out, and on every look-up
+    /// after.
+    #[verus_spec(r =>
+        requires
+            self.wf(),
+        ensures
+            !r ==> self@.stalls,
+            self@.halted ==> !r,
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(
+            clippy::let_and_return,
+            reason = "a call with a ghost argument is a statement"
+        )
+    )]
     fn look(&self) -> bool {
-        let (fuel, found) = self.fuel.get().look();
-        self.fuel.set(fuel);
+        proof_with! { Ghost(self.stall_reported) }
+        let found = self.fuel.look();
         found
     }
 
     /// The events, for [`build`](crate::build). A parse that stalled (a
     /// grammar loop that never consumes) is counted in
     /// [`repairs`](crate::repairs); its diagnostic is in the events.
+    #[verus_spec(r =>
+        requires
+            self.wf(),
+        ensures
+            replayable(r@),
+            !self@.stalls ==> errors_in(r@) == self@.errors,
+            errors_in(r@).len() > 0 <==> self@.failed() || self@.stalls,
+            limited(errors_in(r@)) <==> self@.cut(),
+    )]
     pub fn finish(mut self) -> Vec<Event> {
-        self.check_stall();
-        if self.stall_reported {
+        proof! { lemma_limited_push(self@.errors, ErrorKind::Stalled); }
+        if self.fuel.end() {
             note_repair();
+            if !self.poisoned {
+                self.rec
+                    .error(ErrorKind::Stalled, stalled_message(), self.expected, false);
+            }
         }
         self.rec.finish()
     }
 
+    #[verus_spec(
+        requires
+            old(self).wf(),
+            old(self).stall_reported ==> old(self).poisoned,
+        ensures
+            final(self).wf(),
+            final(self)@ == (Cursor { errors: final(self)@.errors, ..old(self)@ }),
+            final(self).same_guards(*old(self)),
+            final(self)@.errors == if old(self).poisoned {
+                old(self)@.errors
+            } else {
+                old(self)@.errors.push(kind)
+            },
+    )]
     fn push_error(&mut self, kind: ErrorKind, message: String, says_expected: bool) {
         if self.poisoned {
             return;
@@ -416,13 +739,27 @@ impl<'i> Parser<'i> {
     }
 
     /// The first call that may record after the fuel ran out records the
-    /// stall, once, and stops every later error.
-    fn check_stall(&mut self) {
-        if self.stalled() && !self.stall_reported {
+    /// stall, once, and stops every later error. Whether it has run out.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self)@.quiet(old(self)@),
+            r ==> final(self)@.halted,
+            !r ==> *final(self) == *old(self),
+    )]
+    fn check_stall(&mut self) -> bool {
+        if !self.stalled() {
+            return false;
+        }
+        if !self.stall_reported {
+            self.push_error(ErrorKind::Stalled, stalled_message(), false);
+            proof! { lemma_limited_push(old(self)@.errors, ErrorKind::Stalled); }
             self.stall_reported = true;
-            self.push_error(ErrorKind::Stalled, STALLED.to_owned(), false);
             self.poisoned = true;
         }
+        true
     }
 }
 
@@ -430,6 +767,8 @@ impl<'i> Parser<'i> {
 /// it. Dropping it otherwise is a grammar bug, which
 /// [`repairs`](crate::repairs) counts: the node is abandoned when a marker
 /// opened before it closes.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug)]
 #[must_use = "a node is complete()d or abandon()ed"]
 pub struct Marker {
@@ -438,10 +777,19 @@ pub struct Marker {
     armed: bool,
 }
 
+#[verus_verify]
 impl Marker {
     /// Closes the node as `kind`. Nodes opened after it and still open (a
     /// grammar's bug, counted in [`repairs`](crate::repairs)) are abandoned
     /// first.
+    #[verus_spec(r =>
+        requires
+            old(p).wf(),
+        ensures
+            final(p).wf(),
+            final(p)@.quiet(old(p)@),
+            final(p)@ == old(p)@,
+    )]
     pub fn complete(mut self, p: &mut Parser<'_>, kind: SyntaxKind) -> CompletedMarker {
         self.armed = false;
         let (pos, misused) = p.rec.complete(self.pos, kind);
@@ -454,6 +802,14 @@ impl Marker {
     /// Drops the node; its tokens belong to the enclosing one. A node
     /// [`CompletedMarker::precede`] opened lets go of the node it was to
     /// enclose, which can be preceded again.
+    #[verus_spec(
+        requires
+            old(p).wf(),
+        ensures
+            final(p).wf(),
+            final(p)@.quiet(old(p)@),
+            final(p)@ == old(p)@,
+    )]
     pub fn abandon(mut self, p: &mut Parser<'_>) {
         self.armed = false;
         if p.rec.abandon(self.pos) {
@@ -471,12 +827,14 @@ impl Drop for Marker {
 }
 
 /// A closed node, which [`CompletedMarker::precede`] can wrap in a new one.
+#[verus_verify]
 #[derive(Clone, Copy, Debug)]
 pub struct CompletedMarker {
     pos: u32,
     kind: SyntaxKind,
 }
 
+#[verus_verify]
 impl CompletedMarker {
     /// Opens a node that starts where this one does and encloses it
     /// (`a + b` after `a` is parsed).
@@ -488,6 +846,13 @@ impl CompletedMarker {
     /// budget. A node that cannot be wrapped (already preceded, or not a
     /// child of the innermost open node: a grammar's bug, counted in
     /// [`repairs`](crate::repairs)) is not: the marker opens a plain node.
+    #[verus_spec(r =>
+        requires
+            old(p).wf(),
+        ensures
+            final(p).wf(),
+            final(p)@.opened(old(p)@),
+    )]
     pub fn precede(self, p: &mut Parser<'_>) -> Marker {
         match p.rec.precede(self.pos, TREE_BUDGET) {
             Precede::Opened(pos) => Marker { pos, armed: true },
@@ -509,6 +874,210 @@ impl CompletedMarker {
         self.kind
     }
 }
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// What a grammar's proof reads of a [`Parser`]: the tokens, where it is and
+/// the errors so far. What is added later (the nodes) goes in new fields, so
+/// that a contract stated over [`Cursor::follows`] stays as it is.
+#[cfg(verus_keep_ghost)]
+pub ghost struct Cursor {
+    /// The significant tokens.
+    pub toks: Seq<Tok>,
+    /// The kind past the last one.
+    pub eof: SyntaxKind,
+    /// The deepest nesting [`Parser::enter`] allows.
+    pub max_depth: u32,
+    /// How many tokens are consumed.
+    pub pos: int,
+    /// How many levels are entered.
+    pub depth: int,
+    /// The errors recorded, in order.
+    pub errors: Seq<ErrorKind>,
+    /// Whether the parser has reported that it ran out of fuel: it is at the
+    /// end of the input from then on.
+    pub halted: bool,
+    /// Whether this parse runs out of fuel, now or later: from then on a
+    /// look-up answers as at the end of the input. A parse that does ends with
+    /// an [`ErrorKind::Stalled`] ([`Parser::finish`]).
+    pub stalls: bool,
+}
+
+/// Whether one of `errors` is a limit hit, and not the grammar's error.
+pub open spec fn limited(errors: Seq<ErrorKind>) -> bool {
+    exists|i: int| 0 <= i < errors.len() && !(#[trigger] errors[i] is Syntax)
+}
+
+/// One more error: a limit hit is one already, or this one.
+pub proof fn lemma_limited_push(errors: Seq<ErrorKind>, kind: ErrorKind)
+    ensures
+        limited(errors.push(kind)) == (limited(errors) || !(kind is Syntax)),
+{
+    let more = errors.push(kind);
+    assert(more[errors.len() as int] == kind);
+    if limited(errors) {
+        let i = choose|i: int| 0 <= i < errors.len() && !(#[trigger] errors[i] is Syntax);
+        assert(more[i] == errors[i]);
+    }
+    if limited(more) {
+        let i = choose|i: int| 0 <= i < more.len() && !(#[trigger] more[i] is Syntax);
+        assert(i < errors.len() ==> more[i] == errors[i]);
+    }
+}
+
+/// A limit hit stays one of the errors, and so does an error. A language's
+/// proofs take it with `broadcast use`.
+pub broadcast proof fn lemma_limited_follows(new: Cursor, old: Cursor)
+    requires
+        #[trigger] new.follows(old),
+    ensures
+        limited(old.errors) ==> limited(new.errors),
+        old.cut() ==> new.cut(),
+        old.failed() ==> new.failed(),
+{
+    if limited(old.errors) {
+        let i = choose|i: int| 0 <= i < old.errors.len() && !(#[trigger] old.errors[i] is Syntax);
+        assert(new.errors[i] == old.errors[i]);
+    }
+}
+
+#[cfg(verus_keep_ghost)]
+impl Cursor {
+    /// The kind of the `n`th token ahead.
+    pub open spec fn kind(self, n: int) -> SyntaxKind {
+        kind_in(self.toks, self.eof, self.pos + n)
+    }
+
+    /// The text of the `n`th token ahead.
+    pub open spec fn text(self, n: int) -> Seq<char> {
+        text_in(self.toks, self.pos + n)
+    }
+
+    /// Where the `n`th token ahead is.
+    pub open spec fn range(self, n: int) -> Option<TextRange> {
+        range_in(self.toks, self.pos + n)
+    }
+
+    /// Whether an error is recorded.
+    pub open spec fn failed(self) -> bool {
+        self.errors.len() > 0
+    }
+
+    /// Whether a limit cuts this parse short: its nesting, its nodes or its
+    /// fuel. What it does then says nothing of the grammar.
+    pub open spec fn cut(self) -> bool {
+        self.stalls || limited(self.errors)
+    }
+
+    /// Whether the current token is a `kind`, and will be read as one.
+    pub open spec fn on(self, kind: SyntaxKind) -> bool {
+        !self.halted && self.pos < self.toks.len() && self.kind(0) == kind
+    }
+
+    /// What is left to do: a loop that consumes a token at each turn, or
+    /// stops at the end of the input, lowers it.
+    pub open spec fn left(self) -> int {
+        if self.halted {
+            0
+        } else {
+            self.toks.len() - self.pos + 1
+        }
+    }
+
+    /// The same parse as `old`, no earlier: what every call keeps.
+    pub open spec fn follows(self, old: Cursor) -> bool {
+        &&& self.toks == old.toks
+        &&& self.eof == old.eof
+        &&& self.max_depth == old.max_depth
+        &&& self.stalls == old.stalls
+        &&& old.pos <= self.pos <= self.toks.len()
+        &&& old.errors.is_prefix_of(self.errors)
+        &&& old.halted ==> self.halted
+    }
+
+    /// The errors of `old`, or a limit hit since.
+    pub open spec fn kept(self, old: Cursor) -> bool {
+        self.errors == old.errors && self.halted == old.halted || limited(self.errors)
+    }
+
+    /// Nothing consumed, and no error of the grammar's.
+    pub open spec fn quiet(self, old: Cursor) -> bool {
+        self.follows(old) && self.kept(old) && self.pos == old.pos && self.depth == old.depth
+    }
+
+    /// A node opened: as [`Cursor::quiet`], unless the tree is full, which
+    /// ends the parse.
+    pub open spec fn opened(self, old: Cursor) -> bool {
+        &&& self.follows(old)
+        &&& self.depth == old.depth
+        &&& self.pos == old.pos && self.kept(old) || limited(self.errors)
+    }
+
+    /// Past the token `old` was at, or at the end.
+    pub open spec fn advanced(self, old: Cursor) -> bool {
+        self.halted || self.pos > old.pos || old.pos == old.toks.len()
+    }
+
+    /// One token consumed, if one was left.
+    pub open spec fn bumped(self, old: Cursor) -> bool {
+        &&& self.follows(old)
+        &&& self.kept(old)
+        &&& self.depth == old.depth
+        &&& self.advanced(old)
+        &&& self.pos <= old.pos + 1
+        &&& self.pos == old.pos ==> self.halted || old.pos == old.toks.len()
+    }
+
+    /// An error more than `old`, or a limit hit.
+    pub open spec fn grew(self, old: Cursor) -> bool {
+        self.errors.len() > old.errors.len() || limited(self.errors)
+    }
+
+    /// Nothing consumed, and an error recorded.
+    pub open spec fn erred(self, old: Cursor) -> bool {
+        &&& self.follows(old)
+        &&& self.pos == old.pos
+        &&& self.depth == old.depth
+        &&& self.failed()
+        &&& self.errors == old.errors.push(ErrorKind::Syntax) || limited(self.errors)
+    }
+}
+
+#[cfg(verus_keep_ghost)]
+impl View for Parser<'_> {
+    type V = Cursor;
+
+    closed spec fn view(&self) -> Cursor {
+        Cursor {
+            toks: tokens_of(*self.input),
+            eof: eof_of(*self.input),
+            max_depth: max_depth_of(*self.input),
+            pos: self.pos as int,
+            depth: self.depth as int,
+            errors: self.rec.errors(),
+            halted: self.stall_reported,
+            stalls: self.fuel.stalls(),
+        }
+    }
+}
+
+impl Parser<'_> {
+    /// The invariant: every call keeps it.
+    pub closed spec fn wf(&self) -> bool {
+        &&& self.rec.inv()
+        &&& self.pos <= tokens_of(*self.input).len()
+        &&& self.stall_reported ==> self.poisoned && self.fuel.stalls()
+        &&& self.poisoned ==> limited(self.rec.errors())
+    }
+
+    /// Whether the guards that stop the errors are as in `old`.
+    spec fn same_guards(self, old: Self) -> bool {
+        self.poisoned == old.poisoned && self.stall_reported == old.stall_reported
+    }
+}
+
+} // verus!
 
 #[cfg(test)]
 mod tests {

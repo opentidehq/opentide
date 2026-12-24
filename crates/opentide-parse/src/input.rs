@@ -127,6 +127,77 @@ impl<'s> Input<'s> {
         self.lexemes.get(i).map_or("", |l| self.text(l))
     }
 
+    /// The kind [`Parser::nth`](crate::Parser::nth) gives past the last token.
+    #[inline]
+    #[verus_verify(external_body)]
+    #[verus_spec(r => ensures r == eof_of(*self))]
+    pub(crate) fn eof(&self) -> SyntaxKind {
+        self.grammar.eof
+    }
+
+    /// The deepest nesting the grammar allows.
+    #[inline]
+    #[verus_verify(external_body)]
+    #[verus_spec(r => ensures r == max_depth_of(*self))]
+    pub(crate) fn max_depth(&self) -> u32 {
+        self.grammar.max_depth
+    }
+
+    /// How many significant tokens there are.
+    #[inline]
+    #[verus_verify(external_body)]
+    #[verus_spec(r => ensures r == tokens_of(*self).len())]
+    pub(crate) fn token_count(&self) -> usize {
+        self.significant.len()
+    }
+
+    /// The kind of the `n`th significant token after `pos`, or the end's.
+    ///
+    /// The sum cannot overflow: `pos` counts a `Vec`'s elements of 4 bytes or
+    /// more, and `n` is small. So in the two functions below.
+    #[inline]
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            pos <= tokens_of(*self).len(),
+            n <= 0xffff,
+        ensures
+            r == kind_in(tokens_of(*self), eof_of(*self), pos + n),
+    )]
+    pub(crate) fn kind_after(&self, pos: usize, n: usize) -> SyntaxKind {
+        self.significant(pos + n)
+            .map_or(self.grammar.eof, |l| l.kind)
+    }
+
+    /// The text of the `n`th significant token after `pos` (`""` past the
+    /// last).
+    #[inline]
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            pos <= tokens_of(*self).len(),
+            n <= 0xffff,
+        ensures
+            r@ == text_in(tokens_of(*self), pos + n),
+    )]
+    pub(crate) fn text_after(&self, pos: usize, n: usize) -> &'s str {
+        self.significant(pos + n).map_or("", |l| self.text(l))
+    }
+
+    /// Where the `n`th significant token after `pos` is.
+    #[inline]
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            pos <= tokens_of(*self).len(),
+            n <= 0xffff,
+        ensures
+            r == range_in(tokens_of(*self), pos + n),
+    )]
+    pub(crate) fn range_after(&self, pos: usize, n: usize) -> Option<TextRange> {
+        self.significant(pos + n).map(|l| l.range)
+    }
+
     /// The kind of lexeme `i` (the error kind past the last).
     #[verus_verify(external_body)]
     pub(crate) fn kind_at(&self, i: usize) -> SyntaxKind {
@@ -503,7 +574,13 @@ impl<'s> Input<'s> {
     /// build given lexemes that do not tile the source builds a tree that
     /// misses bytes.
     #[verus_verify(external_body)]
-    #[verus_spec(requires tiled(lexemes@, source.spec_bytes()))]
+    #[verus_spec(r =>
+        requires
+            tiled(lexemes@, source.spec_bytes()),
+        ensures
+            eof_of(r) == grammar.eof,
+            max_depth_of(r) == grammar.max_depth,
+    )]
     pub fn new(source: &'s str, lexemes: Vec<Lexeme>, grammar: Grammar) -> Self {
         debug_assert!(
             lexemes_tile(source, &lexemes),
@@ -543,6 +620,55 @@ pub uninterp spec fn lexeme_count(input: Input<'_>) -> nat;
 
 /// The text of `input`'s lexeme `i`, as [`Input::text_at`] reads it.
 pub uninterp spec fn lexeme_text(input: Input<'_>, i: int) -> Seq<char>;
+
+/// A significant token (not trivia), as a grammar reads it.
+#[cfg(verus_keep_ghost)]
+pub ghost struct Tok {
+    /// Its kind.
+    pub kind: SyntaxKind,
+    /// Its text.
+    pub text: Seq<char>,
+    /// Where it is.
+    pub range: TextRange,
+}
+
+/// The significant tokens of `input`, in order. Trusted, with [`eof_of`] and
+/// [`max_depth_of`]: what the parser's accessors read
+/// (docs/internal/proofs.md).
+pub uninterp spec fn tokens_of(input: Input<'_>) -> Seq<Tok>;
+
+/// The kind `input`'s grammar gives the end.
+pub uninterp spec fn eof_of(input: Input<'_>) -> SyntaxKind;
+
+/// The deepest nesting `input`'s grammar allows.
+pub uninterp spec fn max_depth_of(input: Input<'_>) -> u32;
+
+/// The kind of token `i` of `toks`: `eof` past the last.
+pub open spec fn kind_in(toks: Seq<Tok>, eof: SyntaxKind, i: int) -> SyntaxKind {
+    if 0 <= i < toks.len() {
+        toks[i].kind
+    } else {
+        eof
+    }
+}
+
+/// The text of token `i` of `toks`: empty past the last.
+pub open spec fn text_in(toks: Seq<Tok>, i: int) -> Seq<char> {
+    if 0 <= i < toks.len() {
+        toks[i].text
+    } else {
+        Seq::empty()
+    }
+}
+
+/// Where token `i` of `toks` is.
+pub open spec fn range_in(toks: Seq<Tok>, i: int) -> Option<TextRange> {
+    if 0 <= i < toks.len() {
+        Some(toks[i].range)
+    } else {
+        None
+    }
+}
 
 /// The texts of `input`'s first `n` lexemes, in order: with `n` the count,
 /// the source, when the lexemes tile it ([`Input::new`]).
@@ -759,10 +885,9 @@ pub trait StrToken<'s>: Sized + sealed::Sealed<'s> {
     fn resume(lexer: &mut Self::Lexer, source: &'s str, at: usize);
 }
 
-// rowan's and the toolkit's grammar kinds, opaque.
+// A language's kinds and its nesting limit, as they are.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
-#[verifier::external_body]
 pub struct ExGrammar(Grammar);
 
 } // verus!

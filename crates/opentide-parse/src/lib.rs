@@ -67,6 +67,8 @@ mod quote;
 mod record;
 mod tile;
 mod token_set;
+#[cfg(verus_keep_ghost)]
+mod toy;
 mod tree;
 pub mod walk;
 
@@ -77,10 +79,13 @@ pub use input::{
 };
 #[cfg(verus_keep_ghost)]
 pub use input::{
-    lemma_tiled_rekinded, lemma_tiles_push, lexeme_span, stream_at, stream_text, tiled, tiles,
+    Tok, eof_of, kind_in, lemma_tiled_rekinded, lemma_tiles_push, lexeme_span, max_depth_of,
+    range_in, stream_at, stream_text, text_in, tiled, tiles, tokens_of,
 };
 pub use memo::{LastParse, MEMO_MAX};
 pub use parser::{CompletedMarker, ErrorKind, Event, Marker, Parser, TREE_BUDGET};
+#[cfg(verus_keep_ghost)]
+pub use parser::{Cursor, lemma_limited_follows, lemma_limited_push, limited};
 pub use quote::{ByteSet, Escape, QuoteRule, Skip, quote_end, quoted_body};
 // The verified twin `#[verus_spec]` writes for a function with ghost parameters: a caller in
 // another crate names it through `proof_with!` in a proof run alone.
@@ -91,9 +96,13 @@ pub use quote::{
     bit, closed, closes_at, end_or, fails, lemma_closes_from, lemma_fails_from, lemma_quoted, opt,
     quoted_ref, reach, res, resume_at, scan_end,
 };
+#[cfg(verus_keep_ghost)]
+pub use record::{error_of, errors_in, replayable};
 pub use tile::tile;
 pub use token_set::{TokenKind, TokenSet};
 pub use tree::{MAX_TREE_DEPTH, Parse, SyntaxError, build, repairs};
+#[cfg(verus_keep_ghost)]
+pub use tree::{error_kind, kinds_of, source_text};
 pub use walk::{Ancestors, walk_once};
 
 pub use logos;
