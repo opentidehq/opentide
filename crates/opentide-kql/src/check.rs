@@ -1413,6 +1413,7 @@ fn parent_up(
         reason = "ghost: the `else` arm holds a proof alone"
     )
 )]
+#[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     ensures
         r is Some <==> ((opens@.len() == 0 || depths@.len() == opens@.len()) && preorder(depths@)),

@@ -124,6 +124,7 @@ use super::datadog::{
     AGGREGATE_WAIT, DatadogBacktest, Fetched, Keys, Pace, Route, failure, no_counts, refusal,
     unreadable,
 };
+use super::extent::{Extent, Parts};
 use super::{NativeAlerts, NativeRequest};
 use crate::answer::Answer;
 use crate::connector::{TenantContext, TimeWindow};
@@ -940,6 +941,9 @@ impl DatadogBacktest {
         let group = group_fields(&request.compiled);
         let mut out = NativeAlerts::default();
         let mut cursor: Option<String> = None;
+        // One part, read to its end by the page that names no next: a cut
+        // page, or a cursor past the last page allowed, is a lower bound.
+        let mut pages = Parts::new(1);
         for page in 0..MAX_PAGES {
             let path = signals_path(id, window, cursor.as_deref());
             let route = self.job_route(cx.cancel, false);
@@ -951,10 +955,7 @@ impl DatadogBacktest {
                     return Err(no_counts(tenant, status, "signal read"));
                 }
                 // The signals before it are kept, and say so.
-                Fetched::Cut(_) => {
-                    out.truncated = true;
-                    return Ok(sorted(out));
-                }
+                Fetched::Cut(_) => break,
                 Fetched::Answer(answer) => answer,
             };
             if answer.status != 200 {
@@ -980,20 +981,15 @@ impl DatadogBacktest {
                     });
                 }
             }
-            if value.pointer("/meta/status").and_then(Value::as_str) != Some("done") {
-                out.truncated = true;
-            }
-            match value
-                .pointer("/meta/page/after")
-                .and_then(Value::as_str)
-                .filter(|after| !after.is_empty())
-            {
-                Some(next) => cursor = Some(next.to_owned()),
-                None => return Ok(sorted(out)),
+            let done = value.pointer("/meta/status").and_then(Value::as_str) == Some("done");
+            cursor = crate::completeness::datadog_cursor(&value)
+                .ok_or_else(|| unreadable(tenant, "signal read"))?;
+            pages.page(Extent::of(false, !done), cursor.is_some());
+            if cursor.is_none() {
+                break;
             }
         }
-        // The cursor still pointed on: a lower bound.
-        out.truncated = true;
+        out.truncated = pages.extent().lower_bound();
         Ok(sorted(out))
     }
 

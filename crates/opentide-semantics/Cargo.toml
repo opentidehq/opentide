@@ -1,0 +1,24 @@
+[package]
+name = "opentide-semantics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+description = "opentide engine component: what a detection query means, as Verus specifications (the detection MIR, specs/mir.md); a normal build erases them. Internal: depend on the opentide crate."
+readme = "../COMPONENT.md"
+
+[lints]
+workspace = true
+
+[dependencies]
+# Specifications and lemmas only: no other crate, so that no change to an
+# implementation can change what is proved about it (specs/mir.md,
+# "Verification").
+vstd.workspace = true
+
+# `cargo xtask verify` proves this crate's lemmas (xtask/verus.toml).
+[package.metadata.verus]
+verify = true

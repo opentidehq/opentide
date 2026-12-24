@@ -75,7 +75,7 @@ pub(crate) struct Recorder {
 #[verus_verify]
 impl Recorder {
     /// No events, no node open.
-    #[verus_spec(r => ensures r.inv())]
+    #[verus_spec(r => ensures r.inv(), r.errors() == Seq::<ErrorKind>::empty())]
     pub(crate) fn new() -> Self {
         proof_with! { eff: Ghost(Seq::empty()) }
         let r = Recorder {
@@ -111,6 +111,7 @@ impl Recorder {
             e is Token || e is Error,
         ensures
             final(self).inv(),
+            final(self).errors() == old(self).errors() + error_of(e),
     )]
     fn push_plain(&mut self, e: Event) {
         proof! {
@@ -118,7 +119,10 @@ impl Recorder {
         }
         proof_decl! { let ghost n = self.events@.len() as int; }
         self.events.push(e);
-        proof! { self.eff = Ghost(self.eff@.push(n)); }
+        proof! {
+            self.eff = Ghost(self.eff@.push(n));
+            assert(self.events@.drop_last() =~= old(self).events@);
+        }
     }
 
     /// Opens a node: its start event, a tombstone until it completes, at the
@@ -128,7 +132,13 @@ impl Recorder {
         clippy::cast_possible_truncation,
         reason = "positions and peaks are checked below `NONE` and `START_CAP` first"
     )]
-    #[verus_spec(r => requires old(self).inv(), ensures final(self).inv())]
+    #[verus_spec(r =>
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            final(self).errors() == old(self).errors(),
+    )]
     pub(crate) fn start(&mut self) -> u32 {
         if self.frames.len() > START_CAP || self.events.len() >= NONE as usize {
             return NONE;
@@ -141,7 +151,10 @@ impl Recorder {
             lemma_start_peaks(self.events@, self.eff@, self.frames@);
         }
         self.events.push(Event::Tombstone);
-        proof! { self.eff = Ghost(self.eff@.push(n as int)); }
+        proof! {
+            self.eff = Ghost(self.eff@.push(n as int));
+            assert(self.events@.drop_last() =~= old(self).events@);
+        }
         self.frames.push(Frame {
             pos: n as u32,
             child: NONE,
@@ -160,6 +173,7 @@ impl Recorder {
             old(self).frames@.len() >= 2,
         ensures
             final(self).inv(),
+            final(self).errors() == old(self).errors(),
             final(self).frames@.len() + 1 == old(self).frames@.len(),
     )]
     fn abandon_top(&mut self) {
@@ -213,6 +227,7 @@ impl Recorder {
         );
         proof! {
             assert(self.events@ =~= abandon_ev(ev, fr));
+            lemma_abandon_errors(ev, eff, fr);
             assert(self.eff@ =~= abandon_eff(ev, eff, fr));
             assert(self.frames@ =~= popped(fr, abandoned(fr[fr.len() - 2], fr[fr.len() - 1].peak)));
         };
@@ -225,6 +240,7 @@ impl Recorder {
             old(self).frames@.len() >= 2,
         ensures
             final(self).inv(),
+            final(self).errors() == old(self).errors(),
     )]
     fn complete_top(&mut self, kind: SyntaxKind) {
         proof_decl! { let ghost ev = self.events@; }
@@ -250,8 +266,14 @@ impl Recorder {
                 forward_parent: None,
             },
         );
+        proof_decl! { let ghost completed_ev = self.events@; }
         self.events.push(Event::Finish);
-        proof! { self.eff = Ghost(self.eff@.push(n)); }
+        proof! {
+            self.eff = Ghost(self.eff@.push(n));
+            assert(ev[f.pos as int] is Tombstone) by { reveal(frames_ok); }
+            lemma_errors_ext(ev, completed_ev);
+            assert(self.events@.drop_last() =~= completed_ev);
+        }
         let t = self.frames.len() - 1;
         let g = self.frames[t];
         self.frames.set(
@@ -271,12 +293,19 @@ impl Recorder {
 
     /// Closes the nodes opened after the one at `pos`, a grammar's bug (a
     /// marker dropped open, or closed out of order): whether there were any.
-    #[verus_spec(r => requires old(self).inv(), ensures final(self).inv())]
+    #[verus_spec(r =>
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            final(self).errors() == old(self).errors(),
+    )]
     fn close_above(&mut self, pos: u32) -> bool {
         let mut misused = false;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 self.inv(),
+                self.errors() == old(self).errors(),
             decreases self.frames@.len(),
         ))]
         while self.frames.len() > 1 && self.frames[self.frames.len() - 1].pos > pos {
@@ -296,7 +325,13 @@ impl Recorder {
     /// [`NONE`] when it is not open (a refused start, or a grammar's bug);
     /// and whether the grammar misused its markers (nodes opened after it
     /// left open, or it was not open).
-    #[verus_spec(r => requires old(self).inv(), ensures final(self).inv())]
+    #[verus_spec(r =>
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            final(self).errors() == old(self).errors(),
+    )]
     pub(crate) fn complete(&mut self, pos: u32, kind: SyntaxKind) -> (u32, bool) {
         if pos == NONE {
             return (NONE, false);
@@ -312,7 +347,13 @@ impl Recorder {
 
     /// Abandons the node opened at `pos`: whether the grammar misused its
     /// markers, as [`Recorder::complete`] says.
-    #[verus_spec(r => requires old(self).inv(), ensures final(self).inv())]
+    #[verus_spec(r =>
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            final(self).errors() == old(self).errors(),
+    )]
     pub(crate) fn abandon(&mut self, pos: u32) -> bool {
         if pos == NONE {
             return false;
@@ -334,7 +375,13 @@ impl Recorder {
         clippy::cast_possible_truncation,
         reason = "positions and peaks are checked below `NONE` and `START_CAP` first"
     )]
-    #[verus_spec(r => requires old(self).inv(), ensures final(self).inv())]
+    #[verus_spec(r =>
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            final(self).errors() == old(self).errors(),
+    )]
     pub(crate) fn precede(&mut self, c: u32, budget: usize) -> Precede {
         if c == NONE || c as usize >= self.events.len() {
             return Precede::Refused;
@@ -380,8 +427,13 @@ impl Recorder {
                 forward_parent: Some((n - c as usize) as u32),
             },
         );
+        proof_decl! { let ghost forwarded_ev = self.events@; }
         self.events.push(Event::Tombstone);
-        proof! { self.eff = Ghost(self.eff@.push(a)); }
+        proof! {
+            self.eff = Ghost(self.eff@.push(a));
+            lemma_errors_ext(old(self).events@, forwarded_ev);
+            assert(self.events@.drop_last() =~= forwarded_ev);
+        }
         self.frames.push(Frame {
             pos: n as u32,
             child: c,
@@ -399,7 +451,8 @@ impl Recorder {
         requires
             self.inv(),
         ensures
-            exists|eff: Seq<int>| certified(r@, eff, START_CAP as int),
+            replayable(r@),
+            errors_in(r@) == self.errors(),
     )]
     pub(crate) fn finish(self) -> Vec<Event> {
         proof_decl! { let ghost ev = self.events@; }
@@ -418,18 +471,31 @@ impl Recorder {
             }
             reveal(certified);
             assert(certified(ev, eff, START_CAP as int));
+            lemma_replayable(ev);
         }
         self.events
     }
 
     /// Records the next token, as `kind`.
-    #[verus_spec(requires old(self).inv(), ensures final(self).inv())]
+    #[verus_spec(
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            final(self).errors() == old(self).errors(),
+    )]
     pub(crate) fn token(&mut self, kind: SyntaxKind) {
         self.push_plain(Event::Token { kind });
     }
 
     /// Records an error.
-    #[verus_spec(requires old(self).inv(), ensures final(self).inv())]
+    #[verus_spec(
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            final(self).errors() == old(self).errors().push(kind),
+    )]
     pub(crate) fn error(
         &mut self,
         kind: ErrorKind,
@@ -3169,7 +3235,78 @@ pub(crate) proof fn lemma_cert_diff(ev: Seq<Event>, eff: Seq<int>, cap: int, i: 
     assert(0 <= starts_le(ev, eff, ev.len(), i) - finishes_le(ev, ev.len(), i) <= cap);
 }
 
+/// Whether [`build`](crate::build) replays `ev` with no node past its
+/// limit: what [`Recorder::finish`] hands out.
+pub closed spec fn replayable(ev: Seq<Event>) -> bool {
+    exists|eff: Seq<int>| certified(ev, eff, START_CAP as int)
+}
+
+/// What [`replayable`] says, for the replay's proof.
+pub(crate) proof fn lemma_replayable(ev: Seq<Event>)
+    ensures
+        replayable(ev) == (exists|eff: Seq<int>| certified(ev, eff, START_CAP as int)),
+{
+}
+
+/// The error an event records, if it does.
+pub open spec fn error_of(e: Event) -> Seq<ErrorKind> {
+    match e {
+        Event::Error { kind, .. } => seq![kind],
+        _ => Seq::empty(),
+    }
+}
+
+/// The errors `ev` records, in order.
+pub open spec fn errors_in(ev: Seq<Event>) -> Seq<ErrorKind>
+    decreases ev.len(),
+{
+    if ev.len() == 0 {
+        Seq::empty()
+    } else {
+        errors_in(ev.drop_last()) + error_of(ev.last())
+    }
+}
+
+/// Events that record the same errors place by place record the same.
+pub(crate) proof fn lemma_errors_ext(a: Seq<Event>, b: Seq<Event>)
+    requires
+        a.len() == b.len(),
+        forall|i: int| 0 <= i < a.len() ==> error_of(#[trigger] a[i]) == error_of(b[i]),
+    ensures
+        errors_in(a) == errors_in(b),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_errors_ext(a.drop_last(), b.drop_last());
+        assert(error_of(a[a.len() - 1]) == error_of(b[b.len() - 1]));
+    }
+}
+
+/// Abandoning the top node drops no error, and adds none.
+pub(crate) proof fn lemma_abandon_errors(ev: Seq<Event>, eff: Seq<int>, fr: Seq<Frame>)
+    requires
+        wf(ev, eff, fr),
+        fr.len() >= 2,
+    ensures
+        errors_in(abandon_ev(ev, fr)) == errors_in(ev),
+{
+    reveal(frames_ok);
+    let f = fr[fr.len() - 1];
+    let r = abandon_ev(ev, fr);
+    if r.len() == ev.len() {
+        lemma_errors_ext(ev, r);
+    } else {
+        lemma_errors_ext(ev.drop_last(), r);
+        assert(ev.last() == ev[f.pos as int]);
+    }
+}
+
 impl Recorder {
+    /// The errors recorded so far, in order.
+    pub(crate) closed spec fn errors(&self) -> Seq<ErrorKind> {
+        errors_in(self.events@)
+    }
+
     /// The invariant.
     pub(crate) closed spec fn inv(&self) -> bool {
         wf(self.events@, self.eff@, self.frames@)

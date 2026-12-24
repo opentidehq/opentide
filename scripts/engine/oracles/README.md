@@ -91,6 +91,28 @@ bash scripts/engine/ci-oracle.sh lucene eql esql
 engine's verdict on each (accepted, invalid, too complex) to Lucene 10.5.2's and 9.12.0's, the ones
 Elasticsearch 9.x and 8.19 ship.
 
+## Every short query
+
+`short.py` compares every short query a language can write, where the corpora and the fuzzers visit
+its grammar unevenly (`where not a` was refused through 1.4.1). `short.toml` holds one small
+alphabet per construct; the script writes out every sequence of up to `length` of its tokens, up to
+670,000 queries a language, and asks the vendor's parser and the engine about each. One process per
+side reads them line by line: `lines` for `kusto/`, `-` for the Elastic and Lucene runners, and
+`crates/opentide-analysis/examples/verdicts.rs` for ours. All five languages take about three
+minutes, on the nightly.
+
+```bash
+python3 scripts/engine/oracles/short.py kql                       # needs dotnet
+python3 scripts/engine/oracles/short.py kuery lucene esql eql     # needs node and java
+```
+
+A query fails when ours reports a syntax error and the vendor accepts it, or when the vendor refuses
+it and ours reports no error at all. Only the shortest are printed. A difference kept on purpose is
+a pattern under `short` in `exceptions.toml`, with the reason and `ours`; a pattern that matches a
+query both accept, or no difference, fails too. **Fix a difference before you list it**: the vendor's
+parser is the definition, unless a live engine says otherwise. When the engine learns a new form, add
+its words to an alphabet.
+
 ## The weekly feed
 
 `OPENTIDE_ORACLE_FEED=<folder of <language>/<entry> files>` turns an oracle into a feed (`feed.py`):

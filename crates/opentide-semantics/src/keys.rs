@@ -1,0 +1,362 @@
+//! Keys and orders of rows (specs/mir.md, "Keys, order and frames").
+//!
+//! A node's terms and predicates come here as functions of what they read
+//! ([`Reads`], [`Says`]), so that the rules of a node stand apart from how a
+//! term gets its value (`meaning.rs`). Rows are spoken of by their numbers in
+//! the node's input.
+
+use vstd::prelude::*;
+
+use crate::env::*;
+#[cfg(verus_keep_ghost)]
+use crate::function::sorted;
+#[cfg(verus_keep_ghost)]
+use crate::number::fraction;
+use crate::truth::Truth;
+use crate::value::*;
+use crate::words::*;
+
+verus! {
+
+/// A term, by what it reads.
+pub type Reads = spec_fn(Scope) -> Fate<Value>;
+
+/// A predicate, by what it reads.
+pub type Says = spec_fn(Scope) -> Fate<Truth>;
+
+/// The names of columns and their terms.
+pub type Sets = Seq<(Text, Reads)>;
+
+/// The key options of a node, and its keys' terms.
+pub ghost struct KeyedBy {
+    /// The terms.
+    pub terms: Seq<Reads>,
+    /// What a missing key does.
+    pub missing: MissingKey,
+    /// What a key of several values does.
+    pub list: ListKey,
+}
+
+/// A key's values, or that its row stands alone: "it matches no other row and
+/// stays".
+pub type RowKey = Option<Seq<Value>>;
+
+/// The values as keys: two rows are together when these are equal.
+pub open spec fn as_keys(values: Seq<Value>) -> Seq<Key> {
+    values.map_values(|v: Value| key(v))
+}
+
+/// Each way to take one value of every column.
+pub open spec fn product(columns: Seq<Seq<Value>>) -> Seq<Seq<Value>>
+    decreases columns.len(),
+{
+    if columns.len() == 0 {
+        seq![Seq::empty()]
+    } else {
+        let last = columns.last();
+        product(columns.drop_last()).map_values(
+            |front: Seq<Value>| last.map_values(|v: Value| front.push(v)),
+        ).flatten()
+    }
+}
+
+/// The keys once each: "the row is in the group of each different element".
+pub open spec fn different_keys(all: Seq<Seq<Value>>) -> Seq<Seq<Value>>
+    decreases all.len(),
+{
+    if all.len() == 0 {
+        all
+    } else {
+        let before = different_keys(all.drop_last());
+        if exists|i: int|
+            0 <= i < before.len() && as_keys(#[trigger] before[i]) == as_keys(all.last()) {
+            before
+        } else {
+            before.push(all.last())
+        }
+    }
+}
+
+/// Whether one of a key's values is `missing`.
+pub open spec fn lacks(values: Seq<Value>) -> bool {
+    exists|i: int| 0 <= i < values.len() && (#[trigger] values[i]) is Missing
+}
+
+/// The values a key's one is taken from: "`list_key`".
+pub open spec fn choices(v: Value, list: ListKey) -> Seq<Value> {
+    match (one(v), list) {
+        (Value::List(_), ListKey::Missing) => seq![Value::Missing],
+        (Value::List(items), ListKey::Each) => if items.len() == 0 {
+            seq![Value::Missing]
+        } else {
+            items.map_values(|x: Value| one(x))
+        },
+        (v, _) => seq![v],
+    }
+}
+
+/// The keys of a row whose key terms have these values.
+pub open spec fn keys_of(by: KeyedBy, values: Seq<Value>) -> Seq<RowKey> {
+    let found = different_keys(product(values.map_values(|v: Value| choices(v, by.list))));
+    match by.missing {
+        // "Missing is a value like any other, equal to itself."
+        MissingKey::Same => found.map_values(|k: Seq<Value>| Some(k)),
+        // "A row with a missing key is not in the result, nor read."
+        MissingKey::Drop => found.filter(|k: Seq<Value>| !lacks(k)).map_values(
+            |k: Seq<Value>| Some(k),
+        ),
+        MissingKey::Alone => found.map_values(
+            |k: Seq<Value>|
+                if lacks(k) {
+                    None
+                } else {
+                    Some(k)
+                },
+        ),
+    }
+}
+
+/// The values of some terms.
+pub open spec fn read_all(terms: Seq<Reads>, at: Scope) -> Fate<Seq<Value>> {
+    each(terms.len(), |i: int| (terms[i])(at.part(i as nat)))
+}
+
+/// The keys of a row.
+pub open spec fn row_keys(by: KeyedBy, at: Scope) -> Fate<Seq<RowKey>> {
+    match read_all(by.terms, at) {
+        Ok(values) => Ok(keys_of(by, values)),
+        Err(stop) => Err(stop),
+    }
+}
+
+/// Rows with one key.
+pub ghost struct Group {
+    /// The key's values.
+    pub values: Seq<Value>,
+    /// The numbers of its rows.
+    pub rows: Seq<int>,
+}
+
+/// The rows of a table by key.
+pub ghost struct Groups {
+    /// Those that are together.
+    pub groups: Seq<Group>,
+    /// Those that stand alone.
+    pub alone: Seq<int>,
+}
+
+/// With one more row in the group of its key.
+pub open spec fn joined_by(groups: Seq<Group>, values: Seq<Value>, row: int) -> Seq<Group>
+    decreases groups.len(),
+{
+    if groups.len() == 0 {
+        seq![Group { values, rows: seq![row] }]
+    } else if as_keys(groups.last().values) == as_keys(values) {
+        groups.drop_last().push(Group { rows: groups.last().rows.push(row), ..groups.last() })
+    } else {
+        joined_by(groups.drop_last(), values, row).push(groups.last())
+    }
+}
+
+/// With a row in the group of each of its keys.
+pub open spec fn with_row(g: Groups, keys: Seq<RowKey>, row: int) -> Groups
+    decreases keys.len(),
+{
+    if keys.len() == 0 {
+        g
+    } else {
+        let before = with_row(g, keys.drop_last(), row);
+        match keys.last() {
+            None => Groups { alone: before.alone.push(row), ..before },
+            Some(values) => Groups { groups: joined_by(before.groups, values, row), ..before },
+        }
+    }
+}
+
+/// The first `n` rows by key.
+pub open spec fn grouped_by(by: KeyedBy, rows: Table, at: Scope, n: nat) -> Fate<Groups>
+    decreases n,
+{
+    if n == 0 {
+        Ok(Groups { groups: Seq::empty(), alone: Seq::empty() })
+    } else {
+        let i = (n - 1) as nat;
+        match grouped_by(by, rows, at, i) {
+            Err(stop) => Err(stop),
+            Ok(before) => match row_keys(by, at.on(i, rows[i as int].row)) {
+                Err(Stop::Row) => Ok(before),
+                Err(stop) => Err(stop),
+                Ok(keys) => Ok(with_row(before, keys, i as int)),
+            },
+        }
+    }
+}
+
+/// A part of an order.
+pub ghost struct By {
+    /// The term.
+    pub term: Reads,
+    /// Its direction.
+    pub dir: Dir,
+    /// Where a missing value stands.
+    pub missing: Place,
+}
+
+/// What a row is ordered by.
+pub open spec fn place_of(order: Seq<By>, at: Scope) -> Fate<Seq<Key>> {
+    match read_all(order.map_values(|b: By| b.term), at) {
+        Ok(values) => Ok(as_keys(values)),
+        Err(stop) => Err(stop),
+    }
+}
+
+/// Which of two rows comes first, by the parts of the order below `n`: "rows
+/// equal on all of it are **tied**".
+pub open spec fn places(order: Seq<By>, a: Seq<Key>, b: Seq<Key>, n: nat) -> Order
+    decreases n,
+{
+    if n == 0 || n > order.len() {
+        Order::Tied
+    } else {
+        let i = n - 1;
+        let by = order[i];
+        let here = match (a[i] is Missing, b[i] is Missing) {
+            (true, true) => Order::Tied,
+            (true, false) => if by.missing is First {
+                Order::Before
+            } else {
+                Order::After
+            },
+            (false, true) => if by.missing is First {
+                Order::After
+            } else {
+                Order::Before
+            },
+            (false, false) => if by.dir is Desc {
+                turned(keys(a[i], b[i]))
+            } else {
+                keys(a[i], b[i])
+            },
+        };
+        then(places(order, a, b, i as nat), here)
+    }
+}
+
+/// A row, and what it is ordered by.
+pub ghost struct Placed {
+    /// Its number.
+    pub row: int,
+    /// Its place.
+    pub place: Seq<Key>,
+}
+
+/// Some rows of a table in order. "A node that must tell them apart lets the
+/// engine pick one order of them, the same throughout the node": one order of
+/// all rows of the table, at the node's own site.
+pub open spec fn ordered(e: Env, order: Seq<By>, table: Table, rows: Seq<int>, at: Scope) -> Fate<
+    Seq<Placed>,
+> {
+    let picked = in_picked_order(e, table, rows, at);
+    match each_row(
+        picked.len(),
+        |k: int|
+            match place_of(order, at.on(picked[k] as nat, table[picked[k]].row)) {
+                Ok(place) => Ok(seq![Placed { row: picked[k], place }]),
+                Err(stop) => Err(stop),
+            },
+    ) {
+        Ok(found) => Ok(
+            sorted(found, |a: Placed, b: Placed| places(order, a.place, b.place, order.len())),
+        ),
+        Err(stop) => Err(stop),
+    }
+}
+
+/// Some rows of a table in the order the engine picks.
+pub open spec fn in_picked_order(e: Env, table: Table, rows: Seq<int>, at: Scope) -> Seq<int> {
+    picked(e, at.site, table.len()).filter(|i: int| rows.contains(i))
+}
+
+/// The rows for which a predicate is true: "a filter keeps a row when its
+/// predicate is `true`".
+pub open spec fn passing(says: Says, table: Table, rows: Seq<int>, at: Scope) -> Fate<Seq<int>> {
+    each_row(
+        rows.len(),
+        |k: int|
+            match says(at.on(rows[k] as nat, table[rows[k]].row)) {
+                Ok(Truth::True) => Ok(seq![rows[k]]),
+                Ok(_) => Ok(Seq::empty()),
+                Err(stop) => Err(stop),
+            },
+    )
+}
+
+/// The numbers of all rows of a table.
+pub open spec fn all_rows(table: Table) -> Seq<int> {
+    Seq::new(table.len(), |i: int| i)
+}
+
+/// The rows with these numbers.
+pub open spec fn those(table: Table, rows: Seq<int>) -> Table {
+    rows.map_values(|i: int| table[i])
+}
+
+/// How far `b` is from `a`, as a fraction, when both are times, durations or
+/// numbers.
+pub open spec fn distance(a: Value, b: Value) -> Option<(int, int)> {
+    let ((n, d), (m, e)) = (fraction(one(a)), fraction(one(b)));
+    match (one(a), one(b)) {
+        (Value::Time(_), Value::Time(_)) => Some((m - n, 1)),
+        (Value::Duration(_), Value::Duration(_)) => Some((m - n, 1)),
+        (Value::Int(_) | Value::Real(_), Value::Int(_) | Value::Real(_)) => Some(
+            (m * d - n * e, d * e),
+        ),
+        _ => None,
+    }
+}
+
+/// A distance without its sign.
+pub open spec fn size(away: (int, int)) -> (int, int) {
+    if away.0 < 0 {
+        (-away.0, away.1)
+    } else {
+        away
+    }
+}
+
+/// How a distance stands to a limit.
+pub open spec fn against(away: (int, int), limit: Value) -> Order {
+    let (n, d) = fraction(one(limit));
+    numbers(away.0 * d, n * away.1)
+}
+
+/// Whether a distance is past a limit: "`edge` says what a distance equal to
+/// the limit does".
+pub open spec fn past(away: (int, int), limit: Value, edge: Option<Edge>) -> bool {
+    match against(size(away), limit) {
+        Order::Before => false,
+        Order::Tied => edge == Some(Edge::Splits),
+        Order::After => true,
+    }
+}
+
+/// Whether the first end of a window belongs to it.
+pub open spec fn first_in(edges: Edges) -> bool {
+    edges is Closed || edges is RightOpen
+}
+
+/// Whether the last does.
+pub open spec fn last_in(edges: Edges) -> bool {
+    edges is Closed || edges is LeftOpen
+}
+
+/// The row with the columns the terms give, all read in one scope: "every term
+/// reads the input row".
+pub open spec fn set(row: Record, sets: Sets, at: Scope) -> Fate<Record> {
+    match read_all(sets.map_values(|s: (Text, Reads)| s.1), at) {
+        Ok(values) => Ok(over(row, Seq::new(sets.len(), |i: int| (sets[i].0, values[i])))),
+        Err(stop) => Err(stop),
+    }
+}
+
+} // verus!

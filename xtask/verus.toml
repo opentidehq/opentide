@@ -130,6 +130,9 @@ verified = [
   # The shared ghost specs and lemmas (UTF-8 and UTF-16 over `Seq`, splices,
   # sorted disjoint spans, characters of UTF-8 bytes) the other proofs use.
   "opentide-spec",
+  # What a detection query means (specs/mir.md, RFC 0045 section 9): every
+  # definition ends, for every module, trace and environment (#4515).
+  "opentide-semantics",
   # `yara`, `text`: the escapers and templates that write what goes to
   # tenants (#2606); `node`, `node::locate`: YAML lines, spans and marks as
   # byte offsets (#2612); the crate root: byte offsets to LSP positions and
@@ -799,7 +802,6 @@ baseline = [
   "crates/opentide-parse/src/debug.rs",
   "crates/opentide-parse/src/lib.rs",
   "crates/opentide-parse/src/memo.rs",
-  "crates/opentide-parse/src/parser.rs",
   "crates/opentide-schema/src/configuration/backtest.rs",
   "crates/opentide-schema/src/configuration/bundled.rs",
   "crates/opentide-schema/src/configuration/checks.rs",
