@@ -57,14 +57,25 @@ A (rule, platform, tenant) is **stale** when the record in `.opentide/states/exc
 | `--rearm` | Deploy every stale target, as the next `RELEASE` deploy would: a narrowed deploy from the checkout's tip. It never creates, deletes or promotes a rule. A rule or tenant it cannot bring up to date is `left` or `failed` |
 | `--allow-bulk` | With `--rearm`, deploy more rules than [`max_changed_rules`](../usage/configuration.md) allows. For the first run after an upgrade, when no record exists yet. Without `--rearm` it is a usage error |
 | `--remove-expired` | Delete the expired entries from the rule files and from `exclusions.toml`, leaving the rest of each file as written. It commits nothing |
+| `--forget <platform>/<tenant>/<rule uuid>` | Drop from the record the expired entries of a target that no `RELEASE` deploy reaches, [once you removed them on the tenant](#a-target-no-deploy-reaches). It changes the record only, never a tenant. Repeatable |
 | `--format` | `text` (the default), `markdown` or `json`, as `drift` |
 | `--output` | Write the report to a file |
 
-Without `--rearm` and `--remove-expired` the command only reports, and reads no tenant.
+Without `--rearm`, `--remove-expired` and `--forget` the command only reports, and reads no tenant.
+
+### A target no deploy reaches
+
+A target is `left` when the record holds an expired entry that no `RELEASE` deploy reaches: the rule is now `STAGING` or deleted from the repository, or no longer names the tenant. The job cannot change that tenant, so it reports the target every night. To clear it:
+
+1. Remove the exclusion from the rule on the tenant, by hand.
+2. On a branch, run `opentide exclusions hygiene --forget "<platform>/<tenant>/<rule uuid>"`, as the report's line for the target gives it. It drops the expired entries of that target from `.opentide/states/exclusions/<rule uuid>.json`, and removes the file when nothing is left.
+3. Commit the record and merge it.
+
+A target a deploy does reach is refused (exit `2`): `--rearm` brings it up to date.
 
 ### The report
 
-`targets` lists each stale (rule, platform, tenant) with its `differences` (`added`, `removed`, `changed`) and its `result`: `stale` (not deployed, without `--rearm`), `rearmed`, `failed` (with the `error`) or `left`. `expiring` (entries within `warn_before`), `over_lifetime` (further away than `max_lifetime` allows) and `expired` are grouped by `owner`. `open_issue` says whether anything needs a person. `removed` lists the entries `--remove-expired` took out, by file.
+`targets` lists each stale (rule, platform, tenant) with its `differences` (`added`, `removed`, `changed`) and its `result`: `stale` (not deployed, without `--rearm`), `rearmed`, `failed` (with the `error`) or `left`. `expiring` (entries within `warn_before`), `over_lifetime` (further away than `max_lifetime` allows) and `expired` are grouped by `owner`. `open_issue` says whether anything needs a person. `removed` lists the entries `--remove-expired` took out, by file, and `forgotten` those `--forget` dropped, by target.
 
 ### The clean-up branch
 

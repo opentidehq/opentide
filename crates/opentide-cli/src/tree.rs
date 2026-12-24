@@ -917,7 +917,7 @@ pub enum ExclusionsCommand {
     #[command(
         name = "hygiene",
         about = "Find expired exclusions, re-arm the tenants and clean up the files",
-        long_about = "Find expired exclusions, re-arm the tenants and clean up the files\n\nCompares the record of applied exclusions with the entries that apply today,\nand reports the stale rules and tenants, and the entries near or past their\nexpires. --rearm deploys each stale rule to its tenant in the RELEASE\nstrategy; it creates, deletes and promotes nothing. --remove-expired deletes\nthe expired entries from the rule files and exclusions.toml. Without both it\nwrites nothing. Exits 1 when a target is stale or could not be re-armed, and\n2 when it could not judge.",
+        long_about = "Find expired exclusions, re-arm the tenants and clean up the files\n\nCompares the record of applied exclusions with the entries that apply today,\nand reports the stale rules and tenants, and the entries near or past their\nexpires. --rearm deploys each stale rule to its tenant in the RELEASE\nstrategy; it creates, deletes and promotes nothing. --remove-expired deletes\nthe expired entries from the rule files and exclusions.toml. --forget drops\nfrom the record a target no deploy reaches, after a person removed the\nexclusion on the tenant. Without these it writes nothing. Exits 1 when a target is stale or could not be re-armed, and\n2 when it could not judge.",
         after_help = "Examples:\n  $ opentide exclusions hygiene\n  $ opentide --json exclusions hygiene --rearm --format markdown --output exclusions.md\n  $ opentide exclusions hygiene --remove-expired"
     )]
     Hygiene(ExclusionsHygieneArgs),
@@ -1007,6 +1007,12 @@ pub struct ExclusionsHygieneArgs {
         help = "Delete the expired entries from the rule files and exclusions.toml"
     )]
     pub remove_expired: bool,
+    #[arg(
+        long = "forget",
+        help = "Drop from the record the expired entries of a target no deploy reaches, once removed on the tenant (<platform>/<tenant>/<rule uuid>; repeatable)",
+        value_name = "TARGET"
+    )]
+    pub forget: Vec<String>,
     #[arg(
         long = "format",
         help = "Report format: text, markdown (an issue's body) or json (the report alone)",

@@ -68,6 +68,10 @@ pub struct Args {
     pub allow_bulk: bool,
     /// `--remove-expired`: delete the expired entries from the files.
     pub remove_expired: bool,
+    /// `--forget <platform>/<tenant>/<rule uuid>`: drop from the record the
+    /// expired entries of a target no deploy reaches, once a person removed
+    /// them on the tenant.
+    pub forget: Vec<String>,
     /// `--format`: `text` (default), `markdown` or `json` (the report alone).
     pub format: Option<String>,
     /// `--output`: where `--format`'s report is written instead of stdout.
@@ -140,6 +144,9 @@ struct Target {
     result: Outcome,
     differences: Vec<(String, hygiene::Change)>,
     error: Option<String>,
+    /// Whether no `RELEASE` deploy can reach it, so `--forget` is how it
+    /// clears.
+    forgettable: bool,
 }
 
 impl Target {
@@ -186,6 +193,8 @@ struct Findings {
     warned: hygiene::Warned,
     /// `--remove-expired`: the entries removed, by file.
     removed: Option<Vec<(String, Vec<String>)>>,
+    /// `--forget`: the entries dropped from the records, by target.
+    forgotten: Vec<(String, Vec<String>)>,
 }
 
 impl Findings {
@@ -357,6 +366,7 @@ fn unreached(
     records: &BTreeMap<String, Record>,
     platforms: &[String],
     reached: &BTreeSet<(String, String, String)>,
+    unjudged: &BTreeSet<(String, String)>,
     names: &BTreeMap<&str, &str>,
 ) -> Vec<Target> {
     let today = owned.today;
@@ -389,6 +399,19 @@ fn unreached(
                 if differences.is_empty() {
                     continue;
                 }
+                // A rule whose tenants could not be worked out may still be
+                // one a deploy reaches: nothing of it is to forget.
+                let forgettable = !unjudged.contains(&(platform.clone(), uuid.clone()));
+                let mut error = "no RELEASE deploy reaches it: the rule is not one a RELEASE run \
+                                 sends to this tenant. Remove the exclusion there by hand"
+                    .to_owned();
+                if forgettable {
+                    error.push_str(&format!(
+                        ", then run opentide exclusions hygiene --forget \
+                         \"{platform}/{}/{uuid}\" and commit the record",
+                        tenant.name
+                    ));
+                }
                 targets.push(Target {
                     platform: platform.clone(),
                     tenant: tenant.name,
@@ -396,16 +419,95 @@ fn unreached(
                     rule: names.get(uuid.as_str()).copied().unwrap_or(uuid).to_owned(),
                     result: Outcome::Left,
                     differences,
-                    error: Some(
-                        "no RELEASE deploy reaches it: the rule is not one a RELEASE run sends to \
-                         this tenant. Remove the exclusion there by hand"
-                            .to_owned(),
-                    ),
+                    error: Some(error),
+                    forgettable,
                 });
             }
         }
     }
     targets
+}
+
+/// Drops from the records the expired entries of each target `named`
+/// (`<platform>/<tenant>/<rule uuid>`), which must be one of `findings` that no
+/// deploy reaches: a record a deploy can still correct is the deploy's to
+/// write. Every name is checked before any record is written.
+fn forget(
+    named: &[String],
+    root: &Path,
+    records: &BTreeMap<String, Record>,
+    findings: &mut Findings,
+) -> Result<(), Box<Report>> {
+    let mut chosen = BTreeSet::new();
+    for name in named {
+        let parts = name.split_once('/').and_then(|(platform, rest)| {
+            let (tenant, uuid) = rest.rsplit_once('/')?;
+            Some((platform, tenant, uuid))
+        });
+        let at = parts.and_then(|(platform, tenant, uuid)| {
+            findings.targets.iter().position(|target| {
+                target.forgettable
+                    && target.platform == platform
+                    && target.tenant == tenant
+                    && target.uuid == uuid
+            })
+        });
+        let Some(at) = at else {
+            return Err(Box::new(Report::usage(
+                COMMAND,
+                format!(
+                    "--forget {name}: not a target that holds an expired exclusion no RELEASE \
+                     deploy reaches. Give <platform>/<tenant>/<rule uuid> as the report names one"
+                ),
+                "usage_invalid_value",
+                "--forget",
+                Some(name),
+                &[],
+            )));
+        };
+        chosen.insert(at);
+    }
+    for &at in &chosen {
+        let target = &findings.targets[at];
+        let Some(record) = records.get(&target.uuid) else {
+            continue;
+        };
+        let expired = |entry: &Applied| {
+            target
+                .differences
+                .iter()
+                .any(|(name, _)| *name == entry.name)
+        };
+        let kept = record
+            .get(&target.platform, &target.tenant)
+            .iter()
+            .filter(|entry| !expired(entry))
+            .cloned()
+            .collect();
+        opentide_workspace::state::exclusions::write(
+            &opentide_workspace::fs::OsFs,
+            root,
+            &target.uuid,
+            &target.platform,
+            &target.tenant,
+            kept,
+        )
+        .map_err(|error| refused(COMMAND, "command_failed", error.to_string()))?;
+        findings.forgotten.push((
+            format!("{}/{}/{}", target.platform, target.tenant, target.uuid),
+            target
+                .differences
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect(),
+        ));
+    }
+    let mut at = 0;
+    findings.targets.retain(|_| {
+        at += 1;
+        !chosen.contains(&(at - 1))
+    });
+    Ok(())
 }
 
 /// How what `tenant` holds differs from what applies to it today, or why the
@@ -448,6 +550,7 @@ fn stale(
     let today = owned.today;
     let mut targets = Vec::new();
     let mut reached: BTreeSet<(String, String, String)> = BTreeSet::new();
+    let mut unjudged: BTreeSet<(String, String)> = BTreeSet::new();
     let platforms = plan::enabled_with(&owned.config, &crate::plugins::plugin_ids());
     for platform in &platforms {
         let Some(id) = PlatformId::parse(platform) else {
@@ -479,6 +582,7 @@ fn stale(
             let batches = match batches {
                 Ok(batches) => batches,
                 Err(error) => {
+                    unjudged.insert((platform.clone(), uuid.clone()));
                     warnings.push(format!(
                         "{}: its exclusions were not judged: {error}",
                         rule.name
@@ -507,11 +611,12 @@ fn stale(
                     result: Outcome::Stale,
                     differences,
                     error,
+                    forgettable: false,
                 });
             }
         }
     }
-    targets.extend(unreached(owned, records, &platforms, &reached, &names));
+    targets.extend(unreached(owned, records, &platforms, &reached, &unjudged, &names));
     targets.sort_by_key(Target::key);
     targets
 }
@@ -798,7 +903,9 @@ fn judged(args: &Args, cx: &Context<'_>, registry: &Registry) -> Result<Report, 
             owned.config.exclusions.settings,
         ),
         removed: None,
+        forgotten: Vec::new(),
     };
+    forget(&args.forget, workspace.root(), &records, &mut findings)?;
     if args.rearm {
         rearm(args, cx, registry, &mut findings.targets, &mut warnings)?;
     }
@@ -899,6 +1006,23 @@ fn data(args: &Args, findings: &Findings) -> Vec<(String, Json)> {
         ("expired".to_owned(), owners_json(&findings.warned.expired)),
         ("open_issue".to_owned(), Json::from(findings.open_issue())),
     ];
+    if !findings.forgotten.is_empty() {
+        data.push((
+            "forgotten".to_owned(),
+            Json::Array(
+                findings
+                    .forgotten
+                    .iter()
+                    .map(|(target, names)| {
+                        Json::object([
+                            ("target", Json::str(target)),
+                            ("names", Json::Array(names.iter().map(Json::str).collect())),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ));
+    }
     if let Some(removed) = &findings.removed {
         data.push((
             "removed".to_owned(),
@@ -979,6 +1103,19 @@ fn sections(findings: &Findings, mark: fn(&str) -> String) -> Vec<(String, Vec<S
                     .collect(),
             ));
         }
+    }
+    if !findings.forgotten.is_empty() {
+        out.push((
+            "Forgotten".to_owned(),
+            findings
+                .forgotten
+                .iter()
+                .map(|(target, names)| {
+                    let names = names.iter().map(|n| mark(n)).collect::<Vec<_>>().join(", ");
+                    format!("{}: {names}", mark(target))
+                })
+                .collect(),
+        ));
     }
     if let Some(removed) = &findings.removed {
         out.push((

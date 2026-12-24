@@ -176,6 +176,7 @@ impl Run<'_> {
                 rearm: args.rearm,
                 allow_bulk: args.allow_bulk,
                 remove_expired: args.remove_expired,
+                forget: args.forget.clone(),
                 format: args.format.clone(),
                 output: args.output.clone(),
             },

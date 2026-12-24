@@ -412,6 +412,78 @@ fn an_expired_entry_on_a_rule_no_release_run_reaches_is_left() {
         vec![row("One", "left", &["scanner expired"])]
     );
     assert!(sent.lock().unwrap().is_empty());
+    let tenant = data(&report, "targets").as_array().unwrap()[0]
+        .get("tenant")
+        .and_then(Json::as_str)
+        .unwrap()
+        .to_owned();
+    let named = format!("sentinel/{tenant}/{ONE}");
+    let error = data(&report, "targets").as_array().unwrap()[0]
+        .get("error")
+        .and_then(Json::as_str)
+        .unwrap();
+    assert!(error.contains(&format!("--forget \"{named}\"")), "{error}");
+
+    // A name that is no such target writes nothing, a good one beside it
+    // included.
+    let before = record(ws.path(), ONE);
+    let forget = |names: &[&str]| Args {
+        forget: names.iter().map(|name| (*name).to_owned()).collect(),
+        ..rearm()
+    };
+    let other = format!("sentinel/nobody/{ONE}");
+    let refused = hygiene(ws.path(), &forget(&[&named, &other]), scripted().0);
+    assert_eq!(outcome(&refused), status("error", ExitCode::Usage));
+    assert_eq!(record(ws.path(), ONE), before);
+
+    // The person removed it on the tenant: the record lets it go, and the
+    // next run has nothing left.
+    let forgot = hygiene(ws.path(), &forget(&[&named]), scripted().0);
+    assert_eq!(outcome(&forgot), status("passed", ExitCode::Success));
+    assert!(targets(&forgot).is_empty());
+    assert_eq!(
+        data(&forgot, "forgotten").as_array().unwrap()[0]
+            .get("target")
+            .and_then(Json::as_str),
+        Some(named.as_str())
+    );
+    let (platform, sent) = scripted();
+    let after = hygiene(ws.path(), &rearm(), platform);
+    assert_eq!(outcome(&after), status("passed", ExitCode::Success));
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+/// A record a deploy still corrects is the deploy's to write.
+#[test]
+fn a_target_a_deploy_reaches_is_not_forgotten() {
+    let ws = workspace();
+    let (platform, _) = scripted();
+    hygiene(ws.path(), &rearm(), platform);
+    let path = ws.path().join("objects/rules/one.yaml");
+    let text = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("2027-01-10", "2026-12-20");
+    std::fs::write(&path, text).unwrap();
+    let recorded = record(ws.path(), ONE).replace("2027-01-10", "2026-12-20");
+    std::fs::write(
+        ws.path()
+            .join(format!(".opentide/states/exclusions/{ONE}.json")),
+        &recorded,
+    )
+    .unwrap();
+    let stale = hygiene(ws.path(), &Args::default(), scripted().0);
+    let tenant = data(&stale, "targets").as_array().unwrap()[0]
+        .get("tenant")
+        .and_then(Json::as_str)
+        .unwrap()
+        .to_owned();
+    let args = Args {
+        forget: vec![format!("sentinel/{tenant}/{ONE}")],
+        ..Args::default()
+    };
+    let report = hygiene(ws.path(), &args, scripted().0);
+    assert_eq!(outcome(&report), status("error", ExitCode::Usage));
+    assert_eq!(record(ws.path(), ONE), recorded);
 }
 
 #[test]
