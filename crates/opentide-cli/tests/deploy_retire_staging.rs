@@ -378,6 +378,26 @@ fn a_rule_the_tip_deploys_on_a_release_tenant_is_left() {
     assert!(!record.exists());
 }
 
+/// #4645: a rule the tip only deletes is not one production deploys, so a
+/// closed change's copy of it is deleted, not left enabled with nothing
+/// naming it.
+#[test]
+fn a_copy_of_a_rule_the_tip_retires_is_deleted_on_a_release_tenant() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace(
+        "[\"PREVIEW\", \"RELEASE\"]",
+        &gz.server.uri(),
+        &[(UUID, "REMOVED")],
+    );
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(gz.calls(), ["getCustomRulesList", "deleteCustomRule"]);
+    let retired = entries(&report, "staging_retired");
+    assert_eq!(field(&retired[0], "outcome"), "deleted");
+    assert!(!record.exists());
+}
+
 /// An id another record binds is not this record's: left and forgotten,
 /// never deleted; the other record keeps it.
 #[test]

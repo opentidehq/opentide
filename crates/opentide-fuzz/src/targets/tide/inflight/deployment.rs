@@ -108,6 +108,7 @@ impl Answers {
                 ProductionCopy::SysdigRule { name, tuning } => {
                     self.deploys(platform, tenant, TipCopy::SysdigRule { name, tuning })
                 }
+                ProductionCopy::Rule => self.targets(platform, tenant),
             },
         )
     }
@@ -336,6 +337,13 @@ fn fate(
         } else {
             "Duplicate"
         }
+    } else if shards.is_none() && answers.targets(platform, tenant) == Some(false) {
+        // Production never had the rule (deployment-state 1.47).
+        if left_to_open(before, (platform, tenant), marked, answers) {
+            "Kept"
+        } else {
+            "Duplicate"
+        }
     } else if shards.is_none() {
         "Moved"
     } else if shards == Some(id) {
@@ -358,9 +366,10 @@ fn fate(
     }
 }
 
-/// Whether a merged binding of another id than the shard's stays with the
-/// changes that did not merge: production does not deploy it
-/// (deployment-state 1.42).
+/// Whether a merged binding of another id than the shard's, or of a place the
+/// shard does not bind, stays with the changes that did not merge: production
+/// does not deploy it (deployment-state 1.42), or does not have the rule
+/// (1.47).
 fn left_to_open(
     before: (&DeploymentRecord, &Shard),
     (platform, tenant): (&str, &str),
@@ -368,9 +377,13 @@ fn left_to_open(
     answers: &Answers,
 ) -> bool {
     let shards = before.1.get(platform, tenant);
-    shards.is_some()
+    let not_productions = if shards.is_none() {
+        answers.targets(platform, tenant)
+    } else {
+        productions(before.0, platform, tenant, answers)
+    } == Some(false);
+    not_productions
         && shards != before.0.get(platform, tenant)
-        && productions(before.0, platform, tenant, answers) == Some(false)
         && marked.list.iter().any(|change| !change.merged)
 }
 

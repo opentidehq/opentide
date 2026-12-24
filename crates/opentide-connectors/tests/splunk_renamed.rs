@@ -560,7 +560,7 @@ fn a_run_that_leaves_production_deletes_no_earlier_name() {
 fn a_preview_tenants_cleanup_deletes_only_the_name_it_is_given() {
     let fake = holding(&[("Old name", A), ("Stray", A)]);
     let only = RenameCleanup::Only {
-        name: Some("Old name".to_owned()),
+        names: vec!["Old name".to_owned()],
     };
     let done = send_outcomes(&fake, &[cleaning("New name", A, only)]);
     assert_eq!(
@@ -574,7 +574,7 @@ fn a_preview_tenants_cleanup_deletes_only_the_name_it_is_given() {
     // The deleted name is not kept (#4594).
     assert_eq!(kept(&done[0]), ["Stray"]);
     assert_eq!(names(&fake), ["New name", "Stray"]);
-    let none = RenameCleanup::Only { name: None };
+    let none = RenameCleanup::Only { names: Vec::new() };
     let done = send_outcomes(&fake, &[cleaning("Newer name", A, none)]);
     assert_eq!(done[0].as_ref().unwrap().warnings.len(), 2);
     assert!(

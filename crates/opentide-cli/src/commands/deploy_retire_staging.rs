@@ -1283,7 +1283,7 @@ fn rules_of(workspace: &Workspace) -> Result<Vec<Rule>, String> {
 /// of the strategies *run*: it holds the rule with a block for the platform
 /// whose status maps to a strategy such a run routes to that tenant
 /// (`[RELEASE]`: the tip deploys it there; `[PREVIEW]`: it still targets a
-/// `PREVIEW`-only tenant).
+/// `PREVIEW`-only tenant). A rule whose status deletes it is not deployed.
 ///
 /// # Errors
 ///
@@ -1305,6 +1305,10 @@ fn tip_routes(
             .statuses
             .strategy(&status)
             .map_err(|_| format!("the {platform} status {status:?} maps to no strategy"))?;
+        // Production deletes it: a copy is not the one it deploys (#4645).
+        if strategy == StatusStrategy::Deletion {
+            continue;
+        }
         let tables = opentide_compile::plan::tenants(compile.config, &PlatformKey::new(platform));
         let routed: Vec<_> = tables
             .iter()

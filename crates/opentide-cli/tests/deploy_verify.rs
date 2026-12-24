@@ -277,8 +277,18 @@ fn deploy_interrupted(
     registry: &Registry,
     interrupted: &(dyn Fn() -> bool + Sync),
 ) -> (Sent, String) {
-    let buffer = Buffer::default();
     let env = Env::from_pairs(Vec::<(String, String)>::new());
+    deploy_in(ws, args, registry, &env, interrupted)
+}
+
+fn deploy_in(
+    ws: &Path,
+    args: &Args,
+    registry: &Registry,
+    env: &Env,
+    interrupted: &(dyn Fn() -> bool + Sync),
+) -> (Sent, String) {
+    let buffer = Buffer::default();
     let lines = Lines {
         sink: Arc::new(Mutex::new(buffer.clone())),
         console: Console {
@@ -295,7 +305,7 @@ fn deploy_interrupted(
         args,
         &Context {
             repo: Some(ws.to_str().unwrap()),
-            env: &env,
+            env,
             cwd: ws,
             proxy: None,
             interrupted,
@@ -807,6 +817,54 @@ fn a_delete_is_verified_absent_under_the_id_state_held_before_the_run() {
     let (sent, text) = deploy(ws.path(), &args("sentinel_one"), &registry);
     assert_eq!(rows_verified(&sent), [Some(true)], "{text}");
     assert_eq!(stand.reads.lock().unwrap().len(), 1);
+}
+
+/// #4647: a pull request's run keeps a rule's id in the inflight id record,
+/// not in the shard, and its rules are read back under that id.
+#[test]
+fn a_pull_requests_rule_is_verified_under_the_id_its_record_holds() {
+    const S1_SETUP: &str =
+        "url = \"https://s1.invalid\"\naccount_id = 1001\napi_token = \"token\"\n";
+    let block = "  sentinel_one:\n    status: STAGING\n    condition:\n      type: Single Event\n      \
+                 single_event:\n        query: src.process.name = 'cmd.exe'\n    response:\n      \
+                 treat_as_threat: Malicious\n      network_quarantine: false\n";
+    let ws = workspace("sentinel_one", S1_SETUP, &[("a.yaml", "Staged", A, block)]);
+    let records = ws.path().join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&records).unwrap();
+    std::fs::write(
+        records.join(format!("{A}.json")),
+        format!(
+            "{{\"changes\": {{\"sentinel_one\": {{\"lab\": [{{\"number\": 41, \"platform\": \
+             \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+             \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \"{A}\", \
+             \"platforms\": {{\"sentinel_one\": {{\"lab\": \"4242\"}}}}, \"schema\": \
+             \"inflight.deployment::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    let event = ws.path().join("event.json");
+    std::fs::write(
+        &event,
+        "{\"pull_request\": {\"number\": 41, \"html_url\": \"https://github.com/o/r/pull/41\"}}",
+    )
+    .unwrap();
+    let env = Env::from_pairs([
+        ("GITHUB_ACTIONS", "true"),
+        ("GITHUB_EVENT_NAME", "pull_request"),
+        ("GITHUB_EVENT_PATH", event.to_str().unwrap()),
+    ]);
+    let (registry, stand) = registry(Stand::new("sentinel_one", true));
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        ..args("sentinel_one")
+    };
+    let (sent, text) = deploy_in(ws.path(), &args, &registry, &env, &|| false);
+    assert_eq!(rows_verified(&sent), [Some(true)], "{text}");
+    assert_eq!(
+        *stand.reads.lock().unwrap(),
+        [("4242".to_owned(), false)],
+        "{text}"
+    );
 }
 
 fn rows_verified(sent: &Sent) -> Vec<Option<bool>> {

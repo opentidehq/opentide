@@ -2804,23 +2804,26 @@ fn cbc_release_workspace(url: &str, status: &str) -> tempfile::TempDir {
 }
 
 /// On a tenant that accepts RELEASE, a rule the tip deploys there is
-/// production's: left, with nothing sent. One the tip holds at a status
-/// RELEASE does not deploy is the staging copy's: deleted.
+/// production's: left, with nothing sent. So is one the
+/// tip has still to promote: the push that merged it may have failed (#4643).
+/// One the tip retires is the staging copy's: deleted (#4645).
 #[test]
 fn carbon_black_leaves_a_rule_the_tip_deploys_on_a_release_tenant() {
     let env = [("CBC_TOKEN".to_owned(), "token".to_owned())];
     let org = carbon_black_holding(&[UUID], ResponseTemplate::new(204));
-    let ws = cbc_release_workspace(&org.server.uri(), "PRODUCTION");
-    let record = write_record(ws.path(), "carbon_black_cloud", UUID);
-    let report = retire(ws.path(), &env);
-    assert_left_because(&report, UUID, &record, "deployed by the default branch");
-    let retired = entries(&report, "staging_retired");
-    assert_eq!(
-        field(&retired[0], "reason"),
-        "deployed by the default branch"
-    );
-    assert!(org.calls().is_empty(), "{:?}", org.calls());
-    let ws = cbc_release_workspace(&org.server.uri(), "STAGING");
+    for status in ["PRODUCTION", "STAGING"] {
+        let ws = cbc_release_workspace(&org.server.uri(), status);
+        let record = write_record(ws.path(), "carbon_black_cloud", UUID);
+        let report = retire(ws.path(), &env);
+        assert_left_because(&report, UUID, &record, "deployed by the default branch");
+        let retired = entries(&report, "staging_retired");
+        assert_eq!(
+            field(&retired[0], "reason"),
+            "deployed by the default branch"
+        );
+        assert!(org.calls().is_empty(), "{:?}", org.calls());
+    }
+    let ws = cbc_release_workspace(&org.server.uri(), "REMOVED");
     let record = write_record(ws.path(), "carbon_black_cloud", UUID);
     let report = retire(ws.path(), &env);
     assert_deleted(&report, UUID, &record);

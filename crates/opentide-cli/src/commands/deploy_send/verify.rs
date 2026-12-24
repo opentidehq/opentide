@@ -365,6 +365,12 @@ impl<'a> Tenants<'a> {
         let root = v.workspace.root();
         let before = v.before;
         let addressed = &self.addressed;
+        // The ids the run went by: a pull or merge request run's are in the
+        // inflight id record (#4647).
+        let records =
+            super::records_inflight(root, v.runs, v.args.persist_state_externally, v.cx.env);
+        let recorded =
+            |rule: &Expected| drift::seen_remote_id(root, rule, records).unwrap_or_default();
         let id_of = |rule: &Expected| -> Option<String> {
             // A Sigma rule is at its uuid, whatever id a YARA file of the rule left.
             let sigma = rule.platform == opentide_compile::harfanglab::PLATFORM
@@ -384,9 +390,9 @@ impl<'a> Tenants<'a> {
                     .get(&key)
                     .or_else(|| before.get(&key))
                     .cloned()
-                    .or_else(|| drift::remote_id(root, rule))
+                    .or_else(|| recorded(rule))
             } else {
-                drift::remote_id(root, rule)
+                recorded(rule)
             }
         };
         drift::read_tenant(
@@ -394,7 +400,7 @@ impl<'a> Tenants<'a> {
             &Reads {
                 auditor,
                 root,
-                records: false,
+                records,
                 host,
                 shards: None,
                 versions: &self.versions,

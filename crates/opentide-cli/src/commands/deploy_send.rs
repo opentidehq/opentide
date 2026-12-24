@@ -537,10 +537,20 @@ pub(crate) fn fold_before_planning(
         }
         read.ok()
     };
+    // A rule its pull request took back before the merge has no file here: its
+    // copy is not production's to keep (#4644). One that may be in a file that
+    // does not read is taken for production's.
+    let has_rule = |uuid: &str, at: (&str, &str)| {
+        let rules = rules.get_or_init(|| derived::workspace_rules(workspace));
+        derived::unread_rule(workspace, rules, uuid)
+            .is_none()
+            .then(|| routes::selects(&compile_cx, rules, uuid, at))
+    };
     let production_deploys =
         |uuid: &str, platform: &str, tenant: &str, copy: ProductionCopy<'_>| match copy {
             ProductionCopy::Address(address) => Some(derives(platform, tenant, address)),
             ProductionCopy::SysdigRule { name, tuning } => names(uuid, tenant, (name, tuning)),
+            ProductionCopy::Rule => has_rule(uuid, (platform, tenant)),
         };
     fold::fold_records(
         fs,

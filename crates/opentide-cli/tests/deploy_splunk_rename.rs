@@ -71,6 +71,12 @@ type Settings = BTreeMap<String, String>;
 struct Held {
     saved: BTreeMap<String, Settings>,
     seen: Vec<String>,
+    /// Whether a delete is refused.
+    keeps: bool,
+    /// Whether an update that turns the schedule on is refused.
+    refuses_schedule: bool,
+    /// Whether a create is refused.
+    refuses_create: bool,
 }
 
 fn escaped(text: &str) -> String {
@@ -210,11 +216,15 @@ impl Stand {
                 Some(found) => (200, feed(&[found])),
                 None => (404, not_found(name)),
             },
+            ("POST", "") if held.refuses_create => (403, Vec::new()),
             ("POST", "") => {
                 let name = form.get("name").cloned().unwrap_or_default();
                 let settings = form.into_iter().filter(|(key, _)| key != "name").collect();
                 held.saved.insert(name.clone(), settings);
                 (201, feed(&[held.saved.get_key_value(&name).unwrap()]))
+            }
+            ("POST", _) if held.refuses_schedule && form.contains_key("is_scheduled") => {
+                (403, Vec::new())
             }
             ("POST", name) => {
                 let name = name.strip_suffix("/acl").unwrap_or(name).to_owned();
@@ -224,6 +234,7 @@ impl Stand {
                 settings.extend(form.into_iter().filter(|(key, _)| key != "name"));
                 (200, feed(&[held.saved.get_key_value(&name).unwrap()]))
             }
+            ("DELETE", _) if held.keeps => (500, Vec::new()),
             ("DELETE", name) => match held.saved.remove(name) {
                 Some(_) => (200, feed(&[])),
                 None => (404, not_found(name)),
@@ -542,6 +553,41 @@ fn a_pull_request_rename_deletes_its_own_staging_copy_on_a_preview_tenant() {
     );
 }
 
+/// #4646: Splunk writes the new name and refuses the delete of the old one.
+/// The rule fails, and the record says all the same what is on the tenant:
+/// it binds the new name, and lists the old one for the cleanup. The next run
+/// of the pull request deletes the old one itself.
+#[test]
+fn a_rename_whose_old_copy_is_not_deleted_records_the_new_one() {
+    let ws = workspace("[\"PREVIEW\"]");
+    bound_in_record(ws.path(), &[41]);
+    let stand = Stand::holding(&[(OLD, marked())]);
+    stand.0.lock().unwrap().keeps = true;
+    let (code, document, err) = deploy(&stand, ws.path(), &["PREVIEW"], PR_41);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    assert_eq!(row(&document), "failed", "{}", document.to_compact());
+    assert!(
+        document
+            .to_compact()
+            .contains("splunk_renamed_search_not_deleted"),
+        "{}",
+        document.to_compact()
+    );
+    assert_eq!(stand.names(), [OLD, NEW], "{err}");
+    let held: serde_json::Value = serde_json::from_str(&record(ws.path())).unwrap();
+    assert_eq!(held["platforms"]["splunk"]["lab"], NEW, "{held}");
+    assert_eq!(
+        held["duplicates"]["splunk"]["lab"],
+        serde_json::json!([OLD]),
+        "{held}"
+    );
+    stand.0.lock().unwrap().keeps = false;
+    let (code, document, err) = deploy(&stand, ws.path(), &["PREVIEW"], PR_41);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(stand.names(), [NEW], "{err}");
+    assert!(!err.contains("splunk_renamed_search_kept"), "{err}");
+}
+
 /// The cleanup production keeps doing (#1657): a push of the merged rename
 /// deletes the saved search under the old name.
 #[test]
@@ -559,6 +605,32 @@ fn a_push_rename_deletes_the_old_saved_search() {
         err.contains("\"event\":\"splunk_renamed_search_deleted\""),
         "{err}"
     );
+}
+
+/// #4646: a saved search is written in several requests. The one that creates
+/// it is accepted and the one that turns its schedule on refused: the rule
+/// fails, and the record names the saved search the tenant holds. A failure
+/// before anything is written records nothing.
+#[test]
+fn a_saved_search_written_in_part_is_recorded() {
+    for (refuses_schedule, bound) in [
+        (true, serde_json::json!(NEW)),
+        (false, serde_json::Value::Null),
+    ] {
+        let ws = workspace("[\"PREVIEW\"]");
+        let stand = Stand::default();
+        {
+            let mut held = stand.0.lock().unwrap();
+            held.refuses_schedule = refuses_schedule;
+            held.refuses_create = !refuses_schedule;
+        }
+        let (code, document, err) = deploy(&stand, ws.path(), &["PREVIEW"], PR_41);
+        assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+        assert_eq!(row(&document), "failed", "{}", document.to_compact());
+        assert_eq!(stand.names().len(), usize::from(refuses_schedule), "{err}");
+        let held: serde_json::Value = serde_json::from_str(&record(ws.path())).unwrap_or_default();
+        assert_eq!(held["platforms"]["splunk"]["lab"], bound, "{held}");
+    }
 }
 
 /// Runs git with *args* in *dir*, kept below the scratch folders.
@@ -586,8 +658,9 @@ fn git(dir: &Path, args: &[&str]) {
 /// record's `duplicates`, which the staging cleanup deletes (splunk-1.0 1.10).
 #[test]
 fn a_pull_request_renaming_twice_moves_its_interim_name_to_duplicates() {
-    let ws = workspace("[\"PREVIEW\", \"RELEASE\"]");
+    let ws = workspace_as("[\"PREVIEW\", \"RELEASE\"]", OLD, "PRODUCTION");
     tip(ws.path());
+    rule_file(ws.path(), "renamed.yaml", UUID, NEW, "STAGING");
     recorded_as(ws.path(), MIDDLE, &[41]);
     let stand = Stand::holding(&[(OLD, marked()), (MIDDLE, marked())]);
     let place = pr_41_on_main();
