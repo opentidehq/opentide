@@ -511,6 +511,29 @@ fn a_pull_request_disable_keeps_productions_report() {
     assert_eq!(stand.titles(), Vec::<String>::new(), "{err}");
 }
 
+/// A file at the tip that names the rule and does not load says nothing of
+/// what production deploys: its report may still be there from before the file
+/// broke, so a rename leaves it (#4842).
+#[test]
+fn a_pull_request_rename_keeps_a_report_the_tip_cannot_tell_from_productions() {
+    let ws = workspace(RELEASE, OLD, "PRODUCTION");
+    let file = ws.path().join("objects/rules/rule.yaml");
+    std::fs::write(&file, format!("name: [\n# {UUID}\n")).unwrap();
+    tip(ws.path());
+    let stand = Stand::holding(&[]);
+    rule(ws.path(), OLD, "STAGING");
+    let (status, _, err) = deploy(&stand, ws.path(), "PREVIEW", PR_41);
+    assert_eq!(status, "deployed", "{err}");
+    assert!(err.contains("rule.yaml does not load"), "{err}");
+    rule(ws.path(), NEW, "STAGING");
+    let before = stand.writes();
+    let (status, _, err) = deploy(&stand, ws.path(), "PREVIEW", PR_41);
+    assert_eq!(status, "skipped", "{err}");
+    assert_eq!(stand.writes(), before, "{err}");
+    assert_eq!(stand.titles(), [OLD], "{err}");
+    assert!(err.contains("deployment_state_shard_kept"), "{err}");
+}
+
 /// Runs git with *args* in *dir*, kept below the scratch folders.
 fn git(dir: &Path, args: &[&str]) {
     let status = isolate::command(&mut std::process::Command::new("git"))

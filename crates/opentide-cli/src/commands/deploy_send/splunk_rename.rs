@@ -237,7 +237,7 @@ impl Sender<'_, '_> {
         // only when the tip says what production deploys, and not that name
         // (`derived_effect`).
         let staged =
-            |held: &str| !deleting && self.not_productions(PLATFORM, tenant, (address, held));
+            |held: &str| !deleting && self.not_productions(PLATFORM, tenant, (uuid, address, held));
         let mut rename = decide(
             leaves_production,
             record.as_ref().map(Result::as_ref),
