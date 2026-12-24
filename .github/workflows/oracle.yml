@@ -11,8 +11,8 @@ name: Oracle
 # crates, as the engine's release (release-pipeline.yml) does on every
 # asset.
 #
-# Imported from opentidehq/language-server (#800). Weekly and on Run workflow
-# (the nightly set): every reference runs on each run; none on a pull request.
+# In the nightly and on Run workflow: every reference runs on each run; none on
+# a pull request.
 on:
   # Part of the nightly: nightly.yml calls this workflow (.github/AGENTS.md); Run
   # workflow runs it alone. Never on a pull request
@@ -468,7 +468,7 @@ jobs:
   # Carbon Black Cloud (#162): every Carbon Black query through a tenant's
   # search_validation. It needs a tenant: OPENTIDE_CBC_URL, OPENTIDE_CBC_ORG_KEY
   # and OPENTIDE_CBC_TOKEN (`<api secret>/<api id>`, org.search.events READ) as
-  # secrets. Weekly and on demand only, never on a pull request, so a fork
+  # secrets. Nightly and on demand only, never on a pull request, so a fork
   # never sees them; without them the job says so and passes.
   carbon_black:
     name: Carbon Black Cloud

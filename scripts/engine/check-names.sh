@@ -46,7 +46,7 @@ py_in_tree() {
   return 1
 }
 # Paths of the live or recorded Python baseline (see scan_paths).
-LIVE_BASELINE="^xtask/(src/bench/|tests/(cmd/bench|bench\\.rs)|AGENTS\\.md)"
+LIVE_BASELINE="^xtask/(src/bench/|tests/(cmd/bench|bench\\.rs))"
 retired_mentions() {
   local dir="$1" hit
   # Any case: "the oracle's ...", "oracles' ...", "the Python oracle", and

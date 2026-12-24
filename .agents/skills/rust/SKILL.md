@@ -59,8 +59,8 @@ then no incremental cache to grow in the target directory.
 
 - Under heavy host load, `cargo clippy -p <crate> --all-targets -- -D warnings` on each crate the
   change touches is the practical pre-push step; CI's `Lint / Rust` runs the whole workspace.
-- The definition of done includes `cargo mutants` on the touched code: install the pinned version as
-  the [`mutants`](../mutants/SKILL.md) skill's section 3 says.
+- Mutation testing runs every night, not on a pull request. To see what your change would leave,
+  run `scripts/mutants-check.sh` ([`mutants`](../mutants/SKILL.md), section 3).
 - **Other OSes, from Linux.** The pull request's jobs run on Linux, the nightly's Engine tests on
   macOS and Windows, so code gated on `cfg(unix)`, `target_os` or `target_arch` is compiled for
   the other OSes a day late. `scripts/ci/cross-check.sh` (CI's `engine-lint-cross`, a job
