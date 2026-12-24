@@ -572,7 +572,7 @@ pub fn stopped(stop: &Stop) -> CommandResult {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "../../../testdata/skip.rs"]
 mod skip;
 
