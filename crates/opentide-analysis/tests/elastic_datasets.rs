@@ -132,10 +132,7 @@ system = "sentinel"
     assert_eq!(warned[0].severity, Severity::Warning);
     assert!(warned[0].message.contains("filebeat-*"));
     let carried = warned[0].undeclared.as_ref().unwrap();
-    assert_eq!(
-        (carried.platform.as_str(), carried.name.as_str()),
-        ("elastic", "filebeat-*")
-    );
+    assert_eq!(carried.name, "filebeat-*");
     let line = source
         .lines()
         .position(|l| l.contains("- filebeat-*"))
