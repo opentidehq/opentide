@@ -286,7 +286,7 @@ def test_a_crate_runs_itself_and_its_reverse_dependencies() -> None:
         ("vendor/memmap2/src/lib.rs", True, False),
         ("packages/lsp-client/src/index.ts", True, True),
         # The server the browser module holds, and the workspace it loads (#4768).
-        ("crates/opentide-lsp/src/checks.rs", False, True),
+        ("crates/opentide-lsp/src/checks.rs", True, True),
         ("crates/opentide-workspace/src/fs.rs", False, True),
         ("crates/opentide-workspace/tests/unreadable.rs", False, False),
         # A wasm script alone: `wasm` without `rust`, so engine-lint-variants
