@@ -578,6 +578,9 @@ fn joined_left(call: &Call<'_>, was: &State, now: &State) -> Verdict {
     for tenant in TENANTS {
         let mut expected = read(joined(&was.record, tenant));
         let binds = matches!(call.act, Act::Create | Act::Keep) && tenant == call.tenant;
+        // The record's binding names it: production may not have written its
+        // shard yet (#4855).
+        let recorded = |id: &str| names(now.record.sysdig_binding(tenant).as_ref()).contains(id);
         if let Some(given) = call.sysdig().filter(|_| binds) {
             let by_shard = call.act == Act::Keep
                 && was.shard.get(call.platform, tenant).is_some()
@@ -601,7 +604,7 @@ fn joined_left(call: &Call<'_>, was: &State, now: &State) -> Verdict {
                 if !on_a_shard(&given.id) {
                     expected.remove(&given.id);
                 }
-            } else if bound(&given.id) {
+            } else if bound(&given.id) || recorded(&given.id) {
                 let left = beside(&given.id, &given.recorded.policies);
                 expected.insert(given.id, left);
             }

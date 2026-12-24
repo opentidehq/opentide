@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use opentide_lower::cql::{lower, profile};
+use serde_json::{Value, json};
 
 use crate::common;
 
@@ -65,6 +66,54 @@ fn corpus() {
         &mut all,
     );
     common::corpus(profile().unwrap(), &all, lower);
+}
+
+/// The first window a source of the module has, without the places.
+fn window(query: &str) -> Option<Value> {
+    fn bare(of: &mut Value) {
+        match of {
+            Value::Object(all) => {
+                all.remove("at");
+                all.values_mut().for_each(bare);
+            }
+            Value::Array(all) => all.iter_mut().for_each(bare),
+            _ => {}
+        }
+    }
+    fn find(of: &Value) -> Option<Value> {
+        match of {
+            Value::Object(all) => all
+                .get("window")
+                .cloned()
+                .or_else(|| all.values().find_map(find)),
+            Value::Array(all) => all.iter().find_map(find),
+            _ => None,
+        }
+    }
+    let module = lower(query).ok()?.module.write();
+    let mut module: Value = serde_json::from_str(&module).ok()?;
+    bare(&mut module);
+    find(&module)
+}
+
+/// A case has no run with a window, so this reads the module.
+#[test]
+fn a_subquery_reads_the_window_its_start_and_end_say() {
+    let ago = |length: &str| {
+        let length = json!({"const": length, "type": "duration"});
+        json!({"call": "subtract", "args": [{"run": "end"}, length]})
+    };
+    let (start, end) = (json!({"run": "start"}), json!({"run": "end"}));
+    let join = |rest: &str| format!("a=1 | join(query={{b=2}}, field=k{rest})");
+    let table =
+        r#"defineTable(query={b=2}, include=[k], name="t", start=1d) | match("t", field=k)"#;
+    let says = |from: &Value, to: &Value| Some(json!({"from": from, "to": to}));
+    assert_eq!(window(&join("")), None);
+    assert_eq!(window(&join(", start=7d")), says(&ago("7d"), &end));
+    assert_eq!(window(&join(", end=1d")), says(&start, &ago("1d")));
+    let both = says(&ago("7d"), &ago("1d"));
+    assert_eq!(window(&join(", start=7d, end=1d")), both);
+    assert_eq!(window(table), says(&ago("1d"), &end));
 }
 
 /// The stack of the browser's WASM module. A Windows or coverage build has

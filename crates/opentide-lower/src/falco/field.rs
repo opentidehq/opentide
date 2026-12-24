@@ -15,9 +15,10 @@ use crate::profile::Lowers;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Ty {
     Text,
-    /// A whole number, with whether it is signed.
+    /// A whole number, with whether it is signed and how many bits it has.
     Number {
         signed: bool,
+        bits: u8,
     },
     /// A number that may be written as the name of a service.
     Port,
@@ -43,11 +44,23 @@ pub(super) enum Many {
     Nets,
 }
 
+impl Many {
+    /// Whether the field is compared by code of its own, which reads the first
+    /// value of those after a modifier, and no other.
+    pub(super) fn ignores_modifiers(self) -> bool {
+        matches!(self, Self::Ends | Self::Nets | Self::Ancestors)
+    }
+}
+
 /// One side of a comparison.
 pub(super) struct Operand {
     pub term: Term,
     pub ty: Ty,
+    /// libsinsp's name for the type, which two fields have to share.
+    pub declared: String,
     pub many: Many,
+    /// A list field that may have no value and still be there.
+    pub may_be_empty: bool,
     /// A field that cannot be compared with another field.
     pub no_rhs: bool,
     /// A field no transformer takes.
@@ -76,14 +89,18 @@ const ANCESTORS: [&str; 6] = [
 
 /// The type of a libsinsp type name.
 fn ty(name: &str) -> Ty {
+    let number = |signed, bits| Ty::Number { signed, bits };
     match name {
         "BOOL" => Ty::Bool,
-        "INT8" | "INT16" | "INT32" | "INT64" | "FD" | "PID" | "ERRNO" | "DOUBLE" => {
-            Ty::Number { signed: true }
-        }
-        "UINT8" | "UINT16" | "UINT32" | "UINT64" | "UID" | "GID" | "RELTIME" | "ABSTIME" => {
-            Ty::Number { signed: false }
-        }
+        "INT8" => number(true, 8),
+        "INT16" => number(true, 16),
+        // A real field takes a whole number of 32 bits.
+        "INT32" | "DOUBLE" => number(true, 32),
+        "INT64" | "FD" | "PID" | "ERRNO" => number(true, 64),
+        "UINT8" | "FLAGS8" | "ENUMFLAGS8" | "SIGTYPE" => number(false, 8),
+        "UINT16" | "FLAGS16" | "ENUMFLAGS16" | "SYSCALLID" => number(false, 16),
+        "UINT32" | "FLAGS32" | "ENUMFLAGS32" | "MODE" | "UID" | "GID" => number(false, 32),
+        "UINT64" | "RELTIME" | "ABSTIME" => number(false, 64),
         "PORT" => Ty::Port,
         "IPADDR" | "IPV4ADDR" | "IPV6ADDR" => Ty::Address,
         "IPNET" | "IPV4NET" | "IPV6NET" => Ty::Network,
@@ -111,7 +128,9 @@ impl Work<'_> {
         let mut operand = Operand {
             term: Term::field(&written, None),
             ty: Ty::Unknown,
+            declared: String::new(),
             many: Many::One,
+            may_be_empty: false,
             no_rhs: false,
             no_transformer: false,
             field: Some(written.clone()),
@@ -129,6 +148,7 @@ impl Work<'_> {
             return Err(self.row_box("field", base));
         }
         operand.ty = ty(&resolved.ty);
+        operand.declared.clone_from(&resolved.ty);
         operand.no_rhs = resolved.field.no_rhs;
         operand.no_transformer = resolved.field.no_transformer;
         if resolved.list {
@@ -148,6 +168,8 @@ impl Work<'_> {
         match base {
             "fd.ip" | "fd.port" | "fd.proto" => operand.many = Many::Ends,
             "fd.net" => operand.many = Many::Nets,
+            // A process with no open file has no types, and the field is there.
+            "fd.types" if arg.is_none() => operand.may_be_empty = true,
             _ => {}
         }
         Ok(operand)
@@ -205,7 +227,7 @@ impl Work<'_> {
             }
             ("len", [Expr::TransformerList(of, _)]) if of.is_empty() => Ok(made(
                 Term::constant(crate::form::Constant::Int(0)),
-                Ty::Number { signed: false },
+                COUNT,
                 Many::One,
             )),
             ("len", [of]) => {
@@ -215,15 +237,17 @@ impl Work<'_> {
                     (Many::One, Ty::Text | Ty::Bytes) => {
                         Term::call("length", vec![of.term]).with("unit", "byte")
                     }
+                    // The number of its values, or the bytes of its text.
+                    (_, Ty::Unknown) => return Err(Cannot::new(name, Why::Unresolved)),
                     _ => return Err(refused()),
                 };
-                Ok(made(term, Ty::Number { signed: false }, Many::One))
+                Ok(made(term, COUNT, Many::One))
             }
             ("b64", _) => Err(self.row_box("transformer", "b64")),
             ("concat", parts) if parts.len() >= 2 => {
                 let parts = parts
                     .iter()
-                    .map(|part| self.text_part(part, depth))
+                    .map(|part| self.text_part("concat", part, depth))
                     .collect::<Result<_, _>>()?;
                 Ok(made(Term::call("concat", parts), Ty::Text, Many::One))
             }
@@ -235,9 +259,9 @@ impl Work<'_> {
                 let mut all = Vec::with_capacity(parts.len() * 2);
                 for part in parts {
                     if !all.is_empty() {
-                        all.push(self.text_part(separator, depth)?);
+                        all.push(self.text_part("concat", separator, depth)?);
                     }
-                    all.push(self.text_part(part, depth)?);
+                    all.push(self.text_part("join", part, depth)?);
                 }
                 let term = if all.len() == 1 {
                     all.remove(0)
@@ -251,7 +275,7 @@ impl Work<'_> {
                 if list.many != Many::List {
                     return Err(refused());
                 }
-                let separator = self.text_part(separator, depth)?;
+                let separator = self.text_part("concat", separator, depth)?;
                 let term = Term::call("join", vec![list.term, separator]);
                 Ok(made(term, Ty::Text, Many::One))
             }
@@ -259,24 +283,34 @@ impl Work<'_> {
         }
     }
 
-    /// An argument that is one text.
-    fn text_part(&self, of: &Expr, depth: usize) -> Result<Term, Cannot> {
+    /// An argument that is one text, of `concat` or of the list `join` takes.
+    fn text_part(&self, within: &str, of: &Expr, depth: usize) -> Result<Term, Cannot> {
         let of = self.argument(of, depth)?;
         match (of.many, of.ty) {
             (Many::One, Ty::Text | Ty::Unknown) => Ok(of.term),
-            // A list among the parts is spliced into the list, which is
-            // computable and not lowered.
-            (Many::List, _) => Err(Cannot::new("join", Why::Unsupported)),
+            // `join` splices a list among its parts, and prints a number as its
+            // field is shown (some in octal): computable, and not lowered.
+            (Many::List, _) | (_, Ty::Number { .. } | Ty::Port) if within == "join" => {
+                Err(Cannot::new("join", Why::Unsupported))
+            }
             _ => Err(Cannot::new("concat", Why::Closed)),
         }
     }
 }
 
+/// What `len` gives.
+const COUNT: Ty = Ty::Number {
+    signed: false,
+    bits: 64,
+};
+
 fn made(term: Term, ty: Ty, many: Many) -> Operand {
     Operand {
         term,
         ty,
+        declared: if ty == COUNT { "UINT64" } else { "CHARBUF" }.to_owned(),
         many,
+        may_be_empty: false,
         no_rhs: false,
         no_transformer: false,
         field: None,
@@ -284,6 +318,13 @@ fn made(term: Term, ty: Ty, many: Many) -> Operand {
 }
 
 impl Operand {
+    /// A field whose type nobody said.
+    pub(super) fn of_no_type(term: Term) -> Self {
+        let mut of = made(term, Ty::Unknown, Many::One);
+        of.declared.clear();
+        of
+    }
+
     /// The same side with a function of one text over each of its values;
     /// `None` where it has no text.
     fn changed(self, change: impl Fn(Term) -> Term) -> Option<Self> {
@@ -301,6 +342,12 @@ impl Operand {
             }
             _ => return None,
         };
-        Some(made(term, Ty::Text, many))
+        let mut of = made(term, Ty::Text, many);
+        // A transformer keeps the type of the field.
+        if !self.declared.is_empty() {
+            of.declared = self.declared;
+        }
+        of.may_be_empty = self.may_be_empty;
+        Some(of)
     }
 }

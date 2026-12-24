@@ -68,16 +68,14 @@ impl Records {
 
 /// The `*.json` files of *dir*, sorted; none when it does not exist.
 fn json_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
-    let entries = match std::fs::read_dir(dir) {
+    let entries = match opentide_workspace::fs::list(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(format!("cannot be listed ({error})")),
     };
     let mut paths = Vec::new();
     for entry in entries {
-        let path = entry
-            .map_err(|error| format!("cannot be listed ({error})"))?
-            .path();
+        let path = entry.into_path();
         if path
             .extension()
             .is_some_and(|extension| extension == "json")

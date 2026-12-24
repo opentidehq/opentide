@@ -10,9 +10,10 @@ use opentide_yaral::ast::{self, Expr};
 use opentide_yaral::{SyntaxKind as K, SyntaxNode};
 
 use super::compare::one_of_reference;
+use super::exists::denied;
 use super::fields::{self, Raw, Source, Zero};
 use super::shape::{HIGH, height};
-use super::{Ctx, Lowering, NEST, decode, span};
+use super::{Ctx, Lowering, NEST, decode, readings, span};
 use crate::form::{Argument, Boxed, Constant, Duration, Op, Predicate, Term, Why};
 use crate::seal::Connective;
 use crate::words::Truth;
@@ -85,8 +86,8 @@ impl Lowering<'_, '_> {
                     self.tell(part, depth + 1);
                 }
             }
-            Expr::NotExpr(not) => {
-                if let Some(of) = not.operand() {
+            Expr::NotExpr(_) | Expr::UnaryExpr(_) if denied(&expr).is_some() => {
+                if let Some(of) = denied(&expr) {
                     let of = unparen(of);
                     self.session
                         .connective(at, Connective::Not, &[span(of.syntax())]);
@@ -122,6 +123,11 @@ impl Lowering<'_, '_> {
         if depth >= NEST {
             return self.boxed_truth(&expr, ctx);
         }
+        if !matches!(ctx, Ctx::Below(_) | Ctx::Where { .. })
+            && let Some(made) = self.existence(&expr, ctx)
+        {
+            return made;
+        }
         let made = match &expr {
             Expr::AndExpr(_) => {
                 let parts = chain(&expr, Connective::All);
@@ -139,7 +145,8 @@ impl Lowering<'_, '_> {
                     .collect();
                 Predicate::some_of(parts)
             }
-            Expr::NotExpr(not) => match not.operand() {
+            Expr::NotExpr(_) | Expr::UnaryExpr(_) if denied(&expr).is_some() => match denied(&expr)
+            {
                 Some(of) => {
                     // Every value has a zero, so `not` is two-valued.
                     let of = self.truth(&of, ctx, depth + 1);
@@ -158,7 +165,7 @@ impl Lowering<'_, '_> {
             Expr::Literal(literal) if literal.false_token().is_some() => {
                 Predicate::literal(Truth::False)
             }
-            Expr::OfExpr(_) => return self.boxed_truth(&expr, ctx),
+            Expr::OfExpr(of) => self.of_truth(&expr, of, ctx, depth),
             _ => {
                 let value = self.value(&expr, ctx, depth + 1);
                 Predicate::truth(value)
@@ -169,8 +176,13 @@ impl Lowering<'_, '_> {
 
     /// A test nobody here lowers.
     pub(super) fn boxed_truth(&mut self, expr: &Expr, ctx: Ctx) -> Predicate {
+        self.boxed_as(expr, "yaral", ctx)
+    }
+
+    /// A test nobody here lowers, whose reason has a name.
+    pub(super) fn boxed_as(&mut self, expr: &Expr, name: &str, ctx: Ctx) -> Predicate {
         let at = span(expr.syntax());
-        let term = self.boxed_term(expr, "yaral", Why::Unsupported, ctx);
+        let term = self.boxed_term(expr, name, Why::Unsupported, ctx);
         Predicate::truth(term).at(self.session.place(at), self.session.via())
     }
 
@@ -282,12 +294,14 @@ impl Lowering<'_, '_> {
 
     pub(super) fn literal(&mut self, expr: &Expr, literal: &ast::Literal, ctx: Ctx) -> Term {
         let at = span(expr.syntax());
-        let constant = if let Some(t) = literal
+        let written = literal
             .string_token()
             .or_else(|| literal.raw_string_token())
-        {
-            decode(t.kind(), t.text()).map(Constant::Text)
-        } else if let Some(t) = literal.integer_token() {
+            .map(|t| readings(t.kind(), t.text()));
+        if let Some(texts) = written {
+            return self.text_of(&texts, at);
+        }
+        let constant = if let Some(t) = literal.integer_token() {
             t.text().parse().ok().map(Constant::Int)
         } else if let Some(t) = literal.float_token() {
             t.text()
@@ -327,6 +341,7 @@ impl Lowering<'_, '_> {
     pub(super) fn locate(&mut self, expr: &Expr) -> Option<(usize, fields::Path)> {
         match expr {
             Expr::UdmField(field) => {
+                keys_are_known(field.accessors())?;
                 let variable = field.variable()?.variable_token()?.text().to_owned();
                 let name = variable.trim_start_matches('$').to_owned();
                 let input = self.input_named(&name)?;
@@ -337,6 +352,7 @@ impl Lowering<'_, '_> {
                 Some((input, path))
             }
             Expr::BareField(field) => {
+                keys_are_known(field.accessors())?;
                 let first = field.root()?.text().to_owned();
                 let mut raw = vec![Raw::Name(first)];
                 raw.extend(accessors(field.accessors()));
@@ -404,21 +420,37 @@ impl Lowering<'_, '_> {
                 _ => None,
             };
             if let Some((name, seconds)) = special {
-                let column = self.named(input, name, ctx).at(place, self.session.via());
-                return if seconds {
-                    Term::call("cast", vec![column])
-                        .with("to", "int")
-                        .with("unit", "1s")
-                        .at(place, self.session.via())
-                } else {
-                    column
+                let mut column = self.named(input, name, ctx).at(place, self.session.via());
+                if seconds {
+                    column = epoch_seconds(column).at(place, self.session.via());
+                }
+                // A field of an event that is not there reads as its zero.
+                let zero = match (seconds, name) {
+                    _ if !self.optional.contains(&input) || !matches!(ctx, Ctx::Above) => None,
+                    (true, _) => Some(Term::constant(Constant::Int(0))),
+                    (false, "$id") => Some(Term::text("")),
+                    _ => None,
+                };
+                return match zero {
+                    Some(zero) => Term::call("coalesce", vec![column, zero.at(place, &[])])
+                        .at(place, self.session.via()),
+                    None => column,
                 };
             }
         }
         if let Source::Stage(_) = one.source {
-            return self
+            let bound = matches!(written.as_str(), "window_start" | "window_end");
+            let windowed = self.stage_window(one).is_some();
+            self.inputs[input].table.insert(written.clone());
+            let column = self
                 .named(input, &written, ctx)
                 .at(place, self.session.via());
+            return if bound && windowed {
+                // The page: whole seconds since the epoch.
+                epoch_seconds(column).at(place, self.session.via())
+            } else {
+                column
+            };
         }
         let name = match one.source {
             // A reference has the columns the query reads.
@@ -438,7 +470,7 @@ impl Lowering<'_, '_> {
         let multi = self.inputs.len() > 1;
         let prefixed = match self.inputs.get(input) {
             Some(one) if multi && !matches!(ctx, Ctx::Below(_)) && !name.starts_with("$ph.") => {
-                format!("{}.{name}", one.var)
+                format!("{}.{name}", one.shown)
             }
             _ => name.to_owned(),
         };
@@ -456,7 +488,9 @@ impl Lowering<'_, '_> {
             .variable_token()
             .map(|t| t.text().trim_start_matches('$').to_owned())
             .unwrap_or_default();
-        if self.outcomes.contains(&name) && matches!(ctx, Ctx::Grouped) {
+        if self.outcomes.contains(&name)
+            && (matches!(ctx, Ctx::Grouped) || (self.rows && self.defined.contains_key(&name)))
+        {
             return Term::field(&name, None).at(place, self.session.via());
         }
         if let Some(found) = self.placeholders.get(&name) {
@@ -571,23 +605,8 @@ impl Lowering<'_, '_> {
         let (input, path) = self.locate(&path)?;
         let at = span(&found);
         let place = self.session.place(at);
-        let one = self.inputs.get_mut(input)?;
-        let made = one.quantified(self.profile, &path, place);
-        if made.levels.is_empty() {
-            return None;
-        }
-        // The column of the outermost list is where the join reads it.
-        let mut levels = made.levels;
-        if let Some((list_term, _)) = levels.first_mut() {
-            let outer =
-                crate::form::under(list_term.draft(), "field").and_then(|f| match &f.kind {
-                    opentide_mir::Kind::Str(name) => Some(name.clone()),
-                    _ => None,
-                });
-            if let Some(outer) = outer {
-                *list_term = self.named(input, &outer, ctx).at(place, self.session.via());
-            }
-        }
+        let made = self.levels(input, &path, place, ctx)?;
+        let levels = made.levels;
         let saved = self.quantified.replace((found.clone(), made.leaf));
         let body = self.test_of(expr, ctx, depth);
         self.quantified = saved;
@@ -626,6 +645,11 @@ impl Lowering<'_, '_> {
             }
             body
         };
+        // An empty text that is not the one asked for changes neither: `any`
+        // finds nothing in it, and `all` nothing against it.
+        if matches!(made.zero, Zero::Text) && asks_for_a_text(expr, all) {
+            return Some(over(&levels, body, false));
+        }
         let again = body.again();
         let plain = over(&levels, body, false);
         let padded = over(&levels, again, true);
@@ -634,6 +658,28 @@ impl Lowering<'_, '_> {
             plain,
             padded,
         ))
+    }
+
+    /// The repeated levels of a path, or nothing where it has none.
+    pub(super) fn levels(
+        &mut self,
+        input: usize,
+        path: &fields::Path,
+        place: ByteSpan,
+        ctx: Ctx,
+    ) -> Option<fields::Quantified> {
+        let one = self.inputs.get_mut(input)?;
+        let mut made = one.quantified(self.profile, path, place);
+        // The column of the outermost list is where the join reads it.
+        let (list_term, _) = made.levels.first_mut()?;
+        let outer = crate::form::under(list_term.draft(), "field").and_then(|f| match &f.kind {
+            opentide_mir::Kind::Str(name) => Some(name.clone()),
+            _ => None,
+        });
+        if let Some(outer) = outer {
+            *list_term = self.named(input, &outer, ctx).at(place, self.session.via());
+        }
+        Some(made)
     }
 
     /// The test a comparison, a list test or a call makes, with the quantified
@@ -654,6 +700,39 @@ impl Lowering<'_, '_> {
     }
 }
 
+/// A time as whole seconds since the epoch.
+fn epoch_seconds(time: Term) -> Term {
+    Term::call("cast", vec![time])
+        .with("to", "int")
+        .with("unit", "1s")
+}
+
+/// Whether a quantified test is `any … = "text"` or `all … != "text"`, of a
+/// text that is not empty.
+fn asks_for_a_text(expr: &Expr, all: bool) -> bool {
+    let Expr::Comparison(c) = unparen(expr.clone()) else {
+        return false;
+    };
+    let wanted = if all { "!=" } else { "=" };
+    c.op().is_some_and(|op| op.text() == wanted)
+        && [c.left(), c.right()]
+            .into_iter()
+            .flatten()
+            .filter_map(|side| super::funcs::string_of(&side))
+            .any(|text| !text.is_empty())
+}
+
+/// Nothing where a key of a path has an escape no page has.
+fn keys_are_known(mut of: impl Iterator<Item = ast::Accessor>) -> Option<()> {
+    let known = of.all(|one| match one {
+        ast::Accessor::Index(index) => index
+            .key()
+            .is_none_or(|key| key.kind() != K::STRING || decode(K::STRING, key.text()).is_some()),
+        ast::Accessor::Member(_) => true,
+    });
+    known.then_some(())
+}
+
 /// The raw steps of the accessors of a path.
 pub(super) fn accessors(of: impl Iterator<Item = ast::Accessor>) -> Vec<Raw> {
     let mut out = Vec::new();
@@ -668,7 +747,10 @@ pub(super) fn accessors(of: impl Iterator<Item = ast::Accessor>) -> Vec<Raw> {
                 let Some(key) = index.key() else { continue };
                 match key.kind() {
                     K::INTEGER => out.push(Raw::Number(key.text().parse().unwrap_or(i64::MAX))),
-                    kind => out.push(Raw::Text(decode(kind, key.text()).unwrap_or_default())),
+                    kind => {
+                        let text = readings(kind, key.text()).pop();
+                        out.push(Raw::Text(text.unwrap_or_default()));
+                    }
                 }
             }
         }

@@ -6,19 +6,23 @@
 use opentide_core::ByteSpan;
 use opentide_cql::SyntaxKind;
 use opentide_cql::ast;
+use opentide_mir::Kind;
 use opentide_parse::ast::AstNode;
 
 use crate::form::{
-    Agg, Aggregate, Choice, Duration, From, Keys, Limit, Order, Predicate, Term, int,
+    Agg, Aggregate, Choice, From, Json, Keys, Limit, Order, Plan, Predicate, Term, int,
+    text as text_of,
 };
-use crate::words::{Dir, Method, MissingKey, OfOne, OnEmpty, Over, PastGroups, Place};
+use crate::words::{
+    Clash, Dir, JoinKind, Method, MissingKey, OfOne, OnEmpty, Over, PastGroups, Place,
+};
 
 use super::args::{Arg, Call};
 use super::text;
-use super::{Columns, DEPTH, Flow, Lowerer};
+use super::{Columns, DEPTH, Event, Flow, Lowerer};
 
 /// The groups `groupBy()` keeps unless told, and the most it keeps.
-const GROUPS: (u32, u32) = (20_000, 1_000_000);
+pub(super) const GROUPS: (u32, u32) = (20_000, 1_000_000);
 
 /// The values `collect()` keeps unless told.
 const COLLECTED: u32 = 2_000;
@@ -26,21 +30,25 @@ const COLLECTED: u32 = 2_000;
 /// The values `top()` keeps unless told.
 const TOP: u32 = 10;
 
-/// The series `bucket()` keeps unless told.
-const SERIES: u32 = 10;
+/// The aggregate functions that give several rows.
+const SEVERAL: [&str; 6] = ["sort", "head", "tail", "table", "groupBy", "top"];
 
 /// The aggregates of one grouping.
 #[derive(Default)]
-struct Folds {
-    aggs: Vec<Aggregate>,
+pub(super) struct Folds {
+    pub(super) aggs: Vec<Aggregate>,
     /// Columns made from the aggregates.
-    after: Vec<(String, Term)>,
+    pub(super) after: Vec<(String, Term)>,
     /// Columns that only those read.
-    scratch: Vec<String>,
+    pub(super) scratch: Vec<String>,
     /// The columns the grouping gives, and whether each holds a number.
-    columns: Vec<(String, bool)>,
+    pub(super) columns: Vec<(String, bool)>,
+    /// Those every row of it has: counts.
+    pub(super) always: Vec<String>,
     /// Whether anything but `min` and `max` is in it.
     counts: bool,
+    /// The spans of time a `bucket()` groups by.
+    pub(super) spans: Option<super::buckets::Spans>,
     /// The stages that follow inside a `{}` that is the whole function.
     then: Vec<ast::Step>,
     /// The span of the stage the next aggregate stands for.
@@ -48,6 +56,14 @@ struct Folds {
 }
 
 impl Folds {
+    /// A count of rows.
+    pub(super) fn counted(&mut self, name: &str, count: Aggregate) {
+        self.aggs.push(count);
+        self.column(name, true);
+        self.always.push(name.to_owned());
+        self.counts = true;
+    }
+
     fn column(&mut self, name: &str, number: bool) {
         self.columns.push((name.to_owned(), number));
     }
@@ -62,6 +78,12 @@ struct Source<'a> {
 impl Lowerer<'_> {
     /// A function that folds all rows into one.
     pub(super) fn stats_step(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+        if call.name == "stats" && call.only(&["function"]) {
+            let functions = call.get("function").map(Arg::elements).unwrap_or_default();
+            if self.product(&functions, flow, at) {
+                return;
+            }
+        }
         let mut folds = Folds::default();
         let from = Source {
             cols: &flow.cols,
@@ -90,32 +112,109 @@ impl Lowerer<'_> {
         flow: &mut Flow,
         at: ByteSpan,
     ) {
+        let functions: Vec<Arg> = shorthand
+            .array_elements()
+            .map(|element| match element {
+                ast::ArrayElement::AttributedExpr(of) => Arg::new(of.syntax().clone()),
+                ast::ArrayElement::Assignment(of) => Arg::new(of.syntax().clone()),
+            })
+            .collect();
+        if self.product(&functions, flow, at) {
+            return;
+        }
         let mut folds = Folds::default();
         let from = Source {
             cols: &flow.cols,
             only: None,
         };
-        let done = shorthand.array_elements().try_for_each(|element| {
-            let node = match element {
-                ast::ArrayElement::AttributedExpr(of) => of.syntax().clone(),
-                ast::ArrayElement::Assignment(of) => of.syntax().clone(),
-            };
-            self.items(&Arg::new(node), &from, &mut folds, false)
-                .ok_or(())
-        });
+        let done = functions
+            .iter()
+            .try_for_each(|of| self.items(of, &from, &mut folds, false).ok_or(()));
         match done {
             Ok(()) => self.grouped(flow, at, Vec::new(), None, folds),
             Err(()) => self.opaque(flow, at, "stats", crate::form::Why::Unsupported),
         }
     }
 
+    /// Aggregates of one row beside one that gives several: each of its rows
+    /// has their columns, and without a row of its own theirs is left alone.
+    /// Whether it is that.
+    fn product(&mut self, functions: &[Arg], flow: &mut Flow, at: ByteSpan) -> bool {
+        let several = |of: &Self, arg: &Arg| match &arg.expr {
+            Some(ast::Expr::FunctionCall(call)) => {
+                let call = Call::read(of.query, call);
+                SEVERAL.contains(&call.name.as_str()).then_some(call)
+            }
+            _ => None,
+        };
+        let mut makers = functions.iter().filter_map(|f| several(self, f));
+        let (Some(maker), None) = (makers.next(), makers.next()) else {
+            return false;
+        };
+        drop(makers);
+        if functions.len() == 1 {
+            self.run(&maker, flow, maker.at);
+            return true;
+        }
+        let mut folds = Folds::default();
+        for of in functions {
+            if several(self, of).is_some() {
+                continue;
+            }
+            let from = Source {
+                cols: &flow.cols,
+                only: None,
+            };
+            if self.items(of, &from, &mut folds, false).is_none() {
+                return false;
+            }
+        }
+        let name = self.name("events");
+        let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+        let input = self.s.plan(&name, input, true);
+        let mut one = Flow::new(self.at(input.again(), at));
+        one.cols = flow.cols.clone();
+        self.grouped(&mut one, at, Vec::new(), None, folds);
+        flow.plan = self.at(input, at);
+        self.run(&maker, flow, maker.at);
+        let several = std::mem::replace(&mut flow.plan, Plan::named(""));
+        flow.plan = one.plan;
+        // Two that give one column must give one value, or the search fails.
+        self.node(flow, at, |plan| {
+            let keys = Keys::by(Vec::new(), MissingKey::Same);
+            Plan::join(JoinKind::Left, plan, several, keys).clash(Clash::Right)
+        });
+        let own = |name: &&String| one.cols.numbers.contains(*name);
+        for name in &one.cols.made {
+            flow.cols.set(name, own(&name));
+        }
+        true
+    }
+
     pub(super) fn group_by(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+        if call.only(&["field", "function", "limit"])
+            && let Some(limit) = self.group_limit(call)
+            && self.grouped_sequence(call, flow, at, limit)
+        {
+            return;
+        }
         let mut keys = Vec::new();
         let mut folds = Folds::default();
         match self.grouping(call, &flow.cols, &mut keys, &mut folds) {
             Some(limit) => self.grouped(flow, at, keys, Some(limit), folds),
             None => self.box_call(call, flow, at),
         }
+    }
+
+    /// How many groups a `groupBy()` keeps.
+    fn group_limit(&self, call: &Call) -> Option<Limit<u32>> {
+        Some(match call.get("limit") {
+            None => Limit::by(From::Default, GROUPS.0),
+            Some(limit) => match limit.literal(self.query)?.as_str() {
+                "max" => Limit::stated(GROUPS.1),
+                n => Limit::stated(n.parse().ok()?),
+            },
+        })
     }
 
     /// The keys and aggregates of a `groupBy()`, one inside another adding its
@@ -133,19 +232,11 @@ impl Lowerer<'_> {
         for field in call.all("field") {
             keys.push(field.literal(self.query)?);
         }
-        let limit = match call.get("limit") {
-            None => Limit::by(From::Default, GROUPS.0),
-            Some(limit) => match limit.literal(self.query)?.as_str() {
-                "max" => Limit::stated(GROUPS.1),
-                n => Limit::stated(n.parse().ok()?),
-            },
-        };
+        let limit = self.group_limit(call)?;
         let from = Source { cols, only: None };
         let Some(function) = call.get("function") else {
             let count = self.at(Aggregate::new("_count", Agg::Rows), call.at);
-            folds.aggs.push(count);
-            folds.column("_count", true);
-            folds.counts = true;
+            folds.counted("_count", count);
             return Some(limit);
         };
         if let Some(ast::Expr::FunctionCall(inner)) = &function.expr {
@@ -159,6 +250,31 @@ impl Lowerer<'_> {
         }
         self.items(function, &from, folds, true)?;
         Some(limit)
+    }
+
+    /// The aggregates a `function=` asks for, over rows with these columns.
+    pub(super) fn folded(&mut self, of: &Arg, cols: &Columns, folds: &mut Folds) -> Option<()> {
+        self.items(of, &Source { cols, only: None }, folds, false)
+    }
+
+    /// The aggregates of one call.
+    pub(super) fn fold_call(
+        &mut self,
+        call: &Call,
+        cols: &Columns,
+        folds: &mut Folds,
+    ) -> Option<()> {
+        self.fold(call, &Source { cols, only: None }, folds)
+    }
+
+    /// The same, where stages may follow the aggregate in a `{}`.
+    pub(super) fn folded_alone(
+        &mut self,
+        of: &Arg,
+        cols: &Columns,
+        folds: &mut Folds,
+    ) -> Option<()> {
+        self.items(of, &Source { cols, only: None }, folds, true)
     }
 
     /// The aggregates a `function=` asks for.
@@ -342,6 +458,7 @@ impl Lowerer<'_> {
         };
         self.push(folds, aggregate, from.only, call.at);
         folds.column(&name, true);
+        folds.always.push(name);
         folds.counts = true;
         Some(())
     }
@@ -379,18 +496,34 @@ impl Lowerer<'_> {
             }
             kind => {
                 let aggregate = match kind {
-                    "sum" => Aggregate::new(&name, Agg::Sum(of)),
+                    "sum" => Aggregate::new(&name, Agg::Sum(of)).with(
+                        "empty",
+                        Choice::open(
+                            &self.profile.unknown("sum_empty"),
+                            int(0),
+                            text_of("missing"),
+                        ),
+                    ),
                     "avg" => Aggregate::new(&name, Agg::Avg(of)),
                     "min" => Aggregate::new(&name, Agg::Min(of)),
                     "max" => Aggregate::new(&name, Agg::Max(of)),
-                    _ => Aggregate::new(&name, Agg::Stdev(of, Over::Sample, OfOne::Zero)).with(
-                        "over",
-                        Choice::open(
-                            &self.profile.unknown("stdev_over"),
-                            Over::Sample,
-                            Over::Population,
+                    _ => Aggregate::new(&name, Agg::Stdev(of, Over::Sample, OfOne::Zero))
+                        .with(
+                            "over",
+                            Choice::open(
+                                &self.profile.unknown("stdev_over"),
+                                Over::Sample,
+                                Over::Population,
+                            ),
+                        )
+                        .with(
+                            "one",
+                            Choice::open(
+                                &self.profile.unknown("stdev_one"),
+                                OfOne::Zero,
+                                OfOne::Missing,
+                            ),
                         ),
-                    ),
                 };
                 self.push(folds, aggregate, from.only, call.at);
             }
@@ -418,7 +551,15 @@ impl Lowerer<'_> {
             wanted = ["50", "75", "99"].map(str::to_owned).to_vec();
         }
         for percent in wanted.iter().take(64) {
-            let number: i64 = percent.parse().ok().filter(|p| (0..=100).contains(p))?;
+            // Also `99.9`, whose column is `_99.9`.
+            let number: f64 = percent.parse().ok().filter(|p| (0.0..=100.0).contains(p))?;
+            let number = match percent.parse::<i64>() {
+                Ok(whole) => int(whole),
+                Err(_) => Json {
+                    at: 0,
+                    kind: Kind::Real(number.to_bits()),
+                },
+            };
             let column = format!("{name}_{percent}");
             let of = self.number_of(call, from.cols)?;
             let method = Choice::open(
@@ -427,7 +568,7 @@ impl Lowerer<'_> {
                 Method::Linear,
             );
             let aggregate =
-                Aggregate::new(&column, Agg::Percentile(of, int(number), method)).estimate(None);
+                Aggregate::new(&column, Agg::Percentile(of, number, method)).estimate(None);
             self.push(folds, aggregate, from.only, call.at);
             folds.column(&column, true);
         }
@@ -548,7 +689,7 @@ impl Lowerer<'_> {
 
     /// The grouping node, what is made from its aggregates, and the columns
     /// there are after it.
-    fn grouped(
+    pub(super) fn grouped(
         &mut self,
         flow: &mut Flow,
         at: ByteSpan,
@@ -564,11 +705,6 @@ impl Lowerer<'_> {
             .iter()
             .map(|name| self.read(name, &flow.cols, at).1)
             .collect();
-        let missing = Choice::open(
-            &self.profile.unknown("group_missing_key"),
-            MissingKey::Drop,
-            MissingKey::Same,
-        );
         let empty = if folds.counts {
             Choice::open(
                 &self.profile.unknown("empty_aggregate"),
@@ -581,12 +717,15 @@ impl Lowerer<'_> {
         let grouped = !pairs.is_empty();
         let aggs = folds.aggs;
         self.node(flow, at, |plan| {
-            let node = plan.group(Keys::by(pairs, missing), aggs, empty);
+            let node = plan.group(Keys::by(pairs, MissingKey::Same), aggs, empty);
             match limit.filter(|_| grouped) {
                 Some(limit) => node.at_most(limit, PastGroups::Partial),
                 None => node,
             }
         });
+        if let Some(spans) = &folds.spans {
+            self.spanned(flow, at, spans, &keys, &folds.always);
+        }
         let after = folds.after;
         if !after.is_empty() {
             self.node(flow, at, |plan| plan.map(after));
@@ -595,17 +734,29 @@ impl Lowerer<'_> {
         if !scratch.is_empty() {
             self.node(flow, at, |plan| plan.without(scratch));
         }
+        self.closes(&flow.cols);
         flow.cols = Columns {
             changed: true,
             no_time: true,
+            event: Event::Lost,
             ..Columns::default()
         };
+        let spans = folds.spans.is_some();
         for (name, number) in keys.iter().zip(numbers) {
-            flow.cols.set(name, number);
+            flow.cols.set(name, number || (spans && name == "_bucket"));
         }
         for (name, number) in &folds.columns {
             flow.cols.set(name, *number);
         }
+        if spans {
+            // The spans come in the order of time.
+            flow.cols.sorted = vec![super::transform::SortKey {
+                column: "_bucket".to_owned(),
+                descending: false,
+                number: true,
+            }];
+        }
+        flow.cols.present = folds.always.into_iter().collect();
         flow.aggregated = true;
         for step in folds.then {
             self.step(&step, flow);
@@ -633,12 +784,25 @@ impl Lowerer<'_> {
         let (Some(keys), Some(limit), true) = (
             keys.filter(|k| !k.is_empty()),
             limit,
-            call.only(&["field", "limit", "sum", "max"]),
+            // `error` only says when a warning is given.
+            call.only(&["field", "limit", "sum", "max", "error", "as"]),
         ) else {
             return self.box_call(call, flow, at);
         };
+        let written = match call.get("as") {
+            Some(name) => match name.literal(self.query) {
+                Some(name) => Some(name),
+                None => return self.box_call(call, flow, at),
+            },
+            None => None,
+        };
+        let named = |default: &str| written.clone().unwrap_or_else(|| default.to_owned());
         let (column, aggregate) = match folded {
-            None => ("_count", Aggregate::new("_count", Agg::Rows)),
+            None => {
+                let column = named("_count");
+                let count = Aggregate::new(&column, Agg::Rows);
+                (column, count)
+            }
             Some((column, field)) => {
                 let Some(field) = field.literal(self.query) else {
                     return self.box_call(call, flow, at);
@@ -650,13 +814,15 @@ impl Lowerer<'_> {
                 } else {
                     Agg::Max(number)
                 };
-                (column, Aggregate::new(column, agg))
+                let column = named(column);
+                let aggregate = Aggregate::new(&column, agg);
+                (column, aggregate)
             }
         };
         let aggregate = self.at(aggregate.estimate(None), at);
         let mut folds = Folds::default();
         folds.aggs.push(aggregate);
-        folds.column(column, true);
+        folds.column(&column, true);
         folds.counts = true;
         let pairs: Vec<(String, Term)> = keys
             .iter()
@@ -666,14 +832,16 @@ impl Lowerer<'_> {
         self.node(flow, at, |plan| {
             plan.group(Keys::by(pairs, MissingKey::Drop), aggs, OnEmpty::None)
         });
-        let greatest = self.at(Term::field(column, None), at);
+        let greatest = self.at(Term::field(&column, None), at);
         let order = Order(vec![(greatest, Dir::Desc.into(), Place::Last.into())]);
         self.node(flow, at, |plan| plan.keep(limit, Keys::None, order));
+        self.closes(&flow.cols);
         flow.cols = Columns {
             changed: true,
             no_time: true,
+            event: Event::Lost,
             sorted: vec![super::transform::SortKey {
-                column: column.to_owned(),
+                column: column.clone(),
                 descending: true,
                 number: true,
             }],
@@ -682,102 +850,7 @@ impl Lowerer<'_> {
         for name in &keys {
             flow.cols.set(name, false);
         }
-        flow.cols.set(column, true);
+        flow.cols.set(&column, true);
         flow.aggregated = true;
-    }
-
-    /// `bucket()`: a grouping by spans of time.
-    pub(super) fn bucket(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        if !self.buckets(call, flow, at) {
-            self.box_call(call, flow, at);
-        }
-    }
-
-    fn buckets(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
-        // The time is the event's, or the `@timestamp` an earlier stage made.
-        let made = flow.cols.made.contains("@timestamp");
-        if !call.only(&["span", "field", "function", "limit", "timezone"])
-            || (!made && (flow.cols.no_time || flow.cols.changed))
-        {
-            return false;
-        }
-        if call
-            .get("timezone")
-            .is_some_and(|z| z.literal(self.query).as_deref() != Some("UTC"))
-        {
-            return false;
-        }
-        let width = match call.get("span") {
-            None => Limit::any(&self.profile.unknown("bucket_span"), None),
-            Some(span) => match span.literal(self.query).and_then(|s| text::seconds(&s)) {
-                Some(seconds) => Limit::stated(Duration::seconds(seconds)),
-                None => return false,
-            },
-        };
-        let series = match call.get("limit") {
-            None => Limit::by(From::Default, SERIES),
-            Some(limit) => match limit.literal(self.query).and_then(|n| n.parse().ok()) {
-                Some(n) => Limit::stated(n),
-                None => return false,
-            },
-        };
-        let Some(fields) = call
-            .all("field")
-            .iter()
-            .map(|a| a.literal(self.query))
-            .collect::<Option<Vec<String>>>()
-        else {
-            return false;
-        };
-        let mut folds = Folds::default();
-        let from = Source {
-            cols: &flow.cols,
-            only: None,
-        };
-        match call.get("function") {
-            Some(function) => {
-                if self.items(function, &from, &mut folds, true).is_none() {
-                    return false;
-                }
-            }
-            None => {
-                let count = self.at(Aggregate::new("_count", Agg::Rows), at);
-                folds.aggs.push(count);
-                folds.column("_count", true);
-                folds.counts = true;
-            }
-        }
-        let time = if made {
-            let millis = self.read("@timestamp", &flow.cols, at).0;
-            let number = self.at(Term::call("cast", vec![millis]).with("to", "real"), at);
-            let time = Term::call("cast", vec![number])
-                .with("to", "time")
-                .with("unit", "1ms");
-            self.at(time, at)
-        } else {
-            self.at(Term::field("$time", None), at)
-        };
-        let start = self.at(Term::call("bin", vec![time]).with("width", width), at);
-        let millis = Term::call("cast", vec![start])
-            .with("to", "int")
-            .with("unit", "1ms");
-        let millis = self.at(millis, at);
-        self.node(flow, at, |plan| {
-            plan.map(vec![("_bucket".to_owned(), millis)])
-        });
-        flow.cols.set("_bucket", true);
-        if !fields.is_empty() {
-            self.s.bound(
-                "bucket series",
-                series,
-                "bucket() keeps so many values of its field and drops the others",
-            );
-        }
-        let keys: Vec<String> = std::iter::once("_bucket".to_owned())
-            .chain(fields)
-            .collect();
-        let groups = Limit::by(From::Default, GROUPS.0);
-        self.grouped(flow, at, keys, Some(groups), folds);
-        true
     }
 }

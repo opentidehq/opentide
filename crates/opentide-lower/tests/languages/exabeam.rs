@@ -69,6 +69,18 @@ fn what_is_not_read_is_a_box() {
         ("dest_ip:[fe80::/10]", Runs::Search, "CIDR"),
         ("user:RGX(\"(?=a)\")", Runs::Search, "RGX"),
         ("RGX_EXTRACT(user, \"a\")", Runs::Search, "RGX_EXTRACT"),
+        ("RGX(\"^adm\")", Runs::Rule, "RGX"),
+        ("SELECT user AS x, host AS x", Runs::Search, "SELECT"),
+        ("WLDi(\"adm*\")", Runs::Rule, "WLDI"),
+        ("user:\"a `B` c\"", Runs::Search, "`"),
+        ("\"a `B` c\"", Runs::Search, "`"),
+        ("bytes_in:[1 TO 10.0.0.1]", Runs::Search, "range"),
+        ("user IN \"Table\"", Runs::Rule, "key column"),
+        (
+            "SELECT RGX_EXTRACT(user, \"a\")",
+            Runs::Search,
+            "column name",
+        ),
     ] {
         assert_eq!(boxes(query, runs), [name], "{query}");
     }
@@ -83,6 +95,10 @@ fn a_deep_or_long_query_neither_gives_up_nor_overflows() {
         nested("NOT ", "", 199),
         nested("(b:1 OR ", ")", 199),
         nested("(b:1 AND NOT (", "))", 90),
+        nested("(", ")", 900),
+        nested("(b:1 OR ", ")", 900),
+        nested("(b:1 OR (c:1 AND ", "))", 400),
+        nested("NOT ", "", 900),
         vec!["a:1"; 5_000].join(" OR "),
         vec!["a:1"; 2_000].join(" "),
         vec!["a:1"; 400].join(" | "),
@@ -164,4 +180,56 @@ fn corpus() {
             .any(|(name, q)| q == query && name.contains(".rule."));
         lower(query, if rule { Runs::Rule } else { Runs::Search })
     });
+}
+
+#[test]
+fn an_odd_value_or_name_has_a_module() {
+    for query in [
+        "user IN \"\"",
+        "user IN \"T\".\"\"",
+        "user:\"\"",
+        "user:\"``\"",
+        "user:\"`\"",
+        "user:\"*\"",
+        "user:\"//\"",
+        "user:\"_-\"",
+        "user:\" * \"",
+        "user:\"\\\\\"",
+        "user:WLD(\"\")",
+        "user:WLDi(\"\\\\*\")",
+        "user:RGX(\"\")",
+        "user:RGX(\"\\\\\\\\\")",
+        "\"\"",
+        "\"é?\"",
+        "\"``\"",
+        "time:[* TO *]",
+        "time > 99999999999999999999",
+        "time > 1",
+        "bytes_in > 99999999999999999999999",
+        "bytes_in:1.5",
+        "user:($a, \"b\")",
+        "SELECT user, user",
+        "SELECT user AS x, host AS x",
+        "SELECT user, host AS user",
+        "SELECT *, host AS user",
+        "SELECT *, *",
+        "SELECT COUNT(*) AS n, COUNT(user) AS n",
+        "SELECT COUNT(*) AS user, user GROUP-BY user",
+        "SELECT RGX_EXTRACT(user, \"a\") AS n, RGX_EXTRACT(user, \"b\") AS n",
+        "SELECT RGX_EXTRACT(\"a\"), COUNT(*)",
+        "SELECT DISTINCT user, user",
+        "GROUP-BY user, user",
+        "GROUP-BY user, USER",
+        "ORDER-BY user, user LIMIT 1",
+        "SELECT user ORDER-BY host, host DESC LIMIT 1",
+        "SELECT user LIMIT 99999999999",
+        "SELECT user | FOREACH host [ user: @host ]",
+        "x | FOREACH host [ SELECT user LIMIT 1 ] LIMIT 2 | GROUP-BY host",
+    ] {
+        match lower(query, Runs::Search) {
+            Ok(lowered) => assert_eq!(lowered.gave_up, None, "{query}"),
+            Err(Refused::Syntax(..)) => println!("refused: {query}"),
+            Err(refused) => panic!("{query}: {refused}"),
+        }
+    }
 }

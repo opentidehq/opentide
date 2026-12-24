@@ -162,11 +162,9 @@ fn without_modifier_key(text: &str) -> Option<Object> {
 /// key, then the platform file of the workspace at *root*; written only with
 /// `apply`. Paths are shown relative to *root*.
 fn migrate(root: &Path, rules: &Path, apply: bool) -> Result<Migration, String> {
-    let mut paths: Vec<PathBuf> = walkdir::WalkDir::new(rules)
-        .min_depth(1)
+    let mut paths: Vec<PathBuf> = opentide_workspace::fs::walk(rules)
         .into_iter()
-        .filter_map(Result::ok)
-        .map(walkdir::DirEntry::into_path)
+        .map(opentide_workspace::fs::Listed::into_path)
         .filter(|path| {
             path.extension()
                 .is_some_and(|ext| ext == "yaml" || ext == "yml")

@@ -5,7 +5,7 @@
 //! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
 //! of it is what `crate::seal` lets through
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
@@ -13,8 +13,10 @@ use opentide_yaral::ast::{self, Expr};
 use opentide_yaral::{SyntaxKind as K, SyntaxNode};
 
 use super::clauses::written_of;
+use super::compare::Compare;
 use super::expr::{accessors, chain, unparen};
 use super::fields::{self, Raw, Source};
+use super::kinds::Typed;
 use super::{Ctx, Lowering, span};
 use crate::form::{Aggregate, Plan, Predicate, Term};
 use crate::seal::Connective;
@@ -34,7 +36,7 @@ pub(super) struct Parts {
     pub(super) limit: Vec<(ByteSpan, ast::LimitSection)>,
     pub(super) select: Vec<(ByteSpan, Vec<Expr>)>,
     pub(super) unselect: Vec<(ByteSpan, Vec<Expr>)>,
-    pub(super) setup: Vec<ByteSpan>,
+    pub(super) setup: Vec<ast::SetupSection>,
 }
 
 impl Parts {
@@ -116,7 +118,7 @@ impl Parts {
             ast::Section::LimitSection(s) => self.limit.push((at, s)),
             ast::Section::SelectSection(s) => self.select.push((at, s.exprs().collect())),
             ast::Section::UnselectSection(s) => self.unselect.push((at, s.exprs().collect())),
-            ast::Section::SetupSection(_) => self.setup.push(at),
+            ast::Section::SetupSection(s) => self.setup.push(s),
         }
     }
 }
@@ -132,15 +134,6 @@ pub(super) struct Pair {
     pub(super) left: usize,
     pub(super) right: usize,
     pub(super) terms: (Term, Term),
-}
-
-/// What the condition asks of an event variable.
-#[derive(Debug, Default, Clone, Copy)]
-pub(super) struct Asked {
-    /// Some part holds only of an event that exists.
-    pub(super) bounded: bool,
-    /// Some part holds also where there is none.
-    pub(super) unbounded: bool,
 }
 
 /// The variable an expression is about, and how.
@@ -167,52 +160,44 @@ pub(super) fn counted(expr: &Expr) -> Option<(String, bool)> {
     }
 }
 
-/// Whether `condition` `expr` also holds where its variable has no event:
-/// `!$e`, `not $e`, `#e = 0`, `#e < n`, `#e <= n`, `#e >= 0`.
+/// Whether a condition also holds where its variable has no event, as `#e = 0`,
+/// `#e < 2` and `#e >= 0` do, and `$e` and `#e > 1` do not.
 pub(super) fn part_of(expr: &Expr) -> Option<(String, bool)> {
     let expr = unparen(expr.clone());
     match &expr {
         Expr::Variable(_) | Expr::CountRef(_) => Some((counted(&expr)?.0, false)),
-        Expr::NotExpr(not) => Some((counted(&not.operand()?)?.0, true)),
-        Expr::UnaryExpr(u) => Some((counted(&u.operand()?)?.0, true)),
-        Expr::Comparison(c) => {
-            let (left, right) = (c.left()?, c.right()?);
-            let op = c.op()?.text().to_owned();
-            let number = |e: &Expr| match unparen(e.clone()) {
-                Expr::Literal(l) => l.integer_token()?.text().parse::<i64>().ok(),
-                _ => None,
-            };
-            let (name, n, op) = match (
-                counted(&left),
-                number(&right),
-                counted(&right),
-                number(&left),
-            ) {
-                (Some((name, true)), Some(n), _, _) => (name, n, op),
-                (_, _, Some((name, true)), Some(n)) => {
-                    let swapped = match op.as_str() {
-                        "<" => ">",
-                        "<=" => ">=",
-                        ">" => "<",
-                        ">=" => "<=",
-                        other => other,
-                    };
-                    (name, n, swapped.to_owned())
-                }
-                _ => return None,
-            };
-            let holds_of_none = match op.as_str() {
-                "=" => n == 0,
-                "!=" => n != 0,
-                "<" => n > 0,
-                "<=" => n >= 0,
-                ">" => false,
-                _ => n <= 0,
-            };
-            Some((name, holds_of_none))
-        }
+        Expr::Comparison(c) => compared_to_none(c, &|e| {
+            counted(e).filter(|(_, count)| *count).map(|(n, _)| n)
+        }),
         _ => None,
     }
+}
+
+/// The number that `named` finds the name of, in a comparison with a literal,
+/// and whether the comparison holds of 0.
+pub(super) fn compared_to_none(
+    c: &ast::Comparison,
+    named: &dyn Fn(&Expr) -> Option<String>,
+) -> Option<(String, bool)> {
+    let (left, right) = (c.left()?, c.right()?);
+    let op = Compare::read(c.op()?.text())?;
+    let number = |e: &Expr| match unparen(e.clone()) {
+        Expr::Literal(l) => l.integer_token()?.text().parse::<i64>().ok(),
+        _ => None,
+    };
+    let (name, op, n) = match (named(&left), number(&right)) {
+        (Some(name), Some(n)) => (name, op, n),
+        _ => (named(&right)?, op.swapped(), number(&left)?),
+    };
+    let holds = match op {
+        Compare::Eq => n == 0,
+        Compare::Ne => n != 0,
+        Compare::Lt => 0 < n,
+        Compare::Le => 0 <= n,
+        Compare::Gt => 0 > n,
+        Compare::Ge => 0 >= n,
+    };
+    Some((name, holds))
 }
 
 /// The event variables, tables and bare fields a node reads, in order.
@@ -231,6 +216,20 @@ pub(super) fn variables_of(node: &SyntaxNode, out: &mut Vec<(String, Option<Root
                 out.push((name, root));
             }
             K::BARE_FIELD => {
+                // The name of an argument, as `principal.asset.ip:$ip` of a
+                // metric, reads no event.
+                let names = |p: SyntaxNode| {
+                    ast::NamedArgument::cast(p)
+                        .and_then(|a| a.name())
+                        .is_some_and(|name| {
+                            name.syntax()
+                                .text_range()
+                                .contains_range(found.text_range())
+                        })
+                };
+                if found.ancestors().any(names) {
+                    continue;
+                }
                 let Some(field) = ast::BareField::cast(found) else {
                     continue;
                 };
@@ -276,7 +275,7 @@ pub(super) fn root0(first: Option<&Raw>) -> Option<Root0> {
 
 impl Lowering<'_, '_> {
     /// Finds every event variable, table and bare field, and makes its input.
-    pub(super) fn scan(&mut self, parts: &Parts, stages: &BTreeSet<String>) {
+    pub(super) fn scan(&mut self, parts: &Parts) {
         let mut found: Vec<(String, Option<Root0>)> = Vec::new();
         for statement in &parts.statements {
             variables_of(statement.syntax(), &mut found);
@@ -309,7 +308,7 @@ impl Lowering<'_, '_> {
         }
         let mut names: Vec<(String, Source)> = Vec::new();
         for (name, root) in found {
-            let source = if stages.contains(&name) {
+            let source = if self.stages.contains_key(&name) {
                 Source::Stage(name.clone())
             } else {
                 match root {
@@ -360,12 +359,6 @@ impl Lowering<'_, '_> {
         reads
     }
 
-    pub(super) fn placeholder_is_known(&self, expr: &Expr) -> bool {
-        placeholder_names(expr.syntax())
-            .iter()
-            .all(|n| self.placeholders.contains_key(n) || self.outcomes.contains(n))
-    }
-
     pub(super) fn is_event_variable(&self, name: &str) -> bool {
         self.input_named(name).is_some()
     }
@@ -395,9 +388,38 @@ pub(super) fn bare_variable(expr: &Expr) -> Option<String> {
     }
 }
 
-/// The plan of a query, whose parts `session` is told of as they are read.
-pub(super) fn assemble(l: &mut Lowering<'_, '_>, parts: &Parts, stages: &BTreeSet<String>) -> Plan {
-    l.scan(parts, stages);
+/// What later stages have to know of a stage.
+pub(super) struct Stage {
+    /// Its columns' types, by name.
+    pub(super) columns: BTreeMap<String, Typed>,
+    /// Its window, if it has one.
+    pub(super) window: Option<Blocks>,
+}
+
+/// What a stage's window leaves of time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Blocks {
+    /// The seconds of a tumbling window, whose rows are each inside one block
+    /// of a longer one.
+    Apart(i64),
+    /// Windows that overlap.
+    Over,
+}
+
+impl Blocks {
+    pub(super) const fn seconds(self) -> Option<i64> {
+        match self {
+            Self::Apart(seconds) => Some(seconds),
+            Self::Over => None,
+        }
+    }
+}
+
+/// The plan of a query, whose parts `session` is told of as they are read, and
+/// what a later stage has to know of it.
+pub(super) fn assemble(l: &mut Lowering<'_, '_>, parts: &Parts) -> (Plan, Stage) {
+    l.scan(parts);
+    l.read_setup(parts);
     let match_names = l.match_names(parts);
     for statement in &parts.outcome {
         if let ast::Statement::Expr(Expr::Comparison(c)) = statement
@@ -408,14 +430,40 @@ pub(super) fn assemble(l: &mut Lowering<'_, '_>, parts: &Parts, stages: &BTreeSe
     }
     l.keys = match_names.iter().map(|(n, _)| n.clone()).collect();
     let events = l.events(parts);
+    l.find_optional(parts);
     let mut rest = Rest::default();
     l.group_keys(parts, &match_names, &mut rest);
-    let outcomes = l.outcome(parts, !rest.keys.is_empty());
-    let condition = l.condition(
-        parts,
-        !rest.keys.is_empty() || !outcomes.aggregates.is_empty(),
-    );
-    l.materialize(parts, events, rest, outcomes, condition)
+    let grouped = !rest.keys.is_empty() || l.aggregates(parts);
+    l.rows = !grouped;
+    let outcomes = l.outcome(parts, !rest.keys.is_empty(), grouped);
+    let condition = l.condition(parts, grouped);
+    let window = rest
+        .window
+        .as_ref()
+        .map(|w| {
+            if w.kind == WindowKind::Tumbling {
+                Blocks::Apart(w.seconds)
+            } else {
+                Blocks::Over
+            }
+        })
+        .or_else(|| {
+            parts
+                .matched
+                .iter()
+                .any(|(_, m)| m.match_window().is_some())
+                .then_some(Blocks::Over)
+        });
+    let mut columns = l.defined.clone();
+    for (name, expr) in &match_names {
+        let typed = match expr {
+            Some(expr) => l.typed(expr),
+            None => l.typed_placeholder(name),
+        };
+        columns.insert(name.clone(), typed);
+    }
+    let plan = l.materialize(parts, events, rest, outcomes, condition, grouped);
+    (plan, Stage { columns, window })
 }
 
 /// The inputs' filters, and the order in which they are joined.
@@ -463,10 +511,6 @@ pub(super) struct Outcomes {
 pub(super) struct Conditions {
     /// The filters above the group or above the joins.
     pub(super) filters: Vec<(Predicate, ByteSpan)>,
-    /// The variables that may have no event.
-    pub(super) absent: BTreeSet<usize>,
-    /// The condition lets an event be missing in one branch only.
-    pub(super) either: bool,
 }
 
 impl Lowering<'_, '_> {
@@ -554,72 +598,82 @@ impl Lowering<'_, '_> {
     /// Binds placeholders: `$x = $e.field`. Which conditions did that.
     pub(super) fn definitions(&mut self, conjuncts: &[Expr], out: &mut Events) -> Vec<bool> {
         let mut used = vec![false; conjuncts.len()];
+        // What each may define, by what: read once, as a chain of definitions
+        // written backwards takes a turn for each.
+        let mut sides: Vec<(usize, String, Expr, Vec<String>)> = Vec::new();
+        for (n, conjunct) in conjuncts.iter().enumerate() {
+            let Expr::Comparison(c) = unparen(conjunct.clone()) else {
+                continue;
+            };
+            if c.op().is_none_or(|t| t.text() != "=") || c.nocase_token().is_some() {
+                continue;
+            }
+            let (Some(left), Some(right)) = (c.left(), c.right()) else {
+                continue;
+            };
+            for (side, other) in [(&left, &right), (&right, &left)] {
+                let Some(name) = bare_variable(side) else {
+                    continue;
+                };
+                let by = placeholder_names(other.syntax());
+                if self.is_event_variable(&name)
+                    || self.outcomes.contains(&name)
+                    || matches!(unparen(other.clone()), Expr::Literal(_))
+                    || by.contains(&name)
+                {
+                    continue;
+                }
+                sides.push((n, name, other.clone(), by));
+            }
+        }
         loop {
             let mut progress = false;
-            for (n, conjunct) in conjuncts.iter().enumerate() {
-                if used.get(n).copied().unwrap_or(true) {
+            for (n, name, other, by) in &sides {
+                let known =
+                    |x: &String| self.placeholders.contains_key(x) || self.outcomes.contains(x);
+                if used.get(*n).copied().unwrap_or(true) || !by.iter().all(known) {
                     continue;
                 }
-                let Expr::Comparison(c) = unparen(conjunct.clone()) else {
+                let reads = self.reads_of(other);
+                if reads.len() != 1 {
+                    continue;
+                }
+                let (Some(input), Some(conjunct)) = (reads.first().copied(), conjuncts.get(*n))
+                else {
                     continue;
                 };
-                if c.op().is_none_or(|t| t.text() != "=") || c.nocase_token().is_some() {
+                let held = self.placeholders.get(name).cloned().unwrap_or_default();
+                if held.inputs.contains(&input) {
                     continue;
                 }
-                let (Some(left), Some(right)) = (c.left(), c.right()) else {
-                    continue;
+                let other = unparen(other.clone());
+                let made = !matches!(other, Expr::UdmField(_) | Expr::BareField(_))
+                    && bare_variable(&other).is_none();
+                let zero = match &other {
+                    Expr::UdmField(_) | Expr::BareField(_) => {
+                        self.locate(&other).map(|(_, p)| p.zero)
+                    }
+                    _ => bare_variable(&other)
+                        .and_then(|x| self.placeholders.get(&x))
+                        .and_then(|p| p.zero.clone()),
                 };
-                for (side, other) in [(&left, &right), (&right, &left)] {
-                    let Some(name) = bare_variable(side) else {
-                        continue;
-                    };
-                    if self.is_event_variable(&name)
-                        || self.outcomes.contains(&name)
-                        || matches!(unparen(other.clone()), Expr::Literal(_))
-                        || placeholder_names(other.syntax()).contains(&name)
-                        || !self.placeholder_is_known(other)
-                    {
-                        continue;
-                    }
-                    let reads = self.reads_of(other);
-                    if reads.len() != 1 {
-                        continue;
-                    }
-                    let Some(input) = reads.first().copied() else {
-                        continue;
-                    };
-                    let held = self.placeholders.get(&name).cloned().unwrap_or_default();
-                    if held.inputs.contains(&input) {
-                        continue;
-                    }
-                    let other = unparen(other.clone());
-                    let made = !matches!(other, Expr::UdmField(_) | Expr::BareField(_))
-                        && bare_variable(&other).is_none();
-                    let zero = match &other {
-                        Expr::UdmField(_) | Expr::BareField(_) => {
-                            self.locate(&other).map(|(_, p)| p.zero)
-                        }
-                        _ => bare_variable(&other)
-                            .and_then(|x| self.placeholders.get(&x))
-                            .and_then(|p| p.zero.clone()),
-                    };
-                    let value = self.value(&other, Ctx::Below(input), 0);
-                    let at = span(conjunct.syntax());
-                    if let Some(bound) = out.bound.get_mut(input) {
-                        bound.push((format!("$ph.{name}"), value, at));
-                    }
-                    let entry = self.placeholders.entry(name).or_default();
-                    entry.inputs.push(input);
-                    entry.made |= made;
-                    if entry.zero.is_none() {
-                        entry.zero = zero;
-                    }
-                    if let Some(u) = used.get_mut(n) {
-                        *u = true;
-                    }
-                    progress = true;
-                    break;
+                let typed = self.typed(&other);
+                let value = self.value(&other, Ctx::Below(input), 0);
+                let at = span(conjunct.syntax());
+                if let Some(bound) = out.bound.get_mut(input) {
+                    bound.push((format!("$ph.{name}"), value, at));
                 }
+                let entry = self.placeholders.entry(name.clone()).or_default();
+                entry.inputs.push(input);
+                entry.made |= made;
+                entry.typed.get_or_insert(typed);
+                if entry.zero.is_none() {
+                    entry.zero = zero;
+                }
+                if let Some(u) = used.get_mut(*n) {
+                    *u = true;
+                }
+                progress = true;
             }
             if !progress {
                 return used;

@@ -7,10 +7,11 @@ language = "cql"
 [[row]]
 of = "function"
 names = ["accumulate"]
-box = { why = "unsupported" }
+code = "each row with the aggregates of the rows up to it, or before it, in the order an aggregate left. A box with `current=exclude` and an aggregate for which no page shows what no event gives"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-accumulate.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["appendAggregation"]
@@ -21,17 +22,18 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-appenda
 [[row]]
 of = "function"
 names = ["array:append"]
-box = { why = "unsupported" }
+code = "the elements up to the first gap, then those of the values that are there"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-append.html"
 
 [[row]]
 of = "function"
 names = ["array:contains"]
-box = { why = "unsupported" }
+code = "whether an element equals the text exactly; an array ends at its first gap, and the module reads its first 16 elements"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-contains.html"
 
+# It keeps the first of equal elements in their order; `list_distinct` sorts.
 [[row]]
 of = "function"
 names = ["array:dedup"]
@@ -39,6 +41,7 @@ box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-dedup.html"
 
+# The elements after the first gap stay, and a module holds only those before it.
 [[row]]
 of = "function"
 names = ["array:drop"]
@@ -46,6 +49,7 @@ box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-drop.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["array:eval"]
@@ -56,17 +60,18 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-array-e
 [[row]]
 of = "function"
 names = ["array:exists"]
-box = { why = "unsupported" }
+code = "whether an element, by the name `var`, passes the pipeline of filters; without `var` a box"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-exists.html"
 
 [[row]]
 of = "function"
 names = ["array:filter"]
-box = { why = "unsupported" }
+code = "a list of the elements that pass the filters, in their order"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-filter.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["array:intersection"]
@@ -77,17 +82,18 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-array-i
 [[row]]
 of = "function"
 names = ["array:length"]
-box = { why = "unsupported" }
+code = "the number of elements before the first gap, 0 for no array"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-length.html"
 
 [[row]]
 of = "function"
 names = ["array:reduceAll"]
-box = { why = "unsupported" }
+code = "a row for each element of every event, then the aggregates; a groupBy() or tail() in it is a box"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-reduceall.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["array:reduceColumn"]
@@ -95,6 +101,7 @@ box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-reducecolumn.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["array:reduceRow"]
@@ -105,10 +112,11 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-array-r
 [[row]]
 of = "function"
 names = ["array:regex"]
-box = { why = "unsupported" }
+code = "whether an element matches the expression"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-regex.html"
 
+# The elements after the first gap stay, and a module holds only those before it.
 [[row]]
 of = "function"
 names = ["array:rename"]
@@ -116,6 +124,7 @@ box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-rename.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["array:sort"]
@@ -123,6 +132,7 @@ box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-sort.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["array:union"]
@@ -130,6 +140,7 @@ box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-union.html"
 
+# It reads a database of the vendor's, by its argument, and sets asn and org under `as`.
 [[row]]
 of = "function"
 names = ["asn"]
@@ -151,13 +162,15 @@ code = "base64 decode with the charset"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-base64decode.html"
 
+# A module has no function that writes base64.
 [[row]]
 of = "function"
 names = ["base64Encode"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-base64encode.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["beta:param"]
@@ -165,6 +178,7 @@ box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-beta-param.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["beta:repeating"]
@@ -172,31 +186,34 @@ box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-beta-repeating.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["bitfield:extractFlags"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-bitfield-extractflags.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["bitfield:extractFlagsAsArray"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-bitfield-extractflagsasarray.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["bitfield:extractFlagsAsString"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-bitfield-extractflagsasstring.html"
 
 [[row]]
 of = "function"
 names = ["bucket"]
-code = "a group by the time bin of `span` and the fields"
+code = "a group by the time bin of `span` and the fields; where a span starts is open without a time zone, unless every clock agrees; `unit` and a named zone are a box"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-bucket.html"
 
@@ -228,27 +245,29 @@ code = "the set of each field, at most `limit` values, joined with `separator`"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-collect.html"
 
+# A hash of bytes, which a module cannot put together.
 [[row]]
 of = "function"
 names = ["communityId"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-communityid.html"
 
 [[row]]
 of = "function"
 names = ["concat"]
-code = "the fields joined"
+code = "the fields joined: a missing one adds nothing, and with none there is no value"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-concat.html"
 
 [[row]]
 of = "function"
 names = ["concatArray"]
-box = { why = "unsupported" }
+code = "the elements from one index to another joined by the separator, and nothing where the first is missing"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-concatarray.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["copyEvent"]
@@ -259,7 +278,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-copyeve
 [[row]]
 of = "function"
 names = ["correlate"]
-box = { why = "unsupported" }
+code = "a sequence with a step for each query, in any order unless `sequence=true`, and the first matches of each root event; `aggregation`, `jitterTolerance`, `includeMatchesOnceOnly=true` and an order by a field that is no time are a box"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-correlate.html"
 
@@ -270,6 +289,7 @@ code = "a count of rows, of values, or of distinct values, which the vendor esti
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-count.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["counterAsRate"]
@@ -287,21 +307,21 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-createe
 [[row]]
 of = "function"
 names = ["crypto:md5"]
-term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "md5"}'
+term = '{"call": "hash", "args": [{"call": "concat", "args": [{"args": 0}], "missing": ""}], "algorithm": "md5"}'
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-crypto-md5.html"
 
 [[row]]
 of = "function"
 names = ["crypto:sha1"]
-term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "sha1"}'
+term = '{"call": "hash", "args": [{"call": "concat", "args": [{"args": 0}], "missing": ""}], "algorithm": "sha1"}'
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-crypto-sha1.html"
 
 [[row]]
 of = "function"
 names = ["crypto:sha256"]
-term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "sha256"}'
+term = '{"call": "hash", "args": [{"call": "concat", "args": [{"args": 0}], "missing": ""}], "algorithm": "sha256"}'
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-crypto-sha256.html"
 
@@ -315,7 +335,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-default
 [[row]]
 of = "function"
 names = ["defineTable"]
-code = "a named plan that match() reads"
+code = "a named plan that match() and readFile() read. A box with `include=*`, whose columns no page can say, or another view"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-definetable.html"
 
@@ -375,6 +395,7 @@ box = { why = "closed" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-eventsize.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["explain:asTable"]
@@ -382,6 +403,7 @@ box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-explain-astable.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["fieldset"]
@@ -389,6 +411,7 @@ box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-fieldset.html"
 
+# Its rows are the names of fields, which a module does not know.
 [[row]]
 of = "function"
 names = ["fieldstats"]
@@ -396,6 +419,7 @@ box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-fieldstats.html"
 
+# It tries many formats and guesses what is left out, by the time of the search.
 [[row]]
 of = "function"
 names = ["findTimestamp"]
@@ -406,24 +430,26 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-findtim
 [[row]]
 of = "function"
 names = ["format"]
-code = "a concatenation, for `%s` and `%%` alone"
+code = "a concatenation, for `%s`, whole numbers (`%d`, `%i`, `%,d`) and hexadecimal (`%x`); what a missing value prints is open. Blank padding, decimals and dates are a box"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-format.html"
 
+# The page has one sample: it does not say how the units are chosen or rounded.
 [[row]]
 of = "function"
 names = ["formatDuration"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-formatduration.html"
 
 [[row]]
 of = "function"
 names = ["formatTime"]
-code = "the time in a strftime format"
+code = "the time in a strftime format; without `unit` a number up to 100000000000 is seconds, and a greater one milliseconds"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-formattime.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["geography:distance"]
@@ -431,10 +457,11 @@ box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-geography-distance.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["geohash"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-geohash.html"
 
@@ -448,9 +475,9 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-getfiel
 [[row]]
 of = "function"
 names = ["groupBy"]
-code = "a group by the fields, limited to `limit` groups, and its function within each"
+code = "a group by the fields, limited to `limit` groups, and its function within each; events that lack a field are a group; a parameter as a field, and a groupBy() in a list of functions, are a box"
 status = "documented"
-source = "https://library.humio.com/crowdstrike-query-language/functions-groupby.html"
+source = "https://library.humio.com/kb/kb-empty-fields.html"
 
 [[row]]
 of = "function"
@@ -459,6 +486,7 @@ box = { why = "closed", reads = "args" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-hash.html"
 
+# It uses a secret salt, and the page does not say how it goes into the hash.
 [[row]]
 of = "function"
 names = ["hashMatch"]
@@ -466,6 +494,7 @@ box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-hashmatch.html"
 
+# It uses a secret salt, and the page does not say how it goes into the hash.
 [[row]]
 of = "function"
 names = ["hashRewrite"]
@@ -501,6 +530,7 @@ code = "a test that the field matches one of the patterns"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-in.html"
 
+# It reads the vendor's list of indicators. It sets `prefix[n].…` for as many indicators as match, which `sets` cannot name.
 [[row]]
 of = "function"
 names = ["ioc:lookup"]
@@ -508,6 +538,7 @@ box = { why = "unsupported", reads = "outside" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-ioc-lookup.html"
 
+# It reads a database of the vendor's, by its argument, and sets country, city, lat, lon and state under `as`.
 [[row]]
 of = "function"
 names = ["ipLocation"]
@@ -518,21 +549,23 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-iplocat
 [[row]]
 of = "function"
 names = ["join"]
-code = "a join with the subquery, `max` rows of it for a key"
+code = "a join with the subquery, `max` rows of it for a key. A box for another view or repository, which is no source of this query"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-join.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["json:prettyPrint"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-json-prettyprint.html"
 
+# No page says exactly where a key and a value end, and the fields it sets are those of the text.
 [[row]]
 of = "function"
 names = ["kvParse"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html"
 
@@ -543,6 +576,7 @@ term = '{"call": "length", "args": [{"arg": 0}], "unit": "utf16"}'
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-length.html"
 
+# A module could compute it only by a formula, whose last digits are not those of the function.
 [[row]]
 of = "function"
 names = ["linReg"]
@@ -550,6 +584,7 @@ box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-linreg.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["lookup"]
@@ -564,6 +599,7 @@ term = '{"call": "lower", "args": [{"arg": 0}], "case": {"open": ["simple", "asc
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-lower.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["lowercase"]
@@ -574,10 +610,11 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-lowerca
 [[row]]
 of = "function"
 names = ["match"]
-code = "a join with the reference table, or with the table defineTable() made"
+code = "for each event, `nrows` rows of the reference table, or of the table defineTable() made. Without `include`, the columns that the query reads before a stage gives columns of its own, or a box where none does. The last matching row of a file is the one used, but a reference table has no order: the engine picks"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-match.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["matchAsArray"]
@@ -634,17 +671,19 @@ term = '{"call": "cos", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "r
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-cos.html"
 
+# A module could compute it only by a formula, whose last digits are not those of the function.
 [[row]]
 of = "function"
 names = ["math:cosh"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-cosh.html"
 
+# A module could compute it only by a formula, whose last digits are not those of the function.
 [[row]]
 of = "function"
 names = ["math:deg2rad"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-deg2rad.html"
 
@@ -655,10 +694,11 @@ term = '{"call": "exp", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "r
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-exp.html"
 
+# A module could compute it only by a formula, whose last digits are not those of the function.
 [[row]]
 of = "function"
 names = ["math:expm1"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-expm1.html"
 
@@ -683,10 +723,11 @@ term = '{"call": "log", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "r
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-log10.html"
 
+# A module could compute it only by a formula, whose last digits are not those of the function.
 [[row]]
 of = "function"
 names = ["math:log1p"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-log1p.html"
 
@@ -700,7 +741,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-math-lo
 [[row]]
 of = "function"
 names = ["math:mod"]
-code = "modulo with a floored result"
+code = "modulo with a floored result, of both numbers rounded down"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-mod.html"
 
@@ -711,10 +752,11 @@ code = "pow of the field and the exponent"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-pow.html"
 
+# A module could compute it only by a formula, whose last digits are not those of the function.
 [[row]]
 of = "function"
 names = ["math:rad2deg"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-rad2deg.html"
 
@@ -725,13 +767,15 @@ term = '{"call": "sin", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "r
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-sin.html"
 
+# A module could compute it only by a formula, whose last digits are not those of the function.
 [[row]]
 of = "function"
 names = ["math:sinh"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-sinh.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["math:spherical2cartesian"]
@@ -753,10 +797,11 @@ term = '{"call": "tan", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "r
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-tan.html"
 
+# A module could compute it only by a formula, whose last digits are not those of the function.
 [[row]]
 of = "function"
 names = ["math:tanh"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-tanh.html"
 
@@ -777,7 +822,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-min.htm
 [[row]]
 of = "function"
 names = ["neighbor"]
-box = { why = "unsupported" }
+code = "the fields of the row `distance` before, or after, as `prefix.field`"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-neighbor.html"
 
@@ -788,6 +833,7 @@ term = '{"call": "cast", "args": [{"run": "now"}], "to": "int", "unit": "1ms"}'
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-now.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["objectArray:eval"]
@@ -795,6 +841,7 @@ box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-objectarray-eval.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["objectArray:exists"]
@@ -802,24 +849,27 @@ box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-objectarray-exists.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["parseCEF"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parsecef.html"
 
+# No page says what a quote inside a value, a missing column or one too many gives.
 [[row]]
 of = "function"
 names = ["parseCsv"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parsecsv.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["parseFixedWidth"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parsefixedwidth.html"
 
@@ -833,21 +883,22 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-parsehe
 [[row]]
 of = "function"
 names = ["parseInt"]
-code = "a number in base 10 as itself; other bases are a box"
+code = "digits in base 10 as a number. In another base, the sum of each digit times its weight, as far as 63 bits hold it"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parseint.html"
 
 [[row]]
 of = "function"
 names = ["parseJson"]
-box = { why = "unsupported" }
+code = "the fields that later stages read, by their paths in the object. A box where the result has every field, where a later stage reads an element of an array or a field with an `@`, which the object could set, or with a parameter that names fields by pattern"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["parseLEEF"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parseleef.html"
 
@@ -858,34 +909,38 @@ code = "the time a text reads as, for ISO 8601, seconds, milliseconds and simple
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parsetimestamp.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["parseUri"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parseuri.html"
 
+# It takes a URL apart as java.net.URI does, which no core function is.
 [[row]]
 of = "function"
 names = ["parseUrl"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parseurl.html"
 
+# The page does not say how attributes and repeated elements are named.
 [[row]]
 of = "function"
 names = ["parseXml"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parsexml.html"
 
 [[row]]
 of = "function"
 names = ["partition"]
-box = { why = "unsupported" }
+code = "the rows numbered by how many before them, or up to them, meet `condition`, then grouped by that number"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-partition.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["percentage"]
@@ -917,7 +972,7 @@ source = "https://library.humio.com/release-notes/release-notes-deprecated.html"
 [[row]]
 of = "function"
 names = ["readFile"]
-box = { why = "unsupported", reads = "table" }
+code = "the rows of the reference tables, one after another, with the columns of `include`. Without it, those that the query reads before a stage gives columns of its own, or a box where none does"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-readfile.html"
 
@@ -956,6 +1011,7 @@ code = "replace with a regular expression"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-replace.html"
 
+# It asks a name server.
 [[row]]
 of = "function"
 names = ["reverseDns"]
@@ -977,6 +1033,7 @@ box = { why = "closed", reads = "args", same_answer = "never" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-sample.html"
 
+# It makes the data of a chart, and no page says its columns.
 [[row]]
 of = "function"
 names = ["sankey"]
@@ -1015,7 +1072,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-selectl
 [[row]]
 of = "function"
 names = ["selfJoin"]
-box = { why = "unsupported" }
+code = "selfJoinFilter(), then a grouping by the key with collect() or selectLast() of the fields. A box without `collect` and `select`, or with both: no page says what it gives"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-selfjoin.html"
 
@@ -1026,6 +1083,7 @@ code = "a semi join with the keys of each `where` subquery; a bound for its fals
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-selfjoinfilter.html"
 
+# `memlimit` cuts a series at 1 KiB by default, and no page says what is left of it, nor whether an event without the fields counts for `_duration`.
 [[row]]
 of = "function"
 names = ["series"]
@@ -1036,7 +1094,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-series.
 [[row]]
 of = "function"
 names = ["session"]
-box = { why = "unsupported" }
+code = "the events numbered by how many gaps longer than `maxpause` come before them, then grouped by that number. The page says that events of a session are no further apart; one sample splits at 14 minutes with a pause of 15"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-session.html"
 
@@ -1047,6 +1105,7 @@ box = { why = "dynamic" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-setfield.html"
 
+# It sets the window of the search, and the page says that triggers and alerts do not support it.
 [[row]]
 of = "function"
 names = ["setTimeInterval"]
@@ -1054,38 +1113,39 @@ box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-settimeinterval.html"
 
+# A sum over the different characters of a text, which no core function counts.
 [[row]]
 of = "function"
 names = ["shannonEntropy"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-shannonentropy.html"
 
 [[row]]
 of = "function"
 names = ["slidingTimeWindow"]
-box = { why = "unsupported" }
+code = "each row with the aggregates of the rows less than `span` before it. A box where the rows are not sorted by that time, which the vendor calls an error"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-slidingtimewindow.html"
 
 [[row]]
 of = "function"
 names = ["slidingWindow"]
-box = { why = "unsupported" }
+code = "each row with the aggregates of the last `events` rows, with it or before it. A box as for accumulate()"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-slidingwindow.html"
 
 [[row]]
 of = "function"
 names = ["sort"]
-code = "keep the first `limit` rows in the order of the fields"
+code = "keep the first `limit` rows in the order of the fields; what is no number is in the order of its text"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-sort.html"
 
 [[row]]
 of = "function"
 names = ["split"]
-code = "a row for each element of the array"
+code = "a row for each element, with its place in `_index`; an array of objects, or `strip=true`, is a box"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-split.html"
 
@@ -1117,17 +1177,19 @@ code = "the stdev aggregate; which of population or sample is open"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-stddev.html"
 
+# No page lists the codes.
 [[row]]
 of = "function"
 names = ["stripAnsiCodes"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-stripansicodes.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["subnet"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-subnet.html"
 
@@ -1166,17 +1228,19 @@ code = "a test that the string holds the substring"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-text-contains.html"
 
+# No core function walks two texts together.
 [[row]]
 of = "function"
 names = ["text:editDistance"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-text-editdistance.html"
 
+# No core function walks two texts together.
 [[row]]
 of = "function"
 names = ["text:editDistanceAsArray"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-text-editdistanceasarray.html"
 
@@ -1194,10 +1258,11 @@ term = '{"call": "length", "args": [{"arg": 0}], "unit": "utf16"}'
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-text-length.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["text:positionOf"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-text-positionof.html"
 
@@ -1236,10 +1301,11 @@ code = "date_part weekday"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-time-dayofweek.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["time:dayOfWeekName"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-time-dayofweekname.html"
 
@@ -1257,10 +1323,11 @@ code = "date_part hour"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-time-hour.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["time:millisecond"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-time-millisecond.html"
 
@@ -1278,10 +1345,11 @@ code = "date_part month"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-time-month.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["time:monthName"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-time-monthname.html"
 
@@ -1292,10 +1360,11 @@ code = "date_part second"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-time-second.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["time:weekOfYear"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-time-weekofyear.html"
 
@@ -1309,7 +1378,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-time-ye
 [[row]]
 of = "function"
 names = ["timeChart"]
-box = { why = "unsupported" }
+code = "a bucket() whose field is `series`; a box where a bucket() is one"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-timechart.html"
 
@@ -1323,10 +1392,11 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-tokenha
 [[row]]
 of = "function"
 names = ["top"]
-code = "a group by the fields with a count, then the `limit` greatest, an estimate"
+code = "a group by the fields with a count, then the `limit` greatest, an estimate; `rest` is a box, because the page does not say which field gets its label"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-top.html"
 
+# Its columns are the values of rows, which a module does not know.
 [[row]]
 of = "function"
 names = ["transpose"]
@@ -1334,6 +1404,7 @@ box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-transpose.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["unit:convert"]
@@ -1355,10 +1426,11 @@ term = '{"call": "url_decode", "args": [{"arg": 0}], "plus": "space"}'
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-urldecode.html"
 
+# A module has no function that escapes a text.
 [[row]]
 of = "function"
 names = ["urlEncode"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-urlencode.html"
 
@@ -1369,6 +1441,7 @@ code = "a test that a field matches the pattern"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-wildcard.html"
 
+# It reads the events of the buckets before each bucket. No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["window"]
@@ -1376,6 +1449,7 @@ box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-window.html"
 
+# It makes the data of a map, whose cells no page says.
 [[row]]
 of = "function"
 names = ["worldMap"]
@@ -1383,6 +1457,7 @@ box = { why = "unsupported", reads = "outside" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-worldmap.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["writeJson"]
@@ -1390,9 +1465,10 @@ box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-writejson.html"
 
+# No corpus query has it, and it is not lowered yet.
 [[row]]
 of = "function"
 names = ["xml:prettyPrint"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-xml-prettyprint.html"

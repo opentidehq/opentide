@@ -37,6 +37,8 @@ const DEFAULT_ROWS: u32 = 3000;
 const TABLE_ROWS: u32 = 100_000;
 /// The days a search with a pipe reads.
 const PIPE_DAYS: u32 = 7;
+/// The days a lookup in a context table reads.
+const TABLE_DAYS: u32 = 90;
 
 /// The profile, `data/catalogs/exabeam/mir/profile.toml`.
 ///
@@ -64,16 +66,18 @@ struct Lowering<'q> {
     /// The columns a stage gave the result at hand, by their names in lower
     /// case.
     names: HashMap<String, Column>,
-    /// The context tables read, with where each is first read.
-    tables: Vec<(String, String, ByteSpan)>,
+    /// Whether the result at hand has the columns of a `SELECT` only, so that
+    /// nobody says what a name not in `names` gives.
+    closed: bool,
+    /// The context tables read, with the column and the place each is first
+    /// read at.
+    tables: Vec<(String, Option<String>, ByteSpan)>,
     /// The sort that waits for a `keep`.
     order: Option<stages::Sorted>,
     /// The name `AS` gave the result at hand, and where.
     named: Option<(String, ByteSpan)>,
     /// Whether the last statement states a `LIMIT`.
     limited: bool,
-    /// How many plans were given names of their own.
-    parts: usize,
 }
 
 fn span(node: &SyntaxNode) -> ByteSpan {
@@ -138,11 +142,11 @@ pub fn lower(query: &str, runs: Runs) -> Result<Lowered, Refused> {
         each: None,
         adjacent: 0,
         names: HashMap::new(),
+        closed: false,
         tables: Vec::new(),
         order: None,
         named: None,
         limited: false,
-        parts: 0,
     };
     let plan = lowering.file(file.as_ref(), runs);
     lowering.session.finish(plan)
@@ -179,14 +183,20 @@ impl Lowering<'_> {
         self.names
             .get(&written.to_ascii_lowercase())
             .cloned()
-            .unwrap_or_else(|| Column::of_event(written))
+            .unwrap_or_else(|| {
+                if self.closed {
+                    Column::unsaid(written, &self.profile.unknown("not_selected"))
+                } else {
+                    Column::of_event(written)
+                }
+            })
     }
 
     /// Notes a context table a term reads.
-    fn table(&mut self, table: &str, key: &str) {
+    fn table(&mut self, table: &str, key: Option<&str>, at: ByteSpan) {
         if !self.tables.iter().any(|(t, ..)| t == table) {
-            let at = ByteSpan::new(0, self.query.len());
-            self.tables.push((table.to_owned(), key.to_owned(), at));
+            self.tables
+                .push((table.to_owned(), key.map(str::to_owned), at));
         }
     }
 
@@ -295,8 +305,13 @@ impl Lowering<'_> {
             Limit::by(From::Engine, TABLE_ROWS),
             "A context table of more rows cannot be used.",
         );
+        self.session.bound(
+            "exabeam:context_days",
+            Limit::by(From::Engine, TABLE_DAYS),
+            "A context table lookup reads at most 90 days.",
+        );
         for (table, key, at) in std::mem::take(&mut self.tables) {
-            let rows = Plan::reference(&table, vec![key]);
+            let rows = Plan::reference(&table, key.into_iter().collect());
             let rows = self.placed_plan(rows, at);
             let count = self.counted(rows, at);
             let count = count.at(self.session.place(at), self.session.via());

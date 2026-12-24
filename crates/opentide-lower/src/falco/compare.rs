@@ -104,45 +104,136 @@ fn comparable(base: &str, ty: Ty) -> bool {
         Ty::Text | Ty::Unknown => !matches!(base, "bcontains" | "bstartswith"),
         Ty::Number { .. } | Ty::Port => equality || matches!(base, "<" | "<=" | ">" | ">="),
         Ty::Bool | Ty::Address | Ty::Network => equality,
-        Ty::Bytes => equality || matches!(base, "contains" | "startswith" | "endswith"),
+        Ty::Bytes => {
+            equality
+                || matches!(
+                    base,
+                    "contains" | "startswith" | "endswith" | "bcontains" | "bstartswith"
+                )
+        }
     }
 }
 
-/// A value as the type of its field reads it; `None` where Falco refuses it.
-fn constant(value: &str, ty: Ty) -> Option<Term> {
+/// A whole number as libsinsp reads one (`sscanf`): blanks and a sign may stand
+/// before it, and what does not fit the bits of the field wraps round, so that
+/// `-1` is the greatest number of an unsigned field.
+fn whole_number(value: &str, signed: bool, bits: u8) -> Result<Term, Why> {
+    let value = value.trim_start_matches([' ', '\t', '\n', '\r', '\u{b}', '\u{c}']);
+    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(Why::Closed);
+    }
+    // Past 64 bits C gives the greatest, or the least.
+    let size = digits.parse::<i128>().unwrap_or(i128::MAX);
+    let below = value.starts_with('-');
+    let read = if signed {
+        let read = if below { -size } else { size };
+        read.clamp(i64::MIN.into(), i64::MAX.into())
+    } else if size > u64::MAX.into() {
+        u64::MAX.into()
+    } else if below {
+        (-size).rem_euclid(1 << 64)
+    } else {
+        size
+    };
+    let kept = read.rem_euclid(1_i128 << bits);
+    let kept = if signed && kept >= 1_i128 << (bits - 1) {
+        kept - (1_i128 << bits)
+    } else {
+        kept
+    };
+    // A number of 64 bits without a sign may be past what the MIR has.
+    i64::try_from(kept)
+        .map(|n| Term::constant(Constant::Int(n)))
+        .map_err(|_| Why::Unsupported)
+}
+
+/// A value as the type of its field reads it.
+///
+/// # Errors
+///
+/// `Closed` where Falco refuses it.
+fn constant(value: &str, ty: Ty) -> Result<Term, Why> {
     let of = match ty {
-        Ty::Text | Ty::Bytes | Ty::Unknown => return Some(Term::text(value)),
-        Ty::Number { signed } => {
-            let n: i64 = value.parse().ok()?;
-            if !signed && value.starts_with('-') {
-                return None;
+        Ty::Text | Ty::Bytes | Ty::Unknown => return Ok(Term::text(value)),
+        Ty::Number { signed, bits } => return whole_number(value, signed, bits),
+        Ty::Port if value.is_empty() => Constant::Int(0),
+        Ty::Port => {
+            if !value.bytes().all(|b| b.is_ascii_digit()) || value.parse::<i32>().is_err() {
+                return Err(Why::Closed);
             }
-            Constant::Int(n)
+            return whole_number(value, false, 16);
         }
-        Ty::Port => Constant::Int(i64::from(value.parse::<u16>().ok()?)),
-        Ty::Bool => Constant::Bool(match value {
-            "true" => true,
-            "false" => false,
-            _ => return None,
-        }),
+        Ty::Bool => match value {
+            "true" => Constant::Bool(true),
+            "false" => Constant::Bool(false),
+            _ => return Err(Why::Closed),
+        },
         Ty::Address => {
-            value.parse::<IpAddr>().ok()?;
+            address(value).ok_or(Why::Closed)?;
             Constant::Ip(value.to_owned())
         }
         Ty::Network => {
-            let (address, length) = value.split_once('/')?;
-            let most = if address.parse::<IpAddr>().ok()?.is_ipv4() {
+            let (of, length) = value.split_once('/').ok_or(Why::Closed)?;
+            let most = if address(of).ok_or(Why::Closed)?.is_ipv4() {
                 32
             } else {
                 128
             };
-            if length.parse::<u8>().ok()? > most {
-                return None;
+            let length = length.parse::<u8>().map_err(|_| Why::Closed)?;
+            if length > most {
+                return Err(Why::Closed);
             }
-            Constant::Text(value.to_owned())
+            Constant::Text(format!("{of}/{length}"))
         }
     };
-    Some(Term::constant(of))
+    Ok(Term::constant(of))
+}
+
+/// An address, which a point makes one of version 4.
+fn address(value: &str) -> Option<IpAddr> {
+    let of: IpAddr = value.parse().ok()?;
+    (of.is_ipv4() == value.contains('.')).then_some(of)
+}
+
+/// The text that the hexadecimal digits of `bcontains` say.
+///
+/// # Errors
+///
+/// `Closed` where Falco refuses them, and `Unsupported` for bytes that are no
+/// text.
+fn unhexed(digits: &str) -> Result<String, Why> {
+    let nibble = |b: &u8| {
+        char::from(*b)
+            .to_digit(16)
+            .and_then(|d| u8::try_from(d).ok())
+    };
+    let mut bytes = Vec::with_capacity(digits.len() / 2);
+    for pair in digits.as_bytes().chunks(2) {
+        match pair {
+            [high, low] => {
+                let high = nibble(high).ok_or(Why::Closed)?;
+                bytes.push(high << 4 | nibble(low).ok_or(Why::Closed)?);
+            }
+            _ => return Err(Why::Closed),
+        }
+    }
+    String::from_utf8(bytes).map_err(|_| Why::Unsupported)
+}
+
+/// Whether a value may be the name of a list that nobody gave: no text but a
+/// name, for a field that takes no text.
+fn may_name_a_list(value: &str, ty: Ty) -> bool {
+    let name = value.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    match ty {
+        Ty::Text | Ty::Bytes | Ty::Unknown => false,
+        // Names of services have no underscore.
+        Ty::Port => name && value.contains('_'),
+        _ => name,
+    }
 }
 
 fn converted(ty: Ty) -> Option<As> {
@@ -154,6 +245,45 @@ fn converted(ty: Ty) -> Option<As> {
     }
 }
 
+/// Whether a text that is no number may be the name of a service.
+fn names_a_service(value: &str) -> bool {
+    value.chars().all(|c| c.is_ascii_graphic()) && value.contains(|c: char| c.is_ascii_alphabetic())
+}
+
+/// The same comparison of a field of no known type, with its values read as the
+/// type they are written as; `None` where that is a text.
+fn typed(how: &How, values: &[String]) -> Option<(How, Vec<Term>)> {
+    let ordered = matches!(how.test, Test::Lt | Test::Le | Test::Gt | Test::Ge);
+    if values.is_empty() || !(ordered || matches!(how.test, Test::Eq)) {
+        return None;
+    }
+    let number = Ty::Number {
+        signed: true,
+        bits: 64,
+    };
+    let types = if ordered {
+        &[number][..]
+    } else {
+        &[number, Ty::Bool, Ty::Address, Ty::Network][..]
+    };
+    types.iter().find_map(|ty| {
+        let terms = values.iter().map(|v| constant(v, *ty));
+        let terms: Vec<Term> = terms.collect::<Result<_, _>>().ok()?;
+        let test = if *ty == Ty::Network {
+            Test::Cidr
+        } else {
+            how.test
+        };
+        let converted = converted(*ty);
+        let how = How {
+            test,
+            converted,
+            ..*how
+        };
+        Some((how, terms))
+    })
+}
+
 /// What an operator and its values come to.
 enum Made {
     Test(Test),
@@ -162,9 +292,13 @@ enum Made {
 }
 
 /// The test an operator makes of a field of a type, with the values it is
-/// given: a pattern that the MIR reads differently is rewritten. `None` where
-/// Falco refuses it.
-fn test_of(base: &str, ty: Ty, values: &mut Vec<String>) -> Option<Made> {
+/// given: a pattern that the MIR reads differently is rewritten.
+///
+/// # Errors
+///
+/// `Closed` where Falco refuses it, and `Unsupported` for a pattern that is not
+/// rewritten.
+fn test_of(base: &str, ty: Ty, values: &mut Vec<String>) -> Result<Made, Why> {
     let test = match base {
         "=" | "==" | "!=" | "in" | "intersects" if ty == Ty::Network => Test::Cidr,
         "<" => Test::Lt,
@@ -181,33 +315,34 @@ fn test_of(base: &str, ty: Ty, values: &mut Vec<String>) -> Option<Made> {
             } else {
                 Case::Ascii
             };
-            if values.iter().any(|v| v.contains('[')) {
-                *values = values.iter().map(|v| pattern::of_glob(v)).collect();
+            if values.iter().any(|v| pattern::beyond_glob(v)) {
+                let made: Option<Vec<_>> = values.iter().map(|v| pattern::of_glob(v)).collect();
+                *values = made.ok_or(Why::Unsupported)?;
                 Test::Regex(case, "s")
             } else {
                 Test::Glob(case)
             }
         }
         "regex" => {
-            if values.iter().any(|v| pattern::beyond_posix(v)) {
-                return None;
-            }
+            let made: Option<Vec<_>> = values.iter().map(|v| pattern::of_posix(v)).collect();
+            *values = made.ok_or(Why::Closed)?;
             // `^` and `$` also match at line breaks in POSIX mode.
             Test::Regex(Case::Exact, "m")
         }
         "pmatch" => {
             if !matches!(ty, Ty::Text | Ty::Unknown) {
-                return None;
+                return Err(Why::Closed);
             }
-            match values.iter().map(|v| pattern::under(v)).collect() {
-                Some(under) => *values = under,
-                None => return Some(Made::OfAny),
+            if values.iter().any(|v| v.split('/').all(str::is_empty)) {
+                return Ok(Made::OfAny);
             }
+            let made: Option<Vec<_>> = values.iter().map(|v| pattern::under(v)).collect();
+            *values = made.ok_or(Why::Unsupported)?;
             Test::Regex(Case::Exact, "s")
         }
         _ => Test::Eq,
     };
-    Some(Made::Test(test))
+    Ok(Made::Test(test))
 }
 
 /// How the values of a comparison with constants are put together.
@@ -225,6 +360,8 @@ fn how(left: &Operand, base: &str, join: Join, modifier: Option<Join>, test: Tes
             _ => Join::Any,
         },
         elements: match left.many {
+            // It may be a list field.
+            Many::One if base == "in" && left.ty == Ty::Unknown => Some(Elements::All),
             Many::One => None,
             Many::List if base == "in" => Some(Elements::All),
             Many::Ancestors if negated => Some(Elements::All),
@@ -270,7 +407,11 @@ impl Work<'_> {
         } else {
             left.term
         };
-        self.placed(Predicate::present(tested), at)
+        let mut made = Predicate::present(tested);
+        if left.may_be_empty {
+            made = made.with("empty_list", true);
+        }
+        self.placed(made, at)
     }
 
     /// The items of a list, those of the lists it names among them.
@@ -315,11 +456,13 @@ impl Work<'_> {
             Expr::Value(value, at) => {
                 let named = bare(value, at) && self.items(value, &mut Vec::new(), &mut values);
                 if !named {
-                    if in_list_position && bare(value, at) {
+                    if in_list_position && !self.definitions.complete && bare(value, at) {
                         return Ok(Right::Unresolved(value.clone()));
                     }
                     values.push(value.clone());
-                } else if !in_list_position && values.len() != 1 {
+                } else if values.len() != 1 {
+                    // Falco puts the items in the list's place, and no
+                    // parentheses are around them.
                     return Err(Cannot::new("list", Why::Closed));
                 }
             }
@@ -385,25 +528,16 @@ impl Work<'_> {
         self.constants(left, base, modifier.map(|_| join), values, at, whole())
     }
 
-    /// The box of a comparison with constants that no test is made of.
-    fn refusal(
-        &self,
-        left: &Operand,
-        base: &str,
-        modifier: Option<Join>,
-        several: bool,
-    ) -> Option<Cannot> {
+    /// The box of a comparison with constants that no test is made of, whatever
+    /// the constants.
+    fn refusal(left: &Operand, base: &str) -> Option<Cannot> {
         let refused = || Some(Cannot::new(base, Why::Closed));
         let unsupported = || Some(Cannot::new(base, Why::Unsupported));
-        if matches!(base, "bcontains" | "bstartswith") && left.ty == Ty::Bytes {
-            return Some(self.row_box("operator", base));
-        }
         if !comparable(base, left.ty)
             || (left.many == Many::List && !matches!(base, "in" | "intersects"))
         {
             return refused();
         }
-        let by_each = modifier.is_some() && several;
         match left.many {
             Many::Ends => {
                 let ordered = matches!(base, "<" | "<=" | ">" | ">=");
@@ -411,17 +545,10 @@ impl Work<'_> {
                 if !(equality || (ordered && left.ty == Ty::Port)) {
                     return refused();
                 }
-                // A port comparison with a modifier reads the first value.
-                if left.ty == Ty::Port && by_each {
-                    return unsupported();
-                }
             }
             // `intersects` is asked of a listening socket and of no other.
-            Many::Nets if by_each || base == "intersects" => return unsupported(),
+            Many::Nets if base == "intersects" => return unsupported(),
             _ => {}
-        }
-        if modifier == Some(Join::One) && several && left.many != Many::One {
-            return unsupported();
         }
         None
     }
@@ -440,45 +567,99 @@ impl Work<'_> {
         if modifier.is_some() && values.is_empty() {
             return self.truth_of_nothing(at);
         }
-        let several = values.len() > 1;
-        if let Some(cannot) = self.refusal(&left, base, modifier, several) {
+        if let Some(cannot) = Self::refusal(&left, base) {
             let args = match cannot.0.why {
                 Why::Closed => vec![whole],
                 _ => vec![left.term],
             };
             return self.cannot(cannot, args, at);
         }
-        if left.many == Many::Nets {
-            // libsinsp reads the first value of the list, and no other.
-            values.truncate(1);
-        }
-        let test = match test_of(base, left.ty, &mut values) {
-            Some(Made::Test(test)) => test,
-            // A `pmatch` prefix with no component is over every path.
-            Some(Made::OfAny) => return self.placed(Predicate::present(left.term), at),
-            None => return self.cannot(Cannot::new(base, Why::Closed), vec![whole], at),
+        let base = match base {
+            "bcontains" | "bstartswith" => {
+                match values.iter().map(|v| unhexed(v)).collect() {
+                    Ok(texts) => values = texts,
+                    Err(Why::Closed) => {
+                        return self.cannot(Cannot::new(base, Why::Closed), vec![whole], at);
+                    }
+                    Err(why) => {
+                        let mut args = vec![left.term];
+                        args.extend(values.iter().map(|v| Term::text(v)));
+                        return self.cannot(Cannot::new(base, why), args, at);
+                    }
+                }
+                base.trim_start_matches('b')
+            }
+            _ => base,
         };
-        let how = how(&left, base, modifier.unwrap_or(Join::Any), modifier, test);
-        if left.ty == Ty::Unknown
-            && modifier.is_none()
-            && let Some(made) = self.either(&left, how, &values, at)
-        {
-            return made;
-        }
+        let test = match test_of(base, left.ty, &mut values) {
+            Ok(Made::Test(test)) => test,
+            // A `pmatch` prefix with no component is over every path.
+            Ok(Made::OfAny) => return self.placed(Predicate::present(left.term), at),
+            Err(why) => return self.cannot(Cannot::new(base, why), vec![whole], at),
+        };
         let mut terms = Vec::with_capacity(values.len());
         for value in &values {
             let term = match constant(value, left.ty) {
-                Some(term) => term,
+                Ok(term) => term,
+                Err(_) if !self.definitions.complete && may_name_a_list(value, left.ty) => {
+                    let cannot = Cannot::new(value, Why::Unresolved);
+                    return self.cannot(cannot, vec![left.term], at);
+                }
                 // The host that runs Falco looks the name up.
-                None if left.ty == Ty::Port && value.chars().all(|c| c.is_ascii_graphic()) => {
+                Err(_) if left.ty == Ty::Port && names_a_service(value) => {
                     Term::any(&self.session.profile.unknown("service_port"))
                 }
-                None => return self.cannot(Cannot::new(base, Why::Closed), vec![whole], at),
+                Err(why) => return self.cannot(Cannot::new(base, why), vec![whole], at),
             };
             terms.push(term);
         }
+        let mut modifier = modifier;
+        if left.many.ignores_modifiers() && (modifier.is_some() || left.many == Many::Nets) {
+            terms.truncate(1);
+            modifier = None;
+        }
+        let how = how(&left, base, modifier.unwrap_or(Join::Any), modifier, test);
+        let released = self.never_in(&left, base);
+        let typed = (left.ty == Ty::Unknown)
+            .then(|| typed(&how, &values))
+            .flatten();
+        let tested = left.term.again();
+        let made = self.put_together(left, how, terms, at);
+        if let Some((how, terms)) = typed {
+            let why = self.session.profile.unknown("field_type");
+            let left = Operand::of_no_type(tested);
+            let other = self.put_together(left, how, terms, at);
+            return self.placed(Predicate::open(&why, made, other), at);
+        }
+        if released {
+            let why = self.session.profile.unknown("in_of_numbers");
+            let never = self.truth_of_nothing(at);
+            return self.placed(Predicate::open(&why, made, never), at);
+        }
+        made
+    }
+
+    /// Whether this is an `in` that released versions of Falco find no value
+    /// with: they compare the length of the value too, and take it to be 0.
+    fn never_in(&self, left: &Operand, base: &str) -> bool {
+        match (left.many, left.ty) {
+            (Many::Ends, Ty::Address) => base == "in",
+            (Many::Ancestors, Ty::Number { .. }) => matches!(base, "in" | "intersects"),
+            _ => false,
+        }
+    }
+
+    /// The test of a field with its values.
+    fn put_together(
+        &mut self,
+        left: Operand,
+        how: How,
+        terms: Vec<Term>,
+        at: ByteSpan,
+    ) -> Predicate {
+        const VALUE: &str = "of";
         if how.join == Join::One {
-            if several {
+            if terms.len() > 1 {
                 return self.exactly_one(left, how, terms, at);
             }
             let one = How {
@@ -487,48 +668,17 @@ impl Work<'_> {
             };
             return self.placed(one.of(left.term, terms), at);
         }
+        if left.may_be_empty && matches!(how.elements, Some(Elements::All)) {
+            // Every one of no values is in the set.
+            let one = How {
+                elements: None,
+                ..how
+            };
+            let each = self.placed(one.of(Term::element(VALUE), terms), at);
+            let every = self.placed(Predicate::every(left.term, VALUE, each), at);
+            return self.placed(Predicate::settle(every), at);
+        }
         self.placed(how.of(left.term, terms), at)
-    }
-
-    /// A comparison of a field of no known type with numbers: as texts, or as
-    /// numbers.
-    fn either(
-        &mut self,
-        left: &Operand,
-        how: How,
-        values: &[String],
-        at: ByteSpan,
-    ) -> Option<Predicate> {
-        let ordered = matches!(how.test, Test::Lt | Test::Le | Test::Gt | Test::Ge);
-        if !(ordered || matches!(how.test, Test::Eq)) {
-            return None;
-        }
-        let numbers: Vec<i64> = values
-            .iter()
-            .map(|v| v.parse().ok())
-            .collect::<Option<_>>()?;
-        if numbers.is_empty() {
-            return None;
-        }
-        let as_number = How {
-            converted: Some(As::Number),
-            ..how
-        };
-        let as_number = as_number.of(
-            left.term.again(),
-            numbers
-                .into_iter()
-                .map(|n| Term::constant(Constant::Int(n)))
-                .collect(),
-        );
-        let as_text = how.of(
-            left.term.again(),
-            values.iter().map(|v| Term::text(v)).collect(),
-        );
-        let why = self.session.profile.unknown("field_type");
-        let as_number = self.placed(as_number, at);
-        let as_text = self.placed(as_text, at);
-        Some(self.placed(Predicate::open(&why, as_text, as_number), at))
     }
 
     /// `oneof`: the number of values the test holds of is one.
@@ -568,7 +718,9 @@ impl Work<'_> {
             && !right.no_rhs
             && !matches!(base, "pmatch" | "regex")
             && left.ty != Ty::Network
-            && (left.ty == right.ty || left.ty == Ty::Unknown || right.ty == Ty::Unknown)
+            && (left.ty == Ty::Unknown
+                || right.ty == Ty::Unknown
+                || (left.declared == right.declared && left.many == right.many))
             && comparable(base, left.ty)
             && (member || (left.many == Many::One && right.many == Many::One));
         if !allowed {

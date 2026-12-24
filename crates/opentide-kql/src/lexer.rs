@@ -422,8 +422,8 @@ fn kind_of_lexeme(l: &Lexeme) -> rowan::SyntaxKind {
 }
 
 /// Whether `lexemes[i..]` is `['name']` where a quoted name is read: a `[`
-/// that follows no value and that the parser did not read as an index, a
-/// plain string and a `]`, touching. Trusted to return; the tiling holds
+/// that follows no value, or that the parser asked to read the other way
+/// (`index_at`), a plain string and a `]`, touching. Trusted to return; the tiling holds
 /// whatever it answers.
 #[verus_verify(external_body)]
 fn opens_name(
@@ -437,8 +437,8 @@ fn opens_name(
         return false;
     };
     K::from_raw(lexeme.kind) == K::L_BRACKET
-        && !previous.is_some_and(|p| ENDS_A_VALUE.contains(&K::from_raw(p)))
-        && index_at.binary_search(&lexeme.range.start()).is_err()
+        && previous.is_some_and(|p| ENDS_A_VALUE.contains(&K::from_raw(p)))
+            == index_at.binary_search(&lexeme.range.start()).is_ok()
         && quoted_name(source, lexemes.get(i..).unwrap_or_default()).is_some()
 }
 
@@ -1645,8 +1645,8 @@ pub(crate) mod tests {
                 continue;
             }
             if kind == K::L_BRACKET
-                && !previous.is_some_and(|p| ENDS_A_VALUE.contains(&p))
-                && index_at.binary_search(&lexeme.range.start()).is_err()
+                && previous.is_some_and(|p| ENDS_A_VALUE.contains(&p))
+                    == index_at.binary_search(&lexeme.range.start()).is_ok()
                 && let Some(range) = quoted_name(source, &lexemes[i - 1..])
             {
                 // `['Display Name']`: three tokens that touch, a name.

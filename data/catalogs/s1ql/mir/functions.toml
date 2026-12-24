@@ -138,7 +138,7 @@ source = "https://app.scalyr.com/help/power-queries#functions"
 [[row]]
 of = "scalar"
 names = ["number"]
-term = '{"choose":[[{"present":{"arg":0}},{"call":"cast","args":[{"arg":0}],"to":"real"}]],"else":{"const":0}}'
+term = '{"choose":[[{"present":{"arg":0}},{"call":"coalesce","args":[{"call":"cast","args":[{"arg":0}],"to":"real"},{"const":"NaN"}]}]],"else":{"const":0}}'
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#functions"
 
@@ -159,9 +159,9 @@ source = "https://app.scalyr.com/help/power-queries#functions"
 [[row]]
 of = "scalar"
 names = ["replace"]
-code = "a replace of a java pattern, ignoring letter case; a replacement with $ or a backslash is a box, since the two references differ on groups"
+code = "a replace of an RE2 pattern, ignoring letter case; $1 is a group and \\$ a dollar sign; another $ or backslash in the replacement is a box"
 status = "documented"
-source = "https://app.scalyr.com/help/power-queries#functions"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/functions-reference.md"
 
 [[row]]
 of = "scalar"
@@ -250,6 +250,6 @@ source = "https://app.scalyr.com/help/power-queries#functions"
 [[row]]
 of = "scalar"
 names = ["timebucket"]
-code = "the start of the bucket of the width the second argument names, in UTC; a number of buckets or auto is a box"
+code = "the start of the bucket of the width the last argument names, in UTC, of a time; a number of buckets, auto or another value is a box"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#functions"

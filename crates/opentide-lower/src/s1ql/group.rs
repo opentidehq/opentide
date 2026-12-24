@@ -14,7 +14,7 @@ use crate::form::{
 use crate::words::{Dir, ListKey, MissingKey, OfOne, OnEmpty, Over, PastGroups, Truth};
 
 use super::call::{Called, called, summed};
-use super::expr::{Kind, Lower, spanned, strip};
+use super::expr::{Kind, Lower, NAN, spanned, strip};
 use super::literal::{Lit, literal};
 use super::pipeline::Table;
 
@@ -45,6 +45,15 @@ impl Grouping {
     }
 }
 
+/// What an aggregate of numbers reads.
+struct Eligible {
+    term: Term,
+    /// It is a number or null on every row.
+    sure: bool,
+    /// The aggregate is `NaN` where no row has a value.
+    none_is_nan: bool,
+}
+
 /// One aggregate over the rows of a `group` that meet every condition.
 fn over(name: &str, of: Agg, conditions: Vec<Predicate>) -> Aggregate {
     let made = summed(name, of);
@@ -57,6 +66,23 @@ fn over(name: &str, of: Agg, conditions: Vec<Predicate>) -> Aggregate {
         },
         _ => made.only(Predicate::all(conditions)),
     }
+}
+
+/// The keys of a `group`. A null is a key of its own, and the several values of
+/// a field are one key.
+fn group_keys(keys: Vec<(String, Term)>) -> Keys<(String, Term)> {
+    if keys.is_empty() {
+        return Keys::None;
+    }
+    Keys::By(keys, MissingKey::Same.into(), Some(ListKey::Whole.into()))
+}
+
+/// Whether a term is a column as it is.
+fn reads(of: &Term, column: &str) -> bool {
+    matches!(
+        under(of.draft(), "field").map(|field| &field.kind),
+        Some(Is::Str(name)) if name == column
+    )
 }
 
 /// The percentile that `p50`, `p999` and their like name.
@@ -120,8 +146,7 @@ impl Lower<'_> {
             conditions.push(self.condition(of));
         }
         let args = &call.args;
-        // What an average, an extreme or a percentile reads, to say when it
-        // reads nothing.
+        // What an aggregate of numbers reads, to say when it is `NaN`.
         let mut eligible = None;
         let made = match (name, args.len()) {
             ("count", 0) => Agg::Rows,
@@ -129,10 +154,22 @@ impl Lower<'_> {
                 conditions.insert(0, self.condition(&args[0]));
                 Agg::Rows
             }
-            ("sum", 1) => Agg::Sum(self.value(&args[0])),
-            ("avg" | "mean" | "average" | "min" | "max", 1) => {
+            ("sum", 1) => {
                 let of = self.value(&args[0]);
-                eligible = Some(of.again());
+                // The sum of nothing is 0.
+                eligible = Some(Eligible {
+                    none_is_nan: false,
+                    ..self.eligible(&args[0], &of)
+                });
+                Agg::Sum(of)
+            }
+            ("avg" | "mean" | "average" | "min" | "max", 1) => {
+                let of = if matches!(name, "min" | "max") {
+                    self.kept(&args[0])
+                } else {
+                    self.value(&args[0])
+                };
+                eligible = Some(self.eligible(&args[0], &of));
                 match name {
                     "min" => Agg::Min(of),
                     "max" => Agg::Max(of),
@@ -152,18 +189,18 @@ impl Lower<'_> {
                     _ => return None,
                 };
                 let of = self.value(&args[1]);
-                eligible = Some(of.again());
+                eligible = Some(self.eligible(&args[1], &of));
                 Agg::Percentile(of, p, self.method())
             }
             ("median" | "p10" | "p50" | "p90" | "p95" | "p99" | "p999", 1) => {
                 let p = percentile(name)?;
                 let of = self.value(&args[0]);
-                eligible = Some(of.again());
+                eligible = Some(self.eligible(&args[0], &of));
                 Agg::Percentile(of, p, self.method())
             }
             ("stddev", 1) => {
                 let of = self.value(&args[0]);
-                eligible = Some(of.again());
+                eligible = Some(self.eligible(&args[0], &of));
                 // What one value gives is set on the aggregate below.
                 Agg::Stdev(of, Over::Sample, OfOne::Missing)
             }
@@ -196,7 +233,7 @@ impl Lower<'_> {
                 grouping.aggs.push(agg);
                 return Some(Term::field(&column, None));
             }
-            ("any", 1) => Agg::Any(self.value(&args[0])),
+            ("any", 1) => Agg::Any(self.kept(&args[0])),
             ("any_true" | "all_true", 1) => {
                 let mut meets = self.condition(&args[0]);
                 if name == "all_true" {
@@ -220,8 +257,8 @@ impl Lower<'_> {
                 return self.ends(grouping, name, &args[0], conditions, at);
             }
             ("min_by" | "max_by", 2) => {
-                let of = self.value(&args[0]);
-                let by = self.value(&args[1]);
+                let of = self.kept(&args[0]);
+                let by = self.kept(&args[1]);
                 for value in [&of, &by] {
                     let present = Predicate::present(value.again());
                     conditions.push(self.pred_at(present, at));
@@ -246,32 +283,64 @@ impl Lower<'_> {
         self.push(grouping, agg, at);
         let read = Term::field(&column, None);
         match eligible {
-            Some(of) if super::expr::size(of.draft()) <= super::expr::MOST_COPIED => {
-                Some(self.or_nan(grouping, read, of, kept, at))
+            Some(of) if super::expr::size(of.term.draft()) <= super::expr::MOST_COPIED => {
+                Some(self.numeric(grouping, read, of, kept, at))
             }
             Some(_) => None,
             None => Some(read),
         }
     }
 
-    /// `NaN` where no row has a value: what these aggregates give then.
-    fn or_nan(
+    /// An aggregate of numbers: `NaN` where no row has one, and where a row has
+    /// a text.
+    fn numeric(
         &mut self,
         grouping: &mut Grouping,
         given: Term,
-        of: Term,
+        of: Eligible,
         conditions: Vec<Predicate>,
         at: ByteSpan,
     ) -> Term {
+        let given = self.term_at(given, at);
+        let given = if of.none_is_nan {
+            self.or_nan(given, at)
+        } else {
+            given
+        };
+        if of.sure {
+            return given;
+        }
         let column = grouping.part();
-        self.push(grouping, over(&column, Agg::Count(of), conditions), at);
+        let kind = self.term_at(Term::call("type_of", vec![of.term]), at);
+        let string = self.term_at(Term::text("string"), at);
+        let text = Predicate::test(kind, Op::Eq(None), vec![string], Truth::False);
+        let mut conditions = conditions;
+        conditions.push(self.pred_at(text, at));
+        self.push(grouping, over(&column, Agg::Rows, conditions), at);
         let zero = self.term_at(Term::constant(Constant::Int(0)), at);
         let count = self.term_at(Term::field(&column, None), at);
-        let none = Predicate::test(count, Op::Eq(None), vec![zero], Truth::False);
-        let none = self.pred_at(none, at);
-        let nan = self.term_at(Term::text("NaN"), at);
-        let given = self.term_at(given, at);
-        Term::choose(vec![(none, nan)], Some(given))
+        let texts = Predicate::test(count, Op::Gt, vec![zero], Truth::False);
+        let texts = self.pred_at(texts, at);
+        let nan = self.term_at(Term::text(NAN), at);
+        Term::choose(vec![(texts, nan)], Some(given))
+    }
+
+    /// What an aggregate of numbers reads.
+    fn eligible(&self, of: &ast::Expr, term: &Term) -> Eligible {
+        let counted = matches!(
+            strip(of.clone()),
+            ast::Expr::Literal(_) | ast::Expr::Field(_) | ast::Expr::Call(_)
+        );
+        let sure = match self.kind_of(of) {
+            Some(Kind::Time) => true,
+            Some(Kind::Number) => counted && !self.maybe_nan(term),
+            _ => false,
+        };
+        Eligible {
+            term: term.again(),
+            sure,
+            none_is_nan: true,
+        }
     }
 
     fn push(&mut self, grouping: &mut Grouping, agg: Aggregate, at: ByteSpan) {
@@ -347,7 +416,7 @@ impl Lower<'_> {
             let time = self.term_at(Term::field("$time", None), at);
             self.order_of(&[(time, Dir::Asc)])
         };
-        let value = self.value(of);
+        let value = self.kept(of);
         let made = if matches!(name, "first" | "oldest") {
             Agg::First(value, Choice::of(order))
         } else {
@@ -367,14 +436,12 @@ impl Lower<'_> {
         let mut keys = Vec::new();
         let mut kinds = Vec::new();
         let mut names = Vec::new();
-        let mut listed = false;
         for one in of.by_clause().into_iter().flat_map(|by| by.assignments()) {
             let name = self.assigned_name(&one);
             let Some(value) = one.value() else { continue };
             kinds.push((name.clone(), self.kind_of(&value)));
             names.push(name.clone());
-            listed |= self.reads_elements(&value);
-            keys.push((name, self.value(&value)));
+            keys.push((name, self.kept(&value)));
         }
         let mut grouping = Grouping::default();
         let mut after = Vec::new();
@@ -383,40 +450,20 @@ impl Lower<'_> {
             let Some(value) = one.value().map(strip) else {
                 continue;
             };
-            let kind = match &value {
-                ast::Expr::Call(call) => match called(call).name.as_str() {
-                    "count" | "sum" | "avg" | "mean" | "average" | "median" | "pct" | "p10"
-                    | "p50" | "p90" | "p95" | "p99" | "p999" | "stddev" | "estimate_distinct" => {
-                        Some(Kind::Number)
-                    }
-                    "array_agg" | "array_agg_distinct" => Some(Kind::List),
-                    "any_true" | "all_true" => Some(Kind::Bool),
-                    "min" | "max" | "any" | "first" | "last" | "newest" | "oldest" => call
-                        .arg_list()
-                        .and_then(|list| list.exprs().next())
-                        .and_then(|arg| self.kind_of(&arg)),
-                    _ => None,
-                },
-                _ => self.kind_of(&value),
-            };
-            kinds.push((name.clone(), kind));
             names.push(name.clone());
             grouping.direct = matches!(value, ast::Expr::Call(_)).then(|| name.clone());
             self.grouping = Some(grouping);
-            let made = self.value(&value);
+            kinds.push((name.clone(), self.kind_of(&value)));
+            let made = self.kept(&value);
             grouping = self.grouping.take().unwrap_or_default();
             grouping.direct = None;
-            let is_column = matches!(
-                under(made.draft(), "field").map(|f| &f.kind),
-                Some(Is::Str(field)) if *field == name
-            );
-            if !is_column {
+            if !reads(&made, &name) {
                 after.push((name, made));
             }
         }
         let by: Vec<String> = keys.iter().map(|(name, _)| name.clone()).collect();
         let grouped = !keys.is_empty();
-        let keys = self.group_keys(keys, listed);
+        let keys = group_keys(keys);
         let mut plan = table.plan.group(
             keys,
             grouping.aggs,
@@ -473,39 +520,46 @@ impl Lower<'_> {
         if estimated {
             column.push_str(" (estimated)");
         }
+        let scored_kind = match call.name.as_str() {
+            "min" | "max" => call.args.first().and_then(|of| self.kind_of(of)),
+            _ => Some(Kind::Number),
+        };
         let mut keys = Vec::new();
         let mut kinds = vec![
-            (column.clone(), Some(Kind::Number)),
+            (column.clone(), scored_kind),
             ("rank".to_owned(), Some(Kind::Number)),
         ];
         let mut names = Vec::new();
-        let mut listed = false;
         for one in of.by_clause().into_iter().flat_map(|by| by.assignments()) {
             let name = self.assigned_name(&one);
             let Some(value) = one.value() else { continue };
             kinds.push((name.clone(), self.kind_of(&value)));
             names.push(name.clone());
-            listed |= self.reads_elements(&value);
-            keys.push((name, self.value(&value)));
+            keys.push((name, self.kept(&value)));
         }
         self.grouping = Some(Grouping {
             direct: Some(column.clone()),
             ..Grouping::default()
         });
         let below = scoring.map_or(at, |of| spanned(of.syntax()));
-        let _ = self.aggregate(&call, below);
+        let given = self.aggregate(&call, below);
         let grouping = self.grouping.take().unwrap_or_default();
         let aggs = grouping
             .aggs
             .into_iter()
             .map(|agg| if estimated { agg.estimate(None) } else { agg })
             .collect();
-        let keys = self.group_keys(keys, listed);
+        let keys = group_keys(keys);
         let mut plan = table.plan.group(keys, aggs, OnEmpty::None);
         if !self.nolimit {
             plan = plan.at_most(Limit::by(From::Default, MOST_GROUPS), PastGroups::Partial);
         }
         plan = plan.at(self.session.place(at), self.session.via());
+        if !reads(&given, &column) {
+            plan = plan
+                .map(vec![(column.clone(), given)])
+                .at(self.session.place(at), self.session.via());
+        }
         self.new_table(kinds);
         self.scope.nulls = true;
         self.scope.capped = true;
@@ -529,26 +583,6 @@ impl Lower<'_> {
         }
     }
 
-    /// Whether a key reads the elements of a list: `resources[*].name`.
-    fn reads_elements(&self, of: &ast::Expr) -> bool {
-        self.text_of(spanned(of.syntax())).contains("[*]")
-    }
-
-    /// The keys of a `group`. A null is a key of its own. No page says what
-    /// the several values of a field do.
-    fn group_keys(&self, keys: Vec<(String, Term)>, listed: bool) -> Keys<(String, Term)> {
-        if keys.is_empty() {
-            return Keys::None;
-        }
-        let list = if listed {
-            let why = self.session.profile.unknown("list-key");
-            Choice::open(&why, ListKey::Whole, ListKey::Each)
-        } else {
-            ListKey::Whole.into()
-        };
-        Keys::By(keys, MissingKey::Same.into(), Some(list))
-    }
-
     /// An order over keys, a null's place in it being open.
     pub(super) fn order_of(&self, keys: &[(Term, Dir)]) -> Order {
         let why = self.session.profile.unknown("null-order");
@@ -563,9 +597,20 @@ impl Lower<'_> {
         )
     }
 
-    /// The order of the table as it stands.
+    /// The order of the table as it stands. The page shows the null of a
+    /// `group` before its other keys; no page places it in a `sort`.
     pub(super) fn order(&self) -> Order {
-        self.order_of(&self.scope.order)
+        if self.scope.sorted {
+            return self.order_of(&self.scope.order);
+        }
+        let keys = self.scope.order.iter();
+        Order(
+            keys.map(|(by, dir)| {
+                let place = Choice::of(crate::words::Place::First);
+                (by.again(), Choice::of(*dir), place)
+            })
+            .collect(),
+        )
     }
 
     /// The columns a `group`, `top`, `columns`, `join` or `union` made are all
@@ -573,6 +618,7 @@ impl Lower<'_> {
     pub(super) fn new_table(&mut self, kinds: Vec<(String, Option<Kind>)>) {
         self.scope.fresh = true;
         self.scope.defined.clear();
+        self.scope.copied.clear();
         self.scope.order.clear();
         self.scope.sorted = false;
         self.scope.kinds = kinds

@@ -786,7 +786,10 @@ class Run:
         if name == "size":
             return len(listed(value))
         if name == "list_distinct":
-            return list({key(v): v for v in reversed(listed(value))}.values())[::-1]
+            first: dict = {}
+            for v in listed(value):
+                first.setdefault(key(v), v)
+            return list(first.values())
         if name == "list_sort":
             return sorted(listed(value), key=key)
         if name == "list_sum":
@@ -1142,9 +1145,10 @@ class Run:
             value = self.term(term, scope)
             if isinstance(value, list) and list_key == "missing":
                 value = MISSING
-            columns.append((value or [MISSING]) if isinstance(value, list) and list_key == "each" else [value])
+            columns.append((value or [MISSING]) if isinstance(value, list) and list_key in ("each", "every") else [value])
         keys = [list(k) for k in itertools.product(*columns)]
-        keys = list({tuple(map(key, k)): k for k in keys}.values())
+        if list_key != "every":
+            keys = list({tuple(map(key, k)): k for k in keys}.values())
         if missing_key == "same":
             return keys
         return [None if any(v is MISSING for v in k) else k for k in keys if missing_key == "alone" or all(v is not MISSING for v in k)]

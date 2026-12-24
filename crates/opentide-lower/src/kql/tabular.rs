@@ -61,6 +61,29 @@ fn fresh(name: &str, taken: impl Fn(&str) -> bool) -> String {
 /// The column of a `search` that says which table a row is of.
 const TABLE: &str = "$table";
 
+/// The columns `FileProfile` adds, as its page lists them
+/// (<https://learn.microsoft.com/defender-xdr/advanced-hunting-fileprofile-function>).
+const PROFILE: &[(&str, Type)] = &[
+    ("SHA1", Type::Str),
+    ("SHA256", Type::Str),
+    ("MD5", Type::Str),
+    ("FileSize", Type::Long),
+    ("GlobalPrevalence", Type::Long),
+    ("GlobalFirstSeen", Type::Time),
+    ("GlobalLastSeen", Type::Time),
+    ("Signer", Type::Str),
+    ("Issuer", Type::Str),
+    ("SignerHash", Type::Str),
+    ("IsCertificateValid", Type::Bool),
+    ("IsRootSignerMicrosoft", Type::Bool),
+    ("SignatureState", Type::Str),
+    ("IsExecutable", Type::Bool),
+    ("ThreatName", Type::Str),
+    ("Publisher", Type::Str),
+    ("SoftwareName", Type::Str),
+    ("ProfileAvailability", Type::Str),
+];
+
 impl Kql<'_> {
     /// A pipeline.
     pub(super) fn tabular(&mut self, of: &TabularExpression, env: &Scope) -> Table {
@@ -2042,40 +2065,35 @@ impl Kql<'_> {
             let table = Self::unordered(table);
             return self.table_function(&name, span(node), &args, Some(table), env);
         }
+        let enriches = name == "FileProfile";
         let mut given = Vec::new();
         for arg in call.arguments() {
             if let Argument::Expr(value) = arg {
                 let (term, _) = self.term(&value, env, &mut Row::of(&table));
-                given.push(BoxArgument::Of(term));
+                // Its text names the column whose hashes the function reads.
+                let column = (enriches && given.is_empty()).then(|| text_of(&term));
+                let read = column.flatten().map(|name| Term::field(name, None));
+                given.push(BoxArgument::Of(read.unwrap_or(term)));
             }
         }
-        let known = self.catalog.function(&name).is_some() || name == "FileProfile";
+        let known = self.catalog.function(&name).is_some() || enriches;
         let why = if known { Why::Closed } else { Why::Unresolved };
         let table = Self::unordered(table);
-        let plan = Plan::boxed(
-            Boxed::new(&name, why, given),
-            vec![table.plan],
-            BoxRows::Any,
-        );
-        let mut table = Table::new(plan, table.columns, true);
-        if name == "FileProfile" {
-            for (column, ty) in [
-                ("GlobalPrevalence", Type::Long),
-                ("GlobalFirstSeen", Type::Time),
-                ("GlobalLastSeen", Type::Time),
-                ("Signer", Type::Str),
-                ("Issuer", Type::Str),
-                ("SignerHash", Type::Str),
-                ("SignatureState", Type::Str),
-                ("IsCertificateValid", Type::Bool),
-                ("IsRootSignerMicrosoft", Type::Bool),
-                ("ThreatName", Type::Str),
-                ("Publisher", Type::Str),
-                ("SoftwareName", Type::Str),
-                ("ProfileAvailability", Type::Str),
-            ] {
-                table.set(column, ty);
-            }
+        // Its page adds columns to the rows, and a row past its limit stays with an
+        // empty `ProfileAvailability`. Of the others no page says which rows they keep.
+        let rows = if enriches {
+            BoxRows::Each
+        } else {
+            BoxRows::Any
+        };
+        let plan = Plan::boxed(Boxed::new(&name, why, given), vec![table.plan], rows);
+        if !enriches {
+            return self.never_missing(Table::new(plan, table.columns, true));
+        }
+        let sets = PROFILE.iter().map(|(n, _)| (*n).to_owned()).collect();
+        let mut table = Table::new(plan.sets(sets), table.columns, true);
+        for (column, ty) in PROFILE {
+            table.set(column, *ty);
         }
         self.never_missing(table)
     }

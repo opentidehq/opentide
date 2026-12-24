@@ -13,8 +13,8 @@
    "attribute::version",
    "attribute::trace_id"
   ],
-  "says": "documented",
-  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "says": "hand",
+  "source": "the profile's rows",
   "events": [
    {
     "fields": {
@@ -48,7 +48,12 @@
   ],
   "ids": [
    "a"
-  ]
+  ],
+  "environment": {
+   "open": {
+    "datadog:tag_case": 0
+   }
+  }
  },
  {
   "name": "source_keeps_its_case",
@@ -302,8 +307,8 @@
    "syntax::match_all",
    "syntax::query"
   ],
-  "says": "documented",
-  "source": "https://docs.datadoghq.com/logs/log_configuration/indexes/",
+  "says": "measured",
+  "source": "https://github.com/vectordotdev/vrl/blob/main/src/datadog/search/grammar.pest",
   "events": [
    {
     "fields": {
@@ -1555,9 +1560,7 @@
   ],
   "environment": {
    "open": {
-    "datadog:facet_unit:@duration": {
-     "value": 1000000000
-    }
+    "datadog:facet_unit:@duration": 0
    }
   },
   "with": {
@@ -2226,6 +2229,1353 @@
   "environment": {
    "open": {
     "datadog:message_search": 1
+   }
+  }
+ },
+ {
+  "name": "a_tag_that_keeps_its_case",
+  "query": "team:Shopist",
+  "covers": [
+   "syntax::tag_key"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "team": "Shopist"
+    }
+   },
+   {
+    "fields": {
+     "team": "shopist"
+    }
+   },
+   {
+    "fields": {
+     "team": [
+      "x",
+      "SHOPIST"
+     ]
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:tag_case": 0
+   }
+  }
+ },
+ {
+  "name": "a_tag_that_ignores_case",
+  "query": "team:Shopist",
+  "covers": [
+   "syntax::tag_key"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "team": "Shopist"
+    }
+   },
+   {
+    "fields": {
+     "team": "shopist"
+    }
+   },
+   {
+    "fields": {
+     "team": [
+      "x",
+      "SHOPIST"
+     ]
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:tag_case": 1
+   }
+  }
+ },
+ {
+  "name": "a_negated_tag_takes_missing",
+  "query": "-team:x",
+  "covers": [
+   "syntax::tag_key",
+   "operator::-"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "team": "x"
+    }
+   },
+   {
+    "fields": {
+     "team": "y"
+    }
+   },
+   {
+    "fields": {
+     "team": [
+      "y",
+      "x"
+     ]
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b",
+   "d"
+  ]
+ },
+ {
+  "name": "a_tag_key_as_written",
+  "query": "ruleId:*",
+  "covers": [
+   "syntax::tag_key"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "ruleId": 1
+    }
+   },
+   {
+    "fields": {
+     "ruleid": 1
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:tag_key_case": 0
+   }
+  }
+ },
+ {
+  "name": "a_tag_key_in_lower_case",
+  "query": "ruleId:*",
+  "covers": [
+   "syntax::tag_key"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "ruleId": 1
+    }
+   },
+   {
+    "fields": {
+     "ruleid": 1
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:tag_key_case": 1
+   }
+  }
+ },
+ {
+  "name": "an_attribute_key_keeps_its_case",
+  "query": "@ruleId:*",
+  "covers": [
+   "syntax::attribute"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "@ruleId": 1
+    }
+   },
+   {
+    "fields": {
+     "@ruleid": 1
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "host_keeps_its_case",
+  "query": "host:Web*",
+  "covers": [
+   "attribute::host",
+   "value::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "host": "Web-1"
+    }
+   },
+   {
+    "fields": {
+     "host": "web-1"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a_text_compared_as_a_text",
+  "query": "@port:>443",
+  "covers": [
+   "operator::>"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@port": 1000
+    }
+   },
+   {
+    "fields": {
+     "@port": "1000"
+    }
+   },
+   {
+    "fields": {
+     "@port": "500"
+    }
+   },
+   {
+    "fields": {
+     "@port": "9"
+    }
+   },
+   {
+    "fields": {
+     "@port": 9
+    }
+   },
+   {
+    "fields": {
+     "@port": [
+      9,
+      "500"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "@port": true
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "c",
+   "d",
+   "f"
+  ],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@port": 2
+   }
+  }
+ },
+ {
+  "name": "a_text_that_is_no_number_beside_numbers",
+  "query": "@port:>443",
+  "covers": [
+   "operator::>"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@port": 1000
+    }
+   },
+   {
+    "fields": {
+     "@port": "1000"
+    }
+   },
+   {
+    "fields": {
+     "@port": "500"
+    }
+   },
+   {
+    "fields": {
+     "@port": "9"
+    }
+   },
+   {
+    "fields": {
+     "@port": 9
+    }
+   },
+   {
+    "fields": {
+     "@port": [
+      9,
+      "500"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "@port": true
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@port": 1
+   }
+  }
+ },
+ {
+  "name": "a_range_over_texts_as_texts",
+  "query": "@code:[400 TO 499]",
+  "covers": [
+   "syntax::range"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@code": "404"
+    }
+   },
+   {
+    "fields": {
+     "@code": 404
+    }
+   },
+   {
+    "fields": {
+     "@code": "4000"
+    }
+   },
+   {
+    "fields": {
+     "@code": [
+      "1",
+      700
+     ]
+    }
+   },
+   {
+    "fields": {
+     "@code": [
+      399,
+      "404"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c",
+   "e"
+  ],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@code": 2
+   }
+  }
+ },
+ {
+  "name": "a_range_over_texts_as_numbers",
+  "query": "@code:[400 TO 499]",
+  "covers": [
+   "syntax::range"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@code": "404"
+    }
+   },
+   {
+    "fields": {
+     "@code": 404
+    }
+   },
+   {
+    "fields": {
+     "@code": "4000"
+    }
+   },
+   {
+    "fields": {
+     "@code": [
+      "1",
+      700
+     ]
+    }
+   },
+   {
+    "fields": {
+     "@code": [
+      399,
+      "404"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "e"
+  ],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@code": 0
+   }
+  }
+ },
+ {
+  "name": "both_time_units_are_in_one_measure",
+  "query": "@duration:[2s TO 5s]",
+  "covers": [
+   "value::duration",
+   "syntax::range"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/facets/",
+  "events": [
+   {
+    "fields": {
+     "@duration": 1500
+    }
+   },
+   {
+    "fields": {
+     "@duration": 2000
+    }
+   },
+   {
+    "fields": {
+     "@duration": 2500
+    }
+   },
+   {
+    "fields": {
+     "@duration": 5000
+    }
+   },
+   {
+    "fields": {
+     "@duration": 6000
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b",
+   "c",
+   "d"
+  ],
+  "environment": {
+   "open": {
+    "datadog:facet_unit:@duration": 2
+   }
+  },
+  "with": {
+   "surface": "search"
+  }
+ },
+ {
+  "name": "time_units_of_two_clauses_are_in_one_measure",
+  "query": "@duration:>1500ms @duration:<1min",
+  "covers": [
+   "value::duration"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/facets/",
+  "events": [
+   {
+    "fields": {
+     "@duration": 1
+    }
+   },
+   {
+    "fields": {
+     "@duration": 1.5
+    }
+   },
+   {
+    "fields": {
+     "@duration": 2
+    }
+   },
+   {
+    "fields": {
+     "@duration": 59
+    }
+   },
+   {
+    "fields": {
+     "@duration": 60
+    }
+   }
+  ],
+  "ids": [
+   "c",
+   "d"
+  ],
+  "environment": {
+   "open": {
+    "datadog:facet_unit:@duration": 3
+   }
+  },
+  "with": {
+   "surface": "search"
+  }
+ },
+ {
+  "name": "a_time_unit_below_the_measures",
+  "query": "@duration:>=30min",
+  "covers": [
+   "value::duration"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/facets/",
+  "events": [
+   {
+    "fields": {
+     "@duration": 0.4
+    }
+   },
+   {
+    "fields": {
+     "@duration": 0.5
+    }
+   },
+   {
+    "fields": {
+     "@duration": 1
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:facet_unit:@duration": 5
+   }
+  },
+  "with": {
+   "surface": "search"
+  }
+ },
+ {
+  "name": "a_time_unit_without_a_measure",
+  "query": "@duration:>1s",
+  "covers": [
+   "value::duration"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@duration": 2000000000
+    }
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:facet_unit:@duration": 8
+   }
+  },
+  "with": {
+   "surface": "search"
+  }
+ },
+ {
+  "name": "a_negated_time_unit_in_a_rule",
+  "query": "-@duration:>1s",
+  "covers": [
+   "value::duration",
+   "operator::-"
+  ],
+  "says": "hand",
+  "source": "a time unit matched nothing: crates/testdata/oracles/datadog/expected.tsv, duration_unit_s; what is excluded is then nothing",
+  "events": [
+   {
+    "fields": {
+     "@duration": 2000000000
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a_wildcard_with_a_separator_in_one_word",
+  "query": "foo\\-bar*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "run foo-bar1 now"
+    }
+   },
+   {
+    "fields": {
+     "message": "foo x bar1"
+    }
+   },
+   {
+    "fields": {
+     "message": "foo bar1"
+    }
+   },
+   {
+    "fields": {
+     "message": "foobar1"
+    }
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
+ },
+ {
+  "name": "a_wildcard_cut_at_its_separator",
+  "query": "foo\\-bar*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "run foo-bar1 now"
+    }
+   },
+   {
+    "fields": {
+     "message": "foo x bar1"
+    }
+   },
+   {
+    "fields": {
+     "message": "foo bar1"
+    }
+   },
+   {
+    "fields": {
+     "message": "foobar1"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 1
+   }
+  }
+ },
+ {
+  "name": "a_wildcard_across_the_message",
+  "query": "foo\\-bar*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "run foo-bar1 now"
+    }
+   },
+   {
+    "fields": {
+     "message": "foo x bar1"
+    }
+   },
+   {
+    "fields": {
+     "message": "foo bar1"
+    }
+   },
+   {
+    "fields": {
+     "message": "foobar1"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 2
+   }
+  }
+ },
+ {
+  "name": "an_escaped_star_is_a_separator",
+  "query": "foo\\*bar*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "foo*bar1"
+    }
+   },
+   {
+    "fields": {
+     "message": "fooxbar1"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 1
+   }
+  }
+ },
+ {
+  "name": "a_wildcard_after_a_dash_is_its_word",
+  "query": "*\\-enc*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "powershell -enc A"
+    }
+   },
+   {
+    "fields": {
+     "message": "-encoded"
+    }
+   },
+   {
+    "fields": {
+     "message": "xenc"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 1
+   }
+  }
+ },
+ {
+  "name": "glued_quotes_group",
+  "query": "tags:service\\:\"web-store\"",
+  "covers": [
+   "syntax::term"
+  ],
+  "says": "hand",
+  "source": "https://docs.datadoghq.com/observability_pipelines/search_syntax/metrics/ (another product)",
+  "events": [
+   {
+    "fields": {
+     "tags": [
+      "service:web-store"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "tags": [
+      "service:\"web-store\""
+     ]
+    }
+   },
+   {
+    "fields": {
+     "tags": [
+      "service:web"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:glued_quotes": 0
+   }
+  }
+ },
+ {
+  "name": "glued_quotes_are_characters",
+  "query": "tags:service\\:\"web-store\"",
+  "covers": [
+   "syntax::term"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "tags": [
+      "service:web-store"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "tags": [
+      "service:\"web-store\""
+     ]
+    }
+   },
+   {
+    "fields": {
+     "tags": [
+      "service:web"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:glued_quotes": 1
+   }
+  }
+ },
+ {
+  "name": "a_quoted_value_is_the_value",
+  "query": "@my_attribute:\"hello:world\" @x:\"a b\"",
+  "covers": [
+   "syntax::phrase"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "@my_attribute": "hello:world",
+     "@x": "a b"
+    }
+   },
+   {
+    "fields": {
+     "@my_attribute": "hello:world",
+     "@x": "a  b"
+    }
+   },
+   {
+    "fields": {
+     "@my_attribute": "Hello:world",
+     "@x": "a b"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a_quoted_number_is_its_text",
+  "query": "@http.status_code:\"200\"",
+  "covers": [
+   "syntax::phrase",
+   "value::exact"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "@http.status_code": 200
+    }
+   },
+   {
+    "fields": {
+     "@http.status_code": "200"
+    }
+   },
+   {
+    "fields": {
+     "@http.status_code": 2000
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a_quoted_star_is_not_presence",
+  "query": "@cmd:\"*\"",
+  "covers": [
+   "syntax::phrase"
+  ],
+  "says": "measured",
+  "source": "crates/testdata/oracles/datadog/expected.tsv",
+  "events": [
+   {
+    "fields": {
+     "@cmd": "x"
+    }
+   },
+   {
+    "fields": {
+     "@cmd": "*"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "escapes_before_a_bang_stay_escapes",
+  "query": "@a:x\\*y!bar",
+  "covers": [
+   "operator::!"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@a": "x*y"
+    }
+   },
+   {
+    "fields": {
+     "@a": "xzy"
+    }
+   },
+   {
+    "fields": {
+     "@a": "x*y",
+     "message": "bar"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "star_field_reads_numbers_as_text",
+  "query": "*:8443",
+  "covers": [
+   "text::all_attributes"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "@port": 8443
+    }
+   },
+   {
+    "fields": {
+     "@port": "8443"
+    }
+   },
+   {
+    "fields": {
+     "@a": {
+      "b": [
+       1,
+       8443
+      ]
+     }
+    }
+   },
+   {
+    "fields": {
+     "@port": 84430
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ],
+  "with": {
+   "surface": "search"
+  }
+ },
+ {
+  "name": "star_field_wildcard_reads_numbers",
+  "query": "*:844*",
+  "covers": [
+   "text::all_attributes"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "@port": 8443
+    }
+   },
+   {
+    "fields": {
+     "@port": [
+      1,
+      8440
+     ]
+    }
+   },
+   {
+    "fields": {
+     "@port": 1844
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "with": {
+   "surface": "search"
+  }
+ },
+ {
+  "name": "minus_before_a_group",
+  "query": "-(source:a OR @x:1) -(source:b @x:2)",
+  "covers": [
+   "operator::-",
+   "syntax::not_expr"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "source": "a"
+    }
+   },
+   {
+    "fields": {
+     "@x": 1
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "source": "b"
+    }
+   },
+   {
+    "fields": {
+     "source": "b",
+     "@x": 2
+    }
+   },
+   {
+    "fields": {
+     "@x": [
+      1,
+      3
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "arrays_of_objects",
+  "query": "@Event.EventData.Data.Name:ObjectServer",
+  "covers": [
+   "syntax::attribute"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "@Event": {
+      "EventData": {
+       "Data": [
+        {
+         "Name": "X"
+        },
+        {
+         "Name": "ObjectServer"
+        }
+       ]
+      }
+     }
+    }
+   },
+   {
+    "fields": {
+     "@Event": {
+      "EventData": {
+       "Data": [
+        {
+         "Name": "X"
+        }
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a_dot_and_a_digit_are_two_words",
+  "query": "version 192.168.1.1 \"don't\"",
+  "covers": [
+   "text::words"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "version.2 192.168.1.1 don't"
+    }
+   },
+   {
+    "fields": {
+     "message": "version.2 192.168.1.10 don't"
+    }
+   },
+   {
+    "fields": {
+     "message": "version.2 192.168.1.1 don’t"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "quotes_around_stars_in_free_text",
+  "query": "\"*test*\"",
+  "covers": [
+   "syntax::phrase"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "a test"
+    }
+   },
+   {
+    "fields": {
+     "message": "testing"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a_wildcard_does_not_cross_words",
+  "query": "waiting*time",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "waiting until next renew time"
+    }
+   },
+   {
+    "fields": {
+     "message": "waitingtime"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "free_text_with_glued_quotes_as_a_group",
+  "query": "foo\"bar baz\"",
+  "covers": [
+   "syntax::term"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "foobar baz"
+    }
+   },
+   {
+    "fields": {
+     "message": "foo bar baz"
+    }
+   },
+   {
+    "fields": {
+     "message": "foo baz"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:glued_quotes": 0
+   }
+  }
+ },
+ {
+  "name": "free_text_with_glued_quotes_as_separators",
+  "query": "foo\"bar baz\"",
+  "covers": [
+   "syntax::term"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "foobar baz"
+    }
+   },
+   {
+    "fields": {
+     "message": "foo bar baz"
+    }
+   },
+   {
+    "fields": {
+     "message": "foo baz"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:glued_quotes": 1
    }
   }
  }

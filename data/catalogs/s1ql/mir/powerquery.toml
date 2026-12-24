@@ -12,13 +12,13 @@ language = "powerquery"
 
 [[answer]]
 to = "order"
-says = "sort orders the table, ascending unless a key has -, texts ignoring letter case. group without a sort after it gives its rows in the order of its by fields. limit reads the rows in the order of the table. Where a null stands in an order is open."
+says = "sort orders the table, ascending unless a key has -, texts ignoring letter case. group without a sort after it gives its rows in the order of its by fields. limit reads the rows in the order of the table. A null is before the other keys of a group, as the page shows, and where it stands in a sort is open."
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#sort"
 
 [[answer]]
 to = "limits"
-says = "A query with no limit and no group clause gives its first 1,000 rows, and so does each query of a join or a union. limit keeps 10 rows where it names no number. A group keeps at most 100,000 rows and then gives a partial answer. nolimit raises these."
+says = "A query with no limit and no group clause gives its first 1,000 rows, and so does each query of a join or a union, but not a subquery of in. limit keeps 10 rows where it names no number. A group keeps at most 100,000 rows and then gives a partial answer. No query gives more than 100,000 rows. nolimit raises these."
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#memoryLimit"
 
@@ -51,10 +51,6 @@ name = "identifier-pattern"
 reason = "No page says which characters $name=identifier$ takes."
 
 [[open]]
-name = "parse-case"
-reason = "No page says whether the text of a parse format ignores letter case."
-
-[[open]]
 name = "null-as-end"
 reason = "No page says whether a null is the first or the last value."
 
@@ -64,15 +60,15 @@ reason = "No page says how a percentile that falls between two values is taken."
 
 [[open]]
 name = "one-value-stdev"
-reason = "No page says what the standard deviation of one value is."
-
-[[open]]
-name = "list-key"
-reason = "No page says whether a group by a field with several values puts the row in one group of the list or in a group of each value."
+reason = "No page says whether the standard deviation of one value is NaN or 0."
 
 [[open]]
 name = "no-match"
 reason = "The page says extract_matches gives null where nothing matches, and its example gives an empty array."
+
+[[open]]
+name = "lookup-key-type"
+reason = "A table of a CSV file holds texts, and no page says whether a number of an event matches the text of its digits."
 
 [[open]]
 name = "wildcard-key-case"
@@ -109,21 +105,21 @@ source = "https://app.scalyr.com/help/power-queries#let"
 [[row]]
 of = "command"
 names = ["group"]
-code = "a group by its by fields, a null being a key, no row for no input, and at most 100,000 groups"
+code = "a group by its by fields, a null being a key, several values being one key, no row for no input, and at most 100,000 groups"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#group"
 
 [[row]]
 of = "command"
 names = ["sort"]
-code = "the order of the table, which limit and top read; texts in lower case"
+code = "the order of the table, which limit and top read; texts in lower case; a direction after a key, which SentinelOne refuses, is a box"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#sort"
 
 [[row]]
 of = "command"
 names = ["limit"]
-code = "the first rows of the table's order, 10 where it names no number"
+code = "the first rows of the table's order, 10 where it names no number, and never more than 100,000"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#limit"
 
@@ -137,7 +133,7 @@ source = "https://app.scalyr.com/help/power-queries#powerqueryMemoryLimit"
 [[row]]
 of = "command"
 names = ["parse"]
-code = "a capture for each $name$ of one regular expression made of the format"
+code = "a capture for each $name$ of one regular expression made of the format, which ignores letter case"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#parse"
 
@@ -165,7 +161,7 @@ source = "https://app.scalyr.com/help/power-queries#join"
 [[row]]
 of = "command"
 names = ["union"]
-code = "the rows of every query; one that neither groups nor names columns hands on timestamp and message"
+code = "the rows of every query; one that neither groups nor names columns hands on timestamp, message and what its stages defined"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#union"
 
@@ -214,35 +210,35 @@ source = "https://app.scalyr.com/help/power-queries#aggFx"
 [[row]]
 of = "aggregate"
 names = ["sum"]
-code = "the sum, 0 where there is no number"
+code = "the sum, 0 where there is no value and NaN where one is a text"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#aggFx"
 
 [[row]]
 of = "aggregate"
 names = ["avg", "mean", "average"]
-code = "the mean of the numbers, nulls left out, NaN where there is none"
+code = "the mean of the numbers, nulls left out, NaN where there is none and where one is a text"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#aggFx"
 
 [[row]]
 of = "aggregate"
 names = ["min", "max"]
-code = "the least or greatest, nulls left out, NaN where there is none; with two arguments it is the function of one row"
+code = "the least or greatest, nulls left out, NaN where there is none and where one is a text; with two arguments it is the function of one row"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#aggFx"
 
 [[row]]
 of = "aggregate"
 names = ["median", "p10", "p50", "p90", "p95", "p99", "p999", "pct"]
-code = "a percentile, how it falls between two values being open, NaN where there is no value"
+code = "a percentile, how it falls between two values being open, NaN where there is no value and where one is a text"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#aggFx"
 
 [[row]]
 of = "aggregate"
 names = ["stddev"]
-code = "the sample standard deviation, what one value gives being open, NaN where there is no value"
+code = "the sample standard deviation, what one value gives being open, NaN where there is no value and where one is a text"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#aggFx"
 
@@ -410,7 +406,7 @@ source = "https://app.scalyr.com/help/power-queries#arrayfx"
 [[row]]
 of = "array"
 names = ["sum", "mean", "min", "max", "array_sum", "array_mean", "array_min", "array_max"]
-code = "over the numbers of the list"
+code = "over the numbers of the list, NaN where one is no number"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#arrayfx"
 

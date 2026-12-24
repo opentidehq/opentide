@@ -12,7 +12,7 @@ use crate::form::{
 use crate::words::{Case, Dir, JoinKind, ListKey, MissingKey, OnEmpty, Place, Truth, Wildcards};
 
 use super::compare::{Cmp, Subject};
-use super::expr::{Lower, field_name, spanned, strip};
+use super::expr::{Kind, Lower, Scope, field_name, spanned, strip};
 use super::literal::{unescape, unquote};
 use super::pipeline::{Table, source_text};
 
@@ -37,6 +37,33 @@ struct Query {
     name: Option<String>,
     plan: Plan,
     columns: Vec<String>,
+    /// What each column is known to hold.
+    kinds: Kinds,
+}
+
+/// What the columns of a query are known to hold.
+type Kinds = Vec<(String, Option<Kind>)>;
+
+/// What is known of the columns a query gives.
+fn kinds_of(columns: &[String], passed: &Scope) -> Kinds {
+    columns
+        .iter()
+        .map(|name| (name.clone(), passed.kinds.get(name).copied()))
+        .collect()
+}
+
+/// What is known of the columns of several queries: what every query that has
+/// the column says.
+fn agreed<'k>(of: impl Iterator<Item = &'k Kinds>) -> Kinds {
+    let mut found: Kinds = Vec::new();
+    for (name, kind) in of.flatten() {
+        match found.iter_mut().find(|(have, _)| have == name) {
+            Some((_, have)) if have != kind => *have = None,
+            Some(_) => {}
+            None => found.push((name.clone(), *kind)),
+        }
+    }
+    found
 }
 
 /// The text a token names something by, quoted or not.
@@ -71,7 +98,9 @@ impl Lower<'_> {
         };
         let below = spanned(query.syntax());
         let stages: Vec<ast::Stage> = query.stages().collect();
-        let inner = self.pipeline(query.expr(), &stages, below);
+        // Measured: the 1,000 rows of a query with no limit are not a
+        // subquery's.
+        let (inner, _) = self.pipeline(query.expr(), &stages, true, below);
         if !inner.columns.is_some_and(|columns| columns.contains(&name)) {
             return self.box_pred("subquery", Why::Closed, at);
         }
@@ -134,7 +163,7 @@ impl Lower<'_> {
         for branch in of.branches() {
             let below = spanned(branch.syntax());
             let stages: Vec<ast::Stage> = branch.stages().collect();
-            let made = self.pipeline(branch.expr(), &stages, below);
+            let (made, passed) = self.pipeline(branch.expr(), &stages, false, below);
             // What the other rows' columns clash with is then not known.
             let Some(columns) = made.columns else {
                 return self.boxed_stage(table, "join", Why::Unsupported, at);
@@ -142,12 +171,14 @@ impl Lower<'_> {
             queries.push(Query {
                 name: branch.name().map(|name| named(&name)),
                 plan: made.plan,
+                kinds: kinds_of(&columns, &passed),
                 columns,
             });
         }
         let Some(keys) = join_keys(of, &queries) else {
             return self.boxed_stage(table, "join", Why::Unsupported, at);
         };
+        self.key_times(&mut queries, &keys, at);
         if !self.prefix(&mut queries, &keys, at) {
             return self.boxed_stage(table, "join", Why::Closed, at);
         }
@@ -155,6 +186,7 @@ impl Lower<'_> {
         for query in &queries {
             extend(&mut columns, &query.columns);
         }
+        let known = agreed(queries.iter().map(|query| &query.kinds));
         let mut queries = queries.into_iter();
         let mut keys = keys.into_iter();
         let (Some(first), Some(left_keys)) = (queries.next(), keys.next()) else {
@@ -164,7 +196,7 @@ impl Lower<'_> {
         for (query, right_keys) in queries.zip(keys) {
             left = self.pair(left, query.plan, &left_keys, &right_keys, kind, every, at);
         }
-        self.new_table(Vec::new());
+        self.new_table(known);
         self.scope.nulls = true;
         self.scope.capped = true;
         Table {
@@ -250,6 +282,46 @@ impl Lower<'_> {
         )
     }
 
+    /// Makes a key that is a time in one query and not in another the number it
+    /// is.
+    fn key_times(&mut self, queries: &mut [Query], keys: &[Vec<String>], at: ByteSpan) {
+        let kind = |query: &Query, key: &String| {
+            let found = query.kinds.iter().find(|(name, _)| name == key);
+            found.and_then(|(_, kind)| *kind)
+        };
+        let count = keys.first().map_or(0, Vec::len);
+        for place in 0..count {
+            let mut times = queries
+                .iter()
+                .zip(keys)
+                .filter_map(|(query, keys)| Some(kind(query, keys.get(place)?)));
+            if times.all(|kind| kind == Some(Kind::Time)) {
+                continue;
+            }
+            for (query, keys) in queries.iter_mut().zip(keys) {
+                if let Some(key) = keys.get(place) {
+                    self.untimed(query, std::slice::from_ref(key), at);
+                }
+            }
+        }
+    }
+
+    /// Makes those of some columns that are times the numbers they are.
+    fn untimed(&mut self, query: &mut Query, names: &[String], at: ByteSpan) {
+        let mut set = Vec::new();
+        for (name, kind) in &mut query.kinds {
+            if *kind == Some(Kind::Time) && names.contains(name) {
+                *kind = Some(Kind::Number);
+                let read = self.term_at(Term::field(name, None), at);
+                set.push((name.clone(), self.nanoseconds(read, at)));
+            }
+        }
+        if !set.is_empty() {
+            let plan = std::mem::replace(&mut query.plan, Plan::named(""));
+            query.plan = plan.map(set).at(self.session.place(at), self.session.via());
+        }
+    }
+
     /// Puts the query's name before a column that two queries have and that is
     /// no key. `false` where a query that has one has no name.
     fn prefix(&mut self, queries: &mut [Query], keys: &[Vec<String>], at: ByteSpan) -> bool {
@@ -279,6 +351,11 @@ impl Lower<'_> {
                 if twice.contains(column) {
                     let new = format!("{name}.{column}");
                     set.push((new.clone(), self.term_at(Term::field(column, None), at)));
+                    for (name, _) in &mut query.kinds {
+                        if name == column {
+                            name.clone_from(&new);
+                        }
+                    }
                     *column = new;
                 } else {
                     keep.push(column.clone());
@@ -293,58 +370,79 @@ impl Lower<'_> {
     }
 
     /// `union (…), (…)`: the rows of every query. A query that neither groups
-    /// nor names its columns hands on the time and the message.
+    /// nor names its columns hands on the time, the message and what its stages
+    /// defined.
     pub(super) fn union(&mut self, table: Table, of: &ast::UnionStage, at: ByteSpan) -> Table {
         if of.branches().count() > MOST_QUERIES {
             return self.boxed_stage(table, "union", Why::Closed, at);
         }
-        let mut plans = Vec::new();
-        let mut columns = Vec::new();
+        let mut queries = Vec::new();
         for branch in of.branches() {
             let below = spanned(branch.syntax());
             let stages: Vec<ast::Stage> = branch.stages().collect();
-            let events = !stages.iter().any(|stage| {
-                matches!(
-                    stage,
-                    ast::Stage::DatasetStage(_)
-                        | ast::Stage::DatasourceStage(_)
-                        | ast::Stage::ColumnsStage(_)
-                        | ast::Stage::GroupStage(_)
-                        | ast::Stage::TopStage(_)
-                        | ast::Stage::JoinStage(_)
-                        | ast::Stage::UnionStage(_)
-                )
-            });
-            let made = self.pipeline(branch.expr(), &stages, below);
-            let mut plan = made.plan;
+            let (made, passed) = self.pipeline(branch.expr(), &stages, false, below);
+            let mut query = Query {
+                name: None,
+                plan: made.plan,
+                kinds: Vec::new(),
+                columns: Vec::new(),
+            };
             match made.columns {
-                Some(names) => extend(&mut columns, &names),
-                None if events => {
-                    let time = self.term_at(Term::field("$time", None), below);
-                    let message = self.term_at(Term::field("message", None), below);
-                    let set = vec![
-                        ("timestamp".to_owned(), time),
-                        ("message".to_owned(), message),
-                    ];
-                    plan = plan
-                        .project(set, Vec::new())
-                        .at(self.session.place(below), self.session.via());
-                    extend(
-                        &mut columns,
-                        &["timestamp".to_owned(), "message".to_owned()],
-                    );
+                Some(names) => {
+                    query.kinds = kinds_of(&names, &passed);
+                    query.columns = names;
                 }
+                None if !passed.fresh => self.of_events(&mut query, &passed, below),
                 None => return self.boxed_stage(table, "union", Why::Unsupported, at),
             }
-            plans.push(plan);
+            queries.push(query);
         }
+        // A column that only one of them has as a time is a number in all.
+        let known = agreed(queries.iter().map(|query| &query.kinds));
+        let mixed: Vec<String> = known
+            .into_iter()
+            .filter(|(_, kind)| kind.is_none())
+            .map(|(name, _)| name)
+            .collect();
+        let mut columns = Vec::new();
+        for query in &mut queries {
+            self.untimed(query, &mixed, at);
+            extend(&mut columns, &query.columns);
+        }
+        let known = agreed(queries.iter().map(|query| &query.kinds));
+        let plans = queries.into_iter().map(|query| query.plan).collect();
         let plan = Plan::union(plans).at(self.session.place(at), self.session.via());
-        self.new_table(Vec::new());
+        self.new_table(known);
         self.scope.capped = true;
         Table {
             plan,
             columns: Some(columns),
         }
+    }
+
+    /// The columns a query of a `union` gives of events: their time, their
+    /// message and what its stages defined.
+    fn of_events(&mut self, query: &mut Query, passed: &Scope, at: ByteSpan) {
+        let mut keep: Vec<String> = passed.defined.iter().cloned().collect();
+        keep.sort();
+        query.kinds = kinds_of(&keep, passed);
+        query.columns.clone_from(&keep);
+        let mut set = Vec::new();
+        for (name, reads, kind) in [
+            ("timestamp", "$time", Some(Kind::Time)),
+            ("message", "message", None),
+        ] {
+            if passed.raw(name) {
+                query.columns.push(name.to_owned());
+                query.kinds.push((name.to_owned(), kind));
+                let read = self.term_at(Term::field(reads, None), at);
+                set.push((name.to_owned(), read));
+            }
+        }
+        let plan = std::mem::replace(&mut query.plan, Plan::named(""));
+        query.plan = plan
+            .project(set, keep)
+            .at(self.session.place(at), self.session.via());
     }
 
     /// `lookup a, b from table by key = field`: the columns of the first row of
@@ -392,15 +490,10 @@ impl Lower<'_> {
         let mut order = Order::default();
         for (index, (column, how, value)) in keys.into_iter().enumerate() {
             let param = format!("k{index}");
-            let value = match value {
-                Some(value) => self.value(&value),
-                None => {
-                    let name = self.column_name(&column);
-                    self.term_at(Term::field(&name, None), at)
-                }
-            };
+            let (value, kind) = self.key_value(&column, value, at);
             params.push((param.clone(), value));
-            tests.push(self.key_test(&column, how, &param, at));
+            let is_string = kind == Some(Kind::Text);
+            tests.push(self.key_test(&column, how, &param, is_string, at));
             if how == Match::Cidr {
                 order = self.longest_prefix(&column, at);
             }
@@ -441,18 +534,63 @@ impl Lower<'_> {
         });
         for name in names {
             self.scope.kinds.remove(&name);
+            self.scope.copied.remove(&name);
             self.scope.defined.insert(name);
         }
         self.scope.nulls = true;
         Table { plan, columns }
     }
 
-    /// Whether a row of the table is one for the value.
-    fn key_test(&mut self, column: &str, how: Match, param: &str, at: ByteSpan) -> Predicate {
+    /// What a key is compared with, else the event's field of the same name, and
+    /// what it is known to be.
+    fn key_value(
+        &mut self,
+        column: &str,
+        value: Option<ast::Expr>,
+        at: ByteSpan,
+    ) -> (Term, Option<Kind>) {
+        if let Some(value) = value {
+            return (self.value(&value), self.kind_of(&value));
+        }
+        let kind = self.held(column);
+        let name = self.column_name(column);
+        let read = self.term_at(Term::field(&name, None), at);
+        if kind == Some(Kind::Time) {
+            (self.nanoseconds(read, at), kind)
+        } else {
+            (read, kind)
+        }
+    }
+
+    /// Whether a row of the table is one for the value, which may be known to be
+    /// a text.
+    fn key_test(
+        &mut self,
+        column: &str,
+        how: Match,
+        param: &str,
+        is_string: bool,
+        at: ByteSpan,
+    ) -> Predicate {
         let held = self.term_at(Term::field(column, None), at);
         let value = self.term_at(Term::param(param), at);
         let test = match how {
-            Match::Exact => Predicate::test(held, Op::Eq(None), vec![value], Truth::False),
+            Match::Exact if is_string => {
+                Predicate::test(held, Op::Eq(None), vec![value], Truth::False)
+            }
+            Match::Exact => {
+                // A table of a CSV file holds texts.
+                let why = self.session.profile.unknown("lookup-key-type");
+                let [held_text, value_text] = [&held, &value].map(|of| {
+                    let written = Term::call("cast", vec![of.again()]).with("to", "string");
+                    self.term_at(written, at)
+                });
+                let [strict, loose] = [(held, value), (held_text, value_text)].map(|(a, b)| {
+                    let test = Predicate::test(a, Op::Eq(None), vec![b], Truth::False);
+                    self.pred_at(test.both_missing(Truth::True), at)
+                });
+                return self.pred_at(Predicate::open(&why, strict, loose), at);
+            }
             Match::Anycase => {
                 let case = self.folding(false);
                 Predicate::test(held, Op::Eq(Some(case)), vec![value], Truth::False)

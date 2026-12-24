@@ -1,44 +1,20 @@
-//! Calls: the profile's rows for functions, the ones made here, and the
-//! aggregates of `outcome`.
+//! Calls: the profile's rows for functions, and the ones made here.
 //!
 //! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
 //! of it is what `crate::seal` lets through
 
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
-use opentide_yaral::SyntaxKind as K;
 use opentide_yaral::ast::{self, Expr};
 
+use super::aggs::AGGREGATES;
 use super::expr::{regex_literal, unparen};
-use super::{Ctx, Lowering, NEST, decode, span};
-use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Json, Limit, Order,
-    Predicate, Term, Why,
-};
+use super::fields::Source;
+use super::kinds::{Typed, put_case};
+use super::{Ctx, Lowering, NEST, decode, readings, span};
+use crate::form::{Argument, Boxed, Choice, Constant, Duration, Predicate, Term, Value, Why};
 use crate::profile::{Given, Lowers, asks};
-use crate::words::{Case, Dir, Method, OfOne, Over, Place, Truth};
-
-/// The functions that make one value of many rows.
-pub(super) const AGGREGATES: &[&str] = &[
-    "array",
-    "array_distinct",
-    "avg",
-    "count",
-    "count_distinct",
-    "earliest",
-    "latest",
-    "max",
-    "min",
-    "stddev",
-    "sum",
-    "window.avg",
-    "window.first",
-    "window.last",
-    "window.median",
-    "window.range",
-    "window.stddev",
-    "window.variance",
-];
+use crate::words::Truth;
 
 /// Whether the first argument of a function is a whole list.
 fn takes_list(name: &str) -> bool {
@@ -62,7 +38,7 @@ pub(super) fn call_name(call: &ast::FunctionCall) -> String {
 }
 
 /// The arguments of a call, with the names of the named ones.
-fn arguments(call: &ast::FunctionCall) -> Vec<(Option<String>, Expr)> {
+pub(super) fn arguments(call: &ast::FunctionCall) -> Vec<(Option<String>, Expr)> {
     let Some(all) = call.arguments() else {
         return Vec::new();
     };
@@ -77,8 +53,16 @@ fn arguments(call: &ast::FunctionCall) -> Vec<(Option<String>, Expr)> {
         .collect()
 }
 
+/// Whether a call names an argument, which only a metric's does.
+fn names_arguments(call: &ast::FunctionCall) -> bool {
+    call.arguments().is_some_and(|all| {
+        all.arguments()
+            .any(|a| matches!(a, ast::Argument::NamedArgument(_)))
+    })
+}
+
 /// The text of a string literal.
-fn string_of(expr: &Expr) -> Option<String> {
+pub(super) fn string_of(expr: &Expr) -> Option<String> {
     let Expr::Literal(literal) = unparen(expr.clone()) else {
         return None;
     };
@@ -88,9 +72,18 @@ fn string_of(expr: &Expr) -> Option<String> {
     decode(t.kind(), t.text())
 }
 
-/// A pattern, written as a string or between slashes.
-fn pattern_of(expr: &Expr) -> Option<String> {
-    regex_literal(expr).or_else(|| string_of(expr))
+/// The texts a pattern may be, written as a string or between slashes.
+fn patterns_of(expr: &Expr) -> Option<Vec<String>> {
+    if let Some(pattern) = regex_literal(expr) {
+        return Some(vec![pattern]);
+    }
+    let Expr::Literal(literal) = unparen(expr.clone()) else {
+        return None;
+    };
+    let t = literal
+        .string_token()
+        .or_else(|| literal.raw_string_token())?;
+    Some(readings(t.kind(), t.text())).filter(|texts| !texts.is_empty())
 }
 
 /// How many capture groups a RE2 pattern has.
@@ -105,13 +98,9 @@ fn groups(pattern: &str) -> usize {
             '[' => class = true,
             ']' => class = false,
             '(' if !class => {
-                // `(?:`, `(?i)` capture nothing; `(?P<name>` does.
-                let mut rest = chars.clone();
-                if rest.next() == Some('?') {
-                    if rest.next() == Some('P') && rest.next() == Some('<') {
-                        count += 1;
-                    }
-                } else {
+                // `(?:`, `(?i)` capture nothing; `(?P<name>` and `(?<name>` do.
+                let rest: String = chars.clone().take(3).collect();
+                if !rest.starts_with('?') || rest == "?P<" || rest.starts_with("?<") {
                     count += 1;
                 }
             }
@@ -119,6 +108,21 @@ fn groups(pattern: &str) -> usize {
         }
     }
     count
+}
+
+/// Whether GoogleSQL and `strftime` read each element of a format alike.
+fn plain_format(format: &str) -> bool {
+    let mut chars = format.chars();
+    while let Some(c) = chars.next() {
+        if c == '%'
+            && !chars
+                .next()
+                .is_some_and(|c| "aAbBdeFHIjmMpRSTuUwWyY%".contains(c))
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// A YARA-L replacement as the core's: `\1` is `${1}`, and `$` is itself.
@@ -144,36 +148,6 @@ fn replacement(text: &str) -> String {
 }
 
 impl Lowering<'_, '_> {
-    /// The number of different events or values a `#` variable stands for.
-    pub(super) fn count_of(&mut self, name: &str, at: ByteSpan, ctx: Ctx) -> Term {
-        let place = self.session.place(at);
-        if !matches!(ctx, Ctx::Grouped) {
-            let of = Boxed::new(
-                "yaral.count",
-                Why::Unsupported,
-                vec![Argument::Of(Term::text(name).at(place, self.session.via()))],
-            );
-            return Term::boxed(of).at(place, self.session.via());
-        }
-        let column = format!("$count.{name}");
-        if !self.counts.iter().any(|(n, _)| n == name) {
-            let of = if let Some(input) = self.input_named(name) {
-                self.named(input, "$id", Ctx::Above)
-                    .at(place, self.session.via())
-            } else if let Some(found) = self.placeholders.get(name) {
-                let input = found.inputs.first().copied().unwrap_or(0);
-                let value = format!("$ph.{name}");
-                self.named(input, &value, Ctx::Above)
-                    .at(place, self.session.via())
-            } else {
-                Term::constant(Constant::Missing).at(place, self.session.via())
-            };
-            let made = Aggregate::new(&column, Agg::Distinct(of)).at(place, self.session.via());
-            self.counts.push((name.to_owned(), made));
-        }
-        Term::field(&column, None).at(place, self.session.via())
-    }
-
     /// A call as a value.
     pub(super) fn call_value(
         &mut self,
@@ -184,13 +158,16 @@ impl Lowering<'_, '_> {
     ) -> Term {
         let name = call_name(call);
         let at = span(expr.syntax());
-        if AGGREGATES.contains(&name.as_str()) {
+        if AGGREGATES.contains(&name.as_str()) && !names_arguments(call) {
             return self.aggregate(expr, &name, call, depth);
         }
         let Some(row) = self.profile.row("function", &name) else {
             return self.boxed_call(expr, &name, call, Why::Unresolved, ctx, depth);
         };
         match &row.lowers {
+            of if names_arguments(call) && !matches!(of, Lowers::Box(_)) => {
+                self.boxed_call(expr, &name, call, Why::Unsupported, ctx, depth)
+            }
             Lowers::Box(signature) => {
                 let args = self.box_arguments(call, ctx, depth);
                 let of = signature.of(&name, args);
@@ -247,19 +224,27 @@ impl Lowering<'_, '_> {
         let Lowers::Test(template) = &row.lowers else {
             return None;
         };
-        let given = self.givens(call, name, &asks(template).tests, ctx, depth);
-        let mut made = Predicate::from_json(row.fill(&given)?);
-        if call.nocase_token().is_some() {
-            made = made.with(
-                "case",
-                Choice::open(
-                    &self.profile.unknown("case_folding"),
-                    Case::Ascii,
-                    Case::Simple,
-                ),
-            );
+        if names_arguments(call) {
+            return None;
         }
         let at = span(expr.syntax());
+        let nocase = call.nocase_token().is_some();
+        let args = arguments(call);
+        if name == "re.regex"
+            && let [(_, of), (_, pattern)] = args.as_slice()
+            && let Some(patterns) = patterns_of(pattern)
+        {
+            let of = self.value(of, ctx, depth + 1);
+            let made = self.pattern(of, &patterns, nocase, at);
+            return Some(made.at(self.session.place(at), self.session.via()));
+        }
+        let given = self.givens(call, name, &asks(template).tests, ctx, depth);
+        let mut filled = row.fill(&given)?;
+        let with = args.get(1).and_then(|(_, a)| string_of(a));
+        if let Some(case) = self.case_of(nocase, with.as_deref()) {
+            filled = put_case(filled, &case.json());
+        }
+        let made = Predicate::from_json(filled);
         Some(made.at(self.session.place(at), self.session.via()))
     }
 
@@ -302,26 +287,40 @@ impl Lowering<'_, '_> {
     }
 
     fn box_arguments(&mut self, call: &ast::FunctionCall, ctx: Ctx, depth: u32) -> Vec<Argument> {
-        arguments(call)
-            .iter()
+        let low = depth.max(NEST - 2) + 1;
+        let written = call.arguments().into_iter().flat_map(|all| {
+            let all: Vec<ast::Argument> = all.arguments().collect();
+            all
+        });
+        written
             .take(32)
-            .map(|(name, arg)| {
-                // These arguments of a metric are words of the language, not
-                // values of an event.
-                let term = if matches!(
-                    name.as_deref(),
-                    Some("period" | "window" | "metric" | "agg" | "filter")
-                ) {
-                    let at = span(arg.syntax());
-                    let text = arg.syntax().text().to_string();
-                    Term::text(text.trim()).at(self.session.place(at), &[])
-                } else {
-                    self.value(arg, ctx, depth.max(NEST - 2) + 1)
+            .map(|argument| {
+                let (name, arg) = match argument {
+                    ast::Argument::Expr(e) => return Argument::Of(self.value(&e, ctx, low)),
+                    ast::Argument::NamedArgument(n) => {
+                        let name = n.name().map(|x| x.syntax().text().to_string());
+                        let whole = n.syntax().clone();
+                        (name.unwrap_or_default(), n.value().ok_or(whole))
+                    }
                 };
-                match name {
-                    Some(name) => Argument::Named(name.clone(), term),
-                    None => Argument::Of(term),
-                }
+                // These arguments of a metric are words of the language, not
+                // values of an event, and `*` is any value.
+                let term = match &arg {
+                    Ok(arg)
+                        if !matches!(
+                            name.as_str(),
+                            "period" | "window" | "metric" | "agg" | "filter"
+                        ) =>
+                    {
+                        self.value(arg, ctx, low)
+                    }
+                    Ok(arg) => {
+                        let at = self.session.place(span(arg.syntax()));
+                        Term::text(arg.syntax().text().to_string().trim()).at(at, &[])
+                    }
+                    Err(whole) => Term::text("*").at(self.session.place(span(whole)), &[]),
+                };
+                Argument::Named(name, term)
             })
             .collect()
     }
@@ -373,57 +372,135 @@ impl Lowering<'_, '_> {
                 let [(_, of), (_, pattern)] = args.as_slice() else {
                     return None;
                 };
-                let pattern = pattern_of(pattern)?;
-                let count = groups(&pattern);
-                if count > 1 {
+                let patterns = patterns_of(pattern)?;
+                if patterns.iter().any(|p| groups(p) > 1) {
                     return None;
                 }
                 let of = self.value(of, ctx, depth + 1);
-                let case = if call.nocase_token().is_some() {
-                    Choice::open(
-                        &self.profile.unknown("case_folding"),
-                        Case::Ascii,
-                        Case::Simple,
-                    )
-                } else {
-                    Choice::of(Case::Exact)
-                };
-                let found = call_of("capture", vec![of])
-                    .with("pattern", pattern.as_str())
-                    .with("dialect", "re2")
-                    .with("case", case)
-                    .with("group", u32::try_from(count).unwrap_or(0))
-                    .with("no_match", "empty");
-                if name == "re.capture_all" {
-                    found.with("all", true)
-                } else {
-                    found
+                let mut made: Vec<Term> = patterns
+                    .iter()
+                    .map(|pattern| {
+                        let count = groups(pattern);
+                        let (pattern, case) =
+                            self.case_of_pattern(pattern, call.nocase_token().is_some());
+                        let found = call_of("capture", vec![of.again()])
+                            .with("pattern", pattern)
+                            .with("dialect", "re2")
+                            .with("case", case)
+                            .with("group", u32::try_from(count).unwrap_or(0))
+                            .with("no_match", "empty");
+                        if name == "re.capture_all" {
+                            found.with("all", true)
+                        } else {
+                            found
+                        }
+                    })
+                    .collect();
+                let last = made.pop()?;
+                match made.pop() {
+                    Some(first) => Term::open(&self.profile.unknown("string_escape"), first, last),
+                    None => last,
                 }
             }
             "re.replace" => {
                 let [(_, of), (_, pattern), (_, with)] = args.as_slice() else {
                     return None;
                 };
-                let pattern = pattern_of(pattern)?;
+                let patterns = patterns_of(pattern)?;
                 let with = replacement(&string_of(with)?);
                 let of = self.value(of, ctx, depth + 1);
-                call_of("replace", vec![of, text(&pattern), text(&with)]).with("dialect", "re2")
+                let nocase = call.nocase_token().is_some();
+                let (_, case) = self.case_of_pattern(patterns.first()?, nocase);
+                let texts: Vec<String> = patterns
+                    .iter()
+                    .map(|p| self.case_of_pattern(p, nocase).0.to_owned())
+                    .collect();
+                let pattern = self.text_of(&texts, span(args.get(1)?.1.syntax()));
+                call_of("replace", vec![of, pattern, text(&with)])
+                    .with("dialect", "re2")
+                    .with("case", case)
+            }
+            "group" => {
+                let mut of = None;
+                let mut paths = Vec::new();
+                for (named, arg) in &args {
+                    let (input, path) = self.locate(&unparen(arg.clone()))?;
+                    if named.is_some() || *of.get_or_insert(input) != input {
+                        return None;
+                    }
+                    paths.push(path);
+                }
+                let input = of.filter(|_| self.search)?;
+                let read = self
+                    .inputs
+                    .get(input)
+                    .is_some_and(|i| matches!(i.source, Source::Events | Source::Detections));
+                if !read {
+                    return None;
+                }
+                let column = self.inputs[input].gathered(self.profile, &paths, place);
+                self.named(input, &column, ctx)
+            }
+            "arrays.length" => {
+                let [(_, of)] = args.as_slice() else {
+                    return None;
+                };
+                // The page: the elements of all the levels of the path.
+                let levels = self
+                    .locate(&unparen(of.clone()))
+                    .filter(|(_, path)| path.list)
+                    .and_then(|(input, path)| self.levels(input, &path, place, ctx))
+                    .map(|made| made.levels);
+                let Some(mut levels) = levels else {
+                    let of = self.listed(of, ctx, depth);
+                    return Some(call_of("coalesce", vec![call_of("size", vec![of]), int(0)]));
+                };
+                let mut count = call_of("size", vec![levels.pop()?.0]);
+                while let Some((list, element)) = levels.pop() {
+                    count = call_of("list_map", vec![list])
+                        .with("as", element.as_str())
+                        .with("do", count);
+                    count = call_of("list_sum", vec![count]);
+                }
+                count
+            }
+            "strings.trim" | "strings.ltrim" | "strings.rtrim" => {
+                let [(_, of), (_, cut)] = args.as_slice() else {
+                    return None;
+                };
+                let cut = string_of(cut)?;
+                let of = self.value(of, ctx, depth + 1);
+                let side = match name {
+                    "strings.trim" => "both",
+                    "strings.ltrim" => "start",
+                    _ => "end",
+                };
+                let without = |chars: &str| {
+                    if chars.is_empty() {
+                        return of.again();
+                    }
+                    call_of("trim", vec![of.again()])
+                        .with("chars", chars)
+                        .with("side", side)
+                };
+                let spaces = " \t\r\n";
+                if spaces.chars().all(|c| cut.contains(c)) {
+                    without(&cut)
+                } else {
+                    Term::open(
+                        &self.profile.unknown("trimmed_space"),
+                        without(&cut),
+                        without(&format!("{cut}{spaces}")),
+                    )
+                }
             }
             "strings.concat" => {
                 let parts = args
                     .iter()
                     .take(32)
                     .map(|(_, a)| {
+                        let number = self.typed(a) == Typed::Plain;
                         let value = self.value(a, ctx, depth + 1);
-                        let number = match unparen(a.clone()) {
-                            Expr::Literal(l) => {
-                                l.integer_token().is_some() || l.float_token().is_some()
-                            }
-                            Expr::UdmField(_) | Expr::BareField(_) => self
-                                .locate(a)
-                                .is_some_and(|(_, p)| !matches!(p.zero, super::fields::Zero::Text)),
-                            _ => false,
-                        };
                         if number {
                             call_of("cast", vec![value]).with("to", "string")
                         } else {
@@ -514,13 +591,26 @@ impl Lowering<'_, '_> {
                 let mut all = values(self).into_iter();
                 let of = all.next()?;
                 let digits = all.next();
-                let mut made = call_of("round", vec![of]).with(
+                let mut made = call_of("round", vec![of.again()]).with(
                     "half",
                     Choice::open(&self.profile.unknown("round_half"), Half::Away, Half::Even),
                 );
                 if let Some(digits) = digits {
                     let (value, _) = digits.as_constant()?;
+                    let opentide_mir::Kind::Int(places @ 0..=15) = value.kind else {
+                        return None;
+                    };
                     made = made.with("digits", crate::form::copy(value));
+                    // The page's example gives 1.25 for two digits of 1.2567.
+                    let tens = (0..places).fold(1.0, |tens, _| tens * 10.0);
+                    let tens = || Term::constant(Constant::Real(tens)).at(place, &[]);
+                    let whole = call_of("multiply", vec![of, tens()]);
+                    let whole = call_of("cast", vec![whole])
+                        .with("to", "int")
+                        .with("fraction", "cut");
+                    let cut = call_of("divide", vec![whole, tens()]).with("result", "real");
+                    made =
+                        Term::open(&self.profile.unknown("round_digits"), made, cut).at(place, &[]);
                 }
                 call_of("coalesce", vec![made, int(0)])
             }
@@ -540,9 +630,11 @@ impl Lowering<'_, '_> {
                 let time = call_of("parse_time", vec![of])
                     .with("format", "%Y-%m-%d %H:%M:%S")
                     .with("zone", zone.as_str());
-                call_of("cast", vec![time])
+                let seconds = call_of("cast", vec![time])
                     .with("to", "int")
-                    .with("unit", "1s")
+                    .with("unit", "1s");
+                let bad = Term::any(&self.profile.unknown("bad_time")).at(place, &[]);
+                call_of("coalesce", vec![seconds, bad])
             }
             _ => return None,
         })
@@ -604,221 +696,30 @@ impl Lowering<'_, '_> {
             _ => match format?.as_str() {
                 "DATE" => written("%F"),
                 "YEAR" => written("%Y"),
-                "SECOND" | "MINUTE" | "HOUR" | "WEEK" | "MONTH" => return None,
-                other => written(other),
+                "SECOND" => written("%F %T"),
+                "MINUTE" => written("%F %H:%M"),
+                "HOUR" => written("%F %H"),
+                "MONTH" => written("%Y-%m"),
+                // The Sunday its week starts on, by the zone's own calendar.
+                "WEEK" => {
+                    if !matches!(zone.as_str(), "UTC" | "GMT") {
+                        return None;
+                    }
+                    let day = Term::constant(Constant::Duration(Duration::seconds(86_400)));
+                    let days =
+                        call_of("modulo", vec![part("weekday"), int(7)]).with("result", "truncate");
+                    let whole_days = call_of("multiply", vec![days, day.at(place, &[])]);
+                    call_of(
+                        "format_time",
+                        vec![call_of("subtract", vec![time, whole_days])],
+                    )
+                    .with("format", "%F")
+                    .with("zone", zone.as_str())
+                }
+                other if plain_format(other) => written(other),
+                _ => return None,
             },
         })
-    }
-
-    /// A function of many rows, which only `outcome` has.
-    fn aggregate(&mut self, expr: &Expr, name: &str, call: &ast::FunctionCall, depth: u32) -> Term {
-        let at = span(expr.syntax());
-        let place = self.session.place(at);
-        if self.aggregating.is_none() {
-            return self.boxed_call(expr, name, call, Why::Unsupported, Ctx::Above, depth);
-        }
-        let args = arguments(call);
-        // What is aggregated is read over the joined rows, and aggregates do
-        // not nest.
-        let held = self.aggregating.take();
-        let values: Vec<Term> = args
-            .iter()
-            .take(4)
-            .map(|(_, a)| self.value(a, Ctx::Above, depth + 1))
-            .collect();
-        self.aggregating = held;
-        let made = self.aggregate_of(name, &args, values);
-        let Some(agg) = made else {
-            return self.boxed_call(expr, name, call, Why::Unsupported, Ctx::Above, depth);
-        };
-        let column = format!("$agg.{}", self.made);
-        self.made += 1;
-        let mut aggregate = Aggregate::new(&column, agg).at(place, self.session.via());
-        match name {
-            "array" | "array_distinct" => {
-                let max = if self.search { 1_000 } else { 25 };
-                aggregate = aggregate.with("max", Limit::by(From::Engine, max));
-            }
-            "stddev" | "window.stddev" | "window.variance" => {
-                // The examples of the window functions are a sample's.
-                if name == "stddev" {
-                    aggregate = aggregate.with(
-                        "over",
-                        Choice::open(
-                            &self.profile.unknown("stdev_over"),
-                            Over::Sample,
-                            Over::Population,
-                        ),
-                    );
-                }
-                aggregate = aggregate.with(
-                    "one",
-                    Choice::open(
-                        &self.profile.unknown("stdev_one"),
-                        OfOne::Missing,
-                        OfOne::Zero,
-                    ),
-                );
-            }
-            _ => {}
-        }
-        let skips = self.ignoring_zeros(name, &args, place);
-        let ignores = skips.is_some();
-        if let Some(where_) = skips {
-            aggregate = aggregate.only(where_);
-        }
-        if let Some(all) = &mut self.aggregating {
-            all.push(aggregate);
-        }
-        // `window.range` answers with the least and the greatest.
-        let greatest = (name == "window.range")
-            .then(|| self.greatest(&args, place, depth))
-            .flatten();
-        let mut made = Term::field(&column, None).at(place, self.session.via());
-        if name == "window.median"
-            && let Some(upper) = self.upper_median(&args, place, depth)
-        {
-            let one = self.profile.unknown("median_pick");
-            made = Term::open(&one, made, upper).at(place, self.session.via());
-        }
-        let zeroed = |this: &Self, made: Term| {
-            if !ignores {
-                return made;
-            }
-            // What is left of a group of zeros alone is zero.
-            let zero = Term::constant(Constant::Int(0)).at(place, this.session.via());
-            Term::call("coalesce", vec![made, zero]).at(place, this.session.via())
-        };
-        made = zeroed(self, made);
-        if let Some(greatest) = greatest {
-            made = Term::call("list", vec![made, zeroed(self, greatest)])
-                .at(place, self.session.via());
-        }
-        made
-    }
-
-    /// The greatest value, beside the least one.
-    fn greatest(
-        &mut self,
-        args: &[(Option<String>, Expr)],
-        place: ByteSpan,
-        depth: u32,
-    ) -> Option<Term> {
-        let (_, of) = args.first()?;
-        let held = self.aggregating.take();
-        let of = self.value(of, Ctx::Above, depth + 1);
-        self.aggregating = held;
-        let column = format!("$agg.{}", self.made);
-        self.made += 1;
-        let mut aggregate = Aggregate::new(&column, Agg::Max(of)).at(place, self.session.via());
-        if let Some(where_) = self.ignoring_zeros("window.range", args, place) {
-            aggregate = aggregate.only(where_);
-        }
-        self.aggregating.as_mut()?.push(aggregate);
-        Some(Term::field(&column, None).at(place, self.session.via()))
-    }
-
-    /// The other of the two middle values: the first past the half.
-    fn upper_median(
-        &mut self,
-        args: &[(Option<String>, Expr)],
-        place: ByteSpan,
-        depth: u32,
-    ) -> Option<Term> {
-        let (_, of) = args.first()?;
-        let held = self.aggregating.take();
-        let of = self.value(of, Ctx::Above, depth + 1);
-        self.aggregating = held;
-        let past_half = Json {
-            at: 0,
-            kind: opentide_mir::Kind::Real(50.000_001_f64.to_bits()),
-        };
-        let column = format!("$agg.{}", self.made);
-        self.made += 1;
-        let agg = Agg::Percentile(of, past_half, Choice::of(Method::Nearest));
-        let mut aggregate = Aggregate::new(&column, agg).at(place, self.session.via());
-        if let Some(where_) = self.ignoring_zeros("window.median", args, place) {
-            aggregate = aggregate.only(where_);
-        }
-        self.aggregating.as_mut()?.push(aggregate);
-        Some(Term::field(&column, None).at(place, self.session.via()))
-    }
-
-    /// `window.avg(x, true)` and `window.median(x, true)` skip zeros.
-    fn ignoring_zeros(
-        &mut self,
-        name: &str,
-        args: &[(Option<String>, Expr)],
-        place: ByteSpan,
-    ) -> Option<Predicate> {
-        if !matches!(name, "window.avg" | "window.median" | "window.range") {
-            return None;
-        }
-        let [(_, of), (_, flag)] = args else {
-            return None;
-        };
-        let Expr::Literal(flag) = unparen(flag.clone()) else {
-            return None;
-        };
-        flag.true_token()?;
-        let held = self.aggregating.take();
-        let of = self.value(of, Ctx::Above, NEST - 8);
-        self.aggregating = held;
-        let zero = Term::constant(Constant::Int(0)).at(place, &[]);
-        Some(
-            Predicate::test(of, crate::form::Op::Eq(None), vec![zero], Truth::False)
-                .negated()
-                .at(place, &[]),
-        )
-    }
-
-    fn aggregate_of(
-        &mut self,
-        name: &str,
-        args: &[(Option<String>, Expr)],
-        values: Vec<Term>,
-    ) -> Option<Agg> {
-        let count = args.len();
-        let mut values = values.into_iter();
-        let first = values.next()?;
-        Some(match name {
-            "array" => Agg::List(first),
-            "array_distinct" => Agg::Set(first),
-            "count" => Agg::Count(first),
-            "count_distinct" => Agg::Distinct(first),
-            "sum" => Agg::Sum(first),
-            "avg" | "window.avg" => Agg::Avg(first),
-            "min" | "earliest" | "window.range" => Agg::Min(first),
-            "max" | "latest" => Agg::Max(first),
-            "stddev" | "window.stddev" => Agg::Stdev(first, Over::Sample, OfOne::Missing),
-            "window.variance" => Agg::Variance(first, Over::Sample, OfOne::Missing),
-            // The value at half the rank: one of the two middle ones.
-            "window.median" => {
-                Agg::Percentile(first, crate::form::int(50), Choice::of(Method::Nearest))
-            }
-            "window.first" | "window.last" => {
-                if count != 2 {
-                    return None;
-                }
-                let value = values.next()?;
-                let order = Order(vec![(first, Choice::of(Dir::Asc), Choice::of(Place::Last))]);
-                if name == "window.first" {
-                    Agg::First(value, order.into())
-                } else {
-                    Agg::Last(value, order.into())
-                }
-            }
-            _ => return None,
-        })
-    }
-
-    /// Whether an expression calls a function of many rows.
-    pub(super) fn aggregates_in(expr: &Expr) -> bool {
-        expr.syntax()
-            .descendants()
-            .filter(|n| n.kind() == K::FUNCTION_CALL)
-            .filter_map(ast::FunctionCall::cast)
-            .any(|c| AGGREGATES.contains(&call_name(&c).as_str()))
     }
 }
 

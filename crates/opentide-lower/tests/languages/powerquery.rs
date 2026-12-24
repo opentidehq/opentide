@@ -1,7 +1,8 @@
 //! PowerQuery as a hunt writes it: `src/s1ql/`.
 
 use opentide_lower::profile::{Lowers, Row};
-use opentide_lower::s1ql::{lower_search, profile, search_profile};
+use opentide_lower::s1ql::{lower, lower_search, profile, search_profile};
+use opentide_lower::session::Lowered;
 use opentide_mir::{Json, Kind};
 use opentide_s1ql::catalog::{Catalog, FunctionKind};
 
@@ -62,6 +63,36 @@ fn shared_rows_agree_with_the_rule_body() {
             described(row).replace("s1ql:", "powerquery:"),
             described(theirs),
             "{of}::{name}"
+        );
+    }
+}
+
+/// The two lowerings read one filter alike: every case of a rule body gives a
+/// hunt the same filter. Only a key in quotes is read otherwise, by the parser.
+#[test]
+fn a_hunt_reads_a_rule_body_as_the_rule_does() {
+    let path = common::root().join("crates/opentide-lower/tests/cases/s1ql.json");
+    let cases: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    for case in cases.as_array().unwrap() {
+        let (name, query) = (&case["name"], case["query"].as_str().unwrap());
+        if name == "key-in-quotes-is-no-search" {
+            continue;
+        }
+        let filter = |lowered: Lowered| {
+            let module: serde_json::Value = serde_json::from_str(&lowered.module.write()).unwrap();
+            let main = &module["plans"]["main"];
+            let filter = if main["node"] == "keep" {
+                &main["input"]
+            } else {
+                main
+            };
+            filter.to_string().replace("\"s1ql:", "\"powerquery:")
+        };
+        assert_eq!(
+            filter(lower(query).unwrap()),
+            filter(lower_search(query).unwrap()),
+            "{name}: {query}"
         );
     }
 }

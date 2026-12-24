@@ -34,13 +34,13 @@ toml.workspace = true
 # The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
 vstd.workspace = true
 
-[build-dependencies]
-opentide-dataset = { workspace = true, features = ["encode"] }
-
 [dev-dependencies]
 arbtest.workspace = true
 insta.workspace = true
 serde_json.workspace = true
+
+[build-dependencies]
+opentide-dataset = { workspace = true, features = ["encode"] }
 
 # `cargo xtask verify` proves this crate's `seal` (xtask/verus.toml).
 [package.metadata.verus]
