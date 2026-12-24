@@ -642,6 +642,7 @@ fn a_file_that_may_hold_the_rule_stops_every_retirement() {
             true,
         ),
         ("objects/rules/a.yaml", link("../../missing.yaml"), true),
+        ("objects/rules/template.yaml", template.clone(), false),
         ("objects/rules/team/a.yaml", template, false),
         ("objects/rules/team/a.yaml", "uuid: 17\n".into(), false),
         (
@@ -698,36 +699,38 @@ fn a_link_to_a_large_tree_is_bounded() {
     );
 }
 
-/// A rule whose file moved to where deploy does not read it is retired once
-/// that file is deleted: no other run would find it. It may never have been
-/// deployed, so a saved search goes only with the rule's marker.
+/// A file deleted where deploy did not read it does not say that opentide
+/// deployed its rule: an import nobody deployed has the UUID of the tenant's
+/// own rule. Deployment state says so; without it the run only warns.
 #[test]
-fn a_file_deleted_where_deploy_does_not_read_it_retires_its_rule() {
-    for file in [
-        "team/gone.yaml",
-        "team/gone.YML",
-        "gone.YAML",
-        "team/data.yaml",
-    ] {
-        let block = "  splunk:\n    status: PRODUCTION\n    query: index=main\n";
-        let ws = workspace("splunk", SPLUNK_SETUP, &[]);
+fn a_file_deleted_where_deploy_does_not_read_it_needs_deployment_state() {
+    let pushed = |platform: &'static str, setup: &str, file: &str, text: String, id: bool| {
+        let ws = workspace(platform, setup, &[]);
         let path = ws.path().join("objects/rules").join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let data = file.contains("data");
-        let text = if data {
-            "a: 1\n".into()
-        } else {
-            rule("Gone search", GONE, block)
-        };
         std::fs::write(path, text).unwrap();
+        if id {
+            record(ws.path(), platform, GONE, "42");
+        }
         deleted_in_last_commit(ws.path(), file);
-        let (registry, recorder) = recorder("splunk", Vec::new());
-        let (sent, _) = deploy(ws.path(), &release("splunk", true), &registry);
-        let marked: &[bool] = if data { &[] } else { &[true] };
-        let warned = warnings(&sent);
+        let (registry, recorder) = recorder(platform, Vec::new());
+        let (sent, _) = deploy(ws.path(), &release(platform, true), &registry);
+        let seen = recorder.seen.lock().unwrap().clone();
+        (seen, warnings(&sent))
+    };
+    let sentinel = rule("Gone rule", GONE, &sentinel_block("PRODUCTION"));
+    for (file, text, warns) in [
+        ("team/gone.yaml", sentinel.clone(), true),
+        ("team/gone.YML", sentinel.clone(), true),
+        ("gone.YAML", sentinel, true),
+        ("team/data.yaml", "a: 1\n".into(), false),
+    ] {
+        let (seen, warned) = pushed("sentinel", SENTINEL_SETUP, file, text, false);
+        assert!(seen.is_empty(), "{file}");
+        let said = format!("the deleted file of rule Gone rule ({GONE}) was where deploy does not");
         assert_eq!(
-            *recorder.only_marked.lock().unwrap(),
-            marked,
+            warned.iter().any(|w| w.starts_with(&said)),
+            warns,
             "{file}: {warned:?}"
         );
         assert!(
@@ -735,6 +738,17 @@ fn a_file_deleted_where_deploy_does_not_read_it_retires_its_rule() {
             "{warned:?}"
         );
     }
+    let s1 = rule(
+        "Gone rule",
+        GONE,
+        "  sentinel_one:\n    status: PRODUCTION\n",
+    );
+    let (seen, _) = pushed("sentinel_one", S1_SETUP, "team/gone.yaml", s1, true);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(
+        (seen[0].rule_id.as_str(), seen[0].operation),
+        ("42", Operation::Delete)
+    );
 }
 
 /// Deletes a rule whose *platform* block is *block*, `STATUS` in it replaced

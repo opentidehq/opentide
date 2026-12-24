@@ -72,7 +72,8 @@ struct Orphan {
     /// The deleted file's `configurations`, when the diff gave it.
     blocks: Option<CJson>,
     /// Whether the deleted file was one deploy did not read (#4728): the rule
-    /// was deployed before the file moved there, or never.
+    /// was deployed before the file moved there, or never. Only deployment
+    /// state tells the two apart.
     stray: bool,
     /// Its deployment state shard, when it is evidence of the rule: the
     /// shard of a file the diff deleted, or an orphan shard of an `--all`
@@ -151,8 +152,7 @@ pub struct Retirement {
     /// Its block's status as its file last had it; empty when unknown.
     pub status: String,
     /// Whether only the status `[promotion]` moves the block to reaches the
-    /// tenant (#4709), or deploy did not read the deleted file (#4728): the
-    /// rule may never have been deployed there.
+    /// tenant: the rule may never have been deployed there (#4709).
     pub promoted: bool,
     /// What is sent.
     pub request: Request,
@@ -390,6 +390,8 @@ pub fn find(search: &Search<'_>) -> Found {
     strays.unread.extend(
         (index.rules())
             .filter(|object| deploy_state::canonical(&object.uuid).is_none())
+            // A template's placeholder is no rule's.
+            .filter(|object| strays::mistyped(&object.uuid))
             .map(|object| object.path.clone()),
     );
     let unread = index.load_errors.len() + strays.unread.len();
@@ -402,8 +404,8 @@ pub fn find(search: &Search<'_>) -> Found {
             plan::plural(unread, "object file"),
             named(&root, &strays.unread),
             if index.load_errors.is_empty() {
-                "what is named: a broken link, or a file that does not parse or whose uuid is not \
-                 a UUID"
+                "what is named: a broken link, a folder that cannot be listed or is too large, or \
+                 a file that does not parse or whose uuid is not a UUID"
             } else {
                 "the files (opentide validate shows where)"
             }
@@ -449,7 +451,7 @@ fn stray_warning(root: &Path, orphan: &Orphan, path: &Path) -> String {
     format!(
         "rule {} ({}) was deployed earlier and is now in {}, which deploy does not read, so it is \
          neither updated nor retired: deploy reads the .yaml and .yml files directly in the rules \
-         folder. Move the file back there; to retire the rule, delete it after",
+         folder. Move the file back there to deploy the rule, or to retire it with a status that deletes it",
         orphan.name,
         orphan.uuid,
         opentide_workspace::index::shown_path(path, root)
@@ -749,15 +751,10 @@ pub(super) fn yara_delete_body() -> Vec<u8> {
     serde_json::to_vec(&request_body(Kind::Yara, None)).unwrap_or_default()
 }
 
-/// Each tenant `orphan` is on, and what retiring it there sends: on the
-/// *enabled* platforms, a record binding only *change* holds.
-fn retire_orphan(
-    search: &Search<'_>,
-    (enabled, change): (&[String], Option<ChangeId>),
-    orphan: &Orphan,
-    found: &mut Found,
-) {
-    let config = &search.owned.config;
+/// The platforms *orphan* was deployed to by its evidence: its shard's, its
+/// record's (each of *enabled* that keeps ids when it does not read), then
+/// its file's.
+fn platforms_of(orphan: &Orphan, enabled: &[String]) -> Vec<String> {
     let mut platforms: Vec<String> = Vec::new();
     if let Some(shard) = &orphan.shard {
         platforms.extend(shard.platforms.keys().cloned());
@@ -785,7 +782,19 @@ fn retire_orphan(
             }
         }
     }
-    for platform in platforms {
+    platforms
+}
+
+/// Each tenant `orphan` is on, and what retiring it there sends: on the
+/// *enabled* platforms, a record binding only *change* holds.
+fn retire_orphan(
+    search: &Search<'_>,
+    (enabled, change): (&[String], Option<ChangeId>),
+    orphan: &Orphan,
+    found: &mut Found,
+) {
+    let config = &search.owned.config;
+    for platform in platforms_of(orphan, enabled) {
         if search.platform.is_some_and(|only| only != platform) || !enabled.contains(&platform) {
             continue;
         }
@@ -832,6 +841,16 @@ fn retire_orphan(
             Some(PlatformId::CarbonBlackCloud) => own.is_some(),
             _ => true,
         });
+        if orphan.stray {
+            // An import nobody deployed has the UUID of the tenant's own rule.
+            found.warnings.push(format!(
+                "the deleted file of rule {} ({}) was where deploy does not read it, so whether \
+                 opentide deployed the rule to {platform} is not known and it is not retired \
+                 there: remove it from the tenants by hand if it is still on them",
+                orphan.name, orphan.uuid
+            ));
+            continue;
+        }
         let tenants: Vec<plan::Tenant> = tables.iter().map(plan::Tenant::from_config).collect();
         let reached = |strategy: Option<StatusStrategy>| -> Vec<&str> {
             strategy
@@ -862,7 +881,7 @@ fn retire_orphan(
             let table = tables.iter().find(|table| table.name == tenant.name);
             let request = stateless_request(&platform, orphan, block, table);
             found.retirements.push(Retirement {
-                promoted: only_promoted || orphan.stray,
+                promoted: only_promoted,
                 ..row(&tenant.name, request)
             });
         }

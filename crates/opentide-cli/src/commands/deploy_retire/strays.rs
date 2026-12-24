@@ -75,7 +75,9 @@ pub(super) fn strays(workspace: &Workspace) -> Strays {
             }
             continue;
         };
-        listed += entries.len();
+        if depth > 0 {
+            listed += entries.len();
+        }
         if listed > MAX_ENTRIES {
             strays.unread.push(folder);
             break;
@@ -140,19 +142,24 @@ fn uuids(fs: &dyn FileSystem, path: &Path) -> Option<Vec<String>> {
         };
         match value.as_str().and_then(deploy_state::canonical) {
             Some(uuid) => uuids.push(uuid),
-            None if rule && mistyped(&value.value()) => return None,
+            None if rule && may_be_mistyped(&value.value()) => return None,
             None => {}
         }
     }
     Some(uuids)
 }
 
-/// Whether *value*, which is not a UUID, may have been one: a template's
-/// placeholder (`<uuid>`) or a blank has no digit.
-fn mistyped(value: &Value<'_>) -> bool {
+/// Whether *value*, which is not a UUID, may have been one ([`mistyped`]).
+fn may_be_mistyped(value: &Value<'_>) -> bool {
     match value {
-        Value::Str(text) => text.contains(|c: char| c.is_ascii_digit()),
+        Value::Str(text) => mistyped(text),
         Value::Null | Value::Bool(_) => false,
         _ => true,
     }
+}
+
+/// Whether *text*, which is not a UUID, may have been one: a template's
+/// placeholder (`<uuid>`) has no digit.
+pub(super) fn mistyped(text: &str) -> bool {
+    text.contains(|c: char| c.is_ascii_digit())
 }
