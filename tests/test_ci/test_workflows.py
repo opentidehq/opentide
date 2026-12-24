@@ -10,7 +10,9 @@ with an internal channel that reaches no registry.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -1088,6 +1090,58 @@ def test_a_nightly_off_development_never_writes_to_the_issue() -> None:
     script = report["steps"][0]["run"]
     guard = script.index('if [[ "${REF}" != "development" ]]; then')
     assert guard < script.index("gh issue comment") and guard < script.index("gh issue create")
+
+
+GH_STUB = """#!/usr/bin/env bash
+echo "$*" >> "$GH_LOG"
+case "$*" in
+  *milestones*) cat "$GH_MILESTONES" ;;
+  *milestone=none*) echo '[{"number": 7}, {"number": 8, "pull_request": {}}, {"number": 9}]' ;;
+esac
+"""
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="the step reads GitHub's answers with jq")
+@pytest.mark.parametrize(
+    ("titles", "booked_on"),
+    [
+        # By version, not as text, and never a milestone that is no release.
+        (["2.0.0", "1.10.0", "setup-cli-v1", "1.9.0"], 4),
+        (["setup-cli-v1"], None),
+        ([], None),
+    ],
+)
+def test_the_nightly_books_the_jobs_issues_on_the_next_release(
+    tmp_path: Path, titles: list[str], booked_on: int | None
+) -> None:
+    """Every open issue is on a release milestone; a job that files one does not know which."""
+    step = load(WORKFLOWS / "nightly.yml")["jobs"]["report"]["steps"][-1]
+    assert step["if"] == "always() && github.ref_name == 'development'"
+    milestones = [{"number": n, "title": title} for n, title in enumerate(titles, start=1)]
+    (tmp_path / "milestones.json").write_text(json.dumps(milestones), encoding="utf-8")
+    stub = tmp_path / "gh"
+    stub.write_text(GH_STUB, encoding="utf-8")
+    stub.chmod(0o755)
+    log = tmp_path / "log"
+    subprocess.run(
+        ["bash", "-c", step["run"]],
+        check=True,
+        env={
+            "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+            "GH_REPO": "o/r",
+            "GH_LOG": str(log),
+            "GH_MILESTONES": str(tmp_path / "milestones.json"),
+        },
+    )
+    calls = log.read_text(encoding="utf-8").splitlines()
+    written = [call for call in calls if "PATCH" in call]
+    assert written == [
+        f"api -X PATCH repos/o/r/issues/{number} -F milestone={booked_on} --silent"
+        for number in (7, 9)
+        if booked_on is not None
+    ]
+    if booked_on is not None:
+        assert any("creator=github-actions%5Bbot%5D" in call for call in calls)
 
 
 def test_every_release_build_runs_the_extension_browser_tests_on_its_assets() -> None:
