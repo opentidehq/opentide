@@ -125,7 +125,7 @@ pub(crate) fn said(b: bool) -> Truth {
     ensures
         r == (a@ == b@),
 )]
-fn same_text(a: &[char], b: &str) -> bool {
+pub(crate) fn same_text(a: &[char], b: &str) -> bool {
     let b = characters(b);
     proof! {
         assert(a@.skip(0) =~= a@);

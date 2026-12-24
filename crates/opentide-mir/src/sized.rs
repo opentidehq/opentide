@@ -305,7 +305,7 @@ pub(crate) proof fn lemma_tens(i: nat, k: nat)
 }
 
 /// A power of 10 is a multiple of the same power of 2.
-proof fn lemma_even(j: nat, k: nat) -> (c: nat)
+pub(crate) proof fn lemma_even(j: nat, k: nat) -> (c: nat)
     requires
         j <= k,
     ensures
@@ -402,7 +402,7 @@ proof fn lemma_settled(n: int, d: int, half: Half)
     ensures
         signed_of(r) == formal::rounded(signed_of(*top), under.is() as int, half) * under.is(),
 )]
-fn settled(top: &Signed, under: &Big, half: Half) -> Signed {
+pub(crate) fn settled(top: &Signed, under: &Big, half: Half) -> Signed {
     let by = Signed {
         minus: false,
         size: under.again(),

@@ -22,7 +22,7 @@ use opentide_semantics::words::{Case, Wildcards};
     clippy::manual_is_ascii_check,
     reason = "`is_ascii_uppercase` has no specification"
 )]
-fn lower(c: char) -> char {
+pub(crate) fn lower(c: char) -> char {
     if matches!(c, 'A'..='Z') {
         (c as u32 + 32) as u8 as char
     } else {

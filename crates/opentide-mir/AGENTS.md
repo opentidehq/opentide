@@ -44,6 +44,8 @@ would be a hole in this one.
 | `arithmetic` | `arithmetic` (add, subtract, multiply) and `divide`, of numbers, times and durations |
 | `leftover`, `remains` | what a division leaves, of numbers of any size; `modulo` and `bin` |
 | `cast` | a value as another type |
+| `dates`, `printed` | dates in UTC, and numbers in a base, a width and so many decimals |
+| `members` | a value's elements and names: `get`, `entries`, lists put together or side by side, the first, the least |
 | `sums`, `lists` | sums and means, exact in any order; order, repeats, extremes and slices of lists |
 | `texts`, `wording` | lengths, parts, joins, splits and replacements of characters, and the functions of values on them |
 | `sized` | whole numbers from others: `absolute`, `floor`, `ceil`, `round`, `power` of whole numbers, `bits` |

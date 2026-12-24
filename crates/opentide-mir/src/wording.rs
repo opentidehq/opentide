@@ -10,13 +10,14 @@ use opentide_semantics::json::as_text as formal_text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number as numbers;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{joined, split as formal_split};
+use opentide_semantics::text::{ascii_lower, ascii_upper, joined, split as formal_split};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value as Means};
-use opentide_semantics::words::{Case, TextSide, TextUnit};
+use opentide_semantics::words::{Case, PastLength, TextSide, TextUnit};
 
 use crate::arithmetic::int;
 use crate::as_text::as_text;
+use crate::matching::lower;
 use crate::read::characters;
 use crate::sized::whole;
 #[cfg(verus_keep_ghost)]
@@ -41,7 +42,7 @@ pub open spec fn read_of(v: Value) -> Text {
     ensures
         r@ == read_of(*of),
 )]
-fn text_in(of: &Value) -> Vec<char> {
+pub(crate) fn text_in(of: &Value) -> Vec<char> {
     match as_text(of) {
         Some(text) => characters(text.as_str()),
         None => Vec::new(),
@@ -53,7 +54,7 @@ fn text_in(of: &Value) -> Vec<char> {
     ensures
         value_of(r) == Means::Str(of@),
 )]
-fn text(of: &Vec<char>) -> Value {
+pub(crate) fn text(of: &Vec<char>) -> Value {
     let mut out = String::new();
     proof! { assert(out@ + of@.subrange(0, of@.len() as int) =~= of@); }
     some(&mut out, of, 0, of.len());
@@ -288,4 +289,104 @@ pub fn reverse(of: &Value) -> Value {
     }
     proof! { assert(out@ =~= of@.reverse()); }
     text(&out)
+}
+
+/// Some letters from a to z as those from A to Z, or the other way round.
+#[verus_spec(r =>
+    ensures
+        r@ == if upper {
+            of@.map_values(|c: char| ascii_upper(c))
+        } else {
+            of@.map_values(|c: char| ascii_lower(c))
+        },
+)]
+pub(crate) fn cased(of: &[char], upper: bool) -> Vec<char> {
+    let mut out: Vec<char> = Vec::with_capacity(of.len());
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            out@.len() == i,
+            forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == if upper {
+                ascii_upper(of@[k])
+            } else {
+                ascii_lower(of@[k])
+            },
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        out.push(if upper { capital(of[i]) } else { lower(of[i]) });
+        i += 1;
+    }
+    proof! {
+        assert(out@ =~= if upper {
+            of@.map_values(|c: char| ascii_upper(c))
+        } else {
+            of@.map_values(|c: char| ascii_lower(c))
+        });
+    }
+    out
+}
+
+/// A letter from a to z as the one from A to Z.
+#[verus_spec(r =>
+    ensures
+        r == ascii_upper(c),
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the number of a letter from A to Z is below 256"
+)]
+#[expect(
+    clippy::manual_is_ascii_check,
+    reason = "`is_ascii_lowercase` has no specification"
+)]
+fn capital(c: char) -> char {
+    if matches!(c, 'a'..='z') {
+        (c as u32 - 32) as u8 as char
+    } else {
+        c
+    }
+}
+
+/// A text in lower or upper case; `None` where that takes Unicode's tables.
+#[verus_spec(r =>
+    ensures
+        r is None ==> case is Simple || case is Full,
+        r matches Some(r) ==> value_of(r) == Means::Str(
+            match case {
+                Case::Ascii => if upper {
+                    read_of(*of).map_values(|c: char| ascii_upper(c))
+                } else {
+                    read_of(*of).map_values(|c: char| ascii_lower(c))
+                },
+                _ => read_of(*of),
+            },
+        ),
+        r is Some ==> case is Exact || case is Ascii,
+)]
+pub fn change_case(of: &Value, case: Case, upper: bool) -> Option<Value> {
+    let of = text_in(of);
+    match case {
+        Case::Exact => Some(text(&of)),
+        Case::Ascii => Some(text(&cased(of.as_slice(), upper))),
+        Case::Simple | Case::Full => None,
+    }
+}
+
+/// The first units of a text; for a longer one `missing`, when that is asked.
+#[verus_spec(r =>
+    ensures
+        value_of(r) == if formal::length(read_of(*of), unit) > max && past is Missing {
+            Means::Missing
+        } else {
+            Means::Str(formal::between(read_of(*of), unit, 0, max as int))
+        },
+)]
+pub fn truncate(of: &Value, max: u64, unit: TextUnit, past: PastLength) -> Value {
+    let of = text_in(of);
+    if length(of.as_slice(), unit) > u128::from(max) && matches!(past, PastLength::Missing) {
+        return Value::Missing;
+    }
+    text(&between(of.as_slice(), unit, 0, i128::from(max)))
 }

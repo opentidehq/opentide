@@ -49,9 +49,12 @@ fn last(out: &mut String, n: u64, many: u32) {
         -200_000 <= days <= 200_000,
     ensures
         date(days as int) == (r.0 as int, r.1 as int, r.2 as int),
+        1000 <= r.0 <= 3000,
+        r.1 <= 20,
+        r.2 <= 400,
 )]
 #[expect(clippy::cast_sign_loss, reason = "the day is counted from the year 0")]
-fn date_of(days: i64) -> (u64, u64, u64) {
+pub(crate) fn date_of(days: i64) -> (u64, u64, u64) {
     let z = (days + 719_468) as u64;
     let era = z / 146_097;
     let doe = z % 146_097;
@@ -72,7 +75,7 @@ fn date_of(days: i64) -> (u64, u64, u64) {
         r.1 < 1_000_000_000,
         -9_300_000_000 < r.0 < 9_300_000_000,
 )]
-fn seconds(at: i64) -> (i64, u64) {
+pub(crate) fn seconds(at: i64) -> (i64, u64) {
     parted(at, 1_000_000_000)
 }
 
@@ -83,9 +86,10 @@ fn seconds(at: i64) -> (i64, u64) {
     ensures
         r.0 == at as int / size as int,
         r.1 == at as int % size as int,
+        r.1 < size,
 )]
 #[expect(clippy::cast_sign_loss, reason = "what is left is not below 0")]
-fn parted(at: i64, size: i64) -> (i64, u64) {
+pub(crate) fn parted(at: i64, size: i64) -> (i64, u64) {
     proof! {
         if at >= 0 {
             vstd::arithmetic::div_mod::lemma_mod_bound(at as int, size as int);

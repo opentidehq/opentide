@@ -131,7 +131,7 @@ pub(crate) fn one(of: &Value) -> &Value {
         values_of(r) == seq![value_of(v)],
 )]
 #[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
-fn alone(v: Value) -> Vec<Value> {
+pub(crate) fn alone(v: Value) -> Vec<Value> {
     let mut all = Vec::new();
     all.push(v);
     proof! { assert(values_of(all) =~= seq![value_of(v)]); }
