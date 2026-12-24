@@ -16,12 +16,11 @@
 //! its keys are the line reader's ([`line_keys`]), for the editor while it is typed.
 //!
 //! Verus: out of scope (rule 4): a walk over the loader's tree; a value's text and map are made
-//! by `ScalarBuf` in `span_map`, proved
+//! by opentide-core's `node::scalar`, proved
 
 use crate::tide::repair::note_repair;
 use crate::tide::yaml;
 use crate::tide::yaml_scalar::{Scalar, decode_loaded, line_keys, scalar_at};
-use crate::tide::yara::chomped;
 use crate::tide::{ScalarPlace, ScalarStyle};
 use opentide_core::ByteSpan;
 use opentide_core::node::{CharOffsets, Mark, scalar_end, value_start};
@@ -119,7 +118,8 @@ impl YamlKey {
             return scalar_at(source, at, self.column);
         };
         let text = loaded.text();
-        decode_loaded(source, (at, loaded.end), text, self.column).or_else(|| {
+        let form = loaded.node.node().form();
+        decode_loaded(source, (at, loaded.end), form, text).or_else(|| {
             note_repair();
             let key = source.get(self.key_start..loaded.key_end)?;
             Some(Scalar::on_key(self.key_start, key, text?))
@@ -129,16 +129,7 @@ impl YamlKey {
     /// The value as deploy has it, with the line breaks that end a block scalar, and the source
     /// byte of each of its bytes.
     pub(crate) fn deployed(&self, source: &str) -> Option<(String, Vec<usize>)> {
-        let scalar = self.read(source)?;
-        let mut map = scalar.map().to_vec();
-        let text = match self.loaded.as_ref().and_then(Loaded::text) {
-            Some(text) => text.to_owned(),
-            None => chomped(source, self.scalar?, scalar),
-        };
-        // Chomping's line breaks: at the last byte of text.
-        let last = map.last().copied().or(self.scalar)?;
-        map.resize(text.len(), last);
-        Some((text, map))
+        self.read(source).map(Scalar::into_deployed)
     }
 
     /// Where `scalar`, this key's value ([`Self::read`]), is written; `None` when that is not
@@ -393,6 +384,76 @@ mod tests {
         let scalar = key(source, "z").read(source);
         assert_eq!(scalar.map(Scalar::into_text).as_deref(), Some(""));
         assert_eq!(thread_repairs(), before);
+    }
+
+    /// Every value of a file that loads reads back in place, whole: the loader read it with the
+    /// same reader, from the same bytes (#4757). So the fallback on the key is for no such file.
+    #[test]
+    fn every_value_of_a_file_that_loads_reads_back() {
+        let values = [
+            "|+\n ",
+            "|+\n\n",
+            "|+\n    a\n  ",
+            "|\t\n      \t",
+            ">\n    a\n      ",
+            ">\n    a\n\n      b\n    c",
+            "|\n    a",
+            "|1\n    a",
+            "&v |1-\n     a\n    b",
+            "'a\n\n    b'",
+            "\"a\\\n    b\"",
+            "\"\\x41\\L\"",
+            "[ ? ,]",
+            "[ ? , |a, 'x\n    y']",
+            "{a: , \"b\":'c' , ? d}",
+            "",
+            "!!str",
+            "&v",
+            "a # b",
+            "a\n    b#c",
+        ];
+        let holders = [
+            "q: {V}",
+            "q: {V}\nz: 1",
+            "? {V}",
+            "? k\n: {V}",
+            "s:\n- {V}\n- z",
+            "s:\n- a\n-  k: {V}",
+            "s: !!seq\n- {V}",
+            "s:\n- - a\n  - {V}",
+            "s:\n  - &m\n   k: {V}",
+            "- &x {V}\n- *x\n-  - *x",
+            "--- {V}",
+        ];
+        let mut read = 0;
+        for (value, holder) in values
+            .iter()
+            .flat_map(|value| holders.map(|holder| (value, holder)))
+        {
+            for end in ["", "\n", "\n\n"] {
+                let source = format!("{}{end}", holder.replace("{V}", value));
+                for source in [
+                    source.replace('\n', "\r\n"),
+                    source.replace('\n', "\r"),
+                    source,
+                ] {
+                    let before = thread_repairs();
+                    for key in mapping_keys(&source) {
+                        let Some(text) = key.loaded.as_ref().and_then(Loaded::text) else {
+                            continue;
+                        };
+                        let Some(scalar) = key.read(&source) else {
+                            continue;
+                        };
+                        assert!(scalar.is_placed(), "{source:?} {:?}", key.path);
+                        assert_eq!(scalar.into_deployed().0, text, "{source:?}");
+                        read += 1;
+                    }
+                    assert_eq!(thread_repairs(), before, "{source:?}");
+                }
+            }
+        }
+        assert!(read > 1_000, "{read}");
     }
 
     /// A loaded value that does not read back in place keeps its text, on its key, and is
