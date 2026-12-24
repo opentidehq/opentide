@@ -1885,7 +1885,61 @@
   "ids": [
    "b",
    "c"
-  ]
+  ],
+  "environment": {
+   "open": {
+    "falco:in_of_numbers": 0
+   }
+  }
+ },
+ {
+  "name": "fd.ip in of the released versions",
+  "query": "fd.ip in (2.2.2.2, 10.0.0.2)",
+  "covers": [
+   "field::fd.ip",
+   "operator::in"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.ip": [
+      "10.0.0.1",
+      "1.1.1.1"
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.ip": [
+      "1.1.1.1",
+      "10.0.0.2"
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.ip": [
+      "10.0.0.3",
+      "2.2.2.2"
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {}
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "falco:in_of_numbers": 1
+   }
+  }
  },
  {
   "name": "fd.ip exists is of the descriptor",
@@ -2195,8 +2249,8 @@
    "field::fd.net",
    "operator::in"
   ],
-  "says": "documented",
-  "source": "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filtercheck_fd.cpp",
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
   "events": [
    {
     "source": "syscall",
@@ -2440,14 +2494,14 @@
   ]
  },
  {
-  "name": "some ancestor differs from some value",
+  "name": "some ancestor differs from the first value",
   "query": "proc.aname != anyof (bash, sshd)",
   "covers": [
    "field::proc.aname",
    "modifier::anyof"
   ],
-  "says": "documented",
-  "source": "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filtercheck_thread.cpp",
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
   "events": [
    {
     "source": "syscall",
@@ -2487,7 +2541,6 @@
   ],
   "ids": [
    "a",
-   "b",
    "e"
   ]
  },
@@ -3408,8 +3461,8 @@
   "covers": [
    "transformer::len"
   ],
-  "says": "documented",
-  "source": "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filter_transformers/sinsp_filter_transformer_len.cpp",
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
   "events": [
    {
     "source": "syscall",
@@ -3861,15 +3914,9 @@
   "name": "a list named without parentheses",
   "query": "proc.name in shells",
   "with": {
-   "macros": {
-    "spawned": "evt.type = execve",
-    "shell": "spawned and proc.name in (shells)"
-   },
    "lists": {
     "shells": [
-     "bash",
-     "more",
-     "\"a b\""
+     "more"
     ],
     "more": [
      "sh"
@@ -3879,8 +3926,8 @@
   "covers": [
    "name::list"
   ],
-  "says": "documented",
-  "source": "https://falco.org/docs/concepts/rules/basic-elements/",
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
   "events": [
    {
     "source": "syscall",
@@ -3916,9 +3963,7 @@
    }
   ],
   "ids": [
-   "a",
-   "b",
-   "c"
+   "a"
   ]
  },
  {
@@ -4330,6 +4375,1105 @@
    }
   ],
   "ids": [
+   "c"
+  ]
+ },
+ {
+  "name": "not not in a chain",
+  "query": "proc.pid > 1 and not not (proc.name = a and proc.pid = 7)",
+  "covers": [
+   "connective::not"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "a",
+     "proc.pid": 7
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "a",
+     "proc.pid": 8
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.pid": 7
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "glob ? is a byte",
+  "query": "proc.name glob \"?-x\"",
+  "covers": [
+   "operator::glob"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "a-x"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "é-x"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "ab-x"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "glob ?? is two bytes",
+  "query": "proc.name glob \"??-x\"",
+  "covers": [
+   "operator::glob"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "ab-x"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "é-x"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "a-x"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "éa-x"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "世-x"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "glob ??* is two bytes or more",
+  "query": "proc.name glob \"??*\"",
+  "covers": [
+   "operator::glob"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "a"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "ab"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "é"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "世"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": ""
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "abc"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c",
+   "d",
+   "f"
+  ]
+ },
+ {
+  "name": "a negated bracket is a byte",
+  "query": "proc.name glob \"[!a]-x\"",
+  "covers": [
+   "operator::glob"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "b-x"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "a-x"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "é-x"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a negated bracket next to a star",
+  "query": "proc.name glob \"*[!a]\"",
+  "covers": [
+   "operator::glob"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "é"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "ba"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "ab"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": ""
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "a named bracket",
+  "query": "proc.name glob \"[[:digit:]_]x\"",
+  "covers": [
+   "operator::glob"
+  ],
+  "says": "documented",
+  "source": "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/utils.cpp",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "1x"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "_x"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "ax"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "iglob ? is a byte",
+  "query": "proc.name iglob \"B?\"",
+  "covers": [
+   "operator::iglob"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "ba"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "BA"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "bé"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "pmatch ? is a byte",
+  "query": "fd.name pmatch (\"/e/?\")",
+  "covers": [
+   "operator::pmatch"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.name": "/e/a"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.name": "/e/é"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.name": "/e/a/b"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.name": "/e/ab"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "a quantifier after a quantifier",
+  "query": "proc.name regex \"ax+?\"",
+  "covers": [
+   "operator::regex"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "a"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "ax"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "axx"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "b"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "a quantifier after a count",
+  "query": "proc.name regex \"a(xy){2}?\"",
+  "covers": [
+   "operator::regex"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "a"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "axyxy"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "axy"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "startswith an empty text",
+  "query": "proc.name startswith \"\"",
+  "covers": [
+   "operator::startswith"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "a"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": ""
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a number that wraps round",
+  "query": "user.uid = -1",
+  "covers": [
+   "operator::="
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "user.uid": 4294967295
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "user.uid": -1
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "user.uid": 1
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a number past the bits of its field",
+  "query": "user.uid = 4294967296",
+  "covers": [
+   "operator::="
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "user.uid": 0
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "user.uid": 1
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a port that wraps round",
+  "query": "fd.port = 73728",
+  "covers": [
+   "field::fd.port"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.port": [
+      1,
+      8192
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.port": [
+      1,
+      2
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a quoted number is a number",
+  "query": "proc.pid = ' +7'",
+  "covers": [
+   "operator::="
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.pid": 7
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.pid": 8
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "an address of the other family differs",
+  "query": "fd.ip != ::1",
+  "covers": [
+   "field::fd.ip"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.ip": [
+      "10.0.0.1",
+      "1.1.1.1"
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.ip": [
+      "::1",
+      "::2"
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a network of the other family differs",
+  "query": "fd.net != \"::1/128\"",
+  "covers": [
+   "field::fd.net"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.net": [
+      "10.0.0.1",
+      "1.1.1.1"
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.net": [
+      "::1",
+      "::2"
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "fd.port reads the first value of a modifier",
+  "query": "fd.port = anyof (1, 8192)",
+  "covers": [
+   "field::fd.port",
+   "modifier::anyof"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.port": [
+      43127,
+      8192
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.port": [
+      1,
+      2
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "ancestors read the first value of a modifier",
+  "query": "proc.aname = allof (sshd, zz)",
+  "covers": [
+   "field::proc.aname",
+   "modifier::allof"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.aname": [
+      "bash",
+      "sshd"
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.aname": [
+      "zz"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "proc.apid in",
+  "query": "proc.apid in (1, 2)",
+  "covers": [
+   "field::proc.apid"
+  ],
+  "says": "documented",
+  "source": "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filtercheck_thread.cpp",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.apid": [
+      5,
+      1
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.apid": [
+      5
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "falco:in_of_numbers": 0
+   }
+  }
+ },
+ {
+  "name": "an empty list is in every set",
+  "query": "fd.types in (file)",
+  "covers": [
+   "field::fd.types"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.types": []
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.types": [
+      "file"
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.types": [
+      "file",
+      "ipv4"
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "an empty list exists",
+  "query": "fd.types exists",
+  "covers": [
+   "field::fd.types"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.types": []
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.types": [
+      "file"
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.types": [
+      "file",
+      "ipv4"
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "an empty list has no length",
+  "query": "len(fd.types) = 0",
+  "covers": [
+   "field::fd.types",
+   "transformer::len"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.types": []
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.types": [
+      "file"
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.types": [
+      "file",
+      "ipv4"
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "bcontains",
+  "query": "evt.buffer bcontains 726f6f74",
+  "covers": [
+   "operator::bcontains"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "evt.buffer": "xroot"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "evt.buffer": "root"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "evt.buffer": "ROOT"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "bstartswith",
+  "query": "evt.buffer bstartswith 726F",
+  "covers": [
+   "operator::bstartswith"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "evt.buffer": "xroot"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "evt.buffer": "root"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "evt.buffer": "ROOT"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "an unknown name is a text where all definitions are given",
+  "query": "proc.name in shells",
+  "with": {
+   "complete": true
+  },
+  "covers": [
+   "name::list"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "shells"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "sh"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a boolean of an unknown type, as a text",
+  "query": "x.f = true",
+  "with": {
+   "source": "mine"
+  },
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/value_parser.cpp",
+  "events": [
+   {
+    "source": "mine",
+    "fields": {
+     "x.f": "false"
+    }
+   },
+   {
+    "source": "mine",
+    "fields": {
+     "x.f": "true"
+    }
+   },
+   {
+    "source": "mine",
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "falco:field_type": 0
+   }
+  }
+ },
+ {
+  "name": "a boolean of an unknown type, as a boolean",
+  "query": "x.f = true",
+  "with": {
+   "source": "mine"
+  },
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/value_parser.cpp",
+  "events": [
+   {
+    "source": "mine",
+    "fields": {
+     "x.f": true
+    }
+   },
+   {
+    "source": "mine",
+    "fields": {
+     "x.f": false
+    }
+   },
+   {
+    "source": "mine",
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "falco:field_type": 1
+   }
+  }
+ },
+ {
+  "name": "in of a field that may be a list",
+  "query": "x.f in (a, b)",
+  "with": {
+   "source": "mine"
+  },
+  "covers": [
+   "operator::in"
+  ],
+  "says": "documented",
+  "source": "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filtercheck.cpp",
+  "events": [
+   {
+    "source": "mine",
+    "fields": {
+     "x.f": [
+      "a"
+     ]
+    }
+   },
+   {
+    "source": "mine",
+    "fields": {
+     "x.f": [
+      "a",
+      "c"
+     ]
+    }
+   },
+   {
+    "source": "mine",
+    "fields": {
+     "x.f": "b"
+    }
+   },
+   {
+    "source": "mine",
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
    "c"
   ]
  }

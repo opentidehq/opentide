@@ -28,8 +28,8 @@ use crate::session::{Lowered, Refused, Session};
 use crate::words::{Depends, Truth};
 
 /// How many levels of predicates a condition and the macros in it may make before
-/// the rest is a box. A module may nest 400 deep, but checking one recurses for
-/// each level, and a 1 MB stack of a debug build holds about 24 of these.
+/// the rest is a box. A module may nest 64 deep, terms within these included, and
+/// checking one recurses for each level.
 const MAX_NEST: usize = 20;
 
 /// How many macros one condition may expand. Macros that call each other twice
@@ -53,6 +53,10 @@ pub struct Definitions {
     /// Whether a name that is not above may be one of Falco's default rules'
     /// macros or lists, which Falco loads before a user's rules.
     pub default_rules: bool,
+    /// Whether no macro or list is missing above. A bare name after `in` that no
+    /// list has is then the text it is, as Falco reads it; else it may be a list
+    /// that nobody gave, and is a box.
+    pub complete: bool,
 }
 
 impl Default for Definitions {
@@ -64,6 +68,7 @@ impl Default for Definitions {
             exceptions: Vec::new(),
             appends_to: None,
             default_rules: true,
+            complete: false,
         }
     }
 }
@@ -122,8 +127,9 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
             all,
         )
     } else {
-        work.outline(&ast, text);
-        work.predicate(&ast, text, 0)
+        let whole = Written::of(&ast, text, 0);
+        work.outline(&whole, text);
+        work.predicate(&whole, text, 0)
     };
     let source = std::slice::from_ref(&definitions.source);
     let mut plan = Plan::source(source)
@@ -187,17 +193,86 @@ struct Work<'q> {
     expansions: usize,
 }
 
+/// A part of a condition as the query writes it. The tree has one `not` for an
+/// odd number of them in a row and none for an even one, and the module keeps
+/// each, so they are read from the text before the part.
+struct Written<'e> {
+    /// The place of each `not` with what it negates, the outermost first.
+    nots: Vec<ByteSpan>,
+    /// What they negate: no `not`.
+    of: &'e Expr,
+    at: ByteSpan,
+}
+
+impl<'e> Written<'e> {
+    /// A part before which nothing but connectives, blanks and parentheses
+    /// stands since `from`.
+    fn of(mut of: &'e Expr, text: Text<'_>, from: usize) -> Self {
+        let mut said = Vec::new();
+        while let Expr::Not(part, at) = of {
+            said.push(text.span(*at));
+            of = part;
+        }
+        let at = text.span(of.span());
+        let before = text.part(ByteSpan::new(from.min(at.start), at.start));
+        let mut nots: Vec<ByteSpan> = Vec::new();
+        // From the part outwards: how many parentheses open since, and the end
+        // of what they hold.
+        let mut end = at.end;
+        let mut rest = before;
+        while let Some(last) = rest.chars().next_back() {
+            if last == '(' {
+                let after = text.part(ByteSpan::new(end, text.text.len()));
+                end += after.find(')').map_or(0, |close| close + 1);
+            } else if last.is_ascii_alphabetic() {
+                // libsinsp needs no blank between `and` and `not`.
+                if rest.ends_with("not") {
+                    let start = from.min(at.start) + rest.len() - "not".len();
+                    nots.push(ByteSpan::new(start, end));
+                }
+                rest = rest.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+                continue;
+            }
+            rest = rest.get(..rest.len() - last.len_utf8()).unwrap_or_default();
+        }
+        nots.reverse();
+        // The tree decides what the condition means.
+        if nots.len() % 2 != said.len() % 2 {
+            nots = said;
+        }
+        Self { nots, of, at }
+    }
+
+    /// The place of all of it.
+    fn whole(&self) -> ByteSpan {
+        self.nots.first().copied().unwrap_or(self.at)
+    }
+}
+
 /// The parts of a chain of one connective, whatever its parentheses, in their
 /// order.
-fn chain(of: &Expr) -> Vec<&Expr> {
+fn chain<'e>(of: &'e Expr, text: Text<'_>) -> Vec<Written<'e>> {
     let all = matches!(of, Expr::And(..));
+    let start = text.span(of.span()).start;
     let mut parts = Vec::new();
-    let mut rest = vec![of];
-    while let Some(next) = rest.pop() {
-        match next {
-            Expr::And(children, _) if all => rest.extend(children.iter().rev()),
-            Expr::Or(children, _) if !all => rest.extend(children.iter().rev()),
-            part => parts.push(part),
+    let mut rest = vec![(of, start)];
+    while let Some((next, from)) = rest.pop() {
+        let part = Written::of(next, text, from);
+        match part.of {
+            Expr::And(children, _) | Expr::Or(children, _)
+                if part.nots.is_empty() && matches!(part.of, Expr::And(..)) == all =>
+            {
+                let mut from = part.at.start;
+                let below = rest.len();
+                for child in children {
+                    rest.push((child, from));
+                    from = text.span(child.span()).end;
+                }
+                if let Some(added) = rest.get_mut(below..) {
+                    added.reverse();
+                }
+            }
+            _ => parts.push(part),
         }
     }
     parts
@@ -205,69 +280,73 @@ fn chain(of: &Expr) -> Vec<&Expr> {
 
 impl<'q> Work<'q> {
     /// Says to the session which connectives the query writes.
-    fn outline(&mut self, of: &Expr, text: Text<'_>) {
-        match of {
-            Expr::And(..) | Expr::Or(..) => {
-                let what = if matches!(of, Expr::And(..)) {
-                    Connective::All
-                } else {
-                    Connective::Any
-                };
-                let parts = chain(of);
-                let at: Vec<ByteSpan> = parts.iter().map(|p| text.span(p.span())).collect();
-                self.session.connective(text.span(of.span()), what, &at);
-                for part in parts {
-                    self.outline(part, text);
-                }
-            }
-            Expr::Not(part, at) => {
-                let of = [text.span(part.span())];
-                self.session
-                    .connective(text.span(*at), Connective::Not, &of);
-                self.outline(part, text);
-            }
-            _ => {}
+    fn outline(&mut self, part: &Written<'_>, text: Text<'_>) {
+        for (n, not) in part.nots.iter().enumerate() {
+            let below = part.nots.get(n + 1).copied().unwrap_or(part.at);
+            self.session.connective(*not, Connective::Not, &[below]);
+        }
+        let what = match part.of {
+            Expr::And(..) => Connective::All,
+            Expr::Or(..) => Connective::Any,
+            _ => return,
+        };
+        let parts = chain(part.of, text);
+        let at: Vec<ByteSpan> = parts.iter().map(Written::whole).collect();
+        self.session.connective(part.at, what, &at);
+        for part in &parts {
+            self.outline(part, text);
         }
     }
 
     /// A part of a condition as a predicate, with its place.
-    fn predicate(&mut self, of: &Expr, text: Text<'_>, depth: usize) -> Predicate {
-        let at = text.span(of.span());
-        if depth >= MAX_NEST {
-            let part = Argument::Of(Term::text(text.of(of.span())));
-            return self.boxed("condition", Why::Unsupported, vec![part], None, at);
+    fn predicate(&mut self, part: &Written<'_>, text: Text<'_>, depth: usize) -> Predicate {
+        // A `not` is two levels of the module: it and its `settle`.
+        let fit = MAX_NEST.saturating_sub(depth).div_ceil(2);
+        let mut made = if let Some(deep) = part.nots.get(fit) {
+            self.too_deep(*deep, text)
+        } else {
+            self.positive(part, text, depth + 2 * part.nots.len())
+        };
+        let within = part.nots.iter().skip(1).copied().chain([part.at]);
+        let levels: Vec<_> = part.nots.iter().copied().zip(within).take(fit).collect();
+        for (not, below) in levels.into_iter().rev() {
+            let settled = Predicate::settle(made).at(self.session.place(below), self.session.via());
+            made = Predicate::not(settled).at(self.session.place(not), self.session.via());
         }
-        let made = match of {
+        made
+    }
+
+    fn too_deep(&mut self, at: ByteSpan, text: Text<'_>) -> Predicate {
+        let part = Argument::Of(Term::text(text.part(at)));
+        self.boxed("condition", Why::Unsupported, vec![part], None, at)
+    }
+
+    /// The same without its `not`s.
+    fn positive(&mut self, part: &Written<'_>, text: Text<'_>, depth: usize) -> Predicate {
+        let at = part.at;
+        if depth >= MAX_NEST {
+            return self.too_deep(at, text);
+        }
+        match part.of {
             Expr::And(..) | Expr::Or(..) => {
-                let parts = chain(of)
-                    .into_iter()
+                let parts = chain(part.of, text)
+                    .iter()
                     .map(|part| self.predicate(part, text, depth + 1))
                     .collect();
-                if matches!(of, Expr::And(..)) {
+                let made = if matches!(part.of, Expr::And(..)) {
                     Predicate::all(parts)
                 } else {
                     Predicate::some_of(parts)
-                }
+                };
+                made.at(self.session.place(at), self.session.via())
             }
-            Expr::Not(part, _) => {
-                let inner_at = text.span(part.span());
-                // A `not` is two levels of the module: it and its `settle`.
-                let inner = self.predicate(part, text, depth + 2);
-                let inner =
-                    Predicate::settle(inner).at(self.session.place(inner_at), self.session.via());
-                Predicate::not(inner)
-            }
-            Expr::Identifier(name, _) => return self.name(name, at, depth),
-            Expr::Unary { left, .. } => return self.exists(left, text, at),
+            Expr::Identifier(name, _) => self.name(name, at, depth),
+            Expr::Unary { left, .. } => self.exists(left, text, at),
             Expr::Binary {
                 left, op, right, ..
-            } => return self.binary(left, op, right, text, at),
-            _ => {
-                let part = Argument::Of(Term::text(text.of(of.span())));
-                return self.boxed("condition", Why::Unsupported, vec![part], None, at);
-            }
-        };
-        made.at(self.session.place(at), self.session.via())
+            } => self.binary(left, op, right, text, at),
+            _ => self.too_deep(at, text),
+        }
     }
 
     /// A box where a test stands.
@@ -349,7 +428,7 @@ impl<'q> Work<'q> {
             text: condition,
             shift: 0,
         };
-        let made = self.predicate(&ast, text, depth + 1);
+        let made = self.predicate(&Written::of(&ast, text, 0), text, depth + 1);
         self.expanding.pop();
         self.session.leave();
         made
@@ -361,24 +440,27 @@ impl<'q> Work<'q> {
         let definitions: &'q Definitions = self.definitions;
         let mut made = Vec::new();
         for exception in &definitions.exceptions {
-            let Some(written) = written(exception) else {
-                continue;
+            let written = match written(exception) {
+                Ok(None) => continue,
+                Ok(Some(written)) => Ok(written),
+                Err(why) => Err(why),
             };
             self.session.enter(&exception.name, all, "rule");
             let at = self.session.place(all);
-            let inner = match opentide_falco::condition(&written) {
-                Ok((ast, 0)) => {
+            let inner = match written.map(|w| (opentide_falco::condition(&w), w)) {
+                Ok((Ok((ast, 0)), written)) => {
                     let text = Text {
                         text: &written,
                         shift: 0,
                     };
-                    self.predicate(&ast, text, 3)
+                    self.predicate(&Written::of(&ast, text, 0), text, 3)
                 }
                 // Falco refuses the rule.
-                _ => {
+                Ok((_, written)) => {
                     let part = vec![Argument::Of(Term::text(&written))];
                     self.boxed("exceptions", Why::Closed, part, None, all)
                 }
+                Err(why) => self.boxed("exceptions", why, vec![Argument::Row], None, all),
             };
             let inner = Predicate::settle(inner).at(at, self.session.via());
             made.push(Predicate::not(inner).at(at, self.session.via()));
@@ -408,66 +490,73 @@ fn scalar(item: &Item) -> Option<&str> {
     }
 }
 
-/// The text Falco's `build_rule_exception_infos` makes of an exception; `None`
-/// where it adds nothing to the condition.
-fn written(exception: &Exception) -> Option<String> {
-    let fields = exception.fields.as_ref()?;
-    let comps = match &exception.comps {
-        Some(Strs::One(of)) => vec![of.clone()],
-        Some(Strs::Many(of)) => of.clone(),
-        None => match fields {
-            Strs::One(_) => vec!["in".to_owned()],
-            Strs::Many(of) => vec!["=".to_owned(); of.len()],
-        },
+/// The text Falco's `build_rule_exception_infos` makes of an exception, or that
+/// it adds nothing to the condition.
+///
+/// # Errors
+///
+/// `Closed` where Falco refuses the rule for it, and `Unresolved` where it adds
+/// values to an exception that nobody gave.
+fn written(exception: &Exception) -> Result<Option<String>, Why> {
+    let Some(fields) = exception.fields.as_ref() else {
+        let nothing = exception.values.is_empty();
+        return if nothing {
+            Ok(None)
+        } else {
+            Err(Why::Unresolved)
+        };
+    };
+    let trimmed = |comp: &String| comp.trim_matches([' ', '\t', '\r', '\n']).to_owned();
+    let comps: Vec<String> = match (&exception.comps, fields) {
+        (Some(Strs::One(of)), _) => vec![trimmed(of)],
+        (Some(Strs::Many(_)), Strs::One(_)) => return Err(Why::Closed),
+        (Some(Strs::Many(of)), Strs::Many(_)) => of.iter().map(trimmed).collect(),
+        (None, Strs::One(_)) => vec!["in".to_owned()],
+        (None, Strs::Many(of)) => vec!["=".to_owned(); of.len()],
     };
     let takes_list =
         |comp: &str| comp.contains(' ') || matches!(comp, "in" | "pmatch" | "intersects");
+    let texts = |of: &[Item]| -> Result<Vec<String>, Why> {
+        of.iter()
+            .map(|item| scalar(item).map(quoted).ok_or(Why::Closed))
+            .collect()
+    };
     match fields {
         Strs::One(field) => {
-            let values: Vec<String> = exception
-                .values
-                .iter()
-                .filter_map(scalar)
-                .map(quoted)
-                .collect();
-            let comp = comps.first()?;
-            (!values.is_empty()).then(|| format!("({field} {comp} ({}))", values.join(", ")))
+            let comp = comps.first().ok_or(Why::Closed)?;
+            if !takes_list(comp) {
+                return Err(Why::Closed);
+            }
+            let values = texts(&exception.values)?;
+            Ok((!values.is_empty()).then(|| format!("({field} {comp} ({}))", values.join(", "))))
         }
         Strs::Many(fields) => {
+            if comps.len() != fields.len() {
+                return Err(Why::Closed);
+            }
             let mut rows = Vec::new();
             for row in &exception.values {
                 let Item::List(items) = row else {
-                    return None;
+                    return Err(Why::Closed);
                 };
-                if items.len() != fields.len() || comps.len() != fields.len() {
-                    return None;
+                if items.len() != fields.len() {
+                    return Err(Why::Closed);
                 }
-                let checks: Vec<String> = fields
-                    .iter()
-                    .zip(&comps)
-                    .zip(items)
-                    .map(|((field, comp), item)| {
-                        let value = match item {
-                            Item::List(of) => {
-                                let of: Vec<String> =
-                                    of.iter().filter_map(scalar).map(quoted).collect();
-                                format!("({})", of.join(", "))
-                            }
-                            Item::Scalar(of) if takes_list(comp) => {
-                                if of.starts_with('(') {
-                                    of.clone()
-                                } else {
-                                    format!("({of})")
-                                }
-                            }
-                            Item::Scalar(of) => quoted(of),
-                        };
-                        format!("{field} {comp} {value}")
-                    })
-                    .collect();
+                let mut checks = Vec::new();
+                for ((field, comp), item) in fields.iter().zip(&comps).zip(items) {
+                    let value = match item {
+                        Item::List(of) => format!("({})", texts(of)?.join(", ")),
+                        Item::Scalar(of) if takes_list(comp) && !of.starts_with('(') => {
+                            format!("({of})")
+                        }
+                        Item::Scalar(of) if takes_list(comp) => of.clone(),
+                        Item::Scalar(of) => quoted(of),
+                    };
+                    checks.push(format!("{field} {comp} {value}"));
+                }
                 rows.push(format!("({})", checks.join(" and ")));
             }
-            (!rows.is_empty()).then(|| format!("({})", rows.join(" or ")))
+            Ok((!rows.is_empty()).then(|| format!("({})", rows.join(" or "))))
         }
     }
 }

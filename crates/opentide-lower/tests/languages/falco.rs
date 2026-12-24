@@ -7,7 +7,7 @@
 use opentide_falco::exceptions::{Exception, Item, Strs};
 use opentide_falco::expr::{LIST_OPERATORS, MODIFIERS, OPERATORS, TRANSFORMERS};
 use opentide_lower::falco::{Definitions, lower, profile};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::common::{cases, census, corpus, root};
 
@@ -38,6 +38,9 @@ fn definitions(with: &Value) -> Definitions {
     of.appends_to = with.get("appends_to").map(text);
     if let Some(default_rules) = with.get("default_rules") {
         of.default_rules = default_rules.as_bool().expect("true or false");
+    }
+    if let Some(complete) = with.get("complete") {
+        of.complete = complete.as_bool().expect("true or false");
     }
     for (name, condition) in with
         .get("macros")
@@ -340,4 +343,55 @@ fn no_condition_makes_the_lowering_give_up() {
         Ok(())
     })
     .budget_ms(4_000);
+}
+
+/// What Falco refuses, or what is not known, is a box that says so.
+#[test]
+fn what_falco_refuses_is_a_box() {
+    let lists = json!({"lists": {"two": ["a", "b"], "none": []}});
+    let exception = |of: Value| json!({"exceptions": [of]});
+    let none = json!({});
+    for (query, with, why) in [
+        ("proc.name in two", &lists, "closed"),
+        ("proc.name = two", &lists, "closed"),
+        ("proc.name in none", &lists, "closed"),
+        ("proc.name in three", &none, "unresolved"),
+        ("proc.pid in (three)", &none, "unresolved"),
+        ("proc.pid in (three)", &json!({"complete": true}), "closed"),
+        ("fd.port = my_port", &none, "unresolved"),
+        ("proc.pid = 0x10", &none, "closed"),
+        ("proc.pid = 1.5", &none, "closed"),
+        ("container.privileged = 1", &none, "closed"),
+        ("fd.sip = ::ffff:1.2.3.4", &none, "closed"),
+        ("fd.net = 10.0.0.0", &none, "closed"),
+        ("fd.net intersects (\"10.0.0.0/8\")", &none, "unsupported"),
+        ("evt.buffer bcontains 123", &none, "closed"),
+        ("evt.buffer bcontains cafebabe", &none, "unsupported"),
+        ("proc.name bcontains 12", &none, "closed"),
+        ("proc.name glob \"[é]\"", &none, "unsupported"),
+        ("proc.name glob \"[!a]?\"", &none, "unsupported"),
+        ("proc.name regex \"(?i)a\"", &none, "closed"),
+        ("proc.name regex \"[\\\\d]\"", &none, "closed"),
+        ("proc.name = val(proc.pid)", &none, "closed"),
+        ("proc.aname = val(proc.name)", &none, "closed"),
+        (
+            "evt.type = open",
+            &exception(json!({"name": "e", "fields": ["proc.name", "fd.name"], "values": [["a"]]})),
+            "closed",
+        ),
+        (
+            "evt.type = open",
+            &exception(json!({"name": "e", "values": ["a"]})),
+            "unresolved",
+        ),
+    ] {
+        let lowered = lower(query, &definitions(with)).expect("a module");
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        let whys: Vec<&str> = ["closed", "unresolved", "unsupported"]
+            .into_iter()
+            .filter(|why| module.contains(&format!(r#""why":"{why}""#)))
+            .collect();
+        assert_eq!(whys, [why], "{query}: {module}");
+    }
 }
