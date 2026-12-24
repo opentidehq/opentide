@@ -8,6 +8,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "support/stand.rs"]
+mod shared;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -22,14 +25,14 @@ use opentide_connectors::bitdefender::{
     deploy_rule_with,
 };
 use opentide_connectors::connector::{
-    BoxFuture, CodedError, DeployError, DeployEvent, DeployOutcome, DeployScope, DeployWarning,
-    Deployer as _, Retired, StagedDelete, TenantContext,
+    CodedError, DeployError, DeployEvent, DeployOutcome, DeployScope, DeployWarning, Deployer as _,
+    Retired, StagedDelete, TenantContext,
 };
 use opentide_connectors::credentials::Mode;
 use opentide_connectors::deploy::outcome::{
     Plan, RemoteId, RuleOutcome as Settled, StateChange, keeps, settle,
 };
-use opentide_connectors::pace::{Clock, Pacer};
+use opentide_connectors::pace::Pacer;
 use opentide_connectors::runtime::block_on;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, HttpSettings, Tenant};
 use opentide_schema::platforms::PlatformId;
@@ -38,6 +41,8 @@ use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+use shared::Recorded;
 
 const FIRST_ID: &str = "6372b7a3897aaa77ee021642";
 const NEXT_ID: &str = "6372b7a3897aaa77ee021643";
@@ -175,29 +180,6 @@ impl Respond for Fake {
             }
             other => panic!("unexpected method {other}"),
         }
-    }
-}
-
-/// A clock that sleeps by moving its time, and records each sleep.
-#[derive(Default)]
-struct Recorded {
-    now: Mutex<Duration>,
-    slept: Mutex<Vec<Duration>>,
-}
-
-impl Clock for Recorded {
-    fn now(&self) -> Duration {
-        *self.now.lock().unwrap()
-    }
-
-    fn sleep<'a>(
-        &'a self,
-        duration: Duration,
-        _cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<(), ConnectorError>> {
-        *self.now.lock().unwrap() += duration;
-        self.slept.lock().unwrap().push(duration);
-        Box::pin(async { Ok(()) })
     }
 }
 

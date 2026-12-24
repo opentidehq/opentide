@@ -3,136 +3,66 @@
 //! The kinds are the names of `grammars/tree-sitter-opentide-falco`'s rules, so
 //! the corpus fixtures (`prod:<rule>`) keep naming what they exercise.
 
-use opentide_parse::{TokenKind, TokenSet};
+opentide_parse::kinds! {
+    /// A token or node of the Falco tree. Token kinds come first, so every one
+    /// fits a [`TokenSet`](opentide_parse::TokenSet).
+    pub enum SyntaxKind {
+        // Tokens.
+        Whitespace,
+        QuotedString,
+        /// `proc.name`: letters, digits and `_`, with at least one `.`.
+        FieldName,
+        /// A name without a `.`: a macro, a list, or a word of a bare string.
+        Identifier,
+        /// `tolower(`, `val(`: the name and its `(`.
+        TransformerName,
+        Number,
+        LParen,
+        RParen,
+        LBracket,
+        RBracket,
+        Comma,
+        Eq,
+        /// Any other character: a piece of a bare string or an operator.
+        Other,
+        AndKw,
+        OrKw,
+        NotKw,
+        /// A quote that never closes.
+        ErrorToken,
+        Eof,
+        // Nodes.
+        SourceFile,
+        AppendFragment,
+        OrExpression,
+        AndExpression,
+        NotExpression,
+        ParenthesizedExpression,
+        MacroReference,
+        Comparison,
+        Field,
+        FieldArgument,
+        ArgumentValue,
+        FieldTransformer,
+        ValueTransformer,
+        TransformerList,
+        UnaryOperator,
+        ComparisonOperator,
+        ListOperator,
+        OperatorModifier,
+        ValueList,
+        ListReference,
+        BareString,
+        Error,
+    }
 
-/// A token or node of the Falco tree. Token kinds come first, so every one
-/// fits a [`TokenSet`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[repr(u16)]
-pub enum SyntaxKind {
-    // Tokens.
-    Whitespace,
-    QuotedString,
-    /// `proc.name`: letters, digits and `_`, with at least one `.`.
-    FieldName,
-    /// A name without a `.`: a macro, a list, or a word of a bare string.
-    Identifier,
-    /// `tolower(`, `val(`: the name and its `(`.
-    TransformerName,
-    Number,
-    LParen,
-    RParen,
-    LBracket,
-    RBracket,
-    Comma,
-    Eq,
-    /// Any other character: a piece of a bare string or an operator.
-    Other,
-    AndKw,
-    OrKw,
-    NotKw,
-    /// A quote that never closes.
-    ErrorToken,
-    Eof,
-    // Nodes.
-    SourceFile,
-    AppendFragment,
-    OrExpression,
-    AndExpression,
-    NotExpression,
-    ParenthesizedExpression,
-    MacroReference,
-    Comparison,
-    Field,
-    FieldArgument,
-    ArgumentValue,
-    FieldTransformer,
-    ValueTransformer,
-    TransformerList,
-    UnaryOperator,
-    ComparisonOperator,
-    ListOperator,
-    OperatorModifier,
-    ValueList,
-    ListReference,
-    BareString,
-    Error,
+    /// Every kind, in declaration order.
+    const ALL;
 }
 
 use SyntaxKind as K;
 
-/// Every kind, in discriminant order: `from_raw` indexes it.
-const ALL: [SyntaxKind; 40] = [
-    K::Whitespace,
-    K::QuotedString,
-    K::FieldName,
-    K::Identifier,
-    K::TransformerName,
-    K::Number,
-    K::LParen,
-    K::RParen,
-    K::LBracket,
-    K::RBracket,
-    K::Comma,
-    K::Eq,
-    K::Other,
-    K::AndKw,
-    K::OrKw,
-    K::NotKw,
-    K::ErrorToken,
-    K::Eof,
-    K::SourceFile,
-    K::AppendFragment,
-    K::OrExpression,
-    K::AndExpression,
-    K::NotExpression,
-    K::ParenthesizedExpression,
-    K::MacroReference,
-    K::Comparison,
-    K::Field,
-    K::FieldArgument,
-    K::ArgumentValue,
-    K::FieldTransformer,
-    K::ValueTransformer,
-    K::TransformerList,
-    K::UnaryOperator,
-    K::ComparisonOperator,
-    K::ListOperator,
-    K::OperatorModifier,
-    K::ValueList,
-    K::ListReference,
-    K::BareString,
-    K::Error,
-];
-
 impl SyntaxKind {
-    /// The raw rowan kind.
-    pub(crate) const fn raw(self) -> rowan::SyntaxKind {
-        rowan::SyntaxKind(self as u16)
-    }
-
-    /// A set of token kinds.
-    ///
-    /// Call it in a `const` (an item or a `const { }` block): a node kind
-    /// there fails the build instead of a run.
-    pub(crate) const fn set(kinds: &[SyntaxKind]) -> TokenSet {
-        let mut set = TokenSet::EMPTY;
-        let mut i = 0;
-        while i < kinds.len() {
-            let Some(kind) = TokenKind::new(kinds[i].raw()) else {
-                panic!("a node kind in a token set");
-            };
-            set = set.with(kind);
-            i += 1;
-        }
-        set
-    }
-
-    /// The kind of a raw rowan kind (`Error` for one that is none of ours).
-    pub(crate) fn from_raw(raw: rowan::SyntaxKind) -> Self {
-        ALL.get(usize::from(raw.0)).copied().unwrap_or(K::Error)
-    }
-
     /// The name of the kind: the tree-sitter rule's name for the ones the
     /// grammar had, which the corpus gate reads.
     pub(crate) const fn name(self) -> &'static str {
@@ -181,9 +111,12 @@ impl SyntaxKind {
     }
 }
 
-/// The rowan language of Falco conditions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Falco {}
+opentide_parse::kind_plumbing! {
+    pub(crate) impl SyntaxKind { all: ALL, first_node: SourceFile, error: Error }
+
+    /// The rowan language of Falco conditions.
+    pub enum Falco {}
+}
 
 /// The node kinds by the names the typed AST (`falco.ungram`, `cargo xtask
 /// codegen`) gives them: the UPPER_SNAKE of each node's.
@@ -232,16 +165,6 @@ macro_rules! T {
     [not] => { $crate::SyntaxKind::NotKw };
 }
 
-impl rowan::Language for Falco {
-    type Kind = SyntaxKind;
-    fn kind_from_raw(raw: rowan::SyntaxKind) -> SyntaxKind {
-        SyntaxKind::from_raw(raw)
-    }
-    fn kind_to_raw(kind: SyntaxKind) -> rowan::SyntaxKind {
-        kind.raw()
-    }
-}
-
 /// A node of the tree.
 pub type SyntaxNode = rowan::SyntaxNode<Falco>;
 /// A token of the tree.
@@ -258,6 +181,7 @@ pub(crate) fn node_kinds() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opentide_parse::TokenSet;
 
     #[test]
     fn every_kind_round_trips_and_token_kinds_fit_a_set() {

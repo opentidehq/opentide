@@ -100,7 +100,7 @@ fn a_span_that_ends_the_query_on_an_escape_covers_all_of_it() {
         let q = query(&source);
         let escape = span_of(&source, tail);
         let len = q.inner.len();
-        assert_eq!(q.inner, format!("a{decoded}"));
+        assert_eq!(*q.inner, format!("a{decoded}"));
         assert_eq!(
             remap_span(&q, ByteSpan::new(0, len)),
             ByteSpan::new(escape.start - 1, escape.end),

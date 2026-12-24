@@ -12,115 +12,17 @@
 )]
 
 mod common;
+#[path = "common/session.rs"]
+mod session;
 
 use common::{Scratch, file_uri, repo_root};
-use opentide_lsp::MessageSession;
-use serde_json::{Value, json};
+use serde_json::json;
+use session::{Capabilities, Client};
 use std::path::Path;
 
-/// A session of a client that pulls.
-struct Client {
-    session: MessageSession,
-    next_id: u64,
-}
-
-impl Client {
-    fn start(root: &Path, watch: bool) -> Self {
-        let mut client = Self {
-            session: MessageSession::new(),
-            next_id: 1,
-        };
-        let mut capabilities = json!({
-            "textDocument": { "diagnostic": { "dynamicRegistration": false } },
-            "workspace": { "diagnostics": { "refreshSupport": true } },
-        });
-        if watch {
-            capabilities["workspace"]["didChangeWatchedFiles"] =
-                json!({ "dynamicRegistration": true });
-        }
-        client.request(
-            "initialize",
-            json!({ "processId": null, "rootUri": file_uri(root), "capabilities": capabilities }),
-        );
-        client.notify("initialized", json!({}));
-        // The field catalogs are generated on a thread of their own, and an
-        // analysis made before they arrive differs from one made after
-        // (#2164): the debug build answers this once they have.
-        client.request("opentide/__catalogs", json!({}));
-        client
-    }
-
-    fn send(&mut self, message: &Value) -> Vec<Value> {
-        self.session
-            .handle(&message.to_string())
-            .iter()
-            .map(|text| serde_json::from_str(text).unwrap())
-            .collect()
-    }
-
-    fn notify(&mut self, method: &str, params: Value) {
-        self.send(&json!({ "jsonrpc": "2.0", "method": method, "params": params }));
-    }
-
-    fn request(&mut self, method: &str, params: Value) -> Value {
-        let id = self.next_id;
-        self.next_id += 1;
-        let replies =
-            self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
-        let reply = replies
-            .into_iter()
-            .find(|m| m["id"] == id && m.get("method").is_none())
-            .unwrap_or_else(|| panic!("{method}: no answer"));
-        reply["result"].clone()
-    }
-
-    fn open(&mut self, path: &Path) {
-        let text = std::fs::read_to_string(path).unwrap();
-        self.open_text(path, &text);
-    }
-
-    fn open_text(&mut self, path: &Path, text: &str) {
-        self.notify(
-            "textDocument/didOpen",
-            json!({ "textDocument": {
-                "uri": file_uri(path), "languageId": "opentide-yaml", "version": 1, "text": text
-            } }),
-        );
-    }
-
-    /// What the document's pull reports: each diagnostic's code and message.
-    fn pull(&mut self, path: &Path) -> Vec<String> {
-        let report = self.request(
-            "textDocument/diagnostic",
-            json!({ "textDocument": { "uri": file_uri(path) } }),
-        );
-        report["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|d| format!("{} {}", d["code"], d["message"]))
-            .collect()
-    }
-
-    /// What the workspace pull reports for each file, by file name.
-    fn workspace(&mut self) -> std::collections::BTreeMap<String, Vec<String>> {
-        let report = self.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
-        report["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|item| {
-                let uri = item["uri"].as_str().unwrap();
-                let found = item["items"].as_array().unwrap().iter();
-                (
-                    uri.rsplit('/').next().unwrap().to_owned(),
-                    found
-                        .map(|d| format!("{} {}", d["code"], d["message"]))
-                        .collect(),
-                )
-            })
-            .collect()
-    }
+/// A server on `root` whose client pulls and, with `watch`, watches files.
+fn start(root: &Path, watch: bool) -> Client {
+    Client::start(root, Capabilities { pull: true, watch })
 }
 
 /// The fixture rule, as rule `n`: its own UUID.
@@ -154,10 +56,10 @@ fn scene(name: &str, watch: bool, link: &str, document: &str, open_first: bool) 
     std::fs::write(&a, rule(1)).unwrap();
     std::fs::write(&linked, rule(2)).unwrap();
 
-    let mut kept = Client::start(root, watch);
+    let mut kept = start(root, watch);
     kept.workspace();
     if open_first {
-        kept.open(&open);
+        kept.open_file(&open);
         kept.pull(&open);
         kept.workspace();
     }
@@ -170,13 +72,13 @@ fn scene(name: &str, watch: bool, link: &str, document: &str, open_first: bool) 
         );
     }
     if !open_first {
-        kept.open(&open);
+        kept.open_file(&open);
     }
     let found = kept.pull(&open);
     let closed = kept.workspace();
 
-    let mut fresh = Client::start(root, watch);
-    fresh.open(&open);
+    let mut fresh = start(root, watch);
+    fresh.open_file(&open);
     let expected = fresh.pull(&open);
     assert_eq!(found, expected, "{name}");
     assert_eq!(lint(&found).len(), 2, "{name}: each once: {found:?}");
@@ -220,9 +122,9 @@ fn a_link_s_lint_findings_are_not_the_findings_of_a_file_with_none_of_its_own() 
         );
         std::fs::write(&a, &clean).unwrap();
         std::fs::write(&b, rule(2)).unwrap();
-        let mut kept = Client::start(root, watch);
+        let mut kept = start(root, watch);
         kept.workspace();
-        kept.open_text(&a, &clean);
+        kept.open(&a, &clean);
         kept.pull(&a);
         std::fs::remove_file(&b).unwrap();
         std::os::unix::fs::symlink(&a, &b).unwrap();
@@ -233,8 +135,8 @@ fn a_link_s_lint_findings_are_not_the_findings_of_a_file_with_none_of_its_own() 
             );
         }
         let found = kept.pull(&a);
-        let mut fresh = Client::start(root, watch);
-        fresh.open_text(&a, &clean);
+        let mut fresh = start(root, watch);
+        fresh.open(&a, &clean);
         let expected = fresh.pull(&a);
         assert_eq!(found, expected, "watch {watch}");
         assert!(lint(&found).is_empty(), "watch {watch}: {found:?}");
@@ -262,13 +164,13 @@ fn a_link_that_led_to_nothing_and_is_a_file_again_has_lint_s_findings() {
         );
     };
 
-    let mut kept = Client::start(root, true);
+    let mut kept = start(root, true);
     kept.workspace();
     std::fs::remove_file(&c).unwrap();
     std::os::unix::fs::symlink(&d, &c).unwrap();
     watched(&mut kept, &c, 2);
     let buffer = rule(1);
-    kept.open_text(&c, &buffer);
+    kept.open(&c, &buffer);
     kept.pull(&c);
     kept.workspace();
     std::fs::remove_file(&d).unwrap();
@@ -279,8 +181,8 @@ fn a_link_that_led_to_nothing_and_is_a_file_again_has_lint_s_findings() {
     watched(&mut kept, &c, 2);
     let found = kept.pull(&c);
 
-    let mut fresh = Client::start(root, true);
-    fresh.open_text(&c, &buffer);
+    let mut fresh = start(root, true);
+    fresh.open(&c, &buffer);
     let expected = fresh.pull(&c);
     assert_eq!(found, expected);
     assert_eq!(lint(&found).len(), 2, "{found:?}");

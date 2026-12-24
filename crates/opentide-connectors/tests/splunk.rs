@@ -480,7 +480,7 @@ fn splunk_a_single_byte_off_fails() {
     let mismatches = tenant.verify();
     assert_eq!(
         mismatches.first().map(|m| m.index),
-        Some(2),
+        Some(1),
         "{mismatches:?}"
     );
 

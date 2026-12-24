@@ -42,7 +42,7 @@ pub fn masthead_brand(width: usize, summary: usize) -> Line<'static> {
 }
 
 /// Each character of `line` with the style it is drawn in.
-fn cells(line: &Line<'_>) -> Vec<(char, Style)> {
+pub(super) fn cells(line: &Line<'_>) -> Vec<(char, Style)> {
     line.spans
         .iter()
         .flat_map(|span| {
@@ -53,7 +53,7 @@ fn cells(line: &Line<'_>) -> Vec<(char, Style)> {
 }
 
 /// Characters back into a line, one span per run of a style.
-fn assemble(chars: &[(char, Style)]) -> Line<'static> {
+pub(super) fn assemble(chars: &[(char, Style)]) -> Line<'static> {
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut text = String::new();
     let mut current: Option<Style> = None;

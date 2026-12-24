@@ -1,0 +1,292 @@
+"""scripts/ci/run_report.py: the one issue of each scheduled workflow.
+
+gh is a fake that answers from tables and records what it is asked to write.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+_SPEC = importlib.util.spec_from_file_location(
+    "run_report", ROOT / "scripts" / "ci" / "run_report.py"
+)
+assert _SPEC is not None and _SPEC.loader is not None
+run_report: ModuleType = importlib.util.module_from_spec(_SPEC)
+sys.modules.setdefault("run_report", run_report)
+_SPEC.loader.exec_module(run_report)
+
+TITLE = "Nightly CI failure"
+
+
+def job(name: str, conclusion: str | None = "success") -> dict[str, Any]:
+    return {"name": name, "conclusion": conclusion, "html_url": f"https://x/{name[:3]}"}
+
+
+class FakeGh:
+    """The runs' jobs, the workflow's scheduled runs and the open issues; writes are recorded."""
+
+    def __init__(
+        self,
+        runs: dict[int, list[dict[str, Any]]],
+        scheduled: tuple[int, ...] = (),
+        issues: tuple[tuple[int, str], ...] = (),
+        refuses: str = "",
+        milestones: tuple[str, ...] = (),
+    ) -> None:
+        self.runs, self.scheduled, self.issues, self.refuses = runs, scheduled, issues, refuses
+        self.milestones = [{"number": n, "title": t} for n, t in enumerate(milestones, 1)]
+        self.writes: list[tuple[str, ...]] = []
+
+    def __call__(self, *args: str) -> str:
+        line = " ".join(args)
+        if self.refuses and self.refuses in line:
+            raise run_report.GhError("HTTP 502")
+        if args[0] == "api" and "PATCH" not in args:
+            if "/milestones?state=open" in line:
+                return json.dumps(self.milestones)
+            if "milestone=none" in line:
+                assert "state=open" in line and "creator=github-actions%5Bbot%5D" in line
+                return json.dumps([{"number": 7}, {"number": 8, "pull_request": {}}, {"number": 9}])
+            if "/jobs" in line:
+                run = int(line.split("/runs/")[1].split("/")[0])
+                return "\n".join(json.dumps(j) for j in self.runs[run])
+            if "/workflows/" in line:
+                assert "/workflows/77/" in line and "event=schedule" in line
+                assert "branch=development" in line and "status=completed" in line
+                return "\n".join(map(str, self.scheduled))
+            return "77\n"
+        if args[:2] == ("issue", "list"):
+            return json.dumps([{"number": n, "title": t} for n, t in self.issues])
+        self.writes.append(args)
+        return ""
+
+    def verbs(self) -> list[str]:
+        return [" ".join(write[:2]) for write in self.writes]
+
+    def body(self) -> str:
+        write = self.writes[-1]
+        return write[write.index("--body") + 1]
+
+
+@pytest.fixture
+def report(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
+    """Run the script as Actions does: run 9 of the nightly, on development's schedule."""
+
+    def call(fake: FakeGh, *flags: str, branch: str = "development", event: str = "schedule"):
+        for name, value in {
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_RUN_ID": "9",
+            "GITHUB_REF_NAME": branch,
+            "GITHUB_REF": f"refs/heads/{branch}",
+            "GITHUB_SERVER_URL": "https://github.com",
+            "GITHUB_WORKFLOW": "Nightly",
+            "GITHUB_SHA": "0123456789abcdef",
+            "GITHUB_EVENT_NAME": event,
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+        }.items():
+            monkeypatch.setenv(name, value)
+        return run_report.main(["--title", TITLE, *flags], run_gh=fake)
+
+    return call
+
+
+def test_a_family_is_what_a_name_says_before_a_matrix_or_a_called_workflow() -> None:
+    names = {
+        "Mutants (tests, 3)": "Mutants",
+        "Packages / Release pipeline / Smoke (windows-latest)": "Packages",
+        "Engine tests (macos-latest)": "Engine tests",
+        "Throughput drift": "Throughput drift",
+    }
+    assert {name: run_report.family_of(name) for name in names} == names
+
+
+def test_failures_are_grouped_and_the_new_ones_come_first(report: Any) -> None:
+    fake = FakeGh(
+        {
+            9: [
+                job("Coverage"),
+                job("Benchmarks", "failure"),
+                job("Oracle / KQL", "failure"),
+                job("Oracle / SPL"),
+                job("Packages / Smoke (mac)", "timed_out"),
+                job("Packages / Smoke (win)", "cancelled"),
+                job("Packages / Plan"),
+                job("Verusdoc", "skipped"),
+                job("Report", None),
+            ],
+            8: [
+                job("Oracle / KQL"),
+                job("Packages / Plan", "failure"),
+                job("Benchmarks", "skipped"),
+            ],
+        },
+        scheduled=(9, 8, 5),
+    )
+    assert report(fake) == 0
+    assert fake.verbs() == ["label create", "issue create"]
+    assert fake.body().splitlines() == [
+        "Nightly on development (0123456789ab) failed: https://github.com/o/r/actions/runs/9",
+        "",
+        "- **Oracle** (1 of 2 jobs), **new**",
+        "  - [Oracle / KQL](https://x/Ora): failure",
+        "- **Benchmarks** (1 job), did not run last time",
+        "  - [Benchmarks](https://x/Ben): failure",
+        "- **Packages** (2 of 3 jobs), also failed last time",
+        "  - [Packages / Smoke (mac)](https://x/Pac): timed_out",
+        "  - [Packages / Smoke (win)](https://x/Pac): cancelled",
+    ]
+
+
+def test_a_family_links_ten_jobs_and_counts_the_rest() -> None:
+    failed = [job(f"Mutants (tests, {n})", "failure") for n in range(12)]
+    text = run_report.render(run_report.group(failed, None), "heading")
+    assert text.count("](https://x/") == 10
+    assert "- **Mutants** (12 of 12 jobs)\n" in text
+    assert text.endswith("  - and 2 more\n")
+
+
+def test_the_last_run_is_the_newest_scheduled_one_before_this_run() -> None:
+    """A rerun of an old night is compared with the night before it, not a later one."""
+    fake = FakeGh({}, scheduled=(12, 9, 7, 8, 3))
+    assert run_report.last_scheduled(fake, "o/r", 9) == 8
+    assert run_report.last_scheduled(FakeGh({}, scheduled=(9,)), "o/r", 9) is None
+
+
+def test_the_open_issue_with_the_title_takes_the_comment(report: Any) -> None:
+    """The issue is matched by title: the label alone is shared by three workflows, and an
+    issue a person retitled is theirs."""
+    issues = ((40, "Fuzzing CI failure"), (41, TITLE), (42, "Nightly: windows out of disk"))
+    fake = FakeGh({9: [job("Oracle", "failure")]}, issues=issues)
+    assert report(fake) == 0
+    assert [write[:3] for write in fake.writes] == [("issue", "comment", "41")]
+    others = FakeGh({9: [job("Oracle", "failure")]}, issues=(issues[0], issues[2]))
+    assert report(others) == 0
+    assert others.verbs() == ["label create", "issue create"]
+
+
+def test_a_pass_closes_the_workflows_own_issue_only(report: Any) -> None:
+    passed = {9: [job("Oracle"), job("Verusdoc", "skipped"), job("Report", None)]}
+    fake = FakeGh(passed, issues=((40, "Fuzzing CI failure"), (41, TITLE)))
+    assert report(fake) == 0
+    assert [write[:3] for write in fake.writes] == [("issue", "close", "41")]
+    none_open = FakeGh(passed, issues=((40, "Fuzzing CI failure"),))
+    assert report(none_open) == 0
+    assert none_open.writes == []
+
+
+def test_a_partial_run_by_hand_closes_nothing_but_still_files_a_failure(report: Any) -> None:
+    issues = ((41, TITLE),)
+    passed = FakeGh({9: [job("Fuzz (1)")]}, issues=issues)
+    assert report(passed, "--partial-by-hand", event="workflow_dispatch") == 0
+    assert passed.writes == []
+    assert report(passed, "--partial-by-hand") == 0
+    assert passed.verbs() == ["issue close"]
+    by_hand = FakeGh({9: [job("Oracle")]}, issues=issues)
+    assert report(by_hand, event="workflow_dispatch") == 0
+    assert by_hand.verbs() == ["issue close"]
+    failed = FakeGh({9: [job("Fuzz (1)", "failure")]}, issues=issues)
+    assert report(failed, "--partial-by-hand", event="workflow_dispatch") == 0
+    assert failed.verbs() == ["issue comment"]
+
+
+@pytest.mark.parametrize("branch", ["feat/x", "x/development"])
+def test_another_branch_writes_its_summary_only(report: Any, tmp_path: Path, branch: str) -> None:
+    failed = FakeGh({9: [job("Oracle", "failure")]}, issues=((41, TITLE),))
+    assert report(failed, branch=branch, event="workflow_dispatch") == 1
+    assert "**Oracle** (1 job)" in (tmp_path / "summary.md").read_text(encoding="utf-8")
+    passed = FakeGh({9: [job("Oracle")]}, issues=((41, TITLE),))
+    assert report(passed, branch=branch, event="workflow_dispatch") == 0
+    assert failed.writes == passed.writes == []
+
+
+def test_an_answer_github_refuses_is_an_error_not_a_pass(
+    report: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for refused, conclusion in (("/jobs", "success"), ("issue list", "failure")):
+        fake = FakeGh({9: [job("Oracle", conclusion)]}, issues=((41, TITLE),), refuses=refused)
+        assert report(fake) == 2
+        assert fake.writes == []
+        assert "::error::the run's report was not filed: HTTP 502" in capsys.readouterr().out
+    assert report(FakeGh({9: []})) == 2
+
+
+def test_a_comparison_that_cannot_be_read_leaves_the_marks_out(
+    report: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeGh({9: [job("Oracle", "failure")]}, scheduled=(8,), refuses="/workflows/")
+    assert report(fake) == 0
+    assert "- **Oracle** (1 job)\n" in fake.body()
+    assert "::warning::no comparison with the last scheduled run" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("titles", "booked_on"),
+    [
+        # By version, not as text, and never a milestone that is no release.
+        (("2.0.0", "1.10.0", "setup-cli-v1", "1.9.0"), 4),
+        (("setup-cli-v1",), None),
+        ((), None),
+    ],
+)
+def test_the_jobs_issues_are_booked_on_the_next_release(
+    report: Any, titles: tuple[str, ...], booked_on: int | None
+) -> None:
+    """Every open issue is on a release's milestone; a job that files one does not know which."""
+    fake = FakeGh({9: [job("Oracle")]}, milestones=titles)
+    assert report(fake) == 0
+    assert fake.writes == [
+        ("api", "-X", "PATCH", f"repos/o/r/issues/{n}", "-F", f"milestone={booked_on}", "--silent")
+        for n in (7, 9)
+        if booked_on is not None
+    ]
+    elsewhere = FakeGh({9: [job("Oracle")]}, milestones=titles)
+    assert report(elsewhere, branch="feat/x", event="workflow_dispatch") == 0
+    assert elsewhere.writes == []
+
+
+def test_issues_are_booked_when_the_report_fails_and_a_refused_booking_is_an_error(
+    report: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    unread = FakeGh({9: [job("Oracle")]}, milestones=("1.5.0",), refuses="/jobs")
+    assert report(unread) == 2
+    assert [write[3] for write in unread.writes] == ["repos/o/r/issues/7", "repos/o/r/issues/9"]
+    refused = FakeGh({9: [job("Oracle")]}, milestones=("1.5.0",), refuses="milestone=none")
+    assert report(refused) == 2
+    assert "::error::the jobs' issues were not booked on a milestone" in capsys.readouterr().out
+
+
+def test_a_read_is_tried_again_and_a_write_is_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = tmp_path / "calls"
+    fake = tmp_path / "gh"
+    fake.write_text(
+        f"#!/bin/sh\necho x >> {calls}\n"
+        f"if [ $(wc -l < {calls}) -ge 3 ]; then echo answer; exit 0; fi\n"
+        "echo 'HTTP 502' >&2\nexit 1\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    monkeypatch.setattr(run_report, "RETRY_DELAYS", (0, 0))
+    assert run_report.gh("api", "x") == "answer\n"
+    calls.unlink()
+    with pytest.raises(run_report.GhError, match="gh issue comment 41: HTTP 502"):
+        run_report.gh("issue", "comment", "41")
+    assert calls.read_text(encoding="utf-8").count("x") == 1
+    calls.unlink()
+    with pytest.raises(run_report.GhError, match="HTTP 502"):
+        run_report.gh("api", "-X", "PATCH", "repos/o/r/issues/7")
+    assert calls.read_text(encoding="utf-8").count("x") == 1
+    calls.unlink()
+    monkeypatch.setattr(run_report, "RETRY_DELAYS", (0,))
+    with pytest.raises(run_report.GhError, match="HTTP 502"):
+        run_report.gh("issue", "list", "--repo")

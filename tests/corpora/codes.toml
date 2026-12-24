@@ -1,7 +1,6 @@
-# The diagnostic codes in scope for the fault catalogue (UC-0.6, plan §5.3),
-# recorded from opentide 0.28.1 by
-# `cargo xtask corpus codes --engine python --write`. Do not edit by hand.
-oracle = "0.28.1"
+# The diagnostic codes in scope for the fault catalogue (UC-0.6, plan §5.3):
+# opentide 0.28.1's, and what has been added by hand since. A new code that
+# `validate` or `lint` reports joins its group here with its fault kind.
 
 # Every other `opentide explain` code: none is a finding a workspace can
 # carry (usage errors, failure codes, doctor checks, sharing and deploy

@@ -8,8 +8,11 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
+use cli::Buffer;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -231,20 +234,6 @@ fn splunk_three() -> tempfile::TempDir {
     )
 }
 
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// A sending run of every rule of `platform`, verified.
 fn args(platform: &str) -> Args {
     Args {
@@ -315,7 +304,7 @@ fn deploy_in(
             debug: false,
         },
     );
-    let text = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+    let text = buffer.text();
     (sent, text)
 }
 

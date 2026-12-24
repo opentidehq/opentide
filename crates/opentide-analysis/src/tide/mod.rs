@@ -55,7 +55,7 @@ use opentide_highlight::{
 };
 use opentide_schema::platforms::PlatformId;
 use regex::Regex;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use yaml::YamlNode;
 
@@ -193,16 +193,18 @@ pub struct InjectedQuery {
     /// `["configurations", "sentinel", "query"]`,
     /// `["response", "procedure", "searches", "0", "query"]`.
     pub field_path: Vec<String>,
-    pub inner: String,
+    /// The query's text. The queries that name one scalar by an alias share it and its map, so
+    /// a file costs no more than it holds, however many do (#4744).
+    pub inner: Arc<str>,
     /// Maps inner byte offset → host byte offset: where the byte starts.
     /// A decoded escape (`\u00e9`) maps the bytes of its character onto
     /// the escape's first source bytes, one each; [`Self::host_end`] says
     /// where it stops.
-    pub host_map: Vec<usize>,
+    pub host_map: Arc<[usize]>,
     /// The source text of each escape a scalar the query reads decodes
     /// (`\u00e9`, `\x41`), sorted by start: what `host_map` cannot say,
     /// since it maps the escape's decoded bytes onto its first bytes alone.
-    pub escapes: Vec<ByteSpan>,
+    pub escapes: Arc<[ByteSpan]>,
     pub host_span: ByteSpan,
     /// For text assembled from several fields (HarfangLab's decomposed YARA
     /// rule): which field each region of `inner` comes from, and which
@@ -1028,19 +1030,30 @@ pub fn analyze(input: AnalyzeInput<'_>) -> TideAnalyzeResult {
     })
 }
 
-/// [`analyze`] on `document`, the host's parse of `input.source` after its
-/// byte-order mark ([`opentide_core::node::load`]): the object's tree is
-/// read from it, not parsed again (#1233).
-pub fn analyze_parsed(
-    input: AnalyzeInput<'_>,
+/// [`analyze`]'s diagnostics on `document`, the host's parse of `source`
+/// after its byte-order mark ([`opentide_core::node::load`]): the object's
+/// tree is read from it, not parsed again (#1233), and the tokens and
+/// symbols, which an editor shows and `lint` does not, are not made.
+pub fn diagnostics_parsed(
+    source: &str,
     document: &opentide_core::node::Document,
-) -> TideAnalyzeResult {
-    let input = AnalyzeInput {
-        source: opentide_core::strip_bom(input.source),
-        ..input
-    };
-    opentide_core::with_line_index(input.source, || {
-        analyze_lines(input, Some(yaml::root_of(document)))
+    elastic_tenants: &[ElasticTenant],
+) -> Vec<Diagnostic> {
+    let source = opentide_core::strip_bom(source);
+    let root = yaml::root_of(document);
+    let injections = injection::injections_of(source, Some(root.node()));
+    if injections.is_empty() {
+        return Vec::new();
+    }
+    opentide_core::with_line_index(source, || {
+        let Some(object) = TideObject::from_node(source, root.node()) else {
+            return Vec::new();
+        };
+        let configurations = object.configurations.as_ref();
+        query_analyses(source, configurations, elastic_tenants, injections)
+            .into_iter()
+            .flat_map(|query| query.diagnostics)
+            .collect()
     })
 }
 
@@ -1089,18 +1102,12 @@ fn analyze_lines(input: AnalyzeInput<'_>, root: Option<NodeRef>) -> TideAnalyzeR
         .flat_map(|field| field.spans.iter().copied())
         .collect();
     tokens.extend(tokens_from_spans(spec, input.source, &field_spans).unwrap_or_default());
-    let mut queries = analyze_injections(
+    for query in query_analyses(
         input.source,
-        object.configurations.as_ref().map(NodeRef::node),
+        object.configurations.as_ref(),
         input.elastic_tenants,
         injections,
-    );
-    attach_to_queries(
-        input.source,
-        object.configurations.as_ref().map(NodeRef::node),
-        &mut queries,
-    );
-    for query in queries {
+    ) {
         diagnostics.extend(query.diagnostics);
         tokens.extend(query.tokens);
     }
@@ -1112,6 +1119,20 @@ fn analyze_lines(input: AnalyzeInput<'_>, root: Option<NodeRef>) -> TideAnalyzeR
         tokens,
         symbols,
     }
+}
+
+/// The queries `injections` of the object whose blocks are `configurations`,
+/// each analyzed in its language, with the findings of its block it carries.
+fn query_analyses(
+    source: &str,
+    configurations: Option<&NodeRef>,
+    elastic_tenants: &[ElasticTenant],
+    injections: Vec<InjectedQuery>,
+) -> Vec<QueryAnalysis> {
+    let configurations = configurations.map(NodeRef::node);
+    let mut queries = analyze_injections(source, configurations, elastic_tenants, injections);
+    attach_to_queries(source, configurations, &mut queries);
+    queries
 }
 
 /// What a rule's platform blocks say that no query of theirs carries: the
@@ -1210,23 +1231,20 @@ pub struct QueryAnalysis {
 /// sections are one rule, and a stand-in in it does not parse.
 pub fn analyze_queries(source: &str, elastic_tenants: &[ElasticTenant]) -> Vec<QueryAnalysis> {
     let source = opentide_core::strip_bom(source);
-    opentide_core::with_line_index(source, || analyze_queries_lines(source, elastic_tenants))
-}
-
-fn analyze_queries_lines(source: &str, elastic_tenants: &[ElasticTenant]) -> Vec<QueryAnalysis> {
     let root = yaml::parse(source);
     let root = root.as_ref().map(NodeRef::node);
-    let configurations = root
-        .and_then(|root| TideObject::from_node(source, root))
-        .and_then(|object| object.configurations);
-    let mut out = analyze_injections(
-        source,
-        configurations.as_ref().map(NodeRef::node),
-        elastic_tenants,
-        injection::injections_of(source, root),
-    );
-    attach_to_queries(source, configurations.as_ref().map(NodeRef::node), &mut out);
-    out
+    // The object is read for its queries' blocks: most objects of a
+    // workspace (its threats, its objectives) carry no query.
+    let injections = injection::injections_of(source, root);
+    if injections.is_empty() {
+        return Vec::new();
+    }
+    opentide_core::with_line_index(source, || {
+        let configurations = root
+            .and_then(|root| TideObject::from_node(source, root))
+            .and_then(|object| object.configurations);
+        query_analyses(source, configurations.as_ref(), elastic_tenants, injections)
+    })
 }
 
 /// The block findings a query carries: the datasets the Elastic block
@@ -1323,6 +1341,7 @@ fn analyze_injections(
 ) -> Vec<QueryAnalysis> {
     let mut out = Vec::with_capacity(injections.len());
     let mut coloured = std::collections::BTreeSet::new();
+    let mut engines = SharedResults::of(&injections);
     // Every token and finding of every query is placed in the file: one
     // index of its lines, not a scan from the start for each (#817).
     let lines = opentide_core::LineIndex::new(source);
@@ -1349,8 +1368,8 @@ fn analyze_injections(
             source,
             configurations,
             elastic_tenants,
-            secops.as_ref(),
-            &mut secops_block,
+            (secops.as_ref(), &mut secops_block),
+            &mut engines,
             &inj,
             &mut extra,
         );
@@ -1407,6 +1426,25 @@ fn stack_targeted(inj: &InjectedQuery) -> bool {
     }
 }
 
+/// The Elastic stack `inj` is checked for. Hunts have no tenants; only the rule block's ES|QL is
+/// targeted, and the Elastic block's Kibana KQL (its embedded `not` is text from 9.6, #3124;
+/// OpenSearch's dashboards run no Kibana).
+fn stack_of(
+    configurations: Option<Node<'_>>,
+    elastic_tenants: &[ElasticTenant],
+    inj: &InjectedQuery,
+) -> Option<String> {
+    (inj.is_rule() && stack_targeted(inj))
+        .then(|| {
+            elastic::stack_target(
+                configurations.and_then(|c| c.get("elastic")),
+                elastic_tenants,
+            )
+        })
+        .flatten()
+        .map(|target| target.to_string())
+}
+
 /// Whether `inj` is an item of a correlation rule's `sub_queries`.
 fn is_sub_query(inj: &InjectedQuery) -> bool {
     inj.field_path
@@ -1415,9 +1453,76 @@ fn is_sub_query(inj: &InjectedQuery) -> bool {
 }
 
 /// A SentinelOne correlation sub-query, which has two checks a rule body has not.
-fn s1ql_sub_query(text: &str) -> (Vec<Diagnostic>, Vec<HighlightToken>) {
-    let r = opentide_s1ql::analyze_with(text, &opentide_s1ql::Context::SUB_QUERY);
-    (r.diagnostics, r.tokens)
+fn s1ql_sub_query(text: &str) -> opentide_highlight::AnalyzeResult {
+    opentide_s1ql::analyze_with(text, &opentide_s1ql::Context::SUB_QUERY)
+}
+
+/// The engines' results on the scalars more than one query of a file reads, by an alias: each
+/// is analysed once for a language and a setting, not once for each query that names it (#4744).
+struct SharedResults {
+    /// Where the scalars start that more than one query reads.
+    shared: std::collections::BTreeSet<usize>,
+    results: HashMap<SharedSetting, opentide_highlight::AnalyzeResult>,
+}
+
+/// All that an engine's result on a scalar depends on.
+#[derive(PartialEq, Eq, Hash)]
+struct SharedSetting {
+    scalar: usize,
+    language: LanguageId,
+    platform: String,
+    rule: bool,
+    sub_query: bool,
+    stack: Option<String>,
+}
+
+impl SharedResults {
+    fn of(injections: &[InjectedQuery]) -> Self {
+        let mut seen = std::collections::BTreeSet::new();
+        Self {
+            shared: injections
+                .iter()
+                .filter_map(|inj| inj.place)
+                .map(|place| place.start)
+                .filter(|start| !seen.insert(*start))
+                .collect(),
+            results: HashMap::new(),
+        }
+    }
+
+    /// The result on `inj` under the Elastic `stack`: `analyze`'s, or the one it gave another
+    /// query of the same scalar and setting.
+    fn of_query(
+        &mut self,
+        inj: &InjectedQuery,
+        stack: Option<&str>,
+        analyze: impl FnOnce() -> opentide_highlight::AnalyzeResult,
+    ) -> opentide_highlight::AnalyzeResult {
+        let analyze = || {
+            #[cfg(test)]
+            ANALYZED_BYTES.with(|bytes| bytes.set(bytes.get() + inj.inner.len()));
+            analyze()
+        };
+        let Some(place) = inj.place.filter(|place| self.shared.contains(&place.start)) else {
+            return analyze();
+        };
+        let setting = SharedSetting {
+            scalar: place.start,
+            language: inj.language,
+            platform: inj.platform.clone(),
+            rule: inj.is_rule(),
+            sub_query: is_sub_query(inj),
+            stack: stack.map(str::to_owned),
+        };
+        self.results.entry(setting).or_insert_with(analyze).clone()
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The bytes this thread gave the engines for the queries of Tide objects: the work count
+    /// `a_query_many_entries_name_is_analysed_once` holds to its bound.
+    pub(crate) static ANALYZED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// An ES|QL hunt's findings: `METADATA _id` de-duplicates a rule's alerts, and a hunt raises none.
@@ -1436,8 +1541,11 @@ fn engine_findings(
     source: &str,
     configurations: Option<Node<'_>>,
     elastic_tenants: &[ElasticTenant],
-    secops: Option<&google_secops::Assembled>,
-    secops_block: &mut Option<Vec<Diagnostic>>,
+    (secops, secops_block): (
+        Option<&google_secops::Assembled>,
+        &mut Option<Vec<Diagnostic>>,
+    ),
+    engines: &mut SharedResults,
     inj: &InjectedQuery,
     extra: &mut Vec<Diagnostic>,
 ) -> (Vec<Diagnostic>, Vec<HighlightToken>) {
@@ -1445,28 +1553,19 @@ fn engine_findings(
     // the platform (the block's key, the hunt's `system`) names the
     // dialect.
     let rule = inj.is_rule();
-    // Hunts have no tenants; only the rule block's ES|QL is targeted, and
-    // the Elastic block's Kibana KQL (its embedded `not` is text from 9.6,
-    // #3124; OpenSearch's dashboards run no Kibana).
-    let stack = (rule && stack_targeted(inj))
-        .then(|| {
-            elastic::stack_target(
-                configurations.and_then(|c| c.get("elastic")),
-                elastic_tenants,
-            )
-        })
-        .flatten()
-        .map(|target| target.to_string());
+    let stack = stack_of(configurations, elastic_tenants, inj);
     let setting = Setting {
         stack: stack.as_deref(),
         ..inj.editor_setting()
     };
     // `LanguageId` is non-exhaustive: Tide YAML, a configuration file and a language
     // this crate does not analyse yet have no engine, so no findings or tokens.
-    let checked = || {
-        engines::engine(inj.language)
-            .map(|engine| engine.analyze_for(&inj.inner, &setting))
-            .unwrap_or_default()
+    let mut checked = || {
+        engines.of_query(inj, stack.as_deref(), || {
+            engines::engine(inj.language)
+                .map(|engine| engine.analyze_for(&inj.inner, &setting))
+                .unwrap_or_default()
+        })
     };
     match inj.language {
         LanguageId::Eql => {
@@ -1547,7 +1646,10 @@ fn engine_findings(
         // S1QL's two checks of a correlation sub-query (`s1ql_subquery_too_long`,
         // `s1ql_subquery_leading_not`) are Tide's: the engine's setting has no
         // flag for them (specs/languages/s1ql-1.0.md).
-        LanguageId::S1ql if is_sub_query(inj) => s1ql_sub_query(&inj.inner),
+        LanguageId::S1ql if is_sub_query(inj) => {
+            let r = engines.of_query(inj, None, || s1ql_sub_query(&inj.inner));
+            (r.diagnostics, r.tokens)
+        }
         // Each engine maps the setting onto its own profile: KQL's rule
         // profile (Sentinel's limits), SPL, ES|QL, CQL (a block's query
         // is a Next-Gen SIEM correlation rule), YARA-L (a hunt with
@@ -2686,9 +2788,9 @@ mod tests {
             field_path: ["configurations", platform, "query"]
                 .map(str::to_owned)
                 .to_vec(),
-            inner: search.to_owned(),
+            inner: search.into(),
             host_map: (0..search.len()).collect(),
-            escapes: Vec::new(),
+            escapes: Vec::new().into(),
             host_span: ByteSpan::new(0, search.len()),
             parts: Vec::new(),
             style: ScalarStyle::Plain,
@@ -2998,7 +3100,7 @@ configurations:
         );
         let queries = extract_injections(&source);
         assert_eq!(queries.len(), 1, "{queries:?}");
-        assert_eq!(queries[0].inner, "index=main | statz");
+        assert_eq!(&*queries[0].inner, "index=main | statz");
     }
 
     #[test]
@@ -3304,7 +3406,7 @@ threat:
         let inj = extract_injections(src);
         assert_eq!(inj.len(), 1);
         assert_eq!(inj[0].language, LanguageId::Spl);
-        assert_eq!(inj[0].inner, "index=main | head 1");
+        assert_eq!(&*inj[0].inner, "index=main | head 1");
     }
 
     #[test]
@@ -3966,7 +4068,7 @@ configurations:
                 let at = |text: &str, span: ByteSpan| span_to_range(text, span);
                 assert_eq!(at(&text, g.host_span), at(lf, w.host_span), "{break_:?}");
                 assert_eq!(g.host_map.len(), w.host_map.len(), "{break_:?}");
-                for (gm, wm) in g.host_map.iter().zip(&w.host_map) {
+                for (gm, wm) in g.host_map.iter().zip(w.host_map.iter()) {
                     let (gr, wr) = (
                         at(&text, ByteSpan::new(*gm, *gm)),
                         at(lf, ByteSpan::new(*wm, *wm)),
@@ -3977,5 +4079,52 @@ configurations:
                 }
             }
         }
+    }
+
+    /// A query many hunts name by an alias is read and analysed once, and each hunt has the
+    /// findings it would have with the text written out (#4744).
+    #[test]
+    fn a_query_many_entries_name_is_analysed_once() {
+        let text = format!("SecurityEvent | tak 5 // {}", "z".repeat(5000));
+        let file = |first: &str, other: &str, entries: usize| {
+            let hunts =
+                format!("      - system: sentinel\n        query: {other}\n").repeat(entries);
+            format!(
+                "name: Objective\nmetadata:\n  schema: objective::1.0\nresponse:\n  procedure:\n    searches:\n      - system: sentinel\n        query: {first}\n{hunts}      - system: microsoft_defender\n        query: {other}\n"
+            )
+        };
+        let codes = |source: &str| -> Vec<(String, Vec<String>)> {
+            analyze_queries(source, &[])
+                .into_iter()
+                .map(|found| {
+                    let codes = found.diagnostics.into_iter().map(|d| {
+                        assert_eq!(d.field_path.as_ref(), Some(&found.query.field_path));
+                        d.code
+                    });
+                    (found.query.field_path.join("."), codes.collect())
+                })
+                .collect()
+        };
+        let source = file(&format!("&q '{text}'"), "*q", 200);
+        let queries = extract_injections(&source);
+        assert_eq!(queries.len(), 202);
+        for query in &queries {
+            assert!(Arc::ptr_eq(&query.inner, &queries[0].inner));
+            assert!(Arc::ptr_eq(&query.host_map, &queries[0].host_map));
+        }
+        let before = ANALYZED_BYTES.with(std::cell::Cell::get);
+        let found = codes(&source);
+        let analysed = ANALYZED_BYTES.with(std::cell::Cell::get) - before;
+        assert_eq!(analysed, 2 * text.len(), "once for each platform");
+        assert!(
+            found.iter().all(|(_, codes)| !codes.is_empty()),
+            "{found:?}"
+        );
+        let quoted = format!("'{text}'");
+        let written = file(&quoted, &quoted, 2);
+        assert_eq!(
+            codes(&file(&format!("&q {quoted}"), "*q", 2)),
+            codes(&written)
+        );
     }
 }

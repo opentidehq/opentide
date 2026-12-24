@@ -16,7 +16,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub struct Report {
     /// [`SCHEMA_VERSION`] when it was written.
     pub schema_version: u32,
-    /// `python` (the oracle) or `rust`.
+    /// `rust`, or `python` in a report recorded from the oracle.
     pub engine: String,
     /// The heavy workspace's size: 1 (300 threats, 300 objectives, 500 rules)
     /// or 10.
@@ -28,9 +28,9 @@ pub struct Report {
     pub runs: u32,
     /// Unmeasured runs per command before them.
     pub warmup: u32,
-    /// What ran: for `python`, `opentide 0.23.0` or the path given with
-    /// `--opentide`; for `rust`, the path given with `--opentide`, `None` for
-    /// this checkout's build (a different binary is not compared with it).
+    /// What ran: the path given with `--opentide`, `None` for this checkout's
+    /// build (a different binary is not compared with it); `opentide 0.23.0`
+    /// in a report recorded from the oracle.
     pub oracle: Option<String>,
     /// The machine.
     pub host: Host,

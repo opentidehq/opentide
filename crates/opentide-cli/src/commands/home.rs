@@ -771,7 +771,8 @@ mod tests {
         assert_eq!(gather("1", &root, &Env::default()).workspace, None);
     }
 
-    /// Runs git in `dir`, without the host's configuration.
+    /// Runs git in `dir`, without the host's configuration or the repository
+    /// a git hook running the tests names.
     fn git_in(dir: &Path, args: &[&str]) {
         let status = std::process::Command::new("git")
             .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
@@ -779,6 +780,9 @@ mod tests {
             .current_dir(dir)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
             .status()
             .unwrap();
         assert!(status.success(), "git {args:?}");

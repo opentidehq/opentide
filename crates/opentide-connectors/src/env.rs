@@ -36,6 +36,10 @@ impl Environment {
     }
 
     /// The process's own environment (a binary's `main`; never a library's default).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one place that reads it, for a binary's `main`"
+    )]
     pub fn process() -> Self {
         Self::from_pairs(
             std::env::vars_os().filter_map(|(key, value)| {

@@ -9,7 +9,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
-use std::path::Path;
+#[path = "support/stand.rs"]
+mod shared;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -26,7 +28,7 @@ use opentide_connectors::backtest::{
     Backtester, Bin, Bins, BinsRequest, Invocation, NativeRequest, Rows, RowsRequest, SourceEvents,
     SourceRequest,
 };
-use opentide_connectors::connector::{TenantContext, TimeWindow};
+use opentide_connectors::connector::TenantContext;
 use opentide_connectors::credentials::Mode;
 use opentide_connectors::crowdstrike::Crowdstrike;
 use opentide_connectors::retry::RetryPolicy;
@@ -39,6 +41,8 @@ use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
+use shared::{at, window as span};
+
 const SECRET: &str = "cs-s3cr3t-client-value";
 const JOBS: &str = "/humio/api/v1/repositories/search-all/queryjobs";
 const TOKEN: &str = "/oauth2/token";
@@ -50,24 +54,7 @@ const MIDNIGHT: i64 = 1_796_169_600_000;
 
 /// A fixture's `answer`, as the stand-in serves it.
 fn fixture(name: &str) -> serde_json::Value {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/backtest/crowdstrike")
-        .join(format!("{name}.json"));
-    let whole: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
-    assert_eq!(whole["synthetic"], true, "{name} must say it is synthetic");
-    whole["answer"].clone()
-}
-
-fn at(text: &str) -> Timestamp {
-    text.parse().unwrap()
-}
-
-fn span(from: &str, to: &str) -> TimeWindow {
-    TimeWindow {
-        start: at(from),
-        end: at(to),
-    }
+    shared::answer("crowdstrike", name)
 }
 
 /// Answers each start with the next job (`job-1`, `job-2`, ...).

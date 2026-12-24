@@ -1,8 +1,7 @@
 //! A small YAML tree and its block-style emitter: the generator writes every
 //! object through it, so the output is byte-for-byte determined by the tree.
 //!
-//! Scalars are plain when YAML 1.1 (PyYAML, the oracle's loader) reads them
-//! back as the same string, double-quoted otherwise; [`Yaml::Raw`] writes a
+//! Scalars are plain when YAML 1.1 (PyYAML) reads them back as the same string, double-quoted otherwise; [`Yaml::Raw`] writes a
 //! scalar verbatim (integers, booleans, dates, or a deliberately bad value).
 
 /// A YAML node.
