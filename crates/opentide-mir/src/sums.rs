@@ -30,7 +30,7 @@ use crate::value::{value_of, values_of};
 /// What the values of a sum are.
 #[verus_verify]
 #[derive(Clone, Copy)]
-enum Sort {
+pub(crate) enum Sort {
     /// All `int`.
     Ints,
     /// Numbers, some `real`.
@@ -46,7 +46,7 @@ enum Sort {
 verus! {
 
 /// What it is to the definition.
-spec fn means_of(of: Sort) -> Means {
+pub open(crate) spec fn means_of(of: Sort) -> Means {
     match of {
         Sort::Ints => Means::Ints,
         Sort::Reals => Means::Reals,
@@ -70,7 +70,7 @@ pub open(crate) spec fn adds(v: Value) -> bool {
     ensures
         means_of(r) == sort_of(values_of(*of)),
 )]
-fn sorted_as(of: &Vec<Value>) -> Sort {
+pub(crate) fn sorted_as(of: &Vec<Value>) -> Sort {
     let (mut ints, mut plain, mut long, mut at) = (true, true, true, true);
     let mut i: usize = 0;
     proof_decl! { let ghost all = values_of(*of); }
@@ -166,7 +166,7 @@ proof fn lemma_added(n: int, d: int, m: int, e: int, units: int, one: int, unit:
             d > 0 && signed_of(r) * d == n * unit.is()
         }),
 )]
-fn added_up(of: &Vec<Value>, unit: &Big) -> Signed {
+pub(crate) fn added_up(of: &Vec<Value>, unit: &Big) -> Signed {
     let mut out = signed(0);
     let mut i: usize = 0;
     proof_decl! { let ghost all = values_of(*of); }
@@ -248,7 +248,7 @@ proof fn lemma_whole_sum(of: Seq<Meant>)
             formal_total(values_of(*of))
         },
 )]
-fn summed(of: &Vec<Value>, middle: bool) -> Value {
+pub(crate) fn summed(of: &Vec<Value>, middle: bool) -> Value {
     let sort = sorted_as(of);
     proof_decl! { let ghost all = values_of(*of); }
     proof! {

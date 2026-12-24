@@ -21,12 +21,12 @@ use crate::table::lines_of;
 verus! {
 
 /// Whether this is what the first `n` parts give together.
-pub open(crate) spec fn rows_give(
+pub open(crate) spec fn rows_give<T>(
     w: Here,
     at: Scope,
-    of: Family<Table>,
+    of: Family<Seq<T>>,
     n: nat,
-    r: Result<Table, Ended>,
+    r: Result<Seq<T>, Ended>,
 ) -> bool {
     forall|f: World, s: Sees|
         is_here(w, at, f, s) ==> agrees(w, r, #[trigger] each_row(n, of(f, s)))
@@ -41,7 +41,7 @@ pub open(crate) spec fn to_table(r: Result<Vec<Line>, Ended>) -> Result<Table, E
 }
 
 /// No part gives no rows.
-pub(crate) proof fn lemma_no_rows(w: Here, at: Scope, of: Family<Table>)
+pub(crate) proof fn lemma_no_rows<T>(w: Here, at: Scope, of: Family<Seq<T>>)
     ensures
         rows_give(w, at, of, 0, Ok(Seq::empty())),
 {
@@ -62,14 +62,14 @@ pub(crate) proof fn lemma_rows_stop<T>(n: nat, f: spec_fn(int) -> Fate<Seq<T>>, 
 }
 
 /// One part more gives its rows more.
-proof fn lemma_more_rows(
+pub(crate) proof fn lemma_more_rows<T>(
     w: Here,
     at: Scope,
-    of: Family<Table>,
+    of: Family<Seq<T>>,
     i: nat,
     n: nat,
-    found: Table,
-    made: Result<Table, Ended>,
+    found: Seq<T>,
+    made: Result<Seq<T>, Ended>,
 )
     requires
         i < n,
@@ -83,7 +83,7 @@ proof fn lemma_more_rows(
         },
 {
     let r = match made {
-        Ok(more) => Ok::<Table, Ended>(found + more),
+        Ok(more) => Ok::<Seq<T>, Ended>(found + more),
         Err(Ended::Row) => Ok(found),
         Err(why) => Err(why),
     };
@@ -100,7 +100,7 @@ proof fn lemma_more_rows(
         assert(agrees(w, Ok(found), each_row(i, of(f, s))));
         assert(agrees(w, made, of(f, s)(i as int)));
         if r is Err && !(r->Err_0 is Lacks) {
-            assert(of(f, s)(i as int) is Err && of(f, s)(i as int) != Err::<Table, Stop>(
+            assert(of(f, s)(i as int) is Err && of(f, s)(i as int) != Err::<Seq<T>, Stop>(
                 Stop::Row,
             ));
             assert(each_row(i + 1, of(f, s)) is Err);

@@ -114,6 +114,9 @@ pub enum Lacks {
     Pick,
     /// What an engine estimates.
     Estimate,
+    /// How the open order with this `id` places a row, no candidate being
+    /// known for it.
+    Order(String),
     /// A function.
     Function(Kernel),
     /// A way to read a text as JSON that nests this deep, if it is JSON at all.
@@ -246,7 +249,7 @@ pub open spec fn lacking(of: Environment, what: Lacks) -> bool {
         Lacks::Reference(name) => !given_of(of).references.contains_key(name@),
         Lacks::Pick => of.pick is None,
         Lacks::Estimate => !of.exact,
-        Lacks::Function(_) | Lacks::Depth | Lacks::Range | Lacks::Module => true,
+        Lacks::Order(_) | Lacks::Function(_) | Lacks::Depth | Lacks::Range | Lacks::Module => true,
     }
 }
 
@@ -559,6 +562,7 @@ impl Ended {
                 Lacks::Reference(name) => Lacks::Reference(name.clone()),
                 Lacks::Pick => Lacks::Pick,
                 Lacks::Estimate => Lacks::Estimate,
+                Lacks::Order(id) => Lacks::Order(id.clone()),
                 Lacks::Function(kernel) => Lacks::Function(*kernel),
                 Lacks::Depth => Lacks::Depth,
                 Lacks::Range => Lacks::Range,

@@ -1,0 +1,293 @@
+//! What a row, or a value of one, is ordered by, in every world and scope
+//! that these are (specs/mir.md, "Keys, order and frames").
+
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Scope as Sees, candidate, each, taken};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::keys::{By, as_keys, place_of, read_all};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::lineage::each_same;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{World, by, ordering};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::nth_term;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Key;
+
+#[cfg(verus_keep_ghost)]
+use crate::family::{agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops};
+#[cfg(verus_keep_ghost)]
+use crate::given::lacking;
+use crate::given::{Ended, Lacks};
+use crate::module::{Choice, OrderKey};
+use crate::option::word;
+use crate::scope::{Here, Scope};
+#[cfg(verus_keep_ghost)]
+use crate::scope::{scope_is, suits};
+use crate::standing::Way;
+#[cfg(verus_keep_ghost)]
+use crate::standing::runs;
+use crate::terms::term;
+#[cfg(verus_keep_ghost)]
+use crate::terms::{of_terms, to_value, to_values};
+use crate::value::Value;
+#[cfg(verus_keep_ghost)]
+use crate::value::{value_of, values_of};
+#[cfg(verus_keep_ghost)]
+use crate::view::{open_ordering_of, order_of, ordering_of, term_of};
+
+verus! {
+
+/// A place, to the definition.
+pub open(crate) spec fn to_place(r: Result<Vec<Value>, Ended>) -> Result<Seq<Key>, Ended> {
+    match r {
+        Ok(of) => Ok(as_keys(values_of(of))),
+        Err(why) => Err(why),
+    }
+}
+
+/// The terms of an order.
+pub open(crate) spec fn order_terms(order: Seq<means::OrderKey>) -> Seq<means::Term> {
+    order.map_values(|k: means::OrderKey| k.by)
+}
+
+/// Whether every world orders these ways.
+pub open(crate) spec fn all_run(
+    w: Here,
+    order: means::Choice<Seq<means::OrderKey>>,
+    ways: Seq<Way>,
+) -> bool {
+    forall|f: World| #[trigger] suits(w, f) ==> runs(ordering(f, order), ways)
+}
+
+/// Every world orders by the keys written, or by those of the candidate that
+/// is taken.
+#[verifier::spinoff_prover]
+proof fn lemma_written(w: Here, order: Choice<Vec<OrderKey>>, keys: Vec<OrderKey>)
+    requires
+        match order {
+            Choice::Set(of) => keys == of,
+            Choice::Open(open) => open.candidates matches Some(of) && exists|nth: int|
+                0 <= nth < of@.len() && keys == #[trigger] of@[nth] && forall|f: World| #[trigger]
+                    suits(w, f) ==> candidate(f.env, open_ordering_of(open)) == nth,
+        },
+    ensures
+        forall|f: World| #[trigger]
+            suits(w, f) ==> ordering(f, ordering_of(order)) == by(f, order_of(keys)),
+{
+    reveal(ordering);
+}
+
+/// The place of what a scope reads.
+#[verifier::spinoff_prover]
+proof fn lemma_place_of(f: World, order: Seq<means::OrderKey>, s: Sees)
+    ensures
+        place_of(by(f, order), s) == match each(order.len(), nth_term(f, order_terms(order), s)) {
+            Ok(values) => Ok(as_keys(values)),
+            Err(stop) => Err(stop),
+        },
+{
+    reveal(by);
+    broadcast use each_same;
+
+    let read = by(f, order).map_values(|b: By| b.term);
+    assert(read_all(read, s) == each(order.len(), nth_term(f, order_terms(order), s))) by {
+        assert forall|i: int| 0 <= i < order.len() implies #[trigger] (read[i])(s.part(i as nat))
+            == nth_term(f, order_terms(order), s)(i) by {}
+    }
+}
+
+} // verus!
+
+/// The values of an order's terms.
+#[verus_spec(r =>
+    ensures
+        all_give(*w, at, of_terms(order_terms(order_of(*order))), order@.len(), to_values(r)),
+        r matches Ok(r) ==> r@.len() == order@.len(),
+    decreases w.left, *order,
+)]
+fn order_values(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Vec<Value>, Ended> {
+    let mut out: Vec<Value> = Vec::with_capacity(order.len());
+    let mut i: usize = 0;
+    proof_decl! { let ghost each_one = of_terms(order_terms(order_of(*order))); }
+    proof! {
+        lemma_none(*w, at, each_one);
+        assert(values_of(out) =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= order@.len(),
+            out@.len() == i,
+            each_one == of_terms(order_terms(order_of(*order))),
+            all_give(*w, at, each_one, i as nat, Ok(values_of(out))),
+        decreases order@.len() - i,
+    ))]
+    while i < order.len() {
+        let made = term(w, &order[i].by, at);
+        proof! {
+            assert(order_terms(order_of(*order))[i as int] == term_of(order@[i as int].by));
+            assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+                *w,
+                to_value(made),
+                #[trigger] each_one(f, s)(i as int),
+            ) by {
+                assert(scope_is(at, s.part(i as nat)));
+            }
+            assert(gives(*w, at, each_one, i as int, to_value(made)));
+        }
+        match made {
+            Ok(v) => {
+                proof! { lemma_next(*w, at, each_one, i as nat, values_of(out), value_of(v)); }
+                proof_decl! { let ghost before = values_of(out); }
+                out.push(v);
+                proof! { assert(values_of(out) =~= before.push(value_of(v))); }
+            }
+            Err(why) => {
+                proof! {
+                    lemma_stops(*w, at, each_one, i as nat, order@.len(), values_of(out), why);
+                }
+                return Err(why);
+            }
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// The place of what is read here, by an order's keys.
+#[verus_spec(r =>
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+            *w,
+            to_place(r),
+            #[trigger] place_of(by(f, order_of(*order)), s),
+        ),
+        r matches Ok(r) ==> r@.len() == order@.len(),
+    decreases w.left, *order, 1nat,
+)]
+fn place_by(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Vec<Value>, Ended> {
+    let r = order_values(w, order, at);
+    proof! {
+        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+            *w,
+            to_place(r),
+            #[trigger] place_of(by(f, order_of(*order)), s),
+        ) by {
+            lemma_place_of(f, order_of(*order), s);
+            assert(agrees(
+                *w,
+                to_values(r),
+                each(order@.len(), of_terms(order_terms(order_of(*order)))(f, s)),
+            ));
+        }
+    }
+    r
+}
+
+/// The place of what is read here, by an order: as many values as it has
+/// `ways`.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    requires
+        all_run(*w, ordering_of(*order), ways@),
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+            *w,
+            to_place(r),
+            #[trigger] place_of(ordering(f, ordering_of(*order)), s),
+        ),
+        r matches Ok(r) ==> r@.len() == ways@.len(),
+    decreases w.left, *order,
+)]
+pub(crate) fn place(
+    w: &Here<'_>,
+    order: &Choice<Vec<OrderKey>>,
+    ways: &Vec<Way>,
+    at: Scope<'_>,
+) -> Result<Vec<Value>, Ended> {
+    proof! { reveal(ordering); }
+    let r = match order {
+        Choice::Set(order) => place_by(w, order, at),
+        Choice::Open(open) => match &open.candidates {
+            Some(of) => {
+                let nth = w.env.nth(&open.id, of.len())?;
+                place_by(w, &of[nth], at)
+            }
+            None => Err(Ended::Lacks(Lacks::Order(open.id.clone()))),
+        },
+    };
+    match r {
+        // Both read the same keys, so this never happens.
+        Ok(r) if r.len() != ways.len() => Err(Ended::Lacks(Lacks::Module)),
+        r => r,
+    }
+}
+
+/// The ways an order's keys run.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(r) => forall|f: World| #[trigger] suits(*w, f) ==> runs(by(f, order_of(*order)), r@),
+            Err(Ended::Lacks(what)) => lacking(*w.env, what),
+            Err(_) => false,
+        },
+)]
+fn ways_by(w: &Here<'_>, order: &Vec<OrderKey>) -> Result<Vec<Way>, Ended> {
+    let mut out: Vec<Way> = Vec::with_capacity(order.len());
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= order@.len(),
+            out@.len() == i,
+            forall|f: World, k: int| #[trigger] suits(*w, f) && 0 <= k < i ==> taken(
+                f.env,
+                (#[trigger] order_of(*order)[k]).dir,
+            ) == out@[k].0 && taken(f.env, order_of(*order)[k].missing) == out@[k].1,
+        decreases order@.len() - i,
+    ))]
+    while i < order.len() {
+        let (dir, missing) = (word(w.env, &order[i].dir)?, word(w.env, &order[i].missing)?);
+        out.push((dir, missing));
+        i += 1;
+    }
+    proof! {
+        reveal(by);
+        assert forall|f: World| #[trigger] suits(*w, f) implies runs(by(f, order_of(*order)), out@) by {
+            assert forall|k: int| 0 <= k < out@.len() implies (#[trigger] by(f, order_of(*order))[k]).dir
+                == out@[k].0 && by(f, order_of(*order))[k].missing == out@[k].1 by {
+                let key = order_of(*order)[k];
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The ways an order runs.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(r) => all_run(*w, ordering_of(*order), r@),
+            Err(Ended::Lacks(what)) => lacking(*w.env, what),
+            Err(_) => false,
+        },
+)]
+pub(crate) fn ways(w: &Here<'_>, order: &Choice<Vec<OrderKey>>) -> Result<Vec<Way>, Ended> {
+    match order {
+        Choice::Set(of) => {
+            proof! { lemma_written(*w, *order, *of); }
+            ways_by(w, of)
+        }
+        Choice::Open(open) => match &open.candidates {
+            Some(of) => {
+                let nth = w.env.nth(&open.id, of.len())?;
+                proof! { lemma_written(*w, *order, of@[nth as int]); }
+                ways_by(w, &of[nth])
+            }
+            None => Err(Ended::Lacks(Lacks::Order(open.id.clone()))),
+        },
+    }
+}

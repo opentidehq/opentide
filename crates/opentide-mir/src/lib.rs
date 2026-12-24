@@ -55,6 +55,10 @@
 )]
 
 mod address;
+#[expect(dead_code, reason = "the nodes that group rows come next")]
+mod aggregated;
+#[expect(dead_code, reason = "the nodes that group rows come next")]
+mod aggregates;
 mod alert;
 mod arithmetic;
 mod as_text;
@@ -62,16 +66,22 @@ mod asked;
 mod big;
 #[expect(dead_code, reason = "the nodes that group rows come next")]
 mod by_key;
+#[expect(dead_code, reason = "the nodes that group rows come next")]
+mod by_order;
 mod called;
 mod canonical;
 mod cast;
 mod check;
 mod checked;
+#[expect(dead_code, reason = "the nodes that group rows come next")]
+mod chosen;
 mod columns;
 mod compared;
 mod constant;
 mod dates;
 mod demand;
+#[expect(dead_code, reason = "the nodes that group rows come next")]
+mod deviation;
 mod double;
 mod explained;
 mod family;
@@ -84,6 +94,8 @@ mod going;
 #[expect(dead_code, reason = "the nodes that group rows come next")]
 mod grouping;
 mod heights;
+#[expect(dead_code, reason = "the nodes that group rows come next")]
+mod items;
 mod json;
 mod keyed;
 mod leftover;
@@ -125,6 +137,8 @@ mod sized;
 mod source;
 mod spread;
 mod stand;
+#[expect(dead_code, reason = "the nodes that group rows come next")]
+mod standing;
 mod steps;
 mod sums;
 #[expect(dead_code, reason = "the plans, which come next, will use it")]
