@@ -247,6 +247,7 @@ impl<'s> Input<'s> {
         final(out)@.len() == old(out)@.len() + 1,
         final(out)@.drop_last() == old(out)@,
         lexeme_span(final(out)@.last()) == (start as int, end as int),
+        lexeme_kind(final(out)@.last()) == kind,
 )]
 pub fn push_lexeme(out: &mut Vec<Lexeme>, kind: SyntaxKind, start: usize, end: usize) {
     out.push(Lexeme {
@@ -445,6 +446,9 @@ fn bom_len(source: &str) -> usize {
         forall|k: int|
             0 <= k < old(lexemes)@.len() ==> lexeme_span(#[trigger] final(lexemes)@[k])
                 == lexeme_span(old(lexemes)@[k]),
+        forall|k: int|
+            0 <= k < old(lexemes)@.len() ==> lexeme_kind(#[trigger] final(lexemes)@[k]) == (if k
+                == i { kind } else { lexeme_kind(old(lexemes)@[k]) }),
 )]
 pub fn set_kind(lexemes: &mut Vec<Lexeme>, i: usize, kind: SyntaxKind) {
     if let Some(l) = lexemes.get_mut(i) {
@@ -578,6 +582,7 @@ impl<'s> Input<'s> {
         requires
             tiled(lexemes@, source.spec_bytes()),
         ensures
+            tokens_of(r) == tokens_in(source@, lexemes@, grammar.trivia@),
             eof_of(r) == grammar.eof,
             max_depth_of(r) == grammar.max_depth,
     )]
@@ -632,9 +637,24 @@ pub ghost struct Tok {
     pub range: TextRange,
 }
 
+/// `l` as a token of `source`. Trusted: a lexeme is opaque, so its kind is
+/// what [`push_lexeme`] and [`set_kind`] give it, and its text and place are
+/// not modelled.
+pub uninterp spec fn token_in(source: Seq<char>, l: Lexeme) -> Tok;
+
+/// The kind of `l`. Trusted, as [`lexeme_span`].
+pub uninterp spec fn lexeme_kind(l: Lexeme) -> SyntaxKind;
+
+/// The significant tokens of `source`'s `lexemes`: those of no `trivia` kind.
+pub open spec fn tokens_in(source: Seq<char>, lexemes: Seq<Lexeme>, trivia: ISet<u16>) -> Seq<Tok> {
+    lexemes.filter(|l: Lexeme| !trivia.contains(lexeme_kind(l).0)).map_values(
+        |l: Lexeme| Tok { kind: lexeme_kind(l), ..token_in(source, l) },
+    )
+}
+
 /// The significant tokens of `input`, in order. Trusted, with [`eof_of`] and
-/// [`max_depth_of`]: what the parser's accessors read
-/// (docs/internal/proofs.md).
+/// [`max_depth_of`]: what the parser's accessors read, and what
+/// [`Input::new`] makes of the lexemes (docs/internal/proofs.md).
 pub uninterp spec fn tokens_of(input: Input<'_>) -> Seq<Tok>;
 
 /// The kind `input`'s grammar gives the end.

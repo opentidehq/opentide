@@ -102,19 +102,10 @@ impl Tank {
     }
 
     /// One look-up's fuel ([`Fuel::look`]): `false` once it has run out, and
-    /// on every look-up after. `reported`: whether [`Tank::stalled`] has said
-    /// so already.
+    /// on every look-up after.
     #[inline]
     #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        with
-            Ghost(reported): Ghost<bool>
-        requires
-            reported ==> self.stalls(),
-        ensures
-            !r ==> self.stalls(),
-            reported ==> !r,
-    )]
+    #[verus_spec(r => ensures !r ==> self.stalls())]
     pub(crate) fn look(&self) -> bool {
         let (fuel, found) = self.0.get().look();
         self.0.set(fuel);

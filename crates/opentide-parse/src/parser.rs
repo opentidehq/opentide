@@ -4,7 +4,7 @@
 //! Proved (docs/internal/proofs.md): what each call does to the [`Cursor`] a
 //! grammar's proof reads (the tokens, where the parser is, the errors it
 //! recorded), so that a language can prove its parser accepts exactly its
-//! grammar.
+//! grammar, but for a parse that hits a limit, whose errors say so.
 
 use crate::fuel::Tank;
 #[cfg(verus_keep_ghost)]
@@ -479,6 +479,7 @@ impl<'i> Parser<'i> {
             final(self)@.failed(),
             final(self)@.grew(old(self)@),
             final(self)@.advanced(old(self)@),
+            final(self)@.depth == old(self)@.depth,
     )]
     pub fn err_and_bump(&mut self, message: impl Into<String>) {
         let m = self.start();
@@ -497,6 +498,9 @@ impl<'i> Parser<'i> {
             final(self)@.follows(old(self)@),
             final(self)@.failed(),
             final(self)@.grew(old(self)@),
+            final(self)@.depth == old(self)@.depth,
+            final(self)@.advanced(old(self)@) || old(self)@.kind(0) == old(self)@.eof
+                || recovery@.contains(old(self)@.kind(0).0) || final(self)@.cut(),
     )]
     pub fn err_recover(&mut self, message: impl Into<String>, recovery: TokenSet) {
         if self.at_eof() || recovery.contains(self.current()) {
@@ -516,6 +520,9 @@ impl<'i> Parser<'i> {
             final(self)@.follows(old(self)@),
             final(self)@.failed(),
             final(self)@.grew(old(self)@),
+            final(self)@.depth == old(self)@.depth,
+            final(self)@.kind(0) == old(self)@.eof || stop@.contains(final(self)@.kind(0).0)
+                || final(self)@.cut(),
     )]
     pub fn err_until(&mut self, message: impl Into<String>, stop: TokenSet) {
         let m = self.start();
@@ -526,6 +533,7 @@ impl<'i> Parser<'i> {
                 self@.follows(old(self)@),
                 self@.failed(),
                 self@.grew(old(self)@),
+                self@.depth == old(self)@.depth,
             decreases self@.left(),
         ))]
         while !self.at_eof() && !stop.contains(self.current()) {
@@ -680,22 +688,14 @@ impl<'i> Parser<'i> {
             !r ==> self@.stalls,
             self@.halted ==> !r,
     )]
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(
-            clippy::let_and_return,
-            reason = "a call with a ghost argument is a statement"
-        )
-    )]
     fn look(&self) -> bool {
-        proof_with! { Ghost(self.stall_reported) }
-        let found = self.fuel.look();
-        found
+        !self.stall_reported && self.fuel.look()
     }
 
     /// The events, for [`build`](crate::build). A parse that stalled (a
     /// grammar loop that never consumes) is counted in
-    /// [`repairs`](crate::repairs); its diagnostic is in the events.
+    /// [`repairs`](crate::repairs); its diagnostic is in the events, unless a
+    /// limit had stopped the parse before.
     #[verus_spec(r =>
         requires
             self.wf(),
@@ -900,7 +900,8 @@ pub ghost struct Cursor {
     pub halted: bool,
     /// Whether this parse runs out of fuel, now or later: from then on a
     /// look-up answers as at the end of the input. A parse that does ends with
-    /// an [`ErrorKind::Stalled`] ([`Parser::finish`]).
+    /// an [`ErrorKind::Stalled`], or with the [`ErrorKind::TooDeep`] that
+    /// stopped it before ([`Parser::finish`]).
     pub stalls: bool,
 }
 
@@ -965,7 +966,8 @@ impl Cursor {
     }
 
     /// Whether a limit cuts this parse short: its nesting, its nodes or its
-    /// fuel. What it does then says nothing of the grammar.
+    /// fuel. What it does then says nothing of the grammar. When a limit is
+    /// hit is not proved: only that the errors then name one.
     pub open spec fn cut(self) -> bool {
         self.stalls || limited(self.errors)
     }
