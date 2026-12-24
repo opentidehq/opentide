@@ -63,6 +63,9 @@ const CASES: &[Case] = &[
     words("esql", "esql_metadata_id", "FROM a'b | WHERE a == 1"),
     words("esql", "esql_metadata_id", "FROM a, (FROM b | WHERE x == \"a\\\")\") | LIMIT 1"),
     words("esql", "esql_metadata_id", "FROM a, (FROM b /* ) */ | LIMIT 2) | LIMIT 1"),
+    // An escaped quote, or a quote before the closing three, is in the string.
+    words("esql", "esql_metadata_id", "FROM \"a\\\"b\" | WHERE a == 1"),
+    words("esql", "esql_metadata_id", "FROM \"\"\"a\"\"\"\" | WHERE a == 1"),
     exact("esql", "esql_unavailable", "FROM a[METADATA _id]", "FROM a METADATA _id"),
     exact("tide", "esql_metadata_id", "  elastic:\n    type: esql\n    status: PRODUCTION\n    query: 'FROM logs-*'\n", "  elastic:\n    type: esql\n    status: PRODUCTION\n    query: 'FROM logs-* METADATA _id, _version, _index'\n"),
     // A rule's query, with the rest of the file after it.

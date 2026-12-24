@@ -115,7 +115,15 @@ fn source_length(text: &str) -> Option<usize> {
     if text.starts_with('"') {
         let quote = if text.starts_with("\"\"\"") { 3 } else { 1 };
         let body = text.get(quote..)?;
-        return Some(body.find(text.get(..quote)?)? + 2 * quote);
+        let closing = body.find(text.get(..quote)?)?;
+        // The first closing quote may be the string's own text: escaped, or
+        // one more before the closing three. The end is then not known.
+        let unread = if quote == 1 {
+            body.get(..closing)?.contains('\\')
+        } else {
+            body.get(closing + quote..)?.starts_with('"')
+        };
+        return (!unread).then_some(closing + 2 * quote);
     }
     if text.starts_with('(') {
         let mut depth = 0_usize;
