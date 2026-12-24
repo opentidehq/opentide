@@ -396,17 +396,17 @@ pub fn find(search: &Search<'_>) -> Found {
     if orphans.is_empty() {
         return found;
     }
-    // A rule file that does not load, or mistypes its UUID, holds a UUID the
-    // index does not: its rule would look deleted, or without a block it
-    // holds. So does a file deploy does not read.
-    let mut strays = strays::strays(workspace);
-    strays.unread.extend(
-        (index.rules())
-            .filter(|object| deploy_state::canonical(&object.uuid).is_none())
-            // A template's placeholder is no rule's.
-            .filter(|object| strays::mistyped(&object.uuid))
-            .map(|object| object.path.clone()),
-    );
+    // A file that does not load, or that deploy does not read, holds a UUID
+    // the index does not: its rule would look deleted, or without a block it
+    // holds.
+    let strays = strays::strays(workspace, search.env);
+    if let Some(error) = &strays.commit_error {
+        found.warnings.push(format!(
+            "the checked-out commit could not be read, so deploy cannot tell a deleted rule from \
+             one the work tree leaves out: nothing is retired: {error}"
+        ));
+        return found;
+    }
     let enabled = plan::enabled_with(&search.owned.config, &crate::plugins::plugin_ids());
     // A broken link in the rules folder is in both.
     let failed = (index.load_errors.iter()).filter(|error| !strays.unread.contains(&error.path));
@@ -433,11 +433,15 @@ pub fn find(search: &Search<'_>) -> Found {
         return found;
     }
     for orphan in &orphans {
-        if let Some(path) = strays.rules.get(&orphan.uuid) {
+        let left_out = strays.left_out.get(&orphan.uuid);
+        let warning = left_out.map(|path| left_out_warning(&root, orphan, path));
+        let stray = strays.rules.get(&orphan.uuid);
+        let warning = warning.or_else(|| Some(stray_warning(&root, orphan, stray?)));
+        if let Some(warning) = warning {
             let mut left = Found::default();
             retire_orphan(search, (&enabled, change), orphan, &mut left);
             if !left.retirements.is_empty() {
-                found.warnings.push(stray_warning(&root, orphan, path));
+                found.warnings.push(warning);
             }
             continue;
         }
@@ -455,8 +459,9 @@ pub fn find(search: &Search<'_>) -> Found {
 /// it knows of, and the rules of *left* have one that dropped a tenant.
 fn unread_warnings(unread: &str, loaded: bool, gone: usize, left: &[Retirement]) -> Vec<String> {
     let fix = if loaded {
-        "what is named: a broken link, a folder that cannot be listed or is too large, or a \
-         file that does not parse or whose uuid is not a UUID"
+        "what is named: a broken link, a folder that cannot be listed or is too large, a file \
+         that does not parse or whose uuid is not a UUID, or one that is in the commit but \
+         not in the work tree and whose content is not known (check it out)"
     } else {
         "the files (opentide validate shows where)"
     };
@@ -508,6 +513,20 @@ fn stray_warning(root: &Path, orphan: &Orphan, path: &Path) -> String {
         "rule {} ({}) was deployed earlier and is now in {}, which deploy does not read, so it is \
          neither updated nor retired: deploy reads the .yaml and .yml files directly in the rules \
          folder. Move the file back there to deploy the rule, or to retire it with a status that deletes it",
+        orphan.name,
+        orphan.uuid,
+        opentide_workspace::index::shown_path(path, root)
+    )
+}
+
+/// Why *orphan* is neither deployed nor retired: the file at *path* holds it
+/// in the checked-out commit, and is not in the work tree.
+fn left_out_warning(root: &Path, orphan: &Orphan, path: &Path) -> String {
+    format!(
+        "rule {} ({}) was deployed earlier, and the checked-out commit holds its file {}, which \
+         is not in the work tree, so it is neither updated nor retired. If a sparse checkout left \
+         the file out, check it out to deploy the rule; if you deleted the file, commit that to \
+         retire the rule",
         orphan.name,
         orphan.uuid,
         opentide_workspace::index::shown_path(path, root)
