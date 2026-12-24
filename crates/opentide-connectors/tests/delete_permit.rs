@@ -4,7 +4,11 @@
 //! and the constructors that make a clearance or a permit without the facts
 //! are called only where this file says why.
 
-#![expect(clippy::unwrap_used, reason = "a test: a failed read is a failure")]
+#![expect(
+    clippy::string_slice,
+    clippy::unwrap_used,
+    reason = "a test: a failed read, or a cut inside a character, is a failure"
+)]
 
 use std::path::{Path, PathBuf};
 
@@ -54,8 +58,7 @@ fn shipped(file: &Path) -> String {
 fn signature(code: &str, at: usize) -> &str {
     let starts = code[..at].rmatch_indices("fn ").find(|(start, _)| {
         let line = code[..*start].rsplit('\n').next().unwrap_or_default();
-        line.trim_start()
-            .split_whitespace()
+        line.split_whitespace()
             .all(|word| matches!(word, "pub" | "async" | "const") || word.starts_with("pub("))
     });
     let (start, _) = starts.unwrap();
