@@ -1446,17 +1446,27 @@ def file_keys(survivors: Sequence[Mutant], root: Path, cargo: Run) -> dict[str, 
 
 
 def group_by_origin(
-    mutants: Sequence[Mutant], base: str, head: str, repo: str, git: Run, run_gh: Run
+    mutants: Sequence[Mutant],
+    base: str,
+    head: str,
+    repo: str,
+    git: Run,
+    run_gh: Run,
+    bases: Mapping[str, str],
 ) -> list[Group]:
-    """The survivors grouped by the pull request that last wrote their line."""
-    window = set(git("git", "rev-list", f"{base}..{head}").split())
+    """The survivors grouped by the pull request that last wrote their line, since the night's
+    base or, in a carried file, since its own (`bases`)."""
+    windows = {
+        since: set(git("git", "rev-list", f"{since}..{head}").split())
+        for since in {base, *bases.values()}
+    }
     groups: dict[str, Group] = {}
     pulls: dict[str, tuple[str, str]] = {}
     for mutant in mutants:
         blame = git("git", "blame", "--porcelain", "-L", f"{mutant.line},{mutant.line}", head,
                     "--", mutant.file)  # fmt: skip
         commit = blame.split(maxsplit=1)[0] if blame else ""
-        if commit not in window:
+        if commit not in windows[bases.get(mutant.file, base)]:
             key, origin = "window", ("the night's changes", f"{base[:12]}..{head[:12]}")
         elif commit in pulls:
             key, origin = pulls[commit][0], pulls[commit]
@@ -1813,7 +1823,7 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
             f"reported, {len(new)} new."
         )
         if new:
-            groups = group_by_origin(new, base, head, repo, git, run_gh)
+            groups = group_by_origin(new, base, head, repo, git, run_gh, bases)
             if len(new) > MAX_NEW:
                 groups = [Group(title="", reference=window, mutants=new)]
                 lines.append(

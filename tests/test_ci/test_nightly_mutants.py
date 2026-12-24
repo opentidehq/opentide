@@ -1051,11 +1051,17 @@ def test_the_report_files_one_issue_per_pull_request_for_new_survivors_only(
     assert state["pending"] == {"src/lib.rs": night["base"]}
 
 
-def test_a_carried_file_keeps_its_own_base(night: dict[str, Any]) -> None:
-    (night["args"].plan / "bases.json").write_text('{"src/lib.rs": "' + "c" * 40 + '"}', "utf-8")
-    report(night)
-    state = json.loads((night["args"].state_dir / "state.json").read_text(encoding="utf-8"))
-    assert state["pending"] == {"src/lib.rs": "c" * 40}
+def test_a_carried_file_keeps_its_own_base_and_its_survivors_their_pull_requests(
+    night: dict[str, Any],
+) -> None:
+    """The night's base is after #11, whose code an earlier night did not finish."""
+    args = night["args"]
+    (args.plan / "bases.json").write_text(json.dumps({"src/lib.rs": args.base}), "utf-8")
+    args.base = night["git"]("git", "rev-parse", f"{args.head}~1").strip()
+    titles = sorted(issue["title"] for issue in report(night).issues)
+    assert [title.split(" in ")[1] for title in titles] == ["#11's code", "#12's code"]
+    state = json.loads((args.state_dir / "state.json").read_text(encoding="utf-8"))
+    assert state["pending"] == {"src/lib.rs": night["base"]}
 
 
 def test_the_report_measures_each_packages_cost_and_each_shards_time(
