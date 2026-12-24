@@ -14487,21 +14487,23 @@ enum Held {
     OtherDuplicates,
     /// This rule's own record binds it as a tuning (a pull request's copy).
     OwnRecord,
+    /// Another rule's record binds it as a tuning.
+    OtherRecord,
     /// Another rule's shard binds it, but not as a tuning.
     OtherShardNotTuning,
 }
 
 /// A renamed tuning beside a tuning of the new base rule, 43: a shard's
-/// tuning binding names it in any run, and this rule's own record's in the
-/// pull-request run that writes the record, so the two coexist. A run that
-/// persists state reads no record's tuning as its own, so there the record's
-/// holds the name, as do one listed under a record's `duplicates`, which is
-/// no binding, and one bound by a binding that is not a tuning's
-/// (sysdig 1.22, sysdig-1.1 line 591).
+/// tuning binding names it in any run, as does another rule's record's, and
+/// this rule's own record's in the pull-request run that writes the record,
+/// so the two coexist. A run that persists state takes the one its own record
+/// binds, a copy an open change made of this very rename (#4630). One listed
+/// under another rule's `duplicates`, which is no binding, and one bound by a
+/// binding that is not a tuning's hold the name (sysdig-1.1, line 591).
 #[test]
 #[expect(
     clippy::too_many_lines,
-    reason = "four placements of one tuning, in two runs"
+    reason = "five placements of one tuning, in two runs"
 )]
 fn sysdig_a_renamed_tuning_coexists_with_a_bound_tuning_only() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -14514,6 +14516,8 @@ fn sysdig_a_renamed_tuning_coexists_with_a_bound_tuning_only() {
         (Held::OtherDuplicates, false),
         (Held::OwnRecord, true),
         (Held::OwnRecord, false),
+        (Held::OtherRecord, true),
+        (Held::OtherRecord, false),
         (Held::OtherShardNotTuning, false),
     ] {
         let stand = SysdigPolicies::new("Old base", &[]);
@@ -14551,13 +14555,16 @@ fn sysdig_a_renamed_tuning_coexists_with_a_bound_tuning_only() {
                     r#"{{"object_uuid": "{other}", "platforms": {{}}, "changes": {{}}, "duplicates": {{"sysdig": {{"lab": [{tuning}]}}}}, "schema": "inflight.deployment::1.0"}}"#
                 ),
             ),
-            Held::OwnRecord => (
-                ".opentide/inflight/deployment",
-                uuid,
-                format!(
-                    r#"{{"object_uuid": "{uuid}", "platforms": {{"sysdig": {{"lab": {tuning}}}}}, "changes": {{"sysdig": {{"lab": [{{"platform": "github", "number": 41, "url": "https://github.com/acme/rules/pull/41", "version": 1, "recorded_at": "2026-12-21T10:00:00+00:00"}}]}}}}, "schema": "inflight.deployment::1.0"}}"#
-                ),
-            ),
+            Held::OwnRecord | Held::OtherRecord => {
+                let owner = if held == Held::OwnRecord { uuid } else { other };
+                (
+                    ".opentide/inflight/deployment",
+                    owner,
+                    format!(
+                        r#"{{"object_uuid": "{owner}", "platforms": {{"sysdig": {{"lab": {tuning}}}}}, "changes": {{"sysdig": {{"lab": [{{"platform": "github", "number": 41, "url": "https://github.com/acme/rules/pull/41", "version": 1, "recorded_at": "2026-12-21T10:00:00+00:00"}}]}}}}, "schema": "inflight.deployment::1.0"}}"#
+                    ),
+                )
+            }
             Held::OtherShardNotTuning => (
                 ".opentide/states/deployment",
                 other,
@@ -14575,7 +14582,7 @@ fn sysdig_a_renamed_tuning_coexists_with_a_bound_tuning_only() {
         assert_eq!(unusable, Vec::<String>::new());
         assert_eq!(
             bound.iter().any(|binding| binding.tuning),
-            held == Held::OwnRecord,
+            matches!(held, Held::OwnRecord | Held::OtherRecord),
             "{held:?}"
         );
         let events = tempfile::tempdir().unwrap();
@@ -14621,7 +14628,9 @@ fn sysdig_a_renamed_tuning_coexists_with_a_bound_tuning_only() {
             (Held::OtherShard, false, "deployed", vec!["43", "44"]),
             (Held::OtherDuplicates, false, "failed", vec!["42", "43"]),
             (Held::OwnRecord, true, "deployed", vec!["42", "43", "44"]),
-            (Held::OwnRecord, false, "failed", vec!["42", "43"]),
+            (Held::OwnRecord, false, "deployed", vec!["43"]),
+            (Held::OtherRecord, true, "deployed", vec!["42", "43", "44"]),
+            (Held::OtherRecord, false, "deployed", vec!["43", "44"]),
             (Held::OtherShardNotTuning, false, "failed", vec!["42", "43"]),
         ]
     );
@@ -18525,6 +18534,43 @@ fn sysdig_a_tuning_rename_merged_with_an_unreadable_rule_finishes_once_it_reads(
         let (bound, rules) = run.left();
         let only = vec![("43".to_owned(), "New name".to_owned())];
         assert_eq!((bound.as_str(), rules), ("43", only), "{block}");
+    }
+}
+
+/// #4630 (deployment-state 1.49): production renames a rule to the name an open
+/// pull request's copy holds. It takes that copy, a tuning as well as a rule,
+/// instead of failing `sysdig_rule_name_taken` until the pull request closes.
+/// However that ends, production's rule stays and nothing else is left.
+#[test]
+fn sysdig_production_takes_the_copy_an_open_change_made_of_its_rename() {
+    const OPEN: Option<&str> = Some(r#"{"github": {"41": "open"}}"#);
+    const MERGED: Option<&str> = Some(r#"{"github": {"41": "merged"}}"#);
+    let taken = || vec![("43".to_owned(), "New name".to_owned())];
+    for tuning in [false, true] {
+        for end in ["closed", "merged", "renamed", "cleanup"] {
+            let run = SysdigRename::new("00000000-0000-4000-8099-000000000351", tuning);
+            run.pull_request(41, "New name");
+            assert_eq!(run.stand.rules(), ["42", "43"]);
+            run.production("New name", OPEN);
+            assert_eq!(run.left(), ("43".to_owned(), taken()), "{tuning}");
+            // The pull request goes by production's rule from then on.
+            if end != "cleanup" {
+                run.pull_request(41, "New name");
+                assert_eq!(run.left(), ("43".to_owned(), taken()), "{tuning}");
+            }
+            if end == "renamed" {
+                run.pull_request(41, "Third name");
+                assert_eq!(run.stand.rules(), ["43", "44"], "{tuning}");
+            }
+            if end == "merged" {
+                run.production("New name", MERGED);
+            }
+            run.named("New name", "PRODUCTION");
+            let closed = if end == "merged" { vec![] } else { vec![41] };
+            retire_staging(run.ws.path(), closed);
+            assert_eq!(run.left(), ("43".to_owned(), taken()), "{tuning} {end}");
+            assert_eq!(record_of(run.ws.path(), run.uuid), "", "{tuning} {end}");
+        }
     }
 }
 
