@@ -13,6 +13,7 @@ mod tabular;
 #[cfg(test)]
 mod tests;
 
+use self::reserved::Place;
 use crate::lexer::input;
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::{CompletedMarker, Grammar, Marker, Parse, Parser, TokenSet, build};
@@ -297,6 +298,30 @@ impl<'i> P<'i> {
         }
     }
 
+    /// Reports the word at the front when Kusto keeps it for itself at
+    /// `place`. Consumes nothing: the caller reads the name either way.
+    pub(crate) fn refuse_reserved(&mut self, place: Place) {
+        if self.name_at(0)
+            && (self.current() == K::BOOLEAN || reserved::at(place, self.nth_text(0)))
+        {
+            self.keyword_error();
+        }
+    }
+
+    /// Reports the word at the front as a keyword that is no name here.
+    pub(crate) fn keyword_error(&mut self) {
+        if !self.flooding() {
+            let message = reserved::keyword_message(self.nth_text(0));
+            self.0.error_with_advice(message);
+        }
+    }
+
+    /// [`P::expect_name`], reporting a word Kusto keeps for itself there.
+    pub(crate) fn expect_name_at(&mut self, place: Place) -> bool {
+        self.refuse_reserved(place);
+        self.expect_name()
+    }
+
     /// The index, past `n`, of the token after the group that opens at `n`
     /// (`(`, `[` or `{`): `n + 1` for any other token; the end of the input
     /// for a group that never closes.
@@ -452,4 +477,9 @@ impl<'i> P<'i> {
             _ => false,
         }
     }
+}
+
+/// Whether Kusto refuses `name` as the bare name of a `let`.
+pub(crate) fn reserved_let_name(name: &str) -> bool {
+    reserved::at(Place::Listed, name)
 }

@@ -2,7 +2,8 @@
 //! `* / %`, a sign, then a primary with its `.member` and `[index]`.
 //! A chain of `or` (or `and`, `+`, `*`) is one node with all its operands.
 
-use super::{P, reserved, tabular};
+use super::reserved::{self, Place};
+use super::{P, tabular};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::CompletedMarker;
 
@@ -299,8 +300,7 @@ fn primary(p: &mut P<'_>) -> Option<CompletedMarker> {
             } else if !p.1.in_typeof && reserved::in_expressions(p.nth_text(0)) {
                 // `T | project long`: Kusto reads no name there, and reports
                 // the expression missing; the word is left to what follows.
-                let message = reserved::keyword_message(p.nth_text(0));
-                p.error(&message);
+                p.keyword_error();
                 return None;
             } else {
                 name_ref(p)
@@ -325,7 +325,11 @@ fn primary(p: &mut P<'_>) -> Option<CompletedMarker> {
             (K::DOT, _) => {
                 let m = p.precede(lhs);
                 p.bump();
-                p.expect_name();
+                p.expect_name_at(if p.nth(1) == K::L_PAREN {
+                    Place::Called
+                } else {
+                    Place::Read
+                });
                 lhs = p.done(m, K::MEMBER_EXPR);
                 // `a.b(1)`: Kusto reads a call on a member.
                 if p.current() == K::L_PAREN {
@@ -401,6 +405,7 @@ fn argument(p: &mut P<'_>) {
         p.done(m, K::STAR_ARG);
     } else if p.name_at(0) && p.nth(1) == K::EQ {
         let m = p.start();
+        p.refuse_reserved(Place::Declared);
         p.bump_as(K::IDENT);
         p.bump();
         expr(p);

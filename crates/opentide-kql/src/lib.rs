@@ -1783,7 +1783,7 @@ pub enum LetValue {
 }
 
 /// A `let` name that is no plain identifier (`[A-Za-z_][A-Za-z0-9_]*`), or is
-/// a keyword (`where`, `and`, `by`, `null`...): written as it came a name could
+/// a keyword (`where`, `and`, `by`, `null`, `string`...): written as it came a name could
 /// end the statement and carry another (#2799), and a keyword is no name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LetNameError(pub String);
@@ -1812,7 +1812,7 @@ fn kql_name(name: &str) -> Result<&str, LetNameError> {
         }
         _ => false,
     };
-    if plain && !keyword {
+    if plain && !keyword && !parser::reserved_let_name(name) {
         Ok(name)
     } else {
         Err(LetNameError(name.to_owned()))
@@ -4653,9 +4653,10 @@ mod tests {
             lets: vec![("a b".to_owned(), LetValue::Long(1))],
         };
         assert_eq!(compile_kql_query("T", &[other], "t").as_deref(), Ok("T"));
-        // The lexer's keywords are no names; its own names are.
+        // Kusto's keywords are no names (#4812); any other word is.
         for name in [
-            "where", "and", "by", "null", "let", "true", "in", "contains",
+            "where", "and", "by", "null", "let", "true", "in", "contains", "string", "first",
+            "kind",
         ] {
             assert_eq!(
                 compile(name, LetValue::Long(1)),
@@ -4663,7 +4664,7 @@ mod tests {
                 "{name:?}"
             );
         }
-        for name in ["x", "_x", "X_1", "a2b", "Where", "wherex", "string"] {
+        for name in ["x", "_x", "X_1", "a2b", "Where", "wherex", "String"] {
             let out = compile(name, LetValue::Long(-5)).unwrap();
             assert_eq!(out, format!("let {name} = long(-5);\nT\n| where A != 1"));
             assert_eq!(inspect::parse_error_count(&out), 0, "{out}");

@@ -264,6 +264,14 @@ impl<'i> Parser<'i> {
         self.push_error(ErrorKind::Syntax, message.into(), false);
     }
 
+    /// Records an error whose message already says what to write instead, as
+    /// [`Parser::error`] does: the expected set would only blur it
+    /// ([`SyntaxError::says_expected`](crate::SyntaxError)).
+    pub fn error_with_advice(&mut self, message: impl Into<String>) {
+        self.check_stall();
+        self.push_error(ErrorKind::Syntax, message.into(), true);
+    }
+
     /// Records the error "expected *what*" before the current token, as
     /// [`Parser::error`] does, and marks it as one whose message says what
     /// was expected ([`SyntaxError::says_expected`](crate::SyntaxError)).

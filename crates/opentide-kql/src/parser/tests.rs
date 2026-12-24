@@ -165,8 +165,7 @@ fn a_lone_name_in_a_list_is_a_table() {
 #[test]
 fn a_bare_source_keyword_is_an_error() {
     for source in [
-        "range",
-        "range ",
+        "range x",
         "datatable",
         "materialize",
         "T | summarize hint.shuffle",
@@ -266,7 +265,7 @@ fn keywords_that_start_a_clause_need_the_clause() {
         "search in ",
         "search in x",
         "T | mv-expand bagexpansion ",
-        "T | mv-expand kind",
+        "T | mv-expand kind =",
     ] {
         assert!(!errors(source).is_empty(), "{source}");
     }
@@ -356,7 +355,8 @@ fn a_hyphen_keyword_that_starts_an_expression_is_a_subtraction() {
 /// the name an assignment makes, and as a `let` value, `dynamic` and
 /// `toscalar` are no column or table, as the old grammar read them
 /// (`split(a, "b", dynamic -1)` is broken); they still open their literal
-/// and call, and `dynamic` is still a table name elsewhere.
+/// and call. Kusto takes `toscalar` as an assignment's name, and `dynamic` as
+/// no table (#4812).
 #[test]
 fn dynamic_and_toscalar_are_not_columns() {
     for source in [
@@ -368,13 +368,14 @@ fn dynamic_and_toscalar_are_not_columns() {
         "let t = (\ndynamic\n| where a == 1);\nt",
         "let t = dynamic;\nt",
         "let t = toscalar;\nt",
+        "dynamic",
+        "(dynamic | take 1)",
+        "T | join (dynamic | take 1) on a",
     ] {
         assert!(!errors(source).is_empty(), "{source}");
     }
     for source in [
-        "dynamic",
-        "(dynamic | take 1)",
-        "T | join (dynamic | take 1) on a",
+        "T | extend toscalar = 1",
         "let t = dynamic([1]);\nprint t",
         "T | extend x = dynamic([1]), y = toscalar(T | count)",
         "datatable(a: dynamic) [dynamic(1)]",
@@ -1101,7 +1102,7 @@ fn an_error_says_it_expected_when_the_grammar_recorded_it_so() {
         for error in parse(source).errors {
             assert_eq!(
                 error.says_expected,
-                error.message.starts_with("expected"),
+                error.message.starts_with("expected") || error.message.contains("bracket it as"),
                 "{source:?}: {error:?}"
             );
             if error.says_expected {
@@ -1136,5 +1137,126 @@ fn no_grammar_site_words_an_expected_error_itself() {
                 }
             }
         }
+    }
+}
+
+/// Which reserved words are refused as a bare name depends on where the name
+/// stands (#4812). Every verdict here is Kusto.Language 12.4.1's, taken with
+/// each of its keywords in each form.
+#[test]
+fn a_reserved_word_is_refused_by_where_it_stands() {
+    // Each form, and whether Kusto refuses `project`, `where`, `kind`, `true`.
+    const DECLARED: [bool; 4] = [true, false, true, true];
+    const LISTED: [bool; 4] = [true, true, true, true];
+    const READ: [bool; 4] = [true, true, false, true];
+    const COLUMN: [bool; 4] = [true, true, false, false];
+    const SOURCE: [bool; 4] = [false, true, false, false];
+    const VALUE: [bool; 4] = [true, true, true, false];
+    for (form, refused) in [
+        ("T | extend {} = 1", DECLARED),
+        ("T | project {} = 1", DECLARED),
+        ("T | summarize {} = count()", DECLARED),
+        ("T | summarize count() by {} = a", DECLARED),
+        ("T | extend (a, {}) = f()", DECLARED),
+        ("T | extend f(a, {}=1)", DECLARED),
+        ("T | project-rename {} = a", DECLARED),
+        ("T | parse a with * 's' {}", DECLARED),
+        ("T | parse a with * 's' {}:int", DECLARED),
+        ("T | parse-kv a as ({}: int)", DECLARED),
+        ("T | make-series {} = count() on t step 1", DECLARED),
+        ("T | mv-expand {} = a", DECLARED),
+        ("T | mv-apply {} = a on (take 1)", DECLARED),
+        ("T | scan declare ({}: int) with (step s: true;)", DECLARED),
+        ("T | scan with (step {}: true;)", DECLARED),
+        ("print {} = 1", DECLARED),
+        ("datatable({}: int)[1]", DECLARED),
+        ("externaldata({}: int)['http://x']", DECLARED),
+        ("let f = ({}: int) { 1 }; T", DECLARED),
+        ("let f = (x: ({}: int)) { 1 }; T", DECLARED),
+        ("declare query_parameters({}: int); T", DECLARED),
+        ("let {} = 1; T", LISTED),
+        ("T | project-away {}", LISTED),
+        ("T | project-keep a, {}", LISTED),
+        ("T | project-reorder {} asc", LISTED),
+        ("T | as {}", LISTED),
+        ("T | fork {}=(take 1)", LISTED),
+        ("range {} from 1 to 2 step 1", LISTED),
+        ("T | make-graph {} --> b", LISTED),
+        ("T | make-graph a --> b with U on {}", LISTED),
+        ("G | graph-match ({})-[e]->(b) project a", LISTED),
+        ("G | graph-match (a)-[{}]->(b) project a", LISTED),
+        ("T | evaluate {}(a)", LISTED),
+        ("T | invoke {}(a)", LISTED),
+        ("T | extend a.{}(1)", LISTED),
+        ("T | extend a.{}", READ),
+        ("T | union {}", READ),
+        ("union a, {}", READ),
+        ("find in ({}) where a == 1", READ),
+        ("search in ({}) 'x'", READ),
+        ("database('d').{}", READ),
+        ("T | join (U) on $left.{} == $right.a", READ),
+        ("T | partition by {} (take 1)", READ),
+        ("T | facet by {}", READ),
+        ("T | join {} on a", COLUMN),
+        ("T | project-rename a = {}", COLUMN),
+        ("T | mv-expand {}", COLUMN),
+        ("{} | take 1", SOURCE),
+        ("T | where a in (({} | take 1))", SOURCE),
+        ("union withsource={} T", VALUE),
+        ("T | mv-expand with_itemindex={} a", VALUE),
+    ] {
+        for (word, refused) in ["project", "where", "kind", "true"].iter().zip(refused) {
+            let source = form.replace("{}", word);
+            let found = errors(&source);
+            assert_eq!(!found.is_empty(), refused, "{source}: {found:?}");
+        }
+        let source = form.replace("{}", "Name");
+        assert!(
+            errors(&source).is_empty(),
+            "{source}: {:?}",
+            errors(&source)
+        );
+    }
+}
+
+/// The words of one operator, and what Kusto reads in spite of a keyword.
+#[test]
+fn an_operators_own_words_are_names_where_kusto_reads_them() {
+    for (source, valid) in [
+        ("T | scan with (step s: true => project = 1;)", false),
+        ("T | mv-expand limit", false),
+        ("T | mv-expand limit = a", false),
+        ("T | mv-expand a, to = b", false),
+        ("T | mv-apply limit on (take 1)", false),
+        ("T | mv-apply limit = a on (take 1)", true),
+        ("T | mv-apply on = a on (take 1)", true),
+        ("T | mv-apply on on (take 1)", false),
+        ("T | make-series on = count() on t step 1", false),
+        ("T | make-series from = count() on t step 1", false),
+        ("T | facet by with", false),
+        ("T | evaluate guid(a)", false),
+        ("T | invoke long(a)", false),
+        ("T | invoke totable(a)", false),
+        ("T | mv-expand kind.b", true),
+        ("T | mv-expand kind to typeof(string)", true),
+        ("T | serialize kind = 1", true),
+        ("T | serialize b = 2, kind = 1", false),
+        ("T | serialize project = 1", false),
+        ("range | take 1", true),
+        ("let | take 1", true),
+        ("let r = range; r", true),
+        ("range on from 1 to 2 step 1", true),
+        ("union where*", true),
+        ("union true*", false),
+        ("T | project-away where*", true),
+        ("T | project-away kind*", false),
+        ("T | project-away where *", false),
+        ("T | extend ['project'] = 1", true),
+        ("T | sort a", false),
+        ("T | order a desc", false),
+        ("T | sort by a", true),
+    ] {
+        let found = errors(source);
+        assert_eq!(found.is_empty(), valid, "{source}: {found:?}");
     }
 }
