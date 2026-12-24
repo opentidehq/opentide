@@ -4782,6 +4782,106 @@ configurations:
         assert_eq!(exclusion_codes(&validation), []);
     }
 
+    /// exclusions 1.0: the same for the two Lucene dialects.
+    #[test]
+    fn what_lucene_cannot_compile_is_found_where_it_is_written() {
+        for (platform, filter, code, key) in [
+            (
+                "graylog",
+                "match: [{field: src, cidr: 10.0.0.0/8}]",
+                "exclusion_operator_unsupported",
+                "match.0",
+            ),
+            (
+                "graylog",
+                "match: [{field: message, contains: b}]",
+                "exclusion_operator_unsupported",
+                "match.0",
+            ),
+            (
+                "carbon_black_cloud",
+                "match: [{field: netconn_port, is: 1}, {field: device_name, is: b}]",
+                "exclusion_operator_unsupported",
+                "match.1",
+            ),
+            (
+                "graylog",
+                "match: [{field: 'a) OR (b', is: b}]",
+                "exclusion_field",
+                "match.0.field",
+            ),
+            (
+                "carbon_black_cloud",
+                "raw: '| stats'",
+                "exclusion_not_a_filter",
+                "raw",
+            ),
+            ("graylog", "raw: 'a:b) OR (c:d'", "exclusion_query", "raw"),
+        ] {
+            let listed =
+                format!("      - name: a\n        reason: r\n        owner: o\n        {filter}\n");
+            let validation = on_pinned_day(&excluding(platform, &listed));
+            assert_eq!(
+                exclusion_codes(&validation),
+                [(
+                    code,
+                    Severity::Error,
+                    format!("configurations.{platform}.exclusions.0.{key}")
+                )],
+                "{platform} {filter}"
+            );
+        }
+    }
+
+    /// datadog-1.0, "Exclusions": each of `queries` is compiled, and a fault
+    /// is reported once.
+    #[test]
+    fn what_datadog_cannot_compile_is_found_once_across_its_queries() {
+        for (filter, expected) in [
+            (
+                "match: [{field: '@usr.name', is: bob}]",
+                Some(("exclusion_operator_unsupported", "match.0")),
+            ),
+            (
+                "match: [{field: host, cidr: 10.0.0.0/8}]",
+                Some(("exclusion_field", "match.0.field")),
+            ),
+            ("raw: 'service:('", Some(("exclusion_query", "raw"))),
+            (
+                "match: [{field: '@network.client.ip', cidr: 10.0.0.0/8}]",
+                None,
+            ),
+            ("raw: '@usr.name:svc_scanner'", None),
+        ] {
+            let fs = workspace();
+            fs.write(
+                "/ws/.opentide/configurations/platforms/datadog.toml",
+                "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\n",
+            );
+            fs.write(
+                "/ws/objects/rules/a.yaml",
+                format!(
+                    "{}configurations:\n  datadog:\n    status: X\n    queries:\n      \
+                     - query: 'source:a'\n      - query: 'source:b'\n    exclusions:\n      \
+                     - name: a\n        reason: r\n        owner: o\n        {filter}\n",
+                    rule(U1, "A")
+                ),
+            );
+            let validation = on_pinned_day(&fs);
+            let expected: Vec<(&str, Severity, String)> = expected
+                .into_iter()
+                .map(|(code, key)| {
+                    (
+                        code,
+                        Severity::Error,
+                        format!("configurations.datadog.exclusions.0.{key}"),
+                    )
+                })
+                .collect();
+            assert_eq!(exclusion_codes(&validation), expected, "{filter}");
+        }
+    }
+
     /// The `exclusion_query` findings of a Sentinel block whose query is
     /// `query`, by field path and message.
     fn query_faults(

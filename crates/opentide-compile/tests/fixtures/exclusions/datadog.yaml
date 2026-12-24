@@ -1,0 +1,142 @@
+platform: datadog
+base: source:cloudtrail @evt.name:ConsoleLogin
+cases:
+- name: is
+  exclusions:
+  - name: build-agent
+    match:
+    - field: '@usr.name'
+      is: BUILD-01
+  refused: exclusion_operator_unsupported
+- name: is-list
+  exclusions:
+  - name: build-agents
+    match:
+    - field: '@usr.name'
+      is:
+      - BUILD-01
+      - build-02
+  refused: exclusion_operator_unsupported
+- name: is-number
+  exclusions:
+  - name: tls-port
+    match:
+    - field: '@http.status_code'
+      is: 443
+  compiled: (source:cloudtrail @evt.name:ConsoleLogin) -((@http.status_code:443))
+- name: contains
+  exclusions:
+  - name: qualys-agent
+    match:
+    - field: '@http.useragent'
+      contains: Qualys
+  refused: exclusion_operator_unsupported
+- name: starts-with
+  exclusions:
+  - name: service-accounts
+    match:
+    - field: '@usr.name'
+      starts_with: svc_
+  refused: exclusion_operator_unsupported
+- name: ends-with
+  exclusions:
+  - name: lab-hosts
+    match:
+    - field: '@usr.name'
+      ends_with: .lab.example
+  refused: exclusion_operator_unsupported
+- name: cidr
+  exclusions:
+  - name: scanner-range
+    match:
+    - field: '@network.client.ip'
+      cidr: 10.20.0.0/24
+  compiled: (source:cloudtrail @evt.name:ConsoleLogin) -((CIDR(@network.client.ip, 10.20.0.0/24)))
+- name: cidr-list
+  exclusions:
+  - name: scanner-ranges
+    match:
+    - field: '@network.client.ip'
+      cidr:
+      - 10.20.0.0/24
+      - 192.0.2.16/28
+  compiled: (source:cloudtrail @evt.name:ConsoleLogin) -((CIDR(@network.client.ip, 10.20.0.0/24, 192.0.2.16/28)))
+- name: cidr-ipv6
+  exclusions:
+  - name: scanner-v6
+    match:
+    - field: '@network.client.ip'
+      cidr: 2001:db8::/32
+  compiled: (source:cloudtrail @evt.name:ConsoleLogin) -((CIDR(@network.client.ip, 2001:db8::/32)))
+- name: three-conditions
+  exclusions:
+  - name: build-agents-encoded-ps
+    match:
+    - field: '@usr.name'
+      is:
+      - BUILD-01
+      - build-02
+    - field: '@http.useragent'
+      contains: -EncodedCommand
+    - field: '@http.status_code'
+      is: 443
+  refused: exclusion_operator_unsupported
+- name: two-exclusions
+  exclusions:
+  - name: build-agent
+    match:
+    - field: '@usr.name'
+      is: BUILD-01
+  - name: qualys-agent
+    match:
+    - field: '@http.useragent'
+      contains: Qualys
+    - field: '@usr.name'
+      starts_with: scan-
+  refused: exclusion_operator_unsupported
+- name: escaping
+  exclusions:
+  - name: odd-path
+    match:
+    - field: '@http.useragent'
+      is: C:\Tools\"scan" (x64)/a+b.exe
+  refused: exclusion_operator_unsupported
+- name: literal-wildcards
+  exclusions:
+  - name: stars
+    match:
+    - field: '@http.useragent'
+      contains: 50%*?
+  compiled: (source:cloudtrail @evt.name:ConsoleLogin) -((@http.useragent:*50\%\*\?*))
+- name: field-not-a-name
+  exclusions:
+  - name: injected
+    match:
+    - field: '@usr.name) or (1==1'
+      is: x
+  refused: exclusion_field
+- name: letterless
+  exclusions:
+  - name: pool
+    match:
+    - field: '@network.client.ip'
+      starts_with: 10.20.
+  - name: account
+    match:
+    - field: '@usr.account_id'
+      is:
+      - '123456789012'
+      - '210987654321'
+  compiled: (source:cloudtrail @evt.name:ConsoleLogin) -((@network.client.ip:10.20.*) OR ((@usr.account_id:"123456789012" OR @usr.account_id:"210987654321")))
+- name: cidr-on-a-tag
+  exclusions:
+  - name: t
+    match:
+    - field: host
+      cidr: 10.0.0.0/8
+  refused: exclusion_field
+- name: raw
+  exclusions:
+  - name: scanner
+    raw: '@usr.name:svc_scanner'
+  compiled: (source:cloudtrail @evt.name:ConsoleLogin) -((@usr.name:svc_scanner))

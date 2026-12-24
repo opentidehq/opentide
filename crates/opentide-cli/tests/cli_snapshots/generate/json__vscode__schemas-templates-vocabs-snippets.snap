@@ -3297,6 +3297,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: netconn_port
+            #is: 443
 
     #query: |
       #...
@@ -3517,6 +3527,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: source
+            #is: scanner-01
 
     #query: |
       #...
@@ -3650,6 +3670,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: "@network.client.ip"
+            #cidr: 10.20.0.0/24
     #queries:
       #- query: |
           #...
@@ -4182,6 +4212,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: netconn_port
+            #is: 443
 
     #query: |
       #...
@@ -4402,6 +4442,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: source
+            #is: scanner-01
 
     #query: |
       #...
@@ -4535,6 +4585,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: "@network.client.ip"
+            #cidr: 10.20.0.0/24
     #queries:
       #- query: |
           #...
@@ -5304,6 +5364,16 @@ threat:
             "      #- ",
             "    #contributors:",
             "      #- ",
+            "    #exclusions:",
+            "      #- name: vulnerability-scanner",
+            "        #reason: Sign-ins of the authorised scanner are expected.",
+            "        #owner: detection-engineering",
+            "        #expires: 2027-01-31",
+            "        #tenants:",
+            "          #- tenant-name",
+            "        #match:",
+            "          #- field: netconn_port",
+            "            #is: 443",
             "",
             "    #query: |",
             "      #...",
@@ -5524,6 +5594,16 @@ threat:
             "      #- ",
             "    #contributors:",
             "      #- ",
+            "    #exclusions:",
+            "      #- name: vulnerability-scanner",
+            "        #reason: Sign-ins of the authorised scanner are expected.",
+            "        #owner: detection-engineering",
+            "        #expires: 2027-01-31",
+            "        #tenants:",
+            "          #- tenant-name",
+            "        #match:",
+            "          #- field: source",
+            "            #is: scanner-01",
             "",
             "    #query: |",
             "      #...",
@@ -5657,6 +5737,16 @@ threat:
             "      #- ",
             "    #contributors:",
             "      #- ",
+            "    #exclusions:",
+            "      #- name: vulnerability-scanner",
+            "        #reason: Sign-ins of the authorised scanner are expected.",
+            "        #owner: detection-engineering",
+            "        #expires: 2027-01-31",
+            "        #tenants:",
+            "          #- tenant-name",
+            "        #match:",
+            "          #- field: \"@network.client.ip\"",
+            "            #cidr: 10.20.0.0/24",
             "    #queries:",
             "      #- query: |",
             "          #...",

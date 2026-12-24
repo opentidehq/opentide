@@ -129,7 +129,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "exclusions.list",
             "exclusions.explain",
         ],
-        157,
+        160,
     ),
     // Offline, and against tenants served from cassettes.
     // The commands that read a tenant: `query`, `validate query --live` and
@@ -291,8 +291,8 @@ fn a_date_the_inputs_hold_is_not_the_clock() {
 #[test]
 fn the_git_version_keeps_the_vendors_suffix() {
     assert_eq!(
-        snapshot::git_version_in("git version 2.54.0 (Apple Git-157)\n").as_deref(),
-        Some("2.54.0 (Apple Git-157)")
+        snapshot::git_version_in("git version 2.54.0 (Apple Git-160)\n").as_deref(),
+        Some("2.54.0 (Apple Git-160)")
     );
     assert_eq!(
         snapshot::git_version_in("git version 2.43.0\n").as_deref(),

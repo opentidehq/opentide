@@ -378,6 +378,24 @@ source = "tests/golden/fixtures/deploy-tenants"
 about = "`deploy-tenants` whose Splunk rule to create holds two exclusions that apply, one by name and one by network (splunk-1.0, \"Exclusions\")"
 edits = [{ path = "objects/rules/splunk-a-create.yaml", find = "        cron: \"0 * * * *\"\n", replace = "        cron: \"0 * * * *\"\n    exclusions:\n      - name: lab-scanner\n        reason: The vulnerability scanner\n        owner: soc\n        match: [{field: dest, is: scanner.lab}]\n      - name: scan-network\n        reason: The scan network\n        owner: soc\n        match: [{field: src_ip, cidr: 10.20.0.0/24}, {field: user, starts_with: svc_}]\n" }]
 
+[fixtures.deploy-exclusions-carbon-black]
+kind = "dir"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` whose Carbon Black Cloud rule holds two exclusions that apply, a number and a network, the two it can compare (carbon-black-cloud-1.0, \"Exclusions\")"
+edits = [{ path = "objects/rules/carbon-black-a-retire.yaml", find = "    status: REMOVED\n    query: process_name:cmd.exe\n", replace = "    status: PRODUCTION\n    query: process_name:cmd.exe\n    exclusions:\n      - name: tls-port\n        reason: The proxy\n        owner: soc\n        match: [{field: netconn_port, is: 443}]\n      - name: scan-network\n        reason: The scan network\n        owner: soc\n        match: [{field: netconn_ipv4, cidr: 10.20.0.0/24}]\n" }]
+
+[fixtures.deploy-exclusions-graylog]
+kind = "dir"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` with a Graylog tenant and rule, whose exclusion is a string Graylog compares with case (graylog-1.0, \"Exclusions\")"
+edits = [{ path = ".opentide/configurations/platforms/graylog.toml", find = "", replace = "[platform]\nenabled = true\nname = \"Graylog\"\ndescription = \"Graylog event definitions.\"\n\n[[tenants]]\nname = \"lab\"\ndescription = \"Lab Graylog\"\nstrategies = [\"RELEASE\"]\n[tenants.setup]\nurl = \"https://graylog.example.com\"\ntoken = \"$GRAYLOG_TOKEN\"\n" }, { path = "objects/rules/graylog-a-create.yaml", find = "", replace = "name: Graylog create rule\nmetadata:\n  uuid: 00000000-0000-4000-8047-0000000000f1\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: A rule whose exclusion compiles into the event definition's query.\nresponse:\n  alert_severity: High\nconfigurations:\n  graylog:\n    status: PRODUCTION\n    query: process_name:powershell.exe\n    exclusions:\n      - name: build-agents\n        reason: The build agents\n        owner: soc\n        match: [{field: source, starts_with: build-}]\n" }]
+
+[fixtures.deploy-exclusions-datadog]
+kind = "dir"
+source = "tests/golden/fixtures/deploy-bodies"
+about = "`deploy-bodies` whose first Datadog rule holds two exclusions that apply, a network and a number (datadog-1.0, \"Exclusions\")"
+edits = [{ path = "objects/rules/datadog-a-differs.yaml", find = "      - condition: a > 5\n        notify: [soc]\n", replace = "      - condition: a > 5\n        notify: [soc]\n    exclusions:\n      - name: scan-network\n        reason: The scan network\n        owner: soc\n        match: [{field: \"@network.client.ip\", cidr: 10.20.0.0/24}]\n      - name: health-checks\n        reason: The health checks\n        owner: soc\n        match: [{field: \"@http.status_code\", is: 204}]\n" }]
+
 [fixtures.deploy-exclusions-released]
 kind = "dir"
 source = "tests/golden/fixtures/deploy-tenants"
@@ -2964,6 +2982,24 @@ command = "deploy"
 variant = "dry-run-exclusions-splunk"
 args = ["deploy", "--dry-run", "--platform", "splunk", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-000000000041"]
 fixtures = ["deploy-exclusions-splunk"]
+
+[[case]]
+command = "deploy"
+variant = "dry-run-exclusions-carbon-black"
+args = ["deploy", "--dry-run", "--platform", "carbon_black_cloud", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-000000000061"]
+fixtures = ["deploy-exclusions-carbon-black"]
+
+[[case]]
+command = "deploy"
+variant = "dry-run-exclusions-graylog"
+args = ["deploy", "--dry-run", "--platform", "graylog", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-0000000000f1"]
+fixtures = ["deploy-exclusions-graylog"]
+
+[[case]]
+command = "deploy"
+variant = "dry-run-exclusions-datadog"
+args = ["deploy", "--dry-run", "--platform", "datadog", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8051-000000000001"]
+fixtures = ["deploy-exclusions-datadog"]
 
 [[case]]
 command = "deploy"

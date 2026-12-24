@@ -1,0 +1,129 @@
+platform: graylog
+base: process_command_line:/.*[eE][nN][cC].*/ AND _exists_:destination_port
+cases:
+- name: is
+  exclusions:
+  - name: build-agent
+    match:
+    - field: source
+      is: BUILD-01
+  compiled: (process_command_line:/.*[eE][nN][cC].*/ AND _exists_:destination_port) AND NOT ((source:/[bB][uU][iI][lL][dD]\-01/))
+- name: is-list
+  exclusions:
+  - name: build-agents
+    match:
+    - field: source
+      is:
+      - BUILD-01
+      - build-02
+  compiled: (process_command_line:/.*[eE][nN][cC].*/ AND _exists_:destination_port) AND NOT (((source:/[bB][uU][iI][lL][dD]\-01/ OR source:/[bB][uU][iI][lL][dD]\-02/)))
+- name: is-number
+  exclusions:
+  - name: tls-port
+    match:
+    - field: destination_port
+      is: 443
+  compiled: (process_command_line:/.*[eE][nN][cC].*/ AND _exists_:destination_port) AND NOT ((destination_port:443))
+- name: contains
+  exclusions:
+  - name: qualys-agent
+    match:
+    - field: process_path
+      contains: Qualys
+  compiled: (process_command_line:/.*[eE][nN][cC].*/ AND _exists_:destination_port) AND NOT ((process_path:/.*[qQ][uU][aA][lL][yY][sS].*/))
+- name: starts-with
+  exclusions:
+  - name: service-accounts
+    match:
+    - field: source
+      starts_with: svc_
+  compiled: (process_command_line:/.*[eE][nN][cC].*/ AND _exists_:destination_port) AND NOT ((source:/[sS][vV][cC]_.*/))
+- name: ends-with
+  exclusions:
+  - name: lab-hosts
+    match:
+    - field: source
+      ends_with: .lab.example
+  compiled: (process_command_line:/.*[eE][nN][cC].*/ AND _exists_:destination_port) AND NOT ((source:/.*\.[lL][aA][bB]\.[eE][xX][aA][mM][pP][lL][eE]/))
+- name: cidr
+  exclusions:
+  - name: scanner-range
+    match:
+    - field: source_ip
+      cidr: 10.20.0.0/24
+  refused: exclusion_operator_unsupported
+- name: cidr-list
+  exclusions:
+  - name: scanner-ranges
+    match:
+    - field: source_ip
+      cidr:
+      - 10.20.0.0/24
+      - 192.0.2.16/28
+  refused: exclusion_operator_unsupported
+- name: cidr-ipv6
+  exclusions:
+  - name: scanner-v6
+    match:
+    - field: source_ip
+      cidr: 2001:db8::/32
+  refused: exclusion_operator_unsupported
+- name: three-conditions
+  exclusions:
+  - name: build-agents-encoded-ps
+    match:
+    - field: source
+      is:
+      - BUILD-01
+      - build-02
+    - field: process_path
+      contains: -EncodedCommand
+    - field: destination_port
+      is: 443
+  compiled: (process_command_line:/.*[eE][nN][cC].*/ AND _exists_:destination_port) AND NOT (((source:/[bB][uU][iI][lL][dD]\-01/ OR source:/[bB][uU][iI][lL][dD]\-02/) AND process_path:/.*\-[eE][nN][cC][oO][dD][eE][dD][cC][oO][mM][mM][aA][nN][dD].*/ AND destination_port:443))
+- name: two-exclusions
+  exclusions:
+  - name: build-agent
+    match:
+    - field: source
+      is: BUILD-01
+  - name: qualys-agent
+    match:
+    - field: process_path
+      contains: Qualys
+    - field: source
+      starts_with: scan-
+  compiled: (process_command_line:/.*[eE][nN][cC].*/ AND _exists_:destination_port) AND NOT ((source:/[bB][uU][iI][lL][dD]\-01/) OR (process_path:/.*[qQ][uU][aA][lL][yY][sS].*/ AND source:/[sS][cC][aA][nN]\-.*/))
+- name: escaping
+  exclusions:
+  - name: odd-path
+    match:
+    - field: process_path
+      is: C:\Tools\"scan" (x64)/a+b.exe
+  compiled: (process_command_line:/.*[eE][nN][cC].*/ AND _exists_:destination_port) AND NOT ((process_path:/[cC]:\\[tT][oO][oO][lL][sS]\\\"[sS][cC][aA][nN]\" \([xX]64\)\/[aA]\+[bB]\.[eE][xX][eE]/))
+- name: literal-wildcards
+  exclusions:
+  - name: stars
+    match:
+    - field: process_path
+      contains: 50%*?
+  compiled: (process_command_line:/.*[eE][nN][cC].*/ AND _exists_:destination_port) AND NOT ((process_path:/.*50%\*\?.*/))
+- name: field-not-a-name
+  exclusions:
+  - name: injected
+    match:
+    - field: source) or (1==1
+      is: x
+  refused: exclusion_field
+- name: analysed-field
+  exclusions:
+  - name: qualys
+    match:
+    - field: message
+      contains: Qualys
+  refused: exclusion_operator_unsupported
+- name: raw
+  exclusions:
+  - name: scanner-range
+    raw: source_ip:[10.20.0.0 TO 10.20.0.255]
+  compiled: (process_command_line:/.*[eE][nN][cC].*/ AND _exists_:destination_port) AND NOT ((source_ip:[10.20.0.0 TO 10.20.0.255]))

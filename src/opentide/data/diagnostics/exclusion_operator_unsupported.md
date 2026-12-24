@@ -4,7 +4,12 @@ An exclusion has an operator, a value or a `raw` that its platform cannot compil
 
 Severity: error. Reported by `opentide validate` (check `schema`), and by a deploy for the rule on that tenant.
 
-opentide never compiles a filter that excludes more or less than the entry says. Splunk takes `cidr` for IPv4 networks only, and no value with `*` or a backtick: `search` cannot escape them.
+opentide never compiles a filter that excludes more or less than the entry says. | Platform | Refused |
+|---|---|
+| Splunk | an IPv6 `cidr`; a value with `*` or a backtick, which `search` cannot escape |
+| Graylog | `cidr`; the analysed fields `message` and `full_message`; a value whose regular expression is longer than 1,000 characters |
+| Carbon Black Cloud | every string comparison (`is` with text, `contains`, `starts_with`, `ends_with`); an IPv6 `cidr` |
+| Datadog | a string that has a letter: attributes compare case-sensitively |
 
 ## Example
 

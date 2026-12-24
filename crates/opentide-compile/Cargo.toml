@@ -115,6 +115,9 @@ name = "modifiers"
 harness = false
 
 [dev-dependencies]
+# The exclusion goldens pass their language's check.
+opentide-lucene.workspace = true
+opentide-datadog.workspace = true
 # The pages' escapers, held against a Markdown parser (#2800-#2802).
 proptest.workspace = true
 pulldown-cmark.workspace = true

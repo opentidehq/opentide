@@ -607,7 +607,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["lucene"],
             query_file_suffixes: &["lucene"],
             backtest: BacktestSupport::Available(Fidelity::Estimated),
-            exclusions: ExclusionSupport::Pending(ExclusionMode::Inline),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
         Platform {
             id: "elastic",
@@ -691,7 +691,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["lucene"],
             query_file_suffixes: &["lucene"],
             backtest: BacktestSupport::Available(Fidelity::Replayed),
-            exclusions: ExclusionSupport::Pending(ExclusionMode::Inline),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
         Platform {
             id: "exabeam",
@@ -773,7 +773,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["datadog"],
             query_file_suffixes: &["datadog"],
             backtest: BacktestSupport::Available(Fidelity::Estimated),
-            exclusions: ExclusionSupport::Pending(ExclusionMode::Inline),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
     ]
 }

@@ -721,6 +721,15 @@ pub(crate) fn field_fault(platform: &str, condition: &Condition) -> Option<Strin
     let (language, name) = match platform {
         _ if is_kql(platform) => ("a KQL", is_kql_field(field)),
         "splunk" => ("an SPL", is_spl_field(field)),
+        "graylog" | "carbon_black_cloud" => ("a Lucene", is_lucene_field(field)),
+        "datadog" => {
+            if matches!(condition.operator, Operator::Cidr(_)) && !field.starts_with('@') {
+                return Some(format!(
+                    "{field:?} is not an @attribute, which `cidr` needs"
+                ));
+            }
+            ("a Datadog", is_datadog_field(field))
+        }
         _ => return None,
     };
     (!name).then(|| format!("{field:?} is not {language} field"))
@@ -732,6 +741,26 @@ fn is_spl_field(field: &str) -> bool {
         && field.split("{}").all(|part| {
             part.chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':'))
+        })
+}
+
+/// `[A-Za-z_][\w.@-]*`.
+fn is_lucene_field(field: &str) -> bool {
+    starts_as_a_name(field)
+        && field
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '@' | '-'))
+}
+
+/// `@?[A-Za-z_][\w-]*(\.[\w-]+)*`: a tag, or an `@` attribute.
+fn is_datadog_field(field: &str) -> bool {
+    let name = field.strip_prefix('@').unwrap_or(field);
+    starts_as_a_name(name)
+        && name.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
         })
 }
 

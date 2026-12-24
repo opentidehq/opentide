@@ -395,3 +395,55 @@ fn splunk_shows_its_search_and_refuses_on_the_condition() {
         ["index=main\n| search NOT ((dest=\"a\"))", "", "index=main"]
     );
 }
+
+/// Datadog's variants hold each of the block's queries with the entries, one
+/// after another, and a fault is published once.
+#[test]
+fn datadog_shows_every_query_with_its_entries() {
+    let entries = format!(
+        "    exclusions:\n{}{}",
+        entry(
+            "fine",
+            "alpha",
+            "match: [{field: '@http.status_code', is: 204}]"
+        ),
+        entry("broken", "beta", "match: [{field: '@usr.name', is: bob}]"),
+    );
+    let text = format!(
+        "name: A\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\nconfigurations:\n  \
+         datadog:\n    status: PRODUCTION\n    queries:\n      - query: 'source:a'\n      \
+         - query: 'source:b'\n{entries}"
+    );
+    let fixture = Fixture::new("datadog", &text);
+    std::fs::write(
+        fixture
+            .root
+            .join(".opentide/configurations/platforms/datadog.toml"),
+        TENANTS,
+    )
+    .unwrap();
+    let mut lsp = fixture.start();
+    let published = open(&mut lsp, &fixture.rule(), "opentide-yaml", &text);
+    let found = exclusion(&published);
+    assert_eq!(found.len(), 1, "{published:?}");
+    assert_eq!(found[0]["code"], "exclusion_operator_unsupported");
+    assert_eq!(found[0]["range"]["start"]["line"], line_of(&text, "bob"));
+    let answer = lsp.request(
+        "opentide/compiledExclusions",
+        json!({ "uri": file_uri(&fixture.rule()), "platform": "datadog" }),
+    );
+    let compiled: Vec<&str> = answer["result"]["variants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|variant| variant["compiled"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        compiled,
+        [
+            "(source:a) -((@http.status_code:204))\n(source:b) -((@http.status_code:204))",
+            "",
+            "source:a\nsource:b"
+        ]
+    );
+}

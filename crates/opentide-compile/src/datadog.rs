@@ -28,6 +28,7 @@ use opentide_schema::objects::platform::datadog::{
     DatadogMethod, DatadogQuery, DatadogStep, anomaly_learning_hours, bucket_seconds, days,
     default_query_name, tag_problem, window_seconds,
 };
+use opentide_schema::platforms::PlatformId;
 use opentide_schema::vocab::technique;
 use opentide_workspace::FileSystem;
 use serde::Serialize;
@@ -1358,7 +1359,45 @@ pub fn compile_body_with(
         "tags".into(),
         tags(cx, rule, &block, strategy, tenant)?.into(),
     );
+    exclude(cx, rule, strategy, tenant, &mut body)?;
     Ok(Json::Object(body))
+}
+
+/// The block's exclusions, in every query of `body`: `queries`, or a
+/// third-party rule's `rootQueries`. A rule to delete is not sent, so no
+/// entry holds it back.
+fn exclude(
+    cx: &Context<'_>,
+    rule: &Rule,
+    strategy: StatusStrategy,
+    tenant: Option<&Tenant>,
+    body: &mut Object,
+) -> Result<(), CompileError> {
+    if strategy == StatusStrategy::Deletion {
+        return Ok(());
+    }
+    let tenant = tenant.map(deploy::tenant_name).unwrap_or_default();
+    let compiled = |query: &mut Json| -> Result<(), CompileError> {
+        let Json::Object(fields) = query else {
+            return Ok(());
+        };
+        let Some(Json::Str(text)) = fields.get_mut("query") else {
+            return Ok(());
+        };
+        *text = crate::exclusions::compile_block(cx, rule, text, PlatformId::Datadog, tenant)
+            .map_err(|findings| crate::exclusions::refused(DISPLAY, PLATFORM, &findings))?;
+        Ok(())
+    };
+    if let Some(Json::Array(queries)) = body.get_mut("queries") {
+        queries.iter_mut().try_for_each(compiled)?;
+    }
+    if let Some(Json::Object(options)) = body.get_mut("options")
+        && let Some(Json::Object(third_party)) = options.get_mut("thirdPartyRuleOptions")
+        && let Some(Json::Array(queries)) = third_party.get_mut("rootQueries")
+    {
+        queries.iter_mut().try_for_each(compiled)?;
+    }
+    Ok(())
 }
 
 /// What `rule` deploys under `strategy` on `tenant`.

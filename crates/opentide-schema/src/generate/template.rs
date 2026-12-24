@@ -41,6 +41,9 @@ const EXCLUSION_EXAMPLE: &[&str] = &[
 fn example_condition(platform: &str) -> [&'static str; 2] {
     match platform {
         "splunk" => ["- field: user", "  is: svc-scanner"],
+        "graylog" => ["- field: source", "  is: scanner-01"],
+        "carbon_black_cloud" => ["- field: netconn_port", "  is: 443"],
+        "datadog" => ["- field: \"@network.client.ip\"", "  cidr: 10.20.0.0/24"],
         _ => ["- field: AccountName", "  is: svc-scanner"],
     }
 }

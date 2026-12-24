@@ -123,6 +123,9 @@ pub const FIXTURES: &[&str] = &[
     "deploy-exclusions-push",
     "deploy-exclusions-unsupported",
     "deploy-exclusions-splunk",
+    "deploy-exclusions-carbon-black",
+    "deploy-exclusions-graylog",
+    "deploy-exclusions-datadog",
     "tide-corpus-harfanglab-sigma",
     "tide-corpus-lint-code-note",
     "tide-corpus-lint-unknown-code",
@@ -279,6 +282,10 @@ pub fn fixture(name: &str, ws: &Path) {
             copy_tree(&repo().join("tests/golden/fixtures/backtest-plan"), ws);
             apply_edits(name, ws);
         }
+        "deploy-exclusions-datadog" => {
+            fixture("deploy-bodies", ws);
+            apply_edits(name, ws);
+        }
         "deploy-bodies-bad-config" => {
             copy_tree(&repo().join("tests/golden/fixtures/deploy-bodies"), ws);
             apply_edits(name, ws);
@@ -371,6 +378,8 @@ fn fixture_edited(name: &str, ws: &Path) {
         | "deploy-exclusions-file"
         | "deploy-exclusions-unsupported"
         | "deploy-exclusions-splunk"
+        | "deploy-exclusions-carbon-black"
+        | "deploy-exclusions-graylog"
         | "deploy-sysdig-renamed"
         | "drift-not-compiled" => {
             fixture("deploy-tenants", ws);

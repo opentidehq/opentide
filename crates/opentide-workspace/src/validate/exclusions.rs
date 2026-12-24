@@ -582,10 +582,13 @@ pub fn compiled_block(
     }
     let name = platform.as_str();
     let block = Json::from_node(root.get("configurations")?.get(name)?);
-    let base = instead
-        .query
-        .or_else(|| block.get("query").and_then(Json::as_str))?
-        .to_owned();
+    let bases = instead.query.map_or_else(
+        || block_queries(&block, platform),
+        |query| vec![query.to_owned()],
+    );
+    if bases.is_empty() {
+        return None;
+    }
     let written = block.get("exclusions").filter(|written| !written.is_null());
     let node = written.map(crate::json_node::json_node).transpose().ok()?;
     let entries = match &node {
@@ -615,16 +618,61 @@ pub fn compiled_block(
         },
         |tenant| vec![tenant.to_owned()],
     );
-    let variants = compiler::variants(&base, &own, &shared, platform, &tenants, context.today);
+    let variants = bases
+        .iter()
+        .map(|base| compiler::variants(base, &own, &shared, platform, &tenants, context.today))
+        .reduce(joined)?;
     Some(CompiledBlock {
-        base,
+        base: bases.join("\n"),
         entries,
         variants,
         query_line: super::nearest_key_line(
             Some(root),
-            &["configurations", name, "query"].map(str::to_owned),
+            &["configurations", name, query_key(platform)].map(str::to_owned),
         ),
     })
+}
+
+/// The key a `platform` block writes its query, or queries, at.
+fn query_key(platform: PlatformId) -> &'static str {
+    if platform == PlatformId::Datadog {
+        "queries"
+    } else {
+        "query"
+    }
+}
+
+/// The queries of a `platform` block that its entries are compiled into.
+fn block_queries(block: &Json, platform: PlatformId) -> Vec<String> {
+    let text = |holder: &Json| {
+        holder
+            .get("query")
+            .and_then(Json::as_str)
+            .map(str::to_owned)
+    };
+    match block.get(query_key(platform)) {
+        Some(Json::Array(queries)) => queries.iter().filter_map(text).collect(),
+        _ => text(block).into_iter().collect(),
+    }
+}
+
+/// The variants of two queries of one block as one: the tenants and entries
+/// are the same, the texts follow one another, and a fault of both is kept
+/// once.
+fn joined(mut all: Vec<Variant>, next: Vec<Variant>) -> Vec<Variant> {
+    for (variant, other) in all.iter_mut().zip(next) {
+        if variant.compiled.is_empty() || other.compiled.is_empty() {
+            variant.compiled.clear();
+        } else {
+            variant.compiled = format!("{}\n{}", variant.compiled, other.compiled);
+        }
+        for fault in other.faults {
+            if !variant.faults.contains(&fault) {
+                variant.faults.push(fault);
+            }
+        }
+    }
+    all
 }
 
 /// What only a compiled query shows of an entry.
@@ -681,7 +729,9 @@ fn query_faults(block: &CompiledBlock, platform: &str, written: Option<&Json>) -
                     }
                 }
                 Culprit::Together if own(variant) => field_path.push("exclusions".to_owned()),
-                Culprit::Workspace(_) | Culprit::Together => field_path.push("query".to_owned()),
+                Culprit::Workspace(_) | Culprit::Together => {
+                    field_path.push(query_key_of(platform).to_owned());
+                }
             }
             faults
                 .entry((field_path.clone(), fault.finding.message.clone()))
@@ -697,6 +747,11 @@ fn query_faults(block: &CompiledBlock, platform: &str, written: Option<&Json>) -
         }
     }
     faults.into_values().collect()
+}
+
+/// [`query_key`] of the platform named `platform`.
+fn query_key_of(platform: &str) -> &'static str {
+    PlatformId::parse(platform).map_or("query", query_key)
 }
 
 /// The key of entry `index` a finding about its filter is on: `match`, or

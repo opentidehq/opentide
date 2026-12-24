@@ -23,7 +23,9 @@ use opentide_schema::platforms::{self, ExclusionSupport, PlatformId};
 
 use crate::validate::exclusions::{let_faults, let_literal};
 
+mod datadog;
 mod kql;
+mod lucene;
 mod spl;
 
 /// What is wrong with a block's exclusions for one tenant.
@@ -460,6 +462,8 @@ impl Refusal {
 enum Language {
     Kql(PlatformId),
     Spl,
+    Lucene(PlatformId),
+    Datadog,
 }
 
 impl Language {
@@ -468,6 +472,8 @@ impl Language {
         match platform {
             PlatformId::Sentinel | PlatformId::MicrosoftDefender => Some(Self::Kql(platform)),
             PlatformId::Splunk => Some(Self::Spl),
+            PlatformId::Graylog | PlatformId::CarbonBlackCloud => Some(Self::Lucene(platform)),
+            PlatformId::Datadog => Some(Self::Datadog),
             _ => None,
         }
     }
@@ -476,6 +482,8 @@ impl Language {
         match self {
             Self::Kql(_) => "KQL",
             Self::Spl => "SPL",
+            Self::Lucene(_) => "Lucene",
+            Self::Datadog => "Datadog search",
         }
     }
 
@@ -490,7 +498,7 @@ impl Language {
                 .collect::<Result<Vec<_>, _>>()?;
             let and = match self {
                 Self::Kql(_) => " and ",
-                Self::Spl => " AND ",
+                Self::Spl | Self::Lucene(_) | Self::Datadog => " AND ",
             };
             return Ok(Some(Term::Matched(format!("({})", written.join(and)))));
         }
@@ -501,6 +509,8 @@ impl Language {
         match self {
             Self::Kql(_) => Ok(kql::predicate(condition)),
             Self::Spl => spl::predicate(condition),
+            Self::Lucene(platform) => lucene::predicate(platform, condition),
+            Self::Datadog => datadog::predicate(condition),
         }
     }
 
@@ -509,6 +519,8 @@ impl Language {
         match self {
             Self::Kql(_) => kql::assemble(base, lets, terms),
             Self::Spl => spl::assemble(base, terms),
+            Self::Lucene(_) => lucene::assemble(base, terms),
+            Self::Datadog => datadog::assemble(base, terms),
         }
     }
 
@@ -519,6 +531,8 @@ impl Language {
                 filters::filter_fault(raw).map(|fault| (codes::EXCLUSION_NOT_A_FILTER, fault))
             }
             Self::Spl => spl::raw_fault(raw),
+            Self::Lucene(_) => lucene::raw_fault(raw),
+            Self::Datadog => datadog::raw_fault(raw),
         }
     }
 
@@ -527,6 +541,8 @@ impl Language {
         match self {
             Self::Kql(platform) => kql::errors(query, platform),
             Self::Spl => spl::errors(query),
+            Self::Lucene(platform) => lucene::errors(query, platform),
+            Self::Datadog => datadog::errors(query),
         }
     }
 }
@@ -550,6 +566,40 @@ fn stages(query: &mut String, head: &str, or: &str, terms: &[Term<'_>]) {
             query.push_str(raw.trim());
         }
     }
+}
+
+/// The query of an expression language: `(<base>) {negation}(E1) OR (E2))`,
+/// a `raw` one more bracketed term.
+fn expression(base: &str, negation: &str, terms: &[Term<'_>]) -> String {
+    let groups: Vec<String> = terms
+        .iter()
+        .map(|term| match term {
+            Term::Matched(text) => text.clone(),
+            Term::Raw(raw) => format!("({})", raw.trim()),
+        })
+        .collect();
+    format!("({}) {negation}{})", base.trim(), groups.join(" OR "))
+}
+
+/// Why `raw` is no filter of an expression language: it is one expression
+/// that `parses`, with no pipeline.
+fn expression_fault(
+    raw: &str,
+    language: &str,
+    parses: impl Fn(&str) -> bool,
+) -> Option<(&'static str, String)> {
+    if raw.trim_start().starts_with('|') {
+        return Some((
+            codes::EXCLUSION_NOT_A_FILTER,
+            "starts with `|`: an expression has no pipeline".to_owned(),
+        ));
+    }
+    (!parses(raw.trim())).then(|| {
+        (
+            codes::EXCLUSION_QUERY,
+            format!("does not parse as {language}"),
+        )
+    })
 }
 
 /// `parts` as one predicate that holds when any does.

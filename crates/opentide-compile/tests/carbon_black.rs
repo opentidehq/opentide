@@ -210,3 +210,26 @@ fn a_block_the_model_refuses_fails_at_its_field() {
         );
     }
 }
+
+/// carbon-black-cloud-1.0, "Exclusions": the report's query holds the
+/// entries on one line, and a rule to delete is not held back by one it
+/// cannot compile.
+#[test]
+fn exclusions_are_in_the_report_s_query_on_one_line() {
+    let block = "    query: process_name:cmd.exe\n    exclusions:\n      - name: a\n        \
+                 reason: r\n        owner: o\n        raw: \"device_name:a\\nOR device_name:b\"\n";
+    let sent = report(&rule("", block)).unwrap().unwrap();
+    assert_eq!(
+        sent.query,
+        "(process_name:cmd.exe) AND NOT ((device_name:a OR device_name:b))"
+    );
+    let text = "    query: T\n    exclusions:\n      - name: a\n        reason: r\n        \
+                owner: o\n        match: [{field: device_name, is: b}]\n";
+    let error = report(&rule("", text)).unwrap_err();
+    assert!(
+        error.reason.contains("exclusion_operator_unsupported"),
+        "{error:?}"
+    );
+    let removed = rule("", text).replace("status: STAGING", "status: REMOVED");
+    assert_eq!(report(&removed).unwrap().unwrap().query, "T");
+}

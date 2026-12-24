@@ -564,6 +564,7 @@ mod tests {
                 text: "EventID:1".into(),
                 language: Some("lucene".into()),
                 index: vec!["sysmon".into(), "endpoint".into()],
+                platform: Some(PlatformId::Graylog),
                 ..RuleQuery::default()
             }]
         );

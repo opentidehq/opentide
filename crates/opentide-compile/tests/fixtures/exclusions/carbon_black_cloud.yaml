@@ -1,0 +1,122 @@
+platform: carbon_black_cloud
+base: process_cmdline:powershell* AND netconn_count:[1 TO *]
+cases:
+- name: is
+  exclusions:
+  - name: build-agent
+    match:
+    - field: device_name
+      is: BUILD-01
+  refused: exclusion_operator_unsupported
+- name: is-list
+  exclusions:
+  - name: build-agents
+    match:
+    - field: device_name
+      is:
+      - BUILD-01
+      - build-02
+  refused: exclusion_operator_unsupported
+- name: is-number
+  exclusions:
+  - name: tls-port
+    match:
+    - field: netconn_port
+      is: 443
+  compiled: (process_cmdline:powershell* AND netconn_count:[1 TO *]) AND NOT ((netconn_port:443))
+- name: contains
+  exclusions:
+  - name: qualys-agent
+    match:
+    - field: process_cmdline
+      contains: Qualys
+  refused: exclusion_operator_unsupported
+- name: starts-with
+  exclusions:
+  - name: service-accounts
+    match:
+    - field: device_name
+      starts_with: svc_
+  refused: exclusion_operator_unsupported
+- name: ends-with
+  exclusions:
+  - name: lab-hosts
+    match:
+    - field: device_name
+      ends_with: .lab.example
+  refused: exclusion_operator_unsupported
+- name: cidr
+  exclusions:
+  - name: scanner-range
+    match:
+    - field: netconn_ipv4
+      cidr: 10.20.0.0/24
+  compiled: (process_cmdline:powershell* AND netconn_count:[1 TO *]) AND NOT ((netconn_ipv4:10.20.0.0\/24))
+- name: cidr-list
+  exclusions:
+  - name: scanner-ranges
+    match:
+    - field: netconn_ipv4
+      cidr:
+      - 10.20.0.0/24
+      - 192.0.2.16/28
+  compiled: (process_cmdline:powershell* AND netconn_count:[1 TO *]) AND NOT (((netconn_ipv4:10.20.0.0\/24 OR netconn_ipv4:192.0.2.16\/28)))
+- name: cidr-ipv6
+  exclusions:
+  - name: scanner-v6
+    match:
+    - field: netconn_ipv4
+      cidr: 2001:db8::/32
+  refused: exclusion_operator_unsupported
+- name: three-conditions
+  exclusions:
+  - name: build-agents-encoded-ps
+    match:
+    - field: device_name
+      is:
+      - BUILD-01
+      - build-02
+    - field: process_cmdline
+      contains: -EncodedCommand
+    - field: netconn_port
+      is: 443
+  refused: exclusion_operator_unsupported
+- name: two-exclusions
+  exclusions:
+  - name: build-agent
+    match:
+    - field: device_name
+      is: BUILD-01
+  - name: qualys-agent
+    match:
+    - field: process_cmdline
+      contains: Qualys
+    - field: device_name
+      starts_with: scan-
+  refused: exclusion_operator_unsupported
+- name: escaping
+  exclusions:
+  - name: odd-path
+    match:
+    - field: process_cmdline
+      is: C:\Tools\"scan" (x64)/a+b.exe
+  refused: exclusion_operator_unsupported
+- name: literal-wildcards
+  exclusions:
+  - name: stars
+    match:
+    - field: process_cmdline
+      contains: 50%*?
+  refused: exclusion_operator_unsupported
+- name: field-not-a-name
+  exclusions:
+  - name: injected
+    match:
+    - field: device_name) or (1==1
+      is: x
+  refused: exclusion_field
+- name: raw
+  exclusions:
+  - name: build-agent
+    raw: device_name:build\-01
+  compiled: (process_cmdline:powershell* AND netconn_count:[1 TO *]) AND NOT ((device_name:build\-01))

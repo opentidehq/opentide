@@ -15,6 +15,9 @@ use opentide_schema::platforms::PlatformId;
 const SENTINEL: &str = include_str!("fixtures/exclusions/sentinel.yaml");
 const DEFENDER: &str = include_str!("fixtures/exclusions/microsoft_defender.yaml");
 const SPLUNK: &str = include_str!("fixtures/exclusions/splunk.yaml");
+const GRAYLOG: &str = include_str!("fixtures/exclusions/graylog.yaml");
+const CARBON_BLACK: &str = include_str!("fixtures/exclusions/carbon_black_cloud.yaml");
+const DATADOG: &str = include_str!("fixtures/exclusions/datadog.yaml");
 
 fn text<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(serde_json::Value::as_str)
@@ -34,7 +37,10 @@ fn mismatches(file: &str, platform: PlatformId, cases: usize) -> Vec<String> {
         .filter_map(|case| {
             let mut entries = case["exclusions"].clone();
             // A golden entry holds what compiles: every entry also has these.
-            for entry in entries.as_array_mut().unwrap() {
+            // A golden lists its entries in composition order, and the compiler
+            // composes by name: a number before each name keeps the order.
+            for (at, entry) in entries.as_array_mut().unwrap().iter_mut().enumerate() {
+                entry["name"] = format!("e{at}-{}", entry["name"].as_str().unwrap()).into();
                 entry["reason"] = "r".into();
                 entry["owner"] = "o".into();
             }
@@ -45,11 +51,14 @@ fn mismatches(file: &str, platform: PlatformId, cases: usize) -> Vec<String> {
                 (None, Some(code)) => Err(vec![code.to_owned()]),
                 _ => panic!("a case has `compiled` or `refused`: {case}"),
             };
+            // A golden names the code once; the compiler reports each entry.
             let found = found.map_err(|findings| {
-                findings
+                let mut codes: Vec<String> = findings
                     .iter()
                     .map(|finding| finding.code.to_owned())
-                    .collect::<Vec<_>>()
+                    .collect();
+                codes.dedup();
+                codes
             });
             (found != expected).then(|| {
                 format!(
@@ -78,6 +87,65 @@ fn microsoft_defender_goldens() {
 fn splunk_goldens() {
     let found = mismatches(SPLUNK, PlatformId::Splunk, 16);
     assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+#[test]
+fn graylog_goldens() {
+    let found = mismatches(GRAYLOG, PlatformId::Graylog, 16);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+#[test]
+fn carbon_black_cloud_goldens() {
+    let found = mismatches(CARBON_BLACK, PlatformId::CarbonBlackCloud, 15);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+#[test]
+fn datadog_goldens() {
+    let found = mismatches(DATADOG, PlatformId::Datadog, 17);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// Each compiled query passes its language's check (#4460).
+#[test]
+fn every_compiled_lucene_and_datadog_golden_passes_its_check() {
+    use opentide_lucene::Dialect;
+    type Check = fn(&str) -> Vec<opentide_core::Diagnostic>;
+    let checks: [(&str, Check); 3] = [
+        (GRAYLOG, |query| {
+            opentide_lucene::analyze_with(query, Dialect::Graylog).diagnostics
+        }),
+        (CARBON_BLACK, |query| {
+            opentide_lucene::analyze_with(query, Dialect::CarbonBlack).diagnostics
+        }),
+        (DATADOG, |query| {
+            opentide_datadog::analyze_with(query, &opentide_datadog::Context::RULE).diagnostics
+        }),
+    ];
+    for (file, check) in checks {
+        for compiled in compiled_cases(file) {
+            let errors: Vec<String> = check(&compiled)
+                .into_iter()
+                .filter(|d| d.severity == opentide_core::Severity::Error)
+                .map(|d| d.message)
+                .collect();
+            assert!(errors.is_empty(), "{compiled}: {errors:?}");
+        }
+    }
+}
+
+/// The `compiled` texts of a golden file.
+fn compiled_cases(file: &str) -> Vec<String> {
+    let document = opentide_schema::node::load(file).unwrap();
+    let goldens = Json::from_node(document.root_node().unwrap());
+    let Some(Json::Array(cases)) = goldens.get("cases") else {
+        panic!("cases")
+    };
+    cases
+        .iter()
+        .filter_map(|case| case.get("compiled")?.as_str().map(str::to_owned))
+        .collect()
 }
 
 /// Each compiled search passes the SPL check (#4459).

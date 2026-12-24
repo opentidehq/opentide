@@ -23,6 +23,7 @@ use opentide_schema::objects::platform::graylog::{
     GraylogEventField, GraylogSchedule, MAX_DURATION_SECONDS, PRIORITIES, StringOrList, as_list,
     too_long_detail,
 };
+use opentide_schema::platforms::PlatformId;
 
 use crate::config::Tenant;
 use crate::elastic::rule_techniques;
@@ -30,6 +31,7 @@ use crate::json::{Json, Object};
 #[cfg(verus_keep_ghost)]
 use crate::proofs::{decimal, is_digit};
 use crate::rule::{CompileCode, CompileError, Rule};
+use crate::strategy::StatusStrategy;
 use crate::typed::set;
 use crate::{Context, attack, typed};
 use vstd::prelude::*;
@@ -1411,7 +1413,22 @@ pub fn compile_definition(
         version,
         setup,
     );
-    let (config, mut unresolved) = derive_config(block, setup, tenant)?;
+    let (mut config, mut unresolved) = derive_config(block, setup, tenant)?;
+    // A rule to delete is not sent, so no entry holds it back.
+    if !matches!(
+        cx.statuses.strategy(&block.status),
+        Ok(StatusStrategy::Deletion)
+    ) {
+        let query = crate::exclusions::compile_block(
+            cx,
+            rule,
+            &block.query,
+            PlatformId::Graylog,
+            tenant.unwrap_or_default(),
+        )
+        .map_err(|findings| crate::exclusions::refused(DISPLAY, PLATFORM, &findings))?;
+        config.insert("query".into(), query.into());
+    }
     definition.insert("config".into(), Json::Object(config));
     definition.insert(
         "field_spec".into(),

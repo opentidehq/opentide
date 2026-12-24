@@ -261,5 +261,15 @@ fn only_a_platform_that_compiles_exclusions_shows_one_and_it_reads() {
         assert_eq!(entry.tenants.as_ref().map(Vec::len), Some(1), "{section}");
         assert_eq!(entry.r#match.as_ref().map(Vec::len), Some(1), "{section}");
     }
-    assert_eq!(shown, ["sentinel", "microsoft_defender", "splunk"]);
+    assert_eq!(
+        shown,
+        [
+            "sentinel",
+            "microsoft_defender",
+            "splunk",
+            "carbon_black_cloud",
+            "graylog",
+            "datadog",
+        ]
+    );
 }

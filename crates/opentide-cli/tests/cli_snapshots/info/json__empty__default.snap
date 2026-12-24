@@ -128,7 +128,7 @@ exit: 0
       "enabled": false,
       "exclusions": {
         "mode": "inline",
-        "state": "pending"
+        "state": "available"
       },
       "name": "carbon_black_cloud",
       "tenants": []
@@ -192,7 +192,7 @@ exit: 0
       "enabled": false,
       "exclusions": {
         "mode": "inline",
-        "state": "pending"
+        "state": "available"
       },
       "name": "graylog",
       "tenants": []
@@ -240,7 +240,7 @@ exit: 0
       "enabled": false,
       "exclusions": {
         "mode": "inline",
-        "state": "pending"
+        "state": "available"
       },
       "name": "datadog",
       "tenants": []

@@ -181,7 +181,7 @@ impl Session {
         let [_, platform, key] = field else {
             return None;
         };
-        if key != "query" {
+        if key != "query" && key != "queries" {
             return None;
         }
         let name = d.message.strip_prefix("exclusion `")?.split('`').next()?;

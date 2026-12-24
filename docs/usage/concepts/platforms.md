@@ -237,7 +237,7 @@ Deploy keeps Graylog's event definition id in [deployment state](deployment-stat
 
 ## Exclusions
 
-A Microsoft Sentinel, Defender or Splunk block takes `exclusions`: matches the query leaves out, for a stated reason, on some tenants or all, until a date.
+A Microsoft Sentinel, Defender, Splunk, Graylog, Carbon Black Cloud or Datadog block takes `exclusions`: matches the query leaves out, for a stated reason, on some tenants or all, until a date.
 
 ```yaml
 configurations:
@@ -285,6 +285,9 @@ Deploy, the dry run and `opentide query --rule` compile the entries that apply t
 |----------|-----------------|-------|---------|
 | `sentinel`, `microsoft_defender` | The `let` statements, the query, `\| where not((E1) or (E2))`, then each `raw` text. Number, boolean and `cidr` comparisons are wrapped in `coalesce(..., false)` | KQL stages: `where`, `filter`, `search`, `join kind=leftanti` | nothing |
 | `splunk` | The query, `\| search NOT ((E1) OR (E2))`, then each `raw` text, in the saved search's `search`. No other setting changes | SPL stages: `search`, `where`, `regex` | IPv6 `cidr`; a value with `*` or a backtick, which `search` cannot escape |
+| `graylog` | `(<query>) AND NOT ((E1) OR (E2))`, a `raw` expression one more bracketed term. A string is a regular expression with both cases of each letter | a Lucene expression | `cidr`; `message` and `full_message`; a value whose expression is longer than 1,000 characters |
+| `carbon_black_cloud` | `(<query>) AND NOT ((E1) OR (E2))` in the report's query | a Lucene expression, which is how a string is excluded | every string comparison; IPv6 `cidr`. Numbers, booleans and IPv4 networks compile |
+| `datadog` | `(<query>) -((E1) OR (E2))` in every query of the rule | a search expression, with the case you write | a string that has a letter; `cidr` on a tag (it needs an `@` attribute) |
 
 After `stats` or `table`, only the columns the search returns can be excluded on.
 
@@ -294,8 +297,8 @@ Each platform has one mode, which [`opentide info --json`](../../cli/info.md) pr
 
 | Platform | Mode | Compiled by this opentide |
 |----------|------|---------------------------|
-| `sentinel`, `microsoft_defender`, `splunk` | `inline` | yes (`state: available`) |
-| `sentinel_one`, `crowdstrike`, `carbon_black_cloud`, `elastic`, `graylog`, `exabeam`, `google_secops`, `datadog` | `inline` | not yet (`pending`) |
+| `sentinel`, `microsoft_defender`, `splunk`, `graylog`, `carbon_black_cloud`, `datadog` | `inline` | yes (`state: available`) |
+| `sentinel_one`, `crowdstrike`, `elastic`, `exabeam`, `google_secops` | `inline` | not yet (`pending`) |
 | `harfanglab` | `inline` for Sigma rules; YARA rules take none | not yet (`pending`) |
 | `sysdig` | `native` (Falco `exceptions`) | not yet (`pending`) |
 | `bitdefender` | `unsupported` | never |
