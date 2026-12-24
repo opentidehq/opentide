@@ -11105,5 +11105,26 @@
     "_count": 1
    }
   ]
+ },
+ {
+  "name": "parseJson gives an array of one text a name for its element",
+  "query": "parseJson(handleNull=discard) | groupBy([a])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"a\": [\"x\"]}"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 1
+   }
+  ]
  }
 ]

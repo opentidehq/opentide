@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use opentide_core::ByteSpan;
 
 use crate::form::{Constant, Op, Predicate, Term};
-use crate::words::Truth;
+use crate::words::{Case, Truth};
 
 use super::args::Call;
 use super::filter::RAW;
@@ -133,15 +133,18 @@ impl Lowerer<'_> {
         let kind = |names: &[&str]| is(value(), names);
         let none = || self.at(Term::constant(Constant::Missing), at);
         let mut cases = Vec::new();
-        // The elements of an array have names of their own, `a[0].b`.
-        let mut above: Vec<Predicate> = (0..path.len())
+        // The elements of an array have names of their own, `a[0].b`. `type_of`
+        // takes a list of one value for that value, and `to_json` does not.
+        let on_the_way = (0..=path.len())
             .filter_map(|n| path.get(..n))
-            .map(|above| is(value_at(above), &["list"]))
+            .map(|above| {
+                let json = self.at(Term::call("to_json", vec![value_at(above)]), at);
+                let opens = vec![self.at(Term::text("["), at)];
+                let exact = Op::Prefix(Case::Exact.into());
+                self.at(Predicate::test(json, exact, opens, Truth::False), at)
+            })
             .collect();
-        let list = match above.len() {
-            1 => above.remove(0),
-            _ => self.at(Predicate::some_of(above), at),
-        };
+        let list = self.at(Predicate::some_of(on_the_way), at);
         cases.push((list, none()));
         if no_empty {
             let empty = self.at(Term::text(""), at);
