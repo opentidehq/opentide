@@ -749,7 +749,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["yaral"],
             query_file_suffixes: &["yaral", "yl2"],
             backtest: BacktestSupport::Available(Fidelity::Native),
-            exclusions: ExclusionSupport::Pending(ExclusionMode::Inline),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
         Platform {
             id: "datadog",

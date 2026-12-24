@@ -19,6 +19,7 @@ const GRAYLOG: &str = include_str!("fixtures/exclusions/graylog.yaml");
 const CARBON_BLACK: &str = include_str!("fixtures/exclusions/carbon_black_cloud.yaml");
 const DATADOG: &str = include_str!("fixtures/exclusions/datadog.yaml");
 const ELASTIC: &str = include_str!("fixtures/exclusions/elastic.yaml");
+const GOOGLE_SECOPS: &str = include_str!("fixtures/exclusions/google_secops.yaml");
 
 fn text<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(serde_json::Value::as_str)
@@ -175,6 +176,29 @@ fn carbon_black_cloud_goldens() {
 fn datadog_goldens() {
     let found = mismatches(DATADOG, PlatformId::Datadog, 17);
     assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+#[test]
+fn google_secops_goldens() {
+    let found = mismatches(GOOGLE_SECOPS, PlatformId::GoogleSecops, 18);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// Each compiled `events` section passes the YARA-L check (#4462).
+#[test]
+fn every_compiled_yaral_golden_passes_its_check() {
+    let compiled = compiled_cases(GOOGLE_SECOPS);
+    assert_eq!(compiled.len(), 14);
+    for events in compiled {
+        let rule = format!("rule r {{\nevents:\n{events}\ncondition:\n$e\n}}\n");
+        let errors: Vec<String> =
+            opentide_yaral::diagnostics(&rule, &opentide_yaral::Context::SECTIONS)
+                .into_iter()
+                .filter(|d| d.severity == opentide_core::Severity::Error)
+                .map(|d| d.message)
+                .collect();
+        assert!(errors.is_empty(), "{events}: {errors:?}");
+    }
 }
 
 /// Each compiled query passes its language's check (#4460).

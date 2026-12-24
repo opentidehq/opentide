@@ -4858,6 +4858,83 @@ configurations:
         );
     }
 
+    /// google-secops-1.0, "Exclusions": an entry is a line of `events`, so it
+    /// reads one of its event variables, and the compiled section passes the
+    /// YARA-L check.
+    #[test]
+    fn what_yaral_cannot_compile_is_found_where_it_is_written() {
+        const AT: &str = "configurations.google_secops.exclusions.0";
+        let written = |filter: &str| {
+            let fs = excluding(
+                "google_secops",
+                &format!(
+                    "      - name: a\n        reason: r\n        owner: o\n        {filter}\n"
+                ),
+            );
+            fs.write(
+                "/ws/objects/rules/a.yaml",
+                format!(
+                    "{}configurations:\n  google_secops:\n    status: X\n    events: |\n      \
+                     $e.metadata.event_type = \"USER_LOGIN\"\n    condition: $e\n    \
+                     exclusions:\n      - name: a\n        reason: r\n        owner: o\n        \
+                     {filter}\n",
+                    rule(U1, "A")
+                ),
+            );
+            fs
+        };
+        for (filter, code, key) in [
+            (
+                "match: [{field: principal.hostname, is: b}]",
+                "exclusion_field",
+                "match.0.field",
+            ),
+            (
+                "match: [{field: $other.principal.hostname, is: b}]",
+                "exclusion_field",
+                "match",
+            ),
+            (
+                "raw: '$e.principal.hostname = $f.target.hostname'",
+                "exclusion_field",
+                "raw",
+            ),
+            (
+                "match: [{field: $e.target.port, is: 0}]",
+                "exclusion_operator_unsupported",
+                "match.0",
+            ),
+            (
+                "match: [{field: $e.metadata.event_type, is: USER_LOGIN}]",
+                "exclusion_query",
+                "match",
+            ),
+            ("raw: '| where true'", "exclusion_not_a_filter", "raw"),
+            (
+                "raw: '$e.principal.port = 1) or ($e.principal.port = 2'",
+                "exclusion_query",
+                "raw",
+            ),
+        ] {
+            let validation = on_pinned_day(&written(filter));
+            assert_eq!(
+                exclusion_codes(&validation),
+                [(code, Severity::Error, format!("{AT}.{key}"))],
+                "{filter}"
+            );
+        }
+        for filter in [
+            "match: [{field: $e.principal.hostname, is: b}]",
+            "match: [{field: any $e.principal.ip, cidr: 10.0.0.0/8}]",
+            "raw: '$e.principal.hostname in %scanners'",
+            // A variable in a string is text.
+            "match: [{field: $e.principal.hostname, contains: $f.x}]",
+        ] {
+            let validation = on_pinned_day(&written(filter));
+            assert_eq!(exclusion_codes(&validation), [], "{filter}");
+        }
+    }
+
     /// exclusions 1.0: the same for the two Lucene dialects.
     #[test]
     fn what_lucene_cannot_compile_is_found_where_it_is_written() {

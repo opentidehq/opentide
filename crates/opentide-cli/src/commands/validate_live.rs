@@ -2417,15 +2417,20 @@ async fn google_secops(
                 tenant = tenant.name.as_str(),
                 "validating_query"
             );
-            let assembled = match opentide_compile::google_secops::assemble(compile, rule) {
-                Ok(assembled) => assembled,
-                Err(error) => {
-                    report
-                        .checks
-                        .push(rejected(platform, rule, &tenant.name, None, &error.reason));
-                    continue;
-                }
-            };
+            let assembled =
+                match opentide_compile::google_secops::assemble(compile, rule, &tenant.name) {
+                    Ok(assembled) => assembled,
+                    Err(error) => {
+                        report.checks.push(rejected(
+                            platform,
+                            rule,
+                            &tenant.name,
+                            None,
+                            &error.reason,
+                        ));
+                        continue;
+                    }
+                };
             let frequency = rule
                 .block(platform)
                 .and_then(|block| block.get("run_frequency"))

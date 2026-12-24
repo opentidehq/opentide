@@ -732,6 +732,7 @@ pub(crate) fn field_fault(platform: &str, condition: &Condition) -> Option<Strin
             }
             ("a Datadog", is_datadog_field(field))
         }
+        "google_secops" => ("a YARA-L event", is_udm_field(field)),
         _ => return None,
     };
     (!name).then(|| format!("{field:?} is not {language} field"))
@@ -774,6 +775,40 @@ fn is_datadog_field(field: &str) -> bool {
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
         })
+}
+
+/// `(any )?\$[A-Za-z_]\w*(\.[A-Za-z_]\w*(\["[^"\\]+"\])?)+`: a field of an
+/// event variable, `any` before a repeated one.
+fn is_udm_field(field: &str) -> bool {
+    let Some(mut rest) = field
+        .strip_prefix("any ")
+        .unwrap_or(field)
+        .strip_prefix('$')
+        .and_then(after_name)
+    else {
+        return false;
+    };
+    let mut fields = 0;
+    while let Some(after) = rest.strip_prefix('.').and_then(after_name) {
+        fields += 1;
+        rest = after;
+        if let Some(key) = rest.strip_prefix("[\"") {
+            let Some((key, after)) = key.split_once("\"]") else {
+                return false;
+            };
+            if key.is_empty() || key.contains(['"', '\\']) {
+                return false;
+            }
+            rest = after;
+        }
+    }
+    fields > 0 && rest.is_empty()
+}
+
+/// What follows the `[A-Za-z_]\w*` that `text` starts with.
+fn after_name(text: &str) -> Option<&str> {
+    starts_as_a_name(text)
+        .then(|| text.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_'))
 }
 
 fn starts_as_a_name(text: &str) -> bool {

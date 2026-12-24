@@ -638,10 +638,10 @@ pub fn compiled_block(
 
 /// The key a `platform` block writes its query, or queries, at.
 fn query_key(platform: PlatformId) -> &'static str {
-    if platform == PlatformId::Datadog {
-        "queries"
-    } else {
-        "query"
+    match platform {
+        PlatformId::Datadog => "queries",
+        PlatformId::GoogleSecops => "events",
+        _ => "query",
     }
 }
 
@@ -655,6 +655,7 @@ fn block_queries(block: &Json, platform: PlatformId) -> Vec<String> {
     };
     match block.get(query_key(platform)) {
         Some(Json::Array(queries)) => queries.iter().filter_map(text).collect(),
+        Some(Json::Str(written)) if !written.trim().is_empty() => vec![written.clone()],
         _ => text(block).into_iter().collect(),
     }
 }
@@ -680,7 +681,8 @@ fn joined(mut all: Vec<Variant>, next: Vec<Variant>) -> Vec<Variant> {
 
 /// What only a compiled query shows of an entry.
 struct QueryFault {
-    /// `exclusion_query` or `exclusion_operator_unsupported`.
+    /// `exclusion_query`, `exclusion_operator_unsupported` or
+    /// `exclusion_field`.
     code: &'static str,
     message: String,
     culprit: Culprit,
@@ -707,7 +709,9 @@ fn query_faults(block: &CompiledBlock, platform: &str, written: Option<&Json>) -
         for fault in &variant.faults {
             if !matches!(
                 fault.finding.code,
-                codes::EXCLUSION_QUERY | codes::EXCLUSION_OPERATOR_UNSUPPORTED
+                codes::EXCLUSION_QUERY
+                    | codes::EXCLUSION_OPERATOR_UNSUPPORTED
+                    | codes::EXCLUSION_FIELD
             ) {
                 continue;
             }

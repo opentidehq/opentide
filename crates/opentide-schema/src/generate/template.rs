@@ -42,6 +42,7 @@ fn example_condition(platform: &str) -> [&'static str; 2] {
     match platform {
         "splunk" => ["- field: user", "  is: svc-scanner"],
         "elastic" => ["- field: user.name", "  is: svc-scanner"],
+        "google_secops" => ["- field: $e.principal.hostname", "  is: scanner-01"],
         "graylog" => ["- field: source", "  is: scanner-01"],
         "carbon_black_cloud" => ["- field: netconn_port", "  is: 443"],
         "datadog" => ["- field: \"@network.client.ip\"", "  cidr: 10.20.0.0/24"],

@@ -752,11 +752,12 @@ pub fn elastic_request(
 pub fn google_secops_request(
     compile: &opentide_compile::Context<'_>,
     rule: &opentide_compile::Rule,
+    tenant: &str,
     action: &Planned,
     strategy: StatusStrategy,
 ) -> Result<DeployRequest, BuildError> {
     let compiled =
-        compiler::GoogleSecops::compile(compile, rule, ()).map_err(BuildError::Compile)?;
+        compiler::GoogleSecops::compile(compile, rule, tenant).map_err(BuildError::Compile)?;
     let payload = compiler::GoogleSecops::body(&compiled);
     let (operation, stored) = operation_of(action, strategy);
     let body =

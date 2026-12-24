@@ -2431,6 +2431,11 @@ fn no_platform_writes_a_query_with_compiled_exclusions_back() {
         if !opentide_compile::exclusions::compiles(platform) {
             continue;
         }
+        // Google SecOps holds one assembled text, never written back.
+        if platform == PlatformId::GoogleSecops {
+            assert!(!expressible(Kind::Rule, "google_secops", "text"));
+            continue;
+        }
         let (_, path) = held
             .iter()
             .find(|(name, _)| *name == platform.as_str())

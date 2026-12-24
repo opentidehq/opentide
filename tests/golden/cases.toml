@@ -393,6 +393,12 @@ edits = [
     { path = "objects/rules/elastic-b-update.yaml", find = "    type: query\n    language: kuery\n    query: |\n      process.name: \"powershell.exe\"\n", replace = "    type: esql\n    query: |\n      FROM logs-* METADATA _id\n    exclusions:\n      - name: build-hosts\n        reason: The build agents\n        owner: soc\n        match: [{field: host.name, starts_with: build-}]\n" },
 ]
 
+[fixtures.deploy-exclusions-google-secops]
+kind = "dir"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` with a Google SecOps tenant and rule, whose exclusions are lines at the end of its `events` (google-secops-1.0, \"Exclusions\")"
+edits = [{ path = ".opentide/configurations/platforms/google_secops.toml", find = "", replace = "[platform]\nenabled = true\nname = \"Google Security Operations\"\ndescription = \"Google SecOps detection rules.\"\n\n[[tenants]]\nname = \"lab\"\ndescription = \"Lab SecOps\"\nstrategies = [\"RELEASE\"]\n[tenants.setup]\nproject = \"p\"\nlocation = \"eu\"\ninstance = \"00000000-0000-4000-8000-000000000001\"\n" }, { path = "objects/rules/google-secops-a-create.yaml", find = "", replace = "name: SecOps create rule\nmetadata:\n  uuid: 00000000-0000-4000-8047-0000000000e1\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: A rule whose exclusions end its events.\nresponse:\n  alert_severity: High\nconfigurations:\n  google_secops:\n    status: PRODUCTION\n    events: |\n      $e.metadata.event_type = \"PROCESS_LAUNCH\"\n    condition: $e\n    exclusions:\n      - name: build-agents\n        reason: The build agents\n        owner: soc\n        match: [{field: $e.principal.hostname, starts_with: build-}]\n      - name: scan-network\n        reason: The scan network\n        owner: soc\n        match: [{field: any $e.principal.ip, cidr: 10.20.0.0/24}]\n" }]
+
 [fixtures.deploy-exclusions-graylog]
 kind = "dir"
 source = "tests/golden/fixtures/deploy-tenants"
@@ -3003,6 +3009,12 @@ command = "deploy"
 variant = "dry-run-exclusions-elastic"
 args = ["deploy", "--dry-run", "--platform", "elastic", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0001", "--uuid", "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0002"]
 fixtures = ["deploy-exclusions-elastic"]
+
+[[case]]
+command = "deploy"
+variant = "dry-run-exclusions-google-secops"
+args = ["deploy", "--dry-run", "--platform", "google_secops", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-0000000000e1"]
+fixtures = ["deploy-exclusions-google-secops"]
 
 [[case]]
 command = "deploy"

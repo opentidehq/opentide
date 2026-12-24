@@ -221,3 +221,51 @@ fn explain_refuses_an_unknown_rule_or_tenant() {
         assert_eq!(report.outcome.failure.as_ref().unwrap().code, code);
     }
 }
+
+/// A Google SecOps rule is no query: `explain` shows its `events` with the
+/// entries, and fails for one they cannot hold.
+#[test]
+fn explain_shows_the_events_of_a_google_secops_rule() {
+    let dir = workspace();
+    let platforms = dir.path().join(".opentide/configurations/platforms");
+    std::fs::write(
+        platforms.join("google_secops.toml"),
+        "[platform]\nenabled = true\nname = \"Google Security Operations\"\n\
+         [[tenants]]\nname = \"lab\"\n",
+    )
+    .unwrap();
+    for (value, compiled, fails) in [
+        (
+            "scanner",
+            Some("$e.x = 1\nnot ($e.principal.hostname = \"scanner\" nocase)"),
+            false,
+        ),
+        ("0", None, true),
+    ] {
+        let value = if fails {
+            value.to_owned()
+        } else {
+            format!("\"{value}\"")
+        };
+        std::fs::write(
+            dir.path().join("objects/rules/s.yaml"),
+            format!(
+                "name: S\nmetadata:\n  uuid: 00000000-0000-4000-8047-0000000000e2\n  \
+                 schema: rule::1.0\nconfigurations:\n  google_secops:\n    status: PRODUCTION\n    \
+                 events: $e.x = 1\n    condition: $e\n    exclusions:\n      \
+                 - {{name: a, reason: r, owner: o, match: [{{field: $e.principal.hostname, is: {value}}}]}}\n"
+            ),
+        )
+        .unwrap();
+        let report = run(dir.path(), |cx| explain("S", "lab", None, cx));
+        let platforms = items_of(report.outcome.data.get("platforms").unwrap());
+        let row = &items(&platforms[0], "queries")[0];
+        assert_eq!(text(row, "base"), "$e.x = 1");
+        assert_eq!(row.get("compiled").and_then(Json::as_str), compiled);
+        assert_eq!(
+            report.outcome.exit_code == ExitCode::Failure,
+            fails,
+            "{report:?}"
+        );
+    }
+}

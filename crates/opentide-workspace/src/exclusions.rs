@@ -29,6 +29,7 @@ mod esql;
 mod kql;
 mod lucene;
 mod spl;
+mod yaral;
 
 /// What is wrong with a block's exclusions for one tenant.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -461,7 +462,22 @@ fn assembled(
     let mut unwritten = false;
     for (index, entry) in applicable {
         match language.term(entry) {
-            Ok(term) => terms.extend(term.map(|term| (index, entry, term))),
+            Ok(Some(term)) => {
+                if let Some(why) = language.misplaced(base, &term) {
+                    unwritten = true;
+                    faults.push(Fault {
+                        finding: Finding {
+                            code: codes::EXCLUSION_FIELD,
+                            index,
+                            message: format!("exclusion `{}`: {why}", entry.name),
+                        },
+                        culprit: culprit(index, entry),
+                        condition: None,
+                    });
+                }
+                terms.push((index, entry, term));
+            }
+            Ok(None) => {}
             Err((condition, refused)) => {
                 unwritten = true;
                 faults.push(Fault {
@@ -537,6 +553,7 @@ enum Language {
     Datadog,
     Esql,
     ElasticFilters,
+    Yaral,
 }
 
 impl Language {
@@ -551,6 +568,7 @@ impl Language {
             PlatformId::Splunk => Some(Self::Spl),
             PlatformId::Graylog | PlatformId::CarbonBlackCloud => Some(Self::Lucene(platform)),
             PlatformId::Datadog => Some(Self::Datadog),
+            PlatformId::GoogleSecops => Some(Self::Yaral),
             _ => None,
         }
     }
@@ -563,6 +581,7 @@ impl Language {
             Self::Datadog => "Datadog search",
             Self::Esql => "ES|QL",
             Self::ElasticFilters => "Elastic filter",
+            Self::Yaral => "YARA-L",
         }
     }
 
@@ -584,7 +603,7 @@ impl Language {
                 .map(|(at, condition)| self.predicate(condition).map_err(|why| (at, why)))
                 .collect::<Result<Vec<_>, _>>()?;
             let and = match self {
-                Self::Kql(_) => " and ",
+                Self::Kql(_) | Self::Yaral => " and ",
                 Self::Spl | Self::Lucene(_) | Self::Datadog | Self::Esql | Self::ElasticFilters => {
                     " AND "
                 }
@@ -600,9 +619,19 @@ impl Language {
             Self::Spl => spl::predicate(condition),
             Self::Lucene(platform) => lucene::predicate(platform, condition),
             Self::Datadog => datadog::predicate(condition),
+            Self::Yaral => yaral::predicate(condition),
             Self::Esql => esql::predicate(condition),
             // `term` builds its clauses itself.
             Self::ElasticFilters => Ok(String::new()),
+        }
+    }
+
+    /// Why `term` names what `base` does not have, or `None`: a YARA-L entry
+    /// reads one event variable of `events`.
+    fn misplaced(self, base: &str, term: &Term<'_>) -> Option<String> {
+        match self {
+            Self::Yaral => yaral::variable_fault(base, term),
+            _ => None,
         }
     }
 
@@ -613,6 +642,7 @@ impl Language {
             Self::Spl => spl::assemble(base, terms),
             Self::Lucene(_) => lucene::assemble(base, terms),
             Self::Datadog => datadog::assemble(base, terms),
+            Self::Yaral => yaral::assemble(base, terms),
             Self::Esql => esql::assemble(base, terms),
             Self::ElasticFilters => elastic::assemble(terms),
         }
@@ -627,6 +657,7 @@ impl Language {
             Self::Spl => spl::raw_fault(raw),
             Self::Lucene(_) => lucene::raw_fault(raw),
             Self::Datadog => datadog::raw_fault(raw),
+            Self::Yaral => yaral::raw_fault(raw),
             Self::Esql => esql::raw_fault(raw),
             Self::ElasticFilters => Some((
                 codes::EXCLUSION_OPERATOR_UNSUPPORTED,
@@ -643,6 +674,7 @@ impl Language {
             Self::Spl => spl::errors(query),
             Self::Lucene(platform) => lucene::errors(query, platform),
             Self::Datadog => datadog::errors(query),
+            Self::Yaral => yaral::errors(query),
             Self::Esql => esql::errors(query),
             // Built as a structure, which has no query text to check.
             Self::ElasticFilters => Vec::new(),

@@ -524,6 +524,41 @@ fn reaching(
     .collect()
 }
 
+/// The `events` of a Google SecOps block as `tenant` is sent them, and why
+/// they are not.
+fn secops_events(
+    owned: &Owned,
+    rule: &Rule,
+    platform: PlatformId,
+    tenant: &str,
+) -> Option<(Json, Option<String>)> {
+    if platform != PlatformId::GoogleSecops {
+        return None;
+    }
+    let name = platform.as_str();
+    let block = rule.block(name)?;
+    let base = block.get("events").and_then(Json::as_str)?;
+    let own = compiled::read(
+        block.get("exclusions").filter(|list| !list.is_null()),
+        platform,
+    );
+    let shared = compiled::targeting(&owned.config.exclusions, &rule.uuid, Some(block), name);
+    let written = own.and_then(|own| {
+        let shared: Vec<_> = shared?.into_iter().map(|entry| entry.exclusion).collect();
+        compiled::compile_with(base, &own, &shared, platform, tenant, owned.today)
+    });
+    let (text, error) = match written {
+        Ok(text) => (Json::Str(text), None),
+        Err(findings) => (Json::Null, Some(compiled::described(&findings))),
+    };
+    let row = Json::object([
+        ("label", Json::str("events")),
+        ("base", Json::str(base)),
+        ("compiled", text),
+    ]);
+    Some((row, error))
+}
+
 /// The explanation of `rule` (as `tenant` is sent it) on `platform`, and what
 /// could not be compiled.
 fn explain_platform(
@@ -548,7 +583,7 @@ fn explain_platform(
         });
         Vec::new()
     });
-    let queries: Vec<Json> = queries
+    let mut queries: Vec<Json> = queries
         .into_iter()
         .map(|mut query| {
             query.share(&owned.config.exclusions, rule, name);
@@ -569,6 +604,12 @@ fn explain_platform(
             ])
         })
         .collect();
+    // A Google SecOps rule is no query, but its `events` take the entries.
+    if let Some((row, failed)) = secops_events(owned, rule, platform, tenant) {
+        queries.push(row);
+        error = failed;
+        note = None;
+    }
     // With no query to compile, an entry that applies and cannot is still the
     // deploy's failure.
     if error.is_none()

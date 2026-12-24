@@ -119,6 +119,7 @@ harness = false
 opentide-lucene.workspace = true
 opentide-datadog.workspace = true
 opentide-esql.workspace = true
+opentide-yaral.workspace = true
 # The pages' escapers, held against a Markdown parser (#2800-#2802).
 proptest.workspace = true
 pulldown-cmark.workspace = true

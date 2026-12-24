@@ -5862,6 +5862,7 @@ opentide never compiles a filter that excludes more or less than the entry says.
 | Carbon Black Cloud | every string comparison (`is` with text, `contains`, `starts_with`, `ends_with`); `cidr` |
 | Datadog | a string that has a letter: attributes compare case-sensitively |
 | Elastic | `raw` on a rule that is not `esql`; on such a rule, a field ECS types as `text` |
+| Google SecOps | `is: 0` and `is: false`, which a missing field equals |
 
 ### Example
 

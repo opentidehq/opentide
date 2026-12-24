@@ -239,8 +239,8 @@ impl Compiler for Datadog {
     }
 }
 
-/// Google SecOps: what a deploy of the rule reads, the same on every tenant:
-/// the `rules.create` text, and beside it the rule's name, the sections the
+/// Google SecOps: what a deploy of the rule reads for one tenant, whose
+/// exclusions its `events` hold: the `rules.create` text, and beside it the rule's name, the sections the
 /// text was assembled from, the run state its status deploys and the
 /// block's run frequency ([`google_secops::compile_deployment`]). The
 /// tenant's scope is added as the rule is sent.
@@ -250,13 +250,13 @@ pub struct GoogleSecops;
 impl Compiler for GoogleSecops {
     const PLATFORM: PlatformId = PlatformId::GoogleSecops;
 
-    /// Nothing: the text is the same on every tenant.
-    type Target<'t> = ();
+    /// The tenant's name.
+    type Target<'t> = &'t str;
 
     type Compiled = Json;
 
-    fn compile(cx: &Context<'_>, rule: &Rule, (): ()) -> Result<Json, CompileError> {
-        google_secops::compile_deployment(cx, rule)
+    fn compile(cx: &Context<'_>, rule: &Rule, tenant: &str) -> Result<Json, CompileError> {
+        google_secops::compile_deployment(cx, rule, tenant)
     }
 
     fn body(compiled: &Json) -> Json {
@@ -269,10 +269,12 @@ impl Compiler for GoogleSecops {
         tenant: Option<TenantView<'_>>,
     ) -> Result<Json, CompileError> {
         match tenant {
-            // The text is the same on every tenant: the `rules.create` body,
-            // with what the deploy reads beside it (the run state).
-            Some(_) => Self::compile(cx, rule, ()).map(|compiled| Self::body(&compiled)),
-            None => google_secops::compile_offline(cx, rule),
+            // The `rules.create` body, with what the deploy reads beside it
+            // (the run state).
+            Some(tenant) => {
+                Self::compile(cx, rule, tenant.name).map(|compiled| Self::body(&compiled))
+            }
+            None => google_secops::compile_offline(cx, rule, preview::PREVIEW_TENANT),
         }
     }
 }

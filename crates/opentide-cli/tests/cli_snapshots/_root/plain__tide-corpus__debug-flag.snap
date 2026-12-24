@@ -19,7 +19,7 @@ platforms  Microsoft Sentinel          enabled · deploy, validate, query, exclu
            Bitdefender GravityZone     disabled · deploy
            Graylog                     disabled · deploy, validate, query, exclusions
            Exabeam New-Scale SIEM      disabled · deploy, validate, query
-           Google Security Operations  disabled · deploy, validate, query
+           Google Security Operations  disabled · deploy, validate, query, exclusions
            Datadog Cloud SIEM          disabled · deploy, validate, query, exclusions
 ✓ 10 rules · 1 threat · 1 objective · 0 load errors
 

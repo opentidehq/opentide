@@ -502,3 +502,50 @@ fn elastic_shows_its_filter_or_its_esql() {
         assert_eq!(compiled, expected, "{name}");
     }
 }
+
+/// A Google SecOps rule's variants show its `events` with a line per entry.
+#[test]
+fn google_secops_shows_its_events_with_a_line_per_entry() {
+    let entries = format!(
+        "    exclusions:\n{}",
+        entry(
+            "fine",
+            "alpha",
+            "match: [{field: $e.principal.hostname, is: b}]"
+        ),
+    );
+    let text = format!(
+        "name: A\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\nconfigurations:\n  \
+         google_secops:\n    status: PRODUCTION\n    events: |\n      \
+         $e.metadata.event_type = \"USER_LOGIN\"\n    condition: $e\n{entries}"
+    );
+    let fixture = Fixture::new("secops-events", &text);
+    std::fs::write(
+        fixture
+            .root
+            .join(".opentide/configurations/platforms/google_secops.toml"),
+        TENANTS,
+    )
+    .unwrap();
+    let mut lsp = fixture.start();
+    let published = open(&mut lsp, &fixture.rule(), "opentide-yaml", &text);
+    assert!(exclusion(&published).is_empty(), "{published:?}");
+    let answer = lsp.request(
+        "opentide/compiledExclusions",
+        json!({ "uri": file_uri(&fixture.rule()), "platform": "google_secops" }),
+    );
+    let compiled: Vec<&str> = answer["result"]["variants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|variant| variant["compiled"].as_str().unwrap())
+        .collect();
+    let base = "$e.metadata.event_type = \"USER_LOGIN\"";
+    assert_eq!(
+        compiled,
+        [
+            format!("{base}\nnot ($e.principal.hostname = \"b\" nocase)"),
+            format!("{base}\n")
+        ]
+    );
+}
