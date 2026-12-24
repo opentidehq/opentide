@@ -210,6 +210,15 @@ const ENTRIES: &[&str] = &[
     "x:\n  - - &q {V}\nconfigurations:\n  sentinel:\n    {K}*q",
     "x: {y: [&q {V}]}\nconfigurations: {sentinel: {{K}*q }}",
     "x: &b\n  {K}{V}\nconfigurations:\n  sentinel: *b",
+    // Holders whose column the parser's marks do not give: a sequence at its key's own column,
+    // one after properties, one in another, and a mapping after an anchor of its own line.
+    "x:\n- &q {V}\nconfigurations:\n  sentinel:\n    {K}*q",
+    "x: !!seq\n- a\n- &q {V}\nconfigurations:\n  sentinel:\n    {K}*q",
+    "x:\n- - a\n  - &q {V}\nconfigurations:\n  sentinel:\n    {K}*q",
+    "x:\n    ? k\n    : &q {V}\nconfigurations:\n  sentinel:\n    {K}*q",
+    "configurations:\n  sentinel:\n    &m\n    {K}{V}",
+    // An absent value, which the parser marks at the token after it.
+    "x: [ ? ,]\nconfigurations:\n  sentinel:\n    {K}{V}",
 ];
 
 const KEYS: &[&str] = &[
@@ -240,7 +249,19 @@ const PROPERTIES: &[&str] = &[
 ];
 
 const HEADERS: &[&str] = &[
-    "|", "|-", "|+", ">", ">-", ">+", "|1", "|2", "|2-", ">+2", "| # why",
+    "|",
+    "|-",
+    "|+",
+    ">",
+    ">-",
+    ">+",
+    "|1",
+    "|2",
+    "|2-",
+    ">+2",
+    "| # why",
+    "|+3",
+    ">1-\t# why",
 ];
 
 const LINES: &[&str] = &[
@@ -357,7 +378,7 @@ fn hold(source: &str) -> bool {
 fn the_text_checked_is_the_text_loaded_in_every_spelling() {
     let mut rng = Lcg(4720);
     let mut held = [0usize; ENTRIES.len()];
-    for round in 0..60_000 {
+    for round in 0..100_000 {
         let entry = round % ENTRIES.len();
         let source = ENTRIES[entry]
             .replace("{K}", rng.pick(KEYS))
