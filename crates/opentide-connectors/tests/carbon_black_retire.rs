@@ -1,9 +1,8 @@
 //! Carbon Black Cloud's staging retire (`Deployer::retire_staged`, #4228,
 //! carbon-black-cloud-1.0 "Pull-request staging"): every watchlist of the org
 //! is listed, each report a watchlist without a `classifier` lists is read
-//! once, and the one report that holds the rule's IOC alone is deleted. A
-//! report that holds it among others is left, several holders fail the rule,
-//! and a listing, a report or a `404` that does not read as its shape deletes
+//! once, and each report that holds the rule's IOC alone is deleted. A
+//! report that holds it among others is left, and a listing, a report or a `404` that does not read as its shape deletes
 //! nothing. The console is a stateful stand-in (wiremock); every answer is
 //! synthetic.
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
@@ -49,6 +48,8 @@ struct State {
     /// A status and body the delete is answered with instead; the report
     /// stays held.
     delete: Option<(u16, String)>,
+    /// As [`Self::delete`], for the delete of one report, by id.
+    delete_of: BTreeMap<String, (u16, String)>,
     /// Every request, as `LIST`, `READ <id>`, `DELETE <id>`, or
     /// `<verb> <path>` for any other, in order.
     calls: Vec<String>,
@@ -101,7 +102,7 @@ impl Respond for Console {
             }
             ("DELETE", Some(id)) => {
                 state.calls.push(format!("DELETE {id}"));
-                if let Some((status, body)) = &state.delete {
+                if let Some((status, body)) = state.delete_of.get(&id).or(state.delete.as_ref()) {
                     return answer(*status, body);
                 }
                 match state.reports.remove(&id) {
@@ -391,19 +392,61 @@ fn a_report_holding_the_ioc_among_others_is_left() {
     }
 }
 
-/// Deploy writes one report per rule, so two holders fail the rule and the
-/// failure names both. Nothing is deleted, whether a holder has the IOC alone
-/// or among others.
+/// #4856: a rename cut off between its two writes leaves the rule in two
+/// reports. Each that holds the IOC alone is deleted; one that holds it among
+/// others is left, and named alone.
 #[test]
-fn several_holders_fail_the_rule_and_name_every_report() {
-    for second in [vec![UUID], vec![UUID, OTHER_UUID]] {
+fn every_report_that_holds_the_ioc_alone_is_deleted() {
+    let run = Run::listing(&[A, B]);
+    run.hold(A, &[UUID]);
+    run.hold(B, &[UUID]);
+    assert_eq!(run.retire_rule().unwrap(), Retired::Deleted);
+    assert!(!run.holds(A) && !run.holds(B));
+    assert_eq!(
+        run.calls(),
+        strings(&["LIST", &read(A), &read(B), &delete(A), &delete(B)])
+    );
+
+    let run = Run::listing(&[A, B]);
+    run.hold(A, &[UUID, OTHER_UUID]);
+    run.hold(B, &[UUID]);
+    let Retired::Left(reason) = run.retire_rule().unwrap() else {
+        panic!("{A} was not left");
+    };
+    // Both are told (#4944).
+    let deleted = format!("report {B:?}, which held it alone, was deleted");
+    assert!(reason.contains(A) && reason.ends_with(&deleted), "{reason}");
+    assert!(run.holds(A) && !run.holds(B));
+    assert_eq!(
+        run.calls(),
+        strings(&["LIST", &read(A), &read(B), &delete(B)])
+    );
+}
+
+/// #4856: a delete refused for one of the rule's reports fails the rule after
+/// the other was asked for, and the next run deletes what is left. A refused
+/// token stops at once.
+#[test]
+fn a_refused_delete_of_one_report_does_not_spare_the_other() {
+    for (status, scope, asked) in [
+        (500, DeployScope::Rule, vec![delete(A), delete(B)]),
+        (401, DeployScope::Tenant, vec![delete(A)]),
+    ] {
         let run = Run::listing(&[A, B]);
         run.hold(A, &[UUID]);
-        run.hold(B, &second);
-        let message = failure(&run, DeployScope::Rule);
-        assert!(message.contains(A) && message.contains(B), "{message}");
-        assert!(run.holds(A) && run.holds(B));
-        assert_eq!(run.calls(), strings(&["LIST", &read(A), &read(B)]));
+        run.hold(B, &[UUID]);
+        run.console
+            .state()
+            .delete_of
+            .insert(A.to_owned(), (status, String::new()));
+        let message = failure(&run, scope);
+        assert!(message.contains(A), "{message}");
+        assert!(run.holds(A));
+        assert_eq!(run.holds(B), status == 401);
+        assert_eq!(run.calls()[3..], asked);
+        run.console.state().delete_of.clear();
+        assert_eq!(run.retire_rule().unwrap(), Retired::Deleted);
+        assert!(!run.holds(A) && !run.holds(B));
     }
 }
 

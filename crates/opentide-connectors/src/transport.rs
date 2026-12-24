@@ -478,7 +478,7 @@ impl Response {
     }
 
     /// Its body, or why it could not be read.
-    pub(crate) fn into_body(self) -> Result<Vec<u8>, TransportFailure> {
+    pub fn into_body(self) -> Result<Vec<u8>, TransportFailure> {
         self.body
     }
 }

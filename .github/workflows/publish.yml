@@ -47,8 +47,8 @@
 #     release, no attestation, no upload. Any branch.
 #   - release_branch: release/X.Y.Z, a patch of the last release while
 #     development holds work of the next one. The branch is cut from
-#     vX.Y.(Z-1) and holds that tag, the fixes and the notes PR's changes; the
-#     guard refuses any other. The run itself is still development's (this
+#     vX.Y.(Z-1) and holds that tag, the fixes, the notes PR's changes and
+#     development's .github/workflows; the guard refuses any other. The run itself is still development's (this
 #     file, and the identity the registries and attestations trust); only the
 #     commit it checks out and builds is the branch's. With dry_run it is a
 #     rehearsal of the branch, from any ref. Nothing else combines with it.
@@ -275,6 +275,12 @@ jobs:
               tag="v$(python scripts/build/release.py version)"
               if [[ -n "${RELEASE_BRANCH}" && "${tag}" != "v${RELEASE_BRANCH#release/}" ]]; then
                 echo "::error::${RELEASE_BRANCH}'s CHANGELOG.md names ${tag}: put the notes for v${RELEASE_BRANCH#release/} on the branch first." >&2
+                exit 1
+              fi
+              # GitHub lets no workflow token release a commit whose workflows
+              # differ from the default branch's: say so before the build.
+              if [[ -n "${RELEASE_BRANCH}" ]] && ! git diff --quiet "${GITHUB_SHA}" HEAD -- .github/workflows; then
+                echo "::error::${RELEASE_BRANCH}'s .github/workflows differs from development's, and GitHub refuses to release it. Copy development's onto the branch (git checkout origin/development -- .github/workflows), and merge no workflow change until the GitHub Release exists." >&2
                 exit 1
               fi
               python scripts/build/release.py check "${tag}"
@@ -603,10 +609,13 @@ jobs:
       TAG: ${{ needs.guard.outputs.tag }}
       VERSION: ${{ needs.guard.outputs.version }}
       CHANNEL: ${{ needs.guard.outputs.channel }}
+      REVISION: ${{ needs.guard.outputs.revision }}
     steps:
+      # The built commit, not the run's: with release_branch they differ.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.guard.outputs.revision }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-assets
@@ -632,7 +641,7 @@ jobs:
           # a re-run of this job deletes and creates again.
           gh release create "${TAG}" \
             --repo "${GITHUB_REPOSITORY}" \
-            --target "${GITHUB_SHA}" \
+            --target "${REVISION}" \
             --title "${VERSION}" \
             --notes-file "${RUNNER_TEMP}/notes.md" \
             --draft \
