@@ -975,6 +975,22 @@ impl Retiring<'_> {
         let targets = |platform: &str, tenant: &str| {
             self.routes(uuid, (platform, tenant), StatusStrategy::Preview)
         };
+        // A tenant the configuration no longer has takes no delete: its
+        // binding is kept, not a failure of every run.
+        let has = |platform: &str, tenant: &str| -> Answer {
+            let tables =
+                opentide_compile::plan::tenants(self.compile.config, &PlatformKey::new(platform));
+            if tables.iter().all(|table| table.name != tenant) {
+                return Ok(true);
+            }
+            let rules = self.rules.as_ref().map_err(Clone::clone)?;
+            Ok(super::deploy_send::selects(
+                &self.compile,
+                rules,
+                uuid,
+                (platform, tenant),
+            ))
+        };
         // A tenant's own prune asks about that tenant; the guard asks
         // about every tenant of its backend.
         let release_tenant =
@@ -1013,6 +1029,7 @@ impl Retiring<'_> {
         let facts = Facts {
             closed: &is_closed,
             tip_targets: &targets,
+            tip_has: &has,
             release_tenant: &release_tenant,
             release_in_org: &release_in_org,
             tip_deploys: &deploys,
@@ -1283,7 +1300,7 @@ fn rules_of(workspace: &Workspace) -> Result<Vec<Rule>, String> {
 /// of the strategies *run*: it holds the rule with a block for the platform
 /// whose status maps to a strategy such a run routes to that tenant
 /// (`[RELEASE]`: the tip deploys it there; `[PREVIEW]`: it still targets a
-/// `PREVIEW`-only tenant).
+/// `PREVIEW`-only tenant). A rule whose status deletes it is not deployed.
 ///
 /// # Errors
 ///
@@ -1305,6 +1322,10 @@ fn tip_routes(
             .statuses
             .strategy(&status)
             .map_err(|_| format!("the {platform} status {status:?} maps to no strategy"))?;
+        // Production deletes it: a copy is not the one it deploys (#4645).
+        if strategy == StatusStrategy::Deletion {
+            continue;
+        }
         let tables = opentide_compile::plan::tenants(compile.config, &PlatformKey::new(platform));
         let routed: Vec<_> = tables
             .iter()

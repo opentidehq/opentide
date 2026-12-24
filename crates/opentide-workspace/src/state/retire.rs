@@ -226,6 +226,12 @@ pub struct Facts<'f> {
     /// `PREVIEW`-only tenant, whose binding no open change lists (its own
     /// prune).
     pub tip_targets: &'f dyn Fn(&str, &str) -> Answer,
+    /// Whether the tip holds this record's rule with a block that selects
+    /// `(platform, tenant)`, whatever its status, or the tenant is no longer
+    /// configured, so nothing can be deleted there: asked of a tenant that
+    /// accepts `RELEASE`, whose binding only merged changes list and no
+    /// shard binds.
+    pub tip_has: &'f dyn Fn(&str, &str) -> Answer,
     /// Whether the tip deploys the address `(platform, tenant, address)` on a
     /// platform that keeps no id, whichever rule derives it.
     pub tip_derives: &'f dyn Fn(&str, &str, &str) -> Answer,
@@ -480,12 +486,14 @@ fn held_name(record: &DeploymentRecord, tenant: &str, id: &str) -> Option<(Strin
 }
 
 /// Whether a binding of *platform*'s *tenant* that only merged changes hold
-/// is pruned: the tenant accepts only `PREVIEW`, and the tip holds the rule
-/// without a block a `PREVIEW` run routes there. A tenant that accepts
-/// `RELEASE` keeps it: the fold takes it.
-fn pruned(facts: &Facts<'_>, platform: &str, tenant: &str) -> Answer {
+/// is pruned: the tenant accepts only `PREVIEW`, and the tip holds no block of
+/// the rule a `PREVIEW` run routes there. A tenant that accepts `RELEASE`
+/// keeps it for the fold, which takes it, unless the tip does not have the
+/// rule for the tenant and no shard binds one: its change took the rule back
+/// before it merged, and no push will ever move it (deployment-state 1.47).
+fn pruned(facts: &Facts<'_>, shard: &Shard, platform: &str, tenant: &str) -> Answer {
     if (facts.release_tenant)(platform, tenant)? {
-        return Ok(false);
+        return Ok(shard.get(platform, tenant).is_none() && !(facts.tip_has)(platform, tenant)?);
     }
     Ok(!(facts.tip_targets)(platform, tenant)?)
 }
@@ -542,13 +550,13 @@ pub fn plan(
                     .filter(|change| change.merged && (facts.closed)(change))
                     .map(|change| (platform.clone(), tenant.clone(), change.clone())),
             );
-            // A `PREVIEW`-only tenant's own prune (deployment-state, "Closed
-            // without merging", step 5): a binding only merged changes hold,
-            // whose rule the tip no longer routes there.
+            // The tenant's own prune (deployment-state, "Closed without
+            // merging", step 5): a binding only merged changes hold, whose
+            // rule the tip no longer routes there, or does not have.
             let id = record.get(platform, tenant).unwrap_or_default();
             let pruned = !kept.is_empty()
                 && kept.iter().all(|change| change.merged)
-                && pruned(facts, platform, tenant)
+                && pruned(facts, shard, platform, tenant)
                     .map_err(|why| unread(record, (platform, tenant, id), why))?;
             if closed.is_empty() && !pruned {
                 continue;
