@@ -16,7 +16,7 @@ use serde::Deserialize;
 use crate::connector::{
     Completeness, QueryColumn, QueryOutcome, QueryRequest, Row, TimeWindow, columns_of, flatten,
 };
-use crate::reply::{Lenient, Member, Obj, lenient, object_or_none};
+use crate::reply::{Lenient, Member, Obj, lenient, object_or_none, says_more};
 
 /// `udmSearch` returns at most this many events; Google coerces a larger
 /// limit to it.
@@ -75,9 +75,9 @@ pub struct UdmSearch {
     stats: Option<Stats>,
     #[serde(default)]
     events: Events,
-    /// Only `true` marks the result truncated.
-    #[serde(default, rename = "moreDataAvailable", deserialize_with = "lenient")]
-    more_data_available: bool,
+    /// Whether the result is cut ([`says_more`]).
+    #[serde(default, rename = "moreDataAvailable")]
+    more_data_available: Member,
 }
 
 /// An answer's `stats`.
@@ -85,8 +85,8 @@ pub struct UdmSearch {
 struct Stats {
     #[serde(default)]
     results: StatResults,
-    #[serde(default, rename = "tooManyResults", deserialize_with = "lenient")]
-    too_many_results: bool,
+    #[serde(default, rename = "tooManyResults")]
+    too_many_results: Member,
 }
 
 /// The `results` of the statistics: a list, or what else Google wrote.
@@ -192,7 +192,7 @@ impl UdmSearch {
     pub fn into_outcome(self, limit: usize) -> QueryOutcome {
         let (columns, rows, truncated) = match self.stats {
             Some(stats) if stats.results.is_filled() => {
-                let too_many = stats.too_many_results;
+                let too_many = says_more(stats.too_many_results.get());
                 let (columns, rows) = stats.rows();
                 let truncated = too_many || rows.len() > limit;
                 (columns, rows, truncated)
@@ -214,7 +214,7 @@ impl UdmSearch {
                     })
                     .collect();
                 let columns = columns_of(&rows[..rows.len().min(limit)]);
-                let truncated = self.more_data_available || rows.len() > limit;
+                let truncated = says_more(self.more_data_available.get()) || rows.len() > limit;
                 (columns, rows, truncated)
             }
         };
@@ -388,8 +388,9 @@ mod tests {
             found(r#"{"events":{"other":[{"a":1}]}}"#, 5),
             (vec![], vec![], false)
         );
-        // `moreDataAvailable` is true only as a boolean.
-        assert!(!found(r#"{"events":[{"a":1}],"moreDataAvailable":"true"}"#, 5).2);
+        // A `moreDataAvailable` that can't be read is no proof of a whole result.
+        assert!(found(r#"{"events":[{"a":1}],"moreDataAvailable":"true"}"#, 5).2);
+        assert!(!found(r#"{"events":[{"a":1}],"moreDataAvailable":null}"#, 5).2);
         // Statistics win when their results hold something.
         let stats =
             |results: &str| format!(r#"{{"events":[{{"a":1}}],"stats":{{"results":{results}}}}}"#);
@@ -415,7 +416,7 @@ mod tests {
         );
         assert!(cut);
         assert!(
-            !found(
+            found(
                 r#"{"stats":{"results":[{"column":"a","values":[1]}],"tooManyResults":"true"}}"#,
                 5
             )

@@ -299,6 +299,11 @@ pub struct DeployRequest {
     /// is not written to the shard, the Sysdig rule that may be production's.
     /// `None` when not known: any rule found may then be the one to keep.
     pub shard_bound: Option<String>,
+    /// With [`DeployRequest::keep_bound`]: no shard binds the rule, though
+    /// production may deploy it, so [`DeployRequest::shard_bound`] is read
+    /// from the inflight id record: the rule its binding `replaces`, else the
+    /// one it binds.
+    pub shard_unwritten: bool,
     /// With [`DeployRequest::keep_bound`]: the id of the Sysdig rule that the
     /// shard's binding still `replaces`: until production finishes, any
     /// earlier rule may be the one that runs, so the run retires none.
@@ -351,6 +356,7 @@ impl DeployRequest {
             policies_known: Vec::new(),
             keep_bound: None,
             shard_bound: None,
+            shard_unwritten: false,
             shard_replaces: None,
             rename_cleanup: RenameCleanup::All,
             record_bound: None,
@@ -452,6 +458,16 @@ impl DeployRequest {
     #[must_use]
     pub fn with_shard_bound(mut self, id: impl Into<String>) -> Self {
         self.shard_bound = Some(id.into());
+        self
+    }
+
+    /// The same request where no shard binds the rule, *id* being the one that
+    /// the inflight id record says may be production's
+    /// ([`DeployRequest::shard_unwritten`]).
+    #[must_use]
+    pub fn with_unwritten_bound(mut self, id: Option<String>) -> Self {
+        self.shard_bound = id;
+        self.shard_unwritten = true;
         self
     }
 
