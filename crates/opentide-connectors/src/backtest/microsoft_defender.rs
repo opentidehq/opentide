@@ -860,7 +860,7 @@ fn parse(answer: &Json) -> Option<Parsed> {
         .and_then(seconds);
     Some(Parsed {
         truncated: rows.len() >= MAX_LEN || cut_by_code(error),
-        partial: error.is_some(),
+        partial: !crate::completeness::error_beside_rows(error).is_complete(),
         table: Table { columns, rows },
         executed,
     })

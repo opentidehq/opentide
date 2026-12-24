@@ -20,6 +20,9 @@
 
 mod support;
 
+#[path = "../../testdata/skip.rs"]
+mod skip;
+
 use opentide_compile::json::Json;
 use opentide_connectors::carbon_black::{self, CarbonBlack, ReportDeploy};
 use opentide_connectors::connector::TenantContext;
@@ -40,10 +43,11 @@ fn tenant(
     settings: &HttpSettings,
 ) -> Option<(Tenant, HttpClient, opentide_core::json::Object)> {
     let variable = format!("OPENTIDE_LIVE_{}", platform.to_uppercase());
-    let Ok(path) = std::env::var(&variable) else {
-        println!("{variable} is unset: skipped");
+    let path = std::env::var(&variable).ok();
+    if !skip::run(path.is_some(), &[], &variable) {
         return None;
-    };
+    }
+    let path = path?;
     let setup: opentide_core::json::Object =
         toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let env = Environment::process();

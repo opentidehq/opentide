@@ -2113,7 +2113,7 @@ enum ListError {
 /// [`list_rules`], its failed call kept as it is.
 async fn list_rules_calls(client: &Client<'_>) -> Result<Vec<Json>, ListError> {
     let mut rules = Vec::new();
-    let mut total = 0_u64;
+    let mut census = crate::paging::Census::new();
     let mut page = 1;
     loop {
         let result = client
@@ -2121,6 +2121,12 @@ async fn list_rules_calls(client: &Client<'_>) -> Result<Vec<Json>, ListError> {
             .await
             .map_err(ListError::Call)?;
         let (items, pages) = list_page(&result).map_err(ListError::Read)?;
+        for rule in &items {
+            let id = rule.get("id").and_then(Json::as_str);
+            census = census.item(id.map(|id| id.trim().to_owned())).0;
+        }
+        // Repeated ones too: two items for one id are drift's to refuse
+        // ([`held_rule`]).
         rules.extend(items);
         // A page with no `total` leaves completeness to `pagesCount`
         // (bitdefender-1.0 leaves the envelope unverified); one whose total
@@ -2128,14 +2134,14 @@ async fn list_rules_calls(client: &Client<'_>) -> Result<Vec<Json>, ListError> {
         let Some(listed) = listed_total(&result) else {
             return Err(ListError::Read(AuditError::new(AuditFailure::Unreadable)));
         };
-        total = total.max(listed);
+        census = census.total(listed);
         if page >= pages {
             // A listing that ends short of the total the console reports is
             // not complete: a rule missing from it must never read as no rule.
-            return if total > distinct(&rules) {
-                Err(ListError::Read(AuditError::new(AuditFailure::Unreadable)))
-            } else {
+            return if census.whole() {
                 Ok(rules)
+            } else {
+                Err(ListError::Read(AuditError::new(AuditFailure::Unreadable)))
             };
         }
         if page >= LIST_PAGE_LIMIT {
@@ -2155,23 +2161,6 @@ fn listed_total(result: &Json) -> Option<u64> {
         Some(Json::UInt(total)) => Some(*total),
         Some(_) => None,
     }
-}
-
-/// How many rules *rules* holds, each id once (an item without a textual id
-/// counts on its own).
-fn distinct(rules: &[Json]) -> u64 {
-    let mut ids = std::collections::BTreeSet::new();
-    let unnamed = rules
-        .iter()
-        .filter(|rule| match rule.get("id").and_then(Json::as_str) {
-            Some(id) => {
-                ids.insert(id.trim());
-                false
-            }
-            None => true,
-        })
-        .count();
-    u64::try_from(ids.len() + unnamed).unwrap_or(u64::MAX)
 }
 
 /// [`list_marked`] with each rule's kind, its failed call kept as it is.

@@ -1481,8 +1481,37 @@ impl QueryColumn {
 /// ordered JSON, since serde_json's map sorts its keys).
 pub type Row = opentide_compile::json::Object;
 
+/// Whether a search's answer holds every row it should. There is no default:
+/// each runner states it, from its vendor's own signal (`completeness.rs`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Completeness {
+    /// The platform gave no sign that rows are missing.
+    Complete,
+    /// The platform says, or its answer shows, that rows may be missing: why.
+    Partial(String),
+}
+
+impl Completeness {
+    /// Whether no row is known to be missing.
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        matches!(self, Self::Complete)
+    }
+
+    /// Adds why the answer is partial to *warnings*, once.
+    pub(crate) fn warn(self, warnings: &mut Vec<String>) -> Self {
+        if let Self::Partial(why) = &self
+            && !warnings.contains(why)
+        {
+            warnings.push(why.clone());
+        }
+        self
+    }
+}
+
 /// What a query returned.
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct QueryOutcome {
     /// The columns, in order.
     pub columns: Vec<QueryColumn>,
@@ -1490,8 +1519,9 @@ pub struct QueryOutcome {
     pub rows: Vec<Row>,
     /// More rows matched than the limit let through.
     pub truncated: bool,
-    /// The platform stopped early and says the rows are incomplete.
-    pub partial: bool,
+    /// Whether rows may be missing: the platform stopped early or could not
+    /// read everything.
+    pub completeness: Completeness,
     /// The platform's reservations about the result.
     pub warnings: Vec<String>,
     /// The platform's id of the search (CrowdStrike's job id).

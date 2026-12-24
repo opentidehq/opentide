@@ -1643,3 +1643,62 @@ fn a_token_endpoint_that_cannot_be_reached_is_unreachable_not_unauthorized() {
         }
     });
 }
+
+/// A scope the block stopped naming is cleared: the rule is patched with an
+/// empty `scope`, which makes it global. A rule that never had one is not.
+#[test]
+fn a_scope_the_block_no_longer_names_is_cleared() {
+    runtime().block_on(async {
+        for (held, writes) in [
+            (Some(format!("{RESOURCE}/dataAccessScopes/old")), 1_u64),
+            (None, 0),
+        ] {
+            let api = server().await;
+            let mut remote = json!({"text": TEXT, "etag": "e1"});
+            if let Some(scope) = &held {
+                remote["scope"] = json!(scope);
+            }
+            serve(&api, on("GET", &rule_path()), answer(200, remote), ..).await;
+            serve(&api, on("GET", &deployment()), answer(200, json!({})), ..).await;
+            let cleared = patch(&rule_path(), "scope").and(wiremock::matchers::body_json(
+                json!({"scope": "", "etag": "e1"}),
+            ));
+            serve(&api, cleared, ok(), writes).await;
+            let outcome = deploy(&api, &rule(Action::Update(ID.to_owned()))).await;
+            assert_eq!(codes(&outcome), (Vec::new(), Vec::new()), "{held:?}");
+            assert_eq!(outcome.unchanged, held.is_none(), "{held:?}");
+            api.verify().await;
+        }
+    });
+}
+
+/// A live check `verifyRuleText` refuses the credentials for is the tenant's
+/// (401, 403); a 400 is not.
+#[test]
+fn a_live_check_answered_401_or_403_is_the_tenants_refusal() {
+    runtime().block_on(async {
+        for (status, tenants) in [(401, true), (403, true), (400, false)] {
+            let api = server().await;
+            let denied = google_error(status, "DENIED", "no");
+            serve(&api, on("POST", VERIFY), denied, 1..).await;
+            let settings = HttpSettings::default();
+            let window = opentide_connectors::connector::TimeWindow::check(
+                jiff::Timestamp::from_second(1_800_000_000).unwrap(),
+            );
+            let request = opentide_connectors::connector::QueryRequest::new(TEXT, "yaral", window);
+            let error = with_tenant(&api, "", &settings, async |cx, connector| {
+                opentide_connectors::connector::Platform::live_validator(connector)
+                    .unwrap()
+                    .validate(cx, &request)
+                    .await
+                    .unwrap_err()
+            })
+            .await;
+            assert_eq!(
+                matches!(error, ConnectorError::Authentication { .. }),
+                tenants,
+                "{status}: {error:?}"
+            );
+        }
+    });
+}

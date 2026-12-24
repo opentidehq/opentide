@@ -35,10 +35,7 @@ fn rule_files(dir: &Path, out: &mut Vec<PathBuf>) {
 #[test]
 #[ignore = "needs a local new-scale-content-hub checkout (EXABEAM_CONTENT_HUB)"]
 fn published_correlation_rules() {
-    let Ok(root) = std::env::var("EXABEAM_CONTENT_HUB") else {
-        eprintln!("EXABEAM_CONTENT_HUB is unset");
-        return;
-    };
+    let root = std::env::var("EXABEAM_CONTENT_HUB").expect("set EXABEAM_CONTENT_HUB");
     let root = PathBuf::from(root);
     let mut paths = Vec::new();
     rule_files(&root.join("Correlation-Rules"), &mut paths);

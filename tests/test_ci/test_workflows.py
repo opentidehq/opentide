@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 import yaml
+from tests.gate import require
 from tests.test_ci import publish_commands
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -889,8 +890,7 @@ def test_mutation_testing_has_a_workflow_of_its_own_on_the_nights_diff() -> None
 def test_both_kinds_shards_make_one_matrix(
     tmp_path: Path, tests: str, spec: str, expected: list[tuple[str, int]]
 ) -> None:
-    if shutil.which("jq") is None:
-        pytest.skip("jq is not installed")
+    require(shutil.which("jq"), "jq", jobs=("ci.yml:lint",))
     jobs = load(WORKFLOWS / "mutants.yml")["jobs"]
     step = next(s for s in jobs["plan"]["steps"] if s.get("id") == "matrix")
     output = tmp_path / "output"

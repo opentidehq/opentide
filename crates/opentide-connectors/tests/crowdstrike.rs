@@ -1044,7 +1044,16 @@ fn a_search_is_polled_until_done_and_cut_to_its_limit(run: Run<'_>) {
         )
     );
     assert!(first.truncated);
-    assert_eq!(first.warnings, ["the search hit a limit", "plain warning"]);
+    // A job with messages is partial (`completeness::crowdstrike`).
+    assert_eq!(
+        first.warnings,
+        [
+            "the search hit a limit",
+            "plain warning",
+            "partial result: Next-Gen SIEM cancelled the search or reported messages on it"
+        ]
+    );
+    assert!(!first.completeness.is_complete());
     assert_eq!(first.vendor_query_id.as_deref(), Some("search-all-job-1"));
     assert_eq!(
         first.sent.as_deref(),
@@ -1105,12 +1114,18 @@ fn searches_that_cannot_run_are_refused_or_stopped(run: Run<'_>) {
         DEFAULT_QUERY_TIMEOUT,
     ))
     .unwrap_err();
+    let ConnectorError::Authentication {
+        message,
+        status: Some(403),
+        ..
+    } = &forbidden
+    else {
+        panic!("{forbidden:?}")
+    };
     assert_eq!(
-        refusal(&forbidden),
-        (
-            "Next-Gen SIEM could not start the search on falcon (HTTP 403)".to_owned(),
-            Some("the API client needs the NGSIEM: Read and Write scopes".to_owned())
-        )
+        message,
+        "Next-Gen SIEM could not start the search on falcon (HTTP 403): the API client needs \
+         the NGSIEM: Read and Write scopes"
     );
     // Two repositories: refused before any request.
     let two = run(query(

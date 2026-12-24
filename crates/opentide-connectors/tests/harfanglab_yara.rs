@@ -474,6 +474,34 @@ fn an_incomplete_listing_fails_every_lookup() {
     }
 }
 
+/// A file deleted between two pages moves the ones after it up by one, and a
+/// file read twice counts once: neither stands in for a file never read, here
+/// the one with our marker.
+#[test]
+fn a_file_that_slipped_between_two_pages_is_not_read_as_none() {
+    for second in [
+        json!({"count": 3, "next": null, "results": [file("4", "yara-src", false)]}),
+        json!({"count": 4, "next": null, "results": [
+            file("2", "yara-src", false), file("4", "yara-src", false),
+        ]}),
+    ] {
+        let stand = Stand::new(SOURCE, move |method, _, query| match (method, query) {
+            ("GET", "") => (
+                200,
+                json!({"count": 4, "next": "?page=2", "results": [
+                    file("1", "yara-src", false), file("2", "yara-src", false),
+                ]})
+                .to_string(),
+            ),
+            ("GET", "page=2") => (200, second.to_string()),
+            _ => stored("put"),
+        });
+        let error = stand.deploy(unrecorded(Operation::Create)).unwrap_err();
+        assert_eq!(code(&error), yara::RULE_LOOKUP_FAILED);
+        assert_eq!(stand.seen(), [get(), format!("GET {LIST}?page=2")]);
+    }
+}
+
 #[test]
 fn a_listing_stops_at_its_page_cap() {
     let stand = Stand::new(SOURCE, |_, _, _| {

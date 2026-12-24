@@ -17,8 +17,8 @@ use opentide_connectors::datadog::{Session, check_query, check_window};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    CheckReport, Context, Early, Next, Place, Refused, RuleCheck, TenantRun, early, refuse,
-    seconds, timed_out, watched,
+    CheckReport, Context, Early, Next, Place, Refused, RuleCheck, TenantRun, early, live_warnings,
+    refuse, seconds, timed_out, watched,
 };
 
 /// The platform whose hunts are checked here.
@@ -130,15 +130,39 @@ fn outcome(
         code: None,
     };
     match found {
-        Ok(_) => {
+        Ok(found) => {
             run.streak.answered();
-            tracing::info!(
-                rule_name = rule.name.as_str(),
-                hunt = hunt.position,
-                tenant = run.tenant,
-                "valid_query"
+            let warnings = live_warnings(found.warnings, found.result.as_ref());
+            for warning in &warnings {
+                tracing::warn!(
+                    detail = format!("{} ({}) on {}", rule.name, rule.uuid, run.tenant).as_str(),
+                    warning = warning.as_str(),
+                    "query_validation_warning"
+                );
+            }
+            if warnings.is_empty() {
+                tracing::info!(
+                    rule_name = rule.name.as_str(),
+                    hunt = hunt.position,
+                    tenant = run.tenant,
+                    "valid_query"
+                );
+            }
+            let mut checked = check(Vec::new());
+            checked.warnings = warnings;
+            report.checks.push(checked);
+        }
+        Err(answer @ ConnectorError::Inconclusive { .. }) => {
+            run.streak.answered();
+            let mut checked = super::unverified(
+                PLATFORM,
+                rule,
+                run.tenant,
+                Some(hunt.label()),
+                &answer.text(),
             );
-            report.checks.push(check(Vec::new()));
+            checked.place = place;
+            report.checks.push(checked);
         }
         Err(refused @ ConnectorError::Authentication { .. }) => {
             run.streak.answered();
