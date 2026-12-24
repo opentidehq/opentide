@@ -1130,7 +1130,7 @@ async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> 
 }
 
 /// The ids of the tenant's event definitions, as deploy lists them to find a
-/// rule by its marker ([`list_definitions`]). Nothing is written.
+/// rule by its marker. Nothing is written.
 ///
 /// # Errors
 ///
