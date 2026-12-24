@@ -1109,7 +1109,7 @@ fn is_privilege_error(text: &str) -> bool {
 }
 
 /// Whether a warning is Kibana's "reached the maximum alert limit".
-fn is_max_alerts_warning(text: &str) -> bool {
+pub(crate) fn is_max_alerts_warning(text: &str) -> bool {
     let text = text.to_lowercase();
     text.contains("maximum alert limit") || text.contains("max_signals")
 }
@@ -1491,21 +1491,7 @@ async fn rows(cx: TenantContext<'_>, request: &RowsRequest) -> Result<Rows, Conn
 
 /// Whether a search answered with part of its shards or timed out.
 fn request_partial(value: &Value) -> bool {
-    ["timed_out", "is_partial", "is_running"]
-        .iter()
-        .any(|key| value.get(key).and_then(Value::as_bool) == Some(true))
-        || value
-            .pointer("/_shards/failed")
-            .and_then(Value::as_u64)
-            .is_some_and(|failed| failed > 0)
-        // A remote cluster that was skipped (`skip_unavailable`) or failed took
-        // its documents out of the answer, with no failed shard to say so.
-        || ["skipped", "failed"].iter().any(|key| {
-            value
-                .pointer(&format!("/_clusters/{key}"))
-                .and_then(Value::as_u64)
-                .is_some_and(|count| count > 0)
-        })
+    !crate::completeness::elastic(value).is_complete()
 }
 
 /// The rows of `hits`, at most `limit`.

@@ -36,9 +36,9 @@ use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
-    BoxFuture, DeployOutcome, DeployRequest, Deployer, Operation, Platform, Prober, QueryOutcome,
-    QueryRequest, QueryRunner, Retired, Row, SetupFinding, StagedDelete, TenantContext, TimeWindow,
-    columns_of, flatten, probe_verdict,
+    BoxFuture, Completeness, DeployOutcome, DeployRequest, Deployer, Operation, Platform, Prober,
+    QueryOutcome, QueryRequest, QueryRunner, Retired, Row, SetupFinding, StagedDelete,
+    TenantContext, TimeWindow, columns_of, flatten, probe_verdict,
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
@@ -1015,6 +1015,37 @@ impl<'a> Client<'a> {
             .await
     }
 
+    /// A telemetry search answered with *answer*, not a `200`: a `401` or a
+    /// `403` is the token's ([`crate::error::refuses_credential`]), any other
+    /// a refusal of the search.
+    fn search_failure(&self, answer: &Answer) -> ConnectorError {
+        let tenant = &self.cx.tenant.label.tenant;
+        let status = answer.status;
+        let detail = answer
+            .not_json_detail()
+            .or_else(|| Some(answer.text_head(500)).filter(|text| !text.is_empty()));
+        if crate::error::refuses_credential(status) {
+            let said = detail
+                .map(|detail| format!(": {detail}"))
+                .unwrap_or_default();
+            return ConnectorError::authentication(
+                PLATFORM,
+                tenant,
+                Some(status),
+                format!(
+                    "HarfangLab tenant {tenant} refused the telemetry search (HTTP {status}): \
+                     check the API token and its permissions{said}"
+                ),
+            );
+        }
+        refused(
+            self.cx,
+            Some(status),
+            format!("HarfangLab refused the telemetry search on {tenant} (HTTP {status})"),
+            detail,
+        )
+    }
+
     /// A telemetry search: the source's filters, the window, newest first, one row past
     /// the limit.
     pub async fn telemetry(
@@ -1067,18 +1098,7 @@ impl<'a> Client<'a> {
             .await?;
         let tenant = &self.cx.tenant.label.tenant;
         if answer.status != 200 {
-            let detail = answer
-                .not_json_detail()
-                .or_else(|| Some(answer.text_head(500)).filter(|text| !text.is_empty()));
-            return Err(refused(
-                self.cx,
-                Some(answer.status),
-                format!(
-                    "HarfangLab refused the telemetry search on {tenant} (HTTP {})",
-                    answer.status
-                ),
-                detail,
-            ));
+            return Err(self.search_failure(&answer));
         }
         let Some(Found {
             rows,
@@ -1086,15 +1106,22 @@ impl<'a> Client<'a> {
             filters: listed,
         }) = search_of(&answer)
         else {
-            return Err(refused(
-                self.cx,
-                // The answer was a `200`: it is the client's finding that it
-                // is not the search's JSON.
-                None,
+            return Err(crate::completeness::not_understood(
+                PLATFORM,
+                tenant,
                 format!("HarfangLab did not answer the telemetry search on {tenant} with JSON"),
                 answer.not_json_detail(),
             ));
         };
+        if crate::completeness::listing(&answer.body, "/results", serde_json::Value::is_object)
+            .is_none()
+        {
+            return Err(crate::completeness::unanswered(
+                PLATFORM,
+                tenant,
+                "HarfangLab",
+            ));
+        }
         let mut warnings = self.confirm_filters(source, filters, listed);
         if rows.is_empty() {
             warnings.extend(starred(filters));
@@ -1107,8 +1134,12 @@ impl<'a> Client<'a> {
             rows: kept,
             truncated,
             warnings,
+            // A telemetry search has no signal of an incomplete answer
+            // opentide knows.
+            completeness: Completeness::Complete,
+            vendor_query_id: None,
+            sent: None,
             language: Some("telemetry".to_owned()),
-            ..QueryOutcome::default()
         })
     }
 
