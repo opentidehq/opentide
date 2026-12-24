@@ -154,7 +154,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-base64d
 [[row]]
 of = "function"
 names = ["base64Encode"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-base64encode.html"
 
@@ -175,21 +175,21 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-beta-re
 [[row]]
 of = "function"
 names = ["bitfield:extractFlags"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-bitfield-extractflags.html"
 
 [[row]]
 of = "function"
 names = ["bitfield:extractFlagsAsArray"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-bitfield-extractflagsasarray.html"
 
 [[row]]
 of = "function"
 names = ["bitfield:extractFlagsAsString"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-bitfield-extractflagsasstring.html"
 
@@ -231,14 +231,14 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-collect
 [[row]]
 of = "function"
 names = ["communityId"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-communityid.html"
 
 [[row]]
 of = "function"
 names = ["concat"]
-code = "the fields joined"
+code = "the fields joined: a missing one adds nothing, and with none there is no value"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-concat.html"
 
@@ -287,21 +287,21 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-createe
 [[row]]
 of = "function"
 names = ["crypto:md5"]
-term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "md5"}'
+term = '{"call": "hash", "args": [{"call": "concat", "args": [{"args": 0}], "missing": ""}], "algorithm": "md5"}'
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-crypto-md5.html"
 
 [[row]]
 of = "function"
 names = ["crypto:sha1"]
-term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "sha1"}'
+term = '{"call": "hash", "args": [{"call": "concat", "args": [{"args": 0}], "missing": ""}], "algorithm": "sha1"}'
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-crypto-sha1.html"
 
 [[row]]
 of = "function"
 names = ["crypto:sha256"]
-term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "sha256"}'
+term = '{"call": "hash", "args": [{"call": "concat", "args": [{"args": 0}], "missing": ""}], "algorithm": "sha256"}'
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-crypto-sha256.html"
 
@@ -406,21 +406,21 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-findtim
 [[row]]
 of = "function"
 names = ["format"]
-code = "a concatenation, for `%s` and `%%` alone"
+code = "a concatenation, for `%s`, whole numbers (`%d`, `%i`, `%,d`) and hexadecimal (`%x`); what a missing value prints is open. Blank padding, decimals and dates are a box"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-format.html"
 
 [[row]]
 of = "function"
 names = ["formatDuration"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-formatduration.html"
 
 [[row]]
 of = "function"
 names = ["formatTime"]
-code = "the time in a strftime format"
+code = "the time in a strftime format; without `unit` a number up to 100000000000 is seconds, and a greater one milliseconds"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-formattime.html"
 
@@ -434,7 +434,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-geograp
 [[row]]
 of = "function"
 names = ["geohash"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-geohash.html"
 
@@ -448,9 +448,9 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-getfiel
 [[row]]
 of = "function"
 names = ["groupBy"]
-code = "a group by the fields, limited to `limit` groups, and its function within each"
+code = "a group by the fields, limited to `limit` groups, and its function within each; events that lack a field are a group"
 status = "documented"
-source = "https://library.humio.com/crowdstrike-query-language/functions-groupby.html"
+source = "https://library.humio.com/kb/kb-empty-fields.html"
 
 [[row]]
 of = "function"
@@ -525,14 +525,14 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-join.ht
 [[row]]
 of = "function"
 names = ["json:prettyPrint"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-json-prettyprint.html"
 
 [[row]]
 of = "function"
 names = ["kvParse"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html"
 
@@ -637,14 +637,14 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-math-co
 [[row]]
 of = "function"
 names = ["math:cosh"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-cosh.html"
 
 [[row]]
 of = "function"
 names = ["math:deg2rad"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-deg2rad.html"
 
@@ -658,7 +658,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-math-ex
 [[row]]
 of = "function"
 names = ["math:expm1"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-expm1.html"
 
@@ -686,7 +686,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-math-lo
 [[row]]
 of = "function"
 names = ["math:log1p"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-log1p.html"
 
@@ -700,7 +700,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-math-lo
 [[row]]
 of = "function"
 names = ["math:mod"]
-code = "modulo with a floored result"
+code = "modulo with a floored result, of both numbers rounded down"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-mod.html"
 
@@ -714,7 +714,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-math-po
 [[row]]
 of = "function"
 names = ["math:rad2deg"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-rad2deg.html"
 
@@ -728,7 +728,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-math-si
 [[row]]
 of = "function"
 names = ["math:sinh"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-sinh.html"
 
@@ -756,7 +756,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-math-ta
 [[row]]
 of = "function"
 names = ["math:tanh"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-tanh.html"
 
@@ -805,21 +805,21 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-objecta
 [[row]]
 of = "function"
 names = ["parseCEF"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parsecef.html"
 
 [[row]]
 of = "function"
 names = ["parseCsv"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parsecsv.html"
 
 [[row]]
 of = "function"
 names = ["parseFixedWidth"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parsefixedwidth.html"
 
@@ -833,21 +833,21 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-parsehe
 [[row]]
 of = "function"
 names = ["parseInt"]
-code = "a number in base 10 as itself; other bases are a box"
+code = "digits in base 10 as a number. Another base is a box: a module has no function that reads its digits"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parseint.html"
 
 [[row]]
 of = "function"
 names = ["parseJson"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html"
 
 [[row]]
 of = "function"
 names = ["parseLEEF"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parseleef.html"
 
@@ -861,21 +861,21 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-parseti
 [[row]]
 of = "function"
 names = ["parseUri"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parseuri.html"
 
 [[row]]
 of = "function"
 names = ["parseUrl"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parseurl.html"
 
 [[row]]
 of = "function"
 names = ["parseXml"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parsexml.html"
 
@@ -1057,7 +1057,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-settime
 [[row]]
 of = "function"
 names = ["shannonEntropy"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-shannonentropy.html"
 
@@ -1078,7 +1078,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-sliding
 [[row]]
 of = "function"
 names = ["sort"]
-code = "keep the first `limit` rows in the order of the fields"
+code = "keep the first `limit` rows in the order of the fields; what is no number is in the order of its text"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-sort.html"
 
@@ -1120,14 +1120,14 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-stddev.
 [[row]]
 of = "function"
 names = ["stripAnsiCodes"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-stripansicodes.html"
 
 [[row]]
 of = "function"
 names = ["subnet"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-subnet.html"
 
@@ -1169,14 +1169,14 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-text-co
 [[row]]
 of = "function"
 names = ["text:editDistance"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-text-editdistance.html"
 
 [[row]]
 of = "function"
 names = ["text:editDistanceAsArray"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-text-editdistanceasarray.html"
 
@@ -1197,7 +1197,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-text-le
 [[row]]
 of = "function"
 names = ["text:positionOf"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-text-positionof.html"
 
@@ -1239,7 +1239,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-time-da
 [[row]]
 of = "function"
 names = ["time:dayOfWeekName"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-time-dayofweekname.html"
 
@@ -1260,7 +1260,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-time-ho
 [[row]]
 of = "function"
 names = ["time:millisecond"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-time-millisecond.html"
 
@@ -1281,7 +1281,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-time-mo
 [[row]]
 of = "function"
 names = ["time:monthName"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-time-monthname.html"
 
@@ -1295,7 +1295,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-time-se
 [[row]]
 of = "function"
 names = ["time:weekOfYear"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-time-weekofyear.html"
 
@@ -1358,7 +1358,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-urldeco
 [[row]]
 of = "function"
 names = ["urlEncode"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-urlencode.html"
 
@@ -1393,6 +1393,6 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-writejs
 [[row]]
 of = "function"
 names = ["xml:prettyPrint"]
-box = { why = "unsupported" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-xml-prettyprint.html"

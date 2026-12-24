@@ -10,12 +10,13 @@ use opentide_parse::ast::AstNode;
 
 use crate::form::{
     Agg, Aggregate, Choice, Duration, From, Keys, Limit, Order, Predicate, Term, int,
+    text as text_of,
 };
 use crate::words::{Dir, Method, MissingKey, OfOne, OnEmpty, Over, PastGroups, Place};
 
 use super::args::{Arg, Call};
 use super::text;
-use super::{Columns, DEPTH, Flow, Lowerer};
+use super::{Columns, DEPTH, Event, Flow, Lowerer};
 
 /// The groups `groupBy()` keeps unless told, and the most it keeps.
 const GROUPS: (u32, u32) = (20_000, 1_000_000);
@@ -39,6 +40,8 @@ struct Folds {
     scratch: Vec<String>,
     /// The columns the grouping gives, and whether each holds a number.
     columns: Vec<(String, bool)>,
+    /// Those every row of it has: counts.
+    always: Vec<String>,
     /// Whether anything but `min` and `max` is in it.
     counts: bool,
     /// The stages that follow inside a `{}` that is the whole function.
@@ -145,6 +148,7 @@ impl Lowerer<'_> {
             let count = self.at(Aggregate::new("_count", Agg::Rows), call.at);
             folds.aggs.push(count);
             folds.column("_count", true);
+            folds.always.push("_count".to_owned());
             folds.counts = true;
             return Some(limit);
         };
@@ -342,6 +346,7 @@ impl Lowerer<'_> {
         };
         self.push(folds, aggregate, from.only, call.at);
         folds.column(&name, true);
+        folds.always.push(name);
         folds.counts = true;
         Some(())
     }
@@ -379,18 +384,34 @@ impl Lowerer<'_> {
             }
             kind => {
                 let aggregate = match kind {
-                    "sum" => Aggregate::new(&name, Agg::Sum(of)),
+                    "sum" => Aggregate::new(&name, Agg::Sum(of)).with(
+                        "empty",
+                        Choice::open(
+                            &self.profile.unknown("sum_empty"),
+                            int(0),
+                            text_of("missing"),
+                        ),
+                    ),
                     "avg" => Aggregate::new(&name, Agg::Avg(of)),
                     "min" => Aggregate::new(&name, Agg::Min(of)),
                     "max" => Aggregate::new(&name, Agg::Max(of)),
-                    _ => Aggregate::new(&name, Agg::Stdev(of, Over::Sample, OfOne::Zero)).with(
-                        "over",
-                        Choice::open(
-                            &self.profile.unknown("stdev_over"),
-                            Over::Sample,
-                            Over::Population,
+                    _ => Aggregate::new(&name, Agg::Stdev(of, Over::Sample, OfOne::Zero))
+                        .with(
+                            "over",
+                            Choice::open(
+                                &self.profile.unknown("stdev_over"),
+                                Over::Sample,
+                                Over::Population,
+                            ),
+                        )
+                        .with(
+                            "one",
+                            Choice::open(
+                                &self.profile.unknown("stdev_one"),
+                                OfOne::Zero,
+                                OfOne::Missing,
+                            ),
                         ),
-                    ),
                 };
                 self.push(folds, aggregate, from.only, call.at);
             }
@@ -564,11 +585,6 @@ impl Lowerer<'_> {
             .iter()
             .map(|name| self.read(name, &flow.cols, at).1)
             .collect();
-        let missing = Choice::open(
-            &self.profile.unknown("group_missing_key"),
-            MissingKey::Drop,
-            MissingKey::Same,
-        );
         let empty = if folds.counts {
             Choice::open(
                 &self.profile.unknown("empty_aggregate"),
@@ -581,7 +597,7 @@ impl Lowerer<'_> {
         let grouped = !pairs.is_empty();
         let aggs = folds.aggs;
         self.node(flow, at, |plan| {
-            let node = plan.group(Keys::by(pairs, missing), aggs, empty);
+            let node = plan.group(Keys::by(pairs, MissingKey::Same), aggs, empty);
             match limit.filter(|_| grouped) {
                 Some(limit) => node.at_most(limit, PastGroups::Partial),
                 None => node,
@@ -598,6 +614,7 @@ impl Lowerer<'_> {
         flow.cols = Columns {
             changed: true,
             no_time: true,
+            event: Event::Lost,
             ..Columns::default()
         };
         for (name, number) in keys.iter().zip(numbers) {
@@ -606,6 +623,7 @@ impl Lowerer<'_> {
         for (name, number) in &folds.columns {
             flow.cols.set(name, *number);
         }
+        flow.cols.present = folds.always.into_iter().collect();
         flow.aggregated = true;
         for step in folds.then {
             self.step(&step, flow);
@@ -672,6 +690,7 @@ impl Lowerer<'_> {
         flow.cols = Columns {
             changed: true,
             no_time: true,
+            event: Event::Lost,
             sorted: vec![super::transform::SortKey {
                 column: column.to_owned(),
                 descending: true,
@@ -744,6 +763,7 @@ impl Lowerer<'_> {
                 let count = self.at(Aggregate::new("_count", Agg::Rows), at);
                 folds.aggs.push(count);
                 folds.column("_count", true);
+                folds.always.push("_count".to_owned());
                 folds.counts = true;
             }
         }

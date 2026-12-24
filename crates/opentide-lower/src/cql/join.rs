@@ -167,14 +167,11 @@ impl Lowerer<'_> {
         } else {
             JoinKind::Inner
         };
+        // A left join gives every row of the main query.
         let missing = if left {
-            Choice::open(
-                &self.profile.unknown("join_missing_key"),
-                MissingKey::Alone,
-                MissingKey::Drop,
-            )
+            MissingKey::Alone
         } else {
-            MissingKey::Drop.into()
+            MissingKey::Drop
         };
         self.node(flow, at, |plan| {
             let node = Plan::join(kind, plan, right, Keys::by(on, missing));

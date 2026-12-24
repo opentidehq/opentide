@@ -356,13 +356,10 @@ impl Lowerer<'_> {
             format!("*{core}*")
         };
         if fields.is_empty() {
-            if cols.changed {
-                return None;
-            }
+            let row = self.event(cols, call.at)?;
             if !ignore {
-                return Some(self.contains_row(&written, call.at));
+                return Some(self.contains_row(row, &written, call.at));
             }
-            let row = self.at(Term::row(), call.at);
             let value = self.at(Term::text(&text::glob(&written)), call.at);
             return Some(Predicate::test(
                 row,

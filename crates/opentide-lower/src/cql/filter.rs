@@ -11,7 +11,7 @@ use crate::form::{Argument, Boxed, Choice, Constant, From, Op, Predicate, Term, 
 use crate::words::{As, Case, Dialect, Span, Truth, Wildcards};
 
 use super::text::{self, Pattern};
-use super::{Columns, DEPTH, Flow, Lowerer};
+use super::{Columns, DEPTH, Event, Flow, KEPT, Lowerer};
 
 /// The column that holds the event as it was sent.
 pub(super) const RAW: &str = "@rawstring";
@@ -536,13 +536,22 @@ impl Lowerer<'_> {
         }
     }
 
+    /// The values of the event a row was made from, where they are still there.
+    pub(super) fn event(&self, cols: &Columns, at: ByteSpan) -> Option<Term> {
+        let term = match cols.event {
+            Event::Row => Term::row(),
+            Event::Kept => Term::field(KEPT, None),
+            Event::Lost => return None,
+        };
+        Some(self.at(term, at))
+    }
+
     /// A text searched for in the event.
-    pub(super) fn contains_row(&self, value: &str, at: ByteSpan) -> Predicate {
+    pub(super) fn contains_row(&self, row: Term, value: &str, at: ByteSpan) -> Predicate {
         let core = value.trim_matches('*');
         if core.is_empty() {
             return Predicate::literal(Truth::True);
         }
-        let row = self.at(Term::row(), at);
         let (op, value) = if core.contains('*') {
             (
                 Op::Glob(Case::Exact.into(), Wildcards::Star),
@@ -569,16 +578,15 @@ impl Lowerer<'_> {
                 return Cond::of(Predicate::literal(Truth::True));
             }
         }
-        // After a stage that makes other rows, what is searched is not said.
-        if cols.changed {
+        // After a stage that makes other rows there is no event to search.
+        let Some(row) = self.event(cols, at) else {
             return Cond::of(self.boxed_test(at, "free text", Why::Unsupported));
-        }
+        };
         match free.value() {
             Some(ast::FreeTextValue::Regex(of)) => {
                 let Some(re) = literal_regexp(self.query, &of) else {
                     return Cond::of(self.boxed_test(at, "regex", Why::Unsupported));
                 };
-                let row = self.at(Term::row(), at);
                 let test = self.regex_test(row, &re, Truth::False);
                 let extracts = self.free_captures(&re, at);
                 Cond { test, extracts }
@@ -587,7 +595,7 @@ impl Lowerer<'_> {
                 let any = self.at(Predicate::literal(Truth::True), at);
                 Cond::of(match parameter_default(self.query, &of) {
                     Some(default) if default != "*" => {
-                        let stated = self.contains_row(&default, at);
+                        let stated = self.contains_row(row, &default, at);
                         let stated = self.at(stated.from(From::Default), at);
                         Predicate::open(&self.profile.unknown("parameter_default"), stated, any)
                     }
@@ -596,7 +604,7 @@ impl Lowerer<'_> {
             }
             Some(value) => {
                 let value = text::unquote(text::text(self.query, value.syntax()));
-                Cond::of(self.contains_row(&value, at))
+                Cond::of(self.contains_row(row, &value, at))
             }
             None => Cond::of(self.boxed_test(at, "free text", Why::Unsupported)),
         }

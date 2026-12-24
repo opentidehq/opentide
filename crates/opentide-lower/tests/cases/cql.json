@@ -1958,7 +1958,7 @@
  },
  {
   "name": "concat",
-  "query": "concat([a, b], as=y) | y=12",
+  "query": "concat([a, b], as=y) | y=*",
   "covers": [
    "function::concat"
   ],
@@ -1986,8 +1986,21 @@
     "fields": {}
    }
   ],
-  "ids": [
-   "a"
+  "rows": [
+   {
+    "a": "1",
+    "b": "2",
+    "y": "12"
+   },
+   {
+    "b": "2",
+    "y": "2"
+   },
+   {
+    "a": "",
+    "b": "2",
+    "y": "2"
+   }
   ]
  },
  {
@@ -3529,63 +3542,6 @@
   ]
  },
  {
-  "name": "groupBy counts by default and leaves out events without the key",
-  "query": "groupBy(u)",
-  "covers": [
-   "function::groupBy"
-  ],
-  "says": "hand",
-  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
-  "events": [
-   {
-    "fields": {
-     "u": "a",
-     "n": "1",
-     "h": "x"
-    }
-   },
-   {
-    "fields": {
-     "u": "a",
-     "n": "3",
-     "h": "x"
-    }
-   },
-   {
-    "fields": {
-     "u": "b",
-     "n": "x"
-    }
-   },
-   {
-    "fields": {
-     "u": "a"
-    }
-   },
-   {
-    "fields": {
-     "n": "5",
-     "h": "y"
-    }
-   }
-  ],
-  "rows": [
-   {
-    "u": "a",
-    "_count": 3
-   },
-   {
-    "u": "b",
-    "_count": 1
-   }
-  ],
-  "environment": {
-   "open": {
-    "cql:group_missing_key": 0
-   }
-  }
- },
- {
   "name": "groupBy with a function for the matching events",
   "query": "groupBy(u, function=[count(as=all), {n>1 | count(as=big)}])",
   "covers": [
@@ -3884,1229 +3840,6 @@
     "_bucket": 1767225600000,
     "_count": 2
    }
-  ]
- },
- {
-  "name": "a search with no aggregate gives the newest 200",
-  "query": "n=*",
-  "covers": [
-   "operator::="
-  ],
-  "says": "documented",
-  "source": "https://library.humio.com/crowdstrike-query-language/functions-tail.html",
-  "events": [
-   {
-    "fields": {
-     "n": "0"
-    }
-   },
-   {
-    "fields": {
-     "n": "1"
-    }
-   },
-   {
-    "fields": {
-     "n": "2"
-    }
-   },
-   {
-    "fields": {
-     "n": "3"
-    }
-   },
-   {
-    "fields": {
-     "n": "4"
-    }
-   },
-   {
-    "fields": {
-     "n": "5"
-    }
-   },
-   {
-    "fields": {
-     "n": "6"
-    }
-   },
-   {
-    "fields": {
-     "n": "7"
-    }
-   },
-   {
-    "fields": {
-     "n": "8"
-    }
-   },
-   {
-    "fields": {
-     "n": "9"
-    }
-   },
-   {
-    "fields": {
-     "n": "10"
-    }
-   },
-   {
-    "fields": {
-     "n": "11"
-    }
-   },
-   {
-    "fields": {
-     "n": "12"
-    }
-   },
-   {
-    "fields": {
-     "n": "13"
-    }
-   },
-   {
-    "fields": {
-     "n": "14"
-    }
-   },
-   {
-    "fields": {
-     "n": "15"
-    }
-   },
-   {
-    "fields": {
-     "n": "16"
-    }
-   },
-   {
-    "fields": {
-     "n": "17"
-    }
-   },
-   {
-    "fields": {
-     "n": "18"
-    }
-   },
-   {
-    "fields": {
-     "n": "19"
-    }
-   },
-   {
-    "fields": {
-     "n": "20"
-    }
-   },
-   {
-    "fields": {
-     "n": "21"
-    }
-   },
-   {
-    "fields": {
-     "n": "22"
-    }
-   },
-   {
-    "fields": {
-     "n": "23"
-    }
-   },
-   {
-    "fields": {
-     "n": "24"
-    }
-   },
-   {
-    "fields": {
-     "n": "25"
-    }
-   },
-   {
-    "fields": {
-     "n": "26"
-    }
-   },
-   {
-    "fields": {
-     "n": "27"
-    }
-   },
-   {
-    "fields": {
-     "n": "28"
-    }
-   },
-   {
-    "fields": {
-     "n": "29"
-    }
-   },
-   {
-    "fields": {
-     "n": "30"
-    }
-   },
-   {
-    "fields": {
-     "n": "31"
-    }
-   },
-   {
-    "fields": {
-     "n": "32"
-    }
-   },
-   {
-    "fields": {
-     "n": "33"
-    }
-   },
-   {
-    "fields": {
-     "n": "34"
-    }
-   },
-   {
-    "fields": {
-     "n": "35"
-    }
-   },
-   {
-    "fields": {
-     "n": "36"
-    }
-   },
-   {
-    "fields": {
-     "n": "37"
-    }
-   },
-   {
-    "fields": {
-     "n": "38"
-    }
-   },
-   {
-    "fields": {
-     "n": "39"
-    }
-   },
-   {
-    "fields": {
-     "n": "40"
-    }
-   },
-   {
-    "fields": {
-     "n": "41"
-    }
-   },
-   {
-    "fields": {
-     "n": "42"
-    }
-   },
-   {
-    "fields": {
-     "n": "43"
-    }
-   },
-   {
-    "fields": {
-     "n": "44"
-    }
-   },
-   {
-    "fields": {
-     "n": "45"
-    }
-   },
-   {
-    "fields": {
-     "n": "46"
-    }
-   },
-   {
-    "fields": {
-     "n": "47"
-    }
-   },
-   {
-    "fields": {
-     "n": "48"
-    }
-   },
-   {
-    "fields": {
-     "n": "49"
-    }
-   },
-   {
-    "fields": {
-     "n": "50"
-    }
-   },
-   {
-    "fields": {
-     "n": "51"
-    }
-   },
-   {
-    "fields": {
-     "n": "52"
-    }
-   },
-   {
-    "fields": {
-     "n": "53"
-    }
-   },
-   {
-    "fields": {
-     "n": "54"
-    }
-   },
-   {
-    "fields": {
-     "n": "55"
-    }
-   },
-   {
-    "fields": {
-     "n": "56"
-    }
-   },
-   {
-    "fields": {
-     "n": "57"
-    }
-   },
-   {
-    "fields": {
-     "n": "58"
-    }
-   },
-   {
-    "fields": {
-     "n": "59"
-    }
-   },
-   {
-    "fields": {
-     "n": "60"
-    }
-   },
-   {
-    "fields": {
-     "n": "61"
-    }
-   },
-   {
-    "fields": {
-     "n": "62"
-    }
-   },
-   {
-    "fields": {
-     "n": "63"
-    }
-   },
-   {
-    "fields": {
-     "n": "64"
-    }
-   },
-   {
-    "fields": {
-     "n": "65"
-    }
-   },
-   {
-    "fields": {
-     "n": "66"
-    }
-   },
-   {
-    "fields": {
-     "n": "67"
-    }
-   },
-   {
-    "fields": {
-     "n": "68"
-    }
-   },
-   {
-    "fields": {
-     "n": "69"
-    }
-   },
-   {
-    "fields": {
-     "n": "70"
-    }
-   },
-   {
-    "fields": {
-     "n": "71"
-    }
-   },
-   {
-    "fields": {
-     "n": "72"
-    }
-   },
-   {
-    "fields": {
-     "n": "73"
-    }
-   },
-   {
-    "fields": {
-     "n": "74"
-    }
-   },
-   {
-    "fields": {
-     "n": "75"
-    }
-   },
-   {
-    "fields": {
-     "n": "76"
-    }
-   },
-   {
-    "fields": {
-     "n": "77"
-    }
-   },
-   {
-    "fields": {
-     "n": "78"
-    }
-   },
-   {
-    "fields": {
-     "n": "79"
-    }
-   },
-   {
-    "fields": {
-     "n": "80"
-    }
-   },
-   {
-    "fields": {
-     "n": "81"
-    }
-   },
-   {
-    "fields": {
-     "n": "82"
-    }
-   },
-   {
-    "fields": {
-     "n": "83"
-    }
-   },
-   {
-    "fields": {
-     "n": "84"
-    }
-   },
-   {
-    "fields": {
-     "n": "85"
-    }
-   },
-   {
-    "fields": {
-     "n": "86"
-    }
-   },
-   {
-    "fields": {
-     "n": "87"
-    }
-   },
-   {
-    "fields": {
-     "n": "88"
-    }
-   },
-   {
-    "fields": {
-     "n": "89"
-    }
-   },
-   {
-    "fields": {
-     "n": "90"
-    }
-   },
-   {
-    "fields": {
-     "n": "91"
-    }
-   },
-   {
-    "fields": {
-     "n": "92"
-    }
-   },
-   {
-    "fields": {
-     "n": "93"
-    }
-   },
-   {
-    "fields": {
-     "n": "94"
-    }
-   },
-   {
-    "fields": {
-     "n": "95"
-    }
-   },
-   {
-    "fields": {
-     "n": "96"
-    }
-   },
-   {
-    "fields": {
-     "n": "97"
-    }
-   },
-   {
-    "fields": {
-     "n": "98"
-    }
-   },
-   {
-    "fields": {
-     "n": "99"
-    }
-   },
-   {
-    "fields": {
-     "n": "100"
-    }
-   },
-   {
-    "fields": {
-     "n": "101"
-    }
-   },
-   {
-    "fields": {
-     "n": "102"
-    }
-   },
-   {
-    "fields": {
-     "n": "103"
-    }
-   },
-   {
-    "fields": {
-     "n": "104"
-    }
-   },
-   {
-    "fields": {
-     "n": "105"
-    }
-   },
-   {
-    "fields": {
-     "n": "106"
-    }
-   },
-   {
-    "fields": {
-     "n": "107"
-    }
-   },
-   {
-    "fields": {
-     "n": "108"
-    }
-   },
-   {
-    "fields": {
-     "n": "109"
-    }
-   },
-   {
-    "fields": {
-     "n": "110"
-    }
-   },
-   {
-    "fields": {
-     "n": "111"
-    }
-   },
-   {
-    "fields": {
-     "n": "112"
-    }
-   },
-   {
-    "fields": {
-     "n": "113"
-    }
-   },
-   {
-    "fields": {
-     "n": "114"
-    }
-   },
-   {
-    "fields": {
-     "n": "115"
-    }
-   },
-   {
-    "fields": {
-     "n": "116"
-    }
-   },
-   {
-    "fields": {
-     "n": "117"
-    }
-   },
-   {
-    "fields": {
-     "n": "118"
-    }
-   },
-   {
-    "fields": {
-     "n": "119"
-    }
-   },
-   {
-    "fields": {
-     "n": "120"
-    }
-   },
-   {
-    "fields": {
-     "n": "121"
-    }
-   },
-   {
-    "fields": {
-     "n": "122"
-    }
-   },
-   {
-    "fields": {
-     "n": "123"
-    }
-   },
-   {
-    "fields": {
-     "n": "124"
-    }
-   },
-   {
-    "fields": {
-     "n": "125"
-    }
-   },
-   {
-    "fields": {
-     "n": "126"
-    }
-   },
-   {
-    "fields": {
-     "n": "127"
-    }
-   },
-   {
-    "fields": {
-     "n": "128"
-    }
-   },
-   {
-    "fields": {
-     "n": "129"
-    }
-   },
-   {
-    "fields": {
-     "n": "130"
-    }
-   },
-   {
-    "fields": {
-     "n": "131"
-    }
-   },
-   {
-    "fields": {
-     "n": "132"
-    }
-   },
-   {
-    "fields": {
-     "n": "133"
-    }
-   },
-   {
-    "fields": {
-     "n": "134"
-    }
-   },
-   {
-    "fields": {
-     "n": "135"
-    }
-   },
-   {
-    "fields": {
-     "n": "136"
-    }
-   },
-   {
-    "fields": {
-     "n": "137"
-    }
-   },
-   {
-    "fields": {
-     "n": "138"
-    }
-   },
-   {
-    "fields": {
-     "n": "139"
-    }
-   },
-   {
-    "fields": {
-     "n": "140"
-    }
-   },
-   {
-    "fields": {
-     "n": "141"
-    }
-   },
-   {
-    "fields": {
-     "n": "142"
-    }
-   },
-   {
-    "fields": {
-     "n": "143"
-    }
-   },
-   {
-    "fields": {
-     "n": "144"
-    }
-   },
-   {
-    "fields": {
-     "n": "145"
-    }
-   },
-   {
-    "fields": {
-     "n": "146"
-    }
-   },
-   {
-    "fields": {
-     "n": "147"
-    }
-   },
-   {
-    "fields": {
-     "n": "148"
-    }
-   },
-   {
-    "fields": {
-     "n": "149"
-    }
-   },
-   {
-    "fields": {
-     "n": "150"
-    }
-   },
-   {
-    "fields": {
-     "n": "151"
-    }
-   },
-   {
-    "fields": {
-     "n": "152"
-    }
-   },
-   {
-    "fields": {
-     "n": "153"
-    }
-   },
-   {
-    "fields": {
-     "n": "154"
-    }
-   },
-   {
-    "fields": {
-     "n": "155"
-    }
-   },
-   {
-    "fields": {
-     "n": "156"
-    }
-   },
-   {
-    "fields": {
-     "n": "157"
-    }
-   },
-   {
-    "fields": {
-     "n": "158"
-    }
-   },
-   {
-    "fields": {
-     "n": "159"
-    }
-   },
-   {
-    "fields": {
-     "n": "160"
-    }
-   },
-   {
-    "fields": {
-     "n": "161"
-    }
-   },
-   {
-    "fields": {
-     "n": "162"
-    }
-   },
-   {
-    "fields": {
-     "n": "163"
-    }
-   },
-   {
-    "fields": {
-     "n": "164"
-    }
-   },
-   {
-    "fields": {
-     "n": "165"
-    }
-   },
-   {
-    "fields": {
-     "n": "166"
-    }
-   },
-   {
-    "fields": {
-     "n": "167"
-    }
-   },
-   {
-    "fields": {
-     "n": "168"
-    }
-   },
-   {
-    "fields": {
-     "n": "169"
-    }
-   },
-   {
-    "fields": {
-     "n": "170"
-    }
-   },
-   {
-    "fields": {
-     "n": "171"
-    }
-   },
-   {
-    "fields": {
-     "n": "172"
-    }
-   },
-   {
-    "fields": {
-     "n": "173"
-    }
-   },
-   {
-    "fields": {
-     "n": "174"
-    }
-   },
-   {
-    "fields": {
-     "n": "175"
-    }
-   },
-   {
-    "fields": {
-     "n": "176"
-    }
-   },
-   {
-    "fields": {
-     "n": "177"
-    }
-   },
-   {
-    "fields": {
-     "n": "178"
-    }
-   },
-   {
-    "fields": {
-     "n": "179"
-    }
-   },
-   {
-    "fields": {
-     "n": "180"
-    }
-   },
-   {
-    "fields": {
-     "n": "181"
-    }
-   },
-   {
-    "fields": {
-     "n": "182"
-    }
-   },
-   {
-    "fields": {
-     "n": "183"
-    }
-   },
-   {
-    "fields": {
-     "n": "184"
-    }
-   },
-   {
-    "fields": {
-     "n": "185"
-    }
-   },
-   {
-    "fields": {
-     "n": "186"
-    }
-   },
-   {
-    "fields": {
-     "n": "187"
-    }
-   },
-   {
-    "fields": {
-     "n": "188"
-    }
-   },
-   {
-    "fields": {
-     "n": "189"
-    }
-   },
-   {
-    "fields": {
-     "n": "190"
-    }
-   },
-   {
-    "fields": {
-     "n": "191"
-    }
-   },
-   {
-    "fields": {
-     "n": "192"
-    }
-   },
-   {
-    "fields": {
-     "n": "193"
-    }
-   },
-   {
-    "fields": {
-     "n": "194"
-    }
-   },
-   {
-    "fields": {
-     "n": "195"
-    }
-   },
-   {
-    "fields": {
-     "n": "196"
-    }
-   },
-   {
-    "fields": {
-     "n": "197"
-    }
-   },
-   {
-    "fields": {
-     "n": "198"
-    }
-   },
-   {
-    "fields": {
-     "n": "199"
-    }
-   },
-   {
-    "fields": {
-     "n": "200"
-    }
-   },
-   {
-    "fields": {
-     "n": "201"
-    }
-   }
-  ],
-  "ids": [
-   "c",
-   "d",
-   "e",
-   "f",
-   "g",
-   "h",
-   "i",
-   "j",
-   "k",
-   "l",
-   "m",
-   "n",
-   "o",
-   "p",
-   "q",
-   "r",
-   "s",
-   "t",
-   "u",
-   "v",
-   "w",
-   "x",
-   "y",
-   "z",
-   "{",
-   "|",
-   "}",
-   "~",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   " ",
-   "¡",
-   "¢",
-   "£",
-   "¤",
-   "¥",
-   "¦",
-   "§",
-   "¨",
-   "©",
-   "ª",
-   "«",
-   "¬",
-   "­",
-   "®",
-   "¯",
-   "°",
-   "±",
-   "²",
-   "³",
-   "´",
-   "µ",
-   "¶",
-   "·",
-   "¸",
-   "¹",
-   "º",
-   "»",
-   "¼",
-   "½",
-   "¾",
-   "¿",
-   "À",
-   "Á",
-   "Â",
-   "Ã",
-   "Ä",
-   "Å",
-   "Æ",
-   "Ç",
-   "È",
-   "É",
-   "Ê",
-   "Ë",
-   "Ì",
-   "Í",
-   "Î",
-   "Ï",
-   "Ð",
-   "Ñ",
-   "Ò",
-   "Ó",
-   "Ô",
-   "Õ",
-   "Ö",
-   "×",
-   "Ø",
-   "Ù",
-   "Ú",
-   "Û",
-   "Ü",
-   "Ý",
-   "Þ",
-   "ß",
-   "à",
-   "á",
-   "â",
-   "ã",
-   "ä",
-   "å",
-   "æ",
-   "ç",
-   "è",
-   "é",
-   "ê",
-   "ë",
-   "ì",
-   "í",
-   "î",
-   "ï",
-   "ð",
-   "ñ",
-   "ò",
-   "ó",
-   "ô",
-   "õ",
-   "ö",
-   "÷",
-   "ø",
-   "ù",
-   "ú",
-   "û",
-   "ü",
-   "ý",
-   "þ",
-   "ÿ",
-   "Ā",
-   "ā",
-   "Ă",
-   "ă",
-   "Ą",
-   "ą",
-   "Ć",
-   "ć",
-   "Ĉ",
-   "ĉ",
-   "Ċ",
-   "ċ",
-   "Č",
-   "č",
-   "Ď",
-   "ď",
-   "Đ",
-   "đ",
-   "Ē",
-   "ē",
-   "Ĕ",
-   "ĕ",
-   "Ė",
-   "ė",
-   "Ę",
-   "ę",
-   "Ě",
-   "ě",
-   "Ĝ",
-   "ĝ",
-   "Ğ",
-   "ğ",
-   "Ġ",
-   "ġ",
-   "Ģ",
-   "ģ",
-   "Ĥ",
-   "ĥ",
-   "Ħ",
-   "ħ",
-   "Ĩ",
-   "ĩ",
-   "Ī"
   ]
  },
  {
@@ -6455,11 +5188,6 @@
     }
    }
   ],
-  "environment": {
-   "open": {
-    "cql:group_missing_key": 0
-   }
-  },
   "rows": [
    {
     "t": "main",
@@ -6512,12 +5240,7 @@
   "ids": [
    "b",
    "c"
-  ],
-  "environment": {
-   "open": {
-    "cql:join_missing_key": 0
-   }
-  }
+  ]
  },
  {
   "name": "selfJoinFilter keeps every event of a key that meets each clause",
@@ -7045,6 +5768,2151 @@
   "ids": [
    "b",
    "c"
+  ]
+ },
+ {
+  "name": "groupBy puts the events that lack the field in a group",
+  "query": "groupBy(u)",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/kb/kb-empty-fields.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "n": "5"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 2
+   },
+   {
+    "u": "b",
+    "_count": 1
+   },
+   {
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "a search with no aggregate keeps every event for the rule",
+  "query": "n=*",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/logscale-gdo/automated-alerts.html",
+  "events": [
+   {
+    "fields": {
+     "n": "0"
+    }
+   },
+   {
+    "fields": {
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "n": "4"
+    }
+   },
+   {
+    "fields": {
+     "n": "5"
+    }
+   },
+   {
+    "fields": {
+     "n": "6"
+    }
+   },
+   {
+    "fields": {
+     "n": "7"
+    }
+   },
+   {
+    "fields": {
+     "n": "8"
+    }
+   },
+   {
+    "fields": {
+     "n": "9"
+    }
+   },
+   {
+    "fields": {
+     "n": "10"
+    }
+   },
+   {
+    "fields": {
+     "n": "11"
+    }
+   },
+   {
+    "fields": {
+     "n": "12"
+    }
+   },
+   {
+    "fields": {
+     "n": "13"
+    }
+   },
+   {
+    "fields": {
+     "n": "14"
+    }
+   },
+   {
+    "fields": {
+     "n": "15"
+    }
+   },
+   {
+    "fields": {
+     "n": "16"
+    }
+   },
+   {
+    "fields": {
+     "n": "17"
+    }
+   },
+   {
+    "fields": {
+     "n": "18"
+    }
+   },
+   {
+    "fields": {
+     "n": "19"
+    }
+   },
+   {
+    "fields": {
+     "n": "20"
+    }
+   },
+   {
+    "fields": {
+     "n": "21"
+    }
+   },
+   {
+    "fields": {
+     "n": "22"
+    }
+   },
+   {
+    "fields": {
+     "n": "23"
+    }
+   },
+   {
+    "fields": {
+     "n": "24"
+    }
+   },
+   {
+    "fields": {
+     "n": "25"
+    }
+   },
+   {
+    "fields": {
+     "n": "26"
+    }
+   },
+   {
+    "fields": {
+     "n": "27"
+    }
+   },
+   {
+    "fields": {
+     "n": "28"
+    }
+   },
+   {
+    "fields": {
+     "n": "29"
+    }
+   },
+   {
+    "fields": {
+     "n": "30"
+    }
+   },
+   {
+    "fields": {
+     "n": "31"
+    }
+   },
+   {
+    "fields": {
+     "n": "32"
+    }
+   },
+   {
+    "fields": {
+     "n": "33"
+    }
+   },
+   {
+    "fields": {
+     "n": "34"
+    }
+   },
+   {
+    "fields": {
+     "n": "35"
+    }
+   },
+   {
+    "fields": {
+     "n": "36"
+    }
+   },
+   {
+    "fields": {
+     "n": "37"
+    }
+   },
+   {
+    "fields": {
+     "n": "38"
+    }
+   },
+   {
+    "fields": {
+     "n": "39"
+    }
+   },
+   {
+    "fields": {
+     "n": "40"
+    }
+   },
+   {
+    "fields": {
+     "n": "41"
+    }
+   },
+   {
+    "fields": {
+     "n": "42"
+    }
+   },
+   {
+    "fields": {
+     "n": "43"
+    }
+   },
+   {
+    "fields": {
+     "n": "44"
+    }
+   },
+   {
+    "fields": {
+     "n": "45"
+    }
+   },
+   {
+    "fields": {
+     "n": "46"
+    }
+   },
+   {
+    "fields": {
+     "n": "47"
+    }
+   },
+   {
+    "fields": {
+     "n": "48"
+    }
+   },
+   {
+    "fields": {
+     "n": "49"
+    }
+   },
+   {
+    "fields": {
+     "n": "50"
+    }
+   },
+   {
+    "fields": {
+     "n": "51"
+    }
+   },
+   {
+    "fields": {
+     "n": "52"
+    }
+   },
+   {
+    "fields": {
+     "n": "53"
+    }
+   },
+   {
+    "fields": {
+     "n": "54"
+    }
+   },
+   {
+    "fields": {
+     "n": "55"
+    }
+   },
+   {
+    "fields": {
+     "n": "56"
+    }
+   },
+   {
+    "fields": {
+     "n": "57"
+    }
+   },
+   {
+    "fields": {
+     "n": "58"
+    }
+   },
+   {
+    "fields": {
+     "n": "59"
+    }
+   },
+   {
+    "fields": {
+     "n": "60"
+    }
+   },
+   {
+    "fields": {
+     "n": "61"
+    }
+   },
+   {
+    "fields": {
+     "n": "62"
+    }
+   },
+   {
+    "fields": {
+     "n": "63"
+    }
+   },
+   {
+    "fields": {
+     "n": "64"
+    }
+   },
+   {
+    "fields": {
+     "n": "65"
+    }
+   },
+   {
+    "fields": {
+     "n": "66"
+    }
+   },
+   {
+    "fields": {
+     "n": "67"
+    }
+   },
+   {
+    "fields": {
+     "n": "68"
+    }
+   },
+   {
+    "fields": {
+     "n": "69"
+    }
+   },
+   {
+    "fields": {
+     "n": "70"
+    }
+   },
+   {
+    "fields": {
+     "n": "71"
+    }
+   },
+   {
+    "fields": {
+     "n": "72"
+    }
+   },
+   {
+    "fields": {
+     "n": "73"
+    }
+   },
+   {
+    "fields": {
+     "n": "74"
+    }
+   },
+   {
+    "fields": {
+     "n": "75"
+    }
+   },
+   {
+    "fields": {
+     "n": "76"
+    }
+   },
+   {
+    "fields": {
+     "n": "77"
+    }
+   },
+   {
+    "fields": {
+     "n": "78"
+    }
+   },
+   {
+    "fields": {
+     "n": "79"
+    }
+   },
+   {
+    "fields": {
+     "n": "80"
+    }
+   },
+   {
+    "fields": {
+     "n": "81"
+    }
+   },
+   {
+    "fields": {
+     "n": "82"
+    }
+   },
+   {
+    "fields": {
+     "n": "83"
+    }
+   },
+   {
+    "fields": {
+     "n": "84"
+    }
+   },
+   {
+    "fields": {
+     "n": "85"
+    }
+   },
+   {
+    "fields": {
+     "n": "86"
+    }
+   },
+   {
+    "fields": {
+     "n": "87"
+    }
+   },
+   {
+    "fields": {
+     "n": "88"
+    }
+   },
+   {
+    "fields": {
+     "n": "89"
+    }
+   },
+   {
+    "fields": {
+     "n": "90"
+    }
+   },
+   {
+    "fields": {
+     "n": "91"
+    }
+   },
+   {
+    "fields": {
+     "n": "92"
+    }
+   },
+   {
+    "fields": {
+     "n": "93"
+    }
+   },
+   {
+    "fields": {
+     "n": "94"
+    }
+   },
+   {
+    "fields": {
+     "n": "95"
+    }
+   },
+   {
+    "fields": {
+     "n": "96"
+    }
+   },
+   {
+    "fields": {
+     "n": "97"
+    }
+   },
+   {
+    "fields": {
+     "n": "98"
+    }
+   },
+   {
+    "fields": {
+     "n": "99"
+    }
+   },
+   {
+    "fields": {
+     "n": "100"
+    }
+   },
+   {
+    "fields": {
+     "n": "101"
+    }
+   },
+   {
+    "fields": {
+     "n": "102"
+    }
+   },
+   {
+    "fields": {
+     "n": "103"
+    }
+   },
+   {
+    "fields": {
+     "n": "104"
+    }
+   },
+   {
+    "fields": {
+     "n": "105"
+    }
+   },
+   {
+    "fields": {
+     "n": "106"
+    }
+   },
+   {
+    "fields": {
+     "n": "107"
+    }
+   },
+   {
+    "fields": {
+     "n": "108"
+    }
+   },
+   {
+    "fields": {
+     "n": "109"
+    }
+   },
+   {
+    "fields": {
+     "n": "110"
+    }
+   },
+   {
+    "fields": {
+     "n": "111"
+    }
+   },
+   {
+    "fields": {
+     "n": "112"
+    }
+   },
+   {
+    "fields": {
+     "n": "113"
+    }
+   },
+   {
+    "fields": {
+     "n": "114"
+    }
+   },
+   {
+    "fields": {
+     "n": "115"
+    }
+   },
+   {
+    "fields": {
+     "n": "116"
+    }
+   },
+   {
+    "fields": {
+     "n": "117"
+    }
+   },
+   {
+    "fields": {
+     "n": "118"
+    }
+   },
+   {
+    "fields": {
+     "n": "119"
+    }
+   },
+   {
+    "fields": {
+     "n": "120"
+    }
+   },
+   {
+    "fields": {
+     "n": "121"
+    }
+   },
+   {
+    "fields": {
+     "n": "122"
+    }
+   },
+   {
+    "fields": {
+     "n": "123"
+    }
+   },
+   {
+    "fields": {
+     "n": "124"
+    }
+   },
+   {
+    "fields": {
+     "n": "125"
+    }
+   },
+   {
+    "fields": {
+     "n": "126"
+    }
+   },
+   {
+    "fields": {
+     "n": "127"
+    }
+   },
+   {
+    "fields": {
+     "n": "128"
+    }
+   },
+   {
+    "fields": {
+     "n": "129"
+    }
+   },
+   {
+    "fields": {
+     "n": "130"
+    }
+   },
+   {
+    "fields": {
+     "n": "131"
+    }
+   },
+   {
+    "fields": {
+     "n": "132"
+    }
+   },
+   {
+    "fields": {
+     "n": "133"
+    }
+   },
+   {
+    "fields": {
+     "n": "134"
+    }
+   },
+   {
+    "fields": {
+     "n": "135"
+    }
+   },
+   {
+    "fields": {
+     "n": "136"
+    }
+   },
+   {
+    "fields": {
+     "n": "137"
+    }
+   },
+   {
+    "fields": {
+     "n": "138"
+    }
+   },
+   {
+    "fields": {
+     "n": "139"
+    }
+   },
+   {
+    "fields": {
+     "n": "140"
+    }
+   },
+   {
+    "fields": {
+     "n": "141"
+    }
+   },
+   {
+    "fields": {
+     "n": "142"
+    }
+   },
+   {
+    "fields": {
+     "n": "143"
+    }
+   },
+   {
+    "fields": {
+     "n": "144"
+    }
+   },
+   {
+    "fields": {
+     "n": "145"
+    }
+   },
+   {
+    "fields": {
+     "n": "146"
+    }
+   },
+   {
+    "fields": {
+     "n": "147"
+    }
+   },
+   {
+    "fields": {
+     "n": "148"
+    }
+   },
+   {
+    "fields": {
+     "n": "149"
+    }
+   },
+   {
+    "fields": {
+     "n": "150"
+    }
+   },
+   {
+    "fields": {
+     "n": "151"
+    }
+   },
+   {
+    "fields": {
+     "n": "152"
+    }
+   },
+   {
+    "fields": {
+     "n": "153"
+    }
+   },
+   {
+    "fields": {
+     "n": "154"
+    }
+   },
+   {
+    "fields": {
+     "n": "155"
+    }
+   },
+   {
+    "fields": {
+     "n": "156"
+    }
+   },
+   {
+    "fields": {
+     "n": "157"
+    }
+   },
+   {
+    "fields": {
+     "n": "158"
+    }
+   },
+   {
+    "fields": {
+     "n": "159"
+    }
+   },
+   {
+    "fields": {
+     "n": "160"
+    }
+   },
+   {
+    "fields": {
+     "n": "161"
+    }
+   },
+   {
+    "fields": {
+     "n": "162"
+    }
+   },
+   {
+    "fields": {
+     "n": "163"
+    }
+   },
+   {
+    "fields": {
+     "n": "164"
+    }
+   },
+   {
+    "fields": {
+     "n": "165"
+    }
+   },
+   {
+    "fields": {
+     "n": "166"
+    }
+   },
+   {
+    "fields": {
+     "n": "167"
+    }
+   },
+   {
+    "fields": {
+     "n": "168"
+    }
+   },
+   {
+    "fields": {
+     "n": "169"
+    }
+   },
+   {
+    "fields": {
+     "n": "170"
+    }
+   },
+   {
+    "fields": {
+     "n": "171"
+    }
+   },
+   {
+    "fields": {
+     "n": "172"
+    }
+   },
+   {
+    "fields": {
+     "n": "173"
+    }
+   },
+   {
+    "fields": {
+     "n": "174"
+    }
+   },
+   {
+    "fields": {
+     "n": "175"
+    }
+   },
+   {
+    "fields": {
+     "n": "176"
+    }
+   },
+   {
+    "fields": {
+     "n": "177"
+    }
+   },
+   {
+    "fields": {
+     "n": "178"
+    }
+   },
+   {
+    "fields": {
+     "n": "179"
+    }
+   },
+   {
+    "fields": {
+     "n": "180"
+    }
+   },
+   {
+    "fields": {
+     "n": "181"
+    }
+   },
+   {
+    "fields": {
+     "n": "182"
+    }
+   },
+   {
+    "fields": {
+     "n": "183"
+    }
+   },
+   {
+    "fields": {
+     "n": "184"
+    }
+   },
+   {
+    "fields": {
+     "n": "185"
+    }
+   },
+   {
+    "fields": {
+     "n": "186"
+    }
+   },
+   {
+    "fields": {
+     "n": "187"
+    }
+   },
+   {
+    "fields": {
+     "n": "188"
+    }
+   },
+   {
+    "fields": {
+     "n": "189"
+    }
+   },
+   {
+    "fields": {
+     "n": "190"
+    }
+   },
+   {
+    "fields": {
+     "n": "191"
+    }
+   },
+   {
+    "fields": {
+     "n": "192"
+    }
+   },
+   {
+    "fields": {
+     "n": "193"
+    }
+   },
+   {
+    "fields": {
+     "n": "194"
+    }
+   },
+   {
+    "fields": {
+     "n": "195"
+    }
+   },
+   {
+    "fields": {
+     "n": "196"
+    }
+   },
+   {
+    "fields": {
+     "n": "197"
+    }
+   },
+   {
+    "fields": {
+     "n": "198"
+    }
+   },
+   {
+    "fields": {
+     "n": "199"
+    }
+   },
+   {
+    "fields": {
+     "n": "200"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "n": "0"
+   },
+   {
+    "n": "1"
+   },
+   {
+    "n": "2"
+   },
+   {
+    "n": "3"
+   },
+   {
+    "n": "4"
+   },
+   {
+    "n": "5"
+   },
+   {
+    "n": "6"
+   },
+   {
+    "n": "7"
+   },
+   {
+    "n": "8"
+   },
+   {
+    "n": "9"
+   },
+   {
+    "n": "10"
+   },
+   {
+    "n": "11"
+   },
+   {
+    "n": "12"
+   },
+   {
+    "n": "13"
+   },
+   {
+    "n": "14"
+   },
+   {
+    "n": "15"
+   },
+   {
+    "n": "16"
+   },
+   {
+    "n": "17"
+   },
+   {
+    "n": "18"
+   },
+   {
+    "n": "19"
+   },
+   {
+    "n": "20"
+   },
+   {
+    "n": "21"
+   },
+   {
+    "n": "22"
+   },
+   {
+    "n": "23"
+   },
+   {
+    "n": "24"
+   },
+   {
+    "n": "25"
+   },
+   {
+    "n": "26"
+   },
+   {
+    "n": "27"
+   },
+   {
+    "n": "28"
+   },
+   {
+    "n": "29"
+   },
+   {
+    "n": "30"
+   },
+   {
+    "n": "31"
+   },
+   {
+    "n": "32"
+   },
+   {
+    "n": "33"
+   },
+   {
+    "n": "34"
+   },
+   {
+    "n": "35"
+   },
+   {
+    "n": "36"
+   },
+   {
+    "n": "37"
+   },
+   {
+    "n": "38"
+   },
+   {
+    "n": "39"
+   },
+   {
+    "n": "40"
+   },
+   {
+    "n": "41"
+   },
+   {
+    "n": "42"
+   },
+   {
+    "n": "43"
+   },
+   {
+    "n": "44"
+   },
+   {
+    "n": "45"
+   },
+   {
+    "n": "46"
+   },
+   {
+    "n": "47"
+   },
+   {
+    "n": "48"
+   },
+   {
+    "n": "49"
+   },
+   {
+    "n": "50"
+   },
+   {
+    "n": "51"
+   },
+   {
+    "n": "52"
+   },
+   {
+    "n": "53"
+   },
+   {
+    "n": "54"
+   },
+   {
+    "n": "55"
+   },
+   {
+    "n": "56"
+   },
+   {
+    "n": "57"
+   },
+   {
+    "n": "58"
+   },
+   {
+    "n": "59"
+   },
+   {
+    "n": "60"
+   },
+   {
+    "n": "61"
+   },
+   {
+    "n": "62"
+   },
+   {
+    "n": "63"
+   },
+   {
+    "n": "64"
+   },
+   {
+    "n": "65"
+   },
+   {
+    "n": "66"
+   },
+   {
+    "n": "67"
+   },
+   {
+    "n": "68"
+   },
+   {
+    "n": "69"
+   },
+   {
+    "n": "70"
+   },
+   {
+    "n": "71"
+   },
+   {
+    "n": "72"
+   },
+   {
+    "n": "73"
+   },
+   {
+    "n": "74"
+   },
+   {
+    "n": "75"
+   },
+   {
+    "n": "76"
+   },
+   {
+    "n": "77"
+   },
+   {
+    "n": "78"
+   },
+   {
+    "n": "79"
+   },
+   {
+    "n": "80"
+   },
+   {
+    "n": "81"
+   },
+   {
+    "n": "82"
+   },
+   {
+    "n": "83"
+   },
+   {
+    "n": "84"
+   },
+   {
+    "n": "85"
+   },
+   {
+    "n": "86"
+   },
+   {
+    "n": "87"
+   },
+   {
+    "n": "88"
+   },
+   {
+    "n": "89"
+   },
+   {
+    "n": "90"
+   },
+   {
+    "n": "91"
+   },
+   {
+    "n": "92"
+   },
+   {
+    "n": "93"
+   },
+   {
+    "n": "94"
+   },
+   {
+    "n": "95"
+   },
+   {
+    "n": "96"
+   },
+   {
+    "n": "97"
+   },
+   {
+    "n": "98"
+   },
+   {
+    "n": "99"
+   },
+   {
+    "n": "100"
+   },
+   {
+    "n": "101"
+   },
+   {
+    "n": "102"
+   },
+   {
+    "n": "103"
+   },
+   {
+    "n": "104"
+   },
+   {
+    "n": "105"
+   },
+   {
+    "n": "106"
+   },
+   {
+    "n": "107"
+   },
+   {
+    "n": "108"
+   },
+   {
+    "n": "109"
+   },
+   {
+    "n": "110"
+   },
+   {
+    "n": "111"
+   },
+   {
+    "n": "112"
+   },
+   {
+    "n": "113"
+   },
+   {
+    "n": "114"
+   },
+   {
+    "n": "115"
+   },
+   {
+    "n": "116"
+   },
+   {
+    "n": "117"
+   },
+   {
+    "n": "118"
+   },
+   {
+    "n": "119"
+   },
+   {
+    "n": "120"
+   },
+   {
+    "n": "121"
+   },
+   {
+    "n": "122"
+   },
+   {
+    "n": "123"
+   },
+   {
+    "n": "124"
+   },
+   {
+    "n": "125"
+   },
+   {
+    "n": "126"
+   },
+   {
+    "n": "127"
+   },
+   {
+    "n": "128"
+   },
+   {
+    "n": "129"
+   },
+   {
+    "n": "130"
+   },
+   {
+    "n": "131"
+   },
+   {
+    "n": "132"
+   },
+   {
+    "n": "133"
+   },
+   {
+    "n": "134"
+   },
+   {
+    "n": "135"
+   },
+   {
+    "n": "136"
+   },
+   {
+    "n": "137"
+   },
+   {
+    "n": "138"
+   },
+   {
+    "n": "139"
+   },
+   {
+    "n": "140"
+   },
+   {
+    "n": "141"
+   },
+   {
+    "n": "142"
+   },
+   {
+    "n": "143"
+   },
+   {
+    "n": "144"
+   },
+   {
+    "n": "145"
+   },
+   {
+    "n": "146"
+   },
+   {
+    "n": "147"
+   },
+   {
+    "n": "148"
+   },
+   {
+    "n": "149"
+   },
+   {
+    "n": "150"
+   },
+   {
+    "n": "151"
+   },
+   {
+    "n": "152"
+   },
+   {
+    "n": "153"
+   },
+   {
+    "n": "154"
+   },
+   {
+    "n": "155"
+   },
+   {
+    "n": "156"
+   },
+   {
+    "n": "157"
+   },
+   {
+    "n": "158"
+   },
+   {
+    "n": "159"
+   },
+   {
+    "n": "160"
+   },
+   {
+    "n": "161"
+   },
+   {
+    "n": "162"
+   },
+   {
+    "n": "163"
+   },
+   {
+    "n": "164"
+   },
+   {
+    "n": "165"
+   },
+   {
+    "n": "166"
+   },
+   {
+    "n": "167"
+   },
+   {
+    "n": "168"
+   },
+   {
+    "n": "169"
+   },
+   {
+    "n": "170"
+   },
+   {
+    "n": "171"
+   },
+   {
+    "n": "172"
+   },
+   {
+    "n": "173"
+   },
+   {
+    "n": "174"
+   },
+   {
+    "n": "175"
+   },
+   {
+    "n": "176"
+   },
+   {
+    "n": "177"
+   },
+   {
+    "n": "178"
+   },
+   {
+    "n": "179"
+   },
+   {
+    "n": "180"
+   },
+   {
+    "n": "181"
+   },
+   {
+    "n": "182"
+   },
+   {
+    "n": "183"
+   },
+   {
+    "n": "184"
+   },
+   {
+    "n": "185"
+   },
+   {
+    "n": "186"
+   },
+   {
+    "n": "187"
+   },
+   {
+    "n": "188"
+   },
+   {
+    "n": "189"
+   },
+   {
+    "n": "190"
+   },
+   {
+    "n": "191"
+   },
+   {
+    "n": "192"
+   },
+   {
+    "n": "193"
+   },
+   {
+    "n": "194"
+   },
+   {
+    "n": "195"
+   },
+   {
+    "n": "196"
+   },
+   {
+    "n": "197"
+   },
+   {
+    "n": "198"
+   },
+   {
+    "n": "199"
+   },
+   {
+    "n": "200"
+   }
+  ]
+ },
+ {
+  "name": "format of a field the event lacks is not said",
+  "query": "format(\"%s-%s\", field=[a, b], as=y) | y=\"1-null\"",
+  "covers": [
+   "function::format"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-format.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1",
+     "b": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "1"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:format_missing": 2
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "format writes whole numbers with thousands and in hexadecimal",
+  "query": "y := format(\"%,i|%x|%X|%05d|%.2s%%\", field=[n, m, m, m, s])",
+  "covers": [
+   "function::format"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-format.html",
+  "events": [
+   {
+    "fields": {
+     "n": "3886817",
+     "m": "42",
+     "s": "abc"
+    }
+   },
+   {
+    "fields": {
+     "n": "-1",
+     "m": "-1",
+     "s": "a"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "3886817",
+    "m": "42",
+    "s": "abc",
+    "y": "3,886,817|2a|2A|00042|ab%"
+   },
+   {
+    "n": "-1",
+    "m": "-1",
+    "s": "a",
+    "y": "-1|ffffffffffffffff|FFFFFFFFFFFFFFFF|-0001|a%"
+   }
+  ]
+ },
+ {
+  "name": "format takes a field by its number",
+  "query": "y := format(\"%2$s/%1$s\", field=[a, b])",
+  "covers": [
+   "function::format"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-format.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1",
+     "b": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "1",
+    "b": "2",
+    "y": "2/1"
+   }
+  ]
+ },
+ {
+  "name": "hashes read a missing field as an empty text",
+  "query": "crypto:md5([a, b], as=y)",
+  "covers": [
+   "function::crypto:md5"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-crypto-md5.html",
+  "events": [
+   {
+    "fields": {
+     "a": "ab",
+     "b": "c"
+    }
+   },
+   {
+    "fields": {
+     "a": "abc"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "a": "ab",
+    "b": "c",
+    "y": "900150983cd24fb0d6963f7d28e17f72"
+   },
+   {
+    "a": "abc",
+    "y": "900150983cd24fb0d6963f7d28e17f72"
+   },
+   {
+    "y": "d41d8cd98f00b204e9800998ecf8427e"
+   }
+  ]
+ },
+ {
+  "name": "round up",
+  "query": "round(a, how=ceil, as=y)",
+  "covers": [
+   "function::round"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-round.html",
+  "events": [
+   {
+    "fields": {
+     "a": "7.1"
+    }
+   },
+   {
+    "fields": {
+     "a": "-1.5"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "7.1",
+    "y": 8
+   },
+   {
+    "a": "-1.5",
+    "y": -1
+   }
+  ]
+ },
+ {
+  "name": "math mod rounds both numbers down first",
+  "query": "math:mod(a, divisor=b, as=y)",
+  "covers": [
+   "function::math:mod"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-math-mod.html",
+  "events": [
+   {
+    "fields": {
+     "a": "7.5",
+     "b": "2.9"
+    }
+   },
+   {
+    "fields": {
+     "a": "-7",
+     "b": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "7.5",
+    "b": "2.9",
+    "y": 1
+   },
+   {
+    "a": "-7",
+    "b": "2",
+    "y": 1
+   }
+  ]
+ },
+ {
+  "name": "free text searches the event as it was sent",
+  "query": "y := \"evil\" | z := lower(x) | drop([w]) | \"evil\"",
+  "covers": [
+   "operator::free_text"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "EVIL"
+    }
+   },
+   {
+    "fields": {
+     "x": "evil"
+    }
+   },
+   {
+    "fields": {
+     "w": "evil"
+    }
+   },
+   {
+    "fields": {
+     "x": "good"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "a wildcard without a field searches the event as it was sent",
+  "query": "y := \"evil\" | wildcard(pattern=\"*evil*\")",
+  "covers": [
+   "function::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-wildcard.html",
+  "events": [
+   {
+    "fields": {
+     "x": "good"
+    }
+   },
+   {
+    "fields": {
+     "x": "evil"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "formatTime takes a small number for seconds",
+  "query": "y := formatTime(\"%Y-%m-%d\", field=t)",
+  "covers": [
+   "function::formatTime"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-formattime.html",
+  "events": [
+   {
+    "fields": {
+     "t": "1700000000"
+    }
+   },
+   {
+    "fields": {
+     "t": "1700000000000"
+    }
+   },
+   {
+    "fields": {
+     "t": "100000000001"
+    }
+   },
+   {
+    "fields": {
+     "t": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "t": "1700000000",
+    "y": "2023-11-14"
+   },
+   {
+    "t": "1700000000000",
+    "y": "2023-11-14"
+   },
+   {
+    "t": "100000000001",
+    "y": "1973-03-03"
+   },
+   {
+    "t": "x"
+   }
+  ]
+ },
+ {
+  "name": "formatTime with a unit",
+  "query": "y := formatTime(\"%Y\", field=t, unit=milliseconds) | z := formatTime(\"%Y\", field=t, unit=seconds)",
+  "covers": [
+   "function::formatTime"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-formattime.html",
+  "events": [
+   {
+    "fields": {
+     "t": "1700000000"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "t": "1700000000",
+    "y": "1970",
+    "z": "2023"
+   }
+  ]
+ },
+ {
+  "name": "formatTime writes the parts strftime has no letter for",
+  "query": "y := formatTime(\"%F %T %Z|%I:%M %p|%s|%Q|%L|%k|%e|%D\")",
+  "covers": [
+   "function::formatTime"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-formattime.html",
+  "events": [
+   {
+    "time": "2026-01-01T15:04:05.678Z",
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "y": "2026-01-01 15:04:05 UTC|03:04 pm|1767279845|1767279845678|678|15|1|01/01/26"
+   }
+  ]
+ },
+ {
+  "name": "a sort by number puts texts by their letters",
+  "query": "sort(n, order=asc, limit=3) | n=*",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/release-notes/release-notes-upgrading.html",
+  "events": [
+   {
+    "fields": {
+     "n": "b"
+    }
+   },
+   {
+    "fields": {
+     "n": "10"
+    }
+   },
+   {
+    "fields": {
+     "n": "A"
+    }
+   },
+   {
+    "fields": {
+     "n": "9"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:sort_text": 1
+   }
+  },
+  "ids": [
+   "b",
+   "d",
+   "c"
+  ]
+ },
+ {
+  "name": "a sort by text ignores case",
+  "query": "sort(n, type=string, order=asc, limit=2)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/release-notes/rn-1-6-0.html",
+  "events": [
+   {
+    "fields": {
+     "n": "b"
+    }
+   },
+   {
+    "fields": {
+     "n": "A"
+    }
+   },
+   {
+    "fields": {
+     "n": "C"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a left join keeps an event without the key",
+  "query": "t=main | join(query={t=side}, field=u, include=[dept], mode=left)",
+  "covers": [
+   "function::join"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/query-joins-types.html",
+  "events": [
+   {
+    "fields": {
+     "t": "main",
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {
+     "t": "main",
+     "u": "eve"
+    }
+   },
+   {
+    "fields": {
+     "t": "main"
+    }
+   },
+   {
+    "fields": {
+     "t": "side",
+     "u": "bob",
+     "dept": "it"
+    }
+   },
+   {
+    "fields": {
+     "t": "side",
+     "dept": "hr"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "t": "main",
+    "u": "bob",
+    "dept": "it"
+   },
+   {
+    "t": "main",
+    "u": "eve"
+   },
+   {
+    "t": "main"
+   }
   ]
  }
 ]

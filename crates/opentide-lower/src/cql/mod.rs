@@ -12,6 +12,7 @@ mod branch;
 mod call;
 mod expr;
 mod filter;
+mod format;
 mod join;
 mod stats;
 mod text;
@@ -27,13 +28,11 @@ use opentide_cql::{SyntaxKind, SyntaxNode};
 use opentide_mir::Kind as Is;
 use opentide_parse::ast::AstNode;
 
-use crate::form::{
-    Aggregate, Argument, Boxed, From, Json, Keys, Limit, Order, Plan, Predicate, Term, Why,
-};
+use crate::form::{Aggregate, Argument, Boxed, From, Json, Limit, Plan, Predicate, Term, Why};
 use crate::profile::{Profile, Wrong};
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
-use crate::words::{BoxRows, Dir, Place};
+use crate::words::BoxRows;
 
 /// How deep filters, expressions, branches and subqueries are read before the
 /// rest is one box. A module may nest 400 deep, but a debug build checks a
@@ -45,7 +44,7 @@ const PLANS: usize = 20;
 /// The events a search reads.
 const SOURCE: &str = "events";
 
-/// How many events a query without an aggregate function gives.
+/// How many events a search without an aggregate function shows.
 const TAIL: u32 = 200;
 
 static PROFILE: LazyLock<Result<Profile, Wrong>> = LazyLock::new(|| {
@@ -98,8 +97,7 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
     for table in std::mem::take(&mut of.tables).into_values() {
         of.unread(&table);
     }
-    let at = text::span(pipeline.syntax());
-    let main = of.tail(flow, at);
+    let main = of.tail(flow);
     of.s.finish(main)
 }
 
@@ -126,6 +124,29 @@ fn deep(plan: &Json) -> bool {
         level = below;
     }
     true
+}
+
+/// Whether a stage has a search that names no field.
+fn searches(step: &ast::Step, query: &str) -> bool {
+    step.syntax().descendants().any(|n| match n.kind() {
+        SyntaxKind::FREE_TEXT => true,
+        SyntaxKind::FUNCTION_CALL => ast::FunctionCall::cast(n).is_some_and(|c| {
+            let call = args::Call::read(query, &c);
+            call.name == "wildcard" && call.get("field").is_none()
+        }),
+        _ => false,
+    })
+}
+
+/// Whether a stage makes rows of its own, which are then the events.
+fn makes_events(step: &ast::Step, query: &str) -> bool {
+    matches!(step, ast::Step::FunctionCall(c) if args::Call::read(query, c).name == "createEvents")
+}
+
+/// Whether a filter adds columns: those of the named groups of an expression.
+fn names_groups(step: &ast::Step) -> bool {
+    let text = step.syntax().text().to_string();
+    text.contains("(?<") || text.contains("(?P<")
 }
 
 /// Tells the session what the tree has, before anything is made of it.
@@ -205,6 +226,22 @@ struct Lowerer<'q> {
     names: usize,
 }
 
+/// Where the event a row was made from is: a free-text search reads no field
+/// that the pipeline added, and those it removed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Event {
+    /// The row is still the event.
+    #[default]
+    Row,
+    /// Its values are in the column [`KEPT`].
+    Kept,
+    /// Nowhere: a stage made other rows.
+    Lost,
+}
+
+/// The column that keeps the values of an event for a later free-text search.
+const KEPT: &str = "$event";
+
 /// What the lowering knows of the columns a pipeline has made.
 #[derive(Debug, Clone, Default)]
 struct Columns {
@@ -219,6 +256,12 @@ struct Columns {
     changed: bool,
     /// Whether the query dropped `@timestamp`.
     no_time: bool,
+    /// Where the event is as it was sent, which free text searches.
+    event: Event,
+    /// Those that every row has.
+    present: BTreeSet<String>,
+    /// The names that stand for the element a list function looks at.
+    elements: BTreeMap<String, String>,
     /// What the rows are ordered by.
     sorted: Vec<transform::SortKey>,
 }
@@ -228,6 +271,7 @@ impl Columns {
     fn set(&mut self, name: &str, numeric: bool) {
         self.made.insert(name.to_owned());
         self.lists.remove(name);
+        self.present.remove(name);
         if numeric {
             self.numbers.insert(name.to_owned());
         } else {
@@ -295,8 +339,25 @@ impl Lowerer<'_> {
     }
 
     fn pipeline(&mut self, of: &ast::Pipeline, flow: &mut Flow) {
-        for step in of.steps() {
-            self.step(&step, flow);
+        let steps: Vec<ast::Step> = of.steps().collect();
+        for (i, step) in steps.iter().enumerate() {
+            let changes = match step {
+                ast::Step::Filter(_) => names_groups(step),
+                _ => !makes_events(step, self.query),
+            };
+            if changes && flow.cols.event == Event::Row {
+                let after = steps.get(i + 1..).unwrap_or_default();
+                if after.iter().any(|s| searches(s, self.query)) {
+                    let at = text::span(step.syntax());
+                    let row = self.at(Term::row(), at);
+                    self.node(flow, at, |plan| plan.map(vec![(KEPT.to_owned(), row)]));
+                    flow.cols.event = Event::Kept;
+                }
+            }
+            self.step(step, flow);
+            if changes && flow.cols.event == Event::Row {
+                flow.cols.event = Event::Lost;
+            }
             self.eased(flow);
         }
     }
@@ -340,17 +401,21 @@ impl Lowerer<'_> {
     fn boxed_step(&mut self, flow: &mut Flow, at: ByteSpan, of: Boxed, rows: BoxRows) {
         self.node(flow, at, |plan| Plan::boxed(of, vec![plan], rows));
         flow.cols.changed = true;
+        if flow.cols.event == Event::Row {
+            flow.cols.event = Event::Lost;
+        }
     }
 
-    /// What the platform does to the events of a query without an aggregate
-    /// function: it gives the newest ones.
-    fn tail(&mut self, mut flow: Flow, at: ByteSpan) -> Plan {
+    /// A search without an aggregate function shows its newest events, as if
+    /// `tail(200)` ended it. A filter alert raises every event all the same, so
+    /// it is of the way the query is run: a bound says it, not a node.
+    fn tail(&mut self, flow: Flow) -> Plan {
         if !flow.aggregated {
-            let time = self.at(Term::field("$time", None), at);
-            let order = Order(vec![(time, Dir::Desc.into(), Place::Last.into())]);
-            self.node(&mut flow, at, |plan| {
-                plan.keep(Limit::by(From::Default, TAIL), Keys::None, order)
-            });
+            self.s.bound(
+                "events of a search",
+                Limit::by(From::Default, TAIL),
+                "A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event.",
+            );
         }
         flow.plan
     }

@@ -14,7 +14,7 @@ use super::expr::Ty;
 use super::filter::RAW;
 use super::text;
 use super::values::plain_pattern;
-use super::{Flow, Lowerer};
+use super::{Event, Flow, KEPT, Lowerer};
 
 /// The columns a module keeps through a `project`: the event's own.
 const EVENT: [&str; 4] = ["$time", "$arrived", "$id", "$source"];
@@ -155,9 +155,10 @@ impl Lowerer<'_> {
         flow.cols.lists.retain(|n| names.contains(n));
         flow.cols.no_time |= !names.iter().any(|n| n == TIMESTAMP);
         flow.cols.changed = true;
+        let kept = (flow.cols.event == Event::Kept).then_some(KEPT);
         let keep = names
             .into_iter()
-            .chain(EVENT.iter().map(|n| (*n).to_owned()))
+            .chain(EVENT.iter().copied().chain(kept).map(str::to_owned))
             .collect();
         self.node(flow, at, |plan| plan.project(Vec::new(), keep));
     }
@@ -251,7 +252,7 @@ impl Lowerer<'_> {
         let keys = flow.cols.sorted.clone();
         let mut order = Vec::new();
         for key in keys {
-            order.push(self.sort_key(flow, at, &key, reverse));
+            self.sort_key(flow, at, &key, reverse, &mut order);
         }
         Order(order)
     }
@@ -262,31 +263,43 @@ impl Lowerer<'_> {
         at: ByteSpan,
         key: &SortKey,
         reverse: bool,
-    ) -> (Term, Choice<Dir>, Choice<Place>) {
+        order: &mut Vec<(Term, Choice<Dir>, Choice<Place>)>,
+    ) {
         let timestamp =
             key.column == TIMESTAMP && !flow.cols.made.contains(TIMESTAMP) && !flow.cols.no_time;
-        let term = if timestamp {
-            self.at(Term::field("$time", None), at)
-        } else {
-            let (read, numeric) = self.read(&key.column, &flow.cols, at);
-            if key.number && !numeric {
-                self.at(Term::call("cast", vec![read]).with("to", "real"), at)
-            } else {
-                read
-            }
-        };
         let descending = key.descending != reverse;
-        let direction = if descending { Dir::Desc } else { Dir::Asc };
-        let missing = if timestamp {
+        let direction = || if descending { Dir::Desc } else { Dir::Asc };
+        let either =
+            |name: &str| Choice::open(&self.profile.unknown(name), Place::First, Place::Last);
+        let missing = if timestamp || flow.cols.present.contains(&key.column) {
             Place::Last.into()
         } else {
-            Choice::open(
-                &self.profile.unknown("sort_missing"),
-                Place::First,
-                Place::Last,
-            )
+            either("sort_missing")
         };
-        (term, direction.into(), missing)
+        if timestamp {
+            let time = self.at(Term::field("$time", None), at);
+            order.push((time, direction().into(), missing));
+            return;
+        }
+        let (read, numeric) = self.read(&key.column, &flow.cols, at);
+        if key.number && numeric {
+            order.push((read, direction().into(), missing));
+            return;
+        }
+        if key.number {
+            // Values that are no numbers are put in the order of their text.
+            let number = Term::call("cast", vec![read.again()]).with("to", "real");
+            let number = self.at(number, at);
+            order.push((number, direction().into(), either("sort_text")));
+        }
+        let text = Term::call("cast", vec![read]).with("to", "string");
+        let text = Term::call("lower", vec![self.at(text, at)]).with("case", self.folds());
+        order.push((self.at(text, at), direction().into(), missing));
+    }
+
+    /// The letters that a sort of texts takes for the same.
+    fn folds(&self) -> Choice<&'static str> {
+        Choice::open(&self.profile.unknown("sort_case"), "simple", "ascii")
     }
 
     /// The `limit` of a function that keeps rows.
