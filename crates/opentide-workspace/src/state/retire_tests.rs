@@ -415,6 +415,68 @@ fn a_sysdig_duplicate_production_takes_back_stays_listed_while_the_tip_has_its_n
     }
 }
 
+/// #4702: a displaced Sysdig rule or tuning stays listed as a duplicate does
+/// while production is about to take it back: not when the tip deploys
+/// another name, the shard's rule has its name and kind, or a duplicate does.
+/// One the shard binds again is left there and forgotten.
+#[test]
+fn a_displaced_sysdig_rule_production_takes_back_stays_listed() {
+    let of = |id: &str, name: &str, tuning: bool| {
+        SysdigBinding::new(id, Recorded::new(name, []).with_tuning(tuning))
+    };
+    for tuning in [false, true] {
+        let entry = |id: &str| sysdig::object(id, &of(id, "Old", tuning).recorded);
+        for (tip, shards, duplicate, kept) in [
+            ("Old", of("43", "New", tuning), false, true),
+            ("New", of("43", "New", tuning), false, false),
+            ("Old", of("43", "Old", tuning), false, false),
+            ("Old", of("43", "New", tuning), true, false),
+            ("Old", of("42", "Old", tuning), false, false),
+        ] {
+            let mut record = record();
+            record
+                .set_displaced(sysdig::PLATFORM, T, vec![entry("42")])
+                .unwrap();
+            if duplicate {
+                record
+                    .set_duplicates(sysdig::PLATFORM, T, vec![entry("44")])
+                    .unwrap();
+            }
+            let mut shard = shard();
+            shard.set_sysdig(T, &shards).unwrap();
+            let facts = Facts {
+                closed: &|_| false,
+                release_tenant: &|_, _| Ok(true),
+                release_in_org: &|_, _| Ok(true),
+                tip_deploys: &|_, _, copy| Ok(copy == TipCopy::SysdigRule { name: tip, tuning }),
+                tip_targets: &|_, _| Ok(true),
+                tip_has: &|_, _| Ok(true),
+                tip_derives: &|_, _, _| Ok(false),
+                owned_elsewhere: &|_, _, _| Ok(false),
+            };
+            let plan = plan(&record, &shard, &facts).unwrap();
+            let case = format!("{tip} {shards:?} {duplicate}");
+            let bound = shards.id == "42";
+            let action = if bound {
+                Action::Leave(Left::OwnedElsewhere)
+            } else {
+                Action::Delete
+            };
+            let expected = Vec::from_iter((!kept).then_some(("42", action)));
+            let displaced: Vec<_> = plan
+                .retirements
+                .iter()
+                .filter(|retirement| retirement.held == Held::Displaced)
+                .map(|retirement| (retirement.id.as_str(), retirement.action))
+                .collect();
+            assert_eq!(displaced, expected, "{case}");
+            let done = vec![Outcome::Deleted; plan.retirements.len()];
+            let left = settle(&plan, &done).unwrap();
+            assert_eq!(left.displaced.is_empty(), !kept, "{case}");
+        }
+    }
+}
+
 /// A rule the shard binds stays under `duplicates` only while the record
 /// binds another, which tells the fold that binding is the older one: not
 /// with none, nor with one this plan retires.
@@ -617,10 +679,11 @@ fn a_displaced_sysdig_entry_mid_rename_retires_its_replaced_rule_first() {
     let settled = settle(&plan, &[Outcome::Deleted, Outcome::Deleted]).expect("settles");
     assert!(settled.is_empty());
 
-    // The tip deploys the rule on a `RELEASE` tenant: neither is guarded,
-    // since the displaced entry is the ownership proof and production
-    // deploys the shard's id (deployment-state 1.28); guarding 30 would
-    // leak it for good, as nothing else ever retires it.
+    // The tip deploys the rule on a `RELEASE` tenant: 30 is not guarded,
+    // since the displaced entry is its ownership proof (deployment-state
+    // 1.28), and guarding it would leak it for good, as nothing else ever
+    // retires it. 50 stays for production, which no shard binds a rule for, to
+    // take back (#4702).
     let given = Given {
         release: true,
         tip_deploys: true,
@@ -628,10 +691,7 @@ fn a_displaced_sysdig_entry_mid_rename_retires_its_replaced_rule_first() {
     };
     assert_eq!(
         actions(&planned(&record, &shard(), &given)),
-        [
-            (Held::Replaced, "30", Action::Delete),
-            (Held::Displaced, "50", Action::Delete)
-        ]
+        [(Held::Replaced, "30", Action::Delete)]
     );
     // A shard that binds 30 again: production's, never retired.
     let mut on_30 = shard();

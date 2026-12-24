@@ -587,6 +587,9 @@ pub struct Client<'a> {
     /// The tunings the rule may take back, by id and name
     /// ([`DeployRequest::tunings_listed`]).
     listed: Vec<(String, String)>,
+    /// The displaced rules the rule may take back, by id
+    /// ([`DeployRequest::rules_displaced`]).
+    displaced: Vec<(String, Recorded)>,
     /// The rule's marker tag, for a request that names it: a replacement
     /// looks the new name up by it before it creates.
     marker: Option<String>,
@@ -638,6 +641,7 @@ impl<'a> Client<'a> {
             retiring: BTreeSet::new(),
             tunings: BTreeSet::new(),
             listed: Vec::new(),
+            displaced: Vec::new(),
             marker: None,
             owner: String::new(),
             unknown: None,
@@ -2153,8 +2157,9 @@ fn unidentified(name: &str) -> Failure {
     .into()
 }
 
-/// The ids of the rules named *name* that carry *marker* and are not bound
-/// elsewhere ([`preflight::candidates`]).
+/// The ids of the rules named *name* that carry *marker*, or that the rule's
+/// own record lists as displaced by that name, and are not bound elsewhere
+/// ([`preflight::candidates`]).
 ///
 /// # Errors
 ///
@@ -2165,7 +2170,13 @@ async fn marked_ids(client: &Client<'_>, name: &str, marker: &str) -> Result<Vec
     let answer = named_answer(client, name).await?;
     let rules = preflight::identified_rules(&answer).ok_or_else(|| unidentified(name))?;
     let elsewhere = client.elsewhere.clone().unwrap_or_default();
-    Ok(preflight::candidates(&rules, name, marker, &elsewhere))
+    let displaced = (client.displaced.iter())
+        .filter(|(_, held)| held.name == name)
+        .map(|(id, _)| id.as_str())
+        .collect();
+    Ok(preflight::candidates(
+        &rules, name, marker, &displaced, &elsewhere,
+    ))
 }
 
 /// The tuning of the rule *name* that the rule being deployed takes back: one
@@ -3290,7 +3301,9 @@ fn binding_named(name: &str, rule: &RuleDeploy, held: BTreeSet<i64>) -> Recorded
 /// - a policy that holds the rule and is neither recorded nor desired was
 ///   joined by hand: it is left alone and named by `sysdig_policy_unrecorded`.
 ///
-/// A tuning joins and leaves no policy, and records none.
+/// A tuning joins and leaves no policy, and records none. A rule taken back
+/// from its record's `displaced` was joined to the policies listed there, by an
+/// earlier run: they count as *recorded* (#4702).
 async fn reconcile(
     client: &Client<'_>,
     rule: &RuleDeploy,
@@ -3309,7 +3322,8 @@ async fn reconcile(
     let recorded: BTreeSet<i64> = if rule.tuning {
         BTreeSet::new()
     } else {
-        recorded.iter().copied().collect()
+        let taken = displaced_policies(client, rule, outcome);
+        recorded.iter().copied().chain(taken).collect()
     };
     let mut held = recorded.clone();
     outcome.binding = Some(binding(rule, held.clone()));
@@ -3344,6 +3358,21 @@ async fn reconcile(
         unrecorded(client, rule, &known, outcome).await?;
     }
     Ok(())
+}
+
+/// The policies its own record lists for the displaced rule that *rule* is now:
+/// the one it updates, or the one this run records.
+fn displaced_policies(client: &Client<'_>, rule: &RuleDeploy, outcome: &RuleOutcome) -> Vec<i64> {
+    let ((IdChange::Record(id), _) | (_, Action::Update(id))) = (&outcome.state, &rule.action)
+    else {
+        return Vec::new();
+    };
+    client
+        .displaced
+        .iter()
+        .filter(|(listed, held)| listed == id && held.name == rule.name)
+        .flat_map(|(_, held)| held.policies.iter().copied())
+        .collect()
 }
 
 /// The name of the listed policy *id*, `None` when the tenant does not list
@@ -3953,6 +3982,7 @@ impl Deployer for Sysdig {
                 );
             }
             client.listed = tunings_listed(request);
+            client.displaced.clone_from(&request.rules_displaced);
             if request.keep_bound.is_some() {
                 client = client.keeping(request);
             }
