@@ -1324,7 +1324,77 @@
   "ids": [
    "a",
    "b"
-  ]
+  ],
+  "environment": {
+   "open": {
+    "yaral:empty_repeated": {
+     "value": "keep"
+    }
+   }
+  }
+ },
+ {
+  "name": "an event with no element of an unnested field: keep",
+  "query": "rule r {\n  events:\n    $e.network.email.to != \"x\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "network.email.to": [
+      "s@x"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "network.email.from": "s@x"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "yaral:empty_repeated": {
+     "value": "keep"
+    }
+   }
+  }
+ },
+ {
+  "name": "an event with no element of an unnested field: drop",
+  "query": "rule r {\n  events:\n    $e.network.email.to != \"x\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "network.email.to": [
+      "s@x"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "network.email.from": "s@x"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:empty_repeated": {
+     "value": "drop"
+    }
+   }
+  }
  },
  {
   "name": "split and join",

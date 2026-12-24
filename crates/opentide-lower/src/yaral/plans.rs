@@ -304,7 +304,7 @@ impl Lowering<'_, '_> {
         .at(at, &[]);
         let mut plan = match &one.source {
             Source::Stage(_) => base,
-            _ => one.plan(base, at),
+            _ => one.plan(base, at, &self.profile.unknown("empty_repeated")),
         };
         let bound = events
             .bound
