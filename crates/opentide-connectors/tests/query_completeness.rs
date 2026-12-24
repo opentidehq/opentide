@@ -318,10 +318,13 @@ fn with_tenant<T>(
         http: &http,
         cancel: &cancel,
     };
-    let text = if vendor.platform == "harfanglab" {
-        "processes"
-    } else {
-        "a"
+    let text = match (vendor.platform, live) {
+        // HarfangLab's live check takes a Sigma document, not a telemetry search.
+        ("harfanglab", true) => {
+            "title: T\nlogsource:\n  product: windows\ndetection:\n  a:\n    B: c\n  condition: a\n"
+        }
+        ("harfanglab", false) => "processes",
+        _ => "a",
     };
     let window = TimeWindow::check(jiff::Timestamp::now());
     let mut request = QueryRequest::new(text, vendor.language, window);
@@ -560,7 +563,7 @@ const SCOPED_403: &[&str] = &["sentinel", "graylog"];
 
 /// Every live check and query runner of [`VENDORS`], against a tenant that
 /// answers `401` (again after a new token, where the platform asks for one)
-/// and `403`. A platform with no live validator (CrowdStrike, HarfangLab) has
+/// and `403`. A platform with no live validator (CrowdStrike) has
 /// no live row; a platform with neither (Bitdefender, Sysdig) has no row, and
 /// [`every_query_platform_has_a_row`] and the live validators below hold that
 /// none is left out.

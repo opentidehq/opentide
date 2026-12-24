@@ -15,7 +15,7 @@ Usage: opentide validate query [OPTIONS]
 
 Options:
       --platform <PLATFORM>
-          Check this platform's queries. Offline, default every platform the engine parses: sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog. --live needs one of: sentinel, microsoft_defender, splunk, sentinel_one, carbon_black_cloud, elastic, graylog, exabeam, google_secops, datadog
+          Check this platform's queries. Offline, default every platform the engine parses: sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog. --live needs one of: sentinel, microsoft_defender, splunk, sentinel_one, harfanglab, carbon_black_cloud, elastic, graylog, exabeam, google_secops, datadog
           
           [possible values: sentinel, microsoft_defender, splunk, sentinel_one, crowdstrike, harfanglab, carbon_black_cloud, elastic, sysdig, bitdefender, graylog, exabeam, google_secops, datadog]
 

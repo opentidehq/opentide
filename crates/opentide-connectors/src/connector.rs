@@ -2,7 +2,7 @@
 //!
 //! A platform is a [`Platform`]: its identifier and the capabilities it has,
 //! each a trait of its own, so a platform that cannot validate a query live
-//! (CrowdStrike, HarfangLab, Sysdig) has no [`LiveValidator`] rather than
+//! (CrowdStrike, Bitdefender, Sysdig) has no [`LiveValidator`] rather than
 //! one that pretends. Every operation takes a [`TenantContext`] (the tenant,
 //! its client, the run's cancellation) and returns a [`ConnectorError`] on
 //! failure. The methods return boxed futures so a registry holds platforms

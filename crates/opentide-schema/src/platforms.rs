@@ -542,7 +542,9 @@ pub exec const PLATFORMS: &[Platform]
             adopts_by_marker: true,
             deploys: true,
             compiles_offline: false,
-            live_check: false,
+            // Its Sigma rules, by a dry run of their create; a YARA file has none
+            // (harfanglab-1.0 1.45, #4608).
+            live_check: true,
             query_runner: true,
             runner_languages: &["telemetry"],
             // harfanglab-1.0 1.2: its YARA (the HarfangLab profile), and `.yar`
