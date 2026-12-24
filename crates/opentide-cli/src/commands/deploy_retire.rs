@@ -19,7 +19,8 @@
 //!   it").
 //!
 //! A UUID that any rule of the workspace still holds (a file moved or
-//! renamed) is never retired. A platform that keeps ids retires only the
+//! renamed, to where deploy does not read it too, #4728) is never retired. A
+//! platform that keeps ids retires only the
 //! tenants and ids its shard records, and forgets them once retired; the
 //! others (Sentinel, Microsoft Defender, Splunk, Elastic, HarfangLab) retire from the deleted
 //! file alone, on the tenants its blocks reached, as the same blocks would
@@ -41,6 +42,8 @@ use opentide_workspace::{FileSystem, Workspace};
 
 use super::deploy_state;
 use crate::env::Env;
+
+mod strays;
 
 /// The reason a Carbon Black Cloud row carries: its connector retires a
 /// report from the rule's own query and watchlist, which a deleted file no
@@ -377,20 +380,31 @@ pub fn find(search: &Search<'_>) -> Found {
         return found;
     }
     // A rule file that does not load holds a UUID the index does not: its
-    // rule would look deleted.
-    if !index.load_errors.is_empty() {
+    // rule would look deleted. So does a file deploy does not read.
+    let strays = strays::strays(workspace);
+    let unread = index.load_errors.len() + strays.unread.len();
+    if unread > 0 {
         found.warnings.push(format!(
-            "{} deployed earlier {} no rule file, but {} could not be read, so deploy cannot \
+            "{} deployed earlier {} no rule file, but {} could not be read{}, so deploy cannot \
              tell a deleted rule from an unreadable one: nothing is retired; fix the files \
              (opentide validate shows where)",
             plan::plural(orphans.len(), "rule"),
             if orphans.len() == 1 { "has" } else { "have" },
-            plan::plural(index.load_errors.len(), "object file"),
+            plan::plural(unread, "object file"),
+            named(&root, &strays.unread),
         ));
         return found;
     }
     let enabled = plan::enabled_with(&search.owned.config, &crate::plugins::plugin_ids());
     for orphan in &orphans {
+        if let Some(path) = strays.rules.get(&orphan.uuid) {
+            let mut left = Found::default();
+            retire_orphan(search, (&enabled, change), orphan, &mut left);
+            if !left.retirements.is_empty() {
+                found.warnings.push(stray_warning(&root, orphan, path));
+            }
+            continue;
+        }
         retire_orphan(search, (&enabled, change), orphan, &mut found);
     }
     if !search.prune && !found.retirements.is_empty() {
@@ -398,6 +412,33 @@ pub fn find(search: &Search<'_>) -> Found {
         found.retirable = std::mem::take(&mut found.retirements);
     }
     found
+}
+
+/// *paths* in brackets, relative to *root*, the first five of them; nothing
+/// for none.
+fn named(root: &Path, paths: &[std::path::PathBuf]) -> String {
+    const SHOWN: usize = 5;
+    if paths.is_empty() {
+        return String::new();
+    }
+    let shown: Vec<String> = (paths.iter().take(SHOWN))
+        .map(|path| opentide_workspace::index::shown_path(path, root))
+        .collect();
+    let more = if paths.len() > SHOWN { ", ..." } else { "" };
+    format!(" ({}{more})", shown.join(", "))
+}
+
+/// Why *orphan* is neither deployed nor retired: the file at *path* holds it,
+/// where deploy does not read it.
+fn stray_warning(root: &Path, orphan: &Orphan, path: &Path) -> String {
+    format!(
+        "rule {} ({}) was deployed earlier and is now in {}, which deploy does not read, so it is \
+         neither updated nor retired: deploy reads the .yaml and .yml files directly in the rules \
+         folder. Move the file there, or delete it to retire the rule",
+        orphan.name,
+        orphan.uuid,
+        opentide_workspace::index::shown_path(path, root)
+    )
 }
 
 /// The warnings of a run without `--prune` that found *found*'s

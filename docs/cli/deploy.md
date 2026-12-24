@@ -561,8 +561,8 @@ A retirement is a `delete` row of `changes` and `results` with `"retired": true`
 
 Nothing is retired, and a warning says why, when:
 
-- a rule with the same UUID is still in the workspace (a file moved or renamed is not deleted);
-- any object file fails to load: its rule would look deleted (`opentide validate` shows where);
+- a rule with the same UUID is still in the workspace (a file moved or renamed is not deleted). That includes a file deploy does not read: one in a subfolder of the rules folder, or named `.YAML`. Its rule is neither updated nor retired until the file is back in the rules folder or deleted. A file moved out of the rules folder altogether is a deleted one;
+- any object file fails to load, or a YAML file in a subfolder of the rules folder does not parse: its rule would look deleted (`opentide validate` shows where for an object file; the warning names the others);
 - an `--all` run reads no rule at all: an empty or misplaced rules folder would make every shard an orphan. To retire the last rule of a workspace, deploy it with a `DELETION` status and delete its file afterwards, or keep one other rule file (an `INERT` one) for the run;
 - the run cannot read its diff. A shallow checkout or a base commit the checkout does not hold fails the run as it does without `--prune`; a push that created its branch has no deletions;
 - deployment state records a tenant the platform's file no longer configures.
