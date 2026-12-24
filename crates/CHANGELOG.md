@@ -273,11 +273,21 @@ Sigma and SentinelOne's S1QL are checked as you type, field names are checked ag
 - **`yara_x_only_syntax` names the profile's engines** ([#4489](https://github.com/opentidehq/opentide/issues/4489)): YARA 4.5, 4.3 or 4.2 for HarfangLab, libyara for Bitdefender.
 - **A comment around a hex string's `=` keeps `yara_hex_string`** ([#4670](https://github.com/opentidehq/opentide/issues/4670)): a fault in `$h = /* c */ { … }` was reported as `yara_parse_error`. A comment in `xor( /* c */ 300)` or beside a rule wildcard no longer changes the finding either.
 - **Completion after an import on the same line** ([#4692](https://github.com/opentidehq/opentide/issues/4692)): `import "pe" rule a { condition: pe.` offers the members of `pe`, not the modules. Two imports on one line are both read, and one in a comment is not.
+- **A computed percentage is held to its range** ([#4760](https://github.com/opentidehq/opentide/issues/4760)): `(50+100)% of them` is `yara_number_out_of_range`, as YARA-X 1.23.0 and libyara refuse it; only a literal above 100 was reported. `0%`, or a computed 0, is `yara_x_only_syntax` in a HarfangLab or Bitdefender signature, since libyara reads 1 to 100; a raw `.yar` file takes it, as YARA-X does.
+- **A negative upper bound of a range is an error whatever the lower one is** ([#4760](https://github.com/opentidehq/opentide/issues/4760)): `$a in (filesize..-1)` is now a `yara_number_out_of_range`, as in YARA-X.
+- **A right shift of a negative number by 64 or more is 0** ([#4760](https://github.com/opentidehq/opentide/issues/4760)): `(-1 >> 64) == 0` was reported as always false, and it is always true in YARA-X and libyara.
+- **Constants are folded as YARA-X types them** ([#4760](https://github.com/opentidehq/opentide/issues/4760)). A number above `9223372036854775807` is unsigned, and so is what is computed from it: conditions such as `(0xFFFFFFFFFFFFFFFF & 1) - 2 < 0` now report `yara_number_out_of_range`, as YARA-X refuses them.
+  - `+`, `-` and `*` report an overflow only when the result does not fit, so `9223372036854775807 + 1 + -1` is accepted.
+  - A computed offset or quantifier above `9223372036854775807` reports `yara_number_out_of_range`.
+- **A hex string split by a jump above 200 gets the slow-pattern warning** ([#4761](https://github.com/opentidehq/opentide/issues/4761)): `yara_slow_pattern` now follows the jump's upper bound, as libyara does, so `{ 41 42 43 44 [300] 00 00 }` and `[150-300]` warn.
 
 #### `opentide-esql`
 
 - **`FROM logs/a` is an error** ([#4329](https://github.com/opentidehq/opentide/issues/4329)). `esql_parse_error` now covers an index name in `FROM` or `TS` with a character Elasticsearch refuses. Date math names (`<logs-{now/d}>`) still pass; remote and excluded names are not checked.
 - **`INLINE /* c */ STATS` is underlined whole** ([#4669](https://github.com/opentidehq/opentide/issues/4669)): `esql_unavailable` covered `INLINE` alone when a comment stood between the two keywords.
+- **The ECS checks follow each `FORK` branch and each subquery** ([#4809](https://github.com/opentidehq/opentide/issues/4809)). A branch reads the columns before the `FORK`, and a subquery its own indices. `elastic_dataset_not_declared` reads a subquery's indices too.
+- **A misspelt command in parentheses is one finding** ([#4810](https://github.com/opentidehq/opentide/issues/4810)). Its closing `)` ends the branch or the subquery, with a space before it or not, so no `esql_parse_error` follows.
+- **`esql_metadata_id` is reported on the subquery that lacks `_id`** ([#4810](https://github.com/opentidehq/opentide/issues/4810)), and not where every subquery asks for it.
 - **A no-break space is an error.** It passed as white space, and Elasticsearch refuses it. The error names the character. In an index name it is a warning, since Elasticsearch looks for an index with that character in its name ([#4808](https://github.com/opentidehq/opentide/issues/4808)).
 
 #### `opentide-parse`
@@ -293,6 +303,8 @@ Sigma and SentinelOne's S1QL are checked as you type, field names are checked ag
 - **A comment no longer changes `spl_unknown_datamodel_field`** ([#4667](https://github.com/opentidehq/opentide/issues/4667)): a data model name after ``as ``` c ``` `` or ``=``` c ``` `` is not reported, and a misspelled field that touches the comment before it is.
 - **Commands, expression operators and options are read in any case** ([#4691](https://github.com/opentidehq/opentide/issues/4691)): `WHERE`, `And`, `in`, `Like`, `KEEPEVENTS=` and `DATAMODEL=` parse as their usual spelling does. `xor` is an operator, with the precedence of `or` (`SyntaxKind::XOR_KW`).
 - **A `(` or `[` that is closed is no longer reported as never closed in SPL** ([#4745](https://github.com/opentidehq/opentide/issues/4745)). In `(=)`, the error is now at the `=`, the text that cannot be read.
+- **`spl_unknown_command` reports a subsearch that starts with search terms** ([#4776](https://github.com/opentidehq/opentide/issues/4776)). `append [ index=main ]` is an error with the suggestion `search index`: Splunk takes the first word for a command.
+- **`TERM()`, `CASE()` and `PREFIX()` take a macro alone** ([#4797](https://github.com/opentidehq/opentide/issues/4797)): a directive whose whole argument is a macro is no longer a `spl_parse_error`.
 
 #### `opentide-compile`
 
@@ -310,6 +322,8 @@ Sigma and SentinelOne's S1QL are checked as you type, field names are checked ag
 - **Completion offers the tabular operators while one is typed** ([#4395](https://github.com/opentidehq/opentide/issues/4395)). `DeviceEvents | wh` gets the operators that `DeviceEvents | ` gets. A `|` in a string or a comment starts no step.
 - **Hover describes a column that has a table's name as a column** ([#4396](https://github.com/opentidehq/opentide/issues/4396)). `Operation` in `OfficeActivity | where Operation == "x"` is the column of `OfficeActivity`; `opentide_kql::columns` lists it among the references too.
 - **The scope checks read every tabular expression** ([#4690](https://github.com/opentidehq/opentide/issues/4690)): `search *` and `union *` in a `let`, a `join`, a `union` or a function get `kql_rule_search_star` and `kql_rule_union_star` in a Sentinel rule, and `kql_unscoped_search` and `kql_unscoped_union` elsewhere.
+- **The checks read the subqueries of `fork`, `partition`, `mv-apply` and `facet`** ([#4774](https://github.com/opentidehq/opentide/issues/4774)). `kql_unknown_column`, `kql_type_mismatch`, `kql_unknown_value`, `kql_where_not_first` and `kql_join_summarize_before_project` are reported there, and `schema::Analysis::pipelines` holds a pipeline for each subquery.
+- **`kql_where_not_first` is not reported after an operator that picks rows** (`take`, `limit`, `top`, `sample`, `scan`), or for a filter that calls a function of the rows' order (`prev`, `next`, `row_number`, `row_cumsum`).
 - **`not` without parentheses is an error.** `where not Account == "x"` passed, and Kusto refuses it: `not` is a function there. The error (`kql_parse_error`) says to write `not(...)`. A column named `not` is read as one, and `not(a) == b` compares the result of `not(a)` ([#4788](https://github.com/opentidehq/opentide/issues/4788)).
 - **A keyword called as a function is an error.** `where(a)` and `sort by asc (a)` passed, and Kusto refuses them ([#4788](https://github.com/opentidehq/opentide/issues/4788)).
 
@@ -335,6 +349,8 @@ Sigma and SentinelOne's S1QL are checked as you type, field names are checked ag
 #### `opentide-lsp`
 
 - **YARA-L and Exabeam fields complete as fields** ([#4636](https://github.com/opentidehq/opentide/issues/4636)). `textDocument/completion` gave them the kind Text. Variables (YARA-L, Falco) and constants (Falco, Sigma, CQL) have their kinds too.
+- **A YARA fault in a rule block is shown once** ([#4772](https://github.com/opentidehq/opentide/issues/4772)): an `include`, a signature that can never match or a duplicate rule name in `configurations.harfanglab.yara` was shown both as `schema_validation` and under its `yara_*` code. The editor, `opentide/analyze`, `opentide-lsp analyze` and `opentide tui` now show the `yara_*` diagnostic alone, as `opentide validate` does.
+- **API: `validate_file`, `validate_standalone` and `ObjectFindings::for_file` take the engine's analysis** of the text and return both, each fault once. `opentide_workspace::validate::without_engine_reported_yara` is the rule they share with `validate`.
 - **Memory no longer grows with each configuration change** ([#4795](https://github.com/opentidehq/opentide/issues/4795)): each change that altered the Tide field catalog kept about 2.4 MB until the server stopped.
 
 #### `opentide-s1ql`
@@ -345,6 +361,7 @@ Sigma and SentinelOne's S1QL are checked as you type, field names are checked ag
 #### `opentide-cql`
 
 - **A comment after a blank may stand between a field and `:=`** ([#4668](https://github.com/opentidehq/opentide/issues/4668)): `[404 /* c */ := max(y)]` and `a=1 b /* c */ := 2` were refused with `cql_parse_error`.
+- **`cql_unknown_field` and `cql_event_field_near_miss` read each subquery by its own data** ([#4775](https://github.com/opentidehq/opentide/issues/4775)). The subquery of `join`, `defineTable` or `correlate` is checked by its own pins, and one of `selfJoin` by the query's as well.
 
 #### `opentide-schema`
 

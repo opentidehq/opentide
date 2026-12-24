@@ -1,2 +1,0 @@
-#### `opentide-yara`
-- **A computed percentage is held to its range** ([#4760](https://github.com/opentidehq/opentide/issues/4760)): `(50+100)% of them` is `yara_number_out_of_range`, as YARA-X 1.23.0 and libyara refuse it; only a literal above 100 was reported. `0%`, or a computed 0, is `yara_x_only_syntax` in a HarfangLab or Bitdefender signature, since libyara reads 1 to 100; a raw `.yar` file takes it, as YARA-X does.
