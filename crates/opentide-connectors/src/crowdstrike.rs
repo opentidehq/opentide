@@ -2287,13 +2287,20 @@ async fn apply(
             // names keeps its id in a run that cannot persist state, as does
             // any rule while production's binding is not written, and any
             // found by its marker: the shard this run reads may be older than
-            // production's rule (#4895). The rest of the update is sent; the
-            // stop bound stays.
+            // production's rule (#4895). For the same reason a rule recorded
+            // under another id than the shard's is the change's own only
+            // while the tenant holds the shard's. The rest of the update is
+            // sent; the stop bound stays.
             let by_marker = request.adopt || id != request.rule_id;
             let is_bound = request.shard_bound.as_deref() == Some(id.as_str());
             let kept = recreated.is_some()
                 && request.keep_bound.is_some()
-                && (request.shard_bound.is_none() || is_bound || by_marker);
+                && match request.shard_bound.as_deref() {
+                    Some(bound) if !is_bound && !by_marker => {
+                        session.read_before_update(bound).await?.is_none()
+                    }
+                    _ => true,
+                };
             if kept {
                 let tenant = &session.cx.tenant.label.tenant;
                 warnings.push(stop_kept(tenant, &id, is_bound));

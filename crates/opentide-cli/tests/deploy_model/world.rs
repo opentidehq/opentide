@@ -448,7 +448,9 @@ impl World {
                     // the other kind to a person only when it says which.
                     let told = |copy: &&&Remote| {
                         ran.text.lines().any(|line| {
-                            line.contains("harfanglab_rule_leftover") && line.contains(&copy.id)
+                            line.contains("harfanglab_rule_leftover")
+                                && line.contains(&format!("tenant {} ", tenant.host))
+                                && line.contains(&copy.id)
                         })
                     };
                     let name = |copy: &&Remote| (tenant.host, copy.id.clone());
