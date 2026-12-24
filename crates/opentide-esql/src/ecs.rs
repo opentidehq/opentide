@@ -9,7 +9,11 @@
 //! `RENAME`, `DISSECT`, `GROK`, `ENRICH … WITH`, or `INLINE STATS` defines
 //! is the query's own and is not checked. After `STATS`, or a command whose
 //! columns the query text does not show (`LOOKUP JOIN`, `FORK`, `ENRICH`
-//! without `WITH`, ...), nothing more is checked.
+//! without `WITH`, ...), nothing more is checked. Each branch of the `FORK`
+//! reads the columns before it, so it is followed from there. A subquery
+//! (`FROM (FROM logs-* | ...)`, `IN (FROM logs-* | ...)`) reads its own
+//! indices, so it is a query of its own; what the query around a `FROM`
+//! subquery does with its columns is not checked (#4809).
 //!
 //! What is an error is what the Verifier rejects: `LIKE` and `RLIKE` on a
 //! column that is not a string, and a column passed to a function parameter
@@ -45,11 +49,11 @@ fn commands(query: &SyntaxNode) -> Vec<SyntaxNode> {
         .collect()
 }
 
-/// Every index name or pattern the source command reads, as written
-/// (`remote:logs-*::data`), with its span. `None` when the query does not
-/// start with `FROM` or `TS`, or reads a subquery.
-fn sources(tree: &Tree, source: &str) -> Option<Vec<(String, ByteSpan)>> {
-    let command = commands(&query_node(tree)?).into_iter().next()?;
+/// Every index name or pattern the source command of `query` (or of a
+/// subquery) reads, as written (`remote:logs-*::data`), with its span. `None`
+/// when it does not start with `FROM` or `TS`, or reads a subquery.
+fn sources(query: &SyntaxNode, source: &str) -> Option<Vec<(String, ByteSpan)>> {
+    let command = commands(query).into_iter().next()?;
     if !matches!(command.kind(), K::FROM_COMMAND | K::TS_COMMAND) {
         return None;
     }
@@ -86,28 +90,34 @@ pub fn source_indices(source: &str) -> Option<Vec<String>> {
     if tree.has_error() {
         return None;
     }
-    sources(&tree, source).map(|s| s.into_iter().map(|(n, _)| n).collect())
+    sources(&query_node(&tree)?, source).map(|s| s.into_iter().map(|(n, _)| n).collect())
 }
 
-/// The dataset and ECS diagnostics `analyze_with` adds.
-pub(crate) fn dataset_diagnostics(tree: &Tree, source: &str) -> Vec<Diagnostic> {
+/// The dataset and ECS diagnostics `analyze_with` adds, for the query and its
+/// `subqueries` (every one of the tree, in any order).
+pub(crate) fn dataset_diagnostics(
+    tree: &Tree,
+    subqueries: &[SyntaxNode],
+    source: &str,
+) -> Vec<Diagnostic> {
     if tree.has_error() {
         return Vec::new();
     }
-    let Some(indices) = sources(tree, source) else {
-        return Vec::new();
-    };
-    let mut out: Vec<Diagnostic> = indices
-        .iter()
-        .filter_map(|(name, span)| opentide_ecs::index_not_declared(name, range(source, *span)))
-        .collect();
-    let names: Vec<&str> = indices.iter().map(|(n, _)| n.as_str()).collect();
-    if opentide_ecs::indices_are_ecs(&names)
-        && let Some(query) = query_node(tree)
-    {
-        let ecs = opentide_ecs::with_declared_fields(&names, || Walker::new(source).run(&query));
-        out.extend(ecs);
+    let mut out = Vec::new();
+    let mut walker = Walker::new(source);
+    for query in query_node(tree).iter().chain(subqueries) {
+        let Some(indices) = sources(query, source) else {
+            continue;
+        };
+        out.extend(indices.iter().filter_map(|(name, span)| {
+            opentide_ecs::index_not_declared(name, range(source, *span))
+        }));
+        let names: Vec<&str> = indices.iter().map(|(n, _)| n.as_str()).collect();
+        if opentide_ecs::indices_are_ecs(&names) {
+            opentide_ecs::with_declared_fields(&names, || walker.query(query));
+        }
     }
+    out.extend(walker.finish());
     out
 }
 
@@ -125,10 +135,35 @@ fn field_diagnostics(source: &str) -> Vec<Diagnostic> {
     if tree.has_error() {
         return Vec::new();
     }
-    match query_node(&tree) {
-        Some(query) => Walker::new(source).run(&query),
-        None => Vec::new(),
+    let mut walker = Walker::new(source);
+    let subqueries = tree
+        .syntax
+        .descendants()
+        .filter(|n| n.kind() == K::SOURCE_SUBQUERY);
+    for query in query_node(&tree).into_iter().chain(subqueries) {
+        let reads_subquery = commands(&query)
+            .first()
+            .is_some_and(|c| c.children().any(|n| n.kind() == K::SOURCE_SUBQUERY));
+        if !reads_subquery {
+            walker.query(&query);
+        }
     }
+    walker.finish()
+}
+
+/// A pipeline the walk is in, the query's or a `FORK` branch's: what is left
+/// of it, and what was known where it started.
+struct Pipeline {
+    commands: std::vec::IntoIter<SyntaxNode>,
+    /// The branches of the `FORK` it stopped at.
+    branches: std::vec::IntoIter<SyntaxNode>,
+    /// How many names were [`Walker::added`].
+    added: usize,
+    /// How many categories were pinned.
+    pins: usize,
+    open: bool,
+    /// The [`Walker::types`] of the pipeline around it.
+    types: Vec<(String, ByteSpan)>,
 }
 
 struct Walker<'s> {
@@ -136,12 +171,16 @@ struct Walker<'s> {
     catalog: &'static Catalog,
     /// Names the query itself defines; they shadow the index's columns.
     defined: HashSet<String>,
+    /// The names of `defined` in the order they were added: a `FORK` branch
+    /// takes its own back out, where a copy for each branch is quadratic.
+    added: Vec<String>,
     out: Vec<Diagnostic>,
-    /// The `event.category` values a `WHERE` pins with a positive equality
-    /// (`None`: one is not a literal, so what it selects is open).
-    pins: Option<Vec<String>>,
+    /// The `event.category` values a `WHERE` pins with a positive equality.
+    pins: Vec<String>,
+    /// A pin is not a literal, so what it selects is open.
+    open: bool,
     /// The `event.type` literals compared with a positive equality, to hint
-    /// once the whole query has said which categories it pins.
+    /// once the pipeline has said which categories it pins.
     types: Vec<(String, ByteSpan)>,
     /// The literals compared with columns that have allowed values.
     values: opentide_ecs::ValueChecks,
@@ -153,24 +192,65 @@ impl<'s> Walker<'s> {
             source,
             catalog: Catalog::cached(),
             defined: HashSet::new(),
+            added: Vec::new(),
             out: Vec::new(),
-            pins: Some(Vec::new()),
+            pins: Vec::new(),
+            open: false,
             types: Vec::new(),
             values: opentide_ecs::ValueChecks::default(),
         }
     }
 
-    fn run(mut self, query: &SyntaxNode) -> Vec<Diagnostic> {
-        for command in commands(query).iter().skip(1) {
-            if !self.command(command) {
-                break;
+    /// Follows a query, or a subquery, from its own indices' columns, and
+    /// each branch of a `FORK` from the columns before it. A stack of its own
+    /// and no recursion: a `FORK` nests as deep as the parser lets it.
+    fn query(&mut self, query: &SyntaxNode) {
+        let mut own = commands(query);
+        if !own.is_empty() {
+            own.remove(0);
+        }
+        let mut open = vec![self.enter(own)];
+        while let Some(pipeline) = open.last_mut() {
+            if let Some(command) = pipeline.commands.next() {
+                if command.kind() == K::FORK_COMMAND {
+                    let branches: Vec<SyntaxNode> = command
+                        .children()
+                        .filter(|n| n.kind() == K::FORK_BRANCH)
+                        .collect();
+                    pipeline.branches = branches.into_iter();
+                }
+                if !self.command(&command) {
+                    pipeline.commands = Vec::new().into_iter();
+                }
+            } else if let Some(branch) = pipeline.branches.next() {
+                let branch = self.enter(commands(&branch));
+                open.push(branch);
+            } else if let Some(pipeline) = open.pop() {
+                self.leave(pipeline);
             }
         }
+    }
+
+    /// Starts `commands` from what is known here.
+    fn enter(&mut self, commands: Vec<SyntaxNode>) -> Pipeline {
+        Pipeline {
+            commands: commands.into_iter(),
+            branches: Vec::new().into_iter(),
+            added: self.added.len(),
+            pins: self.pins.len(),
+            open: self.open,
+            types: std::mem::take(&mut self.types),
+        }
+    }
+
+    /// Ends a pipeline: its `event.type` findings, then what it defined and
+    /// pinned is forgotten.
+    fn leave(&mut self, pipeline: Pipeline) {
         // An `event.type` no pinned `event.category` expects.
-        if let Some(pins) = self.pins.as_ref().filter(|p| !p.is_empty()) {
+        if !self.open && !self.pins.is_empty() {
             for (value, span) in &self.types {
                 if let Some(d) =
-                    opentide_ecs::unexpected_event_type_diagnostic(pins, value, false, || {
+                    opentide_ecs::unexpected_event_type_diagnostic(&self.pins, value, false, || {
                         range(self.source, *span)
                     })
                 {
@@ -178,13 +258,25 @@ impl<'s> Walker<'s> {
                 }
             }
         }
+        self.types = pipeline.types;
+        for name in self.added.drain(pipeline.added..) {
+            self.defined.remove(&name);
+        }
+        self.pins.truncate(pipeline.pins);
+        self.open = pipeline.open;
+    }
+
+    /// The findings, once every query is followed.
+    fn finish(mut self) -> Vec<Diagnostic> {
         self.out.extend(self.values.finish());
         self.out
     }
 
     fn define(&mut self, name: Option<String>) {
-        if let Some(name) = name {
-            self.defined.insert(name);
+        if let Some(name) = name
+            && self.defined.insert(name.clone())
+        {
+            self.added.push(name);
         }
     }
 
@@ -298,8 +390,8 @@ impl<'s> Walker<'s> {
                 return false;
             }
             self.name_pattern(&old);
-            self.defined.insert(old_name);
-            self.defined.insert(new_name);
+            self.define(Some(old_name));
+            self.define(Some(new_name));
         }
         true
     }
@@ -323,7 +415,9 @@ impl<'s> Walker<'s> {
             let Some(keys) = keys else {
                 return false;
             };
-            self.defined.extend(keys);
+            for key in keys {
+                self.define(Some(key));
+            }
         }
         true
     }
@@ -347,7 +441,7 @@ impl<'s> Walker<'s> {
             let Some(name) = name.filter(|n| !n.contains('*')) else {
                 return false;
             };
-            self.defined.insert(name);
+            self.define(Some(name));
         }
         true
     }
@@ -497,11 +591,9 @@ impl<'s> Walker<'s> {
                     }
                     match self.literal_comparison(&n) {
                         Some((_, values)) => {
-                            if let Some(pins) = &mut self.pins {
-                                pins.extend(values.into_iter().map(|(v, _)| v));
-                            }
+                            self.pins.extend(values.into_iter().map(|(v, _)| v));
                         }
-                        None => self.pins = None,
+                        None => self.open = true,
                     }
                 }
                 _ => {}
@@ -751,6 +843,110 @@ mod tests {
         );
         let d = ecs_diagnostics("FROM logs-* | WHERE source.ip RLIKE \"a\"");
         assert!(d[0].message.contains("`RLIKE`"), "{}", d[0].message);
+    }
+
+    /// The text each ECS finding of `query` covers, with its code.
+    fn found(query: &str) -> Vec<(String, String)> {
+        crate::analyze(query)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code.starts_with("ecs_"))
+            .map(|d| {
+                let at = |c: u32| usize::try_from(c).unwrap();
+                let (start, end) = (at(d.range.start.character), at(d.range.end.character));
+                (d.code, query[start..end].to_owned())
+            })
+            .collect()
+    }
+
+    /// Each kind of ECS fault, in the query, a `FORK` branch, and a subquery
+    /// of `FROM` and of `IN`, is found once (#4809).
+    #[test]
+    fn faults_are_found_in_branches_and_subqueries() {
+        for (stage, code, at) in [
+            (
+                "WHERE process.nmae == \"a\"",
+                codes::ECS_UNKNOWN_FIELD,
+                "process.nmae",
+            ),
+            (
+                "WHERE source.ip LIKE \"10.*\"",
+                codes::ECS_TYPE_MISMATCH,
+                "source.ip",
+            ),
+            (
+                "WHERE event.outcome == \"sucess\"",
+                codes::ECS_UNKNOWN_VALUE,
+                "\"sucess\"",
+            ),
+            (
+                "WHERE event.category == \"process\" AND event.type == \"connection\"",
+                codes::ECS_UNEXPECTED_EVENT_TYPE,
+                "\"connection\"",
+            ),
+        ] {
+            let expected = vec![(code.to_owned(), at.to_owned())];
+            for query in [
+                format!("FROM logs-* | {stage}"),
+                format!("FROM logs-* | FORK ({stage}) (LIMIT 1)"),
+                format!("FROM logs-* | FORK (LIMIT 1) (LIMIT 2 | {stage})"),
+                format!("FROM (FROM logs-* | {stage}), (FROM logs-*)"),
+                format!("FROM other, (FROM logs-* | {stage}) | LIMIT 1"),
+                format!("FROM (FROM (FROM logs-* | {stage}))"),
+                format!(
+                    "FROM logs-* | WHERE host.name IN (FROM logs-* | {stage} | KEEP host.name)"
+                ),
+            ] {
+                assert_eq!(found(&query), expected, "{query}");
+                assert_eq!(ecs_diagnostics(&query).len(), 1, "{query}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_branch_or_a_subquery_reads_only_what_it_can_see() {
+        for query in [
+            // The query's own columns are the branches' too.
+            "FROM logs-* | EVAL process.nmae = 1 | FORK (WHERE process.nmae > 0) (LIMIT 1)",
+            "FROM logs-* | FORK (EVAL process.nmae = 1 | WHERE process.nmae > 0) (LIMIT 1)",
+            // The columns after a `FORK`, and of a subquery, are not known.
+            "FROM logs-* | FORK (LIMIT 1) (LIMIT 2) | WHERE process.nmae == \"a\"",
+            "FROM (FROM logs-*) | WHERE process.nmae == \"a\"",
+            // A subquery reads its own indices.
+            "FROM (FROM other | WHERE process.nmae == \"a\"), (FROM logs-*)",
+            "FROM logs-* | WHERE host.name IN (FROM other | WHERE process.nmae == \"a\" | KEEP host.name)",
+            // The pins of the query count in a branch, one that is open too.
+            "FROM logs-* | WHERE event.category == \"network\" | FORK (WHERE event.type == \"connection\") (LIMIT 1)",
+            "FROM logs-* | WHERE event.category == host.name | FORK (WHERE event.category == \"process\" AND event.type == \"connection\") (LIMIT 1)",
+        ] {
+            assert_eq!(found(query), [], "{query}");
+        }
+        // What one branch makes or pins is not the next one's.
+        for (query, at) in [
+            (
+                "FROM logs-* | FORK (EVAL process.nmae = 1) (WHERE process.nmae == \"a\")",
+                "process.nmae",
+            ),
+            (
+                "FROM logs-* | WHERE event.category == \"process\" | FORK (WHERE event.category == \"network\") (WHERE event.type == \"connection\")",
+                "\"connection\"",
+            ),
+            (
+                "FROM logs-* | WHERE event.category == \"process\" | FORK (WHERE event.category == host.name) (WHERE event.type == \"connection\")",
+                "\"connection\"",
+            ),
+            // A name the query made before the branch is still made after it.
+            (
+                "FROM (FROM logs-* | EVAL process.nmae = 1), (FROM logs-* | WHERE process.nmae == \"a\")",
+                "process.nmae",
+            ),
+        ] {
+            let found = found(query);
+            assert_eq!(found.len(), 1, "{query}: {found:?}");
+            assert_eq!(found[0].1, at, "{query}");
+        }
+        let query = "FROM logs-* | EVAL process.nmae = 1 | FORK (EVAL process.nmae = 2) (WHERE process.nmae > 0)";
+        assert_eq!(found(query), [], "{query}");
     }
 
     fn values_of(query: &str) -> Vec<Diagnostic> {

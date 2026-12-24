@@ -774,7 +774,8 @@ fn command_without_pipe(
 /// only. The first word of a subsearch runs as a command, with a `|` before
 /// it or not, so terms there fail the whole search (measured on Splunk 10:
 /// `Unknown search command 'index'.`, and `Missing a search command before
-/// '"'` for a quoted one). A macro at the head may hold the command.
+/// '"'` for a quoted one). A macro or a `$token$` at the head may hold the
+/// command.
 fn subsearch_without_command(
     node: &SyntaxNode,
     broken: &mut BrokenOwners<'_>,
@@ -803,7 +804,12 @@ fn subsearch_without_command(
     else {
         return;
     };
-    let word = quoted(token.text());
+    if token.text().starts_with('$') {
+        return;
+    }
+    // Splunk reads a command's name up to the first `-`: `my` of `my-cmd`.
+    let name = token.text().split('-').next().filter(|s| !s.is_empty());
+    let word = quoted(name.unwrap_or(token.text()));
     out.push(
         Diagnostic::error(
             codes::SPL_UNKNOWN_COMMAND,

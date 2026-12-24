@@ -172,6 +172,8 @@ mod stages {
             "index=a [ inputlookup t.csv | fields host ]",
             "index=a [ `events` ]",
             "index=a [ `events` error | fields host ]",
+            // A dashboard fills it in before the search runs.
+            "index=a | append [ $base$ index=b ]",
             "index=a | foreach * [ eval <<FIELD>>=1 ]",
         ] {
             let found = analyze(src).diagnostics;

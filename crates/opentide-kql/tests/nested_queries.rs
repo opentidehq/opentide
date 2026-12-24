@@ -109,6 +109,11 @@ fn a_sound_subquery_has_no_finding() {
         }
     }
     for query in [
+        // A braced query reads its own table, and the key as a value.
+        "SecurityEvent | partition hint.strategy=legacy by IpAddress { SigninLogs | where IPAddress == IpAddress }",
+        "range x from 1 to 2 step 1 | partition hint.strategy=legacy by x { SecurityEvent | where x == EventID }",
+        "range x from 1 to 3 step 1 | partition by x { print y = x }",
+        "SecurityEvent | partition by Computer { SigninLogs | where Identity == toscalar(Computer) }",
         // What `mv-apply` expands is a column of its subquery.
         "SecurityEvent | mv-apply item = dynamic([1, 2]) to typeof(long) on (where item == 1)",
         "SecurityEvent | mv-apply with_itemindex=i item = dynamic([1, 2]) on (where i > 0 | sort by i)",
@@ -146,6 +151,27 @@ fn the_message_names_the_place() {
             .starts_with("`where` is not the first operator of its subquery; filter before later"),
         "{found:?}"
     );
+}
+
+/// `prev()` and its like need the rows in order, and all of them.
+#[test]
+fn a_filter_on_the_rows_order_is_not_moved() {
+    for stages in [
+        "sort by TimeGenerated asc | where EventID == 4625 and prev(EventID) == 4624",
+        "sort by TimeGenerated asc | where next(EventID) == 4624",
+        "sort by TimeGenerated asc | where row_number() == 1",
+        "sort by TimeGenerated asc | where row_cumsum(EventID) > 1",
+        "sort by TimeGenerated asc | scan with (step s: EventID == 1;) | where EventID == 1",
+    ] {
+        assert_eq!(found(&format!("SecurityEvent | {stages}")), [], "{stages}");
+        for query in nested("SecurityEvent", stages) {
+            assert_eq!(found(&query), [], "{query}");
+        }
+    }
+    // The call has to be the filter's own.
+    let query =
+        "SecurityEvent | extend n = row_number() | where EventID == 1 | extend m = prev(EventID)";
+    assert_eq!(found(query).len(), 1);
 }
 
 /// A plain query's filter after an operator that picks rows is not one to

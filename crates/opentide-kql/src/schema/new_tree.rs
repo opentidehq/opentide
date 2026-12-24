@@ -658,7 +658,13 @@ impl<'a> Pass<'a> {
             self.subquery(&subquery, input.clone(), scope);
         }
         if let Some(query) = partition.tabular_expression() {
-            self.tabular(&query, scope);
+            // The query reads its own table, and the key as a value:
+            // `partition by Account { SigninLogs | where Identity == Account }`.
+            let mut inner = Scope::inner(scope);
+            if let Some(column) = partition.column() {
+                inner.scalars.insert(Self::token_text(&column));
+            }
+            self.tabular(&query, &inner);
         }
         opened(input)
     }

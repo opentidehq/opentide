@@ -318,6 +318,17 @@ fn pipelines(nodes: &[SyntaxNode], clean: bool) -> Vec<perf::Pipeline> {
     if !clean {
         return Vec::new();
     }
+    // Where the rows' order is read. A `where` that asks for it can't move.
+    let ordered: Vec<ByteSpan> = nodes
+        .iter()
+        .filter(|node| node.kind() == K::FUNCTION_CALL)
+        .filter(|node| {
+            with_ast(node, |call: ast::FunctionCall| call.name())
+                .flatten()
+                .is_some_and(|name| perf::reads_row_order(name.text()))
+        })
+        .map(span)
+        .collect();
     // The operators that read their pipeline's rows as its source gives them,
     // where they hold a subquery. A pipeline comes before its subqueries.
     let mut first: HashSet<rowan::TextRange> = HashSet::new();
@@ -351,9 +362,12 @@ fn pipelines(nodes: &[SyntaxNode], clean: bool) -> Vec<perf::Pipeline> {
             {
                 first.insert(op.syntax().text_range());
             }
+            let at = span(op.syntax());
+            let next = ordered.partition_point(|call| call.start < at.start);
             ops.push(perf::Op {
                 kind: legacy_kind(kind),
-                span: span(op.syntax()),
+                span: at,
+                ordered: ordered.get(next).is_some_and(|call| call.start < at.end),
             });
         }
         out.push(perf::Pipeline {
@@ -363,6 +377,16 @@ fn pipelines(nodes: &[SyntaxNode], clean: bool) -> Vec<perf::Pipeline> {
         });
     }
     out
+}
+
+/// Whether `name`, written at `node`, is the key of a `partition` around it:
+/// `partition by Account { SigninLogs | where Identity == toscalar(Account) }`
+/// reads the partition's value, not a table.
+fn is_partition_key(node: &SyntaxNode, name: &str) -> bool {
+    node.ancestors()
+        .filter_map(ast::PartitionOperator::cast)
+        .filter_map(|partition| partition.column())
+        .any(|key| crate::schema::unquote_name(key.text()) == name)
 }
 
 /// The HIR (`opentide_kql::lower`): the `let`s, the first source, and every
@@ -2508,6 +2532,9 @@ fn tables(
             }
         }
     }
+    let partitioned = nodes
+        .iter()
+        .any(|node| node.kind() == K::PARTITION_OPERATOR);
     for (index, node) in nodes.iter().enumerate() {
         if node.kind() != K::TABLE_REF {
             continue;
@@ -2531,6 +2558,7 @@ fn tables(
                             .and_then(Option::as_ref)
                             .is_some_and(|names| names.contains(name))
                     })
+                    || (partitioned && is_partition_key(node, name))
             };
             // Only a binding in scope here: a `let` before this statement,
             // at its level or one that holds it, or a parameter of a

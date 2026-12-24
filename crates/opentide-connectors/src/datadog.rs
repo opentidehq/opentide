@@ -1669,9 +1669,7 @@ async fn run(
             outcome.failure = Some(rule_failure(failure)?);
             return Ok(());
         }
-        let mut body = update_body(&rule.body, version);
-        clear_held(&mut body, &outcome.changed);
-        body
+        update_body(&rule.body, version)
     };
     outcome.calls.push("PUT");
     let reply = match session.update_rule(rule_id, &Json::Object(body)).await {
@@ -1731,18 +1729,6 @@ pub fn update_body(compiled: &Json, version: Json) -> Object {
     body.shift_remove("type");
     body.insert("version".into(), version);
     body
-}
-
-/// Empties the third-party cases the tenant's rule holds and the compiled
-/// rule has none of (`changed` names them): the rule used to be a third-party
-/// rule. A `PUT` that left them out would keep them, and every deploy would
-/// find the same difference again (#4778). They are sent only then, not on
-/// every update as [`with_defaults`] does: no probe says that Datadog takes
-/// the key on a rule that never had any.
-fn clear_held(body: &mut Object, changed: &[&'static str]) {
-    if changed.contains(&"thirdPartyCases") && !body.contains_key("thirdPartyCases") {
-        body.insert("thirdPartyCases".into(), Json::Array(Vec::new()));
-    }
 }
 
 fn missing(rule_id: &str) -> Event {

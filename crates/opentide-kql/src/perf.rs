@@ -44,6 +44,23 @@ pub(crate) struct Pipeline {
 pub(crate) struct Op {
     pub(crate) kind: &'static str,
     pub(crate) span: ByteSpan,
+    /// It calls a function of the rows' order ([`reads_row_order`]).
+    pub(crate) ordered: bool,
+}
+
+/// The function reads the rows before or after its own, so a filter that calls
+/// it needs the order an operator before it made, and all of its rows.
+pub(crate) fn reads_row_order(function: &str) -> bool {
+    matches!(
+        function,
+        "prev"
+            | "next"
+            | "row_number"
+            | "row_cumsum"
+            | "row_rank_dense"
+            | "row_rank_min"
+            | "row_window_session"
+    )
 }
 
 /// The checks over the pipelines of a query, in source order.
@@ -168,6 +185,8 @@ fn picks_rows(kind: &str) -> bool {
             | "top_nested_operator"
             | "top_hitters_operator"
             | "sample_distinct_operator"
+            // `scan` steps through the rows, each by the ones before it.
+            | "scan_operator"
             // `sample`, and other operators the pass reads by name only.
             | "keyword_operator"
     )
@@ -206,7 +225,7 @@ fn warn_pipeline(
             .iter()
             .take_while(|op| !picks_rows(op.kind))
             .find(|op| is_filter(op.kind))
-            .filter(|late| !reads_made_column(late.span, expr, columns))
+            .filter(|late| !late.ordered && !reads_made_column(late.span, expr, columns))
     {
         let keyword = if late.kind == "filter_operator" {
             "filter"

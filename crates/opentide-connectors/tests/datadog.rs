@@ -2571,7 +2571,7 @@ async fn put_over(
 
 /// What a rule no longer has is removed from the tenant, so the next deploy
 /// finds the rule unchanged (#4778): calculated fields under a schedule that
-/// stays, a schedule with them, and a third-party rule's cases.
+/// stays, and a schedule with them.
 #[tokio::test]
 async fn an_update_clears_what_the_rule_no_longer_has() {
     let scheduled = fixture_body("rule-datadog-scheduled-1.2.create.api.json");
@@ -2582,8 +2582,6 @@ async fn an_update_clears_what_the_rule_no_longer_has() {
         }
         serde_json::from_value::<Json>(body).unwrap()
     };
-    let mut was_third_party = stored_form(&golden(), 3);
-    was_third_party["thirdPartyCases"] = serde_json::json!([{"name": "x", "query": "y"}]);
     for (body, held, changed) in [
         (
             without(&["calculatedFields"]),
@@ -2595,7 +2593,6 @@ async fn an_update_clears_what_the_rule_no_longer_has() {
             stored_form(&scheduled, 3),
             vec!["schedulingOptions", "calculatedFields"],
         ),
-        (golden(), was_third_party, vec!["thirdPartyCases"]),
     ] {
         let (outcome, after) = put_over(&body, &held).await;
         assert_eq!(outcome.failure, None, "{changed:?}");
