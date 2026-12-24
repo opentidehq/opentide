@@ -305,7 +305,18 @@ impl Lowering<'_, '_> {
             .iter()
             .take(32)
             .map(|(name, arg)| {
-                let term = self.value(arg, ctx, depth.max(NEST - 2) + 1);
+                // These arguments of a metric are words of the language, not
+                // values of an event.
+                let term = if matches!(
+                    name.as_deref(),
+                    Some("period" | "window" | "metric" | "agg" | "filter")
+                ) {
+                    let at = span(arg.syntax());
+                    let text = arg.syntax().text().to_string();
+                    Term::text(text.trim()).at(self.session.place(at), &[])
+                } else {
+                    self.value(arg, ctx, depth.max(NEST - 2) + 1)
+                };
                 match name {
                     Some(name) => Argument::Named(name.clone(), term),
                     None => Argument::Of(term),

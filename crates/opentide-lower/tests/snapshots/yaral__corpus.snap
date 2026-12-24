@@ -8,7 +8,7 @@ source: crates/opentide-lower/tests/common/mod.rs
     29  open yaral:search_case
      9  open yaral:interval_edges
      8  open yaral:enum_zero
-     5  box yaral (unsupported)
+     4  box yaral (unsupported)
      4  open yaral:empty_list
      4  open yaral:window_edges
      3  open yaral:int_fraction
