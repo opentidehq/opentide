@@ -64,7 +64,7 @@ def commit(repo: Path, files: dict[str, str], message: str, when: int) -> str:
     git("git", "add", "-A")
     stamp = f"@{when} +0000"
     subprocess.run(
-        ["git", "commit", "-q", "-m", message],
+        ["git", "commit", "-q", "--allow-empty", "-m", message],
         cwd=repo,
         env={**os.environ, **_GIT_ENV, "GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp},
         check=True,
@@ -350,9 +350,13 @@ def item(name: str, value: int) -> str:
     )
 
 
+#: The crate's root: a file whose module nothing declares may not have been tested code.
+ROOT_RS = {"src/lib.rs": "".join(f"mod {name};\n" for name in "abcde")}
+
+
 def rewritten(repo: Path, before: dict[str, str], after: dict[str, str], **options: Any) -> str:
     """The night's diff between two trees."""
-    base = commit(repo, before, "before", 1_790_000_000)
+    base = commit(repo, ROOT_RS | before, "before", 1_790_000_000)
     head = commit(repo, after, "after", 1_790_000_100)
     return nm.night_diff(base, head, {}, git_in(repo), **options)
 
@@ -413,22 +417,52 @@ def test_a_copy_is_new_code(repo: Path) -> None:
     assert sorted(added(diff)) in (["src/c.rs"], ["src/d.rs"])
 
 
-def test_code_no_night_could_mutate_is_new_where_it_moves(repo: Path) -> None:
-    """A `verus!` block is a macro, which cargo-mutants leaves alone; an excluded file too. What
-    comes out of either was never tested (#4146: 60 survivors, 13 spec gaps)."""
-    proved = "verus! {\n\n" + ITEMS[1] + "} // verus!\n"
-    out = {"src/a.rs": ITEMS[0], "src/b.rs": ITEMS[1], "src/c.rs": ITEMS[3]}
-    diff = rewritten(repo, {"src/a.rs": ITEMS[0] + proved + ITEMS[3]}, out)
-    assert added(diff) == {"src/b.rs": [line.strip() for line in ITEMS[1].splitlines()[1:4]]}
-    tool = {"xtask/src/a.rs": "".join(ITEMS)}
-    after = {"xtask/src/a.rs": ITEMS[0] + ITEMS[1] + ITEMS[3], "src/d.rs": ITEMS[2]}
-    assert "src/d.rs" in added(rewritten(repo, tool, after, excluded=["xtask/**"]))
+BETA = [line.strip() for line in ITEMS[1].splitlines()[1:4]]
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "verus! {",
+        "macro_rules! items {",
+        "#[cfg(windows)]\nmod windows {",
+        "#[cfg(test)]\nmod tests {",
+        "#[verus_verify]\nimpl Total {",
+        "#[verus_spec(total =>\n    ensures total > 0,\n)]",
+        "#![cfg(windows)]",
+    ],
+)
+def test_code_that_may_not_have_been_tested_is_new_where_it_moves(repo: Path, opening: str) -> None:
+    """A `verus!` block is a macro, which cargo-mutants leaves alone; no test runs Windows code; a
+    proved function is the spec gaps' (#4146: 60 survivors, 13 spec gaps). What comes out of one
+    was never tested, and what goes into one is another night's."""
+    closing = "}\n" * opening.endswith("{")
+    doubtful = {"src/a.rs": f"{opening}\n{ITEMS[1]}{closing}{ITEMS[3]}"}
+    plain = {"src/a.rs": ITEMS[3], "src/b.rs": ITEMS[1]}
+    assert added(rewritten(repo, doubtful, plain))["src/b.rs"] == BETA
+    back = {"src/b.rs": "", "src/a.rs": doubtful["src/a.rs"]}
+    assert set(BETA) <= set(added(rewritten(repo, plain, back))["src/a.rs"])
+
+
+def test_a_move_is_one_within_the_src_of_a_crate_whose_tests_ran_it(repo: Path) -> None:
+    """Another crate's tests judge other code, and no night mutates a test, an excluded file, or a
+    file whose module is declared for the tests alone."""
+    root = {"src/lib.rs": "#[cfg(test)]\nmod a;\nmod b;\n"}
+    for before, options in (
+        ("crates/x/src/a.rs", {}),
+        ("tests/a.rs", {}),
+        ("src/a.rs", {"excluded": ["src/a.rs"]}),
+        ("src/a.rs", {}),
+    ):
+        whole = {before: "".join(ITEMS), "src/b.rs": ""} | ({} if options else root)
+        after = {before: ITEMS[0] + ITEMS[2] + ITEMS[3], "src/b.rs": ITEMS[1]}
+        assert added(rewritten(repo, whole, after, **options)) == {"src/b.rs": BETA}, before
 
 
 def test_a_move_out_of_a_carried_file_is_seen_and_its_untested_code_stays_new(repo: Path) -> None:
     """A carried file is diffed from its own, older base, the rest from last night's: `alpha`, there
     before the older base, only moved; `beta`, written since and not reached, is still new."""
-    old = commit(repo, {"src/a.rs": ITEMS[0] + ITEMS[3]}, "old", 1_790_000_000)
+    old = commit(repo, ROOT_RS | {"src/a.rs": ITEMS[0] + ITEMS[3]}, "old", 1_790_000_000)
     last = commit(repo, {"src/a.rs": ITEMS[0] + ITEMS[1] + ITEMS[3]}, "last", 1_790_000_100)
     head = commit(
         repo, {"src/a.rs": ITEMS[3], "src/b.rs": ITEMS[0] + ITEMS[1]}, "head", 1_790_000_200
@@ -440,7 +474,8 @@ def test_a_move_out_of_a_carried_file_is_seen_and_its_untested_code_stays_new(re
 def test_a_move_into_a_carried_file_is_still_a_move_the_next_night(repo: Path) -> None:
     """`b.rs` took `alpha` from `a.rs` the night it was left out: the night that tests it reads
     `a.rs`'s change from the same base, and a rename from both names."""
-    old = commit(repo, {"src/a.rs": "".join(ITEMS), "src/c.rs": ITEMS[0]}, "old", 1_790_000_000)
+    whole = {"src/a.rs": "".join(ITEMS), "src/c.rs": ITEMS[0]}
+    old = commit(repo, ROOT_RS | whole, "old", 1_790_000_000)
     commit(repo, {"src/a.rs": "".join(ITEMS[1:]), "src/b.rs": ITEMS[0]}, "split", 1_790_000_100)
     (repo / "src/c.rs").rename(repo / "src/d.rs")
     renamed = ITEMS[0].replace("+ 3", "+ 9")

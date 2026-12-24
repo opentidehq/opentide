@@ -71,6 +71,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -572,12 +573,10 @@ def _gated_in(
 
 
 def _module_gated(
-    path: Path,
-    features: set[str],
-    cache: dict[Path, tuple[str, list[tuple[int, int]]]],
-    cfgs: Cfgs = LINUX,
-) -> bool:
-    """Whether a `mod` declaration of the file, or of a module around it, is gated.
+    path: Path, read: Callable[[Path], tuple[str, Sequence[tuple[int, int]]]]
+) -> bool | None:
+    """Whether a `mod` declaration of the file, or of a module around it, is gated: in one of the
+    line ranges `read` gives with a file's text. None when a declaration is not found.
 
     cargo-mutants follows every `mod name;` whatever its `cfg`, so the file of a
     module declared under `#[cfg(windows)]` is mutated, and nothing tests it.
@@ -594,7 +593,7 @@ def _module_gated(
                       folder / "main.rs"]  # fmt: skip
         parent = None
         for candidate in candidates:
-            source, ranges = _gated_in(candidate, features, cache, cfgs)
+            source, ranges = read(candidate)
             match = declaration.search(source)
             if match is None:
                 continue
@@ -604,9 +603,9 @@ def _module_gated(
             parent = candidate
             break
         if parent is None:
-            return False
+            return None
         current = parent
-    return False
+    return None
 
 
 def is_gated(
@@ -630,7 +629,7 @@ def is_gated(
     last = max(mutant.end_line, mutant.line)
     if any(start <= mutant.line and last <= end for start, end in ranges):
         return True
-    return _module_gated(path, on, cache, cfgs)
+    return _module_gated(path, lambda file: _gated_in(file, on, cache, cfgs)) is True
 
 
 # --- Plan ------------------------------------------------------------------------
@@ -719,7 +718,11 @@ def carried_files(
 #: coincidence (git's own bound for `--color-moved`).
 MOVED = 20
 _HUNK = re.compile(r"@@ -(\d+)(,0)?[,\d]* \+(\d+)(,0)?[,\d]* @@(.*)")
-_VERUS = re.compile(r"^[ \t]*verus!\s*\{", re.MULTILINE)
+#: What opens lines that a night may not have mutated, or no test of it ran: an item under a `cfg`,
+#: a test or a proof, and a macro's block (`verus! {`, `macro_rules! name {`).
+_OPENS = re.compile(
+    r"^[ \t]*(?:#\[\s*(?:cfg|cfg_attr|test|verus_\w+)\b|\w+!\s*\w*\s*\{)", re.MULTILINE
+)
 
 
 @dataclass
@@ -770,55 +773,96 @@ def write_hunks(header: str, hunks: Sequence[Hunk]) -> str:
     return header + "".join(written) if written else ""
 
 
-def _never_mutated(text: str) -> list[range]:
-    """The lines of a source that stand in a `verus!` block: a macro, which no night mutated."""
-    found: list[range] = []
+def _letters(texts: Iterable[str]) -> int:
+    return len(re.findall(r"[^\W_]", "".join(texts)))
+
+
+def _in_doubt(text: str) -> list[tuple[int, int]]:
+    """The line ranges (1-based, inclusive) of a source that may not have been tested code."""
+    if re.search(r"^\s*#!\[\s*cfg\b", text, re.MULTILINE):
+        return [(1, text.count("\n") + 1)]
+    found: list[tuple[int, int]] = []
     end = 0
-    while (block := _VERUS.search(text, end)) is not None:
-        end = _closing(text, block.end() - 1)
-        found.append(range(text.count("\n", 0, block.start()) + 1, text.count("\n", 0, end) + 2))
+    while (opening := _OPENS.search(text, end)) is not None:
+        end = max(_item_end(text, opening.start()), opening.end())
+        found.append(
+            (text.count("\n", 0, opening.start()) + 1, text.count("\n", 0, end) + 1),
+        )
     return found
 
 
-def _with_macros(since: str, git: Run) -> set[str]:
-    """The sources at a commit that name `verus!`, as `<commit>:<path>`: the few worth reading."""
-    try:
-        return set(git("git", "grep", "-lF", "verus!", since, "--", "*.rs").splitlines())
-    except subprocess.CalledProcessError as error:
-        if error.returncode == 1:  # no match
-            return set()
-        raise
+def _doubts(git: Run) -> Callable[[str, str], list[tuple[int, int]]]:
+    """A function giving the ranges of a commit's file that may not have been tested code: all of
+    it, when its module is declared in one or its declaration is not found."""
+
+    @cache
+    def files(commit: str) -> set[str]:
+        return set(git("git", "ls-tree", "-r", "--name-only", commit).splitlines())
+
+    @cache
+    def read(commit: str, path: Path) -> tuple[str, list[tuple[int, int]]]:
+        name = path.as_posix()
+        text = git("git", "show", f"{commit}:{name}") if name in files(commit) else ""
+        return text, _in_doubt(text)
+
+    @cache
+    def ranges(commit: str, name: str) -> list[tuple[int, int]]:
+        text, found = read(commit, Path(name))
+        gated = _module_gated(Path(name), lambda path: read(commit, path))
+        return found if gated is False else [(1, text.count("\n") + 1)]
+
+    return ranges
 
 
-def without_moves(parts: Sequence[tuple[str, str]], git: Run, excluded: Sequence[str] = ()) -> str:
-    """The diffs of `parts` (each with the commit it starts from) as one, the lines that only
-    moved turned into context, which cargo-mutants does not mutate: splitting a file is not new
-    code (`git diff -M` knows only files moved whole).
+def _crate(path: str) -> str | None:
+    """The folder of the crate whose `src/` holds the file; None for a test, an example, a bench."""
+    found = re.match(r"(.*?/)?src/", path)
+    return (found[1] or "") if found else None
 
-    A run of added lines is a move when the night removed the same run elsewhere, whatever its
-    indentation. Each removed line pays for one added line, so a copy is new. No source of a move
-    are lines no earlier night could mutate: those of a `verus!` block, and those of a file
+
+def without_moves(
+    parts: Sequence[tuple[str, str]], head: str, git: Run, excluded: Sequence[str] = ()
+) -> str:
+    """The diffs of `parts` (each with the commit it starts from) to `head` as one, the lines that
+    only moved turned into context, which cargo-mutants does not mutate: splitting a file is not
+    new code (`git diff -M` knows only files moved whole).
+
+    A run of added lines is a move when the night removed the same run elsewhere in the `src/` of
+    the same crate (its tests are the ones that judged it), whatever its indentation. Each removed
+    line pays for one added line, so a copy is new. In doubt a line is new: one that comes from, or
+    goes to, a place where a night may not have tested it (`_OPENS`), and one of a file
     `.cargo/mutants.toml` excludes (`excluded`).
 
     Not git's `--color-moved`: it does not say where a run came from, and it cannot see one
     between a carried file and the rest, which are diffed from different commits.
     """
     sections = [(since, *read_hunks(text)) for since, diff in parts for text in cut(diff).values()]
+    doubts = _doubts(git)
+    #: Each section's file at the head, its crate, and the texts each crate's files add.
+    targets = [re.search(r"^\+\+\+ b/(.+)$", header, re.MULTILINE) for _, header, _ in sections]
+    crates = [_crate(target[1]) if target else None for target in targets]
+    texts: dict[str | None, set[str]] = {}
+    for crate, (_, _, hunks) in zip(crates, sections, strict=True):
+        texts.setdefault(crate, set()).update(
+            line[1:].strip() for hunk in hunks for line in hunk.lines if line[0] == "+"
+        )
     # The removed lines, trimmed, by section and number in the old file; and where each text was.
-    with_macros = {since: _with_macros(since, git) for since in dict(parts)}
     gone: dict[tuple[int, int], str] = {}
-    places: dict[str, list[tuple[int, int]]] = {}
+    places: dict[tuple[str, str], list[tuple[int, int]]] = {}
     for at, (since, header, hunks) in enumerate(sections):
         source = re.search(r"^--- a/(.+)$", header, re.MULTILINE)
-        removed = [line for hunk in hunks for line in hunk.removed()]
-        if source is None or not removed or any(fnmatch(source[1], g) for g in excluded):
+        crate = _crate(source[1]) if source else None
+        if source is None or crate is None or any(fnmatch(source[1], g) for g in excluded):
             continue
-        name = f"{since}:{source[1]}"
-        macros = _never_mutated(git("git", "show", name)) if name in with_macros[since] else []
+        removed = [line for hunk in hunks for line in hunk.removed()]
+        # Reading a file's items is slow: only one that shares enough lines to be a move's source.
+        if _letters(text for _, text in removed if text in texts.get(crate, ())) < MOVED:
+            continue
+        doubtful = doubts(since, source[1])
         for number, text in removed:
-            if not any(number in lines for lines in macros):
+            if not any(first <= number <= last for first, last in doubtful):
                 gone[at, number] = text
-                places.setdefault(text, []).append((at, number))
+                places.setdefault((crate, text), []).append((at, number))
 
     def shared(added: Sequence[str], start: int, at: int, number: int) -> int:
         """How many lines added from `start` on the night removed from line `number` on."""
@@ -827,7 +871,13 @@ def without_moves(parts: Sequence[tuple[str, str]], git: Run, excluded: Sequence
             size += 1
         return size
 
-    for lines in (hunk.lines for _, _, hunks in sections for hunk in hunks):
+    for target, crate, hunk in (
+        (target[1], crate, hunk)
+        for target, crate, (_, _, hunks) in zip(targets, crates, sections, strict=True)
+        if target is not None and crate is not None
+        for hunk in hunks
+    ):
+        lines = hunk.lines
         # The added lines, trimmed; a newline, which no trimmed line equals, for any other.
         added = [line[1:].strip() if line[0] == "+" else "\n" for line in lines] + ["\n"]
         origin: dict[int, tuple[int, int]] = {}
@@ -836,13 +886,19 @@ def without_moves(parts: Sequence[tuple[str, str]], git: Run, excluded: Sequence
             if start in origin or not re.search(r"\w", text):
                 continue
             size, at, number = max(
-                ((shared(added, start, *place), *place) for place in places.get(text, ())),
+                ((shared(added, start, *spot), *spot) for spot in places.get((crate, text), ())),
                 default=(0, 0, 0),
             )
-            if len(re.findall(r"[^\W_]", "".join(added[start : start + size]))) >= MOVED:
+            if _letters(added[start : start + size]) >= MOVED:
                 origin |= {start + n: (at, number + n) for n in range(size)}
                 for n in range(size):
                     del gone[at, number + n]
+        if origin and (doubtful := doubts(head, target)):
+            number = hunk.new - 1
+            for index, line in enumerate(lines):
+                number += line[0] != "-"
+                if any(first <= number <= last for first, last in doubtful):
+                    origin.pop(index, None)
         for index, (at, number) in origin.items():
             # Beside a line it did not move with, a moved line stays new: code was put in, taken
             # out or put in another order there. An added line beside it says so itself.
@@ -896,7 +952,7 @@ def night_diff(
             (start.get(file, since), changes[start.get(file, since)].get(file, ""))
             for file in changes[since]
         ]
-        sections = cut(without_moves(parts, git, excluded))
+        sections = cut(without_moves(parts, head, git, excluded))
         night += "".join(
             text for file, text in sections.items() if carried.get(file, base) == since
         )
