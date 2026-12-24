@@ -29,7 +29,7 @@ pub const KNOWN: [Known; 9] = [
     Known {
         bug: "A closed pull request's copy of a rule the default branch disabled runs on, named by \
               no state, when production has no copy: the cleanup leaves it to production, which \
-              deploys none until the rule changes (`guarded`, state/retire.rs).",
+              deploys none until the rule changes (#4773).",
         platforms: &[&GRAYLOG, &SENTINEL_ONE],
         layout: Layout::Shared,
         history: "push 1: new a
@@ -46,7 +46,7 @@ pub const KNOWN: [Known; 9] = [
     },
     Known {
         bug: "A pull request puts production's rule in other policies, and no state records them, \
-              so nothing takes the rule out again: disabled later, it runs on.",
+              so nothing takes the rule out again: disabled later, it runs on (#4780).",
         platforms: &[&SYSDIG],
         layout: Layout::Shared,
         history: "push 1: new a
@@ -60,7 +60,7 @@ pub const KNOWN: [Known; 9] = [
     },
     Known {
         bug: "The same, while the pull request is open: the report and the state say the rule \
-              is disabled, and it runs.",
+              is disabled, and it runs (#4780).",
         platforms: &[&SYSDIG],
         layout: Layout::Shared,
         history: "push 1: new a
@@ -77,7 +77,8 @@ pub const KNOWN: [Known; 9] = [
     },
     Known {
         bug: "A pull request that finds its own rule by the marker, since production moved on \
-              without it, forgets the policies the record held for it, and the rule stays in them.",
+              without it, forgets the policies the record held for it, and the rule stays in them \
+              (#4781).",
         platforms: &[&SYSDIG],
         layout: Layout::Shared,
         history: "push 1: new a
@@ -96,7 +97,7 @@ pub const KNOWN: [Known; 9] = [
     Known {
         bug: "A policy took the rule, the tenant refused the read that confirms it, and the \
               state does not name the policy: the rule stays in it when its file names others \
-              (`edit_policy`, sysdig.rs).",
+              (#4783).",
         platforms: &[&SYSDIG],
         layout: Layout::Separate,
         history: "next job: request 5 refused
@@ -107,7 +108,7 @@ pub const KNOWN: [Known; 9] = [
     },
     Known {
         bug: "A rule is refused the name it had before the last merge until the cleanup deletes \
-              the rule that merge displaced (#4702).",
+              the rule that merge displaced (#4785).",
         platforms: &[&SYSDIG],
         layout: Layout::Shared,
         history: "push 1: new a
@@ -129,8 +130,7 @@ pub const KNOWN: [Known; 9] = [
     Known {
         bug: "Each run of a pull request that makes a rule a tuning adds one more tuning, once \
               the rule production's shard binds is gone from the tenant: the record's binding \
-              does not say what it replaces, and the next run goes by the shard (`recreate`, \
-              sysdig.rs).",
+              does not say what it replaces, and the next run goes by the shard (#4784).",
         platforms: &[&SYSDIG],
         layout: Layout::Shared,
         history: "push 1: new a
@@ -144,7 +144,7 @@ pub const KNOWN: [Known; 9] = [
     Known {
         bug: "Where the staging and production entries name one tenant, production takes the \
               pull request's rule over but not the policies its record holds, and the rule runs \
-              on in those the merged file does not name.",
+              on in those the merged file does not name (#4781).",
         platforms: &[&SYSDIG],
         layout: Layout::TwoNames,
         history: "push 1: new a
@@ -162,7 +162,7 @@ pub const KNOWN: [Known; 9] = [
         bug: "Where the staging and production entries name one tenant, a pull request that \
               renames a rule twice is never staged under the second name once an earlier one \
               staged the rule and merged: the warning says to wait until that one is merged \
-              (`shared_with`, deploy_send/tenant.rs, counts it as open; as #4694 on Splunk).",
+              (#4782, as #4694 on Splunk).",
         platforms: &[&SYSDIG],
         layout: Layout::TwoNames,
         history: "push 1: new a

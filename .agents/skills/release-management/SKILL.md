@@ -377,7 +377,7 @@ Every release gets a tracking issue. Examples: [#285](https://github.com/opentid
 
 1. Create or reuse an issue titled `Release 0.x.y — …` with the `epic` label. Its body lists the scope, the bump rationale, and a PR → issue table.
 2. Attach every shipped issue as a sub-issue. With the GitHub MCP, use `sub_issue_write`, which takes the issue's database `id`, not its number.
-3. After Step 3, close shipped sub-issues that are still open, then close the tracking issue as completed. Link the GitHub Release and the PyPI page.
+3. After Step 3, close shipped sub-issues that are still open. Close the tracking issue as completed only once the skills pull request of Step 5 has merged, and link it, the GitHub Release and the PyPI page.
 
 Every issue is on the milestone of the release that ships it ([orchestration](../orchestration/SKILL.md) section 9). At a release:
 
@@ -389,6 +389,8 @@ Every issue is on the milestone of the release that ships it ([orchestration](..
 
 ### Step 5 — Bring the agent skills up to date
 
+The release is not done before this step is: prepare the pull request while the candidate is tested, and merge it the day the release is out. Left for later once, it kept the skills' daily check red for 16 days.
+
 [opentidehq/skills](https://github.com/opentidehq/skills) is what `opentide setup skills` and the opentide Agent Plugin install, so a release the skills do not describe teaches agents the previous one. Its `coverage.json` maps every platform key to a skill and records the capabilities (`can_deploy`, `can_validate`, `can_query`) and the last release reviewed (`reviewed_against`); its daily CI check compares that with the latest PyPI release's `opentide --json info` and opens a *Review skills against opentide 0.x.y* issue when they differ.
 
 After Step 3, read this release's `CHANGELOG.md` section and, in opentidehq/skills, follow [Keeping skills in step with opentide](https://github.com/opentidehq/skills/blob/main/AGENTS.md#keeping-skills-in-step-with-opentide):
@@ -397,7 +399,7 @@ After Step 3, read this release's `CHANGELOG.md` section and, in opentidehq/skil
 2. Update the platform skills whose capabilities, rule types, languages or deploy behaviour changed, and any skill naming a renamed CLI command, flag or MCP tool.
 3. Bump `reviewed_against` to `0.x.y` in `coverage.json`, even when nothing else changed, and run `./scripts/check-opentide-coverage.sh --engine` with this release installed.
 
-Link that pull request from the tracking issue in Step 4.
+That pull request closes the release: link it from the tracking issue of Step 4, which stays open until it has merged.
 
 ## Failure table
 
