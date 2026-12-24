@@ -46,6 +46,7 @@ pub mod records;
 pub mod same;
 pub mod same_function;
 pub mod same_part;
+pub mod same_plan;
 pub mod same_term;
 pub mod sequence;
 pub mod still;
