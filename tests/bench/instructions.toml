@@ -13,13 +13,13 @@
 # Recorded on: valgrind-3.22.0, glibc 2.39, x86_64
 
 [cql]
-analyze_corpus = 5446742
-analyze_corpus_allocations = 13150
-analyze_external = 30219468
+analyze_corpus = 5451069
+analyze_corpus_allocations = 13141
+analyze_external = 30262241
 analyze_external_allocations = 54778
-parse_corpus = 2894034
-parse_corpus_allocations = 4461
-parse_external = 14994717
+parse_corpus = 2899123
+parse_corpus_allocations = 4456
+parse_external = 15037857
 parse_external_allocations = 9993
 
 [datadog]

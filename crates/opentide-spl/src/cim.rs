@@ -664,6 +664,8 @@ fn field_tokens(source: &str, start: usize, end: usize, word: &str) -> Vec<(usiz
     let mut i = start;
     let mut prev_sig = b' ';
     let mut prev_word_as = false;
+    // Where the last comment ended: a comment is a blank, and changes nothing else.
+    let mut comment_end = None;
     let is_tok = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'.';
     while i < end {
         let b = bytes[i];
@@ -673,8 +675,7 @@ fn field_tokens(source: &str, start: usize, end: usize, word: &str) -> Vec<(usiz
         }
         if let Some(next) = crate::hidden::comment_end_at(source, i, end) {
             i = next;
-            prev_sig = b'`';
-            prev_word_as = false;
+            comment_end = Some(next);
             continue;
         }
         if b == b'"' || b == b'\'' {
@@ -711,7 +712,7 @@ fn field_tokens(source: &str, start: usize, end: usize, word: &str) -> Vec<(usiz
             i += 1;
         }
         let tok = cut(source, tok_start, i);
-        let adjacent = if tok_start > start {
+        let adjacent = if tok_start > start && comment_end != Some(tok_start) {
             bytes[tok_start - 1]
         } else {
             b' '
@@ -903,6 +904,26 @@ mod tests {
 
     fn field_errors(src: &str) -> Vec<Diagnostic> {
         diags(src, codes::SPL_UNKNOWN_DATAMODEL_FIELD)
+    }
+
+    /// A comment is a blank: a field name reads the same after one, whether
+    /// it is a new name, a value or a field, and whatever it touches (#4667).
+    #[test]
+    fn a_comment_before_a_field_changes_no_finding() {
+        let head = "| tstats count from datamodel=Endpoint.Processes by Processes.process_name | ";
+        for (tail, findings) in [
+            ("stats count as {c} Processes.proces_name", 0),
+            ("where x={c} Processes.proces_name", 0),
+            ("where x={c}Processes.proces_name", 0),
+            ("stats count by {c} Processes.proces_name", 1),
+            ("stats count by {c}Processes.proces_name", 1),
+            ("stats count by a, {c}Processes.proces_name", 1),
+        ] {
+            for comment in [" ", "``` c ```", "``` c ``` ``` d ```"] {
+                let src = format!("{head}{}", tail.replace("{c}", comment));
+                assert_eq!(field_errors(&src).len(), findings, "{src}");
+            }
+        }
     }
 
     /// A dataset tree's fields are gathered once per model, not for each

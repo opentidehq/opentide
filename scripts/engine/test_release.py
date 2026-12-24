@@ -447,16 +447,17 @@ class BumpTest(unittest.TestCase):
     pull request, X.Y.Z-rc.N in a candidate's workflow checkout (its crates
     are crates.io pre-releases)."""
 
-    def _bump(self, version: str) -> str:
+    MANIFEST = (
+        '[workspace.package]\nversion = "1.2.3"\n\n[workspace.dependencies]\n'
+        'opentide-core = { path = "crates/opentide-core", version = "=1.2.3" }\n'
+        'opentide-compare = { path = "crates/opentide-compare" }\n'
+    )
+
+    def _bump(self, version: str, manifest: str = MANIFEST) -> str:
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
         workspace = root / "Cargo.toml"
-        workspace.write_text(
-            '[workspace.package]\nversion = "1.2.3"\n\n[workspace.dependencies]\n'
-            'opentide-core = { path = "crates/opentide-core", version = "=1.2.3" }\n'
-            'opentide-compare = { path = "crates/opentide-compare" }\n',
-            encoding="utf-8",
-        )
+        workspace.write_text(manifest, encoding="utf-8")
         done = subprocess.CompletedProcess([], 0)
         with (
             mock.patch.object(release, "WORKSPACE", workspace),
@@ -483,6 +484,17 @@ class BumpTest(unittest.TestCase):
         self.assertIn(
             'opentide-core = { path = "crates/opentide-core", version = "=1.3.0-rc.2" }', text
         )
+
+    def test_every_pin_of_the_real_workspace_moves(self) -> None:
+        # A crate whose name holds a digit (`opentide-s1ql`) kept its old pin.
+        real = release.WORKSPACE.read_text(encoding="utf-8")
+        pins = re.findall(r'^(\S+) = \{ path = "[^"]+", version = "=', real, flags=re.MULTILINE)
+        self.assertIn("opentide-s1ql", pins)
+        text = self._bump("98.7.6", real)
+        moved = re.findall(
+            r'^(\S+) = \{ path = "[^"]+", version = "=98\.7\.6"', text, flags=re.MULTILINE
+        )
+        self.assertEqual(moved, pins)
 
     def test_anything_else_is_refused(self) -> None:
         for version in ["1.3", "v1.3.0", "1.3.0-rc.0", "1.3.0-dev.1", "1.3.0-beta.1"]:
