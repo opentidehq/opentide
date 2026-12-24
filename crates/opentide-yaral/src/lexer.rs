@@ -158,43 +158,55 @@ enum Tok {
 struct Context {
     /// Open parentheses and brackets.
     depth: u32,
-    /// Whether the last significant token ends an operand.
-    operand: bool,
+    /// What the last significant token was.
+    last: Last,
     /// In a `dedup`, `order`, `select` or `unselect` section: a list of
     /// expressions, not of statements.
     listing: bool,
-    /// Whether the last significant token is a dot: a word after it is a
-    /// name, whatever it is spelled like (`network.dhcp.options`).
-    dot: bool,
+}
+
+/// What the last significant token was, to the next.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Last {
+    /// The end of an operand.
+    Operand,
+    /// A dot: a word after it is a name, whatever it is spelled like
+    /// (`network.dhcp.options`).
+    Dot,
+    #[default]
+    Other,
 }
 
 impl Context {
+    /// Whether the last significant token ends an operand.
+    fn operand(self) -> bool {
+        self.last == Last::Operand
+    }
+
     /// Whether the next token can only continue the expression.
     fn continues(self) -> bool {
-        (self.depth > 0 || self.listing) && self.operand
+        (self.depth > 0 || self.listing) && self.operand()
     }
 
     /// The context after a token of `kind`.
     fn after(mut self, kind: K) -> Self {
-        if matches!(kind, K::WHITESPACE | K::COMMENT) {
-            return self;
-        }
-        let segment = self.dot && kind.is_word();
-        self.dot = kind == K::DOT;
         match kind {
-            _ if segment => self.operand = true,
+            K::WHITESPACE | K::COMMENT => {}
             K::L_PAREN | K::L_BRACK => {
                 self.depth += 1;
-                self.operand = false;
+                self.last = Last::Other;
             }
             K::R_PAREN | K::R_BRACK => {
                 self.depth = self.depth.saturating_sub(1);
-                self.operand = true;
+                self.last = Last::Operand;
             }
             K::L_BRACE | K::R_BRACE => self = Self::default(),
+            K::DOT => self.last = Last::Dot,
+            _ if ends_operand(kind) => self.last = Last::Operand,
+            _ if self.last == Last::Dot && kind.is_word() => self.last = Last::Operand,
             K::DEDUP_KW | K::ORDER_KW | K::SELECT_KW | K::UNSELECT_KW => {
                 self.listing = true;
-                self.operand = false;
+                self.last = Last::Other;
             }
             K::META_KW
             | K::SETUP_KW
@@ -206,9 +218,9 @@ impl Context {
             | K::EXPORT_KW
             | K::LIMIT_KW => {
                 self.listing = false;
-                self.operand = false;
+                self.last = Last::Other;
             }
-            _ => self.operand = ends_operand(kind),
+            _ => self.last = Last::Other,
         }
         self
     }
@@ -1012,7 +1024,7 @@ fn slash(lex: &mut logos::Lexer<'_, Tok>) -> Slash {
     }
     let (text, m, memo) = scan_at(lex);
     match scan_regex(text, m, memo) {
-        Some(end) if !context.operand || starts_statement(text, end, memo) => {
+        Some(end) if !context.operand() || starts_statement(text, end, memo) => {
             lex.bump(end - m);
             Slash::Regex
         }
