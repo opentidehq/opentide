@@ -78,8 +78,10 @@ type Note<T> = Box<dyn Fn(&mut T) + Send>;
 /// A rule the run created, until a listing says what became of it.
 struct Created<T> {
     id: String,
-    /// Adds the rule to a listing that lacks it.
-    keep: Box<dyn Fn(&mut T) + Send>,
+    /// Whether a listing holds the rule.
+    held: Box<dyn Fn(&T) -> bool + Send>,
+    /// Adds the rule to a listing.
+    add: Box<dyn Fn(&mut T) + Send>,
     /// How many loads had begun when the tenant answered not found for it.
     gone: Option<u64>,
 }
@@ -232,14 +234,20 @@ impl<T: Clone> Listings<T> {
         for note in state.notes.drain(..) {
             note(&mut listing);
         }
-        // A listing begun after the tenant answered not found for one says
-        // itself whether the rule is there.
-        state
-            .created
-            .retain(|rule| rule.gone.is_none_or(|answered| begun <= answered));
-        for rule in &state.created {
-            (rule.keep)(&mut listing);
-        }
+        state.created.retain_mut(|rule| {
+            if (rule.held)(&listing) {
+                // Listed after a not-found answer: it is there, whatever the
+                // tenant said.
+                rule.gone = rule.gone.filter(|answered| begun <= *answered);
+                return true;
+            }
+            // Gone: answered not found, and lacking from a listing begun after.
+            if rule.gone.is_some_and(|answered| begun > answered) {
+                return false;
+            }
+            (rule.add)(&mut listing);
+            true
+        });
         let listing = Arc::new(listing);
         state.kept = Some((begun, Arc::clone(&listing)));
         // One begun before the answer it is to settle does not settle it.
@@ -401,14 +409,11 @@ impl<R: ListedRule> Listings<Vec<R>> {
             let slot = self.slot(tenant);
             let mut state = locked(&slot.state);
             state.created.retain(|created| created.id != id);
-            let (new, created) = (id.clone(), rule.clone());
+            let (held, created) = (id.clone(), rule.clone());
             state.created.push(Created {
                 id: id.clone(),
-                keep: Box::new(move |rules: &mut Vec<R>| {
-                    if !rules.iter().any(|listed| listed.is(&new)) {
-                        rules.push(created.clone());
-                    }
-                }),
+                held: Box::new(move |rules| rules.iter().any(|listed| listed.is(&held))),
+                add: Box::new(move |rules| rules.push(created.clone())),
                 gone: None,
             });
         }

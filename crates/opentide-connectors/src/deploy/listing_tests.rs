@@ -624,3 +624,16 @@ async fn a_rule_created_before_any_listing_is_in_the_first() {
     listings.record("t", "new", Rule("new", "created"));
     assert_eq!(load(&listings, "t", &["a"]).await, ["a", "new"]);
 }
+
+/// Answered not found, then listed: the rule is there, so a listing that lacks
+/// it after that is late again, not proof that the rule is gone.
+#[tokio::test]
+async fn a_rule_the_run_created_that_is_listed_after_an_answer_stays() {
+    let listings = Rules::default();
+    listings.record("t", "new", Rule("new", "created"));
+    assert_eq!(
+        proving(&listings, Some("new"), &[&["new"]]).await,
+        (None, 1)
+    );
+    assert_eq!(anew(&listings, &["a"]).await, ["a", "new"]);
+}
