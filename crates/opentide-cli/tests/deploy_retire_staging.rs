@@ -98,6 +98,17 @@ fn add_tenants(ws: &Path, url: &str, tenants: &[(&str, &str)]) {
     std::fs::write(&config, text).unwrap();
 }
 
+/// A `deployment.toml` whose production push moves no status.
+const PROMOTION_OFF: &str = "[promotion]\nenabled = false\n";
+
+/// Writes *text* as the workspace's `deployment.toml`; the bundled one, with
+/// promotion on, when empty.
+fn write_deployment(ws: &Path, text: &str) {
+    if !text.is_empty() {
+        std::fs::write(ws.join(".opentide/configurations/deployment.toml"), text).unwrap();
+    }
+}
+
 /// The record of *uuid*: its Bitdefender binding on `lab`, *id*, held by
 /// change 41 (`merged` as given), and *extra* top-level members.
 fn write_record(ws: &Path, uuid: &str, id: &str, merged: bool, extra: &str) -> std::path::PathBuf {
@@ -379,14 +390,16 @@ fn a_rule_the_tip_deploys_on_a_release_tenant_is_left() {
         "deployed by the default branch"
     );
     assert!(!record.exists());
-    // A rule the tip holds at a status RELEASE does not deploy is the
-    // staging copy's: deleted.
+    // A rule the tip holds at a status RELEASE does not deploy, with no
+    // promotion to move it, is the staging copy's: deleted.
     let ws = workspace(
         "[\"PREVIEW\", \"RELEASE\"]",
         &gz.server.uri(),
         &[(UUID, "STAGING")],
     );
+    write_deployment(ws.path(), PROMOTION_OFF);
     let record = write_record(ws.path(), UUID, COPY, false, "");
+    commit_tip(ws.path());
     let report = retire(ws.path(), &closed_41(), &[]);
     assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
     assert_eq!(gz.calls(), ["getCustomRulesList", "deleteCustomRule"]);
@@ -433,6 +446,64 @@ fn a_copy_beside_the_shards_binding_is_deleted_on_a_release_tenant() {
     let retired = entries(&report, "staging_retired");
     assert_eq!(field(&retired[0], "outcome"), "deleted");
     assert!(!record.exists());
+}
+
+/// Production's push creates the rule under the status `[promotion]` gives
+/// it, and its write-back, which carries the shard and that status, fails or
+/// has not landed: the tip still has the rule at the status it was merged at,
+/// and no shard. A closed change that adopted the rule by its marker leaves
+/// it, on production's tenant and on another of its backend. It is deleted
+/// where production does not have it: promotion is off, or the shard binds
+/// production's rule to another id (#4678).
+#[test]
+fn a_rule_production_deployed_before_its_write_back_landed_is_left() {
+    let other = "65f000000000000000000001";
+    for (tenants, status, deployment, bound, left) in [
+        (&[][..], "STAGING", "", "", true),
+        (&[], "DESIGN", "", "", true),
+        (&[("production", "RELEASE")], "STAGING", "", "", true),
+        (&[], "STAGING", PROMOTION_OFF, "", false),
+        (&[], "STAGING", "", other, false),
+    ] {
+        let case = format!("{tenants:?} {status} {deployment:?} {bound:?}");
+        let gz = tenant(&[(COPY, UUID)], None);
+        let strategies = if tenants.is_empty() {
+            "[\"PREVIEW\", \"RELEASE\"]"
+        } else {
+            "[\"PREVIEW\"]"
+        };
+        let ws = workspace(strategies, &gz.server.uri(), &[(UUID, status)]);
+        add_tenants(ws.path(), &gz.server.uri(), tenants);
+        write_deployment(ws.path(), deployment);
+        if !bound.is_empty() {
+            write_shard(ws.path(), UUID, bound);
+        }
+        let record = write_record(ws.path(), UUID, COPY, false, "");
+        commit_tip(ws.path());
+        let report = retire(ws.path(), &closed_41(), &[]);
+        assert_eq!(
+            report.outcome.exit_code,
+            ExitCode::Success,
+            "{case}: {report:?}"
+        );
+        let retired = &entries(&report, "staging_retired")[0];
+        if left {
+            assert!(gz.calls().is_empty(), "{case}: {:?}", gz.calls());
+            assert_eq!(field(retired, "outcome"), "left", "{case}");
+            assert!(
+                field(retired, "reason").starts_with("deployed by the default branch"),
+                "{case}: {retired:?}"
+            );
+        } else {
+            assert_eq!(
+                gz.calls(),
+                ["getCustomRulesList", "deleteCustomRule"],
+                "{case}"
+            );
+            assert_eq!(field(retired, "outcome"), "deleted", "{case}");
+        }
+        assert!(!record.exists(), "{case}");
+    }
 }
 
 /// #4678: only a production tenant whose rule the shard binds to another id
@@ -1226,8 +1297,9 @@ fn a_merged_copy_of_a_rule_the_tip_does_not_have_is_pruned_on_a_release_tenant()
 /// #4606: the staging copy of `lab`, which takes `PREVIEW` alone, is left
 /// when `production`, a `RELEASE` tenant of the same backend, may deploy it:
 /// the tip deploys the rule there, or the shard binds the id there. It is
-/// deleted when `production` is another backend, or once the shard binds
-/// production's rule to another id (#4678).
+/// deleted when `production` is another backend, when it does not deploy the
+/// rule (no promotion moves its status), or once the shard binds production's
+/// rule to another id (#4678).
 #[test]
 fn a_copy_on_a_backend_production_shares_is_left() {
     const SAME: &str = "$GRAVITYZONE_API_KEY";
@@ -1246,13 +1318,19 @@ fn a_copy_on_a_backend_production_shares_is_left() {
         (UNSET, true, COPY, "STAGING", elsewhere()),
         (SAME, true, "cccccccccccccccccccccccc", "PRODUCTION", None),
         (UNSET, true, "cccccccccccccccccccccccc", "PRODUCTION", None),
-        (SAME, true, "", "STAGING", None),
+        (SAME, true, "", "STAGING", Some(named("reaches"))),
+        (SAME, true, "", "STAGING_UNPROMOTED", None),
         (SAME, false, "", "PRODUCTION", None),
     ];
     for (key, shares, bound, status, left) in cases {
         let case = format!("{key} {shares} {bound:?} {status}");
         let gz = tenant(&[(COPY, UUID)], None);
+        let (status, promotion) = match status.strip_suffix("_UNPROMOTED") {
+            Some(status) => (status, PROMOTION_OFF),
+            None => (status, ""),
+        };
         let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[(UUID, status)]);
+        write_deployment(ws.path(), promotion);
         let config = ws
             .path()
             .join(".opentide/configurations/platforms/bitdefender.toml");
