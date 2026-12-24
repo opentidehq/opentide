@@ -4,9 +4,11 @@
 
 use std::cell::{Cell, RefCell};
 
+use opentide_workspace::state::delete::{Clearance, Deploys, Production, Reason};
+
 use super::*;
 use crate::ConnectorError;
-use crate::connector::{DeployScope, DeployWarning, RULE_GONE};
+use crate::connector::{DeployScope, DeployWarning, RULE_GONE, RULE_KEPT};
 use crate::deploy::outcome::{
     Applied, IdKind, Keeps, Plan, RemoteId, RuleOutcome, StateChange, settle,
 };
@@ -43,7 +45,7 @@ fn run_all(
     let looked = Cell::new(0);
     let result = crate::runtime::block_on(deploy(
         &CODES,
-        request,
+        ("acme-prod", request),
         |_| {
             looked.set(looked.get() + 1);
             async { found }
@@ -65,6 +67,21 @@ fn run(
     answer: Result<DeployOutcome, DeployError>,
 ) -> (Result<DeployOutcome, DeployError>, Vec<Target>, usize) {
     run_all(request, found, vec![answer.map(Sent::Done)])
+}
+
+/// The target of a delete of the rule *id* that its clearance permits.
+fn delete(id: &str) -> Target {
+    let permit = Clearance::by_caller().permit(id, Identity::Recorded);
+    Target::Delete(permit.unwrap())
+}
+
+/// The target of *operation* on the rule *id*.
+fn to(operation: Operation, id: &str) -> Target {
+    if operation == Operation::Delete {
+        delete(id)
+    } else {
+        Target::Existing(id.into())
+    }
 }
 
 fn adopted_event(id: &str) -> DeployEvent {
@@ -149,7 +166,7 @@ fn an_adopted_rule_is_recorded_under_its_id_whatever_the_connector_answered() {
 fn an_adopted_rule_that_is_deleted_records_nothing() {
     let deleted = DeployOutcome::with_id_change(IdChange::Forget, "r-7", Operation::Delete);
     let (result, targets, _) = run(&request(Operation::Delete), ids(&["r-7"]), Ok(deleted));
-    assert_eq!(targets, [Target::Existing("r-7".into())]);
+    assert_eq!(targets, [delete("r-7")]);
     let done = result.unwrap();
     assert_eq!(done.remote_id, None);
     assert_eq!(done.id_change, Some(IdChange::Forget));
@@ -281,11 +298,11 @@ fn an_id_bound_to_another_rule_is_never_a_candidate() {
     let bound = request(Operation::Create).marked(UUID, vec!["b-1".into(), "b-2".into()]);
     assert_eq!(
         resolve(&CODES, &bound, ids(&["b-1", " b-2 "])).unwrap(),
-        Target::Create
+        None
     );
     assert_eq!(
         resolve(&CODES, &bound, ids(&["b-1", "r-7", "b-2"])).unwrap(),
-        Target::Existing("r-7".into())
+        Some("r-7".into())
     );
     // Two left after the bound ones are dropped are still several.
     let error = resolve(&CODES, &bound, ids(&["r-6", "b-1", "r-7"])).unwrap_err();
@@ -334,7 +351,7 @@ fn a_request_that_does_not_adopt_is_applied_to_its_own_id_without_a_lookup() {
         (Operation::Create, Target::Create),
         (Operation::Update, Target::Existing(UUID.into())),
         (Operation::Disable, Target::Existing(UUID.into())),
-        (Operation::Delete, Target::Existing(UUID.into())),
+        (Operation::Delete, delete(UUID)),
     ] {
         let plain = DeployRequest::new(UUID, operation, Vec::new());
         assert!(!plain.adopt);
@@ -539,7 +556,7 @@ fn a_delete_whose_recorded_rule_is_gone_and_unmatched_is_done() {
         vec![Ok(Sent::Gone(gone(Operation::Delete)))],
     );
     assert_eq!(looked, 1);
-    assert_eq!(targets, [Target::Existing("old".into())]);
+    assert_eq!(targets, [delete("old")]);
     assert_eq!(result.unwrap(), gone(Operation::Delete));
 }
 
@@ -861,7 +878,7 @@ fn a_recorded_rule_that_is_still_listed_is_not_gone() {
                 vec![Ok(Sent::Gone(gone(operation)))],
             );
             assert_eq!(looked, 1);
-            assert_eq!(targets, [Target::Existing("old".into())], "{operation:?}");
+            assert_eq!(targets, [to(operation, "old")], "{operation:?}");
             let error = result.unwrap_err();
             assert_eq!(error.failure.code, "acme_rule_lookup_failed");
             assert_eq!(error.failure.field("rule_id"), Some("old"));
@@ -884,7 +901,7 @@ fn the_lookup_is_told_the_id_answered_not_found() {
         let heard = RefCell::new(None);
         let done = crate::runtime::block_on(deploy(
             &CODES,
-            &request,
+            ("acme-prod", &request),
             |gone| {
                 *heard.borrow_mut() = Some(gone);
                 async { ids(&[]) }
@@ -892,7 +909,7 @@ fn the_lookup_is_told_the_id_answered_not_found() {
             |target| async move {
                 Ok(match target {
                     Target::Create => Sent::Done(DeployOutcome::new(None, Operation::Create)),
-                    Target::Existing(_) => Sent::Gone(gone(Operation::Delete)),
+                    Target::Existing(_) | Target::Delete(_) => Sent::Gone(gone(Operation::Delete)),
                 })
             },
         ))
@@ -928,7 +945,7 @@ fn a_delete_without_gone_lookup_is_done_when_the_recorded_rule_is_gone() {
         vec![Ok(Sent::Gone(gone(Operation::Delete)))],
     );
     assert_eq!(looked, 0);
-    assert_eq!(targets, [Target::Existing("old".into())]);
+    assert_eq!(targets, [delete("old")]);
     assert_eq!(result.unwrap(), gone(Operation::Delete));
 
     // Without the flag, the same delete looks up and deletes what it finds.
@@ -941,14 +958,90 @@ fn a_delete_without_gone_lookup_is_done_when_the_recorded_rule_is_gone() {
         ],
     );
     assert_eq!(looked, 1);
-    assert_eq!(
-        targets,
-        [
-            Target::Existing("old".into()),
-            Target::Existing("r-7".into())
-        ]
-    );
+    assert_eq!(targets, [delete("old"), delete("r-7")]);
 
     let update = recorded(Operation::Update).without_gone_lookup();
     assert!(looks_up_gone(&update, "old"));
+}
+
+/// What a pull request's run knows of a rule production binds as "prod-1".
+fn production() -> Clearance {
+    Clearance {
+        reason: Reason::Asked,
+        persists: false,
+        production: vec![Production {
+            bound: Some("prod-1".into()),
+            replaces: None,
+            deploys: Deploys::Yes,
+        }],
+        others: Some(vec!["other-1".into()]),
+        shared: Vec::new(),
+    }
+}
+
+#[test]
+fn a_delete_with_no_permit_is_sent_nowhere_and_keeps_the_rule() {
+    let by_id = |id: &str| {
+        DeployRequest::new(id, Operation::Delete, Vec::new())
+            .marked(UUID, Vec::new())
+            .with_clearance(production())
+    };
+    let by_marker = request(Operation::Delete).with_clearance(production());
+    for (request, found, looks) in [
+        (by_id("prod-1"), "prod-1", 0),
+        (by_id("other-1"), "other-1", 0),
+        (by_marker.clone(), "prod-1", 1),
+    ] {
+        let (result, targets, looked) = run_all(&request, ids(&[found]), Vec::new());
+        assert!(targets.is_empty(), "{found}: {targets:?}");
+        assert_eq!(looked, looks, "{found}");
+        let done = result.unwrap();
+        assert_eq!(
+            done.events,
+            [DeployEvent::new(RULE_KEPT).with_field("rule_id", found)]
+        );
+        assert_eq!(done.warnings.len(), 1);
+        assert_eq!(
+            done.warnings[0].code,
+            opentide_compile::state_plan::SHARD_KEPT
+        );
+        let said = format!("nothing was sent: Acme rule {found} on tenant \"acme-prod\" was not");
+        let message = &done.warnings[0].message;
+        assert!(message.starts_with(&said), "{message}");
+        let plan = Plan {
+            stored: Some(found),
+            ..text_plan()
+        };
+        assert_eq!(StateChange::of(&done, &plan), StateChange::Keep);
+    }
+    // The change's own copy goes, by its id or found by its marker.
+    for (request, looks) in [(by_id("copy-1"), 0), (by_marker, 1)] {
+        let answer = DeployOutcome::new(None, Operation::Delete);
+        let (result, targets, looked) = run(&request, ids(&["copy-1"]), Ok(answer));
+        assert_eq!((targets, looked), (vec![delete("copy-1")], looks));
+        result.unwrap();
+    }
+}
+
+#[test]
+fn a_recorded_copy_that_is_gone_never_leads_to_production_s_rule() {
+    let request = recorded(Operation::Delete).with_clearance(production());
+    let answers = vec![Ok(Sent::Gone(gone(Operation::Delete)))];
+    let (result, targets, _) = run_all(&request, ids(&["prod-1"]), answers);
+    assert_eq!(targets, [delete("old")]);
+    let done = result.unwrap();
+    assert!(done.kept() && !done.events.iter().any(|event| event.name == RULE_GONE));
+}
+
+#[test]
+fn production_s_rule_is_still_updated_and_disabled() {
+    for operation in [Operation::Update, Operation::Disable] {
+        let request = DeployRequest::new("prod-1", operation, Vec::new())
+            .marked(UUID, Vec::new())
+            .with_clearance(production());
+        let answer = DeployOutcome::with_id_change(IdChange::Keep, "prod-1", operation);
+        let (result, targets, _) = run(&request, ids(&[]), Ok(answer));
+        assert_eq!(targets, [Target::Existing("prod-1".into())]);
+        result.unwrap();
+    }
 }

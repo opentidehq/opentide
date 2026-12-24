@@ -2705,12 +2705,10 @@ impl Splunk {
                  opentide's"
             )));
         }
-        let permit = match Clearance::decided_by_cleanup().permit(name, Identity::Proven) {
+        let what = format!("the saved search {name:?} in {namespace}");
+        let permit = match request.permit(&what, tenant) {
             Ok(permit) => permit,
-            Err(why) => {
-                let what = format!("the saved search {name:?} in {namespace}");
-                return Ok(Retired::Left(refused_delete(&what, tenant, why)));
-            }
+            Err(left) => return Ok(left),
         };
         let deleted = Self::send_delete(cx, permit).await?;
         if deleted.names_missing(name) {

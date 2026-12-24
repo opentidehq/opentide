@@ -28,11 +28,19 @@ use opentide_connectors::sysdig::{
 };
 use opentide_connectors::{ConnectorError, Platform};
 use opentide_schema::vocab::Vocabularies;
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use opentide_workspace::state::sysdig::Recorded as Binding;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 use tokio_util::sync::CancellationToken;
 
 use shared::Recorded;
+
+/// The permit to delete the rule *id*, on this caller's word.
+fn permit(id: &str) -> DeletePermit {
+    Clearance::by_caller()
+        .permit(id, Identity::Recorded)
+        .unwrap()
+}
 
 const TOKEN: (&str, &str) = ("SYSDIG_SECURE_API_TOKEN", "sysdig-test-token-only");
 const UUID: &str = "00000000-0000-4000-8003-0000005d1a90";
@@ -264,7 +272,7 @@ fn sysdig_deploy_sends_the_documented_requests() {
     // Deleted: forgotten.
     assert_eq!(
         deploy(step(
-            Action::Delete("43".to_owned()),
+            Action::Delete(permit("43")),
             "REMOVED",
             renamed,
             &[POLICY]

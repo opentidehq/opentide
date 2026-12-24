@@ -25,7 +25,7 @@ use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
 use vstd::utf8::encode_utf8;
 
-use opentide_workspace::state::delete::{Clearance, Refusal};
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity, Refusal};
 
 use crate::deploy::outcome::IdChange;
 use crate::error::ConnectorError;
@@ -1048,6 +1048,19 @@ pub(crate) fn kept_undeleted(what: &str, tenant: &str, why: Refusal) -> DeployWa
         opentide_compile::state_plan::SHARD_KEPT,
         refused_delete(what, tenant, why),
     )
+}
+
+/// The outcome of the delete of the rule *id* that had no permit, for *why*:
+/// nothing was sent, the row is kept ([`RULE_KEPT`]) and state keeps its id.
+/// *rule* is what the message calls it (`Datadog rule`).
+pub(crate) fn kept_delete(rule: &str, id: &str, tenant: &str, why: Refusal) -> DeployOutcome {
+    let what = format!("nothing was sent: {rule} {id}");
+    DeployOutcome {
+        id_change: Some(IdChange::Keep),
+        ..DeployOutcome::new(None, Operation::Delete)
+    }
+    .with_warnings(vec![kept_undeleted(&what, tenant, why)])
+    .with_events(vec![DeployEvent::new(RULE_KEPT).with_field("rule_id", id)])
 }
 
 /// The event of a rule to disable or delete that row 3c kept, nothing written
@@ -2109,6 +2122,25 @@ impl StagedDelete {
     #[must_use]
     pub fn uuid(&self) -> &str {
         &self.uuid
+    }
+
+    /// What the delete of the copy is decided on: the caller read its facts
+    /// (`state::retire`) before it named the copy.
+    #[expect(
+        clippy::unused_self,
+        reason = "the copy carries its clearance once state::retire hands it over (#4756)"
+    )]
+    pub(crate) fn cleared(&self) -> Clearance {
+        Clearance::decided_by_cleanup()
+    }
+
+    /// The permit to delete the copy, for a connector that has read it and
+    /// proved it the rule's; else it is left, *what* (as a sentence begins
+    /// with it) saying which.
+    pub(crate) fn permit(&self, what: &str, tenant: &str) -> Result<DeletePermit, Retired> {
+        self.cleared()
+            .permit(&self.id, Identity::Proven)
+            .map_err(|why| Retired::Left(refused_delete(what, tenant, why)))
     }
 
     /// Whether the copy must carry the marker: every id but a `displaced`

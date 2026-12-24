@@ -22,7 +22,7 @@
 //! not-found only when the body is JSON naming the report id
 //! ([`names_report`]); any other `404` is a failed read.
 
-use opentide_workspace::state::delete::{Clearance, Identity};
+use opentide_workspace::state::delete::Identity;
 use serde_json::Value;
 
 use super::{CarbonBlack, NO_BODY, Org, PLATFORM, SdkError, sdk_error};
@@ -79,7 +79,7 @@ impl CarbonBlack {
             )));
         }
         // The one report of the rule's IOC, and of no other.
-        let cleared = Clearance::decided_by_cleanup();
+        let cleared = request.cleared();
         let permit = match cleared.permit_addressed(ioc, report, Identity::Proven) {
             Ok(permit) => permit,
             Err(why) => {

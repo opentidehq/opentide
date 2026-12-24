@@ -6919,6 +6919,7 @@ async fn graylog_empty_listing(server: &wiremock::MockServer) {
 const GRAYLOG_CREATED: &str = "65f1c0de2a3b4c5d6e7f8091";
 const GRAYLOG_LOST: &str = "65f1c0de2a3b4c5d6e7f0000";
 const GRAYLOG_KEPT: &str = "65f1c0de2a3b4c5d6e7f1111";
+const GRAYLOG_REMOVED: &str = "65f1c0de2a3b4c5d6e7f2222";
 const GRAYLOG_BROKEN: &str = "65f1c0de2a3b4c5d6e7f5000";
 const GRAYLOG_GONE: &str = "65f1c0de2a3b4c5d6e7f6000";
 
@@ -6995,7 +6996,7 @@ fn graylog_logs_records_and_forgets_as_it_deploys() {
                 "e.yaml",
                 removed,
                 graylog_block("REMOVED", "EventID:1"),
-                GRAYLOG_KEPT,
+                GRAYLOG_REMOVED,
             ),
             (
                 "f.yaml",

@@ -12,14 +12,26 @@
 
 use std::path::{Path, PathBuf};
 
-/// The platforms whose deletes take a permit: every file of each connector.
-const GATED: [&str; 3] = ["elastic", "splunk", "carbon_black"];
-
-/// Files of those with a `DELETE` of their own that no permit gates, and why.
-const UNGATED: [(&str, &str); 1] = [(
-    "splunk/macros.rs",
-    "a search macro is no rule: it has no marker and no binding by rule",
-)];
+/// Every `DELETE` no permit gates: its file, how many it has, and why. None
+/// deletes a rule. The backtests' own (their search jobs) are held by
+/// `backtest_read_only.rs`.
+const UNGATED: [(&str, usize, &str); 7] = [
+    ("crowdstrike.rs", 1, "stops a search job"),
+    ("datadog.rs", 1, "names the methods sent again, sends none"),
+    ("misp.rs", 1, "a sighting the run made"),
+    ("retry.rs", 1, "names the methods sent again, sends none"),
+    (
+        "splunk/macros.rs",
+        1,
+        "a search macro is no rule: it has no marker and no binding by rule",
+    ),
+    ("sysdig.rs", 1, "names the methods sent again, sends none"),
+    (
+        "sysdig/definitions.rs",
+        1,
+        "a Falco macro or list is no rule: no rule's binding names it",
+    ),
+];
 
 fn source() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
@@ -34,7 +46,11 @@ fn files(root: &Path, folder: &Path) -> Vec<String> {
             found.extend(files(root, &path));
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             let relative = path.strip_prefix(root).unwrap();
-            found.push(relative.to_string_lossy().replace('\\', "/"));
+            let relative = relative.to_string_lossy().replace('\\', "/");
+            // A module's unit tests in a file of their own.
+            if !relative.ends_with("_tests.rs") {
+                found.push(relative);
+            }
         }
     }
     found.sort();
@@ -75,34 +91,57 @@ fn takes_a_permit(signature: &str) -> bool {
 fn every_delete_of_a_rule_takes_a_permit() {
     let root = source();
     let mut gated = Vec::new();
+    let mut ungated: Vec<(String, usize)> = Vec::new();
     for file in files(&root, &root) {
-        let platform = file.split(['/', '.']).next().unwrap_or_default();
-        if !GATED.contains(&platform) || UNGATED.iter().any(|(ungated, _)| *ungated == file) {
+        if file.starts_with("backtest/") {
             continue;
         }
         let code = shipped(&root.join(&file));
-        for (at, _) in code.match_indices("Method::DELETE") {
-            let signature = signature(&code, at);
-            assert!(
-                takes_a_permit(signature),
-                "{file} sends a DELETE in `{signature}`: send it through the function that takes \
-                 a DeletePermit, which `Clearance::permit` gives (#4756)"
-            );
-            gated.push(platform.to_owned());
+        // Bitdefender's API is JSON-RPC, its delete a method's name; the
+        // compiler builds Google's.
+        for sent in ["Method::DELETE", "call(DELETE", "compile::delete_request("] {
+            for (at, _) in code.match_indices(sent) {
+                if takes_a_permit(signature(&code, at)) {
+                    gated.push(file.clone());
+                    continue;
+                }
+                match ungated.iter_mut().find(|(held, _)| *held == file) {
+                    Some((_, count)) => *count += 1,
+                    None => ungated.push((file.clone(), 1)),
+                }
+            }
         }
         // Nor by the method's name.
         for named in ["b\"DELETE\"", "\"DELETE\".parse", "use reqwest"] {
             assert!(!code.contains(named), "{file} has {named}");
         }
     }
+    let expected = UNGATED.map(|(file, count, _)| (file.to_owned(), count));
+    assert_eq!(
+        ungated, expected,
+        "a DELETE outside a function that takes a DeletePermit: send a rule's through the one \
+         that does, with the permit `Clearance::permit` gives (#4756)"
+    );
     // One place a platform: a second would be a second way to delete.
-    assert_eq!(gated, ["carbon_black", "elastic", "splunk"]);
-    for (file, _) in UNGATED {
-        assert!(
-            shipped(&root.join(file)).contains("Method::DELETE"),
-            "{file} sends none: take it off the list"
-        );
-    }
+    assert_eq!(
+        gated,
+        [
+            "bitdefender.rs",
+            "carbon_black.rs",
+            "crowdstrike.rs",
+            "datadog.rs",
+            "elastic.rs",
+            "exabeam.rs",
+            "google_secops/client.rs",
+            "graylog.rs",
+            "harfanglab.rs",
+            "microsoft_defender.rs",
+            "sentinel.rs",
+            "sentinel_one.rs",
+            "splunk.rs",
+            "sysdig.rs",
+        ]
+    );
 }
 
 /// The constructors that answer without the facts, and who may call each. A
@@ -120,16 +159,13 @@ fn a_clearance_without_facts_is_made_only_where_it_must_be() {
                 ("connector.rs", 1),
                 ("elastic.rs", 1),
                 ("splunk.rs", 1),
+                ("sysdig.rs", 1),
             ][..],
         ),
         (
             // Temporary, until `StagedDelete` carries its clearance.
             "Clearance::decided_by_cleanup",
-            &[
-                ("carbon_black/retire.rs", 1),
-                ("elastic.rs", 1),
-                ("splunk.rs", 1),
-            ][..],
+            &[("connector.rs", 1)][..],
         ),
         // A report the watchlist did not take.
         ("DeletePermit::of_created", &[("carbon_black.rs", 1)][..]),

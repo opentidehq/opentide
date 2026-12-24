@@ -112,10 +112,10 @@ pub struct Clearance {
 }
 
 /// The right to delete one rule. Only a [`Clearance`] and
-/// [`DeletePermit::of_created`] make one, and the send takes it by value: the
-/// id deleted is the one decided on, once.
+/// [`DeletePermit::of_created`] make one, and the send takes it for the id: the
+/// id deleted is the one decided on. A copy is for the same id.
 #[verus_verify]
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[must_use = "a permit deletes nothing by itself"]
 pub struct DeletePermit {
     id: String,

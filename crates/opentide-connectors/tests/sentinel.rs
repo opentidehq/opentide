@@ -16,7 +16,16 @@ use opentide_connectors::ConnectorError;
 use opentide_connectors::connector::QueryRequest;
 use opentide_connectors::runtime::block_on;
 use opentide_connectors::sentinel::{self, Sentinel};
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use support::{Replayed, fixture, items, text, window};
+
+/// The permit to delete the rule *id*, on this caller's word.
+#[expect(clippy::unwrap_used, reason = "a caller's own word is never refused")]
+fn permit(id: &str) -> DeletePermit {
+    Clearance::by_caller()
+        .permit(id, Identity::Recorded)
+        .unwrap()
+}
 
 const SETUP: &str = r#"
 ssl = true
@@ -70,9 +79,17 @@ fn sentinel_deploy_sends_the_documented_requests() {
         }
         let listed = connector.list(cx).await.unwrap().unwrap();
         seen.push(format!("list {}", listed.len()));
-        connector.delete(cx, rule_id).await.unwrap().unwrap();
+        connector
+            .delete(cx, permit(rule_id))
+            .await
+            .unwrap()
+            .unwrap();
         seen.push("delete".into());
-        let missing = connector.delete(cx, rule_id).await.unwrap().unwrap_err();
+        let missing = connector
+            .delete(cx, permit(rule_id))
+            .await
+            .unwrap()
+            .unwrap_err();
         seen.push(format!("{} | {}", missing.status, missing));
         seen
     })

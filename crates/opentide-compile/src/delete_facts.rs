@@ -10,7 +10,8 @@
 //! - What production has of the rule on each tenant of the backend that
 //!   accepts `RELEASE`: the tenant itself, and [`Settings::peers`]. The rule's
 //!   shard says it. While the shard binds none, what production deploys there
-//!   does, since its write-back may be missing ([`Settings::deployed_on`]);
+//!   does, since its write-back may be missing ([`Settings::deployed_on`]): any
+//!   id may be production's, or on Sysdig the one rule this change's replaces;
 //!   on a platform whose address opentide derives there never is a shard, and
 //!   each address production deploys counts as bound ([`Address::Derived`]).
 //!   What does not read counts as production's.
@@ -120,13 +121,17 @@ impl Settings<'_> {
                         };
                         let Some(id) = shard.get(asked.platform, &tenant) else {
                             let asks = [tenant];
-                            return unbound(
+                            let deploys =
                                 match (self.deployed_on)(asked.uuid, asked.platform, &asks) {
                                     Ok(Some(_)) => Deploys::Yes,
-                                    Ok(None) => Deploys::No,
+                                    Ok(None) => return unbound(Deploys::No),
                                     Err(_) => Deploys::Unknown,
-                                },
-                            );
+                                };
+                            return vec![Production {
+                                bound: self.replaced_unwritten(fs, asked),
+                                replaces: None,
+                                deploys,
+                            }];
                         };
                         let replaces = (asked.platform == sysdig::PLATFORM)
                             .then(|| shard.sysdig_binding(&tenant)?.recorded.replaces)
@@ -156,6 +161,24 @@ impl Settings<'_> {
         }
     }
 
+    /// The Sysdig rule production may have on the tenant while its shard binds
+    /// none: the one the inflight id record's binding `replaces`, when this
+    /// change alone holds that binding ([`Settings::held_by_this_change`]). It
+    /// found that rule there and made its own beside it, so its own is not
+    /// production's. One a merged change lists too may be: production adopts
+    /// it before its write-back lands.
+    fn replaced_unwritten(&self, fs: &dyn FileSystem, asked: &Asked<'_>) -> Option<String> {
+        if asked.platform != sysdig::PLATFORM {
+            return None;
+        }
+        let record = DeploymentRecord::load(fs, self.root, asked.uuid).ok()?;
+        if !self.held_by_this_change(&record, asked.platform, asked.tenant) {
+            return None;
+        }
+        let binding = record.sysdig_binding(asked.tenant)?;
+        Some(binding.recorded.replaces?.id)
+    }
+
     /// The id the rule's inflight id record binds on the tenant, unless this
     /// change alone holds it ([`Settings::held_by_this_change`]), and whether
     /// the record reads. Only a pull or merge request run reads the record.
@@ -180,8 +203,8 @@ mod tests {
     use opentide_workspace::state::delete::{Identity, Refusal};
     use opentide_workspace::state::inflight::{Change, Forge};
     use opentide_workspace::state::shard::ExternalId;
-    use opentide_workspace::state::sysdig::{Recorded, Replaced, SysdigBinding};
-    use opentide_workspace::state::{inflight_created, record_sysdig};
+    use opentide_workspace::state::sysdig::{OffTenant, Recorded, Replaced, SysdigBinding};
+    use opentide_workspace::state::{inflight_created, inflight_sysdig, record_sysdig};
 
     use super::*;
     use crate::backend::Peer;
@@ -439,6 +462,51 @@ mod tests {
         for (id, refused) in [("7", true), ("8", true), ("9", false)] {
             assert_eq!(refusal(&facts, id).is_some(), refused, "{id}");
         }
+    }
+
+    /// A rename beside production's rule 7, whose shard is not written: the
+    /// change's own 8 is not production's, unless its record names no rule it
+    /// replaces or another change lists 8 too. Where production deploys none,
+    /// neither is.
+    #[test]
+    fn a_rule_the_change_made_beside_productions_is_its_own() {
+        let bound = |(replaces, listed): (Option<&str>, &[u64]), tip: Tip<'_>| {
+            let dir = tempfile::tempdir().unwrap();
+            let mut recorded = Recorded::new("New", Vec::new());
+            recorded.replaces = replaces.map(|id| Replaced::new(id, "Old"));
+            let binding = SysdigBinding::new("8", recorded);
+            for number in listed {
+                inflight_sysdig(
+                    &OsFs,
+                    dir.path(),
+                    UUID,
+                    "lab",
+                    &binding,
+                    &OffTenant::default(),
+                    &change(*number),
+                )
+                .unwrap();
+            }
+            let how = How {
+                release_tenant: true,
+                ..HOW
+            };
+            let cleared = clearance(
+                dir.path(),
+                Run::PullRequest,
+                (sysdig::PLATFORM, &[]),
+                tip,
+                how,
+            );
+            ["7", "8"].map(|id| cleared.may_be_productions(id))
+        };
+        let own = (Some("7"), &[41][..]);
+        assert_eq!(bound(own, &|_| Ok(true)), [true, false]);
+        assert_eq!(bound(own, &|_| Err("unread".into())), [true, false]);
+        assert_eq!(bound(own, &|_| Ok(false)), [false, false]);
+        assert_eq!(bound((None, &[41]), &|_| Ok(true)), [true, true]);
+        let shared = (Some("7"), &[41, 42][..]);
+        assert_eq!(bound(shared, &|_| Ok(true)), [true, true]);
     }
 
     /// An address opentide derives is production's where production deploys

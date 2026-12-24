@@ -41,7 +41,7 @@ use crate::connector::{
 };
 use crate::connector::{
     DeployError, DeployEvent, DeployFailure, DeployOutcome as ConnectorOutcome, DeployRequest,
-    DeployWarning, Deployer, Operation, kept_undeleted, refused_delete,
+    DeployWarning, Deployer, Operation, kept_undeleted,
 };
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient, object_or_none, read_json};
@@ -2462,12 +2462,9 @@ impl Elastic {
             )));
         }
         // The rule's own uuid, its marker tag read, and no prebuilt rule.
-        let permit = match Clearance::decided_by_cleanup().permit(id, Identity::Proven) {
+        let permit = match request.permit(&format!("Elastic rule {id}"), tenant) {
             Ok(permit) => permit,
-            Err(why) => {
-                let what = format!("Elastic rule {id}");
-                return Ok(Retired::Left(refused_delete(&what, tenant, why)));
-            }
+            Err(left) => return Ok(left),
         };
         let deleted = client
             .delete_rule(cx, permit)

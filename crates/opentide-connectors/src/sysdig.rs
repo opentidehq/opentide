@@ -44,6 +44,7 @@ use std::time::Duration;
 use crate::segment::seg;
 use opentide_compile::Json;
 use opentide_compile::json::Object;
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use opentide_workspace::state::sysdig::{OffTenant, Recorded, Replaced, SysdigBinding};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -52,7 +53,7 @@ use crate::answer::Answer;
 use crate::connector::{
     BoxFuture, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
     DeployWarning, Deployer, Operation, Platform, Prober, RULE_UNCHANGED, Retired, StagedDelete,
-    TenantContext, TenantState,
+    TenantContext, TenantState, refused_delete,
 };
 use crate::deploy::adopt;
 use crate::deploy::listing::lists;
@@ -613,6 +614,10 @@ pub struct Client<'a> {
     /// stays as it is, so a rename does not retire it; the warning's code.
     /// `None` otherwise.
     kept: Option<&'static str>,
+    /// What the deletes the deploy decides itself (a replacement's, a take
+    /// back's) are decided on: the request's
+    /// ([`DeployRequest::clearance`]), else the caller's word.
+    clearance: Clearance,
     /// With [`Client::kept`]: the id the shard binds on the tenant
     /// ([`DeployRequest::shard_bound`]), `None` when not known.
     shard_bound: Option<String>,
@@ -667,6 +672,7 @@ impl<'a> Client<'a> {
             shard_replaces: None,
             record_bound: None,
             shared_with: Vec::new(),
+            clearance: Clearance::by_caller(),
         }
     }
 
@@ -1085,9 +1091,30 @@ impl<'a> Client<'a> {
         Ok(taken)
     }
 
-    /// Deletes the rule; one already gone (404) is not an error
-    /// (`delete_rule`).
-    async fn delete_rule(&self, rule_id: &str) -> Result<(), Failure> {
+    /// The permit to delete the rule *rule_id*, which deployment state or the
+    /// rule's marker names.
+    ///
+    /// # Errors
+    ///
+    /// The rule's failure, [`SHARD_KEPT`], without one: asked before the rule
+    /// leaves its policies, so it runs on.
+    fn permit(&self, rule_id: &str) -> Result<DeletePermit, Failure> {
+        let permit = self.clearance.permit(rule_id, Identity::Recorded);
+        permit.map_err(|why| {
+            let what = format!("Sysdig rule {rule_id}");
+            Failure::Rule(ApiError {
+                code: SHARD_KEPT,
+                status: None,
+                message: refused_delete(&what, &self.cx.tenant.label.tenant, why),
+            })
+        })
+    }
+
+    /// Deletes the rule *permit* is for; one already gone (404) is not an
+    /// error (`delete_rule`).
+    async fn delete_rule(&self, permit: DeletePermit) -> Result<(), Failure> {
+        let rule_id = permit.spend();
+        let rule_id = rule_id.as_str();
         let action = format!("delete rule {rule_id}");
         let answer = self
             .send(
@@ -1504,7 +1531,7 @@ pub enum Action {
     /// The recorded id: update the rule (or disable it).
     Update(String),
     /// The recorded id, under a DELETION status: delete the rule.
-    Delete(String),
+    Delete(DeletePermit),
 }
 
 /// One rule to deploy to one tenant.
@@ -1825,7 +1852,8 @@ async fn run(
         return Ok(());
     }
     let rule_id = match &rule.action {
-        Action::Delete(rule_id) => {
+        Action::Delete(permit) => {
+            let rule_id = permit.id();
             // Row 3c: neither the bound rule nor one it replaces is deleted
             // or unbound.
             if let Some(event) = client.kept {
@@ -1840,7 +1868,8 @@ async fn run(
             // delete or a prune of an unfinished replacement leaves no rule
             // running (sysdig-1.1, Delete and prune).
             if let Some(old) = outcome.replaces.clone() {
-                retire(client, &old.id, &old.name, old.tuning, Read::None).await?;
+                let old_permit = client.permit(&old.id)?;
+                retire(client, old_permit, &old.name, old.tuning, Read::None).await?;
                 outcome.replaces = None;
             }
             // A rule Sysdig no longer has leaves no policy and is sent no
@@ -1849,7 +1878,7 @@ async fn run(
             // of its name does not list fails with nothing written
             // (sysdig-1.25).
             if confirmed_gone(client, rule_id, &rule.name).await?
-                || retire(client, rule_id, &rule.name, rule.tuning, Read::Found).await?
+                || retire(client, permit.clone(), &rule.name, rule.tuning, Read::Found).await?
                     == Held::Gone
             {
                 outcome.gone = !client.has_landed();
@@ -1975,7 +2004,8 @@ async fn run(
             outcome.kept = true;
             return Ok(());
         }
-        retire(client, rule_id, &held, held_tuning, Read::Found).await?;
+        let permit = client.permit(rule_id)?;
+        retire(client, permit, &held, held_tuning, Read::Found).await?;
         outcome.state = IdChange::Forget;
         return Ok(());
     }
@@ -3209,7 +3239,8 @@ async fn undo(
     outcome.marked.clear();
     let body = update_body(rule, &kept.id, remote)?;
     let steps = Steps::new(retire_steps(held));
-    retire(client, &held.id, &held.name, held.tuning, Read::Found)
+    let permit = client.permit(&held.id)?;
+    retire(client, permit, &held.name, held.tuning, Read::Found)
         .await
         .map_err(|failure| steps.unfinished(failure, client.has_landed()))?;
     outcome.ended.retired.push(held.id.clone());
@@ -3401,6 +3432,7 @@ async fn retire_replaced(
     steps: &mut Steps,
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
+    let permit = client.permit(&old.id)?;
     if !old.tuning {
         if name_held_alone(client, &old.id, &old.name, Read::None).await? == Held::Gone {
             return Ok(());
@@ -3432,7 +3464,7 @@ async fn retire_replaced(
         }
         steps.next();
     }
-    client.delete_rule(&old.id).await?;
+    client.delete_rule(permit).await?;
     steps.next();
     Ok(())
 }
@@ -3639,7 +3671,7 @@ async fn unrecorded(
     Ok(())
 }
 
-/// Retires the rule *rule_id* named *name* (sysdig-1.25, Retire one rule):
+/// Retires the rule *permit* is for, named *name* (sysdig-1.25, Retire one rule):
 /// once no other rule but tunings holds *name* ([`name_held_alone`]), it
 /// leaves every listed policy whose rule names hold *name*, whether or not
 /// deployment state records it (Sysdig refuses to delete a rule a policy
@@ -3651,11 +3683,12 @@ async fn unrecorded(
 /// rule with no name known is in no policy.
 async fn retire(
     client: &Client<'_>,
-    rule_id: &str,
+    permit: DeletePermit,
     name: &str,
     tuning: bool,
     read: Read,
 ) -> Result<Held, Failure> {
+    let rule_id = permit.id();
     if !tuning && !name.is_empty() {
         if name_held_alone(client, rule_id, name, read).await? == Held::Gone {
             return Ok(Held::Gone);
@@ -3667,7 +3700,7 @@ async fn retire(
                 .await?;
         }
     }
-    client.delete_rule(rule_id).await?;
+    client.delete_rule(permit).await?;
     Ok(Held::Alone)
 }
 
@@ -4177,6 +4210,7 @@ impl Deployer for Sysdig {
             client.listed = tunings_listed(request);
             client.displaced.clone_from(&request.rules_displaced);
             client.known.clone_from(&request.policies_known);
+            client.clearance = request.cleared();
             if request.keep_bound.is_some() {
                 client = client.keeping(request);
             }
@@ -4248,9 +4282,9 @@ impl Deployer for Sysdig {
                 lost: std::sync::atomic::AtomicBool::new(false),
             };
             if !marked {
-                let target = match request.operation {
-                    Operation::Create => adopt::Target::Create,
-                    _ => adopt::Target::Existing(request.rule_id.clone()),
+                let target = match addressed(request, tenant) {
+                    Ok(target) => target,
+                    Err(kept) => return Ok(*kept),
                 };
                 return match sender.apply(target).await? {
                     adopt::Sent::Done(done) | adopt::Sent::Gone(done) => Ok(done),
@@ -4268,7 +4302,7 @@ impl Deployer for Sysdig {
                 }
             };
             let apply = |target: adopt::Target| sender.apply(target);
-            adopt::deploy(&ADOPTION, request, find, apply).await
+            adopt::deploy(&ADOPTION, (tenant, request), find, apply).await
         })
     }
 
@@ -4377,8 +4411,13 @@ async fn retire_checked(
     if let Some(reason) = not_the_copy(rule, name, request) {
         return Ok(Retired::Left(reason));
     }
+    let tenant = &client.cx.tenant.label.tenant;
+    let permit = match request.permit(&format!("Sysdig rule {id}"), tenant) {
+        Ok(permit) => permit,
+        Err(left) => return Ok(left),
+    };
     Ok(
-        match retire(client, id, name, request.is_tuning(), Read::Found).await? {
+        match retire(client, permit, name, request.is_tuning(), Read::Found).await? {
             Held::Alone => Retired::Deleted,
             Held::Gone => Retired::Gone,
         },
@@ -4546,14 +4585,14 @@ impl Sender<'_, '_> {
     async fn apply(&self, target: adopt::Target) -> Result<adopt::Sent, DeployError> {
         use std::sync::atomic::Ordering;
         let request = self.request;
-        let sent_to_recorded = matches!(&target, adopt::Target::Existing(id)
-            if !request.adopt && *id == request.rule_id);
+        let sent_to_recorded =
+            !request.adopt && target.id().is_some_and(|id| id == request.rule_id);
         // A rule found is of the kind it was looked up as (a marker, or a
         // tuning the record lists), whatever a stale binding says of the rule
         // it replaces in state. A tuning needs a binding to say so: a rule
         // with none is not held as one.
         let recorded = match &target {
-            adopt::Target::Existing(_) if !sent_to_recorded => request
+            adopt::Target::Existing(_) | adopt::Target::Delete(_) if !sent_to_recorded => request
                 .recorded
                 .clone()
                 .or_else(|| self.tuning.then(|| Recorded::new(&*self.name, Vec::new())))
@@ -4581,12 +4620,10 @@ impl Sender<'_, '_> {
                     },
                 )
             }
-            adopt::Target::Existing(id) if request.operation == Operation::Delete => (
-                Action::Delete(id.clone()),
-                id,
-                Operation::Delete,
-                Stance::Plain,
-            ),
+            adopt::Target::Delete(permit) => {
+                let id = permit.id().to_owned();
+                (Action::Delete(permit), id, Operation::Delete, Stance::Plain)
+            }
             adopt::Target::Existing(id) => {
                 // A create sent to a rule found updates it.
                 let operation = match request.operation {
@@ -4758,6 +4795,16 @@ fn held_as_requested(request: &DeployRequest, outcome: &RuleOutcome) -> bool {
         && !(outcome.warnings.iter()).any(|warning| warning.event == RULE_SHARED)
         && request.recorded.is_some()
         && outcome.binding == request.recorded
+}
+
+/// The target of a *request* that names no marker: its id as it is, or a
+/// create. The outcome that keeps the rule when its delete has no permit.
+fn addressed(request: &DeployRequest, tenant: &str) -> Result<adopt::Target, Box<DeployOutcome>> {
+    if request.operation == Operation::Create {
+        return Ok(adopt::Target::Create);
+    }
+    let id = request.rule_id.clone();
+    adopt::Target::addressed(&ADOPTION, (tenant, request), id, Identity::Recorded)
 }
 
 /// The policies a request names, else the tenant's listed ones to resolve by
