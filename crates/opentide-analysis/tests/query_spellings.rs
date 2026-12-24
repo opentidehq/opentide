@@ -392,7 +392,7 @@ fn a_value_an_assembled_rule_reads_twice_is_coloured_once() {
     assert!(
         spans
             .iter()
-            .any(|&(start, end)| &source[start..end] == "Image")
+            .any(|&(start, end)| source.get(start..end) == Some("Image"))
     );
     let count = spans.len();
     spans.sort_unstable();
