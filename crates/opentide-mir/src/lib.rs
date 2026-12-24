@@ -60,6 +60,8 @@ mod arithmetic;
 mod as_text;
 mod asked;
 mod big;
+#[expect(dead_code, reason = "the nodes that group rows come next")]
+mod by_key;
 mod called;
 mod canonical;
 mod cast;
@@ -79,6 +81,8 @@ mod gather;
 mod gathered;
 mod given;
 mod going;
+#[expect(dead_code, reason = "the nodes that group rows come next")]
+mod grouping;
 mod heights;
 mod json;
 mod keyed;

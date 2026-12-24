@@ -1303,7 +1303,7 @@ fn filter(
     ensures
         all_give(*w, at, of_sets(columns_of(*set)), set@.len(), to_values(r)),
         r matches Ok(r) ==> r@.len() == set@.len(),
-    decreases w.left, *set,
+    decreases w.left, *set, 0nat,
 )]
 pub(crate) fn set_values(
     w: &Here<'_>,
