@@ -2921,6 +2921,22 @@ fn body<T>(answer: &Answer, tenant: &str, what: &str) -> Result<T, ConnectorErro
 where
     T: DeserializeOwned + Default,
 {
+    if crate::error::refuses_credential(answer.status) {
+        let reason = answer
+            .read::<Refusal>()
+            .and_then(|refusal| refusal.reason(answer))
+            .unwrap_or_else(|| answer.text().chars().take(500).collect());
+        return Err(ConnectorError::authentication(
+            PLATFORM,
+            tenant,
+            Some(answer.status),
+            format!(
+                "Elastic refused the credential for the {what} query on {tenant} (HTTP {}): \
+                 {reason}",
+                answer.status
+            ),
+        ));
+    }
     let Some(read) = answer.read::<T>() else {
         if answer.status == 200 {
             return Err(crate::completeness::not_understood(

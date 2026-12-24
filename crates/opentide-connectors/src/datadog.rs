@@ -773,7 +773,7 @@ impl<'a> Session<'a> {
     /// whatever the method (#3410: a stale `version` is a `409`, never a
     /// `401`); every other answer is the caller's to judge.
     fn judged(&self, reply: Reply, action: &str) -> Result<Reply, Failure> {
-        if matches!(reply.answer.status, 401 | 403) {
+        if crate::error::refuses_credential(reply.answer.status) {
             return Err(self.refused(&reply, action).into());
         }
         Ok(reply)

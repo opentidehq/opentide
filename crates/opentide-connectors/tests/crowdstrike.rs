@@ -1104,12 +1104,18 @@ fn searches_that_cannot_run_are_refused_or_stopped(run: Run<'_>) {
         DEFAULT_QUERY_TIMEOUT,
     ))
     .unwrap_err();
+    let ConnectorError::Authentication {
+        message,
+        status: Some(403),
+        ..
+    } = &forbidden
+    else {
+        panic!("{forbidden:?}")
+    };
     assert_eq!(
-        refusal(&forbidden),
-        (
-            "Next-Gen SIEM could not start the search on falcon (HTTP 403)".to_owned(),
-            Some("the API client needs the NGSIEM: Read and Write scopes".to_owned())
-        )
+        message,
+        "Next-Gen SIEM could not start the search on falcon (HTTP 403): the API client needs \
+         the NGSIEM: Read and Write scopes"
     );
     // Two repositories: refused before any request.
     let two = run(query(

@@ -1556,15 +1556,27 @@ impl<'a> Session<'a> {
         action: &str,
     ) -> Result<T, ConnectorError> {
         let tenant = &self.cx.tenant.label.tenant;
+        if crate::error::refuses_credential(answer.status) {
+            let needs = if answer.status == 403 {
+                "the API client needs the NGSIEM: Read and Write scopes".to_owned()
+            } else {
+                answer.text_head(500)
+            };
+            return Err(ConnectorError::authentication(
+                PLATFORM,
+                tenant,
+                Some(answer.status),
+                format!(
+                    "Next-Gen SIEM could not {action} on {tenant} (HTTP {}): {needs}",
+                    answer.status
+                ),
+            ));
+        }
         // A 3xx is a refusal too: a redirect the client could not follow.
         if !(200..300).contains(&answer.status) {
-            let detail = if answer.status == 403 {
-                Some("the API client needs the NGSIEM: Read and Write scopes".to_owned())
-            } else {
-                answer
-                    .not_json_detail()
-                    .or_else(|| Some(answer.text_head(500)).filter(|text| !text.is_empty()))
-            };
+            let detail = answer
+                .not_json_detail()
+                .or_else(|| Some(answer.text_head(500)).filter(|text| !text.is_empty()));
             return Err(refused(
                 self.cx,
                 Some(answer.status),

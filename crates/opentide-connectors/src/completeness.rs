@@ -5,6 +5,9 @@
 //! A vendor with no reader here has no signal of its own that opentide knows
 //! (SentinelOne, HarfangLab and Google SecOps, whose flags say the rows were cut): its
 //! runner says so where it builds its outcome.
+//!
+//! Verus: out of scope (rule 3): a fixed set of flags and counts per vendor, each with its rows in
+//! `tests/query_completeness.rs`.
 
 use opentide_compile::json::Json;
 use serde_json::Value;

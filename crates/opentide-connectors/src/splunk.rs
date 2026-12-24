@@ -154,7 +154,7 @@ impl Reply {
     /// `detail` (the check's `rejected` list, a deploy's `tenant_refused`).
     fn refusal(&self, tenant: &str, message: String, detail: Option<String>) -> ConnectorError {
         let status = self.answer.status;
-        if matches!(status, 401 | 403) {
+        if crate::error::refuses_credential(status) {
             return ConnectorError::authentication(
                 PLATFORM,
                 tenant,
@@ -221,7 +221,7 @@ impl Reply {
             });
         }
         let all = all_messages(&parse(text.as_bytes()));
-        if matches!(status, 401 | 403) {
+        if crate::error::refuses_credential(status) {
             // The credential (401) or the account's rights (403), not the
             // query: no query was checked (#1658, E8). Splunk refuses a query
             // it cannot parse with a 400.

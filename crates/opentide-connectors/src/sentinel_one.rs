@@ -965,8 +965,8 @@ fn data(answer: &Answer, tenant: &str) -> Result<Data, ConnectorError> {
             .filter(|text| !text.is_empty());
         let text: String = answer.text().chars().take(500).collect();
         let detail = detail.or((!text.is_empty()).then_some(text));
-        if answer.status == 401 {
-            // The API token, not the query: the tenant's failure (#1658, E8).
+        if crate::error::refuses_credential(answer.status) {
+            // The API token or its role, not the query: the tenant's failure (#1658, E8).
             let reason = detail
                 .map(|detail| format!(": {detail}"))
                 .unwrap_or_default();
@@ -974,7 +974,10 @@ fn data(answer: &Answer, tenant: &str) -> Result<Data, ConnectorError> {
                 PLATFORM,
                 tenant,
                 Some(answer.status),
-                format!("SentinelOne refused the API token on {tenant} (HTTP 401){reason}"),
+                format!(
+                    "SentinelOne refused the API token on {tenant} (HTTP {}){reason}",
+                    answer.status
+                ),
             ));
         }
         return Err(ConnectorError::refused(

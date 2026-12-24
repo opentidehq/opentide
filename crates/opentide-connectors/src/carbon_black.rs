@@ -545,6 +545,14 @@ impl CarbonBlack {
                     text,
                 ));
             }
+            Err(SdkError::Api(Some(status), text)) if crate::error::refuses_credential(status) => {
+                return Err(ConnectorError::authentication(
+                    PLATFORM,
+                    &tenant,
+                    Some(status),
+                    text,
+                ));
+            }
             Err(SdkError::Api(status, text)) => {
                 return Err(ConnectorError::Answer {
                     platform: PLATFORM.into(),
@@ -601,6 +609,9 @@ impl Search<'_> {
                 detail: None,
                 status: Some(401),
             },
+            SdkError::Api(Some(status), text) if crate::error::refuses_credential(status) => {
+                ConnectorError::authentication(PLATFORM, tenant, Some(status), text)
+            }
             SdkError::Api(status, text) => ConnectorError::refused(
                 PLATFORM,
                 tenant,

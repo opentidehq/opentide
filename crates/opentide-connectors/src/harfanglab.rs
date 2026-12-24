@@ -997,6 +997,37 @@ impl<'a> Client<'a> {
             .await
     }
 
+    /// A telemetry search answered with *answer*, not a `200`: a `401` or a
+    /// `403` is the token's ([`crate::error::refuses_credential`]), any other
+    /// a refusal of the search.
+    fn search_failure(&self, answer: &Answer) -> ConnectorError {
+        let tenant = &self.cx.tenant.label.tenant;
+        let status = answer.status;
+        let detail = answer
+            .not_json_detail()
+            .or_else(|| Some(answer.text_head(500)).filter(|text| !text.is_empty()));
+        if crate::error::refuses_credential(status) {
+            let said = detail
+                .map(|detail| format!(": {detail}"))
+                .unwrap_or_default();
+            return ConnectorError::authentication(
+                PLATFORM,
+                tenant,
+                Some(status),
+                format!(
+                    "HarfangLab tenant {tenant} refused the telemetry search (HTTP {status}): \
+                     check the API token and its permissions{said}"
+                ),
+            );
+        }
+        refused(
+            self.cx,
+            Some(status),
+            format!("HarfangLab refused the telemetry search on {tenant} (HTTP {status})"),
+            detail,
+        )
+    }
+
     /// A telemetry search: the source's filters, the window, newest first, one row past
     /// the limit.
     pub async fn telemetry(
@@ -1049,18 +1080,7 @@ impl<'a> Client<'a> {
             .await?;
         let tenant = &self.cx.tenant.label.tenant;
         if answer.status != 200 {
-            let detail = answer
-                .not_json_detail()
-                .or_else(|| Some(answer.text_head(500)).filter(|text| !text.is_empty()));
-            return Err(refused(
-                self.cx,
-                Some(answer.status),
-                format!(
-                    "HarfangLab refused the telemetry search on {tenant} (HTTP {})",
-                    answer.status
-                ),
-                detail,
-            ));
+            return Err(self.search_failure(&answer));
         }
         let Some(Found {
             rows,

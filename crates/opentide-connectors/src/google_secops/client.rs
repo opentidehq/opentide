@@ -625,7 +625,7 @@ impl<'a> Client<'a> {
             .map(|path| path.trim_start_matches('/'))
             .unwrap_or(&request.path)
             .to_owned();
-        if matches!(answer.status, 401 | 403) {
+        if crate::error::refuses_credential(answer.status) {
             let (status, message) = error_of(&answer);
             let status = if status.is_empty() {
                 String::new()

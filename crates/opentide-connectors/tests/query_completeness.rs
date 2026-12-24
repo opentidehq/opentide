@@ -1,8 +1,9 @@
 //! Every platform with a query runner says whether its answer is complete
 //! (#4683): for a whole answer, one the vendor marks as partial, a `200` of
 //! another shape, and rows cut at the limit. A new query platform fails here
-//! until it has a row. A test binary of its own: the transport it installs is
-//! the process's.
+//! until it has a row. And with the same rows, how each live check and query
+//! reads a `401` and a `403` (#4777). A test binary of its own: the transport
+//! it installs is the process's.
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
@@ -265,6 +266,10 @@ const VENDORS: &[Vendor] = &[
     },
 ];
 
+/// One tenant call at a time: the installed transport is the process's, and two
+/// tests at once would swap it, so that a request left for the real vendor.
+static ONE_TRANSPORT: Mutex<()> = Mutex::new(());
+
 /// *call* with a tenant of *vendor* that answers *answer*, and the request.
 fn with_tenant<T>(
     vendor: &Vendor,
@@ -272,6 +277,9 @@ fn with_tenant<T>(
     live: bool,
     call: impl FnOnce(&dyn Platform, TenantContext<'_>, QueryRequest) -> T,
 ) -> T {
+    let _one = ONE_TRANSPORT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let directory = tempfile::tempdir().unwrap();
     let adc = directory.path().join("adc.json");
     std::fs::write(
@@ -532,4 +540,68 @@ fn special_answers() -> Vec<String> {
         found => wrong.push(format!("kuery, a preview warning: {found:?}")),
     }
     wrong
+}
+
+/// The platforms whose `403` can be about one query (a table, a stream the
+/// role cannot read), so that it fails that query with the vendor's reason and
+/// leaves the tenant's others to be checked (docs/cli/validate.md, "A `403`
+/// from Log Analytics or Graylog"). Every other `403`, and every `401`, is the
+/// credential's.
+const SCOPED_403: &[&str] = &["sentinel", "graylog"];
+
+/// Every live check and query runner of [`VENDORS`], against a tenant that
+/// answers `401` (again after a new token, where the platform asks for one)
+/// and `403`. A platform with no live validator (CrowdStrike, HarfangLab) has
+/// no live row; a platform with neither (Bitdefender, Sysdig) has no row, and
+/// [`every_query_platform_has_a_row`] and the live validators below hold that
+/// none is left out.
+#[test]
+fn a_refused_credential_is_never_a_refused_query() {
+    let registry = opentide_connectors::builtin();
+    let unlisted: Vec<&str> = registry
+        .ids()
+        .into_iter()
+        .filter(|id| registry.get(id).and_then(|p| p.live_validator()).is_some())
+        .filter(|id| !VENDORS.iter().any(|vendor| vendor.platform == *id))
+        .collect();
+    assert!(unlisted.is_empty(), "no row for {unlisted:?}");
+    let mut wrong = Vec::new();
+    for vendor in VENDORS {
+        let platform = registry.get(vendor.platform).unwrap();
+        for status in [401, 403] {
+            // Exabeam renews a token only when the `401` says it expired.
+            let script = Script {
+                status,
+                ..Script::of(
+                    r#"{"error":{"code":"Denied","message":"token expired: no role"},"message":"token expired: no role"}"#,
+                )
+            };
+            let mut entries = vec![("query", run_script(vendor, &script, 10).map(|_| ()))];
+            if platform.live_validator().is_some() {
+                let checked = with_tenant(vendor, &script, true, |platform, cx, request| {
+                    let validator = platform.live_validator().unwrap();
+                    block_on(async { validator.validate(cx, &request).await }).unwrap()
+                });
+                entries.push(("live", checked.map(|_| ())));
+            }
+            for (entry, found) in entries {
+                let right = match &found {
+                    Err(error) if status == 403 && SCOPED_403.contains(&vendor.platform) => {
+                        matches!(error, ConnectorError::Refused { .. })
+                            && error.status() == Some(403)
+                            && error.text().contains("no role")
+                    }
+                    Err(error) => error.refused_credential() && error.status() == Some(status),
+                    Ok(()) => false,
+                };
+                if !right {
+                    wrong.push(format!(
+                        "{} {} {entry}, {status}: {found:?}",
+                        vendor.platform, vendor.language
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

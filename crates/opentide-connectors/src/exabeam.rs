@@ -663,7 +663,7 @@ impl<'a> Session<'a> {
                 self.token_for(&action, true).await?;
                 continue;
             }
-            if matches!(status, 401 | 403) {
+            if crate::error::refuses_credential(status) {
                 return Err(self.refused(&reply, &action).into());
             }
             if status == 409 {
