@@ -13,8 +13,8 @@
 //! Verus: out of scope (rule 5): grammar productions of the vendor's language
 
 use super::{
-    ADD, Ctx, EXPECTED_ARGUMENT, EXPECTED_EXPRESSION, K, LITERALS, MISSING_PAREN, NO_PIPE, OR,
-    PIPE_IN_GROUP, Stack, TERM_START, binary, call, close_paren, expr, fail, field, field_set,
+    ADD, Chain, Ctx, EXPECTED_ARGUMENT, EXPECTED_EXPRESSION, K, LITERALS, MISSING_PAREN, NO_PIPE,
+    OR, PIPE_IN_GROUP, Stack, TERM_START, binary, call, close_paren, expr, fail, field, field_set,
     kind, paren_expr, query, starts_operand, touches, touches_previous, word_name,
 };
 use opentide_parse::{CompletedMarker, Marker, Parser, TokenSet};
@@ -781,25 +781,11 @@ fn postfix(
     stack: &mut Stack,
     done: Option<CompletedMarker>,
 ) -> Option<CompletedMarker> {
-    let mut done = done?;
-    let mut links = 0_u32;
-    while kind(p, 0) == K::IDENT && p.current_text().starts_with('.') && touches_previous(p) {
-        if !p.enter() {
-            break;
-        }
-        links += 1;
-        let m = done.precede(p);
-        let method = kind(p, 1) == K::L_PAREN && touches(p, 0);
-        p.bump();
-        if method {
-            super::arguments(p, stack);
-        }
-        done = m.complete(p, K::METHOD_CALL.raw());
+    Chain::postfix(stack, done?);
+    while Chain::step(p, stack) {
+        expr(p, stack);
     }
-    for _ in 0..links {
-        p.exit();
-    }
-    Some(done)
+    Chain::finish(stack)
 }
 
 /// Whether the parser is at `func(a, b) ->`.
