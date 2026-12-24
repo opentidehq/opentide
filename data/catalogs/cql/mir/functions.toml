@@ -1,0 +1,1398 @@
+# A row for each function of functions.toml. A function that is one core
+# expression has it here; `code` says what the lowering makes; a box is what
+# it does not lower.
+profile = "cql/1"
+language = "cql"
+
+[[row]]
+of = "function"
+names = ["accumulate"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-accumulate.html"
+
+[[row]]
+of = "function"
+names = ["appendAggregation"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-appendaggregation.html"
+
+[[row]]
+of = "function"
+names = ["array:append"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-array-append.html"
+
+[[row]]
+of = "function"
+names = ["array:contains"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-array-contains.html"
+
+[[row]]
+of = "function"
+names = ["array:dedup"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-array-dedup.html"
+
+[[row]]
+of = "function"
+names = ["array:drop"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-array-drop.html"
+
+[[row]]
+of = "function"
+names = ["array:eval"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html"
+
+[[row]]
+of = "function"
+names = ["array:exists"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-array-exists.html"
+
+[[row]]
+of = "function"
+names = ["array:filter"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-array-filter.html"
+
+[[row]]
+of = "function"
+names = ["array:intersection"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-array-intersection.html"
+
+[[row]]
+of = "function"
+names = ["array:length"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-array-length.html"
+
+[[row]]
+of = "function"
+names = ["array:reduceAll"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-array-reduceall.html"
+
+[[row]]
+of = "function"
+names = ["array:reduceColumn"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-array-reducecolumn.html"
+
+[[row]]
+of = "function"
+names = ["array:reduceRow"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-array-reducerow.html"
+
+[[row]]
+of = "function"
+names = ["array:regex"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-array-regex.html"
+
+[[row]]
+of = "function"
+names = ["array:rename"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-array-rename.html"
+
+[[row]]
+of = "function"
+names = ["array:sort"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-array-sort.html"
+
+[[row]]
+of = "function"
+names = ["array:union"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-array-union.html"
+
+[[row]]
+of = "function"
+names = ["asn"]
+box = { why = "unsupported", reads = "outside" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-asn.html"
+
+[[row]]
+of = "function"
+names = ["avg"]
+code = "the avg aggregate over the values that are numbers"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-avg.html"
+
+[[row]]
+of = "function"
+names = ["base64Decode"]
+code = "base64 decode with the charset"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-base64decode.html"
+
+[[row]]
+of = "function"
+names = ["base64Encode"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-base64encode.html"
+
+[[row]]
+of = "function"
+names = ["beta:param"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-beta-param.html"
+
+[[row]]
+of = "function"
+names = ["beta:repeating"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-beta-repeating.html"
+
+[[row]]
+of = "function"
+names = ["bitfield:extractFlags"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-bitfield-extractflags.html"
+
+[[row]]
+of = "function"
+names = ["bitfield:extractFlagsAsArray"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-bitfield-extractflagsasarray.html"
+
+[[row]]
+of = "function"
+names = ["bitfield:extractFlagsAsString"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-bitfield-extractflagsasstring.html"
+
+[[row]]
+of = "function"
+names = ["bucket"]
+code = "a group by the time bin of `span` and the fields"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-bucket.html"
+
+[[row]]
+of = "function"
+names = ["callFunction"]
+box = { why = "dynamic" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-callfunction.html"
+
+[[row]]
+of = "function"
+names = ["cidr"]
+code = "a test that the address is in one of the networks"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-cidr.html"
+
+[[row]]
+of = "function"
+names = ["coalesce"]
+code = "the first value that is there, and not empty unless ignoreEmpty is false"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-coalesce.html"
+
+[[row]]
+of = "function"
+names = ["collect"]
+code = "the set of each field, at most `limit` values, joined with `separator`"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-collect.html"
+
+[[row]]
+of = "function"
+names = ["communityId"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-communityid.html"
+
+[[row]]
+of = "function"
+names = ["concat"]
+code = "the fields joined"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-concat.html"
+
+[[row]]
+of = "function"
+names = ["concatArray"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-concatarray.html"
+
+[[row]]
+of = "function"
+names = ["copyEvent"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-copyevent.html"
+
+[[row]]
+of = "function"
+names = ["correlate"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-correlate.html"
+
+[[row]]
+of = "function"
+names = ["count"]
+code = "a count of rows, of values, or of distinct values, which the vendor estimates"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-count.html"
+
+[[row]]
+of = "function"
+names = ["counterAsRate"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-counterasrate.html"
+
+[[row]]
+of = "function"
+names = ["createEvents"]
+code = "rows that the query writes"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-createevents.html"
+
+[[row]]
+of = "function"
+names = ["crypto:md5"]
+term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "md5"}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-crypto-md5.html"
+
+[[row]]
+of = "function"
+names = ["crypto:sha1"]
+term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "sha1"}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-crypto-sha1.html"
+
+[[row]]
+of = "function"
+names = ["crypto:sha256"]
+term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "sha256"}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-crypto-sha256.html"
+
+[[row]]
+of = "function"
+names = ["default"]
+code = "the value where the field is missing, or with replaceEmpty is empty"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-default.html"
+
+[[row]]
+of = "function"
+names = ["defineTable"]
+code = "a named plan that match() reads"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-definetable.html"
+
+[[row]]
+of = "function"
+names = ["drop"]
+code = "every column but those named"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-drop.html"
+
+[[row]]
+of = "function"
+names = ["dropEvent"]
+code = "a filter that keeps nothing"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-dropevent.html"
+
+[[row]]
+of = "function"
+names = ["duration"]
+code = "a number of milliseconds"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-duration.html"
+
+[[row]]
+of = "function"
+names = ["end"]
+term = '{"call": "cast", "args": [{"run": "end"}], "to": "int", "unit": "1ms"}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-end.html"
+
+[[row]]
+of = "function"
+names = ["eval"]
+code = "a column for each assignment"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-eval.html"
+
+[[row]]
+of = "function"
+names = ["eventFieldCount"]
+box = { why = "closed" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-eventfieldcount.html"
+
+[[row]]
+of = "function"
+names = ["eventInternals"]
+box = { why = "closed" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-eventinternals.html"
+
+[[row]]
+of = "function"
+names = ["eventSize"]
+box = { why = "closed" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-eventsize.html"
+
+[[row]]
+of = "function"
+names = ["explain:asTable"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-explain-astable.html"
+
+[[row]]
+of = "function"
+names = ["fieldset"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-fieldset.html"
+
+[[row]]
+of = "function"
+names = ["fieldstats"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-fieldstats.html"
+
+[[row]]
+of = "function"
+names = ["findTimestamp"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-findtimestamp.html"
+
+[[row]]
+of = "function"
+names = ["format"]
+code = "a concatenation, for `%s` and `%%` alone"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-format.html"
+
+[[row]]
+of = "function"
+names = ["formatDuration"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-formatduration.html"
+
+[[row]]
+of = "function"
+names = ["formatTime"]
+code = "the time in a strftime format"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-formattime.html"
+
+[[row]]
+of = "function"
+names = ["geography:distance"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-geography-distance.html"
+
+[[row]]
+of = "function"
+names = ["geohash"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-geohash.html"
+
+[[row]]
+of = "function"
+names = ["getField"]
+code = "the column a literal names"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-getfield.html"
+
+[[row]]
+of = "function"
+names = ["groupBy"]
+code = "a group by the fields, limited to `limit` groups, and its function within each"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-groupby.html"
+
+[[row]]
+of = "function"
+names = ["hash"]
+box = { why = "closed", reads = "args" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-hash.html"
+
+[[row]]
+of = "function"
+names = ["hashMatch"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-hashmatch.html"
+
+[[row]]
+of = "function"
+names = ["hashRewrite"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-hashrewrite.html"
+
+[[row]]
+of = "function"
+names = ["head"]
+code = "keep the oldest `limit` events"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-head.html"
+
+[[row]]
+of = "function"
+names = ["holtwinters"]
+box = { why = "closed" }
+status = "documented"
+source = "https://library.humio.com/release-notes/release-notes-deprecated.html"
+
+[[row]]
+of = "function"
+names = ["if"]
+code = "a choice between the two expressions"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-if.html"
+
+[[row]]
+of = "function"
+names = ["in"]
+code = "a test that the field matches one of the patterns"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-in.html"
+
+[[row]]
+of = "function"
+names = ["ioc:lookup"]
+box = { why = "unsupported", reads = "outside" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-ioc-lookup.html"
+
+[[row]]
+of = "function"
+names = ["ipLocation"]
+box = { why = "unsupported", reads = "outside" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-iplocation.html"
+
+[[row]]
+of = "function"
+names = ["join"]
+code = "a join with the subquery, `max` rows of it for a key"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-join.html"
+
+[[row]]
+of = "function"
+names = ["json:prettyPrint"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-json-prettyprint.html"
+
+[[row]]
+of = "function"
+names = ["kvParse"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html"
+
+[[row]]
+of = "function"
+names = ["length"]
+term = '{"call": "length", "args": [{"arg": 0}], "unit": "utf16"}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-length.html"
+
+[[row]]
+of = "function"
+names = ["linReg"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-linreg.html"
+
+[[row]]
+of = "function"
+names = ["lookup"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-match.html"
+
+[[row]]
+of = "function"
+names = ["lower"]
+term = '{"call": "lower", "args": [{"arg": 0}], "case": {"open": ["simple", "ascii"], "id": "cql:unicode_case", "reason": "No page says which Unicode case mapping lower() and upper() use."}}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-lower.html"
+
+[[row]]
+of = "function"
+names = ["lowercase"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-lowercase.html"
+
+[[row]]
+of = "function"
+names = ["match"]
+code = "a join with the reference table, or with the table defineTable() made"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-match.html"
+
+[[row]]
+of = "function"
+names = ["matchAsArray"]
+box = { why = "unsupported", reads = "table" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-matchasarray.html"
+
+[[row]]
+of = "function"
+names = ["math:abs"]
+term = '{"call": "abs", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-abs.html"
+
+[[row]]
+of = "function"
+names = ["math:arccos"]
+term = '{"call": "acos", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-arccos.html"
+
+[[row]]
+of = "function"
+names = ["math:arcsin"]
+term = '{"call": "asin", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-arcsin.html"
+
+[[row]]
+of = "function"
+names = ["math:arctan"]
+term = '{"call": "atan", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-arctan.html"
+
+[[row]]
+of = "function"
+names = ["math:arctan2"]
+code = "atan2 of y and x"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-arctan2.html"
+
+[[row]]
+of = "function"
+names = ["math:ceil"]
+term = '{"call": "ceil", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-ceil.html"
+
+[[row]]
+of = "function"
+names = ["math:cos"]
+term = '{"call": "cos", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-cos.html"
+
+[[row]]
+of = "function"
+names = ["math:cosh"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-cosh.html"
+
+[[row]]
+of = "function"
+names = ["math:deg2rad"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-deg2rad.html"
+
+[[row]]
+of = "function"
+names = ["math:exp"]
+term = '{"call": "exp", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-exp.html"
+
+[[row]]
+of = "function"
+names = ["math:expm1"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-expm1.html"
+
+[[row]]
+of = "function"
+names = ["math:floor"]
+term = '{"call": "floor", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-floor.html"
+
+[[row]]
+of = "function"
+names = ["math:log"]
+term = '{"call": "log", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-log.html"
+
+[[row]]
+of = "function"
+names = ["math:log10"]
+term = '{"call": "log", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}], "base": 10}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-log10.html"
+
+[[row]]
+of = "function"
+names = ["math:log1p"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-log1p.html"
+
+[[row]]
+of = "function"
+names = ["math:log2"]
+term = '{"call": "log", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}], "base": 2}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-log2.html"
+
+[[row]]
+of = "function"
+names = ["math:mod"]
+code = "modulo with a floored result"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-mod.html"
+
+[[row]]
+of = "function"
+names = ["math:pow"]
+code = "pow of the field and the exponent"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-pow.html"
+
+[[row]]
+of = "function"
+names = ["math:rad2deg"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-rad2deg.html"
+
+[[row]]
+of = "function"
+names = ["math:sin"]
+term = '{"call": "sin", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-sin.html"
+
+[[row]]
+of = "function"
+names = ["math:sinh"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-sinh.html"
+
+[[row]]
+of = "function"
+names = ["math:spherical2cartesian"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-spherical2cartesian.html"
+
+[[row]]
+of = "function"
+names = ["math:sqrt"]
+term = '{"call": "sqrt", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-sqrt.html"
+
+[[row]]
+of = "function"
+names = ["math:tan"]
+term = '{"call": "tan", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-tan.html"
+
+[[row]]
+of = "function"
+names = ["math:tanh"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-math-tanh.html"
+
+[[row]]
+of = "function"
+names = ["max"]
+code = "the max aggregate over the values that are numbers"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-max.html"
+
+[[row]]
+of = "function"
+names = ["min"]
+code = "the min aggregate over the values that are numbers"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-min.html"
+
+[[row]]
+of = "function"
+names = ["neighbor"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-neighbor.html"
+
+[[row]]
+of = "function"
+names = ["now"]
+term = '{"call": "cast", "args": [{"run": "now"}], "to": "int", "unit": "1ms"}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-now.html"
+
+[[row]]
+of = "function"
+names = ["objectArray:eval"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-objectarray-eval.html"
+
+[[row]]
+of = "function"
+names = ["objectArray:exists"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-objectarray-exists.html"
+
+[[row]]
+of = "function"
+names = ["parseCEF"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-parsecef.html"
+
+[[row]]
+of = "function"
+names = ["parseCsv"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-parsecsv.html"
+
+[[row]]
+of = "function"
+names = ["parseFixedWidth"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-parsefixedwidth.html"
+
+[[row]]
+of = "function"
+names = ["parseHexString"]
+code = "hex decode with the charset"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-parsehexstring.html"
+
+[[row]]
+of = "function"
+names = ["parseInt"]
+code = "a number in base 10 as itself; other bases are a box"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-parseint.html"
+
+[[row]]
+of = "function"
+names = ["parseJson"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html"
+
+[[row]]
+of = "function"
+names = ["parseLEEF"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-parseleef.html"
+
+[[row]]
+of = "function"
+names = ["parseTimestamp"]
+code = "the time a text reads as, for ISO 8601, seconds, milliseconds and simple patterns"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-parsetimestamp.html"
+
+[[row]]
+of = "function"
+names = ["parseUri"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-parseuri.html"
+
+[[row]]
+of = "function"
+names = ["parseUrl"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-parseurl.html"
+
+[[row]]
+of = "function"
+names = ["parseXml"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-parsexml.html"
+
+[[row]]
+of = "function"
+names = ["partition"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-partition.html"
+
+[[row]]
+of = "function"
+names = ["percentage"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-percentage.html"
+
+[[row]]
+of = "function"
+names = ["percentile"]
+code = "the percentile aggregate for each of `percentiles`, an estimate"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-percentile.html"
+
+[[row]]
+of = "function"
+names = ["range"]
+code = "max minus min of the values that are numbers"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-range.html"
+
+[[row]]
+of = "function"
+names = ["rdns"]
+box = { why = "closed", reads = "outside" }
+status = "documented"
+source = "https://library.humio.com/release-notes/release-notes-deprecated.html"
+
+[[row]]
+of = "function"
+names = ["readFile"]
+box = { why = "unsupported", reads = "table" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-readfile.html"
+
+[[row]]
+of = "function"
+names = ["readPersistedAggregation"]
+box = { why = "closed", reads = "table" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-readpersistedaggregation.html"
+
+[[row]]
+of = "function"
+names = ["regex"]
+code = "a regular expression test, and a column for each named group"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-regex.html"
+
+[[row]]
+of = "function"
+names = ["remoteTable"]
+box = { why = "closed", reads = "outside" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-remotetable.html"
+
+[[row]]
+of = "function"
+names = ["rename"]
+code = "the column under its new name"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-rename.html"
+
+[[row]]
+of = "function"
+names = ["replace"]
+code = "replace with a regular expression"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-replace.html"
+
+[[row]]
+of = "function"
+names = ["reverseDns"]
+box = { why = "unsupported", reads = "outside" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-reversedns.html"
+
+[[row]]
+of = "function"
+names = ["round"]
+code = "round to a whole number, or floor or ceil"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-round.html"
+
+[[row]]
+of = "function"
+names = ["sample"]
+box = { why = "closed", reads = "args", same_answer = "never" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-sample.html"
+
+[[row]]
+of = "function"
+names = ["sankey"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-sankey.html"
+
+[[row]]
+of = "function"
+names = ["select"]
+code = "the named columns"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-select.html"
+
+[[row]]
+of = "function"
+names = ["selectFromMax"]
+code = "the event with the greatest value of the field, and its fields `include`"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-selectfrommax.html"
+
+[[row]]
+of = "function"
+names = ["selectFromMin"]
+code = "the event with the least value of the field, and its fields `include`"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-selectfrommin.html"
+
+[[row]]
+of = "function"
+names = ["selectLast"]
+code = "the last value of each field by time"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-selectlast.html"
+
+[[row]]
+of = "function"
+names = ["selfJoin"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-selfjoin.html"
+
+[[row]]
+of = "function"
+names = ["selfJoinFilter"]
+code = "a semi join with the keys of each `where` subquery; a bound for its false positives"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-selfjoinfilter.html"
+
+[[row]]
+of = "function"
+names = ["series"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-series.html"
+
+[[row]]
+of = "function"
+names = ["session"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-session.html"
+
+[[row]]
+of = "function"
+names = ["setField"]
+box = { why = "dynamic" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-setfield.html"
+
+[[row]]
+of = "function"
+names = ["setTimeInterval"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-settimeinterval.html"
+
+[[row]]
+of = "function"
+names = ["shannonEntropy"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-shannonentropy.html"
+
+[[row]]
+of = "function"
+names = ["slidingTimeWindow"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-slidingtimewindow.html"
+
+[[row]]
+of = "function"
+names = ["slidingWindow"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-slidingwindow.html"
+
+[[row]]
+of = "function"
+names = ["sort"]
+code = "keep the first `limit` rows in the order of the fields"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-sort.html"
+
+[[row]]
+of = "function"
+names = ["split"]
+code = "a row for each element of the array"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-split.html"
+
+[[row]]
+of = "function"
+names = ["splitString"]
+code = "split at a regular expression"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-splitstring.html"
+
+[[row]]
+of = "function"
+names = ["start"]
+term = '{"call": "cast", "args": [{"run": "start"}], "to": "int", "unit": "1ms"}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-start.html"
+
+[[row]]
+of = "function"
+names = ["stats"]
+code = "one group of its aggregates; a product of the results of those that give rows"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-stats.html"
+
+[[row]]
+of = "function"
+names = ["stdDev"]
+code = "the stdev aggregate; which of population or sample is open"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-stddev.html"
+
+[[row]]
+of = "function"
+names = ["stripAnsiCodes"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-stripansicodes.html"
+
+[[row]]
+of = "function"
+names = ["subnet"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-subnet.html"
+
+[[row]]
+of = "function"
+names = ["sum"]
+code = "the sum aggregate over the values that are numbers"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-sum.html"
+
+[[row]]
+of = "function"
+names = ["table"]
+code = "the named columns of the first `limit` rows in the order of `sortby`"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-table.html"
+
+[[row]]
+of = "function"
+names = ["tail"]
+code = "keep the newest `limit` events"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-tail.html"
+
+[[row]]
+of = "function"
+names = ["test"]
+code = "a filter on the expression"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-test.html"
+
+[[row]]
+of = "function"
+names = ["text:contains"]
+code = "a test that the string holds the substring"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-text-contains.html"
+
+[[row]]
+of = "function"
+names = ["text:editDistance"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-text-editdistance.html"
+
+[[row]]
+of = "function"
+names = ["text:editDistanceAsArray"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-text-editdistanceasarray.html"
+
+[[row]]
+of = "function"
+names = ["text:endsWith"]
+code = "a test that the string ends with the substring"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-text-endswith.html"
+
+[[row]]
+of = "function"
+names = ["text:length"]
+term = '{"call": "length", "args": [{"arg": 0}], "unit": "utf16"}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-text-length.html"
+
+[[row]]
+of = "function"
+names = ["text:positionOf"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-text-positionof.html"
+
+[[row]]
+of = "function"
+names = ["text:startsWith"]
+code = "a test that the string starts with the substring"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-text-startswith.html"
+
+[[row]]
+of = "function"
+names = ["text:substring"]
+code = "the substring between two places"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-text-substring.html"
+
+[[row]]
+of = "function"
+names = ["text:trim"]
+code = "white space taken off"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-text-trim.html"
+
+[[row]]
+of = "function"
+names = ["time:dayOfMonth"]
+code = "date_part day"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-time-dayofmonth.html"
+
+[[row]]
+of = "function"
+names = ["time:dayOfWeek"]
+code = "date_part weekday"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-time-dayofweek.html"
+
+[[row]]
+of = "function"
+names = ["time:dayOfWeekName"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-time-dayofweekname.html"
+
+[[row]]
+of = "function"
+names = ["time:dayOfYear"]
+code = "date_part yearday"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-time-dayofyear.html"
+
+[[row]]
+of = "function"
+names = ["time:hour"]
+code = "date_part hour"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-time-hour.html"
+
+[[row]]
+of = "function"
+names = ["time:millisecond"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-time-millisecond.html"
+
+[[row]]
+of = "function"
+names = ["time:minute"]
+code = "date_part minute"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-time-minute.html"
+
+[[row]]
+of = "function"
+names = ["time:month"]
+code = "date_part month"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-time-month.html"
+
+[[row]]
+of = "function"
+names = ["time:monthName"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-time-monthname.html"
+
+[[row]]
+of = "function"
+names = ["time:second"]
+code = "date_part second"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-time-second.html"
+
+[[row]]
+of = "function"
+names = ["time:weekOfYear"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-time-weekofyear.html"
+
+[[row]]
+of = "function"
+names = ["time:year"]
+code = "date_part year"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-time-year.html"
+
+[[row]]
+of = "function"
+names = ["timeChart"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-timechart.html"
+
+[[row]]
+of = "function"
+names = ["tokenHash"]
+box = { why = "closed", reads = "args" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-tokenhash.html"
+
+[[row]]
+of = "function"
+names = ["top"]
+code = "a group by the fields with a count, then the `limit` greatest, an estimate"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-top.html"
+
+[[row]]
+of = "function"
+names = ["transpose"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-transpose.html"
+
+[[row]]
+of = "function"
+names = ["unit:convert"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-unit-convert.html"
+
+[[row]]
+of = "function"
+names = ["upper"]
+term = '{"call": "upper", "args": [{"arg": 0}], "case": {"open": ["simple", "ascii"], "id": "cql:unicode_case", "reason": "No page says which Unicode case mapping lower() and upper() use."}}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-upper.html"
+
+[[row]]
+of = "function"
+names = ["urlDecode"]
+term = '{"call": "url_decode", "args": [{"arg": 0}], "plus": "space"}'
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-urldecode.html"
+
+[[row]]
+of = "function"
+names = ["urlEncode"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-urlencode.html"
+
+[[row]]
+of = "function"
+names = ["wildcard"]
+code = "a test that a field matches the pattern"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-wildcard.html"
+
+[[row]]
+of = "function"
+names = ["window"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-window.html"
+
+[[row]]
+of = "function"
+names = ["worldMap"]
+box = { why = "unsupported", reads = "outside" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-worldmap.html"
+
+[[row]]
+of = "function"
+names = ["writeJson"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-writejson.html"
+
+[[row]]
+of = "function"
+names = ["xml:prettyPrint"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-xml-prettyprint.html"
