@@ -69,9 +69,16 @@ pub(super) fn at_call(p: &Parser<'_>) -> bool {
 /// The keyword `PREFIX`, which wants its `(`. In another case it is the
 /// keyword only in `tstats` and with one, where the lexer reads what it holds
 /// as raw text: `by prefix` groups by a field, and `stats` has no `prefix`.
+#[inline]
 fn at_prefix(p: &Parser<'_>) -> bool {
-    super::at_name(p, "PREFIX")
-        || (super::at_word(p, "PREFIX") && at_call(p) && p.nth(2) == K::TERM_TEXT_TOKEN.raw())
+    // Asked at every field: most are told by their length.
+    p.current() == K::IDENT.raw()
+        && p.current_text().len() == "PREFIX".len()
+        && (p.current_text() == "PREFIX" || at_prefix_in_another_case(p))
+}
+
+fn at_prefix_in_another_case(p: &Parser<'_>) -> bool {
+    at_call(p) && super::at_word(p, "PREFIX") && p.nth(2) == K::TERM_TEXT_TOKEN.raw()
 }
 
 pub(super) fn commas(p: &mut Parser<'_>) {
@@ -469,21 +476,24 @@ enum Family {
 
 /// The options only tstats has: keywords, so they want their `=`. In another
 /// case than lower they are options only with one.
+#[inline]
 fn tstats_keyword(p: &Parser<'_>) -> Option<K> {
     if p.current() != K::IDENT.raw() {
         return None;
     }
-    let name = super::folded(p.current_text());
-    if !matches!(name, super::Folded::Same(_)) && p.nth(1) != K::EQ.raw() {
-        return None;
-    }
-    match name.as_ref() {
+    let named = |name: &str| match name {
         "summariesonly" => Some(K::SUMMARIESONLY_KW),
         "prestats" => Some(K::PRESTATS_KW),
         "allow_old_summaries" => Some(K::ALLOW_OLD_SUMMARIES_KW),
         "fillnull_value" => Some(K::FILLNULL_VALUE_KW),
         _ => None,
-    }
+    };
+    let word = p.current_text();
+    named(word).or_else(|| {
+        (p.nth(1) == K::EQ.raw())
+            .then(|| named(super::folded(word).as_ref()))
+            .flatten()
+    })
 }
 
 /// Macros and options before or after tstats's aggregates.

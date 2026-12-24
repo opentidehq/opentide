@@ -64,18 +64,16 @@ pub(super) fn at_name(p: &Parser<'_>, text: &str) -> bool {
     p.current() == K::IDENT.raw() && p.current_text() == text
 }
 
-/// The longest word [`folded`] writes in place: past every keyword's and
-/// command's length, so an ordinary search allocates nothing here.
-const FOLDED_IN_PLACE: usize = 24;
+/// The longest word [`folded`] folds: past every keyword's and command's
+/// length, so a longer one is a name in any case, and nothing is allocated.
+const FOLDED_MAX: usize = 24;
 
 /// A word in lower case, as [`folded`] gives it.
 pub(crate) enum Folded<'a> {
-    /// The word was in lower case.
+    /// The word was in lower case, or is longer than any keyword.
     Same(&'a str),
     /// The lower case of a word of this many bytes.
-    Short([u8; FOLDED_IN_PLACE], usize),
-    /// The lower case of a longer word.
-    Long(String),
+    Short([u8; FOLDED_MAX], usize),
 }
 
 impl AsRef<str> for Folded<'_> {
@@ -87,7 +85,6 @@ impl AsRef<str> for Folded<'_> {
                 .get(..*len)
                 .and_then(|bytes| std::str::from_utf8(bytes).ok())
                 .unwrap_or_default(),
-            Self::Long(word) => word,
         }
     }
 }
@@ -99,9 +96,9 @@ pub(crate) fn folded(word: &str) -> Folded<'_> {
     if !word.bytes().any(|b| b.is_ascii_uppercase()) {
         return Folded::Same(word);
     }
-    let mut bytes = [0; FOLDED_IN_PLACE];
+    let mut bytes = [0; FOLDED_MAX];
     let Some(place) = bytes.get_mut(..word.len()) else {
-        return Folded::Long(word.to_ascii_lowercase());
+        return Folded::Same(word);
     };
     place.copy_from_slice(word.as_bytes());
     place.make_ascii_lowercase();
@@ -373,11 +370,19 @@ pub(super) mod tests {
         }
     }
 
-    /// A word on each side of the length written in place, and one with a
-    /// character of several bytes.
+    /// A word up to the length a keyword can have is folded, a longer one is
+    /// left, and no command is as long.
     #[test]
-    fn a_word_is_folded_whatever_its_length() {
-        for len in [0, 1, FOLDED_IN_PLACE, FOLDED_IN_PLACE + 1] {
+    fn a_word_is_folded_up_to_the_longest_keyword() {
+        assert!(
+            crate::Catalog::cached()
+                .commands
+                .iter()
+                .all(|command| command.name.len() < FOLDED_MAX)
+        );
+        let longer = "A".repeat(FOLDED_MAX + 1);
+        assert_eq!(folded(&longer).as_ref(), longer);
+        for len in [0, 1, FOLDED_MAX] {
             let (upper, lower) = ("A".repeat(len), "a".repeat(len));
             assert_eq!(folded(&upper).as_ref(), lower);
             assert_eq!(folded(&lower).as_ref(), lower);
