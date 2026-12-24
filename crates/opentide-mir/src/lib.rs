@@ -120,6 +120,9 @@ pub use checked::{Checked, read};
 pub use compared::{Comparison, Operator, compare};
 pub use going::Read;
 pub use json::{Json, Kind};
+// For the crates that prove what they make of a value (opentide-lower's `seal`).
+#[cfg(verus_keep_ghost)]
+pub use json::json;
 pub use keyed::keys_of;
 pub use missing::{InPlace, missing_in_place};
 pub use module::*;
