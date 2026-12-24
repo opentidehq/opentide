@@ -1102,6 +1102,25 @@ fn a_subquery_s_fields_are_read_in_every_function_that_takes_one() {
     }
 }
 
+/// The `field=` of a call that brings in fields is read from the rows the call
+/// is given, before it brings any in.
+#[test]
+fn the_field_argument_of_a_dynamic_call_is_the_query_s() {
+    for source in [
+        "#Vendor=okta | join({ a=1 }, field=process.nmae, key=b)",
+        "#Vendor=okta | join({ #repo=base_sensor }, field=[process.nmae], key=[b])",
+        "#Vendor=okta | parseJson(field=process.nmae)",
+        "#Vendor=okta | selfJoin(field=[process.nmae], where=[{ a=1 }, { b=2 }])",
+    ] {
+        cps_hit(source, "process.name");
+    }
+    // What the subquery is joined on, and what an earlier step made.
+    no_field_finding("#Vendor=okta | join({ a=1 }, field=aid, key=process.nmae)");
+    no_field_finding("#Vendor=okta | join({ a=1 }, field=aid, include=[process.nmae])");
+    no_field_finding("#Vendor=okta | parseJson() | join({ a=1 }, field=process.nmae)");
+    no_field_finding("a=1 | join({ #Vendor=okta }, field=process.nmae)");
+}
+
 #[test]
 fn a_subquery_is_read_by_its_own_data_and_its_own_steps() {
     // The pins of one query say nothing of the other's data.

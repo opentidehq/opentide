@@ -57,7 +57,7 @@
 //! (`selfJoin(where=[{...}])`, an aggregate's `function={...}`) reads the
 //! rows of the query it is in. Each is read up to its own first step that
 //! brings in fields: the call it is an argument of changes the fields after
-//! the call, not the ones inside it (#4775).
+//! the call, not the ones inside it, nor the ones its `field=` reads (#4775).
 //!
 //! # Names the query makes
 //!
@@ -121,6 +121,10 @@ struct Reference<'s> {
     frame: usize,
     /// Where it stands in the text.
     range: TextRange,
+    /// The steps that start before this one read the rows first: the name's own place, or the
+    /// start of the call that brings in fields and reads the name from the rows it is given
+    /// (`join({...}, field=aid)`).
+    until: u32,
 }
 
 /// What the walk leaves for [`Schema::report`] to read, in the order it met it: whether a name
@@ -399,7 +403,7 @@ impl<'s> Schema<'s> {
                     // `event_simpleName=X`: the FDR field, the same data.
                     self.frame_mut(frame).falcon_event = true;
                 } else {
-                    self.refer(name, node, frame, false);
+                    self.refer(name, node, frame, None, false);
                 }
             }
             _ => {}
@@ -444,7 +448,14 @@ impl<'s> Schema<'s> {
 
     /// A name read as a field: kept for [`Schema::report`] in the order of the walk, with the
     /// calls' (`now`: the call's own, already being read).
-    fn refer(&mut self, name: &'s str, node: &SyntaxNode, frame: usize, now: bool) {
+    fn refer(
+        &mut self,
+        name: &'s str,
+        node: &SyntaxNode,
+        frame: usize,
+        until: Option<u32>,
+        now: bool,
+    ) {
         // An array element (`CommandLine[0]`, `related.user[1]`) is read
         // through a name that is not the field's own.
         if name.is_empty() || name.starts_with(['#', '@', '$', '?']) || name.contains('[') {
@@ -452,7 +463,12 @@ impl<'s> Schema<'s> {
         }
         let range = node.text_range();
         if now {
-            self.references.push(Reference { name, frame, range });
+            self.references.push(Reference {
+                name,
+                frame,
+                range,
+                until: until.unwrap_or(range.start().into()),
+            });
         } else {
             self.pending.push(Read::Name { name, range, frame });
         }
@@ -464,7 +480,12 @@ impl<'s> Schema<'s> {
         for read in std::mem::take(&mut self.pending) {
             match read {
                 Read::Name { name, range, frame } => {
-                    self.references.push(Reference { name, frame, range });
+                    self.references.push(Reference {
+                        name,
+                        frame,
+                        range,
+                        until: range.start().into(),
+                    });
                 }
                 Read::Call(node, frame) => {
                     if let Some(call) = ast::FunctionCall::cast(node) {
@@ -518,7 +539,11 @@ impl<'s> Schema<'s> {
                 self.assigned.push(unquote(text(&value, source)));
             }
             if matches!(parameter.ty.as_str(), "field" | "array<field>") {
-                self.field_argument(&value, frame, source);
+                // `join`'s `field=` and `parseJson`'s are of the rows the call is given;
+                // `key=` and `include=` are of the subquery's, or of a file.
+                let before = (dynamic && parameter.name.eq_ignore_ascii_case("field"))
+                    .then(|| call.syntax().text_range().start().into());
+                self.field_argument(&value, frame, before, source);
             }
         }
     }
@@ -526,21 +551,33 @@ impl<'s> Schema<'s> {
     /// The names a `field` parameter's value holds: a bare name, a string, or
     /// an array of them. A pair inside the array (`rename(field=[[old, new]])`)
     /// reads its first name and makes the second.
-    fn field_argument(&mut self, value: &SyntaxNode, frame: usize, source: &'s str) {
+    fn field_argument(
+        &mut self,
+        value: &SyntaxNode,
+        frame: usize,
+        until: Option<u32>,
+        source: &'s str,
+    ) {
         let is_name =
             |n: &SyntaxNode| matches!(n.kind(), K::FIELD_NAME | K::ARGUMENT_NAME | K::STRING);
         match value.kind() {
             K::FIELD_NAME | K::ARGUMENT_NAME | K::STRING => {
-                self.refer(unquote(text(value, source)), value, frame, true);
+                self.refer(unquote(text(value, source)), value, frame, until, true);
             }
             K::ARRAY => {
                 for element in value.children() {
                     if is_name(&element) {
-                        self.refer(unquote(text(&element, source)), &element, frame, true);
+                        self.refer(
+                            unquote(text(&element, source)),
+                            &element,
+                            frame,
+                            until,
+                            true,
+                        );
                     } else if element.kind() == K::ARRAY {
                         let mut names = element.children().filter(is_name);
                         if let Some(read) = names.next() {
-                            self.refer(unquote(text(&read, source)), &read, frame, true);
+                            self.refer(unquote(text(&read, source)), &read, frame, until, true);
                         }
                         for made in names {
                             self.assigned.push(unquote(text(&made, source)));
@@ -604,22 +641,19 @@ impl<'s> Schema<'s> {
         }
     }
 
-    /// Whether a name at `at` in the frame may be one a step before it brought in: a step of
-    /// the frame, or one of the frames around it before the call the subquery is in.
-    fn after_a_dynamic_step(&self, frame: usize, at: u32) -> bool {
-        let mut at = at;
+    /// Whether a name in the frame may be one a step that starts before `until` brought in: a
+    /// step of the frame, or one of the frames around it before the call the subquery is in.
+    fn after_a_dynamic_step(&self, frame: usize, until: u32) -> bool {
+        let mut until = until;
         let mut frame = self.frame(frame);
         loop {
-            if frame.dynamic_from.is_some_and(|from| from <= at) {
+            if frame.dynamic_from.is_some_and(|from| from < until) {
                 return true;
             }
             let Some((around, call)) = frame.outer else {
                 return false;
             };
-            let Some(before) = call.checked_sub(1) else {
-                return false;
-            };
-            at = before;
+            until = call;
             frame = self.frame(around);
         }
     }
@@ -656,7 +690,7 @@ impl<'s> Schema<'s> {
             let Some(scope) = scope.filter(|scope| !matches!(scope, Scope::Unknown)) else {
                 continue;
             };
-            if self.after_a_dynamic_step(reference.frame, reference.range.start().into())
+            if self.after_a_dynamic_step(reference.frame, reference.until)
                 || name.starts_with("Vendor.")
                 || assigned(name)
             {
