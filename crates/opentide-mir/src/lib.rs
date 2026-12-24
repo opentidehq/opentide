@@ -17,6 +17,9 @@
 //! what a part stands under; and [`missing_in_place`], what becomes of a row
 //! that lacks a tested value.
 //!
+//! Of what runs a module it has the first parts: [`stand()`], which of two values
+//! comes first, [`same_key`], and [`keys_of`], the keys a row is grouped by.
+//!
 //! Verus: out of scope (rule 1): the list of the modules; every function is in them, and proved
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 #![expect(
@@ -59,6 +62,7 @@ mod check;
 mod checked;
 mod constant;
 mod demand;
+mod double;
 mod explained;
 mod form;
 mod free;
@@ -67,6 +71,7 @@ mod gathered;
 mod going;
 mod heights;
 mod json;
+mod keyed;
 mod lineage;
 mod missing;
 mod module;
@@ -83,6 +88,7 @@ mod reads;
 mod rules;
 mod settled;
 mod shape;
+mod stand;
 mod steps;
 mod tall;
 mod value;
@@ -99,6 +105,7 @@ pub use check::{Fault, Where, check};
 pub use checked::{Checked, read};
 pub use going::Read;
 pub use json::{Json, Kind};
+pub use keyed::keys_of;
 pub use missing::{InPlace, missing_in_place};
 pub use module::*;
 pub use moment::{duration, time};
@@ -108,6 +115,7 @@ pub use provenance::{Origin, provenance};
 pub use read::{DEEPEST, read_text};
 pub use reads::{decides, lineage, reads};
 pub use shape::Problem;
+pub use stand::{same_key, stand};
 pub use value::Value;
 pub use walk::{Found, all_parts};
 pub use words::Worded;

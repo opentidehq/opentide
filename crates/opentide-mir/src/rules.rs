@@ -627,7 +627,7 @@ fn each_aggregate_well(of: &Vec<Aggregate>, in_window: bool) -> bool {
 verus! {
 
 /// Powers of 2 multiply.
-proof fn lemma_two_to(a: nat, b: nat)
+pub(crate) proof fn lemma_two_to(a: nat, b: nat)
     ensures
         two_to(a + b) == two_to(a) * two_to(b),
         two_to(a) >= 1,
@@ -645,7 +645,7 @@ proof fn lemma_two_to(a: nat, b: nat)
 }
 
 /// A greater one is no less.
-proof fn lemma_grows(a: nat, b: nat)
+pub(crate) proof fn lemma_grows(a: nat, b: nat)
     requires
         a <= b,
     ensures
@@ -661,7 +661,7 @@ proof fn lemma_grows(a: nat, b: nat)
 }
 
 /// The powers a double is cut by.
-proof fn lemma_cuts()
+pub(crate) proof fn lemma_cuts()
     ensures
         two_to(52) == 0x10_0000_0000_0000,
         two_to(63) == 0x8000_0000_0000_0000,

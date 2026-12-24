@@ -81,6 +81,7 @@ pub mod smaller;
 pub mod sources;
 pub mod spent;
 pub mod still;
+pub mod stood;
 pub mod strict;
 pub mod test;
 pub mod text;

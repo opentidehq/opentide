@@ -82,21 +82,22 @@ pub open spec fn lacks(values: Seq<Value>) -> bool {
     exists|i: int| 0 <= i < values.len() && (#[trigger] values[i]) is Missing
 }
 
+/// The values a key's one is taken from: "`list_key`".
+pub open spec fn choices(v: Value, list: ListKey) -> Seq<Value> {
+    match (one(v), list) {
+        (Value::List(_), ListKey::Missing) => seq![Value::Missing],
+        (Value::List(items), ListKey::Each) => if items.len() == 0 {
+            seq![Value::Missing]
+        } else {
+            items.map_values(|x: Value| one(x))
+        },
+        (v, _) => seq![v],
+    }
+}
+
 /// The keys of a row whose key terms have these values.
 pub open spec fn keys_of(by: KeyedBy, values: Seq<Value>) -> Seq<RowKey> {
-    let columns = values.map_values(
-        |v: Value|
-            match (one(v), by.list) {
-                (Value::List(_), ListKey::Missing) => seq![Value::Missing],
-                (Value::List(items), ListKey::Each) => if items.len() == 0 {
-                    seq![Value::Missing]
-                } else {
-                    items.map_values(|x: Value| one(x))
-                },
-                (v, _) => seq![v],
-            },
-    );
-    let found = different_keys(product(columns));
+    let found = different_keys(product(values.map_values(|v: Value| choices(v, by.list))));
     match by.missing {
         // "Missing is a value like any other, equal to itself."
         MissingKey::Same => found.map_values(|k: Seq<Value>| Some(k)),
