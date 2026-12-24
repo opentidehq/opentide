@@ -219,7 +219,9 @@ pub struct Facts<'f> {
     pub release_in_org: &'f dyn Fn(&str, &str) -> Answer,
     /// Whether the tip deploys this record's rule on `(platform, tenant)`: it
     /// holds the rule with a block whose status a `RELEASE` run deploys
-    /// there, and the block is of the copy's kind.
+    /// there, and the block is of the copy's kind. A caller answers `false`
+    /// where the shard binds the rule to another id than the copy's, but for
+    /// Sysdig, whose rules are told by name (deployment-state 1.48, #4678).
     pub tip_deploys: &'f dyn Fn(&str, &str, TipCopy<'_>) -> Answer,
     /// Whether the tip holds this record's rule with a block whose status a
     /// `PREVIEW` run routes to `(platform, tenant)`: asked only of a
@@ -406,9 +408,7 @@ fn to_take_back(
 /// not prove the rule a staging copy: production's write-back may be lost
 /// or racing, and its copy carries the same marker), but for a Sysdig
 /// binding that replaces the shard's own rule, since production deploys the
-/// shard's id. Nor, on any platform but Sysdig, for a binding beside another
-/// id the shard binds: production's was deleted by hand, and the change's run
-/// created the rule again (deployment-state 1.48, #4678). For any other Sysdig rule beside the one the shard binds, the
+/// shard's id. For any other Sysdig rule beside the one the shard binds, the
 /// tip must have that rule's name and kind, and the record goes on listing it
 /// ([`list_guarded`]). A `displaced` or `duplicates` entry, and the rule it
 /// replaces, is not guarded: the entry is the ownership proof, and
@@ -448,10 +448,6 @@ fn guarded(
         return (facts.tip_deploys)(platform, tenant, copy);
     }
     if held != Held::Binding && held != Held::Replaced {
-        return Ok(false);
-    }
-    if platform != sysdig::PLATFORM && shard.get(platform, tenant).is_some_and(|bound| bound != id)
-    {
         return Ok(false);
     }
     if held == Held::Binding && platform == sysdig::PLATFORM {

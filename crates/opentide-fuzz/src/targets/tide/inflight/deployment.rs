@@ -1238,12 +1238,7 @@ fn spares(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &Pl
                 let adopted = file
                     && retirement.held == Held::Duplicate
                     && shard.get(platform, tenant).is_none();
-                // Nor is an id beside another the shard binds, which production
-                // deploys (1.48); Sysdig's are told by name.
-                let beside = platform != sysdig::PLATFORM
-                    && (shard.get(platform, tenant)).is_some_and(|bound| bound != id);
                 let bound = from == Held::Binding
-                    && !beside
                     && !(retirement.held == Held::Binding
                         && record.replaces_shards(shard, platform, tenant));
                 let copy = if file {
