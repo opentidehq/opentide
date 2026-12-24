@@ -2,7 +2,8 @@
 //! missing, end to end (#4597): production created the rule on a tenant that
 //! takes both `PREVIEW` and `RELEASE`, and no shard says so. A pull request
 //! finds production's rule by its marker and records it. It may update that
-//! rule in place; it never deletes it to replace it (a Sysdig rename). What the target branch deploys there
+//! rule in place; it never deletes it to replace it, on Sysdig (a rename) or
+//! CrowdStrike (a stop bound removed). What the target branch deploys there
 //! tells it whose the rule is. Every answer of the tenants is synthetic.
 
 #![cfg(unix)]
@@ -12,10 +13,13 @@
 mod isolate;
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
+use opentide_cassette::cassette::Body;
+use opentide_cassette::{Cassette, Mode, Proxy, Redaction};
 use opentide_cli::commands::deploy_send::{Args, Context, Lines, Sent, run};
 use opentide_cli::commands::result::ExitCode;
 use opentide_cli::env::Env;
@@ -402,4 +406,92 @@ fn a_sysdig_rename_deletes_a_copy_the_shard_shows_is_not_productions() {
         assert_eq!(sent.result.exit, ExitCode::Success, "{sent:?}");
         assert_eq!(sysdig.held(), held, "{bound}: {:?}", sysdig.calls());
     }
+}
+
+const CS_RULES: &str = "https://api.eu-1.crowdstrike.com/correlation-rules/entities/rules/v1";
+const CS_SECRET: &str = "replayed-credential-value";
+const CS_RULE: &str = "cs-rule-1";
+
+/// The requests a push sends whose block has no stop bound, while the tenant
+/// holds the recorded rule with one. The tip has the rule at *status*; `None`:
+/// not the rule.
+fn crowdstrike_calls(status: Option<&str>) -> Vec<String> {
+    let cassette =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cassettes/crowdstrike/deploy.json");
+    let mut cassette = Cassette::parse(&std::fs::read_to_string(cassette).unwrap()).unwrap();
+    let mut read = cassette.interactions[4].clone();
+    read.request.method = "GET".into();
+    read.request.url = format!("{CS_RULES}?ids={CS_RULE}");
+    read.response.body = Body::Text(
+        json!({"meta": {}, "errors": [], "resources": [{"id": CS_RULE, "rule_id": CS_RULE,
+            "name": "Rule", "description": format!("Rule.\nopentide: {UUID}"),
+            "operation": {"schedule": {"definition": "@every 1h0m"},
+                "start_on": "2025-04-15T19:00:00Z", "stop_on": "2027-01-01T10:00:00Z"}}]})
+        .to_string(),
+    );
+    let delete = cassette.interactions[4].clone();
+    cassette.interactions = vec![cassette.interactions[0].clone(), read, delete];
+    let proxy = Proxy::start(
+        Mode::Replay { cassette },
+        Redaction::new([CS_SECRET.to_owned()]),
+    )
+    .unwrap();
+    let mut ca = tempfile::NamedTempFile::new().unwrap();
+    ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
+    let mut env = proxy.client_env(ca.path().to_str().unwrap());
+    env.push(("CROWDSTRIKE_CLIENT_SECRET".to_owned(), CS_SECRET.to_owned()));
+    let block = "    query: index=main\n    details:\n      trigger: verbose\n      outcome: \
+                 detection\n    schedule:\n      frequency: 1h\n      lookback: 2h\n";
+    let tip = status.map(|status| rule("Rule", "crowdstrike", status, block));
+    let ws = workspace(
+        "crowdstrike",
+        "ssl = true\napi = \"EU-1\"\nclient_id = \"opentide-client\"\nclient_secret = \
+         \"$CROWDSTRIKE_CLIENT_SECRET\"\ncustomer_id = \"0123456789ABCDEF-12\"\n",
+        tip.as_deref(),
+    );
+    write_rule(
+        ws.path(),
+        &rule("Rule", "crowdstrike", "DEVELOPMENT", block),
+    );
+    // What an earlier push of the change recorded: the rule it adopted.
+    let dir = ws.path().join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(format!("{UUID}.json")),
+        serde_json::to_string(&json!({
+            "changes": {"crowdstrike": {"lab": [{"number": 41, "platform": "github",
+                "recorded_at": "2026-12-21T10:15:00+00:00",
+                "url": "https://github.com/o/r/pull/41", "version": 1}]}},
+            "object_uuid": UUID, "platforms": {"crowdstrike": {"lab": CS_RULE}},
+            "schema": "inflight.deployment::1.0"}))
+        .unwrap(),
+    )
+    .unwrap();
+    let sent = push(ws.path(), "crowdstrike", &env);
+    let calls: Vec<String> = proxy
+        .requests()
+        .iter()
+        .map(|request| format!("{} {}", request.method, request.url))
+        .collect();
+    assert!(
+        calls.contains(&format!("GET {CS_RULES}?ids={CS_RULE}")),
+        "{calls:?} {sent:?}"
+    );
+    calls
+}
+
+/// Removing a CrowdStrike stop bound takes a delete and a create: production's
+/// rule is updated in place instead, and only a rule the tip does not have is
+/// deleted.
+#[test]
+fn a_crowdstrike_stop_bound_keeps_productions_rule_while_its_shard_is_not_written() {
+    let delete = format!("DELETE {CS_RULES}?ids={CS_RULE}");
+    let update = format!("PATCH {CS_RULES}");
+    for status in [Some("PRODUCTION"), Some("STAGING")] {
+        let calls = crowdstrike_calls(status);
+        assert!(!calls.contains(&delete), "{status:?}: {calls:?}");
+        assert!(calls.contains(&update), "{status:?}: {calls:?}");
+    }
+    let calls = crowdstrike_calls(None);
+    assert!(calls.contains(&delete), "{calls:?}");
 }
