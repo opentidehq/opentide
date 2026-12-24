@@ -180,6 +180,47 @@ fn lint_and_validate_query_name_what_changed_leaves_out() {
     assert!(query.all().contains(LEFT_OUT), "{}", query.all());
 }
 
+/// #4650: a changed object of a folder outside the workspace was dropped, and
+/// the run passed with 0 files.
+#[test]
+fn lint_changed_reads_an_object_folder_outside_the_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = std::fs::canonicalize(dir.path()).unwrap();
+    let ws = repo.join("ws");
+    write(
+        &ws,
+        ".opentide/configurations/paths.toml",
+        "[paths.objects]\nrule = \"../detections\"\n",
+    );
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "one"]);
+    write(
+        &repo,
+        "detections/wrong.yaml",
+        &rule(KEPT, "evt.type = open"),
+    );
+    write(
+        &repo,
+        "elsewhere/other.yaml",
+        &rule(EDITED, "evt.type = open"),
+    );
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "two"]);
+    // The checkout is above the workspace, past the helper's own ceiling.
+    let ceiling = repo.parent().unwrap().to_string_lossy().into_owned();
+    let lint = opentide(
+        &ws,
+        &["--json", "lint", "--changed"],
+        &[("GIT_CEILING_DIRECTORIES", ceiling)],
+    );
+    assert!(
+        lint.stdout.contains("\"files\":1,") && lint.stdout.contains("detections/wrong.yaml"),
+        "{}",
+        lint.all()
+    );
+}
+
 /// The environment of an Azure Pipelines push build of `ws`'s HEAD, with the
 /// push's base when one is named.
 fn azure(ws: &Path, base: Option<String>) -> Vec<(&'static str, String)> {

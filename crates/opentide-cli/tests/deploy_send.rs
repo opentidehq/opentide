@@ -17270,6 +17270,9 @@ struct DerivedRun<'a> {
     rules: Vec<(&'a str, String)>,
     /// The binding the rule's record holds on `lab` before the run.
     held: Option<&'a str>,
+    /// Whether `[promotion]` is on, at the tip and in the work tree; the
+    /// default when `None`.
+    promotes: Option<bool>,
 }
 
 impl Default for DerivedRun<'_> {
@@ -17281,6 +17284,7 @@ impl Default for DerivedRun<'_> {
             config: None,
             rules: Vec::new(),
             held: None,
+            promotes: None,
         }
     }
 }
@@ -17309,6 +17313,9 @@ fn derived_run(run: &DerivedRun<'_>) -> (String, String) {
     let config = root.join(".opentide/configurations/platforms/splunk.toml");
     if let Some(text) = &run.config {
         std::fs::write(&config, text).unwrap();
+    }
+    if let Some(enabled) = run.promotes {
+        promotion(&root, enabled);
     }
     let git = |args: &[&str]| {
         let output = isolate::command(&mut std::process::Command::new("git"))
@@ -17449,7 +17456,7 @@ fn a_pull_request_records_a_derived_address_on_a_release_tenant_only_when_produc
     assert_eq!(record, "", "{text}");
     let (record, text) = derived_on_a_release_tenant(&[], Fetched::Remote, false);
     assert!(record.contains(bound), "{record}{text}");
-    let (record, text) = derived_on_a_release_tenant(&at("STAGING"), Fetched::Remote, false);
+    let (record, text) = derived_on_a_release_tenant(&at("REMOVED"), Fetched::Remote, false);
     assert!(record.contains(bound), "{record}{text}");
 }
 
@@ -17733,21 +17740,37 @@ fn a_push_drops_a_derived_address_only_when_production_derives_it() {
     }
 }
 
+/// Turns `[promotion]` on or off in *ws*.
+fn promotion(ws: &Path, enabled: bool) {
+    std::fs::write(
+        ws.join(".opentide/configurations/deployment.toml"),
+        format!("[promotion]\nenabled = {enabled}\npromotion_target = \"PRODUCTION\"\n"),
+    )
+    .unwrap();
+}
+
 /// deployment-state 1.26: the fold asks what the push deploys under the
 /// strategies it runs, not RELEASE alone. A rule at STAGING (PREVIEW) that
 /// a `--strategy PREVIEW --strategy RELEASE` push deploys to a tenant taking
 /// both is production's there: its merged binding is dropped. A RELEASE-only
-/// push does not deploy it, so the address goes to `duplicates`.
+/// push does not deploy it, so the address goes to `duplicates`, unless
+/// `[promotion]` moves the rule to a status it does deploy (#4643): the push
+/// that merged it may have failed.
 #[test]
 fn the_fold_asks_what_the_push_deploys_under_its_own_strategies() {
     let uuid = "00000000-0000-4000-8099-000000000404";
-    for (strategies, dropped) in [(vec!["RELEASE"], false), (vec!["PREVIEW", "RELEASE"], true)] {
+    for (strategies, promotes, dropped) in [
+        (vec!["RELEASE"], false, false),
+        (vec!["RELEASE"], true, true),
+        (vec!["PREVIEW", "RELEASE"], false, true),
+    ] {
         let ws = workspace(
             "splunk",
             "lab",
             "url = \"splunk.invalid\"\ntoken = \"token\"\n",
             &[("a.yaml", staged(uuid, "Staged search", "STAGING"))],
         );
+        promotion(ws.path(), promotes);
         write_record(ws.path(), uuid, "splunk", "lab", "\"Staged search\"");
         let (registry, _) = scripted("splunk", Vec::new());
         let args = Args {
@@ -18502,5 +18525,109 @@ fn sysdig_a_tuning_rename_merged_with_an_unreadable_rule_finishes_once_it_reads(
         let (bound, rules) = run.left();
         let only = vec![("43".to_owned(), "New name".to_owned())];
         assert_eq!((bound.as_str(), rules), ("43", only), "{block}");
+    }
+}
+
+/// #4643 (deployment-state 1.47): a merged rule whose production job failed is
+/// at the tip under its staging status still. Its address is production's
+/// all the same, so another pull request on the rule does not record it as a
+/// staging copy its cleanup would delete. With promotion off, or a status
+/// that deletes the rule (#4645), the copy is the pull request's.
+#[test]
+fn a_rule_the_tip_has_still_to_promote_is_production_s() {
+    for (status, promotes, recorded) in [
+        ("STAGING", true, false),
+        ("STAGING", false, true),
+        ("REMOVED", true, true),
+    ] {
+        let tip = [(
+            "objects/rules/a.yaml",
+            staged(DERIVED_UUID, "Staged search", status),
+        )];
+        let (record, text) = derived_run(&DerivedRun {
+            tip: &tip,
+            promotes: Some(promotes),
+            ..DerivedRun::default()
+        });
+        assert_eq!(
+            record.contains("\"lab\": \"Staged search\""),
+            recorded,
+            "{status} {promotes}: {record}{text}"
+        );
+    }
+}
+
+/// #4644 (deployment-state 1.47): the pull request that deployed a rule took
+/// its file back, or left the tenant out, and merged for its other changes.
+/// The push writes no shard for its copy, which the record keeps for the
+/// staging cleanup, as it does that of a rule that may be in a file that does
+/// not read.
+#[test]
+fn a_push_leaves_a_rule_the_default_branch_does_not_have_to_the_cleanup() {
+    let uuid = "00000000-0000-4000-8099-000000004644";
+    let other = "00000000-0000-4000-8099-000000004645";
+    let bound = "65f1c0de0000000000004644";
+    let block = |tenants: &str| {
+        format!(
+            "  graylog:\n    schema: platform::graylog::1.0\n    status: STAGING\n{tenants}    \
+             query: source:a\n"
+        )
+    };
+    let has = rule("Kept", uuid, "Kept.", &block(""));
+    let elsewhere = rule("Kept", uuid, "Kept.", &block("    tenants: [west]\n"));
+    for (case, text, to_shard) in [
+        ("the rule", has.clone(), true),
+        ("no rule", rule("Other", other, "Other.", &block("")), false),
+        ("another tenant", elsewhere, false),
+        ("an unread file", "name: [\n".to_owned(), false),
+    ] {
+        let ws = workspace(
+            "graylog",
+            "lab",
+            "url = \"https://graylog.invalid\"\ntoken = \"token\"\n",
+            &[("a.yaml", text)],
+        );
+        promotion(ws.path(), false);
+        write_record(ws.path(), uuid, "graylog", "lab", &format!("{bound:?}"));
+        let states = ws.path().join("states.json");
+        std::fs::write(&states, "{\"github\": {\"41\": \"merged\"}}").unwrap();
+        let (registry, _) = scripted("graylog", Vec::new());
+        let args = Args {
+            strategies: vec!["RELEASE".into()],
+            all: true,
+            platform: Some("graylog".into()),
+            change_states: Some(states.to_str().unwrap().to_owned()),
+            ..Args::default()
+        };
+        let push = Env::from_pairs([
+            ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+            ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
+        ]);
+        let (_, text) = deploy_with(ws.path(), &args, &push, &registry, 0);
+        let (shard, record) = (shard_of(ws.path(), uuid), record_of(ws.path(), uuid));
+        assert_eq!(
+            shard.contains(bound),
+            to_shard,
+            "{case}: {shard}{record}{text}"
+        );
+        if to_shard {
+            assert_eq!(record, "", "{case}: {text}");
+        } else {
+            let record: serde_json::Value = serde_json::from_str(&record).expect(&text);
+            assert_eq!(
+                record["platforms"]["graylog"]["lab"], bound,
+                "{case}: {text}"
+            );
+            assert_eq!(
+                record["changes"]["graylog"]["lab"][0]["merged"], true,
+                "{case}: {text}"
+            );
+            // The next push has the rule: its change merged after the commit
+            // the first one deployed.
+            std::fs::write(ws.path().join("objects/rules/a.yaml"), &has).unwrap();
+            let (_, text) = deploy_with(ws.path(), &args, &push, &registry, 0);
+            assert!(shard_of(ws.path(), uuid).contains(bound), "{case}: {text}");
+            assert_eq!(record_of(ws.path(), uuid), "", "{case}: {text}");
+        }
     }
 }

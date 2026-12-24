@@ -62,8 +62,9 @@ impl Sender<'_, '_> {
     /// ([`production_deploys`](Self::production_deploys)) is bound; a rule
     /// now at an address production deploys lets go of the record's binding,
     /// which goes to `duplicates` when production does not deploy it
-    /// ([`inflight_superseded`]: a rename back). `None` for anything else: a rule the tenant did not take, a run that does not
-    /// record.
+    /// ([`inflight_superseded`]: a rename back). A rule that failed after
+    /// the tenant took it counts as taken. `None` for anything else: a rule
+    /// the tenant did not take, a run that does not record.
     pub(super) fn derived_effect(
         &self,
         (platform, tenant, release_tenant): (&str, &str, bool),
@@ -76,8 +77,20 @@ impl Sender<'_, '_> {
         {
             return None;
         }
-        let RuleOutcome::Done { done, .. } = outcome else {
-            return None;
+        let done = match outcome {
+            RuleOutcome::Done { done, .. } => done,
+            // A rule that failed once it was on the tenant (a Splunk rename
+            // whose earlier search was not deleted, #4646) is there to
+            // record all the same.
+            RuleOutcome::Refused { error, .. }
+            | RuleOutcome::RuleFailed { error, .. }
+            | RuleOutcome::TenantFailed { error, .. }
+            | RuleOutcome::Interrupted { error, .. } => {
+                error.partial.as_deref().filter(|partial| {
+                    partial.operation != Operation::Delete && partial.remote_id.is_some()
+                })?
+            }
+            RuleOutcome::Absent(_) => return None,
         };
         let change = self.inflight_change(rule)?;
         let table = self.tenant_table(platform, tenant)?;
@@ -285,7 +298,8 @@ pub(super) fn address_of(
 
 /// What production deploys from *rules*: for each derived platform and each
 /// of its tenants, the address of every rule a run of *strategies* routes
-/// there (its block's status mapped to a strategy, its tenants as
+/// there (its block's status, and the one `[promotion]` moves it to, mapped
+/// to a strategy that does not delete it, its tenants as
 /// [`opentide_compile::plan::rule_tenants`] reaches them). The target
 /// branch's tip in a pull request run (`RELEASE`); the workspace being
 /// deployed in the fold of a push (the push's strategies).
@@ -308,28 +322,36 @@ pub(crate) fn production<'r>(
                 continue;
             };
             let status = opentide_compile::deploy::status(block).unwrap_or_default();
-            let strategy = compile.statuses.strategy(&status).map_err(|_| {
-                format!("{name}: the {platform} status {status:?} maps to no strategy")
-            })?;
+            let statuses =
+                super::routes::production_statuses(compile, platform, &status, strategies)
+                    .map_err(|why| format!("{name}: {why}"))?;
             let tables =
                 opentide_compile::plan::tenants(compile.config, &PlatformKey::new(platform));
             let tenants: Vec<_> = tables
                 .iter()
                 .map(opentide_compile::plan::Tenant::from_config)
                 .collect();
-            let reached =
-                opentide_compile::plan::rule_tenants(&tenants, block, strategy, strategies, false);
-            for tenant in reached {
-                let Some(table) = tables.iter().find(|table| table.name == tenant.name) else {
-                    continue;
-                };
-                let address = address_of(compile, platform, rule, table)
-                    .map_err(|why| format!("{name}: {why}"))?;
-                if let Some(address) = address {
-                    deployed
-                        .entry((platform.to_owned(), table.name.clone()))
-                        .or_default()
-                        .insert(address);
+            for (status, strategy) in statuses {
+                let reached = opentide_compile::plan::rule_tenants(
+                    &tenants, block, strategy, strategies, false,
+                );
+                let sent = opentide_compile::modifiers::with_status(
+                    rule,
+                    &PlatformKey::new(platform),
+                    &status,
+                );
+                for tenant in reached {
+                    let Some(table) = tables.iter().find(|table| table.name == tenant.name) else {
+                        continue;
+                    };
+                    let address = address_of(compile, platform, &sent, table)
+                        .map_err(|why| format!("{name}: {why}"))?;
+                    if let Some(address) = address {
+                        deployed
+                            .entry((platform.to_owned(), table.name.clone()))
+                            .or_default()
+                            .insert(address);
+                    }
                 }
             }
         }

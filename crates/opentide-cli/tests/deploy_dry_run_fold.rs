@@ -172,6 +172,16 @@ fn dry_run(ws: &Path, args: &[&str], env: &[(String, String)]) -> Dry {
     }
 }
 
+/// The id [`GONE`]'s record still binds on Sysdig's `one`, for the staging
+/// cleanup to prune.
+fn left_to_the_cleanup(ws: &Path) -> String {
+    let path = ws.join(format!(".opentide/inflight/deployment/{GONE}.json"));
+    let text = std::fs::read_to_string(path).unwrap();
+    let record: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let id = &record["platforms"]["sysdig"]["one"]["id"];
+    id.as_str().unwrap().to_owned()
+}
+
 /// Each `(uuid, action)` of the dry run's `changes`, and whether it is
 /// `retired`.
 fn planned(dry: &Dry) -> BTreeSet<(String, String, bool)> {
@@ -276,8 +286,8 @@ fn deploy(ws: &Path, args: &Args, env: &[(String, String)]) -> Vec<Seen> {
         },
     );
     assert_eq!(
-        sent.result.status,
-        opentide_cli::commands::result::Status::Completed,
+        sent.result.exit,
+        opentide_cli::commands::result::ExitCode::Success,
         "{:?}\n{}",
         sent.result,
         buffer.text()
@@ -286,17 +296,12 @@ fn deploy(ws: &Path, args: &Args, env: &[(String, String)]) -> Vec<Seen> {
 }
 
 /// What the deploy sent, as the dry run's `changes` name it: each id is
-/// [`KEPT`]'s (`9`, its shard's) or [`GONE`]'s ([`RECORDED`], its record's),
-/// and a request to [`GONE`], whose file is gone, is a retirement.
+/// [`KEPT`]'s (`9`, its shard's), and none is a retirement.
 fn sent_as_planned(seen: &[Seen]) -> BTreeSet<(String, String, bool)> {
     seen.iter()
         .map(|seen| {
-            let uuid = match seen.rule_id.as_str() {
-                "9" => KEPT,
-                RECORDED => GONE,
-                other => panic!("an id no rule is bound to: {other}"),
-            };
-            (uuid.to_owned(), seen.operation.clone(), uuid == GONE)
+            assert_eq!(seen.rule_id, "9", "an id no rule is bound to");
+            (KEPT.to_owned(), seen.operation.clone(), false)
         })
         .collect()
 }
@@ -336,13 +341,13 @@ fn copy(from: &Path) -> tempfile::TempDir {
     to
 }
 
-/// B1: an `--all --prune` push retires a rule whose file is gone and whose
-/// id only a merged pull request's record held, once the fold moved it into
-/// the shard. The dry run plans that `delete` as the deploy sends it, lists
-/// it under `retirable`'s absence (it is retired, not warned about), and
-/// writes nothing.
+/// A merged pull request's record holds the id of a rule whose file is gone:
+/// production never had the rule, so the fold leaves its copy to the staging
+/// cleanup (deployment-state 1.47, #4644) and an `--all --prune` push retires
+/// nothing. The dry run plans what the deploy sends, says what the fold would
+/// do, and writes nothing.
 #[test]
-fn an_all_prune_dry_run_retires_what_the_fold_binds_as_the_deploy_does() {
+fn an_all_prune_dry_run_leaves_a_rule_production_never_had_to_the_cleanup() {
     let forge = tempfile::tempdir().unwrap();
     let states = merged(forge.path());
     let ws = orphaned();
@@ -371,16 +376,12 @@ fn an_all_prune_dry_run_retires_what_the_fold_binds_as_the_deploy_does() {
     let plan = planned(&dry);
     assert_eq!(
         plan,
-        BTreeSet::from([
-            (KEPT.to_owned(), "update".to_owned(), false),
-            (GONE.to_owned(), "delete".to_owned(), true),
-        ]),
+        BTreeSet::from([(KEPT.to_owned(), "update".to_owned(), false)]),
         "{}",
         dry.document.to_compact()
     );
     assert_eq!(files_of(ws.path()), before);
-    // The deploy, on the same workspace and tenant, sends that plan: the
-    // update by the shard's id, the delete by the record's.
+    // The deploy, on the same workspace and tenant, sends that plan.
     let seen = deploy(
         real.path(),
         &Args {
@@ -392,15 +393,16 @@ fn an_all_prune_dry_run_retires_what_the_fold_binds_as_the_deploy_does() {
         },
         &push(real.path()),
     );
-    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(sent_as_planned(&seen), plan);
+    assert_eq!(left_to_the_cleanup(real.path()), RECORDED);
 }
 
-/// B1, the same cause on a push that deletes the rule file (`Mode::Changes`):
-/// the dry run reads the deleted rule's binding from the folded shard, and
-/// plans the `delete` the deploy sends.
+/// The same on a push that deletes the rule file (`Mode::Changes`), before
+/// any production job folded the record: the shard never held the rule, so
+/// `--prune` has nothing of production's to retire.
 #[test]
-fn a_prune_dry_run_of_a_push_that_deletes_a_rule_retires_it_as_the_deploy_does() {
+fn a_prune_dry_run_of_a_push_that_deletes_a_rule_only_a_record_binds_retires_nothing() {
     let forge = tempfile::tempdir().unwrap();
     let states = merged(forge.path());
     let ws = orphaned();
@@ -434,13 +436,7 @@ fn a_prune_dry_run_of_a_push_that_deletes_a_rule_retires_it_as_the_deploy_does()
         dry.document.to_compact(),
         dry.stderr
     );
-    let plan = planned(&dry);
-    assert_eq!(
-        plan,
-        BTreeSet::from([(GONE.to_owned(), "delete".to_owned(), true)]),
-        "{}",
-        dry.document.to_compact()
-    );
+    assert_eq!(dry.document.get("changes"), None, "{}", dry.stderr);
     assert_eq!(files_of(ws.path()), before);
     let seen = deploy(
         real.path(),
@@ -452,27 +448,24 @@ fn a_prune_dry_run_of_a_push_that_deletes_a_rule_retires_it_as_the_deploy_does()
         },
         &push(real.path()),
     );
-    assert_eq!(
-        seen,
-        [Seen {
-            rule_id: RECORDED.to_owned(),
-            operation: "delete".to_owned(),
-        }]
-    );
-    assert_eq!(sent_as_planned(&seen), plan);
+    assert_eq!(seen, []);
+    assert_eq!(left_to_the_cleanup(real.path()), RECORDED);
 }
 
-/// B1, without `--prune`: what the push would retire is listed under
-/// `retirable`, from the folded shard, and nothing is planned.
+/// Without `--prune` too the copy is the cleanup's: nothing is listed under
+/// `retirable`, and the fold leaves the binding in the record.
 #[test]
-fn an_all_dry_run_without_prune_lists_what_the_fold_binds_as_retirable() {
+fn an_all_dry_run_without_prune_lists_nothing_production_never_had_as_retirable() {
     let forge = tempfile::tempdir().unwrap();
     let states = merged(forge.path());
     let ws = orphaned();
+    let mut env = push(ws.path());
+    // The fold's events are at info: a debug run writes them.
+    env.push(("OPENTIDE_DEBUG".to_owned(), "1".to_owned()));
     let dry = dry_run(
         ws.path(),
         &["--strategy", "RELEASE", "--all", "--change-states", &states],
-        &push(ws.path()),
+        &env,
     );
     assert_eq!(
         dry.exit_code,
@@ -481,18 +474,8 @@ fn an_all_dry_run_without_prune_lists_what_the_fold_binds_as_retirable() {
         dry.document.to_compact(),
         dry.stderr
     );
-    let retirable = dry
-        .document
-        .get("retirable")
-        .and_then(Json::as_array)
-        .unwrap();
-    assert_eq!(retirable.len(), 1, "{}", dry.document.to_compact());
-    assert_eq!(
-        retirable[0].get("uuid").and_then(Json::as_str),
-        Some(GONE),
-        "{}",
-        dry.document.to_compact()
-    );
+    assert_eq!(dry.document.get("retirable"), None, "{}", dry.stderr);
+    assert!(!dry.stderr.contains("inflight_would"), "{}", dry.stderr);
     assert_eq!(
         planned(&dry),
         BTreeSet::from([(KEPT.to_owned(), "update".to_owned(), false)])
@@ -689,6 +672,11 @@ fn the_dry_runs_log_says_what_the_fold_would_do() {
     let forge = tempfile::tempdir().unwrap();
     let states = merged(forge.path());
     let ws = orphaned();
+    write(
+        ws.path(),
+        "objects/rules/gone.yaml",
+        &sysdig_rule(GONE, "PRODUCTION"),
+    );
     let mut env = push(ws.path());
     // The fold's events are at info: a debug run writes them.
     env.push(("OPENTIDE_DEBUG".to_owned(), "1".to_owned()));
@@ -702,14 +690,13 @@ fn the_dry_runs_log_says_what_the_fold_would_do() {
     assert!(!dry.stderr.contains("inflight_folded"), "{}", dry.stderr);
 }
 
-/// S2: the fold reads the workspace before the promotion, as the deploy
-/// folds before it promotes. A merged pull request's record holds the derived
-/// address of a `STAGING` rule on Sentinel's `lab` (its uuid): unpromoted,
-/// production does not deploy that address, so the fold leaves it to the
-/// staging cleanup as a duplicate. Folded over the promoted workspace, the
-/// rule would be production's and the address dropped.
+/// #4643: a merged pull request's record holds the derived address of a
+/// `STAGING` rule on Sentinel's `lab` (its uuid). The fold reads the workspace
+/// before the promotion, and the address is production's all the same: this
+/// push promotes the rule and deploys it there, and should the push fail, the
+/// staging cleanup must not take the merged rule for a leftover.
 #[test]
-fn a_promoting_push_dry_run_folds_the_workspace_as_it_was_before_the_promotion() {
+fn a_promoting_push_dry_run_folds_a_rule_it_promotes_as_production_s() {
     let forge = tempfile::tempdir().unwrap();
     let states = merged(forge.path());
     let ws = tempfile::tempdir().unwrap();
@@ -753,13 +740,11 @@ fn a_promoting_push_dry_run_folds_the_workspace_as_it_was_before_the_promotion()
         dry.document.to_compact(),
         dry.stderr
     );
-    let duplicate: Vec<&str> = dry
-        .stderr
-        .lines()
-        .filter(|line| line.contains("inflight_would_duplicate"))
-        .collect();
-    assert_eq!(duplicate.len(), 1, "{}", dry.stderr);
-    assert!(duplicate[0].contains(KEPT), "{}", dry.stderr);
+    assert!(
+        !dry.stderr.contains("inflight_would_duplicate"),
+        "{}",
+        dry.stderr
+    );
     let folded: Vec<&str> = dry
         .stderr
         .lines()
@@ -767,7 +752,7 @@ fn a_promoting_push_dry_run_folds_the_workspace_as_it_was_before_the_promotion()
         .collect();
     assert_eq!(folded.len(), 1, "{}", dry.stderr);
     assert!(
-        folded[0].contains("\"outcome\":\"duplicate\""),
+        folded[0].contains("\"outcome\":\"dropped\""),
         "{}",
         dry.stderr
     );

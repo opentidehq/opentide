@@ -110,6 +110,126 @@ mod lint {
         );
     }
 
+    /// A workspace whose `paths.toml` sets `paths`, under `[paths.objects]`.
+    fn moved(paths: &str, files: &[(&str, String)]) -> (Arc<MemoryFs>, Workspace) {
+        let fs = Arc::new(MemoryFs::new());
+        fs.write(
+            format!("{ROOT}/.opentide/configurations/paths.toml"),
+            format!("[paths.objects]\n{paths}").into_bytes(),
+        );
+        fs.write(
+            format!("{ROOT}/.opentide/configurations/lint.toml"),
+            b"[filenames.rules]\nstyle = \"name\"\n".to_vec(),
+        );
+        for (path, text) in files {
+            fs.write(format!("{ROOT}/{path}"), text.clone().into_bytes());
+        }
+        let workspace = Workspace::open(
+            Arc::clone(&fs) as Arc<dyn FileSystem>,
+            opentide_workspace::Options {
+                roots: RootOptions {
+                    repo: Some(ROOT.into()),
+                    cwd: ROOT.into(),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap();
+        (fs, workspace)
+    }
+
+    /// #4650: `lint` read `objects/rules` whatever `paths.toml` said, and
+    /// passed a catalogue it had not read.
+    #[test]
+    fn the_object_folders_are_the_ones_paths_toml_sets() {
+        let (fs, workspace) = moved(
+            "rule = \"detections/rules\"\n",
+            &[
+                ("detections/rules/other.yaml", rule(U1, "Some rule")),
+                ("detections/rules/team/deep.yaml", rule(U1, "Deep")),
+                ("objects/rules/ignored.yaml", rule(U1, "Not read")),
+            ],
+        );
+        let path = Path::new(ROOT).join("detections/rules/other.yaml");
+        let mismatch = ("filename_mismatch", "detections/rules/other.yaml");
+        let nested = ("nested_object_file", "detections/rules/team/deep.yaml");
+
+        let report = workspace.lint(None, &options());
+        assert_eq!(codes(&report), [mismatch, nested]);
+        // The folder is still the rules', so `[filenames.rules]` applies.
+        assert_eq!(
+            entry(&report.findings[0])["expected"],
+            "detections/rules/Some rule.yaml"
+        );
+        assert!(
+            entry(&report.findings[1])["message"]
+                .as_str()
+                .unwrap()
+                .contains("is in a subfolder of detections/rules and"),
+        );
+        let one = LintOptions {
+            files: vec!["detections/rules/other.yaml".into()],
+            ..options()
+        };
+        assert_eq!(codes(&workspace.lint(None, &one)), [mismatch]);
+        let elsewhere = LintOptions {
+            files: vec!["objects/rules/ignored.yaml".into()],
+            ..options()
+        };
+        assert_eq!(
+            workspace.lint(None, &elsewhere).message,
+            "No object file directly in objects/threats, objects/objectives, detections/rules \
+             matched: objects/rules/ignored.yaml"
+        );
+        // The editor's.
+        assert!(workspace.is_lint_candidate(&path));
+        assert!(!workspace.is_lint_candidate(&Path::new(ROOT).join("objects/rules/ignored.yaml")));
+        let edited = workspace.editor_lint(Some(std::slice::from_ref(&path)));
+        assert_eq!(
+            edited.iter().map(LintFinding::code).collect::<Vec<_>>(),
+            ["filename_mismatch"]
+        );
+
+        let fixed = workspace.lint(
+            Some(fs.as_ref()),
+            &LintOptions {
+                fix: true,
+                ..options()
+            },
+        );
+        assert_eq!(fixed.fixed, 1);
+        assert!(fs.read(&path).is_err());
+        assert!(
+            fs.read(&path.with_file_name("Some rule.yaml")).is_ok(),
+            "renamed in its folder"
+        );
+    }
+
+    /// An object folder inside another holds objects of its own, not nested
+    /// files of the outer one; a folder two kinds share is read once.
+    #[test]
+    fn an_object_folder_inside_another_is_its_own() {
+        let (_, workspace) = moved(
+            "threat = \"catalogue\"\nobjective = \"catalogue\"\nrule = \"catalogue/rules\"\n",
+            &[
+                ("catalogue/rules/Some rule.yaml", rule(U1, "Some rule")),
+                ("catalogue/rules/team/deep.yaml", rule(U1, "Deep")),
+            ],
+        );
+        let report = workspace.lint(None, &options());
+        assert_eq!(
+            codes(&report),
+            [("nested_object_file", "catalogue/rules/team/deep.yaml")]
+        );
+        assert!(
+            entry(&report.findings[0])["message"]
+                .as_str()
+                .unwrap()
+                .contains("is in a subfolder of catalogue/rules and"),
+        );
+        assert_eq!(report.summary.unwrap().files, 1);
+    }
+
     #[test]
     fn a_file_name_that_is_not_the_slug_is_a_warning_with_a_rename_step() {
         let fs = workspace();
@@ -580,7 +700,7 @@ mod lint {
         let reporters = [
             (codes::PARSE, LintCheck::Filenames),
             (codes::NAME, LintCheck::Filenames),
-            (codes::FILENAME, LintCheck::Filenames),
+            ("filename_mismatch", LintCheck::Filenames),
             (codes::FILENAME_PATTERN, LintCheck::Filenames),
             (codes::NESTED, LintCheck::Filenames),
             (codes::METADATA, LintCheck::Metadata),

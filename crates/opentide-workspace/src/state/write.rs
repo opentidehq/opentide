@@ -2224,6 +2224,7 @@ mod inflight_tests {
                 release_in_org: &|_, _| Ok(true),
                 tip_deploys: &|_, _, _| Ok(false),
                 tip_targets: &|_, _| Ok(true),
+                tip_has: &|_, _| Ok(true),
                 tip_derives: &|_, _, _| Ok(false),
                 owned_elsewhere: &|_, _, _| Ok(false),
             };
@@ -2288,6 +2289,7 @@ mod inflight_tests {
                 // The rule, under the shard's name: not as 43's.
                 tip_deploys: &|_, _, copy| Ok(copy == TipCopy::Any),
                 tip_targets: &|_, _| Ok(true),
+                tip_has: &|_, _| Ok(true),
                 tip_derives: &|_, _, _| Ok(false),
                 owned_elsewhere: &|_, _, _| Ok(false),
             };
