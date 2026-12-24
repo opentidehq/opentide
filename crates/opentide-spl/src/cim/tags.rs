@@ -515,7 +515,8 @@ fn where_names(source: &str, start: usize, end: usize) -> Vec<(usize, usize)> {
 
 /// The fields after `by` in a `stats`-family stage.
 fn by_names(source: &str, start: usize, end: usize) -> Vec<(usize, usize)> {
-    let bytes = source.as_bytes();
+    // Cut at the stage's end: nothing past it is read.
+    let bytes = &source.as_bytes()[..end];
     let mut out = Vec::new();
     let word = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-' | b'*' | b':');
     let mut i = start;
@@ -544,7 +545,7 @@ fn by_names(source: &str, start: usize, end: usize) -> Vec<(usize, usize)> {
         }
         let next = skip_ws_and_comments(source, i, end);
         // `limit=10` and the like: an option, and its value is not a name.
-        if bytes.get(next) == Some(&b'=') && next < end {
+        if bytes.get(next) == Some(&b'=') {
             i = next + 1;
             while i < end && word(bytes[i]) {
                 i += 1;
