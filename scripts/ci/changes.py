@@ -305,8 +305,8 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
     ),
     # xtask's tests that read files of the tree xtask is not built from (WIRING_TESTS), when xtask
     # is not affected itself: every crate's Rust (`unsafe_listing`, `engine_vocabulary`,
-    # `folder_listings`, `lint_policy`, `masking`; xtask does not depend on opentide-fuzz-engine, say), and the
-    # places each query language must be in, outside a crate (`language_wiring`).
+    # `folder_listings`, `lint_policy`, `masking`; xtask does not depend on opentide-fuzz-engine,
+    # say), and the places each query language must be in, outside a crate (`language_wiring`).
     "wiring": (
         "*.rs",
         "scripts/engine/wasm-smoke.mjs",
