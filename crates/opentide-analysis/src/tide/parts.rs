@@ -103,6 +103,9 @@ impl Builder {
     /// field `path`'s (`synthetic` for text deploy writes). Merges with the
     /// part before it when that is the same field. An empty `s` adds no part.
     ///
+    /// Proved: the text is the one before it and `s`, and with one entry per
+    /// byte of `s` the map is the one before it and `map`.
+    ///
     /// `map` has one entry per byte of `s`; a shorter one is filled up with its
     /// last entry (the previous text's, if it is empty), a longer one is cut.
     #[must_use]
@@ -110,7 +113,12 @@ impl Builder {
         clippy::too_many_lines,
         reason = "the proof that the parts stay in order and cover the text is most of it"
     )]
-    #[verus_spec(r => ensures r.map_view().len() == self.map_view().len() + encode_utf8(s@).len())]
+    #[verus_spec(r =>
+        ensures
+            r.map_view().len() == self.map_view().len() + encode_utf8(s@).len(),
+            r.text_view() == self.text_view() + s@,
+            map@.len() == encode_utf8(s@).len() ==> r.map_view() == self.map_view() + map@,
+    )]
     pub fn push(self, s: &str, map: &[usize], path: &[String], synthetic: bool) -> Self {
         proof! {
             use_type_invariant(&self);
@@ -150,16 +158,28 @@ impl Builder {
         };
         all.reserve(n);
         let mut k: usize = 0;
+        proof_decl! { let ghost map0 = all@; }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 k <= n,
+                map0.len() == start,
                 all@.len() == start + k,
+                all@.take(start as int) == map0,
+                forall|j: int| 0 <= j < k && j < map@.len() ==> all@[start + j] == #[trigger] map@[j],
             decreases n - k,
         ))]
         while k < n {
             let v = if k < map.len() { map[k] } else { fill };
             all.push(v);
             k += 1;
+            proof! {
+                assert(all@.take(start as int) =~= map0);
+            }
+        }
+        proof! {
+            if map@.len() == n {
+                assert(all@ =~= map0 + map@);
+            }
         }
         if n == 0 {
             proof! {
@@ -510,6 +530,11 @@ impl Builder {
     /// The text's UTF-8 length, which is also the map's.
     pub closed spec fn text_len(self) -> nat {
         encode_utf8(self.text@).len()
+    }
+
+    /// The text's view.
+    pub closed spec fn text_view(self) -> Seq<char> {
+        self.text@
     }
 
     /// The map's view.
