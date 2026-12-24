@@ -802,7 +802,6 @@ baseline = [
   "crates/opentide-parse/src/debug.rs",
   "crates/opentide-parse/src/lib.rs",
   "crates/opentide-parse/src/memo.rs",
-  "crates/opentide-parse/src/parser.rs",
   "crates/opentide-schema/src/configuration/backtest.rs",
   "crates/opentide-schema/src/configuration/bundled.rs",
   "crates/opentide-schema/src/configuration/checks.rs",
