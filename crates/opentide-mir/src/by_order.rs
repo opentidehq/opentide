@@ -108,7 +108,7 @@ proof fn lemma_place_of(f: World, order: Seq<means::OrderKey>, s: Sees)
     ensures
         all_give(*w, at, of_terms(order_terms(order_of(*order))), order@.len(), to_values(r)),
         r matches Ok(r) ==> r@.len() == order@.len(),
-    decreases w.left, *order,
+    decreases w.left, *order, 0nat,
 )]
 fn order_values(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Vec<Value>, Ended> {
     let mut out: Vec<Value> = Vec::with_capacity(order.len());
@@ -158,6 +158,39 @@ fn order_values(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Ve
     Ok(out)
 }
 
+verus! {
+
+/// The values of an order's terms are a place in it.
+#[verifier::spinoff_prover]
+proof fn lemma_place_by(w: Here, at: Scope, order: Vec<OrderKey>, r: Result<Vec<Value>, Ended>)
+    requires
+        all_give(w, at, of_terms(order_terms(order_of(order))), order@.len(), to_values(r)),
+    ensures
+        forall|f: World, s: Sees|
+            is_here(w, at, f, s) ==> agrees(
+                w,
+                to_place(r),
+                #[trigger] place_of(by(f, order_of(order)), s),
+            ),
+{
+    let terms = order_terms(order_of(order));
+    let given = to_values(r);
+    let place = to_place(r);
+    assert forall|f: World, s: Sees| is_here(w, at, f, s) implies agrees(
+        w,
+        place,
+        #[trigger] place_of(by(f, order_of(order)), s),
+    ) by {
+        let found = each(order@.len(), of_terms(terms)(f, s));
+        assert(agrees(w, given, found));
+        lemma_place_of(f, order_of(order), s);
+        assert(of_terms(terms)(f, s) == nth_term(f, terms, s));
+        assert(order_of(order).len() == order@.len());
+    }
+}
+
+} // verus!
+
 /// The place of what is read here, by an order's keys.
 #[verus_spec(r =>
     ensures
@@ -171,20 +204,7 @@ fn order_values(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Ve
 )]
 fn place_by(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Vec<Value>, Ended> {
     let r = order_values(w, order, at);
-    proof! {
-        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
-            *w,
-            to_place(r),
-            #[trigger] place_of(by(f, order_of(*order)), s),
-        ) by {
-            lemma_place_of(f, order_of(*order), s);
-            assert(agrees(
-                *w,
-                to_values(r),
-                each(order@.len(), of_terms(order_terms(order_of(*order)))(f, s)),
-            ));
-        }
-    }
+    proof! { lemma_place_by(*w, at, *order, r); }
     r
 }
 
@@ -201,7 +221,7 @@ fn place_by(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Vec<Va
             #[trigger] place_of(ordering(f, ordering_of(*order)), s),
         ),
         r matches Ok(r) ==> r@.len() == ways@.len(),
-    decreases w.left, *order,
+    decreases w.left, *order, 0nat,
 )]
 pub(crate) fn place(
     w: &Here<'_>,

@@ -67,6 +67,7 @@ use crate::view::{
     chosen, columns_of, module_of, named, named_plans_of, names_of, plan_of, plans_of,
     predicate_of, reach_of, renames_of, rows_of, span_of, term_of, terms_of,
 };
+use crate::window::window;
 
 verus! {
 
@@ -163,6 +164,7 @@ pub(crate) fn table(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, 
         Plan::Hop { .. } => hop(w, p, at),
         Plan::Write { .. } => written(w, p, at),
         Plan::Group { .. } => group(w, p, at),
+        Plan::Window { .. } => window(w, p, at),
         _ => Err(Ended::Lacks(Lacks::Module)),
     }
 }
