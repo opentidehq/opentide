@@ -930,14 +930,14 @@ fn listed_ids(body: &Json) -> Option<(Vec<String>, Option<i64>)> {
     Some((ids, total))
 }
 
-/// Whether the listing ends with a page of *taken* ids, *read* ids read in
-/// all: `Some(true)` it ends, `Some(false)` it goes on, `None` it cannot be
-/// read to its end (a short page, or an empty one, before the *total* the
-/// tenant reports). The listing ends on the total, never on a short page
+/// Whether the listing ends with a page of *taken* ids, *census* the ids read
+/// in all: `Some(true)` it ends, `Some(false)` it goes on, `None` it cannot be
+/// read to its end (a short page, or an empty one, before the largest total
+/// the tenant reported). The listing ends on the total, never on a short page
 /// alone (crowdstrike-1.0, Paging): a `limit` the tenant capped silently
 /// would otherwise read as the whole listing.
-fn listing_ends(taken: usize, read: usize, total: u64) -> Option<bool> {
-    if u64::try_from(read).is_ok_and(|read| read >= total) {
+fn listing_ends(taken: usize, census: &crate::paging::Census) -> Option<bool> {
+    if census.whole() {
         Some(true)
     } else if taken < LIST_PAGE {
         None
@@ -1125,9 +1125,10 @@ impl<'a> Session<'a> {
     /// descriptions end with (#4233): the rule ids are paged
     /// (`GET queries/rules/v1?limit=100&offset=<n>`, no filter), `n` the ids
     /// read so far, and each page's rules are read
-    /// (`GET entities/rules/v1?ids=…`). The listing ends when the ids read
-    /// reach `meta.pagination.total`, never on a short page alone. Nothing
-    /// is written.
+    /// (`GET entities/rules/v1?ids=…`). The listing ends when the distinct ids
+    /// read reach the largest `meta.pagination.total` a page gave
+    /// ([`crate::paging::Census`]), never on a short page alone. Nothing is
+    /// written.
     ///
     /// # Errors
     ///
@@ -1138,7 +1139,9 @@ impl<'a> Session<'a> {
     /// `meta.pagination.total`, or a negative one.
     pub async fn list_marked(&self) -> Result<Vec<Marked>, ConnectorError> {
         let tenant = &self.cx.tenant.label.tenant;
+        // The rows read, repeated ones too: the offset of the next page.
         let mut read = 0_usize;
+        let mut census = crate::paging::Census::new();
         let mut marked: Vec<Marked> = Vec::new();
         let mut pages = crate::paging::Pages::new(LIST_PAGE_CAP);
         while pages.take() {
@@ -1163,17 +1166,29 @@ impl<'a> Session<'a> {
                     Some(answer.text()),
                 ));
             };
-            let ends = listing_ends(ids.len(), read, total).ok_or_else(|| {
+            census = census.total(total);
+            let taken = ids.len();
+            let mut unread = Vec::with_capacity(taken);
+            for id in ids {
+                let (counted, fresh) = census.item(Some(id.clone()));
+                census = counted;
+                if fresh {
+                    unread.push(id);
+                }
+            }
+            let ends = listing_ends(taken, &census).ok_or_else(|| {
                 refused(
                     self.cx,
                     Some(answer.status),
                     format!(
-                        "The listing of the correlation rule ids of tenant {tenant} ended at {read} of {total} ids"
+                        "The listing of the correlation rule ids of tenant {tenant} ended at {} of {} ids",
+                        census.held(),
+                        census.expected()
                     ),
                     Some(answer.text()),
                 )
             })?;
-            for batch in batches(&ids) {
+            for batch in batches(&unread) {
                 let query = batch
                     .iter()
                     .fold(
@@ -2473,14 +2488,21 @@ mod tests {
     /// The listing ends on the total, never on a short page alone.
     #[test]
     fn a_listing_ends_on_the_total_never_on_a_short_page_alone() {
-        assert_eq!(listing_ends(100, 100, 101), Some(false));
-        assert_eq!(listing_ends(100, 100, 100), Some(true));
-        assert_eq!(listing_ends(100, 200, 199), Some(true));
-        assert_eq!(listing_ends(2, 102, 102), Some(true));
-        assert_eq!(listing_ends(2, 102, 103), None);
-        assert_eq!(listing_ends(99, 99, 100), None);
-        assert_eq!(listing_ends(0, 0, 0), Some(true));
-        assert_eq!(listing_ends(0, 0, 1), None);
+        let ends = |taken: usize, read: usize, total: u64| {
+            let mut census = crate::paging::Census::new().total(total);
+            for id in 0..read {
+                census = census.item(Some(format!("rule-{id}"))).0;
+            }
+            listing_ends(taken, &census)
+        };
+        assert_eq!(ends(100, 100, 101), Some(false));
+        assert_eq!(ends(100, 100, 100), Some(true));
+        assert_eq!(ends(100, 200, 199), Some(true));
+        assert_eq!(ends(2, 102, 102), Some(true));
+        assert_eq!(ends(2, 102, 103), None);
+        assert_eq!(ends(99, 99, 100), None);
+        assert_eq!(ends(0, 0, 0), Some(true));
+        assert_eq!(ends(0, 0, 1), None);
     }
 
     /// The reads take at most 100 ids: 101 are a batch of 100 and one.
