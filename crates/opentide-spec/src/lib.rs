@@ -18,6 +18,9 @@
 //! `chars_within` the chars a byte offset covers; the lemmas tie a text's
 //! UTF-8 bytes (`vstd::utf8::encode_utf8`) to its chars.
 
+// `Arc`'s allocator parameter, which `std_specs` must name; a proof run's compiler only.
+#![cfg_attr(verus_keep_ghost, feature(allocator_ext))]
+
 pub mod std_specs;
 mod work;
 pub use work::*;

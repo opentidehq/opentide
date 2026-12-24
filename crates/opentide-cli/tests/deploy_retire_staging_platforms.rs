@@ -2606,10 +2606,10 @@ fn carbon_black_reads_past_a_report_that_is_not_found() {
     assert_eq!(org.calls(), calls);
 }
 
-/// Two reports holding the IOC fail the copy, naming both: neither is
-/// deleted.
+/// Two reports hold the IOC alone, as a rename that was cut off leaves them:
+/// both are the change's, and both are deleted (#4856).
 #[test]
-fn carbon_black_keeps_a_copy_two_reports_hold() {
+fn carbon_black_deletes_both_reports_that_hold_the_copy() {
     let org = carbon_black(
         cbc_watchlist(&[CBC_OTHER_REPORT, CBC_COPY]),
         vec![
@@ -2619,9 +2619,11 @@ fn carbon_black_keeps_a_copy_two_reports_hold() {
         ResponseTemplate::new(204),
     );
     let (report, record, _ws) = retire_carbon_black(&org, UUID);
-    assert_kept(&report, &record, CBC_OTHER_REPORT);
-    assert_kept(&report, &record, CBC_COPY);
-    assert_eq!(org.calls(), cbc_reads());
+    assert_deleted(&report, UUID, &record);
+    let mut calls = cbc_reads();
+    calls.push(cbc_call("DELETE", CBC_OTHER_REPORT));
+    calls.push(cbc_call("DELETE", CBC_COPY));
+    assert_eq!(org.calls(), calls);
 }
 
 /// A `404` that is not the report's own not-found (plain text, or JSON that

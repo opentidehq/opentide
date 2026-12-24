@@ -2076,6 +2076,22 @@ class ReleaseWorkflowTest(unittest.TestCase):
             npm.index("- name: next never moves backwards"), npm.index("- name: publish")
         )
 
+    def test_after_the_guard_only_the_built_commit_is_read_and_released(self) -> None:
+        # With release_branch the run's own commit is development's, not the release's.
+        jobs = workflow_jobs()
+        for name, job in jobs.items():
+            if name == "guard":
+                continue
+            self.assertNotIn("GITHUB_SHA", job, name)
+            self.assertNotIn("github.sha", job, name)
+            # verify-assets runs development's checks, for a resumed tag too;
+            # retired-crates releases nothing.
+            if name in {"verify-assets", "retired-crates"}:
+                continue
+            checkouts = job.count("uses: actions/checkout@")
+            self.assertEqual(job.count("ref: ${{ needs.guard.outputs.revision }}"), checkouts, name)
+        self.assertIn('--target "${REVISION}"', jobs["release"])
+
     @unittest.skipUnless(shutil.which("bash") and shutil.which("git"), "bash and git")
     def test_a_release_branch_is_the_patch_of_the_tag_it_was_cut_from(self) -> None:
         script = step_script("guard", "What this run releases")
@@ -2109,6 +2125,12 @@ class ReleaseWorkflowTest(unittest.TestCase):
             git("branch", "before")
             git("commit", "-q", "--allow-empty", "-m", "1.5.0")
             git("tag", "v1.5.0")
+            workflows = repo / ".github" / "workflows"
+            workflows.mkdir(parents=True)
+            (workflows / "ci.yml").write_text("on: push\n")
+            git("add", ".")
+            git("commit", "-q", "-m", "a fix")
+            git("branch", "development")
 
             def run(branch: str, **env: str) -> tuple[int, str, str]:
                 output = Path(folder) / "output"
@@ -2126,6 +2148,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
                         "NOTES": "1.5.1",
                         "GITHUB_REF": "refs/heads/development",
                         "GITHUB_REF_NAME": "development",
+                        "GITHUB_SHA": "development",
                         "GITHUB_REPOSITORY": "opentidehq/opentide",
                         "GITHUB_OUTPUT": str(output),
                         "GITHUB_STEP_SUMMARY": os.devnull,
@@ -2158,6 +2181,12 @@ class ReleaseWorkflowTest(unittest.TestCase):
                 code, said, outputs = run(branch, **env)
                 self.assertEqual((code, outputs), (1, ""), (branch, env, said))
                 self.assertIn(why, said)
+            # A workflow that development has otherwise: GitHub would refuse the release.
+            (workflows / "ci.yml").write_text("on: pull_request\n")
+            git("commit", "-q", "-a", "-m", "another workflow")
+            code, said, outputs = run("release/1.5.1")
+            self.assertEqual((code, outputs), (1, ""), said)
+            self.assertIn("workflows differs from development's", said)
             git("checkout", "-q", "before")
             code, said, _ = run("release/1.5.1")
             self.assertEqual(code, 1, said)

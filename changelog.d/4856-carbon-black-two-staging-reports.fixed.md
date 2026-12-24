@@ -1,0 +1,1 @@
+- **`opentide deploy retire-staging` deletes every Carbon Black Cloud report of the rule** ([#4856](https://github.com/opentidehq/opentide/issues/4856)). A staging job cut off while it renamed a rule left two reports, and the cleanup failed on them every time, so both kept alerting after the pull request closed.

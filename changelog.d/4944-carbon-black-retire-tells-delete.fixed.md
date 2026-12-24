@@ -1,0 +1,1 @@
+- **Carbon Black Cloud: `opentide deploy retire-staging` says which report it deleted** ([#4944](https://github.com/opentidehq/opentide/issues/4944)) when it also leaves one, which holds the rule's IOC among others.
