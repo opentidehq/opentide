@@ -16,6 +16,8 @@ const OTHERS: &[(&str, &[&str])] = &[
             "<=",
             ">",
             ">=",
+            "bare field beside an event variable",
+            "enum order",
             "nocase",
             "/regex/",
             "in %list",
@@ -57,6 +59,10 @@ const OTHERS: &[(&str, &[&str])] = &[
             "stage",
             "cross join",
         ],
+    ),
+    (
+        "setup",
+        &["graph_exclude", "graph_append", "graph_override"],
     ),
     ("option", &["allow_zero_values", "suppression_window"]),
 ];

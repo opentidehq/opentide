@@ -12,25 +12,25 @@ language = "yaral"
 
 [[answer]]
 to = "letter case"
-says = "A rule compares text with its letter case. `nocase` ignores case in a string or regular expression comparison and not in an enum comparison. Keywords ignore case. A map key is read as written. Which case folding `nocase` uses is open. Whether Search compares case-sensitively depends on a setting of the screen, so its comparisons are open."
+says = "A rule compares text with its letter case. `nocase` ignores case in a string or regular expression comparison and not in an enum comparison. Keywords ignore case. A map key is read as written. Which case folding `nocase` uses is open, except beside a text that both fold alike. Search ignores case by default, and a setting of the screen changes it, so its comparisons of text, the text variables of `match` and those that join events are open; an outcome variable keeps its case."
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions; https://docs.cloud.google.com/chronicle/docs/detection/yara-l-issues"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions; https://docs.cloud.google.com/chronicle/docs/investigation/search-joins"
 
 [[answer]]
 to = "missing"
-says = "An absent field reads as the zero value of its type: \"\" for text, 0 for a number, false for a boolean, and the first value of an enum. A test therefore never sees a missing value, so `and`, `or` and `not` are two-valued. A rule drops a detection whose match variable has a zero value, unless `allow_zero_values` is on or the variable is assigned from a function; Search does not."
+says = "An absent field reads as the zero value of its type: \"\" for text, 0 for a number, false for a boolean, and the value numbered 0 of an enum. An entity's type is the one enum whose page lists no such value: an absent one stays missing, which is none of the listed values. A test therefore never sees a missing value, so `and`, `or` and `not` are two-valued. A rule drops a detection whose match variable has a zero value, unless `allow_zero_values` is on or the variable is assigned from a function; Search does not."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax; https://docs.cloud.google.com/chronicle/docs/detection/yara-l-best-practices"
 
 [[answer]]
 to = "lists"
-says = "A repeated field gives one copy of the event for each element, and every test that does not say `any` or `all` must hold on the same copy. A nested repeated field unnests level by level. `any` and `all` test the list of the original event. `[n]` reads one element and gives the zero value out of bounds. What `any` or `all` give on an empty list is open, and so is whether an event with no element is kept when the field is unnested."
+says = "A repeated field gives one copy of the event for each element, and every test that does not say `any` or `all` must hold on the same copy. A nested repeated field unnests level by level. `any` and `all` test the list of the original event. `[n]` reads one element and gives the zero value out of bounds. An event with no element keeps one copy, in which the field has its zero value. What `any` or `all` give on an empty list is open."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields; https://docs.cloud.google.com/chronicle/docs/detection/yara-l-issues"
 
 [[answer]]
 to = "conversion"
-says = "Fields have the types of the UDM schema. An enum compares by its name. `timestamp.seconds` is a number of seconds. The `cast` functions convert, and each failed conversion gives the zero value of the result."
+says = "Fields have the types of the UDM schema. An enum compares by its value; what is before or after one goes by numbers the catalogue does not have, and is a box. `timestamp.seconds` is a number of seconds. The `cast` functions convert, and each failed conversion gives the zero value of the result."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions; https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
 
@@ -42,9 +42,9 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax"
 
 [[answer]]
 to = "limits"
-says = "`array` and `array_distinct` keep 25 elements picked at random in a rule or dashboard and 1,000 in Search, after removing repeats. A rule keeps at most 10,000 detections a day for each rule version, which limits alerts and not rows, and is not in the module."
+says = "`array` and `array_distinct` keep 25 elements picked at random in a rule or dashboard and 1,000 in Search, after removing repeats. A rule keeps at most 10,000 detections a day for each rule version, which limits alerts and not rows, and is not in the module. Neither is what the caller of a search asks for: the rows shown (30,000 events, up to 1,000,000, by a setting), and 10,000 or 100,000 statistical results by the method that is called."
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax; https://docs.cloud.google.com/chronicle/docs/detection/detection-limits"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax; https://docs.cloud.google.com/chronicle/docs/detection/detection-limits; https://docs.cloud.google.com/chronicle/docs/investigation/udm-search; https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search"
 
 [[answer]]
 to = "time"
@@ -54,9 +54,9 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic; h
 
 [[answer]]
 to = "empty input"
-says = "A rule with a `match` section gives a row only for a group of events. A rule without one gives a row for each event that meets the condition. An event variable that the condition says may be absent is bounded by another that must be there."
+says = "A rule with a `match` section gives a row only for a group of events. A rule without one gives a row for each event that meets the condition. An event variable that the condition says may be absent is bounded by another that must be there, or by the other side of an `or`. A tumbling window is also evaluated where it has no event, for a match value the engine knows from other windows: a condition that may hold there is above a box that adds those rows. Without a condition such rows are not in the module."
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax; https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-or; https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic"
 
 [[answer]]
 to = "words"
@@ -81,20 +81,32 @@ name = "search_case"
 reason = "Search compares case-insensitively by default on one page and case-sensitively on another, and a setting of the screen changes it."
 
 [[open]]
-name = "enum_zero"
-reason = "The zero value of an enum is its first value, and no page says it for an enum that has no unspecified or unknown value."
-
-[[open]]
 name = "uncatalogued_type"
 reason = "The catalogue of UDM fields does not have this field, so its zero value is not known."
 
 [[open]]
-name = "empty_repeated"
-reason = "No page says whether an event with no element in a repeated field stays when the field is unnested."
-
-[[open]]
 name = "empty_list"
 reason = "No page says what `any` and `all` give on a repeated field with no element."
+
+[[open]]
+name = "absent_values"
+reason = "One page says that a field of an event that is not there is its zero value, and another that a count of the values of such a row is 0."
+
+[[open]]
+name = "absent_shared"
+reason = "No page says whether `#x` counts a value that only some of the events that share the variable have."
+
+[[open]]
+name = "column_type"
+reason = "`in` tests a column of a data table for equality, or as networks or patterns where the table gives the column that type, which the query does not say."
+
+[[open]]
+name = "string_escape"
+reason = "The pages have five escapes, and use others in their examples: no page says whether the backslash of these is a part of the text."
+
+[[open]]
+name = "group_twice"
+reason = "No page says whether an event that has one value in two of the fields of `group` has it twice."
 
 [[open]]
 name = "empty_search"
@@ -144,12 +156,42 @@ reason = "Of two middle values `window.median` picks one, and the engine chooses
 name = "round_half"
 reason = "No page says which way `math.round` takes a half."
 
+[[open]]
+name = "round_digits"
+reason = "`math.round(1.2567, 2)` is 1.25 in the page's example, which cuts, and the text beside it says that it rounds."
+
+[[open]]
+name = "trimmed_space"
+reason = "The page says that the trim functions remove white space and the characters of the second argument, and no example has white space that the argument does not name."
+
+[[open]]
+name = "bad_time"
+reason = "No page says what `timestamp.as_unix_seconds` gives for a text that is not a time."
+
 # Operators.
 
 [[row]]
 of = "operator"
 names = ["=", "!=", "<", "<=", ">", ">="]
 code = "A test of the two sides; an absent field has its zero value by then."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
+
+# `>=` on an enum compares the numbers of its values (15000 to 15014 in the
+# page's example), which `data/catalogs/yaral/udm.toml` does not have.
+# The pages let a search leave the variable out, and do not say of which event
+# such a field is when another field has one.
+[[row]]
+of = "operator"
+names = ["bare field beside an event variable"]
+box = { why = "unsupported" }
+status = "open"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started"
+
+[[row]]
+of = "operator"
+names = ["enum order"]
+box = { why = "unsupported" }
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
 
@@ -170,9 +212,9 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
 [[row]]
 of = "operator"
 names = ["in %list", "in regex %list", "in cidr %list"]
-code = "A semi-join with the reference list, on equality, a pattern or a network."
+code = "A semi-join with the reference list, on equality, a pattern or a network. Of a data table's column without `regex` or `cidr`, which of them is open."
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/yara-l/reference-list-syntax; https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables; https://docs.cloud.google.com/chronicle/docs/yara-l/reference-list-syntax; https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
 
 [[row]]
 of = "operator"
@@ -233,7 +275,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
 [[row]]
 of = "operator"
 names = ["event absent"]
-code = "A left join, then a count of zero events."
+code = "A left join, then a count of zero events. Where `or` lets each event be absent, a full join on what they share."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
 
@@ -247,9 +289,9 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
 [[row]]
 of = "operator"
 names = ["any of [..]"]
-box = { why = "unsupported" }
-status = "open"
-source = "The parser reads it; no page read for this profile says what it means."
+code = "At least that many of the parts hold: `or` for `any`, `and` for `all`."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of"
 
 # Windows of `match`.
 
@@ -321,9 +363,9 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/options-syntax"
 [[row]]
 of = "section"
 names = ["export"]
-code = "A `write` to the table."
-status = "open"
-source = "No page read for this profile describes `export`; the parser reads `write_row` calls."
+code = "A `write` to the table, with the values it writes in columns of the table's names. That a row replaces the one with its key is not in the module."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables"
 
 [[row]]
 of = "section"
@@ -360,11 +402,25 @@ code = "Stages are named plans that later variables read; a cross join is a join
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral"
 
-# The graph operations of `setup` change the entities a rule reads, which is
-# not lowered.
 [[row]]
 of = "section"
 names = ["setup"]
+code = "What each operation does to the entity graph, below the variable that reads it."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables"
+
+[[row]]
+of = "setup"
+names = ["graph_exclude"]
+code = "An `anti` join of the graph with the table."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables"
+
+# Both put rows of the table into the graph, under the fields that the table's
+# own settings map its columns to, which the query does not have.
+[[row]]
+of = "setup"
+names = ["graph_append", "graph_override"]
 box = { why = "unsupported" }
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables"

@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use opentide_core::ByteSpan;
 use opentide_yaral::catalog::{TypeKind, Udm};
 
-use crate::form::{Choice, Constant, Plan, Predicate, Term, Unknown};
+use crate::form::{Constant, Plan, Predicate, Term};
 use crate::profile::Profile;
 use crate::words::{DropKeep, Maps, Truth};
 
@@ -35,10 +35,12 @@ pub(super) enum Zero {
     Int,
     Real,
     Bool,
-    /// The enum's first value, where it says it is unspecified or unknown.
-    Enum(String),
-    /// An enum whose first value does not say so.
-    EnumOpen,
+    /// An enum's first value, which says that it is unspecified or unknown. All
+    /// its values are here.
+    Enum(&'static [String]),
+    /// An enum none of whose values on the page has the number 0. The value
+    /// stays missing, which like that value is none of the listed ones.
+    EnumOpen(&'static [String]),
     /// A message, such as a whole `principal`: left as it is.
     Message,
     /// The catalogue does not have the field.
@@ -52,10 +54,9 @@ impl Zero {
             Self::Int => Term::constant(Constant::Int(0)),
             Self::Real => Term::constant(Constant::Real(0.0)),
             Self::Bool => Term::constant(Constant::Bool(false)),
-            Self::Enum(first) => Term::text(first),
-            Self::EnumOpen => Term::any(&profile.unknown("enum_zero")),
+            Self::Enum(names) => Term::text(names.first().map_or("", String::as_str)),
             Self::Open => Term::any(&profile.unknown("uncatalogued_type")),
-            Self::Message => return None,
+            Self::Message | Self::EnumOpen(_) => return None,
         })
     }
 }
@@ -166,9 +167,9 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
         Some(TypeKind::Scalar(_)) => Zero::Int,
         Some(TypeKind::Enum(_, values)) => match values.first() {
             Some(first) if first.contains("UNSPECIFIED") || first.contains("UNKNOWN") => {
-                Zero::Enum(first.clone())
+                Zero::Enum(values)
             }
-            _ => Zero::EnumOpen,
+            _ => Zero::EnumOpen(values),
         },
         Some(TypeKind::Message(_)) => Zero::Message,
         Some(TypeKind::Free) | None => Zero::Open,
@@ -286,6 +287,8 @@ type Level = (Vec<(String, Term)>, Vec<(String, String)>);
 /// The columns of one event variable, and how its source gets them.
 pub(super) struct Input {
     pub var: String,
+    /// What its columns are named by above a join. A bare field has no variable.
+    pub shown: String,
     pub source: Source,
     /// Where the query first names it.
     pub at: ByteSpan,
@@ -294,6 +297,8 @@ pub(super) struct Input {
     names: BTreeSet<String>,
     /// The paths the reference has to carry.
     pub table: BTreeSet<String>,
+    /// The columns with a zero value, and that value.
+    pub zeros: Vec<(String, Term)>,
 }
 
 /// The repeated levels of a path read under `any` or `all`.
@@ -308,11 +313,13 @@ impl Input {
     pub(super) fn new(var: &str, source: Source, at: ByteSpan) -> Self {
         Self {
             var: var.to_owned(),
+            shown: if var.is_empty() { "events" } else { var }.to_owned(),
             source,
             at,
             depths: vec![(Vec::new(), Vec::new())],
             names: BTreeSet::new(),
             table: BTreeSet::new(),
+            zeros: Vec::new(),
         }
     }
 
@@ -397,11 +404,49 @@ impl Input {
             path.zero.term(profile)
         };
         let value = match zero {
-            Some(zero) => call("coalesce", vec![value, zero]).at(at, &[]),
+            Some(zero) => {
+                self.zeros.push((name.clone(), zero.again()));
+                call("coalesce", vec![value, zero]).at(at, &[])
+            }
             None => value,
         };
         self.set(depth, &name, value);
         name
+    }
+
+    /// The column that has each value of several fields in a copy of the event
+    /// of its own: `group(principal.ip, target.ip)`.
+    pub(super) fn gathered(&mut self, profile: &Profile, of: &[Path], at: ByteSpan) -> String {
+        let lists = of
+            .iter()
+            .map(|path| {
+                let value = value_of(None, &path.steps, at);
+                let many = |s: &Step| matches!(s, Step::Field { repeated: true, .. });
+                if path.steps.iter().any(many) {
+                    return call("coalesce", vec![value, empty_list()]).at(at, &[]);
+                }
+                let value = match path.zero.term(profile) {
+                    Some(zero) => call("coalesce", vec![value, zero]).at(at, &[]),
+                    None => value,
+                };
+                call("list", vec![value]).at(at, &[])
+            })
+            .collect();
+        let shown: Vec<String> = of.iter().map(|path| written(&path.steps)).collect();
+        let shown = format!("group({})", shown.join(", "));
+        let (list, element) = (format!("$list.{shown}"), format!("$element.{shown}"));
+        let all = call("list_concat", lists).at(at, &[]);
+        let once = call("list_distinct", vec![all.again()]).at(at, &[]);
+        let all = Term::open(&profile.unknown("group_twice"), all, once).at(at, &[]);
+        self.set(0, &list, all);
+        self.unnest(0, &list, &element);
+        let value = Term::field(&element, None).at(at, &[]);
+        let zero = of.first().and_then(|path| path.zero.term(profile));
+        if let Some(zero) = zero {
+            self.zeros.push((element.clone(), zero.again()));
+            self.set(1, &element, call("coalesce", vec![value, zero]).at(at, &[]));
+        }
+        element
     }
 
     /// The lists and the value that `any` or `all` of a path looks at, over
@@ -426,6 +471,7 @@ impl Input {
             let list = if n == 0 {
                 let shown = written(part);
                 let value = call("coalesce", vec![value_of(None, part, at), empty_list()]);
+                self.zeros.push((shown.clone(), empty_list()));
                 self.set(0, &shown, value.at(at, &[]));
                 Term::field(&shown, None)
             } else {
@@ -456,7 +502,10 @@ impl Input {
     }
 
     /// The source with its zero values and its unnesting, over `from`.
-    pub(super) fn plan(&self, from: Plan, at: ByteSpan, empty: &Unknown) -> Plan {
+    ///
+    /// An event with no element stays: the page's copies of an event include
+    /// the one whose second `about` has no `ip`, with "" for it.
+    pub(super) fn plan(&self, from: Plan, at: ByteSpan) -> Plan {
         let mut plan = from;
         for (set, lists) in &self.depths {
             if !set.is_empty() {
@@ -468,8 +517,7 @@ impl Input {
                     .expand(
                         vec![(list.clone(), element.clone())],
                         DropKeep::Keep,
-                        // Whether an event with no element stays.
-                        Choice::open(empty, DropKeep::Keep, DropKeep::Drop),
+                        DropKeep::Keep,
                         Maps::One,
                     )
                     .at(at, &[]);
