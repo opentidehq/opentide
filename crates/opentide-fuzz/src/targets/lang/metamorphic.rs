@@ -112,7 +112,7 @@ fn differences(
         return out;
     };
     let found = engine.analyze_for(text, &setting.engine()).diagnostics;
-    if found.iter().any(|d| is_syntax_error(&d.code)) {
+    if found.iter().any(|d| is_syntax_error(&d.code)) || !parses(language, text) {
         return out;
     }
     let found = places(text, &found);
@@ -142,6 +142,13 @@ fn differences(
         }
     }
     out
+}
+
+/// Whether `text` parses, where a finding's code does not say it: a syntax error
+/// in a YARA hex string is a `yara_hex_string`, as a jump that skips nothing is
+/// (#4873).
+fn parses(language: LanguageId, text: &str) -> bool {
+    language != LanguageId::Yara || opentide_yara::parses(text)
 }
 
 fn is_syntax_error(code: &str) -> bool {
@@ -268,6 +275,21 @@ fn between(comments: &Comments, text: &str, lexemes: &[ByteSpan]) -> &'static st
     }
 }
 
+/// Whether `open`, which starts a comment that `close` ends, stands in `text` outside a comment and
+/// a quoted token: one that closes nowhere. It can start inside a token, as in
+/// ES|QL's `*/*`.
+fn opens_nothing(text: &str, lexemes: &[ByteSpan], (open, close): (&str, &str)) -> bool {
+    text.match_indices(open).any(|(at, _)| {
+        let next = lexemes.partition_point(|l| l.start <= at);
+        let token = next
+            .checked_sub(1)
+            .and_then(|i| lexemes.get(i))
+            .map_or("", |l| cut(text, l.start, l.end));
+        let comment = token.starts_with("//") || token.starts_with(open) && token.ends_with(close);
+        !comment && !token.starts_with(['"', '\'', '`'])
+    })
+}
+
 /// The rewrites of `text` that apply.
 pub(super) fn rewrites(language: LanguageId, text: &str, lexemes: &[ByteSpan]) -> Vec<Rewrite> {
     let mut out = Vec::new();
@@ -303,7 +325,12 @@ pub(super) fn rewrites(language: LanguageId, text: &str, lexemes: &[ByteSpan]) -
         };
         add("line_comments", edits);
     }
-    if let Some((open, close)) = comments.block {
+    // The close of a comment put in would close an opening mark before it, which
+    // the lexer reads as text while nothing closes it (`*/*`, #4868).
+    if let Some((open, close)) = comments
+        .block
+        .filter(|marks| !opens_nothing(text, lexemes, *marks))
+    {
         let edits = gaps
             .iter()
             .map(|gap| Edit::insert(gap.end, format!("{open} {body} {close} ")));
@@ -329,7 +356,12 @@ pub(super) fn rewrites(language: LanguageId, text: &str, lexemes: &[ByteSpan]) -
             });
         // YARA-L ends a line at `\n` alone for a regex too: after a division,
         // one could start and close lines below.
-        if language != LanguageId::Yaral {
+        //
+        // S1QL reads a backtick alone when no other follows on its line, and a
+        // line ends at `\n` there too (#4870).
+        let open_backtick = language == LanguageId::S1ql
+            && lexemes.iter().any(|l| cut(text, l.start, l.end) == "`");
+        if language != LanguageId::Yaral && !open_backtick {
             add("lone_cr", cr.collect());
         }
     }
@@ -997,6 +1029,55 @@ mod tests {
             &setting(),
             silent,
         );
+    }
+
+    /// The names of the rewrites of `text`.
+    fn names(language: LanguageId, text: &str) -> Vec<&'static str> {
+        written(language, text).iter().map(|(n, _)| *n).collect()
+    }
+
+    /// #4868: the first comment put in closed the `/*` that nothing closed.
+    #[test]
+    fn a_text_with_an_open_comment_mark_gets_no_block_comment() {
+        for text in ["*/*| M", "FROM a | /* M"] {
+            let names = names(LanguageId::Esql, text);
+            assert!(!names.contains(&"block_comments"), "{text}: {names:?}");
+            assert!(names.contains(&"line_comments"), "{text}: {names:?}");
+        }
+        for text in [
+            "FROM a | LIMIT 1",
+            "FROM a /* b */ | LIMIT 1",
+            "FROM a // /*\n| M",
+        ] {
+            let names = names(LanguageId::Esql, text);
+            assert!(names.contains(&"block_comments"), "{text}: {names:?}");
+        }
+    }
+
+    /// #4870, #4871, #4872: without the `\n`, a backtick alone finds another.
+    #[test]
+    fn a_text_with_a_lone_backtick_keeps_its_line_ends() {
+        assert!(!names(LanguageId::S1ql, "`\n|`").contains(&"lone_cr"));
+        assert!(names(LanguageId::S1ql, "`a`\n| b").contains(&"lone_cr"));
+        assert!(names(LanguageId::S1ql, "`\n|`").contains(&"crlf"));
+    }
+
+    /// #4873 to #4877: a hex string that does not parse is a `yara_hex_string`,
+    /// and one that parses can be one too.
+    #[test]
+    fn a_yara_hex_string_that_does_not_parse_is_not_rewritten() {
+        let rule = |hex: &str| format!("rule r {{ strings: $a = {hex} condition: $a }}");
+        for (hex, rewritten) in [("{ 4D [ 0c }", false), ("{ 4D [0] 5A }", true)] {
+            let text = rule(hex);
+            let codes: Vec<String> = opentide_yara::analyze(&text)
+                .diagnostics
+                .iter()
+                .map(|d| d.code.clone())
+                .collect();
+            assert!(codes.contains(&"yara_hex_string".to_owned()), "{codes:?}");
+            let differs = differences(LanguageId::Yara, &text, &setting(), breaking);
+            assert_eq!(!differs.is_empty(), rewritten, "{text}: {differs:?}");
+        }
     }
 
     #[test]

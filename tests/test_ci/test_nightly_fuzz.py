@@ -2,7 +2,7 @@
 
 The plan packs xtask/fuzz.toml's targets into shards by class; a shard runs `cargo
 xtask fuzz` (a fake `call` here); the merge carries corpora between nights; the
-report opens one issue per crash signature no open issue holds. gh is a fake that
+report opens one issue per fault no open issue holds. gh is a fake that
 answers from a table; nothing is filed.
 """
 
@@ -448,6 +448,65 @@ def test_the_signature_is_a_marker_per_target_and_one_crash_is_read_once(tmp_pat
     assert sorted(c.target for c in crashes) == ["kql", "spl"], "one per target and signature"
     assert len({c.key for c in crashes}) == 2
     assert all(len(c.key) == 16 for c in crashes)
+
+
+def test_crashes_of_one_check_or_place_are_one_fault(tmp_path: Path) -> None:
+    # The night of 2026-12-24 filed 17 issues for seven faults: each input that failed a
+    # check had a message, and so an issue, of its own.
+    messages = {
+        "datadog": ["[datadog_trimmed] a at 0..13", "[datadog_trimmed] b at 4..6"],
+        "s1ql": ["[lone_cr/s1ql_backtick] x", "[lone_cr/s1ql_pipe_in_rule] y"],
+        "yara": ["[lone_cr/yara_hex_string] x", "[line_comments/yara_parse_error] y"],
+    }
+    for target, texts in messages.items():
+        for text in texts:
+            write_crash(tmp_path, target, f"known.rs:1:1: {text}", b"a", message=text)
+    write_crash(tmp_path, "kql", "a.rs:1:1: `x`", b"a", message="at `x`", location="a.rs:1:1")
+    write_crash(tmp_path, "kql", "a.rs:1:1: `y`", b"a", message="at `y`", location="a.rs:1:1")
+    write_crash(tmp_path, "kql", "a.rs:2:1: `x`", b"a", message="at `x`", location="a.rs:2:1")
+    write_crash(tmp_path, "spl", "timeout", b"a", kind="timeout", location=None)
+    write_crash(tmp_path, "spl", "leak", b"a", kind="leak", location=None)
+    faults = nf.by_fault(nf.read_triage(tmp_path))
+    assert [(fault[0].target, len(fault)) for fault in faults] == [
+        ("datadog", 2), ("kql", 2), ("kql", 1), ("s1ql", 2), ("spl", 1), ("spl", 1),
+        ("yara", 1), ("yara", 1),
+    ]  # fmt: skip
+
+
+def test_a_faults_issue_and_comment_hold_every_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    for i in range(nf.OTHERS + 3):
+        write_crash(tmp_path, "kql", f"s{i}", b"in", message=f"[check] input {i}.")
+    crashes = nf.read_triage(tmp_path)
+    args = argparse.Namespace(triage=tmp_path, file_issues=True, dry_run=False, known=False)
+
+    fake = FakeGh()
+    assert nf.report(args, fake) == 0
+    (issue,) = [p for path, p in fake.posted if path.endswith("/issues")]
+    assert "failed on 12 more inputs" in issue["body"]
+    assert "input 10." in issue["body"] and "input 11." not in issue["body"]
+    assert "2 more are in the run's" in issue["body"]
+    assert issue["body"].count("aW4=") == 2 + nf.OTHERS, "the block, the recipe and each other"
+    assert nf.marker_of(issue["body"]) == crashes[0].key
+    assert "13 signatures of 1 faults, 1 new" in capsys.readouterr().out
+
+    fake = FakeGh(issues=[issue["body"]])
+    assert nf.report(args, fake) == 0
+    ((path, comment),) = fake.posted
+    assert path == "repos/o/r/issues/1/comments"
+    assert "input 0." in comment["body"] and "input 9." in comment["body"]
+
+
+def test_the_largest_issue_fits_a_github_body(tmp_path: Path) -> None:
+    for i in range(nf.OTHERS + 1):
+        write_crash(tmp_path, "kql", f"{i}" * 600, b"\x01" * 700, message=f"[c] {i}" + "x" * 9_000)
+    first, *others = nf.read_triage(tmp_path)
+    (tmp_path / "kql" / "abc123").write_bytes(b"\x01" * 8_900)
+    _, body = nf.render_issue(first, "run", others)
+    assert len(body) < 65_536
 
 
 def issue_body(key: str) -> str:

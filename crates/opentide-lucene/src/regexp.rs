@@ -2422,6 +2422,45 @@ fn remove_dead_states(a: Automaton, work: &mut u64) -> Automaton {
     }
 }
 
+/// `b` finished; no verdict when counting its transitions would put the work over
+/// budget, as the caller's `guard` then gives none and sorting them costs as much
+/// again.
+#[verus_spec(
+    requires
+        b.ok(),
+)]
+fn finish_in_budget(b: Builder, work: &mut u64) -> Built {
+    if over_budget(work.saturating_add(b.transitions())) {
+        return Err(out_of_budget(work));
+    }
+    Ok(b.finish(work))
+}
+
+/// [`remove_dead_states`]; no verdict when building the live states again would
+/// put the work over budget. A product of 73,917 states and 1.9 million
+/// transitions spent 3.9 million units past the budget there, more than half the
+/// time of its check (#3797).
+#[verus_verify]
+fn remove_dead_in_budget(a: Automaton, work: &mut u64) -> Built {
+    let Some(live) = live_states(&a) else {
+        return Ok(a);
+    };
+    if over_budget(work.saturating_add(keep_live_cost(&a, live.as_slice()))) {
+        return Err(out_of_budget(work));
+    }
+    Ok(keep_live(a, live, work))
+}
+
+/// No verdict, for a step that would put the work over budget: `work` says so,
+/// so that the verdict is `Unchecked`.
+#[verus_verify]
+fn out_of_budget(work: &mut u64) -> Build {
+    if *work <= WORK_BUDGET {
+        *work = WORK_BUDGET + 1;
+    }
+    Build::Unknown
+}
+
 /// Which states of `a` the initial state reaches and reach an accepting
 /// state, or `None` when every state does: what [`remove_dead_states`] keeps.
 /// It spends no work.
@@ -2882,7 +2921,8 @@ fn total_states(list: &[Automaton]) -> Option<usize> {
 /// Lucene's `concatenate` on `result`, which holds `list`'s states one
 /// after another: each automaton's transitions, and from each accepting
 /// state those of the next automata's initial states, through every one
-/// that accepts the empty string. False when the work is over budget.
+/// that accepts the empty string. False as soon as the work is over budget: one
+/// automaton can have an accepting state for each of its states (#4869).
 #[expect(
     clippy::too_many_lines,
     reason = "Lucene's `concatenate` loops, each with the invariants that keep its offsets in range"
@@ -2907,6 +2947,7 @@ fn link(list: &[Automaton], result: &mut Builder, work: &mut u64) -> bool {
             result.accept.len() == total,
             total == old(result).accept.len(),
             total == states(list@, m as int),
+            total == old(result).accept.len(),
             m == list.len(),
             i <= m,
             offset == states(list@, i as int),
@@ -2929,6 +2970,7 @@ fn link(list: &[Automaton], result: &mut Builder, work: &mut u64) -> bool {
                 result.ok(),
                 result.accept.len() == total,
                 total == states(list@, m as int),
+                total == old(result).accept.len(),
                 m == list.len(),
                 i < m,
                 *a == list@[i as int],
@@ -2941,6 +2983,9 @@ fn link(list: &[Automaton], result: &mut Builder, work: &mut u64) -> bool {
             decreases n - s,
         ))]
         while s < n {
+            if over_budget(*work) {
+                return false;
+            }
             let ts = &a.trans[s];
             let mut k = 0;
             #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -2969,6 +3014,7 @@ fn link(list: &[Automaton], result: &mut Builder, work: &mut u64) -> bool {
                         result.ok(),
                         result.accept.len() == total,
                         total == states(list@, m as int),
+                        total == old(result).accept.len(),
                         m == list.len(),
                         i < upto <= m,
                         s < n,
@@ -2981,6 +3027,9 @@ fn link(list: &[Automaton], result: &mut Builder, work: &mut u64) -> bool {
                     if upto >= m {
                         result.set_accept(offset + s, true);
                         break;
+                    }
+                    if over_budget(*work) {
+                        return false;
                     }
                     let f: &Automaton = &list[upto];
                     proof! {
@@ -3064,7 +3113,8 @@ fn concatenate(list: &[Automaton], work: &mut u64) -> Built {
     if result.len() == 0 {
         result.create_state(work);
     }
-    Ok(remove_dead_states(result.finish(work), work))
+    let a = finish_in_budget(result, work)?;
+    remove_dead_in_budget(a, work)
 }
 
 /// Lucene 9's `concatenate`: an empty operand ends it with the states made
@@ -3111,7 +3161,7 @@ fn concatenate_9(list: &[Automaton], work: &mut u64) -> Built {
     if result.len() == 0 {
         result.create_state(work);
     }
-    Ok(result.finish(work))
+    finish_in_budget(result, work)
 }
 
 /// Lucene's `union` before it is finished: a new initial state with each
@@ -3401,7 +3451,7 @@ fn repeat_star(a: Automaton, work: &mut u64) -> Automaton {
             forall|t: int| 0 <= t < n ==> #[trigger] map[t] < size,
         decreases n - s,
     ))]
-    while s < n {
+    while s < n && !over_budget(*work) {
         if a.accept[s] && map[s] != 0 {
             let mut k = 0;
             #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -3428,7 +3478,7 @@ fn repeat_star(a: Automaton, work: &mut u64) -> Automaton {
     remove_dead_states(b.finish(work), work)
 }
 
-/// Lucene 9's `repeat` (`*`).
+/// Lucene 9's `repeat` (`*`). As [`repeat_star`], cut short over budget.
 #[verus_verify]
 fn repeat_star_9(a: Automaton, work: &mut u64) -> Automaton {
     proof! {
@@ -3471,7 +3521,7 @@ fn repeat_star_9(a: Automaton, work: &mut u64) -> Automaton {
             edges(first@, n as int),
         decreases n - s,
     ))]
-    while s < n {
+    while s < n && !over_budget(*work) {
         if a.accept[s] {
             let mut k = 0;
             #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -3557,7 +3607,8 @@ fn repeat_min_9(a: Automaton, count: u32, work: &mut u64) -> Built {
 
 /// Lucene's `repeat(a, min, max)` after its first `min` copies `b`: each of
 /// the `max - min` more copies of `a` follows the accepting states before
-/// it.
+/// it. It stops once the work is over budget, where its callers have no use for
+/// the rest: each copy can cost as much as the budget (#4869).
 #[verus_spec(r => ensures r.ok())]
 fn repeat_tail(a: &Automaton, b: &Automaton, min: u32, max: u32, work: &mut u64) -> Builder {
     proof! {
@@ -3588,7 +3639,7 @@ fn repeat_tail(a: &Automaton, b: &Automaton, min: u32, max: u32, work: &mut u64)
                 builder.accept.len(),
         decreases max - i,
     ))]
-    while i < max {
+    while i < max && !over_budget(*work) {
         let n = builder.len();
         builder.copy_from(a, work);
         let mut j = 0;
@@ -3639,8 +3690,9 @@ fn repeat_min_max(a: Automaton, min: u32, max: u32, work: &mut u64) -> Built {
     } else {
         concatenate(&copies(&a, min as usize), work)?
     };
-    let builder = repeat_tail(&a, &b, min, max, work);
-    Ok(remove_dead_states(builder.finish(work), work))
+    let builder = repeat_tail(&a, &b, min, max, work).guard(*work)?;
+    let a = finish_in_budget(builder, work)?;
+    remove_dead_in_budget(a, work)
 }
 
 /// Lucene 9's `repeat(a, min, max)` (`{min,max}`).
@@ -3659,8 +3711,8 @@ fn repeat_min_max_9(a: Automaton, min: u32, max: u32, work: &mut u64) -> Built {
     } else {
         concatenate_9(&copies(&a, min as usize), work)?
     };
-    let builder = repeat_tail(&a, &b, min, max, work);
-    Ok(builder.finish(work))
+    let builder = repeat_tail(&a, &b, min, max, work).guard(*work)?;
+    finish_in_budget(builder, work)
 }
 
 /// Lucene's `totalize`: a dead state that loops on every code point, and a
@@ -3982,28 +4034,8 @@ fn intersection(a1: &Automaton, a2: &Automaton, work: &mut u64) -> Built {
     // the budget, `guard` gives no verdict anyway, so stop here, before
     // sorting them and removing dead states (#3565). The caller reads "over
     // budget" from the work, not the error: put it just past the budget.
-    if over_budget(work.saturating_add(c.transitions())) {
-        if *work <= WORK_BUDGET {
-            *work = WORK_BUDGET + 1;
-        }
-        return Err(Build::Unknown);
-    }
-    let a = c.finish(work);
-    let Some(live) = live_states(&a) else {
-        return Ok(a);
-    };
-    // Removing the dead states builds the live ones again and counts their
-    // transitions twice: when that puts the work over the budget, `guard`
-    // gives no verdict anyway, so stop before building them. A product of
-    // 73,917 states and 1.9 million transitions spent 3.9 million units past
-    // the budget there, more than half the time of its check (#3797).
-    if over_budget(work.saturating_add(keep_live_cost(&a, live.as_slice()))) {
-        if *work <= WORK_BUDGET {
-            *work = WORK_BUDGET + 1;
-        }
-        return Err(Build::Unknown);
-    }
-    Ok(keep_live(a, live, work))
+    let a = finish_in_budget(c, work)?;
+    remove_dead_in_budget(a, work)
 }
 
 /// The end points of the transitions of `set`'s states, in any order.
@@ -6160,6 +6192,31 @@ mod tests {
         let block = refine(&t, &table, width, &mut work);
         assert_eq!(block, Some((0..n).collect::<Vec<_>>()));
         assert!(work < 1_000_000, "{work}");
+    }
+
+    #[test]
+    fn nested_repetitions_stop_within_twice_the_budget() {
+        // #4869: 9.x's `{min,max}` copied a large automaton to the last of its
+        // repetitions, whatever that cost: 20 million units, and past the fuzz
+        // target's 2 s of CPU time. Other nests took 366 million.
+        let (verdict, work) = check_counted("(((~(x)){4,27}){2,72}){3,35}", Stack::Es9);
+        assert_eq!(verdict, Verdict::Unchecked);
+        assert!(work <= 2 * WORK_BUDGET, "{work}");
+        // The same for each nest of three repetitions of a few bodies.
+        let repeats = ["*", "{40,}", "{4,27}", "{0,90}"];
+        for body in ["x", "~(x)"] {
+            for first in repeats {
+                for second in repeats {
+                    for third in repeats {
+                        let regexp = format!("((({body}){first}){second}){third}");
+                        for stack in [Stack::Es8, Stack::Es9] {
+                            let (_, work) = check_counted(&regexp, stack);
+                            assert!(work <= 2 * WORK_BUDGET, "{regexp} {stack:?}: {work}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

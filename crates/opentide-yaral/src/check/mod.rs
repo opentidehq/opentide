@@ -19,14 +19,21 @@ use rowan::NodeOrToken;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-/// The profile of `source`: a rule when it holds a `rule` declaration.
+/// The profile of `source`: a rule when it holds a `rule` declaration, or starts
+/// one the parser could not read.
 pub(crate) fn infer_profile(source: &str) -> Profile {
-    profile_of(source, &SyntaxNode::new_root(parse(source).green))
+    profile_of(&SyntaxNode::new_root(parse(source).green))
 }
 
-fn profile_of(source: &str, root: &SyntaxNode) -> Profile {
+/// The tokens decide, never the text: a comment before the `rule` changes nothing,
+/// and a search may start with a word such as `rule_name` (#4878).
+fn profile_of(root: &SyntaxNode) -> Profile {
     let rule = root.children().any(|n| n.kind() == K::RULE_DECLARATION);
-    if rule || source.trim_start().to_ascii_lowercase().starts_with("rule") {
+    let first = root
+        .descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .find(|token| !matches!(token.kind(), K::WHITESPACE | K::COMMENT));
+    if rule || first.is_some_and(|token| token.kind() == K::RULE_KW) {
         Profile::Rule
     } else {
         Profile::Search
@@ -70,7 +77,7 @@ fn check(
     root: &SyntaxNode,
     spans: Option<&mut Vec<(opentide_core::ByteSpan, &'static str)>>,
 ) -> Vec<Diagnostic> {
-    let profile = ctx.profile.unwrap_or_else(|| profile_of(source, root));
+    let profile = ctx.profile.unwrap_or_else(|| profile_of(root));
     let mut findings = Vec::new();
     let mut checker = checker::Checker::new(source, profile, ctx.meta_required);
     let gather = spans.is_some();
@@ -331,6 +338,30 @@ mod walk_tests {
                     format!("{tokens:?}"),
                     format!("{:?}", highlight::highlight(&root, &source)),
                     "{source:?}"
+                );
+            }
+        }
+    }
+
+    /// #4878: the text's first word was read as a prefix, so a search on a field
+    /// named `rule_x` was held to a rule's sections, and a comment before a rule
+    /// the parser could not read made a search of it.
+    #[test]
+    fn the_first_token_tells_a_rule_from_a_search() {
+        for (text, want) in [
+            ("rule r { events: $e condition: $e }", Profile::Rule),
+            ("rule", Profile::Rule),
+            ("RULE {", Profile::Rule),
+            ("rule_x = 1", Profile::Search),
+            ("rules", Profile::Search),
+            ("principal.ip = \"1.2.3.4\"", Profile::Search),
+            ("", Profile::Search),
+        ] {
+            for before in ["", " \n", "// note\n", "/* rule */ ", "\u{feff}"] {
+                assert_eq!(
+                    infer_profile(&format!("{before}{text}")),
+                    want,
+                    "{before:?} {text:?}"
                 );
             }
         }
