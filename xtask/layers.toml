@@ -35,6 +35,9 @@
 #   a crate of its own, so that opentide-mir holds nothing unproved.
 # - opentide-mir (#4515) is foundation tier 1: the detection MIR, proved in
 #   full against opentide-semantics. The languages' lowerings go above it.
+# - opentide-lower (#4517) is domain tier 0: every language's lowering to the
+#   MIR. It reads the trees of all the query engines, so it is above them, and
+#   the analysis and the compiler read its modules, so it is below them.
 # - xtask is Tooling, the top layer: it may read any crate, and no crate may
 #   depend on it. Its Verus driver, xtask-verus (#2716), is the tier below:
 #   a package of its own, so that CI's proof job builds it without the
@@ -150,7 +153,7 @@ tiers = [
 [[layer]]
 name = "domain"
 tiers = [
-    ["opentide-workspace"],
+    ["opentide-workspace", "opentide-lower"],
     ["opentide-analysis", "opentide-compile"],
     ["opentide-connectors"],
 ]

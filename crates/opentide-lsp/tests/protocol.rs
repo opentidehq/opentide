@@ -1950,6 +1950,41 @@ fn an_object_behind_a_link_in_objects_is_one_object() {
             "{case}: closed and saved"
         );
         assert_eq!(reported_codes(&mut lsp).len(), 1, "{case}: closed");
+
+        // A watcher of the folder the link leads to names the file there.
+        let file = folder.join("objective-1.0.yaml");
+        let mut changed = |file: &std::path::Path, kind: u32| {
+            lsp.notify(
+                "workspace/didChangeWatchedFiles",
+                json!({ "changes": [{ "uri": file_uri(file), "type": kind }] }),
+            );
+            let mut names = symbol_names(&mut lsp);
+            names.sort();
+            names
+        };
+        std::fs::write(&file, &text).unwrap();
+        assert_eq!(
+            changed(&file, 2),
+            ["Credential Access Objective"],
+            "{case}: edited"
+        );
+        let second = folder.join("second.yaml");
+        let other = renamed.replace("-8002-000000000001", "-8002-000000000002");
+        std::fs::write(&second, other).unwrap();
+        assert_eq!(
+            changed(&second, 1),
+            [
+                "Credential Access Objective",
+                "Renamed Credential Access Objective"
+            ],
+            "{case}: added"
+        );
+        std::fs::remove_file(&second).unwrap();
+        assert_eq!(
+            changed(&second, 3),
+            ["Credential Access Objective"],
+            "{case}: deleted"
+        );
     }
 }
 
