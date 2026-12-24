@@ -2716,10 +2716,47 @@ fn taking_back(
         .map(|kept| kept.id.clone())
 }
 
+/// Joins the rule taken back, *back*, which deployment state knows to be in
+/// the policies *held*, to those the block names (*targets*), then takes it out
+/// of the others, as an update of the rule does: another open change may have
+/// put it there (#4855). A tuning is in no policy. What holds the rule is kept
+/// in [`RuleOutcome::beside`] after every write.
+async fn rejoin(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    (back, mut held): (&str, BTreeSet<i64>),
+    targets: &[(i64, String)],
+    steps: &mut Steps,
+    outcome: &mut RuleOutcome,
+) -> Result<(), Failure> {
+    for (id, policy) in targets {
+        let joined = client
+            .edit_policy(&id.to_string(), policy, Edit::Join(&rule.name))
+            .await;
+        if client.has_put_in(*id, &rule.name) {
+            held.insert(*id);
+            outcome.beside =
+                (!rule.tuning).then(|| SysdigBinding::new(back, binding(rule, held.clone())));
+        }
+        joined?;
+        steps.next();
+    }
+    if rule.tuning {
+        return Ok(());
+    }
+    outcome.binding = None;
+    let left = leave_undesired(client, rule, &held, targets, outcome).await;
+    if let Some(recorded) = outcome.binding.clone() {
+        outcome.beside = Some(SysdigBinding::new(back, recorded));
+    }
+    left
+}
+
 /// A block back under the name of the rule the shard binds, *back*, in a run
 /// that keeps it, whose record binding, *own*, is a rule of this change with
 /// `replaces` *back* (sysdig-1.1 1.28, #4534): *back* is taken again, updated
-/// (or disabled) and joined to the desired policies (or out of them), then
+/// (or disabled) and joined to the desired policies, and out of the others
+/// deployment state names for it (or out of them all), then
 /// *own* is retired as a replacement's old rule is (out of every policy that
 /// holds its name, then deleted; a tuning only deleted), and the record's
 /// binding released ([`RuleOutcome::released`]): the shard binds the rule. A rule
@@ -2764,9 +2801,6 @@ async fn take_back(
             update_copy(client, rule, back).await?;
         }
         let mut held = known_policies(client, back, &rule.name);
-        let beside = |held: &BTreeSet<i64>| {
-            (!rule.tuning).then(|| SysdigBinding::new(back, binding(rule, held.clone())))
-        };
         if rule.disable && !rule.tuning {
             let recorded: Vec<i64> = rule
                 .recorded
@@ -2779,17 +2813,7 @@ async fn take_back(
             left?;
             held = BTreeSet::new();
         }
-        for (id, policy) in &targets {
-            let joined = client
-                .edit_policy(&id.to_string(), policy, Edit::Join(&rule.name))
-                .await;
-            if client.has_put_in(*id, &rule.name) {
-                held.insert(*id);
-                outcome.beside = beside(&held);
-            }
-            joined?;
-            steps.next();
-        }
+        rejoin(client, rule, (back, held), &targets, &mut steps, outcome).await?;
         if !left {
             retire_replaced(client, rule, own, &rule.name, false, &mut steps, outcome).await?;
         }

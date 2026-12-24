@@ -2365,6 +2365,29 @@ fn sysdig_a_kept_rename_taken_back_joins_the_changes_rule_to_nothing() {
     assert_eq!(stand.names(9), json!([OLD]));
 }
 
+/// #4855: another open change put the shard's rule 42 in policy 9. Taken back
+/// for policy 7, it leaves 9 as an update would; a membership no state
+/// knows of stays.
+#[test]
+fn sysdig_a_kept_rename_taken_back_leaves_another_changes_policy() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    for (known, nine) in [(true, json!([])), (false, json!([OLD]))] {
+        let stand = Stand::new(&[NEW], &[OLD]);
+        stand.hold(42, OLD, false).hold(43, NEW, false);
+        let mut request = taken_back(Some("42"));
+        if known {
+            request = request.with_policies_known(vec![("42".to_owned(), Recorded::new(OLD, [9]))]);
+        }
+        let (done, sent) = deploy_with(&stand, |cx| {
+            block_on(deployer.deploy(cx, &request)).unwrap()
+        });
+        released(&done.unwrap());
+        assert_eq!(stand.names(7), json!([OLD]), "{sent:?}");
+        assert_eq!(stand.names(9), nine, "{sent:?}");
+    }
+}
+
 /// #4534: a tuning renamed back under the shard's tuning's name while
 /// disabled: the shard's tuning (42) is kept, since its removal is a
 /// `DELETION` of a binding the shard holds (`deployment_state_shard_kept`),

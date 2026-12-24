@@ -25,22 +25,7 @@ pub struct Known {
 
 /// The bugs the model knows. When one is fixed its history keeps the laws,
 /// `known_failures_still_fail` fails, and the entry moves to [`FIXED`].
-pub const KNOWN: [Known; 1] = [Known {
-    bug: "Production refuses a merged tuning whose own job was killed, while the record of an \
-          open pull request that renamed it names it as the one its own replaces: nothing is \
-          deployed until that one merges (#4836).",
-    platforms: &[&SYSDIG],
-    layout: Layout::TwoNames,
-    history: "push 1: new a
-              push 1: toggle field a
-              next job: request 0 killed
-              merge 1
-              push 2: rename 2 a
-              push 1: edit live a
-              merge 1",
-    takes: None,
-    says: &["sysdig_rule_name_taken"],
-}];
+pub const KNOWN: [Known; 0] = [];
 
 impl Known {
     /// The kinds of step the bug takes. Every history adds a rule, and closes
@@ -95,7 +80,7 @@ pub struct Fixed {
 /// - take no tuning's copy (`copied_tunings`, `deploy_send/tenant.rs`);
 /// - join a tuning to the policies like a rule (`finish`, `sysdig.rs`);
 /// - list no unfinished rename (`list_unfinished`, `state/fold.rs`).
-pub const FIXED: [Fixed; 43] = [
+pub const FIXED: [Fixed; 45] = [
     Fixed {
         bug: "The daily cleanup deleted a merged rule whose production job had failed (#4643).",
         platforms: &[&ELASTIC, &SPLUNK],
@@ -592,5 +577,29 @@ pub const FIXED: [Fixed; 43] = [
                   push 2: rename 2 a
                   push 1: delete file a
                   merge 1",
+    },
+    Fixed {
+        bug: "Production refused a merged tuning whose own job was killed, while the record of an \
+              open pull request that renamed it named it as the one its own replaces (#4836).",
+        platforms: &[&SYSDIG],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  push 1: toggle field a
+                  next job: request 0 killed
+                  merge 1
+                  push 2: rename 2 a
+                  push 1: edit live a
+                  merge 1",
+    },
+    Fixed {
+        bug: "A pull request that took its rename back left the rule in the policy another open \
+              pull request had put it in (#4855).",
+        platforms: &[&SYSDIG],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  merge 1
+                  push 3: edit a
+                  push 1: rename 3 a
+                  push 1: rename 1 a",
     },
 ];
