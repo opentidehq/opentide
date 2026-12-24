@@ -686,7 +686,6 @@ baseline = [
   "crates/opentide-datadog/src/highlight.rs",
   "crates/opentide-datadog/src/lib.rs",
   "crates/opentide-datadog/src/parser.rs",
-  "crates/opentide-datadog/src/syntax.rs",
   "crates/opentide-dataset/src/build.rs",
   "crates/opentide-eql/src/assist.rs",
   "crates/opentide-eql/src/ast_ext.rs",
@@ -710,7 +709,6 @@ baseline = [
   "crates/opentide-esql/src/parser/commands.rs",
   "crates/opentide-esql/src/parser/expressions.rs",
   "crates/opentide-esql/src/parser/processing.rs",
-  "crates/opentide-esql/src/syntax.rs",
   "crates/opentide-esql/src/tree.rs",
   "crates/opentide-esql/src/version.rs",
   "crates/opentide-exabeam/src/assist.rs",
@@ -957,5 +955,4 @@ baseline = [
   "crates/opentide-yaral/src/lib.rs",
   "crates/opentide-yaral/src/parser/expr.rs",
   "crates/opentide-yaral/src/parser/section.rs",
-  "crates/opentide-yaral/src/syntax.rs",
 ]

@@ -4107,10 +4107,6 @@ spec fn class_kept(m: Memo, pos: int, n: int) -> bool {
 // multi-byte character is read through its lead byte (`lead_width`), and the
 // one character class that looks past it, the field characters' "beyond
 // Latin-1", reads the second byte of a two-byte character.
-// The kinds, as they are: the driver matches on them.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-pub struct ExSyntaxKind(K);
 
 // ---- The scanners' reads (#1231) ------------------------------------------------------------
 //

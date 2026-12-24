@@ -1,7 +1,7 @@
 //! The token source: [`lex`] over a logos lexer, and the [`Input`] the
 //! parser reads.
 
-use crate::TokenSet;
+use crate::{TokenKind, TokenSet};
 use rowan::{SyntaxKind, TextRange, TextSize};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -582,7 +582,7 @@ impl<'s> Input<'s> {
         requires
             tiled(lexemes@, source.spec_bytes()),
         ensures
-            tokens_of(r) == tokens_in(source@, lexemes@, grammar.trivia@),
+            tokens_of(r) == tokens_in(source@, lexemes@, unread(grammar)),
             eof_of(r) == grammar.eof,
             max_depth_of(r) == grammar.max_depth,
     )]
@@ -591,6 +591,12 @@ impl<'s> Input<'s> {
             lexemes_tile(source, &lexemes),
             "the lexemes do not tile the source (in order, contiguous, 0 to its length, on char boundaries)"
         );
+        // A lexeme of the end's kind is no token: past it a grammar would see the end where
+        // there is more. No lexer cuts one, and here none need promise it.
+        let mut grammar = grammar;
+        if let Some(eof) = TokenKind::new(grammar.eof) {
+            grammar.trivia = grammar.trivia.with(eof);
+        }
         let significant = (0..lexemes.len())
             .filter(|&i| !grammar.trivia.contains(lexemes[i].kind))
             .collect();
@@ -644,6 +650,35 @@ pub uninterp spec fn token_in(source: Seq<char>, l: Lexeme) -> Tok;
 
 /// The kind of `l`. Trusted, as [`lexeme_span`].
 pub uninterp spec fn lexeme_kind(l: Lexeme) -> SyntaxKind;
+
+/// The kinds `grammar` never reads: its trivia, and the end's own kind when a
+/// [`TokenSet`] holds it (every language's: a unit test of each).
+pub open spec fn unread(grammar: Grammar) -> ISet<u16> {
+    if grammar.eof.0 < 512 {
+        grammar.trivia@.insert(grammar.eof.0)
+    } else {
+        grammar.trivia@
+    }
+}
+
+/// No token has a kind that `trivia` holds.
+pub proof fn lemma_tokens_in(source: Seq<char>, lexemes: Seq<Lexeme>, trivia: ISet<u16>)
+    ensures
+        forall|i: int|
+            0 <= i < tokens_in(source, lexemes, trivia).len() ==> !trivia.contains(
+                (#[trigger] tokens_in(source, lexemes, trivia)[i]).kind.0,
+            ),
+{
+    broadcast use vstd::seq_lib::group_filter_ensures;
+
+    let read = |l: Lexeme| !trivia.contains(lexeme_kind(l).0);
+    assert forall|i: int|
+        0 <= i < tokens_in(source, lexemes, trivia).len() implies !trivia.contains(
+        (#[trigger] tokens_in(source, lexemes, trivia)[i]).kind.0,
+    ) by {
+        assert(read(lexemes.filter(read)[i]));
+    }
+}
 
 /// The significant tokens of `source`'s `lexemes`: those of no `trivia` kind.
 pub open spec fn tokens_in(source: Seq<char>, lexemes: Seq<Lexeme>, trivia: ISet<u16>) -> Seq<Tok> {

@@ -2318,11 +2318,6 @@ pub open spec fn elastic_white_at(b: Seq<u8>, i: int) -> bool {
     0 <= i < b.len() && (b[i] == 0x20 || b[i] == 0x09 || b[i] == 0x0A || b[i] == 0x0D)
 }
 
-// The kinds, as they are: `token` names them.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-pub struct ExSyntaxKind(K);
-
 // The modes, opaque: `token` reads their mode, `follow` moves them on.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]

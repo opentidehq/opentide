@@ -5,6 +5,8 @@
 //! ones its grammar expects as keywords ([`SyntaxKind::from_keyword`]), or as
 //! an identifier, because ES|QL's keywords are contextual.
 
+use vstd::prelude::*;
+
 macro_rules! kinds {
     (
         keywords: [$($text:literal => $kw:ident),* $(,)?],
@@ -12,6 +14,7 @@ macro_rules! kinds {
         nodes: [$($node:ident),* $(,)?] $(,)?
     ) => {
         /// A token or node kind. Tokens come first (below `TokenSet::CAPACITY`).
+        #[verus_verify]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         #[repr(u16)]
         #[expect(non_camel_case_types, reason = "the kinds are written as rust-analyzer's are, and named by the ungram")]
