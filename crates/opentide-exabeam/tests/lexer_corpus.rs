@@ -3,32 +3,16 @@
 //! tile each query, and a query no one broke has no error piece. A million-character input
 //! on a 1 MB stack is `long_runs.rs`'s.
 
+#[path = "../../testdata/corpus_files.rs"]
+mod corpus_files;
+
 use opentide_exabeam::debug_lex;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Every `.exabeam` file under `crates/testdata`.
 fn corpus() -> Vec<PathBuf> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|e| e == "exabeam") {
-                out.push(path);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
-        &mut out,
-    );
-    out.sort();
-    out
+    corpus_files::corpus("exabeam", 100)
 }
 
 /// Whether the file at `name` is broken on purpose: an invalid fixture, a broken twin or an

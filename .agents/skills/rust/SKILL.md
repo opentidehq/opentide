@@ -58,13 +58,13 @@ For one-shot runs (a check, a review, CI-like verification), set `CARGO_INCREMEN
 then no incremental cache to grow in the target directory.
 
 - Under heavy host load, `cargo clippy -p <crate> --all-targets -- -D warnings` on each crate the
-  change touches is the practical pre-push step; CI's Engine lint runs the whole workspace.
-- The definition of done includes `cargo mutants` on the touched code: install the pinned version as
-  the [`mutants`](../mutants/SKILL.md) skill's section 3 says.
+  change touches is the practical pre-push step; CI's `Lint / Rust` runs the whole workspace.
+- Mutation testing runs every night, not on a pull request. To see what your change would leave,
+  run `scripts/mutants-check.sh` ([`mutants`](../mutants/SKILL.md), section 3).
 - **Other OSes, from Linux.** The pull request's jobs run on Linux, the nightly's Engine tests on
   macOS and Windows, so code gated on `cfg(unix)`, `target_os` or `target_arch` is compiled for
-  the other OSes a day late. `scripts/ci/cross-check.sh` (CI's `engine-lint-cross`, about 2 to
-  4 minutes, beside `build`) runs `clippy --workspace --all-targets -D warnings` for
+  the other OSes a day late. `scripts/ci/cross-check.sh` (CI's `engine-lint-cross`, a job
+  a target) runs `clippy --workspace --all-targets -D warnings` for
   `x86_64-pc-windows-msvc` and `aarch64-apple-darwin`; run it before pushing a change that adds or
   moves a `cfg`. It links and runs nothing (the C build scripts get stand-in tools), so it finds
   compile errors and lints, not behaviour that differs by OS (line endings, paths, case).
@@ -105,7 +105,7 @@ cargo clippy --workspace --all-targets -- -D warnings
   leaves the workspace table, or when `bindings/node`'s copy of it drifts.
 - `missing_docs` holds for every new crate. Inaccurate docs are worse than none.
 - Code under `cfg(target_arch = "wasm32")` is linted only for that target:
-  `bash scripts/engine/build-wasm.sh clippy` (CI's `engine-lint` job, when `wasm` runs).
+  `bash scripts/engine/build-wasm.sh clippy` (CI's `engine-lint-wasm` job).
 
 ## nextest
 
@@ -207,7 +207,8 @@ worktrees and target pools", has the recipe and the reasons. The rules:
   stale rlib, and the error is a misleading `unresolved import`. `touch -c` does not recreate a file you deleted.
 - `CARGO_INCREMENTAL=0` for one-shot runs.
 - Keep a pool's environment the same (`RUSTFLAGS`, `CARGO_PROFILE_*`): a change rebuilds the
-  workspace crates. CI's `engine` job sets `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.
+  workspace crates. The dev profile has line tables only; a debugger that needs the variables
+  asks for `CARGO_PROFILE_DEV_DEBUG=2`.
 - A warm pool is several GB. Check `df -h /` and delete a pool nothing uses any more.
 
 ## Do not

@@ -9,6 +9,10 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+use isolate::git_dated as git;
+
 use opentide_cli::commands::backtest::{Args, Context, run};
 use opentide_cli::commands::result::ExitCode;
 use opentide_cli::env::Env;
@@ -201,33 +205,6 @@ fn an_unaccepted_credential_is_unreachable_whatever_the_rule() {
 }
 
 // ---- `--calibrate`: the alerts the tenant really raised ----
-
-fn git(dir: &std::path::Path, args: &[&str], date: Option<&str>) {
-    let mut command = std::process::Command::new("git");
-    command
-        .args([
-            "-c",
-            "init.defaultBranch=main",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@example.invalid");
-    if let Some(date) = date {
-        command
-            .env("GIT_AUTHOR_DATE", date)
-            .env("GIT_COMMITTER_DATE", date);
-    }
-    let output = command.output().unwrap();
-    assert!(output.status.success(), "git {args:?}: {output:?}");
-}
 
 /// A tenant for `--calibrate`: the preview is refused (the replay measures),
 /// the data starts well before the window, every other search answers one row on

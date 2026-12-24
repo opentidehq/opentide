@@ -8,12 +8,14 @@
 //! [`ACCESSORS`] lists them; `the_list_names_every_accessor` checks it against
 //! the generated file, so a grammar change cannot leave one out.
 
+#[path = "../../testdata/corpus_files.rs"]
+mod corpus_files;
+
 use opentide_parse::ast::{AstChildren, AstNode};
 use opentide_parse::conformance::{Visits, assert_accessors};
 use opentide_yaral::ast::*;
 use opentide_yaral::parse_facts::{accessor_visits, tree};
 use opentide_yaral::{SyntaxNode, SyntaxToken};
-use std::path::{Path, PathBuf};
 
 /// What an accessor returned: the elements it reached, with their parents.
 trait Reached {
@@ -217,28 +219,12 @@ accessors! {
 /// Every `.yaral` file under `crates/testdata`; a corpus file's tag line is a
 /// YARA-L comment, so the text is parsed whole.
 fn corpus() -> Vec<String> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|e| e == "yaral" || e == "yl2") {
-                out.push(path);
-            }
-        }
-    }
-    let mut paths = Vec::new();
-    walk(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
-        &mut paths,
-    );
-    paths.sort();
-    paths
+    corpus_files::corpus("yaral", 200)
         .iter()
-        .map(|path| std::fs::read_to_string(path).unwrap_or_default())
+        .map(|path| {
+            std::fs::read_to_string(path)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+        })
         .collect()
 }
 

@@ -29,9 +29,9 @@ a copy and the copy adds something a reference cannot.
 ## Recording a corpus
 
 Add an entry to the table below with: repository, commit, licence, what it holds (object counts and
-model revisions), how to materialise it, and what the oracle reports on it (`opentide --json --repo
+model revisions), how to materialise it, and what opentide reports on it (`opentide --json --repo
 DIR validate` and `lint` summaries at that commit). Those results are the corpus's golden: a change
-in what the oracle or the engine reports on it is reviewed like any other golden difference.
+in what opentide reports on it is reviewed like any other golden difference.
 
 ```bash
 git clone --depth 1 <url> /tmp/real/<name> && git -C /tmp/real/<name> checkout <commit>
@@ -39,12 +39,12 @@ opentide --json --repo /tmp/real/<name> validate > /tmp/real/<name>.validate.jso
 opentide --json --repo /tmp/real/<name> lint > /tmp/real/<name>.lint.json
 ```
 
-Run the oracle on untrusted content only as a validator (it reads YAML and TOML); never run a
+Run opentide on untrusted content only as a validator (it reads YAML and TOML); never run a
 repository's own scripts, hooks or CI.
 
 ## Public repositories the team can use
 
-Checked on 2026-11-08 with opentide 0.23.0 as the oracle.
+Checked on 2026-11-08 with opentide 0.23.0.
 
 | Repository | Commit | Licence | Content | Use | Oracle at that commit |
 |------------|--------|---------|---------|-----|-----------------------|

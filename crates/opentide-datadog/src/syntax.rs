@@ -6,7 +6,7 @@
 //! and `||` where an operator stands, `CIDR` before `(`, and a word that is a number (with an
 //! optional duration unit) where it is a whole value.
 
-use opentide_parse::{TokenKind, TokenSet};
+use opentide_parse::TokenSet;
 
 macro_rules! kinds {
     (
@@ -69,36 +69,6 @@ kinds! {
 }
 
 impl SyntaxKind {
-    /// The raw rowan kind.
-    #[must_use]
-    pub const fn raw(self) -> rowan::SyntaxKind {
-        rowan::SyntaxKind(self as u16)
-    }
-
-    /// The kind of a raw rowan kind (`ERROR` for one that is none of ours).
-    #[must_use]
-    pub fn from_raw(raw: rowan::SyntaxKind) -> Self {
-        ALL.get(usize::from(raw.0)).copied().unwrap_or(Self::ERROR)
-    }
-
-    /// A set of token kinds.
-    ///
-    /// Call it in a `const` (an item or a `const { }` block): a node kind
-    /// there fails the build instead of a run.
-    #[must_use]
-    pub const fn set(kinds: &[Self]) -> TokenSet {
-        let mut set = TokenSet::EMPTY;
-        let mut i = 0;
-        while i < kinds.len() {
-            let Some(kind) = TokenKind::new(kinds[i].raw()) else {
-                panic!("a node kind in a token set");
-            };
-            set = set.with(kind);
-            i += 1;
-        }
-        set
-    }
-
     /// Whether a value of this kind may follow on from the token before it with no space
     /// between: the characters a term, a value or a field glues together.
     pub(crate) fn is_term_piece(self) -> bool {
@@ -145,18 +115,11 @@ pub(crate) fn node_kinds() -> Vec<String> {
         .collect()
 }
 
-/// The rowan language of the Datadog search syntax.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Lang {}
+opentide_parse::kind_plumbing! {
+    pub impl SyntaxKind { all: ALL, first_node: ERROR, error: ERROR }
 
-impl rowan::Language for Lang {
-    type Kind = SyntaxKind;
-    fn kind_from_raw(raw: rowan::SyntaxKind) -> SyntaxKind {
-        SyntaxKind::from_raw(raw)
-    }
-    fn kind_to_raw(kind: SyntaxKind) -> rowan::SyntaxKind {
-        kind.raw()
-    }
+    /// The rowan language of the Datadog search syntax.
+    pub enum Lang {}
 }
 
 /// A node of the tree.

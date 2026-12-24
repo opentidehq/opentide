@@ -3,12 +3,16 @@
 # failure too) and put the job's save policy, with `job.status == 'success'`,
 # in `save`: a composite cannot see whether the job's earlier steps passed.
 #
-# Given `save`, it saves (./.github/actions/rust-setup says why) when the run
-# restored no copy of the family, or none of this week, or when its Rust
-# compiles hit the cache less than STALE_PERCENT of the time over at least
-# STALE_MISSES misses: the copy is stale (a Cargo.lock change), not merely
-# missing the crates this commit changed. A copy saved for every push would
-# crowd the 10 GB GitHub keeps.
+# Given `save`, it saves when the run restored no copy of the family, or none of
+# this week, or a stale one:
+# - its Rust compiles hit the cache less than STALE_PERCENT of the time over at
+#   least STALE_MISSES misses (a Cargo.lock change); or
+# - on a push, what it missed took COSTLY_SECONDS or more of compiling, which
+#   every pull request would repeat (a change low in the workspace), and the copy
+#   is OLD_SECONDS old or more.
+# The age spares the 10 GB GitHub keeps: a copy for every push would crowd out
+# the other families. The job's SCCACHE_CACHE_SIZE bounds what a copy grows to,
+# since each is the one before with what the run compiled.
 name: sccache save
 description: The compiler cache's statistics, and the cache saved under the job's policy.
 
@@ -30,12 +34,23 @@ runs:
         SAVE: ${{ inputs.save }}
         STALE_PERCENT: "60"
         STALE_MISSES: "100"
+        COSTLY_SECONDS: "300"
+        OLD_SECONDS: "14400"
       run: |
         sccache --show-stats
+        stats="$(sccache --show-stats --stats-format=json)"
+        hits="$(jq '.stats.cache_hits.counts.Rust // 0' <<<"${stats}")"
+        misses="$(jq '.stats.cache_misses.counts.Rust // 0' <<<"${stats}")"
+        seconds="$(jq '.stats.compiler_write_duration.secs // 0' <<<"${stats}")"
         stale=false
-        hits="$(sccache --show-stats --stats-format=json | jq '.stats.cache_hits.counts.Rust // 0')"
-        misses="$(sccache --show-stats --stats-format=json | jq '.stats.cache_misses.counts.Rust // 0')"
         if (( misses >= STALE_MISSES && hits * 100 < STALE_PERCENT * (hits + misses) )); then
+          stale=true
+        fi
+        # The key's first field after the week is when the copy was saved (rust-setup).
+        saved="${SCCACHE_MATCHED_KEY#"${SCCACHE_WEEK_PREFIX:-}"}"
+        saved="${saved%%-*}"
+        if [[ "${GITHUB_EVENT_NAME}" == push && "${saved}" =~ ^[0-9]+$ ]] \
+          && (( seconds >= COSTLY_SECONDS && $(date +%s) - saved >= OLD_SECONDS )); then
           stale=true
         fi
         why=""
@@ -45,14 +60,14 @@ runs:
           elif [[ "${SCCACHE_MATCHED_KEY}" != "${SCCACHE_WEEK_PREFIX:-}"* ]]; then
             why="the restored copy is from an earlier week (${SCCACHE_MATCHED_KEY})"
           elif [[ "${stale}" == "true" ]]; then
-            why="the restored copy is stale: ${hits} Rust hits, ${misses} misses"
+            why="the restored copy is stale: ${hits} Rust hits, ${misses} misses, ${seconds} s of compiling"
           fi
         fi
         if [[ -n "${why}" ]]; then
           echo "Saving the compiler cache: ${why}."
           echo "save=true" >> "$GITHUB_OUTPUT"
         else
-          echo "Not saving the compiler cache (${hits} Rust hits, ${misses} misses; may save: ${SAVE})."
+          echo "Not saving the compiler cache (${hits} Rust hits, ${misses} misses, ${seconds} s of compiling; may save: ${SAVE})."
           echo "save=false" >> "$GITHUB_OUTPUT"
         fi
 

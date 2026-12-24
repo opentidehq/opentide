@@ -2939,6 +2939,10 @@ mod tests {
             Command::new("git")
                 .args(args)
                 .current_dir(dir.path())
+                // A git hook running the tests exports these.
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
                 .output()
                 .unwrap()
         };
@@ -2981,6 +2985,10 @@ mod tests {
             Command::new("git")
                 .args(args)
                 .current_dir(dir.path())
+                // A git hook running the tests exports these.
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
                 .output()
                 .unwrap()
         };
