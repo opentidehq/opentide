@@ -6,7 +6,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::{Item, aggregate, exact, items_of};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Scope as Sees, picked};
+use opentide_semantics::env::{Scope as Sees, Table, each, picked};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::saying;
 #[cfg(verus_keep_ghost)]
@@ -14,9 +14,13 @@ use opentide_semantics::function::sorted;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{By, in_picked_order, passing as formal_passing, places};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::{World, agg, ordering, says};
+use opentide_semantics::lineage::each_same;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Order, Value as Means};
+use opentide_semantics::meaning::{World, agg, aggs, ordering, says};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::nodes::aggregates;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Order, Record, Text, Value as Means};
 
 use crate::aggregated::{aggregated, estimated, how_many};
 use crate::by_order::ways;
@@ -24,7 +28,9 @@ use crate::by_order::ways;
 use crate::chosen::to_ints;
 use crate::chosen::{as_picked, passing};
 #[cfg(verus_keep_ghost)]
-use crate::family::{agrees, is_here};
+use crate::family::{
+    Family, agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops,
+};
 use crate::given::Ended;
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{are_rows, ints_of};
@@ -40,14 +46,14 @@ use crate::standing::{Way, in_order};
 use crate::standing::{by_place, first, lemma_sorted, lemma_stands, places_of, runs};
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
-use crate::table::lines_of;
+use crate::table::{lines_of, paired};
 #[cfg(verus_keep_ghost)]
 use crate::terms::{to_value, to_values};
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{aggregate_of, ordering_of, predicate_of};
+use crate::view::{aggregate_of, aggregates_of, names_of, ordering_of, predicate_of};
 
 verus! {
 
@@ -437,3 +443,190 @@ pub(crate) fn over_rows(
     }
     r
 }
+
+verus! {
+
+/// The names of some aggregates' columns.
+pub open(crate) spec fn agg_names(of: Seq<Aggregate>) -> Seq<Text> {
+    of.map_values(|a: Aggregate| a.name@)
+}
+
+/// The aggregate with this number over some rows.
+pub open(crate) spec fn of_aggs(of: Seq<Aggregate>, table: Table, rows: Seq<int>) -> Family<Means> {
+    |f: World, s: Sees| |i: int| aggregate(f.env, agg(f, aggregate_of(of[i])), table, rows, s)
+}
+
+/// Aggregates give their columns one by one.
+#[verifier::spinoff_prover]
+proof fn lemma_aggregates(f: World, of: Vec<Aggregate>, table: Table, rows: Seq<int>, s: Sees)
+    ensures
+        aggregates(f.env, aggs(f, aggregates_of(of)), table, rows, s) == match each(
+            of@.len(),
+            of_aggs(of@, table, rows)(f, s),
+        ) {
+            Err(stop) => Err(stop),
+            Ok(values) => Ok(paired(agg_names(of@), values)),
+        },
+{
+    reveal(aggs);
+    broadcast use each_same;
+
+    let all = aggs(f, aggregates_of(of));
+    assert(all.len() == of@.len());
+    assert forall|i: int| 0 <= i < of@.len() implies #[trigger] all[i].agg.name == of@[i].name@ by {
+        lemma_agg(f, of@[i]);
+    }
+    let one_by_one = |i: int| aggregate(f.env, all[i], table, rows, s);
+    assert(each(of@.len(), one_by_one) == each(of@.len(), of_aggs(of@, table, rows)(f, s)));
+    if let Ok(values) = each(of@.len(), one_by_one) {
+        assert(Seq::new(all.len(), |i: int| (all[i].agg.name, values[i])) =~= paired(
+            agg_names(of@),
+            values,
+        ));
+    }
+}
+
+/// The columns of some aggregates.
+pub open(crate) spec fn to_columns(names: Seq<Text>, r: Result<Vec<Value>, Ended>) -> Result<
+    Record,
+    Ended,
+> {
+    match r {
+        Ok(values) => Ok(paired(names, values_of(values))),
+        Err(why) => Err(why),
+    }
+}
+
+} // verus!
+
+/// The names of some aggregates' columns.
+#[verus_spec(r =>
+    ensures
+        names_of(r) == agg_names(of@),
+        r@.len() == of@.len(),
+)]
+pub(crate) fn columns_of_aggs(of: &Vec<Aggregate>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(of.len());
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            out@.len() == i,
+            forall|k: int| 0 <= k < i ==> (#[trigger] out@[k])@ == of@[k].name@,
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        out.push(of[i].name.clone());
+        i += 1;
+    }
+    proof! { assert(names_of(out) =~= agg_names(of@)); }
+    out
+}
+
+/// The values of some aggregates over some rows.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    requires
+        are_rows(rows@, table@.len() as int),
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+            *w,
+            to_columns(agg_names(of@), r),
+            #[trigger] aggregates(
+                f.env,
+                aggs(f, aggregates_of(*of)),
+                lines_of(table@),
+                ints_of(rows@),
+                s,
+            ),
+        ),
+        r matches Ok(r) ==> r@.len() == of@.len(),
+    decreases w.left, *of,
+)]
+pub(crate) fn all_over_rows(
+    w: &Here<'_>,
+    of: &Vec<Aggregate>,
+    table: &Vec<Line>,
+    rows: &Vec<usize>,
+    at: Scope<'_>,
+) -> Result<Vec<Value>, Ended> {
+    let mut out: Vec<Value> = Vec::with_capacity(of.len());
+    let mut i: usize = 0;
+    proof_decl! { let ghost each_one = of_aggs(of@, lines_of(table@), ints_of(rows@)); }
+    proof! {
+        lemma_none(*w, at, each_one);
+        assert(values_of(out) =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            out@.len() == i,
+            are_rows(rows@, table@.len() as int),
+            each_one == of_aggs(of@, lines_of(table@), ints_of(rows@)),
+            all_give(*w, at, each_one, i as nat, Ok(values_of(out))),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        let made = over_rows(w, &of[i], table, rows, at);
+        proof! { assert(gives(*w, at, each_one, i as int, to_value(made))); }
+        match made {
+            Ok(v) => {
+                proof! { lemma_next(*w, at, each_one, i as nat, values_of(out), value_of(v)); }
+                proof_decl! { let ghost before = values_of(out); }
+                out.push(v);
+                proof! { assert(values_of(out) =~= before.push(value_of(v))); }
+            }
+            Err(why) => {
+                proof! {
+                    lemma_stops(*w, at, each_one, i as nat, of@.len(), values_of(out), why);
+                    lemma_all_over(*w, at, *of, lines_of(table@), ints_of(rows@), Err(why));
+                }
+                return Err(why);
+            }
+        }
+        i += 1;
+    }
+    proof! {
+        lemma_all_over(*w, at, *of, lines_of(table@), ints_of(rows@), Ok(values_of(out)));
+    }
+    Ok(out)
+}
+
+verus! {
+
+/// What the aggregates give one by one is their columns.
+proof fn lemma_all_over(
+    w: Here,
+    at: Scope,
+    of: Vec<Aggregate>,
+    table: Table,
+    rows: Seq<int>,
+    r: Result<Seq<Means>, Ended>,
+)
+    requires
+        all_give(w, at, of_aggs(of@, table, rows), of@.len(), r),
+    ensures
+        forall|f: World, s: Sees|
+            is_here(w, at, f, s) ==> agrees(
+                w,
+                match r {
+                    Ok(values) => Ok(paired(agg_names(of@), values)),
+                    Err(why) => Err(why),
+                },
+                #[trigger] aggregates(f.env, aggs(f, aggregates_of(of)), table, rows, s),
+            ),
+{
+    assert forall|f: World, s: Sees| is_here(w, at, f, s) implies agrees(
+        w,
+        match r {
+            Ok(values) => Ok(paired(agg_names(of@), values)),
+            Err(why) => Err(why),
+        },
+        #[trigger] aggregates(f.env, aggs(f, aggregates_of(of)), table, rows, s),
+    ) by {
+        lemma_aggregates(f, of, table, rows, s);
+        assert(agrees(w, r, each(of@.len(), of_aggs(of@, table, rows)(f, s))));
+    }
+}
+
+} // verus!

@@ -4,7 +4,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, taken};
+use opentide_semantics::env::{Env, taken, taken_if};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form::is_plain;
 #[cfg(verus_keep_ghost)]
@@ -176,4 +176,70 @@ valued! {
 valued! {
     /// A duration, in nanoseconds.
     span(i64) -> int, span_of, v => *v, as_whole, Value::Duration(v) => v
+}
+
+verus! {
+
+/// Whether an option that may be left out was taken as every environment takes
+/// it.
+pub open(crate) spec fn is_if<T: Word, X>(
+    of: Environment,
+    c: Option<means::Choice<T>>,
+    r: Result<Option<X>, Ended>,
+    is: spec_fn(X) -> T,
+) -> bool {
+    match r {
+        Ok(v) => forall|e: Env| #[trigger]
+            extends(e, given_of(of)) ==> taken_if(e, c) == match v {
+                Some(v) => Some(is(v)),
+                None => None,
+            },
+        Err(Ended::Lacks(what)) => lacking(of, what),
+        Err(_) => false,
+    }
+}
+
+/// An option of words that may be left out, to the definition.
+pub open(crate) spec fn chosen_if<T: Worded>(c: Option<Choice<T>>) -> Option<means::Choice<T>> {
+    match c {
+        Some(c) => Some(chosen(c)),
+        None => None,
+    }
+}
+
+/// A limit that may be left out, to the definition.
+pub open(crate) spec fn limit_of_if(c: Option<Choice<u64>>) -> Option<means::Choice<nat>> {
+    match c {
+        Some(c) => Some(limit_of(c)),
+        None => None,
+    }
+}
+
+} // verus!
+
+/// One of an option's words, where it is not left out.
+#[verus_spec(r =>
+    ensures
+        is_if(*of, chosen_if(*c), r, |v: T| v),
+)]
+pub(crate) fn word_if<T: Worded>(
+    of: &Environment,
+    c: &Option<Choice<T>>,
+) -> Result<Option<T>, Ended> {
+    match c {
+        Some(c) => Ok(Some(word(of, c)?)),
+        None => Ok(None),
+    }
+}
+
+/// A limit, where it is not left out.
+#[verus_spec(r =>
+    ensures
+        is_if(*of, limit_of_if(*c), r, |v: u64| as_nat(v)),
+)]
+pub(crate) fn limit_if(of: &Environment, c: &Option<Choice<u64>>) -> Result<Option<u64>, Ended> {
+    match c {
+        Some(c) => Ok(Some(limit(of, c)?)),
+        None => Ok(None),
+    }
 }

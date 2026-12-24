@@ -36,6 +36,7 @@ use crate::family::{
 use crate::given::{Ended, Lacks, Row, place_of};
 #[cfg(verus_keep_ghost)]
 use crate::given::{given_of, lemma_place};
+use crate::group::group;
 use crate::keyed::one;
 use crate::module::{Module, Plan, Predicate, Reach, Term};
 use crate::option::{span, word};
@@ -147,7 +148,7 @@ proof fn lemma_tables(f: World, xs: Seq<means::Plan>, s: Sees)
 #[verus_spec(r =>
     ensures
         is_table(*w, at, plan_of(*p), r),
-    decreases w.left, *p, 1nat,
+    decreases w.left, *p, 20nat,
 )]
 pub(crate) fn table(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
     match p {
@@ -161,6 +162,7 @@ pub(crate) fn table(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, 
         Plan::Expand { .. } => expand(w, p, at),
         Plan::Hop { .. } => hop(w, p, at),
         Plan::Write { .. } => written(w, p, at),
+        Plan::Group { .. } => group(w, p, at),
         _ => Err(Ended::Lacks(Lacks::Module)),
     }
 }

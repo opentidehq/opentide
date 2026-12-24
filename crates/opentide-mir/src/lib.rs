@@ -92,6 +92,7 @@ mod gathered;
 mod given;
 mod going;
 #[expect(dead_code, reason = "the nodes that group rows come next")]
+mod group;
 mod grouping;
 mod heights;
 #[expect(dead_code, reason = "the nodes that group rows come next")]
@@ -133,6 +134,8 @@ mod settled;
 mod shape;
 mod simple;
 mod sized;
+#[expect(dead_code, reason = "the plans, which come next, will use it")]
+mod some_groups;
 #[expect(dead_code, reason = "the plans, which come next, will use it")]
 mod source;
 mod spread;
