@@ -610,9 +610,84 @@ pub fn rule_problem(name: &str, block: Option<&HarfangLabConfig>) -> Option<Stri
 /// A block that blocks or quarantines without a stable rule.
 pub const BLOCK_NOT_STABLE: &str = "harfanglab_block_not_stable";
 
+/// An `action`, `maturity` or `confidence` that is none of the words deploy
+/// knows, so deploy sends another one.
+pub const UNKNOWN_SETTING: &str = "harfanglab_unknown_setting";
+
 /// The block-level advisory codes (`ADVISORY_CODES`); the YARA ones are
 /// [`yara::ADVISORY_CODES`].
-pub const ADVISORY_CODES: [&str; 1] = [BLOCK_NOT_STABLE];
+pub const ADVISORY_CODES: [&str; 2] = [UNKNOWN_SETTING, BLOCK_NOT_STABLE];
+
+/// A block setting with a fixed list of words. Deploy sends any other string
+/// as [`Self::fallback`] (`opentide-compile`'s `global_state`, `hl_status` and
+/// `confidence`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Setting {
+    /// The block's key.
+    pub key: &'static str,
+    /// The words deploy knows, exactly as they are written.
+    pub values: [&'static str; 3],
+    /// The one of [`Self::values`] any other string deploys as.
+    pub fallback: &'static str,
+}
+
+/// The settings with a fixed list of words, in the order they are reported.
+pub const SETTINGS: [Setting; 3] = [
+    Setting {
+        key: "action",
+        values: ["Alert", "Alert & Block", "Alert, Block & Quarantine"],
+        fallback: "Alert",
+    },
+    Setting {
+        key: "maturity",
+        values: ["Stable", "Testing", "Experimental"],
+        fallback: "Experimental",
+    },
+    Setting {
+        key: "confidence",
+        values: ["Weak", "Moderate", "Strong"],
+        fallback: "Moderate",
+    },
+];
+
+impl Setting {
+    /// The word `written` most likely means: the closest one, else the first
+    /// that contains it (`Block` is `Alert & Block`), in any case.
+    fn meant(&self, written: &str) -> Option<&'static str> {
+        let part = written.trim().to_lowercase();
+        opentide_core::suggest::closest(written, self.values).or_else(|| {
+            self.values
+                .into_iter()
+                .find(|value| part.len() > 2 && value.to_lowercase().contains(&part))
+        })
+    }
+
+    /// `harfanglab_unknown_setting` for the value `written`, `None` for a word
+    /// deploy knows.
+    fn unknown(&self, written: &str) -> Option<super::Advisory> {
+        if self.values.contains(&written) {
+            return None;
+        }
+        let [first, second, third] = self.values.map(crate::vocab::quote);
+        let meant = self
+            .meant(written)
+            .map(|value| format!("; did you mean {}?", crate::vocab::quote(value)))
+            .unwrap_or_else(|| ".".to_owned());
+        Some(super::Advisory {
+            code: UNKNOWN_SETTING,
+            field_path: ["configurations", "harfanglab", self.key]
+                .map(str::to_owned)
+                .to_vec(),
+            message: format!(
+                "HarfangLab has no {} {}, so the rule deploys as {}. Write {first}, \
+                 {second} or {third}, exactly{meant}",
+                self.key,
+                crate::vocab::quote(written),
+                crate::vocab::quote(self.fallback),
+            ),
+        })
+    }
+}
 
 /// Whether deploy turns `action` into a `global_state` that blocks (`block`)
 /// or quarantines (`quarantine`): only these two spellings do, any other
@@ -630,6 +705,8 @@ pub fn deploys_stable(maturity: &str) -> bool {
     maturity == "Stable"
 }
 
+/// The block's advisories: `harfanglab_unknown_setting` for each of
+/// [`SETTINGS`] whose string deploy doesn't know, then
 /// `harfanglab_block_not_stable`, on `configurations.harfanglab.action`:
 /// HarfangLab blocks or quarantines only with a stable rule, so a block
 /// whose deployed `global_state` blocks while its deployed `hl_status` is not
@@ -644,6 +721,16 @@ pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
     else {
         return Vec::new();
     };
+    let mut found: Vec<super::Advisory> = SETTINGS
+        .iter()
+        .filter_map(|setting| setting.unknown(super::text(super::field(block, setting.key))?))
+        .collect();
+    found.extend(block_not_stable(block));
+    found
+}
+
+/// `harfanglab_block_not_stable` of a HarfangLab block ([`advisories`]).
+fn block_not_stable(block: Node<'_>) -> Option<super::Advisory> {
     let setting = |key: &str, default: &'static str| match super::field(block, key) {
         None => Some(default),
         Some(node) => super::text(Some(node)),
@@ -652,17 +739,17 @@ pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
         setting("action", "Alert"),
         setting("maturity", "Experimental"),
     ) else {
-        return Vec::new();
+        return None;
     };
     if !deploys_blocking(action) || deploys_stable(maturity) {
-        return Vec::new();
+        return None;
     }
     let default = if super::field(block, "maturity").is_none() {
         " (the default)"
     } else {
         ""
     };
-    vec![super::Advisory {
+    Some(super::Advisory {
         code: BLOCK_NOT_STABLE,
         field_path: ["configurations", "harfanglab", "action"]
             .map(str::to_owned)
@@ -674,7 +761,7 @@ pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
             crate::vocab::quote(action),
             crate::vocab::quote(maturity),
         ),
-    }]
+    })
 }
 
 /// Two rules of one kind with one `name` (`harfanglab_rule_name_duplicate`), a workspace check.

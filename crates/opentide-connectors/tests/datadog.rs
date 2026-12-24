@@ -361,6 +361,107 @@ async fn a_changed_rule_is_validated_and_put_with_the_version_read() {
     assert_eq!(outcome.state, IdChange::Keep);
 }
 
+/// The rule as a third-party rule on the tenant: what it was before the block
+/// chose another method.
+fn stored_third_party(version: i64) -> serde_json::Value {
+    let mut rule = stored(version);
+    rule["options"]["detectionMethod"] = "third_party".into();
+    rule["thirdPartyCases"] =
+        serde_json::json!([{"name": "", "status": "high", "query": "@severity:high"}]);
+    rule
+}
+
+/// #4835: nobody knows whether Datadog drops the third-party cases of a rule
+/// that leaves `third_party`, so its answer decides what the user is told.
+#[tokio::test]
+async fn a_rule_that_leaves_third_party_warns_unless_datadog_dropped_its_cases() {
+    let mut kept = stored(8);
+    kept["thirdPartyCases"] = stored_third_party(7)["thirdPartyCases"].clone();
+    let mut emptied = stored(8);
+    emptied["thirdPartyCases"] = serde_json::json!([]);
+    let refused = serde_json::json!({"errors": ["Cannot define both thirdPartyCases and cases"]});
+    const KEPT: &str = "datadog_third_party_cases_kept";
+    for (status, answer, warned, failed, says) in [
+        (200, kept, true, None, "was updated, and still holds"),
+        (200, emptied, false, None, ""),
+        (200, stored(8), false, None, ""),
+        (
+            400,
+            refused.clone(),
+            true,
+            Some("datadog_rule_invalid"),
+            "refused the update",
+        ),
+        (
+            409,
+            refused,
+            false,
+            Some("datadog_concurrent_modification"),
+            "",
+        ),
+    ] {
+        let stand = Stand::start().await;
+        stand.stored(stored_third_party(7)).await;
+        stand.validation(204, 1).await;
+        Mock::given(method("PUT"))
+            .and(path(format!("{RULES}/{ID}")))
+            .respond_with(ResponseTemplate::new(status).set_body_json(answer))
+            .expect(1)
+            .mount(&stand.server)
+            .await;
+        let outcome = deploy_rule(&stand.session(), &update()).await.unwrap();
+        assert_eq!(failure_code(&outcome), failed, "{status}");
+        let expected: &[&str] = if warned { &[KEPT] } else { &[] };
+        assert_eq!(warnings(&outcome), expected, "{status}");
+        if warned {
+            assert!(outcome.warnings[0].message.contains(says), "{status}");
+        }
+        assert_eq!(outcome.state, IdChange::Keep);
+        // Never sent beside `cases`: Datadog refuses both together.
+        let sent = stand.requests("PUT", &format!("{RULES}/{ID}")).await;
+        let body: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+        assert_eq!(body.get("thirdPartyCases"), None);
+    }
+}
+
+/// Neither a rule that never was `third_party`, one that still is, nor one
+/// that is only disabled is told about third-party cases.
+#[tokio::test]
+async fn a_rule_that_does_not_leave_third_party_earns_no_warning() {
+    let mut third_party = golden();
+    if let Json::Object(fields) = &mut third_party {
+        fields.insert(
+            "thirdPartyCases".into(),
+            serde_json::from_value(stored_third_party(7)["thirdPartyCases"].clone()).unwrap(),
+        );
+    }
+    let mut renamed = stored(7);
+    renamed["name"] = "another name".into();
+    for (held, body, disable) in [
+        (renamed, golden(), false),
+        (stored_third_party(7), third_party, false),
+        (stored_third_party(7), golden(), true),
+    ] {
+        let stand = Stand::start().await;
+        stand.stored(held).await;
+        stand.validation(204, u64::from(!disable)).await;
+        Mock::given(method("PUT"))
+            .and(path(format!("{RULES}/{ID}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(stored_third_party(8)))
+            .expect(1)
+            .mount(&stand.server)
+            .await;
+        let rule = RuleDeploy {
+            body,
+            disable,
+            ..update()
+        };
+        let outcome = deploy_rule(&stand.session(), &rule).await.unwrap();
+        assert_eq!(outcome.failure, None);
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+    }
+}
+
 #[tokio::test]
 async fn a_disable_puts_is_enabled_false_and_keeps_the_binding() {
     let stand = Stand::start().await;

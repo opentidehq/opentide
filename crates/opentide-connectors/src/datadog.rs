@@ -198,6 +198,8 @@ pub const RULE_CREATED: &str = "datadog_rule_created";
 pub const RULE_RECREATED: &str = "datadog_rule_recreated";
 /// The stored id is a default rule: opentide never changes one.
 pub const RULE_DEFAULT: &str = "datadog_rule_default";
+/// A rule that is no longer `third_party` still holds its third-party cases.
+pub const THIRD_PARTY_CASES_KEPT: &str = "datadog_third_party_cases_kept";
 /// Any other answer Datadog gave a rule's request.
 pub const REQUEST_FAILED: &str = "datadog_request_failed";
 
@@ -1718,7 +1720,46 @@ async fn run(
         return gone(session, rule, rule_id, outcome, (listings, Some(&action))).await;
     }
     put_answered(&reply, rule, rule_id, outcome);
+    if !rule.disable && left_third_party(&rule.body, &stored) {
+        third_party_cases_left(&reply, rule_id, outcome);
+    }
     Ok(())
+}
+
+/// Whether the update takes the rule out of `third_party`: the tenant's rule
+/// (`stored`) holds third-party cases and the compiled `body` sends none.
+fn left_third_party(body: &Json, stored: &Object) -> bool {
+    body.get("thirdPartyCases").is_none() && holds_third_party_cases(stored)
+}
+
+fn holds_third_party_cases(rule: &Object) -> bool {
+    matches!(rule.get("thirdPartyCases"), Some(Json::Array(cases)) if !cases.is_empty())
+}
+
+/// [`THIRD_PARTY_CASES_KEPT`]: what a rule that stopped being `third_party`
+/// is told when its `PUT` was refused with a `400`, or when the rule Datadog
+/// answers still holds its third-party cases (#4835). A `PUT` keeps what it
+/// leaves out, and Datadog refuses one with both kinds of cases, so deploy
+/// knows no request that clears them. An answer that is no rule says nothing:
+/// verification reads the rule again.
+fn third_party_cases_left(reply: &Reply, rule_id: &str, outcome: &mut RuleOutcome) {
+    let what = match reply.answer.status {
+        200..=299 => match reply.answer.json() {
+            Some(Json::Object(answered)) if holds_third_party_cases(&answered) => {
+                "was updated, and still holds its old third-party cases"
+            }
+            _ => return,
+        },
+        400 => "holds third-party cases, and Datadog refused the update to another method",
+        _ => return,
+    };
+    outcome.warnings.push(Event::new(
+        THIRD_PARTY_CASES_KEPT,
+        format!(
+            "Datadog rule {rule_id} {what}. To replace it, deploy the rule once with a DELETION \
+             status, then with its own status again: Datadog then creates it under a new id"
+        ),
+    ));
 }
 
 /// What the `PUT`'s answer makes of the rule: updated (or disabled), a
