@@ -29,7 +29,7 @@
 //! - It never deletes the id the rule's shard binds on that platform and
 //!   tenant, nor the rule a shard's Sysdig binding `replaces`. A Sysdig
 //!   binding that replaces the shard's rule is deleted, since its id is the
-//!   record's new rule (unless the tip deploys its name, [`guarded`]); its `replaces` keys are taken out of the binding the
+//!   record's new rule (unless the tip deploys its name, `guarded`); its `replaces` keys are taken out of the binding the
 //!   plan hands on, so a delete never reaches the shard's rule through them.
 //! - A `displaced` or `duplicates` entry that names the id the record still
 //!   binds on the same platform and tenant is left (and forgotten): the
