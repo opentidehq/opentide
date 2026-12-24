@@ -1836,8 +1836,8 @@ fn recreated(rule_id: &str) -> Event {
 /// for the rule *rule_id*, lack it (#3849). Datadog's `404` body does not
 /// name the rule, so a route's is told apart only by the org's own listing
 /// (`GET /security_monitoring/rules`, every page, as drift confirms a
-/// `404`): the run's listing when it was begun after the `404`, else a new
-/// one ([`Listings::after`]). A listing that still holds the id, fails on a
+/// `404`): one begun after the `404`
+/// ([`Listings::gone`](crate::deploy::listing::Listings::gone)). A listing that still holds the id, fails on a
 /// page or holds more than [`LISTING_PAGES`] pages fails the rule
 /// (`datadog_request_failed`, with the `404` and what the listing showed)
 /// and returns `false`: its id is kept.
@@ -1853,15 +1853,11 @@ async fn listed_without(
     outcome: &mut RuleOutcome,
     listings: &Listings,
 ) -> Result<bool, Failure> {
-    let answered = listings.now();
     outcome.calls.push("GET rules");
     let key = listing_key(session);
-    let shown = match listings
-        .after(&key, answered, || session.list_rules())
-        .await
-    {
-        Ok(listed) if listed.iter().all(|listed| listed.id != rule_id) => return Ok(true),
-        Ok(_) => "the org's rule listing still holds the rule".to_owned(),
+    let shown = match listings.gone(&key, rule_id, || session.list_rules()).await {
+        Ok(true) => return Ok(true),
+        Ok(false) => "the org's rule listing still holds the rule".to_owned(),
         Err(Failure::Api(error)) => {
             format!("listing the org's rules to confirm it gone failed ({error})")
         }
@@ -2152,7 +2148,8 @@ async fn recover(
                 )
                 .with("detail", unconfirmed.message),
             );
-            created(outcome, rule_id.clone());
+            // The run made it: a later listing may lack it still.
+            posted(session, rule, outcome, listings, rule_id.clone());
         }
         many => {
             outcome.failure = Some(Event::new(
@@ -2925,7 +2922,8 @@ impl Datadog {
     }
 
     /// After a `404` for rule *id*: `None` when the org's listing, taken
-    /// after it ([`Listings::after`]), lacks the id; else what the listing
+    /// after it ([`Listings::gone`](crate::deploy::listing::Listings::gone)),
+    /// lacks the id; else what the listing
     /// showed (it still holds the id, or it failed), and the rule is not
     /// known gone.
     ///
@@ -2933,15 +2931,11 @@ impl Datadog {
     ///
     /// A listing the tenant refused or that got no answer.
     async fn unlisted(&self, session: &Session<'_>, id: &str) -> Result<Option<String>, Failure> {
-        let answered = self.listings.now();
         let key = listing_key(session);
-        match self
-            .listings
-            .after(&key, answered, || session.list_rules())
-            .await
-        {
-            Ok(listed) if listed.iter().all(|listed| listed.id != id) => Ok(None),
-            Ok(_) => Ok(Some(
+        let gone = self.listings.gone(&key, id, || session.list_rules());
+        match gone.await {
+            Ok(true) => Ok(None),
+            Ok(false) => Ok(Some(
                 "the org's rule listing still holds the rule".to_owned(),
             )),
             Err(Failure::Api(error)) => Ok(Some(format!(
