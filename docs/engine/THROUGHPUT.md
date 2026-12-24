@@ -84,9 +84,9 @@ the lowest is held to [`tests/bench/instructions.toml`](../../tests/bench/instru
   pass counted any more.
 - **Under budget.** A count as far under its budget is a notice on the run. A gain is as much a
   change of the budgets as a rise: the pull request that made it records them again (below), so that
-  the gain is kept and the next regression is measured from it. It does not fail: the job is not
-  required, so a gain that merged unrecorded failed it on every later pull request that ran it. The
-  nightly's drift check is what fails while one stays unrecorded.
+  the gain is kept and the next regression is measured from it. It does not fail, because a gain
+  that merged unrecorded would then fail every later pull request. The nightly's
+  [drift check](#drift) fails while one stays unrecorded.
 - **The band.** 1% (`DRIFT_TOLERANCE` in `xtask/src/throughput.rs`) where the budgets were
   recorded, which the file's environment line names. There two runs differ by under 0.1%, so a
   step of 1% is the code's, and a 1% to 3% rise cannot add up with the next one. On another
@@ -169,7 +169,7 @@ CI's `throughput` job runs the check when any crate the analysis is built from c
 bench, the budgets or the command change, and on every push; the table goes to the step summary. A
 change that moves a count, up or down, records the budgets again and gives the reason in its pull
 request. Only a rise fails the job: a gain that merged unrecorded must not fail every pull request
-after it, and the drift check below reports it until it is recorded.
+after it. The drift check below fails every night until it is recorded.
 
 ### Drift
 
@@ -182,15 +182,17 @@ without a record, two pull requests that pass apart and not together, a change o
 gate's. So each push to
 `development` leaves the counts it measured, each beside the budget it was held to
 (`target/throughput/counts.json`, uploaded as the `throughput-counts` artifact for 30 days), and
-the nightly's `throughput-drift` job (`scripts/ci/throughput_drift.py`) fails when an instruction
-count stayed more than 1% over its budget in each of the last three counted pushes, and warns when
-the counts that stayed off it are all under. The nightly report then files the issue. Allocator calls
-are held within 0.1%, so they are not read. A record between two pushes starts the drift over, since each
-file has its own budget. A
-rising count is traced with the Throughput job's table on each push (the count of every row, so the
+the nightly's `throughput-drift` job (`scripts/ci/throughput_drift.py`) fails when a count stayed
+past the gate's band, on the same side of its budget, in each of the last three counted pushes: more
+than 1% for an instruction count, more than 2 calls and 0.1% for an allocation count. The nightly
+report then files the issue. A count under its budget fails as one over it does: until the gain is
+recorded, a regression as large as the gain passes the gate. A record between two pushes starts the
+drift over, since each file has its own budget.
+
+A rising count is traced with the Throughput job's table on each push (the count of every row, so the
 merge that moved it is the first push whose number stepped) and `cargo xtask throughput --language
-<name>`; recover it, or record the budgets again with the reason (above). A drift the nightly
-finds is a gap in the gate: say which of the cases above it was in the issue.
+<name>`; recover it, or record the budgets again with the reason (above). A falling one is recorded.
+A rise the nightly finds is a gap in the gate: say which of the cases above it was in the issue.
 
 ## The language server's cold start
 

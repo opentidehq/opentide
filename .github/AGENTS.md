@@ -90,7 +90,7 @@ filter, or move it to the nightly.
 | `ts-packages` | Packages / TypeScript clients | The clients against the native, worker and WASI servers |
 | `docs` | Docs | The docs' structure, their tests, [the website's check](#the-website-sync-guard) |
 | `deny` | Supply chain | `cargo deny` ([`supply-chain.md`](../docs/internal/supply-chain.md)) |
-| `throughput` | Throughput (not required) | Instruction counts against their budgets ([`THROUGHPUT.md`](../docs/engine/THROUGHPUT.md)). Outside the gate because it is slow; it still fails visibly |
+| `throughput` | Throughput (not required) | Instruction and allocation counts against their budgets ([`THROUGHPUT.md`](../docs/engine/THROUGHPUT.md)): over fails, under is a notice to record the gain. Outside the gate because it is slow; it still fails visibly |
 | `gate` | **PR gate** | Every job above but `throughput` succeeded or was not needed |
 
 ### The Python job
@@ -273,7 +273,7 @@ pull request runs its release check before it is queued.
 | `clients` | Real editors' clients. Informational: never fails the run |
 | `coverage` | [`coverage.yml`](workflows/coverage.yml): each crate's line coverage ([`test-strength.md`](../docs/internal/test-strength.md)) |
 | `benchmarks` | [`bench.yml`](workflows/bench.yml): each command against its budgets, and its growth from 500 to 5,000 rules ([`xtask/AGENTS.md`](../xtask/AGENTS.md), "bench") |
-| `throughput-drift` | Fails on a count over its budget by more than 1% in each of the last three pushes |
+| `throughput-drift` | Fails on a count off its budget, over or under and past the gate's band, in each of the last three pushes: a gain nobody recorded hides the next regression |
 | `shard-anchor` | The anchor of [the Rust shards](#the-rust-shards) holds the workspace's features; opentide-analysis's tests without `queries`, which the anchor turns on |
 | `oracle` | [`oracle.yml`](workflows/oracle.yml): the vendors' own parsers ([README](../scripts/engine/oracles/README.md)) |
 | `platform-e2e` | [`platform-e2e.yml`](workflows/platform-e2e.yml): Elastic, Splunk and Graylog in containers ([README](../scripts/platform_e2e/README.md)) |
