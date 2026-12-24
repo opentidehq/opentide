@@ -1,0 +1,56 @@
+{
+  "about": "what each aggregate makes of a missing value",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {"node": "source", "name": "events"},
+        "keys": [],
+        "on_empty": "row",
+        "aggs": [
+          {"name": "rows", "agg": "count"},
+          {"name": "values", "agg": "count", "of": {"field": "n"}},
+          {"name": "kinds", "agg": "distinct", "of": {"field": "n"}},
+          {"name": "sum", "agg": "sum", "of": {"field": "n"}},
+          {"name": "avg", "agg": "avg", "of": {"field": "n"}},
+          {"name": "sd", "agg": "stdev", "of": {"field": "n"}, "over": "population"},
+          {"name": "p50", "agg": "percentile", "of": {"field": "n"}, "p": 50, "method": "nearest"},
+          {"name": "last", "agg": "last", "of": {"field": "n"}, "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}]},
+          {
+            "name": "last_row",
+            "agg": "last",
+            "of": {"field": "n"},
+            "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+            "skip_missing": false
+          },
+          {"name": "set", "agg": "set", "of": {"field": "n"}, "order": [{"by": {"element": "value"}, "dir": "desc", "missing": "last"}]},
+          {"name": "big", "agg": "count", "where": {"test": {"field": "n"}, "op": "ge", "values": [{"const": 3}], "missing": false}}
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": 1}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {"n": 3}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:02:00Z", "fields": {"n": 3}},
+      {"id": "d", "source": "events", "time": "2026-01-01T11:03:00Z", "fields": {"n": 5}},
+      {"id": "e", "source": "events", "time": "2026-01-01T11:04:00Z", "fields": {}}
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": ["a", "b", "c", "d", "e"],
+          "columns": {"rows": 5, "values": 4, "kinds": 3, "sum": 12, "avg": 3, "sd": 1.4142135623730951, "p50": 3, "last": 5, "set": [5, 3, 1], "big": 3}
+        }
+      ]
+    }
+  ]
+}

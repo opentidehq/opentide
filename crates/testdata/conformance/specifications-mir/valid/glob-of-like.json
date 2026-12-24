@@ -1,0 +1,25 @@
+{
+  "about": "SQL's like: a percent sign is any run, an underscore one character, and a star is a star",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {"test": {"field": "p"}, "op": "glob", "values": [{"const": "a_*%"}], "case": "exact", "wildcards": "%_", "missing": false}
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"p": "ab*cd"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"p": "abcd"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"p": "a*"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"]}]}]
+}

@@ -49,6 +49,7 @@ use crate::tide::yaml_keys::YamlKey;
 use crate::tide::yaml_scalar::Scalar;
 use crate::tide::yara::{by_path, escapes_of, find, path};
 use crate::tide::{InjectedQuery, ScalarStyle};
+use opentide_core::platform::PlatformId;
 use opentide_core::tree::Node;
 use opentide_core::{ByteSpan, Diagnostic, LanguageId};
 use opentide_highlight::HighlightToken;
@@ -216,7 +217,7 @@ pub(crate) fn assembled_injection(
     decoded.dedup();
     Some(InjectedQuery {
         language: LanguageId::Sigma,
-        platform: "harfanglab".into(),
+        platform: PlatformId::Harfanglab,
         field_path: block_path,
         inner: text.into(),
         host_map: map.into(),
@@ -307,7 +308,7 @@ mod tests {
              \x20   condition: selection and not filter\nfalsepositives:\n    - admins\nlevel: high\n"
         );
         assert_eq!(inj.language, LanguageId::Sigma);
-        assert_eq!(inj.platform, "harfanglab");
+        assert_eq!(inj.platform, PlatformId::Harfanglab);
         assert_eq!(inj.field_path, BLOCK);
         assert_eq!(inj.style, ScalarStyle::Assembled);
     }

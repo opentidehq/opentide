@@ -281,7 +281,9 @@ fn tide_blocks_answer_as_before() {
             let at = format!("{doc:?} at {offset}");
             let old_hover = crate::tide::injection_at_offset(&doc, offset).map_or_else(
                 || crate::tide::hover_tide(&doc, offset, &workspace_index(&host)),
-                |(inj, inner)| old_query_hover(inj.language, &inj.inner, inner, &inj.platform),
+                |(inj, inner)| {
+                    old_query_hover(inj.language, &inj.inner, inner, inj.platform.as_str())
+                },
             );
             assert_eq!(
                 hover(&host, LanguageId::TideYaml, &doc, offset),
@@ -293,7 +295,12 @@ fn tide_blocks_answer_as_before() {
                 |(inj, inner, typed)| {
                     let mut query = inj.inner.to_string();
                     query.insert_str(inner, &typed);
-                    old_query_completions(inj.language, &query, inner + typed.len(), &inj.platform)
+                    old_query_completions(
+                        inj.language,
+                        &query,
+                        inner + typed.len(),
+                        inj.platform.as_str(),
+                    )
                 },
             );
             assert_eq!(
@@ -303,7 +310,7 @@ fn tide_blocks_answer_as_before() {
             );
             let old_signature =
                 crate::tide::injection_at_offset(&doc, offset).and_then(|(inj, inner)| {
-                    old_query_signature_help(inj.language, &inj.inner, inner, &inj.platform)
+                    old_query_signature_help(inj.language, &inj.inner, inner, inj.platform.as_str())
                 });
             assert_eq!(
                 signature_help(&host, LanguageId::TideYaml, &doc, offset),

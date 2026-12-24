@@ -6,7 +6,7 @@ name: Fuzzing
 # its targets with `xtask fuzz run --cores N --minutes M --plateau-minutes P`,
 # minimises the corpus (`cmin`) and triages the crashes (`triage --json`);
 # `merge` carries the corpus to the next night and `report` opens one issue per
-# new crash signature. Run workflow takes `minutes` for every target and
+# new fault. Run workflow takes `minutes` for every target and
 # `targets` to choose them. Never on a pull request or a push: nothing here
 # gates a merge.
 #
@@ -362,7 +362,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  # One issue per new crash signature (scripts/ci/nightly_fuzz.py, `report`).
+  # One issue per new fault (scripts/ci/nightly_fuzz.py, `report`).
   report:
     name: Fuzz crashes
     needs: [plan, fuzz]
@@ -376,7 +376,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
-      issues: write # an issue per new crash signature
+      issues: write # an issue per new fault
     env:
       GH_TOKEN: ${{ github.token }}
     steps:

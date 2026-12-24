@@ -1,0 +1,34 @@
+{
+  "about": "a tokenizer is a pattern of one word: here a slash belongs to the word it starts",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {
+          "test": {"field": "u"},
+          "op": "word",
+          "values": [{"const": "/start"}],
+          "case": "exact",
+          "tokenizer": "mine",
+          "part": "whole",
+          "missing": false
+        }
+      }
+    },
+    "tokenizers": {"mine": "(?<![^ ])/[a-z]+|[a-z]+"},
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "x /start"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "x/start"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "x /started"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"]}]}]
+}

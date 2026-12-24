@@ -897,14 +897,14 @@ pub fn recreation(body: &[u8], held: &Json) -> Option<Vec<u8>> {
 fn created_from(mut rule: Json) -> Option<Vec<u8>> {
     let no_stop = bound(&rule, "stop_on").is_none();
     let object = rule.as_object_mut()?;
-    object.shift_remove("id");
+    crate::deploy::body::unset(object, "id");
     // A stop that is `null` or empty is no stop: a create does not take it.
     if no_stop && let Some(operation) = object.get_mut("operation").and_then(Json::as_object_mut) {
         operation.shift_remove("stop_on");
     }
     for key in ["tactic", "technique"] {
         if object.get(key).and_then(Json::as_str) == Some("") {
-            object.shift_remove(key);
+            crate::deploy::body::unset(object, key);
         }
     }
     serde_json::to_vec(&rule).ok()

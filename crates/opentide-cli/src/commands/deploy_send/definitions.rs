@@ -8,6 +8,7 @@
 //! and, only when the run retires definitions, the bases that did. An entry
 //! that fails holds back every rule that names it on that tenant, for the run.
 
+use super::verdict::RowStatus;
 use opentide_connectors::sysdig::{
     self, BindingChange, Client, DefinitionAction, DefinitionDeploy, DefinitionFinish,
     DefinitionOutcome, FalcoStaging, PolicyIndex, Retire,
@@ -486,7 +487,7 @@ fn rule_failed_on(results: &[super::log::RuleResult], tenant: &str) -> bool {
     results.iter().any(|result| {
         result.platform == PLATFORM
             && result.tenant.as_deref() == Some(tenant)
-            && result.status == "failed"
+            && result.status == RowStatus::Failed
     })
 }
 
@@ -583,10 +584,11 @@ fn owned_change(item: &Item, outcome: &DefinitionOutcome) -> Option<BindingChang
 
 #[cfg(test)]
 mod failed_tests {
+    use super::super::verdict::RowStatus;
     use super::{PLATFORM, rule_failed_on};
     use crate::commands::deploy_send::log::RuleResult;
 
-    fn result(platform: &str, tenant: &str, status: &'static str) -> RuleResult {
+    fn result(platform: &str, tenant: &str, status: RowStatus) -> RuleResult {
         let mut result = RuleResult::new(platform, Some(tenant), "id", "name");
         result.status = status;
         result
@@ -594,10 +596,22 @@ mod failed_tests {
 
     #[test]
     fn only_a_failed_sysdig_rule_of_the_tenant_counts() {
-        assert!(rule_failed_on(&[result(PLATFORM, "a", "failed")], "a"));
-        assert!(!rule_failed_on(&[result("elastic", "a", "failed")], "a"));
-        assert!(!rule_failed_on(&[result(PLATFORM, "b", "failed")], "a"));
-        assert!(!rule_failed_on(&[result(PLATFORM, "a", "deployed")], "a"));
+        assert!(rule_failed_on(
+            &[result(PLATFORM, "a", RowStatus::Failed)],
+            "a"
+        ));
+        assert!(!rule_failed_on(
+            &[result("elastic", "a", RowStatus::Failed)],
+            "a"
+        ));
+        assert!(!rule_failed_on(
+            &[result(PLATFORM, "b", RowStatus::Failed)],
+            "a"
+        ));
+        assert!(!rule_failed_on(
+            &[result(PLATFORM, "a", RowStatus::Deployed)],
+            "a"
+        ));
         assert!(!rule_failed_on(&[], "a"));
     }
 }

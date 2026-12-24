@@ -35,7 +35,7 @@ fn queries(source: &str) -> Vec<(String, String, Vec<String>)> {
         .map(|query| {
             (
                 query.query.field_path.join("."),
-                query.query.platform.clone(),
+                query.query.platform.to_string(),
                 query.diagnostics.into_iter().map(|d| d.code).collect(),
             )
         })

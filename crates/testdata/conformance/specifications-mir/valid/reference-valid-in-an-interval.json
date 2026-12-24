@@ -1,0 +1,56 @@
+{
+  "about": "a context row that holds for a time",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "join",
+          "kind": "inner",
+          "left": {"node": "source", "name": "events"},
+          "right": {"node": "reference", "name": "assets", "columns": ["ip", "from", "to", "owner"]},
+          "on": [[{"field": "ip"}, {"field": "ip"}]],
+          "missing_key": "drop",
+          "where": {
+            "all": [
+              {
+                "test": {"field": "$time", "of": "left"},
+                "op": "ge",
+                "values": [{"call": "cast", "args": [{"field": "from", "of": "right"}], "to": "time"}],
+                "missing": false
+              },
+              {
+                "test": {"field": "$time", "of": "left"},
+                "op": "lt",
+                "values": [{"call": "cast", "args": [{"field": "to", "of": "right"}], "to": "time"}],
+                "missing": false
+              }
+            ]
+          }
+        },
+        "set": [],
+        "keep": ["owner"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"ip": "1"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:30:00Z", "fields": {"ip": "1"}}
+    ]
+  },
+  "environment": {
+    "references": {
+      "assets": [
+        {"ip": "1", "from": "2026-01-01T00:00:00Z", "to": "2026-01-01T11:15:00Z", "owner": "ann"},
+        {"ip": "1", "from": "2026-01-01T11:15:00Z", "to": "2026-01-02T00:00:00Z", "owner": "bob"}
+      ]
+    }
+  },
+  "expect": [{"rows": [{"events": ["a"], "columns": {"owner": "ann"}}, {"events": ["b"], "columns": {"owner": "bob"}}]}]
+}

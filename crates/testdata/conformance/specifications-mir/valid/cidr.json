@@ -1,0 +1,25 @@
+{
+  "about": "an address in a network; what is no address is undecided",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {"test": {"field": "ip"}, "op": "cidr", "values": [{"const": "10.0.0.0/8"}, {"const": "fd00::/8"}], "negated": true, "missing": "unknown"}
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"ip": "10.1.2.3"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"ip": "8.8.8.8"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"ip": "host"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["b"]}]}]
+}

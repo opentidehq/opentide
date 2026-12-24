@@ -1,0 +1,25 @@
+{
+  "about": "SPL: u IN (old), where old has several values, compares with each",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {"test": {"field": "u"}, "op": "eq", "values": [{"field": "old"}], "missing": false}
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "x", "old": ["x", "y"]}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "z", "old": ["x", "y"]}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "x", "old": []}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"]}]}]
+}

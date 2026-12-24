@@ -30,6 +30,7 @@ use crate::tide::parts;
 use crate::tide::yaml_keys::YamlKey;
 use crate::tide::yaml_scalar::scalar_at;
 use crate::tide::{InjectedQuery, ScalarStyle};
+use opentide_core::platform::PlatformId;
 use opentide_core::tree::{self, Node, NodeRef, Value};
 use opentide_core::{ByteSpan, Diagnostic, LanguageId, codes};
 use opentide_schema::objects::platform::harfanglab::document::{
@@ -730,7 +731,7 @@ pub(crate) fn decomposed_injection(
     );
     Some(InjectedQuery {
         language: LanguageId::Yara,
-        platform: "harfanglab".into(),
+        platform: PlatformId::Harfanglab,
         field_path: yara_path,
         inner: text.into(),
         host_map: map.into(),

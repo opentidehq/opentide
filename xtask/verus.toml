@@ -133,6 +133,11 @@ verified = [
   # What a detection query means (specs/mir.md, RFC 0045 section 9): every
   # definition ends, for every module, trace and environment (#4515).
   "opentide-semantics",
+  # The detection MIR (#4515), in full: `read`: the JSON value a text writes is
+  # the one `opentide_semantics::grammar` defines, or a place where it is wrong.
+  "opentide-mir",
+  # What those proofs take as given of doubles: its functions are trusted.
+  "opentide-real",
   # `yara`, `text`: the escapers and templates that write what goes to
   # tenants (#2606); `node`, `node::locate`: YAML lines, spans and marks as
   # byte offsets (#2612); the crate root: byte offsets to LSP positions and
@@ -231,7 +236,9 @@ verified = [
   "opentide-lsp",
   # `render::fit`: the job-summary cut is at most the limit, whole lines, every
   # `<details>` closed; `commands::result`/`envelope`: exit codes read back,
-  # a non-zero exit carries `error` and `failure`, the envelope's key order.
+  # a non-zero exit carries `error` and `failure`, the envelope's key order;
+  # `commands::deploy_send::verdict`: a completed deploy has no failed row;
+  # `commands::deploy_send::phases`: nothing is taken away after a failed phase.
   "opentide-cli",
 ]
 

@@ -42,7 +42,8 @@ source (`release-pipeline.yml` `sources`, `scripts/ci-local.sh`).
 | `src/diagnostic.rs` | `Diagnostic`, `Severity`, `Fix`, `TextEdit`: the one finding type, serialised exactly as an issue of `validate --json` (keys in order); the frame's label and notes ride along unserialised |
 | `src/validate/mod.rs` | `validate` / `Workspace::validate`: the checks in opentide 0.23.0's order, `--check`, `--queries`, `--strict`, the report (errors sorted as `sort_issues`), `checks` statuses, `summary`; `QueryCheck`, the host's query analysis (UC-2.5) |
 | `src/validate/scope.rs` | `--file`, `--uuid`, `--type` |
-| `src/validate/objects.rs` | One object's checks: UUID format, schema (`revisions::dispatch`), the vocabulary walk over the revision's JSON Schema with its pins, configured values, deprecated fields, `platform_not_enabled`, vendor ids, references, chaining, `merge_reference_findings` |
+| `src/validate/objects.rs` | One object's checks: UUID format, schema (`revisions::dispatch`), the vocabulary and configured values its revision's table names, deprecated fields, `platform_not_enabled`, vendor ids, references, chaining, `merge_reference_findings` |
+| `src/validate/table.rs` | An object revision's checked fields (`tide.vocab`, `tide.config.*`) in one flat table, read once from its JSON Schema with its pins (#4806); `table/tests.rs` holds it to the JSON on every field of every revision and on random schemas |
 | `src/validate/states.rs` | `.opentide/states/deployment/` shards |
 | `src/validate/annotate.rs` | `path`, `line`, `column`, `end_*`, `help`, `fix`, label and notes of each finding (`diagnostic_from_issue`) |
 | `src/fix.rs` | `validate --fix`: `plan` (safe edits re-checked at their span, the file still parsing and differing in that one value), `FixPlan::write`, `FixPlan::diff` (the `similar` crate's unified diff, never a port of difflib), `Workspace::validate_fix` |

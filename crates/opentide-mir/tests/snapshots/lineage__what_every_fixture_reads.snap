@@ -1,0 +1,424 @@
+---
+source: crates/opentide-mir/tests/lineage.rs
+expression: out
+---
+aggregates
+  reads events: $time n
+  decides events: $time n
+alert-cap-all
+  reads events: every column
+  decides events: $time
+alert-cap-summary
+  reads events: every column
+  decides events: $time
+alert-dedup-fails
+  reads events: every column
+  decides events: n
+alert-dedup-within-a-run
+  reads events: every column
+  decides events: u
+alert-delay
+  reads events: every column
+  decides events: no column
+alert-group
+  reads events: every column
+  decides events: u
+alert-payload-fails
+  reads events: every column
+  decides events: no column
+alert-payload-of-many-rows
+  reads events: every column
+  decides events: no column
+alert-stream
+  reads events: u
+  decides events: u
+alert-stream-sources
+  reads own: every column
+  decides own: u
+alert-suppression-fails
+  reads events: every column
+  decides events: n
+alert-trigger
+  reads events: every column
+  decides events: no column
+alert-window
+  reads events: every column
+  decides events: no column
+alert-window-closed
+  reads events: every column
+  decides events: no column
+alerts-of-a-rule
+  reads alerts:spray: every column
+  decides alerts:spray: no column
+any-value-of-the-row
+  reads events: every column, the whole row
+  decides events: no column, the whole row
+apply
+  reads events: $time k n u
+  decides events: $time k u
+both-missing
+  reads events: every column
+  decides events: a b
+box
+  reads events: every column
+  decides events: p
+box-each-row
+  reads something outside
+  decides something outside
+box-several-results
+  reads something outside
+  decides something outside
+box-some-rows
+  reads something outside
+  decides something outside
+box-unresolved-rule
+  reads something outside
+  decides something outside
+capture-all
+  reads events: l p
+  decides events: l p
+case-and-glob
+  reads events: every column
+  decides events: p
+case-simple-full
+  reads events: every column
+  decides events: p
+cidr
+  reads events: every column
+  decides events: ip
+cidr-of-one-address
+  reads events: every column
+  decides events: ip
+compare-auto
+  reads events: every column
+  decides events: n
+constant-map
+  reads events: no column
+  decides events: no column
+duration-as-text
+  reads events: no column
+  decides events: no column
+empty-list-of-values
+  reads events: every column
+  decides events: u
+expand
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+expand-parallel
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+failed-run-raises-nothing
+  reads events: every column
+  decides events: n
+fails-beside-false
+  reads events: every column
+  decides events: n
+fill
+  reads events: $time u
+  decides events: $time u
+fill-no-keys
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+functions-bits-and-lists
+  reads events: a b nope uac
+  decides events: a b nope uac
+functions-lists
+  reads events: l s
+  decides events: l s
+functions-more
+  reads events: kv l none
+  decides events: kv l none
+functions-text
+  reads events: none
+  decides events: none
+functions-time
+  reads events: no column
+  decides events: no column
+functions-types
+  reads events: l m nope
+  decides events: l m nope
+glob-of-like
+  reads events: every column
+  decides events: p
+group-missing-drop-each
+  reads events: u
+  decides events: u
+group-missing-same
+  reads events: u
+  decides events: u
+group-on-empty-none
+  reads events: n
+  decides events: n
+group-on-empty-row
+  reads events: n
+  decides events: n
+hop
+  reads events: $time
+  decides events: $time
+hop-whole-windows
+  reads events: $time
+  decides events: $time
+join-anti
+  reads l: every column but $arrived $id $source $time; r: u
+  decides l: u; r: u
+join-inner
+  reads l: every column but $arrived $id $source $time; r: every column but $arrived $id $source $time
+  decides l: u; r: u
+join-left-alone
+  reads l: every column but $arrived $id $source $time; r: every column but $arrived $id $source $time
+  decides l: u; r: u
+join-one-missing
+  reads l: every column but $arrived $id $source $time; r: every column but $arrived $id $source $time
+  decides l: u; r: u
+join-renamed-onto
+  reads l: every column but $arrived $id $source $time; r: every column but $arrived $id $source $time
+  decides l: u; r: u
+join-same
+  reads l: every column but $arrived $id $source $time; r: every column but $arrived $id $source $time
+  decides l: u; r: u
+join-where
+  reads l: every column but $arrived $id $source $time; r: p u
+  decides l: p u; r: p u
+keep-empty-alone
+  reads events: every column
+  decides events: $time u
+keep-fail
+  reads events: every column
+  decides events: no column
+keep-newest-per-key
+  reads events: every column
+  decides events: $time u
+keep-ties
+  reads events: every column
+  decides events: n
+list-among-the-values
+  reads events: every column
+  decides events: old u
+list-among-the-values-whole
+  reads events: every column
+  decides events: old u
+list-no-value
+  reads events: every column
+  decides events: ip
+list-single
+  reads events: every column
+  decides events: ip
+list-some-value-is-not
+  reads events: every column
+  decides events: ip
+lookup-all-matches
+  reads events: every column
+  decides events: sid
+map-drop
+  reads events: every column but z
+  decides events: no column
+map-reads-input
+  reads events: n
+  decides events: n
+missing-ne-dropped
+  reads events: every column
+  decides events: user
+missing-ne-kept
+  reads events: every column
+  decides events: user
+missing-not-settled
+  reads events: every column
+  decides events: user
+missing-not-three-valued
+  reads events: every column
+  decides events: user
+null-is-no-column
+  reads events: a a.b
+  decides events: a a.b
+numbers-that-do-not-fit
+  reads events: no column
+  decides events: no column
+open-any
+  reads events: every column
+  decides events: $time
+open-example
+  reads events: every column
+  decides events: $time
+open-order
+  reads events: every column
+  decides events: $time
+open-value
+  reads events: p
+  decides events: p
+own-columns
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+path
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+path-into-a-map
+  reads events: l l.id r r.action r.b r.b.c r.x r.x.y
+  decides events: l l.id r r.action r.b r.b.c r.x r.x.y
+present
+  reads events: every column
+  decides events: user
+real-as-text
+  reads events: no column
+  decides events: no column
+ref-once
+  reads events: every column
+  decides events: $id
+ref-twice
+  reads events: every column
+  decides events: user
+reference-valid-in-an-interval
+  reads events: $time ip owner
+  decides events: $time ip
+scalar
+  reads events: every column
+  decides events: n
+scan
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-absent-settled
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-absent-so-far
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-any-order
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-every
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-forbidden-between
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-forbidden-ties-apart
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-forbidden-ties-together
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-key-each
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-pending
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-pending-forbidden-last
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-pending-ruled-out
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-pending-runs
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-pending-tie-of-one-event
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-reuse-no
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-reuse-yes
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-step-within
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-step-within-once
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-ties-apart
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-ties-together
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-until-closed
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-until-open
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+session-ends
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+session-first
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+session-gap-splits
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+session-gap-stays
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+source-pattern
+  reads logs-dns-*|-*-test: every column
+  decides logs-dns-*|-*-test: no column
+stdev-of-one
+  reads events: n
+  decides events: n
+sum-of-times
+  reads events: $time
+  decides events: $time
+sums-are-exact
+  reads events: x
+  decides events: x
+text-as-a-time
+  reads events: every column but y
+  decides events: x
+text-as-an-address
+  reads events: every column but y
+  decides events: x
+types-differ
+  reads events: every column
+  decides events: n
+undecided-does-not-matter
+  reads events: every column
+  decides events: n
+union-tag
+  reads events: every column but arg
+  decides events: n
+values-as-a-list
+  reads events: team user
+  decides events: user
+window-all
+  reads events: every column but mean
+  decides events: n
+window-lag
+  reads events: every column but prev
+  decides events: $time
+window-reset
+  reads events: $time n
+  decides events: $time n
+window-rows
+  reads events: $time n
+  decides events: $time n
+window-span-closed
+  reads events: $time n
+  decides events: $time n
+window-span-open
+  reads events: $time n
+  decides events: $time n
+window-span-rows
+  reads events: $time n
+  decides events: $time n
+window-span-ties
+  reads events: $time
+  decides events: $time
+word-all
+  reads events: every column
+  decides events: u
+word-custom-tokenizer
+  reads events: every column
+  decides events: u
+word-pattern
+  reads events: every column
+  decides events: u
+word-prefix
+  reads events: every column
+  decides events: u
+word-whole
+  reads events: every column
+  decides events: u
+write-changes-nothing
+  reads events: every column
+  decides events: user

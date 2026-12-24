@@ -73,16 +73,17 @@ const DEAD_STATES_BODY: &str = "(......|||lRR}|++++++++++++,s-+++9+|,s-+++9+@@@A
 /// It is under the budget, so it is what it was.
 const COLLAPSED_READING: u64 = 2_039_620;
 
-/// The work of the literal reading: the budget, and the 432,956 units of the
-/// construction step that crossed it (a step is not cut short).
-const LITERAL_READING: u64 = 3_432_956;
+/// The work of the literal reading: the budget, put just past it by the step
+/// that would have crossed it. The step ran to its end, 432,956 units more,
+/// until #4869.
+const LITERAL_READING: u64 = BUDGET + 1;
 
 #[test]
 fn an_intersection_stops_before_removing_dead_states_past_the_budget() {
     let (verdict, work) = check_counted(DEAD_STATES_BODY, Stack::Es9);
     assert_eq!(verdict, Verdict::Unchecked);
     // It spent 13,379,463 units: the literal reading 11,339,843 of them. Then
-    // 10,039,621, the literal reading 8,000,001 (#3797), and now 5,472,576 (#3952).
+    // 10,039,621, the literal reading 8,000,001 (#3797), then 5,472,576 (#3952), and now 5,039,621 (#4869).
     assert_eq!(
         work,
         COLLAPSED_READING + LITERAL_READING,
@@ -116,7 +117,8 @@ fn the_dead_states_body_is_not_checked_by_either_stack() {
 /// (`regressions/query_at/lucene-graylog-regexp-intersection-stops-before-its-dead-states-past-the-budget`)
 /// timed out at 2 s on the nightly's instrumented build, which costs this input
 /// an estimated 13 times its native time. The work of its three constructions was
-/// 14,460,403 units, 150 ms natively; at 3,000,000 each it is 8,472,621.
+/// 14,460,403 units, 150 ms natively; at 3,000,000 each it was 8,472,621, and is 8,039,666 since a step that would cross the
+/// budget is not made (#4869).
 #[test]
 fn the_three_constructions_of_a_body_stop_at_the_budget_each() {
     let before = problems_work_here();

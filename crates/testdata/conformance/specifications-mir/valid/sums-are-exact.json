@@ -1,0 +1,163 @@
+{
+  "about": "a sum is added exactly and rounded once, so the order of its values changes nothing; an int among reals counts with its exact value, and a real is rounded from its exact value",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "group",
+          "input": {
+            "node": "source",
+            "name": "events"
+          },
+          "keys": [],
+          "on_empty": "none",
+          "aggs": [
+            {
+              "name": "sum",
+              "agg": "sum",
+              "of": {
+                "field": "x"
+              }
+            },
+            {
+              "name": "mean",
+              "agg": "avg",
+              "of": {
+                "field": "x"
+              }
+            },
+            {
+              "name": "all",
+              "agg": "list",
+              "of": {
+                "field": "x"
+              }
+            }
+          ]
+        },
+        "keep": [
+          "sum",
+          "mean"
+        ],
+        "set": [
+          [
+            "list",
+            {
+              "call": "list_sum",
+              "args": [
+                {
+                  "field": "all"
+                }
+              ]
+            }
+          ],
+          [
+            "beside",
+            {
+              "call": "subtract",
+              "args": [
+                {
+                  "call": "add",
+                  "args": [
+                    {
+                      "const": 9007199254740993
+                    },
+                    {
+                      "const": 1.0
+                    }
+                  ]
+                },
+                {
+                  "const": 9007199254740992
+                }
+              ]
+            }
+          ],
+          [
+            "left",
+            {
+              "call": "modulo",
+              "args": [
+                {
+                  "const": 5.5
+                },
+                {
+                  "const": -2
+                }
+              ],
+              "result": "floor"
+            }
+          ],
+          [
+            "rounded",
+            {
+              "call": "round",
+              "args": [
+                {
+                  "const": 1.115
+                }
+              ],
+              "digits": 2,
+              "half": "away"
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "1",
+        "source": "events",
+        "time": "2026-01-01T11:01:00Z",
+        "fields": {
+          "x": 0.1
+        }
+      },
+      {
+        "id": "2",
+        "source": "events",
+        "time": "2026-01-01T11:02:00Z",
+        "fields": {
+          "x": 0.2
+        }
+      },
+      {
+        "id": "3",
+        "source": "events",
+        "time": "2026-01-01T11:03:00Z",
+        "fields": {
+          "x": 0.3
+        }
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "1",
+            "2",
+            "3"
+          ],
+          "columns": {
+            "sum": 0.6,
+            "mean": 0.2,
+            "list": 0.6,
+            "beside": 2.0,
+            "left": -0.5,
+            "rounded": 1.11
+          }
+        }
+      ]
+    }
+  ]
+}

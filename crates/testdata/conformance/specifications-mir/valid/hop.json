@@ -1,0 +1,34 @@
+{
+  "about": "sliding windows that start on a grid: a row is in every window that holds it",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {"node": "hop", "input": {"node": "source", "name": "events"}, "time": {"field": "$time"}, "size": "10m", "step": "5m", "as": ["from", "to"]},
+        "keys": [["from", {"field": "from"}]],
+        "missing_key": "drop",
+        "aggs": [{"name": "n", "agg": "count"}]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:04:00Z", "fields": {}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:06:00Z", "fields": {}}
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {"events": ["a"], "columns": {"from": "2026-01-01T10:55:00Z", "n": 1}},
+        {"events": ["a", "b"], "columns": {"from": "2026-01-01T11:00:00Z", "n": 2}},
+        {"events": ["b"], "columns": {"from": "2026-01-01T11:05:00Z", "n": 1}}
+      ]
+    }
+  ]
+}

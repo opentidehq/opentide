@@ -1,0 +1,25 @@
+{
+  "about": "a plan evaluated once cannot read what differs from row to row",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "apply",
+        "input": {"node": "source", "name": "l"},
+        "params": [["who", {"field": "u"}]],
+        "plan": {"node": "ref", "plan": "inner"},
+        "kind": "inner"
+      },
+      "inner": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {"test": {"field": "u"}, "op": "eq", "values": [{"param": "who"}], "missing": false}
+      }
+    },
+    "once": ["inner"],
+    "alert": null
+  },
+  "says": "plans.inner: nothing gives param 'who'"
+}

@@ -1,0 +1,1 @@
+- **The editor sees every object when `paths.toml` moves a folder** ([#4917](https://github.com/opentidehq/opentide/issues/4917)). Errors, search and references left out rules you had not opened in a folder outside `objects/`, such as `detections/rules/`.

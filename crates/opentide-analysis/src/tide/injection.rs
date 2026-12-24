@@ -158,7 +158,7 @@ fn query_language(
     source: &str,
     first: &FirstKeys<'_>,
     key: &YamlKey,
-) -> Option<(LanguageId, String)> {
+) -> Option<(LanguageId, PlatformId)> {
     let value = |path: &[&str]| first.get(path).and_then(|k| scalar_text(source, k));
     let path: Vec<&str> = key.path.iter().map(String::as_str).collect();
     match path.as_slice() {
@@ -166,7 +166,7 @@ fn query_language(
             let rule_type = value(&["configurations", "elastic", "type"]);
             let language = value(&["configurations", "elastic", "language"]);
             elastic_query_language(rule_type.as_deref(), language.as_deref())
-                .map(|l| (l, "elastic".into()))
+                .map(|l| (l, PlatformId::Elastic))
         }
         ["configurations", "elastic", "threat", "query"] => {
             let rule_type = value(&["configurations", "elastic", "type"]);
@@ -175,26 +175,26 @@ fn query_language(
             }
             let language = value(&["configurations", "elastic", "threat", "language"]);
             elastic_query_language(Some("threat_match"), language.as_deref())
-                .map(|l| (l, "elastic".into()))
+                .map(|l| (l, PlatformId::Elastic))
         }
         ["configurations", "sysdig", "condition" | "output"] => {
-            Some((LanguageId::Falco, "sysdig".into()))
+            Some((LanguageId::Falco, PlatformId::Sysdig))
         }
         ["configurations", "sysdig", "macros", item, "condition"] if is_index(item) => {
-            Some((LanguageId::Falco, "sysdig".into()))
+            Some((LanguageId::Falco, PlatformId::Sysdig))
         }
         // Every other block field the platform table names
         // (`platform_field_language`): a `query`, Splunk's `search`, a YARA
         // `signature`, a Google SecOps section, an Exabeam sequence's `query`, a Datadog
         // query's `query`.
         ["configurations", platform, ..] => {
-            language_for_field_path(&path).map(|l| (l, (*platform).to_string()))
+            language_for_field_path(&path).zip(PlatformId::parse(platform))
         }
         ["response", "procedure", "searches", item, "query"] if is_index(item) => {
             let sibling = |name: &str| value(&["response", "procedure", "searches", item, name]);
             let system = sibling("system")?;
             let language = hunt_query_language(&system, sibling("language").as_deref())?;
-            Some((language, system.into_owned()))
+            Some((language, PlatformId::parse(&system)?))
         }
         _ => None,
     }
@@ -212,7 +212,7 @@ fn injected(
     key: &YamlKey,
     read: &mut HashMap<usize, InjectedQuery>,
     language: LanguageId,
-    platform: String,
+    platform: PlatformId,
 ) -> Option<InjectedQuery> {
     let at = key.scalar?;
     if let Some(query) = read.get(&at) {
@@ -277,7 +277,7 @@ mod tests {
                 (
                     q.field_path.join("."),
                     q.language,
-                    q.platform,
+                    q.platform.to_string(),
                     q.inner.to_string(),
                 )
             })
