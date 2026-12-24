@@ -475,7 +475,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-getfiel
 [[row]]
 of = "function"
 names = ["groupBy"]
-code = "a group by the fields, limited to `limit` groups, and its function within each; events that lack a field are a group"
+code = "a group by the fields, limited to `limit` groups, and its function within each; events that lack a field are a group; a parameter as a field, and a groupBy() in a list of functions, are a box"
 status = "documented"
 source = "https://library.humio.com/kb/kb-empty-fields.html"
 
@@ -1105,7 +1105,7 @@ box = { why = "dynamic" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-setfield.html"
 
-# No corpus query has it, and it is not lowered yet.
+# It sets the window of the search, and the page says that triggers and alerts do not support it.
 [[row]]
 of = "function"
 names = ["setTimeInterval"]
@@ -1378,7 +1378,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-time-ye
 [[row]]
 of = "function"
 names = ["timeChart"]
-code = "a bucket() whose field is `series`"
+code = "a bucket() whose field is `series`; a box where a bucket() is one"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-timechart.html"
 
@@ -1392,7 +1392,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-tokenha
 [[row]]
 of = "function"
 names = ["top"]
-code = "a group by the fields with a count, then the `limit` greatest, an estimate"
+code = "a group by the fields with a count, then the `limit` greatest, an estimate; `rest` is a box, because the page does not say which field gets its label"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-top.html"
 
