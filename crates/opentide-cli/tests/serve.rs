@@ -153,12 +153,17 @@ struct Recording {
     block: bool,
     /// Runs panic.
     panic: bool,
+    /// Called while a run is planned: it has left the queue and not started.
+    while_planning: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// A run returns, then waits for `release` before answering.
     hold_after_return: Option<Arc<AtomicBool>>,
 }
 
 impl Runner for Recording {
     fn plan(&self, request: &RunRequest) -> Plan {
+        if let Some(act) = self.while_planning.lock().unwrap().take() {
+            act();
+        }
         let words: Vec<String> = request.argv.iter().take(1).cloned().collect();
         Plan {
             refused: refusal(&words),
@@ -406,6 +411,42 @@ fn cancel_interrupts_the_run_in_progress_and_it_answers_130() {
     assert_eq!(failure_code(&result), Some(&Json::str("interrupted")));
     assert_eq!(runner.interrupts.load(Ordering::SeqCst), 1);
     assert!(client.stop());
+}
+
+/// #4998: a run that has left the queue and not started yet is cancelled by a
+/// cancel that comes just then, as it is by `exit`.
+#[test]
+fn a_cancel_that_comes_as_a_run_starts_is_not_lost() {
+    for line in [
+        r#"{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":1}}"#,
+        r#"{"jsonrpc":"2.0","method":"exit"}"#,
+    ] {
+        let runner = Arc::new(Recording::default());
+        let mut client = Client::new(Arc::clone(&runner) as Arc<dyn Runner>);
+        let server = client.server.clone();
+        *runner.while_planning.lock().unwrap() =
+            Some(Box::new(move || server.receive(line.as_bytes())));
+        client = client.start();
+        let result = client.run("{\"argv\":[\"slow\"]}");
+        assert_eq!(exit_code(&result), &Json::Int(130), "{line}");
+        assert_eq!(failure_code(&result), Some(&Json::str("interrupted")));
+        assert!(runner.calls.lock().unwrap().is_empty(), "it ran: {line}");
+        assert!(client.stop());
+    }
+}
+
+/// #4998: a cancel reaches the interrupt a run's command watches, whether the
+/// command has started or not; one that comes after it returned does not.
+#[test]
+fn a_cancel_requests_the_interrupt_of_its_job() {
+    let job = Job::default();
+    assert!(!job.interrupt().requested());
+    assert!(job.cancel());
+    assert!(job.interrupt().requested());
+    let returned = Job::default();
+    returned.finish();
+    assert!(!returned.cancel());
+    assert!(!returned.interrupt().requested());
 }
 
 #[test]

@@ -646,21 +646,11 @@ impl Server {
         }
         // An unknown notification is ignored, as JSON-RPC asks.
         let Some(id) = id else { return };
-        let cancelled = if method == "run" {
-            let key = id_key(id);
-            let mut state = self.state();
-            if let Some(count) = state.queued.get_mut(&key) {
-                *count = count.saturating_sub(1);
-                if *count == 0 {
-                    state.queued.remove(&key);
-                }
-            }
-            // Reached: from here on a cancel acts on the running job, or not at all.
-            state.cancelled.remove(&key)
-        } else {
-            false
-        };
         if self.state().shut_down {
+            if method == "run" {
+                // It leaves the queue unrun.
+                drop(self.reach(id));
+            }
             self.error(id, INVALID_REQUEST, "The server is shut down; send exit");
             return;
         }
@@ -676,12 +666,17 @@ impl Server {
                 let result = self.initialize(fetch);
                 self.respond(id, &result);
             }
-            "run" => match run_params(&params) {
-                Ok(request) => {
-                    let outcome = self.run(id, &request, cancelled);
+            "run" => match (self.reach(id), run_params(&params)) {
+                (active, Ok(request)) => {
+                    let outcome = self.run(id, &request, &active.job);
+                    // It has its outcome: a cancel changes nothing from here on.
+                    drop(active);
                     self.respond(id, &outcome.result_text());
                 }
-                Err(ProtocolError(code, message)) => self.error(id, code, message),
+                (active, Err(ProtocolError(code, message))) => {
+                    drop(active);
+                    self.error(id, code, message);
+                }
             },
             "shutdown" => {
                 self.state().shut_down = true;
@@ -719,30 +714,50 @@ impl Server {
         )
     }
 
-    fn run(&self, id: &Json, request: &RunRequest, cancelled: bool) -> RunOutcome {
+    /// Takes the queued `run` *id* off the queue and makes it the active one,
+    /// in one step: a cancel, or the end of input, finds it in one place or the
+    /// other, never in neither (#4998). One that came first has already
+    /// cancelled its job.
+    fn reach(&self, id: &Json) -> Active<'_> {
+        let key = id_key(id);
+        let job = Arc::new(Job::default());
+        let mut state = self.state();
+        if let Some(count) = state.queued.get_mut(&key) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                state.queued.remove(&key);
+            }
+        }
+        if state.cancelled.remove(&key) || state.closing {
+            job.cancel();
+        }
+        state.active = Some((key, Arc::clone(&job)));
+        Active { server: self, job }
+    }
+
+    fn run(&self, id: &Json, request: &RunRequest, job: &Arc<Job>) -> RunOutcome {
         let runner = Arc::clone(&self.inner.runner);
         let plan = runner.plan(request);
-        let job = {
-            let mut state = self.state();
-            if state.closing || cancelled {
-                return failure(&plan.words, "Interrupted", INTERRUPTED_EXIT_CODE);
-            }
-            let job = Arc::new(Job::default());
-            state.active = Some((id_key(id), Arc::clone(&job)));
-            job
-        };
+        if job.cancelled() {
+            return failure(&plan.words, "Interrupted", INTERRUPTED_EXIT_CODE);
+        }
         let server = self.clone();
         let id_for_events = id.clone();
         let event: EventSink =
             Arc::new(move |event: String| server.progress(&id_for_events, &event));
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            runner.run(request, &plan, &job, event)
-        }));
-        self.state().active = None;
-        match outcome {
-            Ok(outcome) => outcome,
-            Err(panic) => std::panic::resume_unwind(panic),
-        }
+        runner.run(request, &plan, job, event)
+    }
+}
+
+/// The active run, until this is dropped (a panic of its runner included).
+struct Active<'a> {
+    server: &'a Server,
+    job: Arc<Job>,
+}
+
+impl Drop for Active<'_> {
+    fn drop(&mut self) {
+        self.server.state().active = None;
     }
 }
 
