@@ -48,7 +48,7 @@ use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
-    BoxFuture, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
+    BoxFuture, Completeness, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
     DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryOutcome,
     QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext, columns_of, flatten,
 };
@@ -2070,7 +2070,7 @@ async fn search(
     session: &Session<'_>,
     body: &Json,
     timeout: Duration,
-) -> Result<Search, ConnectorError> {
+) -> Result<(Search, Completeness), ConnectorError> {
     let tenant = session.tenant().to_owned();
     let refused = |status: u16, message: String, detail: Option<String>| {
         ConnectorError::refused(PLATFORM, &tenant, Some(status), message, detail)
@@ -2097,13 +2097,28 @@ async fn search(
     };
     let action = format!("POST {SEARCH_PATH}");
     match reply.answer.status {
-        200 => reply.answer.read::<Search>().ok_or_else(|| {
-            refused(
-                200,
-                format!("Exabeam did not answer the search with JSON on {tenant}"),
-                None,
+        200 => {
+            let found = reply.answer.read::<Search>().ok_or_else(|| {
+                crate::completeness::not_understood(
+                    PLATFORM,
+                    &tenant,
+                    format!("Exabeam did not answer the search with JSON on {tenant}"),
+                    None,
+                )
+            })?;
+            let said = crate::completeness::listing(
+                &reply.answer.body,
+                "/rows",
+                serde_json::Value::is_object,
             )
-        }),
+            .ok_or_else(|| crate::completeness::unanswered(PLATFORM, &tenant, "Exabeam"))?;
+            Ok((
+                found,
+                crate::completeness::listed_errors(
+                    said.get("errors").and_then(serde_json::Value::as_array),
+                ),
+            ))
+        }
         400 => Err(refused(
             400,
             format!("Exabeam refused the query on {tenant}"),
@@ -2131,7 +2146,8 @@ pub async fn run_query(
         limit,
         &selected_columns(&request.text),
     );
-    let (rows, total) = rows(&search(session, &body, request.timeout).await?);
+    let (found, completeness) = search(session, &body, request.timeout).await?;
+    let (rows, total) = rows(&found);
     let shown: Vec<Row> = rows.iter().take(request.limit).cloned().collect();
     let mut warnings = Vec::new();
     if request.limit >= MAX_ROWS {
@@ -2141,13 +2157,16 @@ pub async fn run_query(
         || total.is_some_and(|total| {
             usize::try_from(total).map_or(total > 0, |total| total > shown.len())
         });
+    let completeness = completeness.warn(&mut warnings);
     Ok(QueryOutcome {
         columns: columns_of(&shown),
         rows: shown,
         truncated,
+        completeness,
         warnings,
+        vendor_query_id: None,
+        sent: None,
         language: Some("exabeam".to_owned()),
-        ..QueryOutcome::default()
     })
 }
 
@@ -2165,13 +2184,18 @@ pub async fn check_query(
         1,
         &[],
     );
-    let (rows, _) = rows(&search(session, &body, request.timeout).await?);
+    let (found, completeness) = search(session, &body, request.timeout).await?;
+    let (rows, _) = rows(&found);
     Ok(LiveCheck {
         result: Some(QueryOutcome {
             columns: columns_of(&rows),
             rows,
+            truncated: false,
+            completeness,
+            warnings: Vec::new(),
+            vendor_query_id: None,
+            sent: None,
             language: Some("exabeam".to_owned()),
-            ..QueryOutcome::default()
         }),
         ..LiveCheck::default()
     })

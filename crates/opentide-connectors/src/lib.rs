@@ -36,6 +36,7 @@ pub mod answer;
 pub mod backtest;
 pub mod bitdefender;
 pub mod carbon_black;
+mod completeness;
 pub mod connector;
 pub mod credentials;
 pub mod crowdstrike;

@@ -17,9 +17,9 @@ use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
-    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DELETE_PASSES, DeployError,
-    DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope, Deployer, LiveCheck,
-    LiveValidator, Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest,
+    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, Completeness, DELETE_PASSES,
+    DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope, Deployer,
+    LiveCheck, LiveValidator, Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest,
     QueryRunner, Retired, Row, StagedDelete, TenantContext, TimeWindow, probe_verdict, quoted_code,
     utc_z,
 };
@@ -538,7 +538,9 @@ impl SentinelOne {
         )
         .await?;
         match answer.status {
-            200 => Ok(QueryValidation::Ran),
+            200 if crate::completeness::answered(&answer.body, "/data/status") => {
+                Ok(QueryValidation::Ran)
+            }
             400 => Ok(QueryValidation::Refused(refusal_detail(&answer))),
             status => Err(SentinelOneError::Unforeseen {
                 status,
@@ -587,16 +589,16 @@ impl SentinelOne {
             Some(bytes),
         )
         .await?;
+        let mut answer = answer;
         let mut data = data(&answer, &tenant)?;
         let query_id = query_id_of(&data);
         let ping = format!("{}{PING_PATH}", setup.url);
         let mut delay = FIRST_POLL_DELAY;
         while !finished(&data, &tenant)? {
             let Some(id) = &query_id else {
-                return Err(ConnectorError::refused(
+                return Err(crate::completeness::not_understood(
                     PLATFORM,
                     &tenant,
-                    Some(answer.status),
                     format!("SentinelOne returned no query id on {tenant}"),
                     None,
                 ));
@@ -625,8 +627,17 @@ impl SentinelOne {
                     .extend_pairs([("queryId", id.as_str())])
                     .finish()
             );
-            let answer = Self::call(cx, &setup, crate::transport::Method::GET, &url, None).await?;
+            answer = Self::call(cx, &setup, crate::transport::Method::GET, &url, None).await?;
             data = self::data(&answer, &tenant)?;
+        }
+        if crate::completeness::listing(&answer.body, "/data/data", serde_json::Value::is_array)
+            .is_none()
+        {
+            return Err(crate::completeness::unanswered(
+                PLATFORM,
+                &tenant,
+                "SentinelOne",
+            ));
         }
         let names = names_of(&data);
         let rows = rows_of(&data, &names);
@@ -636,7 +647,8 @@ impl SentinelOne {
             columns: names.into_iter().map(QueryColumn::named).collect(),
             rows: rows.into_iter().take(request.limit).collect(),
             truncated,
-            partial: false,
+            // PowerQuery has no signal of an incomplete answer opentide knows.
+            completeness: Completeness::Complete,
             warnings,
             vendor_query_id: query_id,
             sent: (sent != request.text.trim()).then_some(sent),
@@ -922,6 +934,14 @@ fn finished(data: &Data, tenant: &str) -> Result<bool, ConnectorError> {
 /// The `data` of a PowerQuery answer, or the refusal it is.
 fn data(answer: &Answer, tenant: &str) -> Result<Data, ConnectorError> {
     let Some(reply) = answer.read::<Reply>() else {
+        if answer.status == 200 {
+            return Err(crate::completeness::not_understood(
+                PLATFORM,
+                tenant,
+                format!("SentinelOne did not answer the PowerQuery on {tenant} with JSON"),
+                answer.not_json_detail(),
+            ));
+        }
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
@@ -3005,7 +3025,7 @@ mod tests {
                 "{body}"
             );
         }
-        assert!(summary(200, "<html>").starts_with("refused: SentinelOne did not answer"));
+        assert!(summary(200, "<html>").starts_with("other: SentinelOne did not answer"));
     }
 
     #[test]

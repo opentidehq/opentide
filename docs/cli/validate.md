@@ -586,7 +586,7 @@ Splunk's gateway page names its status: `Splunk at https://splunk.example.com:44
 
 ### Server errors and rate limits
 
-A server error (HTTP `5xx`), or a `408` or `429` still there after the retries, says nothing about the query. That check is **unverified**: neither a pass nor a rejection. It is logged on stderr as `query_unverified`, and the other rules are still checked. The message names the status and, on Sentinel and Defender, the platform's `error.code`: `Log Analytics answered HTTP 503 (ServiceUnavailable) on <tenant>: Unexpected Error`.
+A server error (HTTP `5xx`), a `408` or `429` still there after the retries, or a `200` that is not the platform's answer (a gateway's page, an empty object), says nothing about the query. That check is **unverified**: neither a pass nor a rejection. It is logged on stderr as `query_unverified`, and the other rules are still checked. The message names the status and, on Sentinel and Defender, the platform's `error.code`: `Log Analytics answered HTTP 503 (ServiceUnavailable) on <tenant>: Unexpected Error`.
 
 A run whose only failures are unverified checks exits `2`, like a check that could not run, with `failure.code` `query_unverified` ([`opentide explain query_unverified`](./diagnostics.md#query_unverified)). A rejected query or a timeout wins: the run exits `1` with `query_rejected` or `query_check_timeout`, and `unverified` still lists the unverified checks. `--json` lists each under `unverified`, with `status` `unverified`, `code` `query_unverified` and the message in `errors`, beside an `advice` line when the run has no other. Rerun the check: nothing in the rule is at fault.
 

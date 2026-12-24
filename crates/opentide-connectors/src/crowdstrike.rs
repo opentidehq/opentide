@@ -330,9 +330,11 @@ struct Status {
     done: Member,
     /// The events, the objects among them.
     #[serde(default, deserialize_with = "lenient")]
-    events: Vec<Lenient<Option<Object>>>,
+    events: Option<Vec<Lenient<Option<Object>>>>,
     #[serde(default, deserialize_with = "lenient")]
     messages: Vec<Json>,
+    #[serde(default, deserialize_with = "lenient")]
+    warnings: Vec<Json>,
 }
 
 /// Whether a polled search is cancelled, and whether it is done.
@@ -348,6 +350,7 @@ fn events_of(status: &Status) -> Vec<Row> {
     status
         .events
         .iter()
+        .flatten()
         .filter_map(|event| event.0.as_ref())
         .map(flatten)
         .collect()
@@ -356,8 +359,9 @@ fn events_of(status: &Status) -> Vec<Row> {
 /// The messages of a finished search, each as text (an object's `message`).
 fn messages_of(status: &Status) -> Vec<String> {
     status
-        .messages
+        .warnings
         .iter()
+        .chain(&status.messages)
         .map(|item| match item {
             Json::Object(object) => object
                 .get("message")
@@ -1447,13 +1451,32 @@ impl<'a> Session<'a> {
             }
         };
         let rows = events_of(&status);
-        let warnings = messages_of(&status);
+        // Events none of which is an object are not 0 rows.
+        if status
+            .events
+            .as_ref()
+            .is_none_or(|events| !events.is_empty() && rows.is_empty())
+        {
+            return Err(crate::completeness::unanswered(
+                PLATFORM,
+                tenant,
+                "Next-Gen SIEM",
+            ));
+        }
+        let mut warnings = messages_of(&status);
+        let completeness = crate::completeness::crowdstrike(
+            progress_of(&status).0
+                // An event that is no object is a row not shown.
+                || status.events.as_ref().is_some_and(|events| events.len() > rows.len()),
+            !status.messages.is_empty() || !status.warnings.is_empty(),
+        )
+        .warn(&mut warnings);
         let kept: Vec<Row> = rows.iter().take(request.limit).cloned().collect();
         Ok(QueryOutcome {
             columns: columns_of(&kept),
             truncated: rows.len() > request.limit,
             rows: kept,
-            partial: false,
+            completeness,
             warnings,
             vendor_query_id: Some(job_id),
             sent: (sent != request.text.trim()).then_some(sent),
@@ -1474,6 +1497,14 @@ impl<'a> Session<'a> {
                 .await?;
             let status: Status = self.object(&answer, "read the search")?;
             let (cancelled, done) = progress_of(&status);
+            // A poll always says whether the job is done.
+            if status.done.get().is_none() {
+                return Err(crate::completeness::unanswered(
+                    PLATFORM,
+                    tenant,
+                    "Next-Gen SIEM",
+                ));
+            }
             if cancelled {
                 return Err(refused(
                     self.cx,

@@ -490,7 +490,7 @@ impl<'a> Client<'a> {
         self.instance
     }
 
-    fn tenant(&self) -> &str {
+    pub(crate) fn tenant(&self) -> &str {
         &self.cx.tenant.label.tenant
     }
 
@@ -927,9 +927,37 @@ impl<'a> Client<'a> {
         &self,
         params: &[(&'static str, String)],
     ) -> Result<UdmSearch, Failure> {
-        self.request(&compile::udm_search_request(self.instance, params), true)
-            .await
-            .map(|answer| UdmSearch::from_json(&answer))
+        let answer = self
+            .request(&compile::udm_search_request(self.instance, params), true)
+            .await?;
+        // Google's JSON leaves out an empty field, so `{}` is a search that
+        // found nothing (assumed, from the protocol buffers JSON mapping);
+        // an object of other members is no search answer.
+        let shaped = answer.get("events").is_none_or(|events| {
+            events.as_object().is_some_and(|events| {
+                events.get("events").is_none_or(|rows| {
+                    rows.as_array()
+                        .is_some_and(|rows| rows.iter().all(|row| row.as_object().is_some()))
+                })
+            })
+        });
+        let answered = shaped
+            && answer.as_object().is_some_and(|members| {
+                members.is_empty()
+                    || ["events", "stats", "moreDataAvailable"]
+                        .iter()
+                        .any(|member| members.contains_key(*member))
+            });
+        if !answered {
+            return Err(Failure::Api(ApiError {
+                method: "GET".to_owned(),
+                path: ":udmSearch".to_owned(),
+                http_status: 200,
+                status: String::new(),
+                message: "the answer holds no search result".to_owned(),
+            }));
+        }
+        Ok(UdmSearch::from_json(&answer))
     }
 }
 

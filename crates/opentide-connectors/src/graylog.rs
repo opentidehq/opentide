@@ -33,10 +33,10 @@ use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
-    BoxFuture, CodedError, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
-    DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryColumn,
-    QueryOutcome, QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext,
-    TenantState,
+    BoxFuture, CodedError, Completeness, DeployError, DeployEvent, DeployFailure, DeployOutcome,
+    DeployRequest, DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober,
+    QueryColumn, QueryOutcome, QueryRequest, QueryRunner, Retired, Row, StagedDelete,
+    TenantContext, TenantState,
 };
 use crate::deploy::adopt::{Listing, Sent, Target, looks_up_gone};
 use crate::deploy::listing::{ListedRule, Listings};
@@ -705,12 +705,14 @@ impl<'a> Client<'a> {
             Err(error) => return Ok(Err(error)),
         };
         Ok(match Self::json(&answer, &method, VALIDATE_PATH) {
-            Ok(payload @ Json::Object(_)) => Ok(Verdict::from_json(&payload)),
+            Ok(payload) if payload.get("status").and_then(Json::as_str).is_some() => {
+                Ok(Verdict::from_json(&payload))
+            }
             Ok(_) => Err(ApiError {
                 method: method.as_str().to_owned(),
                 path: VALIDATE_PATH.to_owned(),
                 status: answer.status,
-                message: "not an object".to_owned(),
+                message: "the answer holds no status".to_owned(),
                 errors: Vec::new(),
             }),
             Err(error) => Err(error),
@@ -732,7 +734,25 @@ impl<'a> Client<'a> {
             Ok(answer) => answer,
             Err(error) => return Ok(Err(error)),
         };
-        Ok(Self::json(&answer, &method, MESSAGES_PATH).map(|payload| Rows::from_json(&payload)))
+        Ok(
+            Self::json(&answer, &method, MESSAGES_PATH).and_then(|payload| {
+                // A row that is no list is not Graylog's: the answer is not
+                // read as the rows that are.
+                let shaped = payload
+                    .get("datarows")
+                    .and_then(Json::as_array)
+                    .is_some_and(|rows| rows.iter().all(|row| row.as_array().is_some()));
+                Rows::from_json(&payload)
+                    .filter(|_| shaped)
+                    .ok_or_else(|| ApiError {
+                        method: method.as_str().to_owned(),
+                        path: MESSAGES_PATH.to_owned(),
+                        status: answer.status,
+                        message: "the answer holds no datarows".to_owned(),
+                        errors: Vec::new(),
+                    })
+            }),
+        )
     }
 
     /// `POST /api/events/definitions?schedule=true`; the definition the answer
@@ -1967,8 +1987,10 @@ struct SchemaEntry {
 
 /// The columns and rows of a `/api/search/messages` answer: a value
 /// Graylog left out (`-`) or null is not in its row.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Rows {
+    /// Whether rows may be missing.
+    pub completeness: Completeness,
     /// The columns, in the answer's order.
     pub columns: Vec<QueryColumn>,
     /// The rows, each by column name.
@@ -1976,8 +1998,9 @@ pub struct Rows {
 }
 
 impl Rows {
-    /// The rows an answer holds; none for JSON of another shape.
-    fn from_json(payload: &Json) -> Self {
+    /// The rows an answer holds; `None` for JSON without a `datarows` list.
+    fn from_json(payload: &Json) -> Option<Self> {
+        payload.get("datarows")?.as_array()?;
         let answer: RowsAnswer = crate::reply::read_json(payload);
         let columns: Vec<QueryColumn> = answer
             .schema
@@ -2009,7 +2032,13 @@ impl Rows {
                 row
             })
             .collect();
-        Self { columns, rows }
+        Some(Self {
+            completeness: crate::completeness::listed_errors(
+                payload.get("errors").and_then(Json::as_array),
+            ),
+            columns,
+            rows,
+        })
     }
 }
 
@@ -2023,6 +2052,15 @@ fn refused(tenant: &str, error: &ApiError) -> ConnectorError {
             tenant,
             error.status,
             format!("Graylog answered HTTP {} on {tenant}", error.status),
+            Some(error.detail()),
+        );
+    }
+    // A 2xx is here only because its body was not the answer's.
+    if (200..300).contains(&error.status) {
+        return crate::completeness::not_understood(
+            PLATFORM,
+            tenant,
+            format!("Graylog did not answer the query on {tenant}"),
             Some(error.detail()),
         );
     }
@@ -2712,17 +2750,26 @@ impl QueryRunner for Graylog {
                     Json::Array(fields.into_iter().map(Json::Str).collect()),
                 );
             }
-            let Rows { columns, rows } = client
+            let Rows {
+                columns,
+                rows,
+                completeness,
+            } = client
                 .search_messages(&Json::Object(body), Some(request.timeout))
                 .await?
                 .map_err(|error| refused(&cx.tenant.label.tenant, &error))?;
             let truncated = rows.len() > request.limit;
+            let mut warnings = Vec::new();
+            let completeness = completeness.warn(&mut warnings);
             Ok(QueryOutcome {
                 columns,
                 rows: rows.into_iter().take(request.limit).collect(),
                 truncated,
+                completeness,
+                warnings,
+                vendor_query_id: None,
+                sent: None,
                 language: Some("lucene".to_owned()),
-                ..QueryOutcome::default()
             })
         })
     }
@@ -3493,7 +3540,7 @@ mod tests {
     /// The columns' `(name, type)` and the rows of a messages answer, as
     /// the client reads them (a row as its compact JSON).
     fn rows_of(text: &str) -> (Vec<(String, Option<String>)>, Vec<String>) {
-        let Rows { columns, rows } = Rows::from_json(&json_of(text));
+        let Rows { columns, rows, .. } = Rows::from_json(&json_of(text)).unwrap();
         (
             columns
                 .into_iter()
@@ -3644,9 +3691,11 @@ mod tests {
     /// schema entry or a row is skipped.
     #[test]
     fn rows_read_odd_answers_as_they_always_did() {
+        // No `datarows` list is no search answer, never 0 rows.
         for body in ["[]", "null", "7", "{}", r#"{"schema":5,"datarows":5}"#] {
-            assert_eq!(rows_of(body), (vec![], vec![]), "{body}");
+            assert_eq!(Rows::from_json(&json_of(body)), None, "{body}");
         }
+        assert_eq!(rows_of(r#"{"datarows":[]}"#), (vec![], vec![]));
         // Rows without a schema are empty rows.
         assert_eq!(
             rows_of(r#"{"datarows":[["a"],[],"x",7,null,{"a":1}]}"#),

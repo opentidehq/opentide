@@ -601,6 +601,25 @@ fn a_query_check_the_console_cannot_run_is_refused_or_unforeseen() {
         panic!("{outcome:?}")
     };
     assert_eq!((status, context.as_str()), (500, "down"));
+
+    // A 200 that is no PowerQuery answer did not run the query.
+    for body in ["{}", r#"{"message":"slow down"}"#] {
+        let api = server(
+            "POST",
+            QUERY_PATH,
+            ResponseTemplate::new(200).set_body_string(body),
+        );
+        let outcome = with_tenant(&api, |cx| {
+            wait(SentinelOne::default().validate_query(cx, "src.x = 1", now))
+        });
+        assert!(
+            matches!(
+                outcome,
+                Err(SentinelOneError::Unforeseen { status: 200, .. })
+            ),
+            "{body}: {outcome:?}"
+        );
+    }
 }
 
 #[test]
@@ -620,7 +639,8 @@ fn a_powerquery_answered_without_json_or_without_an_id_is_refused() {
         let api = server("POST", QUERY_PATH, reply);
         let error =
             with_tenant(&api, |cx| wait(SentinelOne::default().run(cx, &request))).unwrap_err();
-        let ConnectorError::Refused { message, .. } = &error else {
+        // Not understood, so no verdict on the query (#4683).
+        let ConnectorError::Inconclusive { message, .. } = &error else {
             panic!("{error:?}")
         };
         assert_eq!(message, expected);

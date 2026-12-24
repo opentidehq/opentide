@@ -213,8 +213,9 @@ pub enum ConnectorError {
     },
     /// The tenant answered a query with a status that says nothing about the
     /// query ([`is_inconclusive`]): a server error (5xx), or a 408 or 429 still
-    /// there after the retries. Neither a refusal of the query nor proof
-    /// that it runs: `validate query --live` reports it unverified (#3425).
+    /// there after the retries; or with a `200` that is not its answer. Neither
+    /// a refusal of the query nor proof that it runs: `validate query --live`
+    /// reports it unverified (#3425).
     #[error("{message}")]
     Inconclusive {
         /// The platform's identifier.

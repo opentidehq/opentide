@@ -1720,18 +1720,28 @@ impl Splunk {
         } else {
             names.into_iter().map(QueryColumn::named).collect()
         };
+        let answered = crate::completeness::listing(
+            &reply.answer.body,
+            "/results",
+            serde_json::Value::is_object,
+        )
+        .ok_or_else(|| crate::completeness::unanswered(PLATFORM, &tenant, "Splunk"))?;
+        let said = answered
+            .get("messages")
+            .and_then(|said| serde_json::from_value::<Json>(said.clone()).ok());
         let warning = messages(&body, &["WARN"]);
+        let mut warnings = Vec::new();
+        if !warning.is_empty() {
+            warnings.push(warning);
+        }
+        let completeness = crate::completeness::splunk(said.as_ref()).warn(&mut warnings);
         let truncated = rows.len() > request.limit;
         Ok(QueryOutcome {
             columns,
             rows: rows.into_iter().take(request.limit).collect(),
             truncated,
-            partial: false,
-            warnings: if warning.is_empty() {
-                Vec::new()
-            } else {
-                vec![warning]
-            },
+            completeness,
+            warnings,
             vendor_query_id: None,
             sent: (sent != request.text.trim()).then_some(sent),
             language: Some("spl".into()),
@@ -1773,8 +1783,11 @@ impl Splunk {
         if reply.failed() {
             return reply.check_failure(&tenant);
         }
-        // Another 2xx is neither a refusal nor an acceptance: the query
-        // passes, with no error and no warning.
+        // The parser answers the `commands` it read: any other 2xx did not
+        // parse the query, so it is not valid (#4683).
+        if crate::completeness::listing(&reply.answer.body, "/commands", |_| true).is_none() {
+            return Err(crate::completeness::unanswered(PLATFORM, &tenant, "Splunk"));
+        }
         Ok(LiveCheck::default())
     }
 }

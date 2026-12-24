@@ -1314,7 +1314,15 @@ async fn the_live_check_reads_200_400_and_anything_else() {
         let error = exabeam::check_query(&stand.session(), &request)
             .await
             .unwrap_err();
-        assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+        // A `200` that is not understood is no verdict on the query (#4683).
+        if message.contains("with JSON") {
+            assert!(
+                matches!(error, ConnectorError::Inconclusive { .. }),
+                "{error:?}"
+            );
+        } else {
+            assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
+        }
         assert!(error.text().starts_with(message), "{}", error.text());
     }
     let stand = Stand::start().await;

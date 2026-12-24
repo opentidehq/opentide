@@ -480,15 +480,22 @@ impl CarbonBlack {
         };
         let results = search.start().await?;
         let submitted = Instant::now();
-        search.poll(&results, submitted).await?;
-        let found = search.pages(&results).await?;
+        // As the backtest reads it: a job with no data is not paged.
+        let (found, matched, available) = match search.poll(&results, submitted).await? {
+            crate::completeness::Job::Empty => (Vec::new(), Some(0), Some(0)),
+            _ => search.pages(&results).await?,
+        };
+        let mut warnings = Vec::new();
+        let completeness =
+            crate::completeness::carbon_black(matched, available).warn(&mut warnings);
         let shown: Vec<Row> = found.iter().take(request.limit).cloned().collect();
         Ok(QueryOutcome {
             columns: columns_of(&shown),
-            truncated: found.len() > request.limit,
+            // The vendor holds fewer rows than matched: a cap on its side.
+            truncated: found.len() > request.limit || matched > available && available.is_some(),
             rows: shown,
-            partial: false,
-            warnings: Vec::new(),
+            completeness,
+            warnings,
             vendor_query_id: None,
             sent: None,
             language: Some("lucene".into()),
@@ -543,6 +550,13 @@ impl CarbonBlack {
                 });
             }
         };
+        if validated.valid.is_none() {
+            return Err(crate::completeness::unanswered(
+                PLATFORM,
+                &tenant,
+                "Carbon Black Cloud",
+            ));
+        }
         if rejection(&validated).is_some() {
             return Err(ConnectorError::refused(
                 PLATFORM,
@@ -606,6 +620,13 @@ impl Search<'_> {
         )
         .await?
         .map_err(|error| self.refused(error))?;
+        if validated.valid.is_none() {
+            return Err(crate::completeness::unanswered(
+                PLATFORM,
+                &cx.tenant.label.tenant,
+                "Carbon Black Cloud",
+            ));
+        }
         if let Some(message) = rejection(&validated) {
             let sent = serde_json::json!({
                 "time_range": {"start": start, "end": end},
@@ -644,7 +665,11 @@ impl Search<'_> {
 
     /// Polls the job at *results*, submitted at *submitted*, until it
     /// completes.
-    async fn poll(&self, results: &str, submitted: Instant) -> Result<(), ConnectorError> {
+    async fn poll(
+        &self,
+        results: &str,
+        submitted: Instant,
+    ) -> Result<crate::completeness::Job, ConnectorError> {
         let (cx, org, request, tenant) = (self.cx, self.org, self.request, &self.tenant);
         loop {
             let status: Progress = CarbonBlack::read(
@@ -657,11 +682,13 @@ impl Search<'_> {
             .await?
             .map_err(|error| self.refused(error))?;
             let (contacted, completed, message) = progress_of(&status);
-            if message.contains("No data available") {
-                break;
-            }
-            if contacted != 0 && completed >= contacted {
-                break;
+            let job = crate::completeness::carbon_black_job(
+                u64::try_from(contacted).unwrap_or(0),
+                u64::try_from(completed).unwrap_or(0),
+                message.contains("No data available"),
+            );
+            if job != crate::completeness::Job::Running {
+                return Ok(job);
             }
             if submitted.elapsed() > request.timeout {
                 return Err(ConnectorError::QueryTimedOut {
@@ -681,14 +708,18 @@ impl Search<'_> {
                 () = tokio::time::sleep(POLL_DELAY) => {}
             }
         }
-        Ok(())
     }
 
     /// The rows at *results*, read until one more than the limit.
-    async fn pages(&self, results: &str) -> Result<Vec<Row>, ConnectorError> {
+    async fn pages(
+        &self,
+        results: &str,
+    ) -> Result<(Vec<Row>, Option<u64>, Option<u64>), ConnectorError> {
         let (cx, org, request) = (self.cx, self.org, self.request);
         let wanted = request.limit.saturating_add(1);
-        read_pages(wanted, |current| async move {
+        let counted = std::sync::Mutex::new((None, None));
+        let counts = &counted;
+        let rows = read_pages(wanted, |current| async move {
             let page = CarbonBlack::call(
                 cx,
                 org,
@@ -713,9 +744,25 @@ impl Search<'_> {
                     status: Some(page.status),
                 });
             };
+            if crate::completeness::listing(&page.body, "/results", serde_json::Value::is_object)
+                .is_none()
+            {
+                return Err(crate::completeness::unanswered(
+                    PLATFORM,
+                    &cx.tenant.label.tenant,
+                    "Carbon Black Cloud",
+                ));
+            }
+            let count = |cell: &Member| crate::backtest::carbon_black::count(cell.get());
+            if let Ok(mut counts) = counts.lock() {
+                counts.0 = count(&body.num_found).or(counts.0);
+                counts.1 = count(&body.num_available).or(counts.1);
+            }
             Ok(page_of(&body))
         })
-        .await
+        .await?;
+        let (matched, available) = counted.lock().map(|counts| *counts).unwrap_or_default();
+        Ok((rows, matched, available))
     }
 }
 
@@ -1368,6 +1415,8 @@ struct Progress {
 /// A page of a search job's results.
 #[derive(Default, Deserialize)]
 struct Page {
+    #[serde(default)]
+    num_found: Member,
     #[serde(default)]
     num_available: Member,
     #[serde(default, deserialize_with = "lenient")]

@@ -212,6 +212,14 @@ pub async fn check_rule(
     let outcome = match client.verify(&assembled.text).await {
         Ok(outcome) => outcome,
         Err(Failure::Tenant(error)) => return Err(error.into()),
+        // A 2xx the client could not read is not the check's verdict.
+        Err(Failure::Api(error)) if error.http_status < 300 => {
+            return Err(crate::completeness::unanswered(
+                PLATFORM,
+                client.tenant(),
+                "Google SecOps",
+            ));
+        }
         Err(Failure::Api(error)) => {
             let status = if error.status.is_empty() {
                 error.http_status.to_string()
@@ -227,6 +235,14 @@ pub async fn check_rule(
             });
         }
     };
+    // Neither success nor a diagnostic: not `verifyRuleText`'s answer.
+    if !outcome.success && outcome.errors.is_empty() && outcome.warnings.is_empty() {
+        return Err(crate::completeness::unanswered(
+            PLATFORM,
+            client.tenant(),
+            "Google SecOps",
+        ));
+    }
     let mut errors: Vec<String> = outcome
         .errors
         .iter()
@@ -319,6 +335,13 @@ impl QueryRunner for GoogleSecops {
             match client.udm_search(&search::params(request)).await {
                 Ok(answer) => Ok(answer.into_outcome(request.limit)),
                 Err(Failure::Tenant(error)) => Err(error.into()),
+                Err(Failure::Api(error)) if error.http_status < 300 => {
+                    Err(crate::completeness::unanswered(
+                        PLATFORM,
+                        &cx.tenant.label.tenant,
+                        "Google SecOps",
+                    ))
+                }
                 Err(Failure::Api(error)) => {
                     let status = if error.status.is_empty() {
                         format!("HTTP {}", error.http_status)

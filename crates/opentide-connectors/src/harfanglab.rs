@@ -36,9 +36,9 @@ use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
-    BoxFuture, DeployOutcome, DeployRequest, Deployer, Operation, Platform, Prober, QueryOutcome,
-    QueryRequest, QueryRunner, Retired, Row, SetupFinding, StagedDelete, TenantContext, TimeWindow,
-    columns_of, flatten, probe_verdict,
+    BoxFuture, Completeness, DeployOutcome, DeployRequest, Deployer, Operation, Platform, Prober,
+    QueryOutcome, QueryRequest, QueryRunner, Retired, Row, SetupFinding, StagedDelete,
+    TenantContext, TimeWindow, columns_of, flatten, probe_verdict,
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
@@ -1068,15 +1068,22 @@ impl<'a> Client<'a> {
             filters: listed,
         }) = search_of(&answer)
         else {
-            return Err(refused(
-                self.cx,
-                // The answer was a `200`: it is the client's finding that it
-                // is not the search's JSON.
-                None,
+            return Err(crate::completeness::not_understood(
+                PLATFORM,
+                tenant,
                 format!("HarfangLab did not answer the telemetry search on {tenant} with JSON"),
                 answer.not_json_detail(),
             ));
         };
+        if crate::completeness::listing(&answer.body, "/results", serde_json::Value::is_object)
+            .is_none()
+        {
+            return Err(crate::completeness::unanswered(
+                PLATFORM,
+                tenant,
+                "HarfangLab",
+            ));
+        }
         let warnings = self.confirm_filters(source, filters, listed);
         let truncated =
             rows.len() > request.limit || count.is_some_and(|count| count > request.limit);
@@ -1086,8 +1093,12 @@ impl<'a> Client<'a> {
             rows: kept,
             truncated,
             warnings,
+            // A telemetry search has no signal of an incomplete answer
+            // opentide knows.
+            completeness: Completeness::Complete,
+            vendor_query_id: None,
+            sent: None,
             language: Some("telemetry".to_owned()),
-            ..QueryOutcome::default()
         })
     }
 

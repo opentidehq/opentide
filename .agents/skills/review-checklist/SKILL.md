@@ -9,6 +9,30 @@ Each item below is a bug class that reached `development` at least once. Check e
 against the sections it touches. A finding is real only if you can name the input that
 triggers it; drop anything you cannot tie to a trigger.
 
+## First: the five that repeat
+
+December 2026 had 414 fix pull requests. 154 of them repaired an earlier fix, or repeated a
+mistake already fixed somewhere else. Check these on every diff, before the sections below.
+
+- [ ] **A fix covers every place that has the bug.** The PR body gives the command that lists the
+      sibling sites (`rg ...`, or the registry: 14 platforms, 14 languages) and says of each one:
+      fixed, not affected and why, or its issue. Better: move the sites onto one function, or hold
+      them with a test that walks `PLATFORMS` or `QUERY_LANGUAGES`, so a new one cannot miss it.
+- [ ] **"Could not tell" is never "nothing there".** An unreadable file, a failed listing, a
+      partial answer, a 200 of another shape: each is an error or an explicit unknown, never an
+      absent rule, 0 rows or a pass. `.ok()`, `unwrap_or_default()`, `let Ok(..) else { return }`
+      and `is_file()` on a result that decides a delete, a create or a verdict are findings. Files:
+      `FileSystem::read_if_present` and `kind_if_present`.
+- [ ] **One meaning, one reader.** Before parsing a value, a setting, a duration or a vendor's
+      answer, find who already does (`rg` the field name) and call it. Two readers need a test
+      that gives both the same inputs and compares.
+- [ ] **A claim about a vendor names its evidence**: a recorded answer, a documentation link, or
+      the word "assumed" in the code, the fake tenant and the PR. A fake we wrote agrees with our
+      own reading, so it proves nothing about the vendor.
+- [ ] **The test can fail, and checks both sides.** What must happen and what must not. A test
+      that returns early without its fixture or variable, asserts that nothing was logged with
+      logging off, or loops over an empty list passes on broken code.
+
 ## Network calls (crates/opentide-connectors, platform plugins)
 
 - [ ] **Every request has a timeout.** reqwest, `requests` and `urllib` wait forever by default,
@@ -200,7 +224,8 @@ Some code earns a proof rather than more tests: [`verus`](../verus/SKILL.md) say
 - [ ] **A trusted edge supports a proved claim.** Delete each new `external_body`, re-verify, and
       see what fails; an edge that nothing rests on is removed. A one-way `ensures` ("only when
       ...") on a function about losing data lets one that drops every result verify: ask for the
-      converse.
+      converse. An `ensures` that restates the body proves nothing: the spec comes from the
+      documentation or the issue, and says so.
 - [ ] **Write the contract before you trust the code.** Stating the property for every input is
       how fifteen bugs were found in code the tests passed (#2587): saturating arithmetic that
       stops saturating (#2594), a depth cap that bounds depth but not work (#2593), a memo or cap

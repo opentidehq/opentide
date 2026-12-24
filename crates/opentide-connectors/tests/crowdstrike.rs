@@ -1034,7 +1034,16 @@ fn a_search_is_polled_until_done_and_cut_to_its_limit(run: Run<'_>) {
         )
     );
     assert!(first.truncated);
-    assert_eq!(first.warnings, ["the search hit a limit", "plain warning"]);
+    // A job with messages is partial (`completeness::crowdstrike`).
+    assert_eq!(
+        first.warnings,
+        [
+            "the search hit a limit",
+            "plain warning",
+            "partial result: Next-Gen SIEM cancelled the search or reported messages on it"
+        ]
+    );
+    assert!(!first.completeness.is_complete());
     assert_eq!(first.vendor_query_id.as_deref(), Some("search-all-job-1"));
     assert_eq!(
         first.sent.as_deref(),
