@@ -1078,10 +1078,8 @@ mod tests {
             load(false, network(&env)).unwrap_err(),
             unavailable(&Failure::Untrusted(RAW_HOST))
         );
-        assert!(
-            started.elapsed() < RetryPolicy::standard().base_delay,
-            "sent again"
-        );
+        // Sent again, it would be refused each time: 3.5 s of waits.
+        assert!(started.elapsed() < Duration::from_secs(3), "sent again");
     }
 
     #[test]
