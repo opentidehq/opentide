@@ -2,9 +2,9 @@
 //!
 //! Precedence, loosest first: `or`, `xor` < `and` < negation (`NOT not !`) <
 //! comparison (`= == != < > <= >= LIKE IN`, not chained) < additive (`+ - .`) <
-//! multiplicative (`* / %`) < sign (`- +`, over one primary) < primary. A run of one level is one flat n-ary node (`a or b or c` is one
-//! `BIN_EXPR` with five children), so a 20,000-term chain is not 20,000
-//! levels deep; parentheses, calls and subsearches nest, and so does an
+//! multiplicative (`* / %`) < sign (`- +`, over one primary) < primary. A run
+//! of one level is one flat n-ary node (`a or b or c` is one `BIN_EXPR` with
+//! five children), so a 20,000-term chain is not 20,000 levels deep; parentheses, calls and subsearches nest, and so does an
 //! operator's operand that has operators of its own (see [`bin`]).
 
 use super::search;
@@ -132,7 +132,7 @@ fn bin(p: &mut Parser<'_>, min: u8) -> Option<CompletedMarker> {
     Some(lhs)
 }
 
-/// A unary operator over one primary, or a primary.
+/// A negation over a comparison, a sign over one primary, or a primary.
 fn operand(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     let kind = p.current();
     let sign = [K::BANG, K::MINUS, K::PLUS].iter().any(|k| k.raw() == kind);
@@ -337,6 +337,9 @@ mod tests {
             ("| eval b=if(!a = 2, 1, 0)", "!a = 2"),
             ("| where NOT a IN (1, 2) AND b = 3", "NOT a IN (1, 2)"),
             ("| where NOT a LIKE \"x\"", "NOT a LIKE \"x\""),
+            ("| where !a = 2", "!a = 2"),
+            ("| where !(a = 2)", "!(a = 2)"),
+            ("| where !match(a, \"b\") AND c = 3", "!match(a, \"b\")"),
             ("| where -a = 2", "-a"),
         ] {
             let tree = crate::syntax_tree(source).map(|root| {
