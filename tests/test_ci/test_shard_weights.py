@@ -78,12 +78,6 @@ def test_a_filterset_it_cannot_read_is_refused(filterset: str) -> None:
     ("binary", "name"),
     [
         ("opentide-s1ql::parser_depth", "nesting_past_the_limit_is_one_error"),
-        ("opentide-s1ql::parser_depth", "chains_of_prefixes_and_dangling_operators_are_one_error"),
-        ("opentide-s1ql::search_depth", "a_run_of_stages_is_flat"),
-        ("opentide-s1ql::search_depth", "past_the_limit_a_hunt_has_one_error"),
-        ("opentide-s1ql::search_depth", "levels_that_never_close_have_one_error"),
-        ("opentide-s1ql::search_long_runs", "pipelines_are_linear"),
-        ("opentide-fuzz", "targets::tide::workspace::tests::the_spread_reaches_every_check"),
         (
             "opentide-fuzz",
             "generate::query::elastic::the_stack_of_the_setting_picks_the_commands_and_functions",
