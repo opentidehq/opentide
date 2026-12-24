@@ -1,1 +1,0 @@
-1. If your Graylog token's user has only the `Event Definition Creator` role, or definitions shared one by one, add a role with `eventdefinitions:read`: deploy no longer creates rules without it. Check with `opentide doctor --live`.

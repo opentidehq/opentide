@@ -18,11 +18,13 @@ use opentide_workspace::state::inflight::Change;
 use opentide_workspace::state::shard::{ExternalId, StateError};
 use opentide_workspace::state::sysdig::{OffTenant, SysdigBinding};
 use opentide_workspace::state::{
-    inflight_created, inflight_deleted, inflight_released, inflight_sysdig, inflight_sysdig_used,
-    inflight_used, record_created, record_deleted, record_sysdig,
+    inflight_created, inflight_deleted, inflight_joined, inflight_released, inflight_sysdig,
+    inflight_sysdig_used, inflight_used, record_created, record_deleted, record_sysdig,
+    settle_joined,
 };
 
 use super::outcome::{Keeps, Plan, RemoteId, RuleOutcome, StateChange, settle};
+use super::window::{Fill, Going, Render, Tenant, Work, drive_windows, requests};
 use crate::connector::{
     DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, TenantContext,
 };
@@ -47,6 +49,10 @@ pub struct StateTarget<'a> {
     /// recorded"): a create, an adoption and a delete write the record, never
     /// the shard. `None`: the shard, as before.
     pub change: Option<&'a Change>,
+    /// The tenants of the same backend whose inflight id record entries a run
+    /// that persists state counted as its own
+    /// ([`DeployRequest::policies_known`]).
+    pub beside: &'a [String],
 }
 
 /// What applying a [`StateChange`] did.
@@ -246,20 +252,16 @@ pub fn apply_binding(
     }
 }
 
-/// The Sysdig binding *outcome* carries, with the rules the deploy ended: a
-/// deploy's, or a failed one's partial.
-fn binding_of(outcome: &RuleOutcome) -> Option<(&SysdigBinding, &OffTenant)> {
-    let done = match outcome {
+/// What the deploy of *outcome* did: a deploy's, or a failed one's partial.
+fn done_of(outcome: &RuleOutcome) -> Option<&DeployOutcome> {
+    Some(match outcome {
         RuleOutcome::Done { done, .. } => done,
         RuleOutcome::RuleFailed { error, .. }
         | RuleOutcome::Refused { error, .. }
         | RuleOutcome::TenantFailed { error, .. }
         | RuleOutcome::Interrupted { error, .. } => error.partial.as_deref()?,
         RuleOutcome::Absent(_) => return None,
-    };
-    done.sysdig
-        .as_ref()
-        .map(|(binding, ended)| (binding, ended))
+    })
 }
 
 /// Settles *deployed* under *plan* and writes the state change it makes.
@@ -270,11 +272,56 @@ pub fn drive(
     target: &StateTarget<'_>,
 ) -> Driven {
     let outcome = settle(deployed, plan);
-    let effect = match binding_of(&outcome) {
+    let done = done_of(&outcome);
+    // The Sysdig binding the deploy left, with the rules it ended.
+    let effect = match done.and_then(|done| done.sysdig.as_ref()) {
         Some((binding, ended)) => apply_binding(target, outcome.state(), binding, ended),
         None => apply_state(target, outcome.state()),
     };
+    let effect = effect_or(effect, || settle_known(&outcome, target));
+    // The policies it put the shard's rule in, which it cannot record there.
+    let beside = (done.and_then(|done| done.sysdig_beside.as_ref()))
+        .filter(|_| target.change.is_some())
+        .and_then(|binding| {
+            inflight_joined(target.fs, target.root, target.uuid, target.tenant, binding).err()
+        });
+    let effect = effect_or(effect, || beside);
     Driven { outcome, effect }
+}
+
+/// *effect*, or the refusal *then* gives when *effect* is not one.
+fn effect_or(
+    effect: Option<StateEffect>,
+    then: impl FnOnce() -> Option<StateError>,
+) -> Option<StateEffect> {
+    if matches!(effect, Some(StateEffect::Refused(_))) {
+        return effect;
+    }
+    then().map(StateEffect::Refused).or(effect)
+}
+
+/// Settles what the record says of the policies of the Sysdig rules this run
+/// deployed or ended, once it deployed the rule whole and wrote the shard.
+fn settle_known(outcome: &RuleOutcome, target: &StateTarget<'_>) -> Option<StateError> {
+    let RuleOutcome::Done { done, .. } = outcome else {
+        return None;
+    };
+    let (binding, ended) = done.sysdig.as_ref()?;
+    if target.change.is_some() {
+        return None;
+    }
+    let tenants: Vec<&str> = std::iter::once(target.tenant)
+        .chain(target.beside.iter().map(String::as_str))
+        .collect();
+    settle_joined(
+        target.fs,
+        target.root,
+        target.uuid,
+        &tenants,
+        binding,
+        ended,
+    )
+    .err()
 }
 
 /// Sends *request* for the rule through *deployer*, then [`drive`]s its
@@ -311,6 +358,9 @@ pub struct Prepared {
     /// The pull or merge request whose inflight id record the rule's state
     /// goes to ([`StateTarget::change`]); `None`: the shard.
     pub change: Option<Change>,
+    /// The tenants whose record entries the request counted beside its own
+    /// ([`StateTarget::beside`]).
+    pub beside: Vec<String>,
 }
 
 /// What the host made of one rule before it is sent.
@@ -431,7 +481,8 @@ pub fn drive_tenant<H: TenantHost>(
 /// still have their state written, so an id a tenant gave is never lost,
 /// and those the tenant took are rendered; the others are left to the host
 /// ([`TenantHost::left_out`]), as rules not attempted. A host that raises stops
-/// the rendering, never the state.
+/// the rendering, never the state. *rules* must end: an endless iterator is
+/// driven for as long as the host lets it.
 ///
 /// # Errors
 ///
@@ -443,90 +494,156 @@ pub fn drive_tenant_at_once<H: TenantHost>(
     root: &Path,
     width: usize,
 ) -> Result<(), H::Error> {
-    let width = width.max(1);
-    let mut rules = rules.into_iter();
-    // A rule that waited for the window before it opens the next one.
-    let mut held: Option<H::Rule> = None;
-    loop {
-        let mut window: Vec<(H::Rule, Option<Box<Prepared>>)> = Vec::new();
-        let mut sends = 0;
-        let mut last = false;
-        while sends < width {
-            let Some(rule) = held.take().or_else(|| rules.next()) else {
-                last = true;
-                break;
-            };
-            if !window.is_empty() {
-                let before: Vec<&H::Rule> = window.iter().map(|(rule, _)| rule).collect();
-                if host.waits_for(&rule, &before) {
-                    held = Some(rule);
-                    break;
-                }
-            }
-            host.begin(&rule);
-            match host.prepare(&rule)? {
-                Prepare::Next => {}
-                Prepare::Stop => {
-                    last = true;
-                    break;
-                }
-                Prepare::Report => window.push((rule, None)),
-                Prepare::Send(prepared) => {
-                    window.push((rule, Some(prepared)));
-                    sends += 1;
-                }
+    let mut windows = Windows {
+        rules: rules.into_iter(),
+        held: None,
+        host,
+        fs,
+        root,
+        window: Vec::new(),
+        answers: Vec::new(),
+        raised: None,
+    };
+    drive_windows(&mut Tenant(&mut windows), width);
+    windows.raised.map_or(Ok(()), Err)
+}
+
+/// A rule of a window with its request, or none when it is reported in its
+/// turn; `None` once it has ended.
+type Entry<R> = Option<(R, Option<Box<Prepared>>)>;
+
+/// The work of each step of a tenant's deploy, which [`drive_windows`] puts
+/// in order.
+struct Windows<'a, H: TenantHost, I> {
+    /// The rules not begun yet.
+    rules: I,
+    /// A rule that waited for the window before it opens the next one.
+    held: Option<H::Rule>,
+    host: &'a mut H,
+    fs: &'a dyn WriteFs,
+    root: &'a Path,
+    /// The rules of the window.
+    window: Vec<Entry<H::Rule>>,
+    /// The answers to the window's requests, in their order, each taken once.
+    answers: Vec<Option<Result<DeployOutcome, DeployError>>>,
+    /// What the host raised to stop the run.
+    raised: Option<H::Error>,
+}
+
+impl<H: TenantHost, I> Windows<'_, H, I> {
+    /// Whether the run goes on after what the host answered; what it raised
+    /// is kept.
+    fn going(&mut self, said: Result<Flow, H::Error>) -> Going {
+        match said {
+            Ok(Flow::Continue) => Going::On,
+            Ok(Flow::Stop) => Going::Stop,
+            Err(raised) => {
+                self.raised = Some(raised);
+                Going::Raised
             }
         }
-        let requests: Vec<&DeployRequest> = window
-            .iter()
-            .filter_map(|(_, prepared)| prepared.as_ref().map(|prepared| &prepared.request))
+    }
+}
+
+impl<H: TenantHost, I: Iterator<Item = H::Rule>> Work for Windows<'_, H, I> {
+    fn fill(&mut self, first: bool) -> Fill {
+        if first {
+            self.window.clear();
+        }
+        let Some(rule) = self.held.take().or_else(|| self.rules.next()) else {
+            return Fill::End;
+        };
+        if !first {
+            let before: Vec<&H::Rule> =
+                self.window.iter().flatten().map(|(rule, _)| rule).collect();
+            if self.host.waits_for(&rule, &before) {
+                self.held = Some(rule);
+                return Fill::Waits;
+            }
+        }
+        self.host.begin(&rule);
+        match self.host.prepare(&rule) {
+            Err(raised) => {
+                self.raised = Some(raised);
+                Fill::Raised
+            }
+            Ok(Prepare::Next) => Fill::Next,
+            Ok(Prepare::Stop) => Fill::Stop,
+            Ok(Prepare::Report) => {
+                self.window.push(Some((rule, None)));
+                Fill::Report
+            }
+            Ok(Prepare::Send(prepared)) => {
+                self.window.push(Some((rule, Some(prepared))));
+                Fill::Send
+            }
+        }
+    }
+
+    fn send(&mut self) {
+        let requests: Vec<&DeployRequest> = requests(&self.window)
+            .into_iter()
+            .map(|prepared| &prepared.request)
             .collect();
-        let mut answers = if requests.is_empty() {
+        self.answers = if requests.is_empty() {
             Vec::new()
         } else {
-            host.send_all(&requests)
-        }
-        .into_iter();
-        let mut flow: Result<Flow, H::Error> = Ok(Flow::Continue);
-        for (at, (rule, prepared)) in window.into_iter().enumerate() {
-            let going = matches!(flow, Ok(Flow::Continue));
-            let Some(prepared) = prepared else {
-                if going {
-                    if at > 0 {
-                        host.begin(&rule);
-                    }
-                    flow = host.report(&rule);
-                } else {
-                    host.left_out(&rule, None);
-                }
-                continue;
-            };
-            let answer = answers.next().unwrap_or_else(|| {
-                Err(DeployError::from(ConnectorError::Crashed {
-                    platform: prepared.platform.clone(),
-                    tenant: prepared.tenant.clone(),
-                    message: "the host gave no answer to the request".to_owned(),
-                }))
-            });
-            let driven = drive(answer, &prepared.plan(), &prepared.target(fs, root));
-            if going {
+            self.host
+                .send_all(&requests)
+                .into_iter()
+                .map(Some)
+                .collect()
+        };
+    }
+
+    fn settle(&mut self, at: usize, nth: usize, render: Render) -> Going {
+        let Some((rule, Some(prepared))) = self.window.get_mut(at).and_then(Option::take) else {
+            return Going::On;
+        };
+        let answer = self.answers.get_mut(nth).and_then(Option::take);
+        let answer = answer.unwrap_or_else(|| {
+            Err(DeployError::from(ConnectorError::Crashed {
+                platform: prepared.platform.clone(),
+                tenant: prepared.tenant.clone(),
+                message: "the host gave no answer to the request".to_owned(),
+            }))
+        });
+        let driven = drive(
+            answer,
+            &prepared.plan(),
+            &prepared.target(self.fs, self.root),
+        );
+        let said = match render {
+            Render::Always => {
                 if at > 0 {
-                    host.begin(&rule);
+                    self.host.begin(&rule);
                 }
-                flow = host.ended(&rule, driven);
-            } else if matches!(flow, Ok(Flow::Stop))
-                && matches!(driven.outcome, RuleOutcome::Done { .. })
-            {
-                if let Err(raised) = host.ended(&rule, driven) {
-                    flow = Err(raised);
-                }
-            } else {
-                host.left_out(&rule, Some(driven));
+                self.host.ended(&rule, driven)
             }
+            Render::WhenTaken if matches!(driven.outcome, RuleOutcome::Done { .. }) => {
+                self.host.ended(&rule, driven)
+            }
+            Render::WhenTaken | Render::Never => {
+                self.host.left_out(&rule, Some(driven));
+                return Going::On;
+            }
+        };
+        self.going(said)
+    }
+
+    fn report(&mut self, at: usize, render: Render) -> Going {
+        let Some((rule, _)) = self.window.get_mut(at).and_then(Option::take) else {
+            return Going::On;
+        };
+        if render != Render::Always {
+            self.host.left_out(&rule, None);
+            return Going::On;
         }
-        if flow? == Flow::Stop || last {
-            return Ok(());
+        if at > 0 {
+            self.host.begin(&rule);
         }
+        let said = self.host.report(&rule);
+        self.going(said)
     }
 }
 
@@ -550,6 +667,7 @@ impl Prepared {
             platform: &self.platform,
             tenant: &self.tenant,
             change: self.change.as_ref(),
+            beside: &self.beside,
         }
     }
 }
@@ -584,6 +702,7 @@ mod tests {
             platform,
             tenant: "lab",
             change: None,
+            beside: &[],
         }
     }
 
@@ -816,6 +935,7 @@ mod tests {
                     platform: "graylog".to_owned(),
                     tenant: "lab".to_owned(),
                     change: None,
+                    beside: Vec::new(),
                 }))),
             }
         }
@@ -1287,6 +1407,37 @@ mod tests {
                 .sysdig_binding("lab"),
             Some(binding("51"))
         );
+    }
+
+    /// #4781: only a run that writes the shard and deployed the rule whole
+    /// settles what the record says of its policies, on its tenant and on the
+    /// ones it counted; what is said of a rule it neither deployed nor ended
+    /// stays.
+    #[test]
+    fn a_whole_production_deploy_settles_the_policies_a_rule_joined() {
+        use opentide_workspace::state::inflight::DeploymentRecord;
+        let entry = |id: &str| serde_json::json!({"id": id, "name": "Rule", "policies": [7]});
+        let left = |deployed: Result<DeployOutcome, DeployError>| {
+            let dir = tempfile::tempdir().unwrap();
+            let mut record = DeploymentRecord::load(&OsFs, dir.path(), UUID).unwrap();
+            for tenant in ["lab", "staging", "other"] {
+                record
+                    .set_joined(tenant, vec![entry("41"), entry("42")])
+                    .unwrap();
+            }
+            record.save(&OsFs).unwrap();
+            let beside = ["staging".to_owned()];
+            let target = StateTarget {
+                beside: &beside,
+                ..target(dir.path(), "sysdig")
+            };
+            let _ = drive(deployed, &sysdig_plan(None), &target);
+            let record = DeploymentRecord::load(&OsFs, dir.path(), UUID).unwrap();
+            ["lab", "staging", "other"].map(|tenant| record.joined["sysdig"][tenant].len())
+        };
+        assert_eq!(left(Ok(sysdig_outcome())), [1, 1, 2]);
+        let failed = DeployError::rule(DeployFailure::new("sysdig_policy_failed", "m"));
+        assert_eq!(left(Err(failed.with_partial(sysdig_outcome()))), [2, 2, 2]);
     }
 
     /// A pull request run's state goes to the inflight id record, never the

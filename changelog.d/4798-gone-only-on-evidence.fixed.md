@@ -1,4 +1,0 @@
-- **A rule is taken as gone only when its tenant's list lacks it** ([#4798](https://github.com/opentidehq/opentide/issues/4798), [#4799](https://github.com/opentidehq/opentide/issues/4799)). Three cases of `opentide deploy` could create a second rule or forget an id:
-  - CrowdStrike, SentinelOne, Bitdefender and Google SecOps: a rule whose UUID is not a valid one, answered not found, was created again without listing the tenant. The list is now read for its id, and a rule still listed fails with `<platform>_rule_lookup_failed`.
-  - A rule created in the run stays known for the rest of it, even when the tenant's list shows it late.
-  - A rule answered not found while the tenant's list was being read is checked against a list begun after that answer.

@@ -757,7 +757,7 @@ impl World {
         let mut recorded = BTreeSet::new();
         for tenant in self.pipeline.tenants {
             for folder in [SHARDS, RECORDS] {
-                let lists = &["platforms", "displaced", "duplicates"];
+                let lists = &["platforms", "displaced", "duplicates", "joined"];
                 for binding in self.bindings(folder, *tenant, lists) {
                     let policies = policies(&binding).into_iter();
                     recorded.extend(policies.map(|it| (tenant.host, id_of(&binding), it)));

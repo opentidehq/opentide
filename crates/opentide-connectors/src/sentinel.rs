@@ -1102,6 +1102,7 @@ impl Deployer for Sentinel {
                 return Ok(DeployOutcome {
                     id_change: None,
                     sysdig: None,
+                    sysdig_beside: None,
                     events: if gone {
                         vec![
                             DeployEvent::new(crate::connector::RULE_GONE)
@@ -1138,6 +1139,7 @@ impl Deployer for Sentinel {
             Ok(DeployOutcome {
                 id_change: None,
                 sysdig: None,
+                sysdig_beside: None,
                 events: vec![
                     DeployEvent::new(event).with_field("rule_id", request.rule_id.clone()),
                 ],

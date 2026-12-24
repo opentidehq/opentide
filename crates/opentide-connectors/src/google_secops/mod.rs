@@ -45,7 +45,7 @@ use crate::{Environment, TenantLabel};
 use self::auth::{Authorizer, Clock};
 use self::client::{Client, Failure};
 use crate::deploy::adopt::{Sent, Target, looks_up_gone};
-use crate::deploy::listing::Listings;
+use crate::deploy::listing::{Listings, Shown, shown};
 
 /// The platform's identifier.
 pub const PLATFORM: &str = "google_secops";
@@ -702,15 +702,15 @@ impl GoogleSecops {
                 Err(Failure::Tenant(error)) => return Err(tenant_failure(error)),
                 Err(Failure::Api(error)) if deploy::rule_not_found(&error) => {
                     return match listed(&client, id).await? {
-                        Ok(false) => {
+                        Shown::Gone => {
                             self.marked.forget(tenant, id);
                             Ok(Retired::Gone)
                         }
-                        Ok(true) => Err(unread(format!(
+                        Shown::Listed => Err(unread(format!(
                             "{}; the instance still lists the rule",
                             error.short()
                         ))),
-                        Err(shown) => Err(unread(format!("{}; {shown}", error.short()))),
+                        Shown::Unread(shown) => Err(unread(format!("{}; {shown}", error.short()))),
                     };
                 }
                 Err(Failure::Api(error)) => return Err(unread(error.short())),
@@ -764,14 +764,14 @@ async fn delete_staged(
         Err(Failure::Tenant(error)) => return Err(tenant_failure(error)),
         Err(Failure::Api(error)) if deploy::rule_not_found(&error) => {
             match listed(client, id).await? {
-                Ok(false) => Retired::Gone,
-                Ok(true) => {
+                Shown::Gone => Retired::Gone,
+                Shown::Listed => {
                     return Err(failed(format!(
                         "{}; the instance still lists the rule",
                         error.short()
                     )));
                 }
-                Err(shown) => {
+                Shown::Unread(shown) => {
                     return Err(failed(format!("{}; {shown}", error.short())));
                 }
             }
@@ -804,21 +804,22 @@ async fn delete_staged(
     })
 }
 
-/// Whether the instance's rule list names the rule *id*
-/// ([`Client::rule_listed`]): `Ok(Err)` says why the list could not tell.
+/// What the instance's rule list shows of the rule *id*
+/// ([`Client::rule_listed`]); [`Shown::Unread`] says why it could not tell.
 ///
 /// # Errors
 ///
 /// The tenant's failure, as a deploy has it.
-async fn listed(client: &Client<'_>, id: &str) -> Result<Result<bool, String>, DeployError> {
-    match client.rule_listed(id).await {
-        Ok(listed) => Ok(Ok(listed)),
-        Err(Failure::Tenant(error)) => Err(tenant_failure(error)),
-        Err(Failure::Api(error)) => Ok(Err(format!(
+async fn listed(client: &Client<'_>, id: &str) -> Result<Shown<String>, DeployError> {
+    Ok(match shown(client.rule_listed(id).await) {
+        Shown::Gone => Shown::Gone,
+        Shown::Listed => Shown::Listed,
+        Shown::Unread(Failure::Tenant(error)) => return Err(tenant_failure(error)),
+        Shown::Unread(Failure::Api(error)) => Shown::Unread(format!(
             "listing the instance's rules to confirm it gone failed ({})",
             error.short()
-        ))),
-    }
+        )),
+    })
 }
 
 impl GoogleSecops {
