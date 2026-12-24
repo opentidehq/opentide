@@ -13,7 +13,7 @@ use opentide_core::ByteSpan;
 use opentide_eql::reading::{field, span, string_value};
 use opentide_eql::{SyntaxKind as K, SyntaxNode};
 
-use self::condition::{Lower, connectives, has, inside, settled};
+use self::condition::{Lower, Settled, bare, chain, connectives, fields_in, has, inside, settled};
 use crate::esql::value::{DAY, stored};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, Frame, Keys, Limit, Op, Order,
@@ -136,8 +136,11 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
         .filter(|n| n.kind() == K::PIPE_STAGE)
         .collect();
     let of = match query.kind() {
-        K::EVENT_QUERY if has_everything(&query) => Rows::Everything,
-        K::EVENT_QUERY => Rows::Events,
+        K::EVENT_QUERY => match asks(&query, source) {
+            Settled::Is(true) => Rows::Everything,
+            Settled::Unsure => Rows::Unsure,
+            _ => Rows::Events,
+        },
         _ => Rows::Sequences,
     };
     let plan = work.pipes(plan, of, &pipes);
@@ -156,13 +159,19 @@ enum Rows {
     Events,
     /// The events of a query that asks for no category and nothing else.
     Everything,
+    /// The events of one of which it isn't said whether it does.
+    Unsure,
 }
 
-/// Whether an event query is `any where true`, or says the same without a field.
-fn has_everything(query: &SyntaxNode) -> bool {
+/// Whether an event query asks for anything: `any where true` does not.
+fn asks(query: &SyntaxNode, source: &str) -> Settled {
     let parts = inside(query);
-    parts.first().is_some_and(|n| n.kind() == K::ANY)
-        && parts.get(1).is_none_or(|n| settled(n) == Some(true))
+    if parts.first().is_none_or(|n| n.kind() != K::ANY) {
+        return Settled::No;
+    }
+    parts
+        .get(1)
+        .map_or(Settled::Is(true), |n| settled(n, source))
 }
 
 /// One query at work.
@@ -171,12 +180,22 @@ struct Query<'q, 'c> {
     context: Context<'c>,
 }
 
+/// A condition of a step that reads nothing but one of its keys.
+struct KeyAsked {
+    step: usize,
+    place: usize,
+    name: String,
+    part: SyntaxNode,
+}
+
 /// The keys of a sequence or a sample.
 struct By {
     /// What they are.
     terms: Vec<Term>,
     /// Those an event has to have.
     needed: Vec<Term>,
+    /// The field of each.
+    names: Vec<Option<String>>,
 }
 
 impl Query<'_, '_> {
@@ -224,20 +243,37 @@ impl Query<'_, '_> {
         }
     }
 
-    /// The order of the events: their time, and the field that breaks ties.
-    fn order(&self) -> Order {
-        let time = match self.context.timestamp {
+    /// Whether a row is of another time than those of some steps.
+    fn at_other_times(&self, steps: &[Option<usize>]) -> Predicate {
+        let time = self.time();
+        let each = steps.iter().flatten().map(|n| {
+            let other = Term::field(&time, Some(&(n + 1).to_string()));
+            let own = Term::field(&time, None);
+            let same = Predicate::test(own, Op::Eq(None), vec![other], Truth::False);
+            Predicate::not(same)
+        });
+        Predicate::all(each.collect())
+    }
+
+    /// The column of the time.
+    fn time(&self) -> String {
+        match self.context.timestamp {
             None | Some("@timestamp") => "$time".to_owned(),
             Some(other) => stored(other),
-        };
+        }
+    }
+
+    /// The order of the events: their time, and the field that breaks ties. One
+    /// without a value is before the others.
+    fn order(&self) -> Order {
         let mut keys = vec![(
-            Term::field(&time, None),
+            Term::field(&self.time(), None),
             Dir::Asc.into(),
-            Place::Last.into(),
+            Place::First.into(),
         )];
         if let Some(name) = self.context.tiebreaker {
             let by = Term::field(&stored(name), None);
-            keys.push((by, Dir::Asc.into(), Place::Last.into()));
+            keys.push((by, Dir::Asc.into(), Place::First.into()));
         }
         Order(keys)
     }
@@ -247,6 +283,7 @@ impl Query<'_, '_> {
         let mut by = By {
             terms: Vec::new(),
             needed: Vec::new(),
+            names: Vec::new(),
         };
         for key in nodes.iter().flatten().flat_map(inside) {
             let term = match field(&key, self.lower.source) {
@@ -255,14 +292,18 @@ impl Query<'_, '_> {
                     if !optional {
                         by.needed.push(term.again());
                     }
+                    by.names.push(Some(name));
                     term
                 }
                 // Elasticsearch takes only fields.
-                _ => Term::boxed(Boxed::new(
-                    "by",
-                    Why::Unsupported,
-                    vec![Argument::Of(Term::text(self.lower.text(&key)))],
-                )),
+                _ => {
+                    by.names.push(None);
+                    Term::boxed(Boxed::new(
+                        "by",
+                        Why::Unsupported,
+                        vec![Argument::Of(Term::text(self.lower.text(&key)))],
+                    ))
+                }
             };
             by.terms.push(term.at(span(&key), &[]));
         }
@@ -279,17 +320,80 @@ impl Query<'_, '_> {
     }
 
     /// The events of a step, with the keys the query says each has.
-    fn step(&mut self, term: &SyntaxNode, by: &By, optional: bool) -> Plan {
+    fn step(&mut self, term: &SyntaxNode, by: &By, optional: bool, timed: bool) -> Plan {
         let events = inside(term).into_iter().find(|n| n.kind() == K::SUBQUERY);
         let plan = match events {
             Some(events) => self.events(&events),
             None => self.source(),
+        };
+        let plan = match self.context.timestamp {
+            // Only a sequence needs the time of its events.
+            Some(name) if timed && name != "@timestamp" => {
+                plan.filter(Predicate::present(self.lower.column(name)))
+            }
+            _ => plan,
         };
         if !optional || by.needed.is_empty() {
             return plan;
         }
         let have = by.needed.iter().map(|key| Predicate::present(key.again()));
         plan.filter(Predicate::all(have.collect()))
+    }
+
+    /// What the steps ask of nothing but a key. Elasticsearch asks each of every
+    /// step, which matters where an event has several values of the key.
+    fn of_keys(&self, terms: &[SyntaxNode], keys: &[By]) -> Vec<KeyAsked> {
+        let mut all = Vec::new();
+        for (step, (term, by)) in terms.iter().zip(keys).enumerate() {
+            let events = inside(term).into_iter().find(|n| n.kind() == K::SUBQUERY);
+            let parts = events.map(|n| inside(&n)).unwrap_or_default();
+            let kinds = [K::ANY, K::EVENT_CATEGORY, K::MISSING_EVENT_OPEN];
+            let Some(condition) = parts.into_iter().find(|n| !kinds.contains(&n.kind())) else {
+                continue;
+            };
+            let condition = bare(&condition);
+            let parts = if condition.kind() == K::AND_EXPRESSION {
+                chain(&condition, K::AND_EXPRESSION)
+            } else {
+                vec![condition]
+            };
+            for part in parts {
+                let fields = fields_in(&part, self.lower.source);
+                let [(name, _)] = fields.as_slice() else {
+                    continue;
+                };
+                let place = by.names.iter().position(|n| n.as_ref() == Some(name));
+                all.extend(place.map(|place| KeyAsked {
+                    step,
+                    place,
+                    name: name.clone(),
+                    part,
+                }));
+            }
+        }
+        all
+    }
+
+    /// The events of a step that meet what the others ask of their keys.
+    fn with_keys(&mut self, mut plan: Plan, step: usize, by: &By, asked: &[KeyAsked]) -> Plan {
+        let mut done = Vec::new();
+        for of in asked {
+            if let Some(Some(own)) = by.names.get(of.place) {
+                let says = (self.lower.text(&of.part), of.place);
+                let known = done.contains(&says);
+                done.push(says);
+                let mine = |one: &KeyAsked| {
+                    one.step == step && (self.lower.text(&one.part), one.place) == says
+                };
+                if of.step == step || known || asked.iter().any(mine) {
+                    continue;
+                }
+                self.lower.renamed = Some((of.name.clone(), own.clone()));
+                plan = plan.filter(self.lower.filter(&of.part));
+                self.lower.renamed = None;
+            }
+        }
+        plan
     }
 
     fn sequence(&mut self, node: &SyntaxNode) -> Plan {
@@ -303,13 +407,32 @@ impl Query<'_, '_> {
             .cloned()
             .collect();
         let until = has(node, K::UNTIL_KW).then(|| terms.pop()).flatten();
+        if let ([first, .., last], true) = (terms.as_slice(), terms.len() > 1)
+            && missing(first)
+            && missing(last)
+        {
+            // Only both events together rule such a sequence out, which no
+            // forbidden step says.
+            let of = Argument::Of(Term::text(self.lower.text(node)));
+            let of = Boxed::new("sequence", Why::Unsupported, vec![of]);
+            let plan = Plan::boxed(of, vec![self.source()], BoxRows::Any);
+            return self.placed(plan, node);
+        }
+        let keys: Vec<By> = terms
+            .iter()
+            .map(|term| {
+                let own = inside(term).into_iter().find(|n| n.kind() == K::JOIN_KEYS);
+                self.keys(&[shared.clone(), own])
+            })
+            .collect();
+        let of_keys = self.of_keys(&terms, &keys);
         let mut steps = Vec::new();
         let mut keyed = false;
-        for (n, term) in terms.iter().enumerate() {
-            let own = inside(term).into_iter().find(|n| n.kind() == K::JOIN_KEYS);
-            let by = self.keys(&[shared.clone(), own]);
+        let steps_in_all = terms.len();
+        for (n, (term, by)) in terms.iter().zip(keys).enumerate() {
             keyed |= !by.terms.is_empty();
-            let events = self.step(term, &by, optional);
+            let events = self.step(term, &by, optional, true);
+            let events = self.with_keys(events, n, &by, &of_keys);
             let events = self.placed(events, term);
             let step = Step::new(&(n + 1).to_string(), events, by.terms);
             let step = match self.runs(term) {
@@ -319,7 +442,13 @@ impl Query<'_, '_> {
             let step = if missing(term) {
                 // A missing event is looked for by time alone, so one at the time
                 // of an event beside it is not between them.
-                step.forbidden().with("ties", StepTies::Apart)
+                let step = step.forbidden().with("ties", StepTies::Apart);
+                // The field that breaks ties does not put it between them either.
+                let beside = [n.checked_sub(1), Some(n + 1).filter(|n| *n < steps_in_all)];
+                match self.context.tiebreaker {
+                    Some(_) => step.only(self.at_other_times(&beside)),
+                    None => step,
+                }
             } else {
                 step
             };
@@ -356,7 +485,7 @@ impl Query<'_, '_> {
         if let Some(term) = until {
             let own = inside(&term).into_iter().find(|n| n.kind() == K::JOIN_KEYS);
             let by = self.keys(&[shared, own]);
-            let events = self.step(&term, &by, optional);
+            let events = self.step(&term, &by, optional, true);
             let events = self.placed(events, &term);
             let by =
                 crate::form::list(by.terms.into_iter().map(crate::form::Value::json).collect());
@@ -376,14 +505,23 @@ impl Query<'_, '_> {
         let parts = inside(node);
         let shared = parts.iter().find(|n| n.kind() == K::JOIN_KEYS).cloned();
         let optional = self.optional(node);
-        let terms = parts.iter().filter(|n| n.kind() == K::JOIN_TERM);
+        let terms: Vec<_> = parts
+            .iter()
+            .filter(|n| n.kind() == K::JOIN_TERM)
+            .cloned()
+            .collect();
+        let own = |term: &SyntaxNode| inside(term).into_iter().find(|n| n.kind() == K::JOIN_KEYS);
+        let keys: Vec<By> = terms
+            .iter()
+            .map(|t| self.keys(&[shared.clone(), own(t)]))
+            .collect();
+        let of_keys = self.of_keys(&terms, &keys);
         let mut steps = Vec::new();
         let mut keyed = false;
-        for (n, term) in terms.enumerate() {
-            let own = inside(term).into_iter().find(|n| n.kind() == K::JOIN_KEYS);
-            let by = self.keys(&[shared.clone(), own]);
+        for (n, (term, by)) in terms.iter().zip(keys).enumerate() {
             keyed |= !by.terms.is_empty();
-            let events = self.step(term, &by, optional);
+            let events = self.step(term, &by, optional, false);
+            let events = self.with_keys(events, n, &by, &of_keys);
             let events = self.placed(events, term);
             let step = Step::new(&(n + 1).to_string(), events, by.terms);
             steps.push(step);
@@ -391,7 +529,12 @@ impl Query<'_, '_> {
         let plan = Plan::sequence(
             steps,
             Sequence {
-                order: self.order(),
+                // A sample has no order: it reads events without a time too.
+                order: Order(vec![(
+                    Term::field("$time", None),
+                    Dir::Asc.into(),
+                    Place::First.into(),
+                )]),
                 ties: StepTies::Together.into(),
                 within: None,
                 pick: PickKind::One.into(),
@@ -443,6 +586,12 @@ impl Query<'_, '_> {
     /// events whichever it is.
     fn pipes(&mut self, mut plan: Plan, of: Rows, pipes: &[SyntaxNode]) -> Plan {
         let events = of != Rows::Sequences;
+        let boxed = |plan: Plan, name: &str, parts: &[SyntaxNode]| {
+            let args = parts.iter().skip(1);
+            let args = args.map(|n| Argument::Of(Term::text(self.lower.text(n))));
+            let of = Boxed::new(name, Why::Unsupported, args.collect());
+            Plan::boxed(of, vec![plan], BoxRows::Any)
+        };
         let mut kind = None;
         let mut first: Option<(bool, u32)> = None;
         for pipe in pipes {
@@ -453,6 +602,7 @@ impl Query<'_, '_> {
             let count = part(K::NUMBER).and_then(|n| self.lower.text(n).parse::<u32>().ok());
             let same = *kind.get_or_insert(name) == name;
             let next = match (name, count, first) {
+                (_, _, None) if of == Rows::Unsure => boxed(plan, name, &parts),
                 ("head" | "tail", Some(count), Some((latest, most)))
                     if events && !same && count < most =>
                 {
@@ -474,12 +624,7 @@ impl Query<'_, '_> {
                     };
                     plan.keep(Limit::stated(count), Keys::None, order)
                 }
-                _ => {
-                    let args = parts.iter().skip(1);
-                    let args = args.map(|n| Argument::Of(Term::text(self.lower.text(n))));
-                    let of = Boxed::new(name, Why::Unsupported, args.collect());
-                    Plan::boxed(of, vec![plan], BoxRows::Any)
-                }
+                _ => boxed(plan, name, &parts),
             };
             plan = self.placed(next, pipe);
         }
@@ -489,8 +634,9 @@ impl Query<'_, '_> {
     /// The order of events, or the same from the latest.
     fn towards(&self, latest: bool) -> Order {
         let mut order = self.order();
-        for (_, dir, _) in &mut order.0 {
+        for (_, dir, place) in &mut order.0 {
             *dir = towards(latest).into();
+            *place = if latest { Place::Last } else { Place::First }.into();
         }
         order
     }

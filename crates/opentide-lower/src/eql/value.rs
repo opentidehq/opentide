@@ -30,6 +30,8 @@ pub enum Reading {
     Span(i64, i64),
     /// The time of the run, moved.
     Moment(Term),
+    /// A time after every one a module can write, or before.
+    Beyond(bool),
     /// A version, whose order no node has.
     Version,
     /// Something Elasticsearch reads and this lowering does not.
@@ -96,9 +98,8 @@ impl Literal {
                     Self::Text(_) => {
                         all.extend(number(&says));
                         all.extend(boolean(&says));
-                        // A year alone is far more often a number.
-                        if says.contains(['-', '/']) || says == "now" {
-                            all.extend(time(&says));
+                        if dated(&says) {
+                            all.push(time(&says).unwrap_or(Reading::Unread));
                         }
                         if network(&says) || address(&says).is_some() {
                             all.push(Reading::Network(says.clone()));
@@ -132,10 +133,12 @@ fn boolean(says: &str) -> Option<Reading> {
 
 /// The number a text is.
 fn number(says: &str) -> Option<Reading> {
-    let digits = says.strip_prefix('-').unwrap_or(says);
-    if !digits.starts_with(|c: char| c.is_ascii_digit())
-        || !digits.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-    {
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    let unsigned = |part: &'_ str| part.strip_prefix(['-', '+']).unwrap_or(part).to_owned();
+    let (of, power) = says.split_once(['e', 'E']).unwrap_or((says, "0"));
+    let of = unsigned(of);
+    let (whole, part) = of.split_once('.').unwrap_or((&of, "0"));
+    if !digits(whole) || !digits(part) || !digits(&unsigned(power)) {
         return None;
     }
     let of = match says.parse() {
@@ -145,64 +148,89 @@ fn number(says: &str) -> Option<Reading> {
     Some(Reading::Value(Term::constant(of)))
 }
 
+/// Whether a text looks like a date, also one this lowering does not read. A year
+/// alone is far more often a number.
+fn dated(says: &str) -> bool {
+    if let Some(rest) = says.strip_prefix("now") {
+        return rest.is_empty() || rest.starts_with(['-', '+', '/', '|']);
+    }
+    let year = says.bytes().take_while(u8::is_ascii_digit).count();
+    let rest = says.get(year..).unwrap_or_default();
+    let month = rest.strip_prefix('-').and_then(|rest| rest.get(..2));
+    year == 4
+        && (rest.starts_with("||")
+            || month.is_some_and(|m| m.bytes().all(|b| b.is_ascii_digit()))
+                && rest
+                    .get(3..)
+                    .is_some_and(|r| r.is_empty() || r.starts_with(['-', '|'])))
+}
+
 /// The times a text stands for: a date is all of its day, a month its first, and
-/// a minute all of its seconds.
+/// a minute all of its seconds. A fraction is cut to its milliseconds.
 fn time(says: &str) -> Option<Reading> {
     if let Some(rest) = says.strip_prefix("now") {
         return moment(rest).map(Reading::Moment);
     }
-    let from = instant(says)?;
+    let Some(from) = instant(says) else {
+        return beyond(says);
+    };
     let (_, clock) = says.split_once('T').unwrap_or((says, ""));
     let clock = clock.split(['Z', '+', '-']).next().unwrap_or_default();
-    let to = if clock.is_empty() {
+    let width = if clock.is_empty() {
         // A year or a month alone is its first day.
-        from.checked_add(DAY)?
+        DAY
+    } else if clock.contains(['.', ',']) {
+        1_000_000
     } else {
-        let width = match clock.split_once(['.', ',']) {
-            Some((_, fraction)) if fraction.len() == 3 => 1_000_000,
-            // How it rounds a fraction of other digits is not known.
-            Some(_) => return None,
-            None => match clock.matches(':').count() {
-                0 => DAY / 24,
-                1 => 60_000_000_000,
-                _ => 1_000_000_000,
-            },
-        };
-        from.checked_add(width)?
+        match clock.matches(':').count() {
+            0 => DAY / 24,
+            1 => 60_000_000_000,
+            _ => 1_000_000_000,
+        }
     };
-    Some(Reading::Span(from, to))
+    let from = from.checked_sub(from.rem_euclid(1_000_000))?;
+    Some(Reading::Span(from, from.checked_add(width)?))
 }
 
-/// `now-5m`, after its `now`. Months, years and rounding (`now/d`) follow a
-/// calendar and are not read.
-fn moment(rest: &str) -> Option<Term> {
-    if rest.is_empty() {
-        return Some(Term::now());
+/// A date of a year that a module can write no time of.
+fn beyond(says: &str) -> Option<Reading> {
+    let (year, rest) = says.split_at_checked(4)?;
+    let year: i64 = year.parse().ok()?;
+    instant(&format!("2024{rest}"))?;
+    match year {
+        2262.. => Some(Reading::Beyond(true)),
+        ..=1677 => Some(Reading::Beyond(false)),
+        _ => None,
     }
-    let back = match rest.get(..1)? {
-        "-" => true,
-        "+" => false,
-        _ => return None,
-    };
-    let (count, unit) = rest
-        .get(1..rest.len().checked_sub(1)?)
-        .zip(rest.get(rest.len() - 1..))?;
-    let unit = match unit {
-        "s" => 1_000_000_000,
-        "m" => 60_000_000_000,
-        "h" | "H" => DAY / 24,
-        "d" => DAY,
-        "w" => DAY * 7,
-        _ => return None,
-    };
-    let count: i64 = count
-        .bytes()
-        .all(|b| b.is_ascii_digit())
-        .then(|| count.parse().ok())
-        .flatten()?;
-    let length = Term::constant(Constant::Duration(Duration(count.checked_mul(unit)?)));
-    let call = if back { "subtract" } else { "add" };
-    Some(Term::call(call, vec![Term::now(), length]))
+}
+
+/// `now-5m-30s`, after its `now`. Months, years and rounding (`now/d`) follow a
+/// calendar and are not read.
+fn moment(says: &str) -> Option<Term> {
+    let mut at = Term::now();
+    let mut rest = says;
+    while !rest.is_empty() {
+        let call = match rest.get(..1)? {
+            "-" => "subtract",
+            "+" => "add",
+            _ => return None,
+        };
+        let step = rest.get(1..)?;
+        let digits = step.bytes().take_while(u8::is_ascii_digit).count();
+        let count: i64 = step.get(..digits)?.parse().ok()?;
+        let unit = match step.get(digits..=digits)? {
+            "s" => 1_000_000_000,
+            "m" => 60_000_000_000,
+            "h" | "H" => DAY / 24,
+            "d" => DAY,
+            "w" => DAY * 7,
+            _ => return None,
+        };
+        let length = Constant::Duration(Duration(count.checked_mul(unit)?));
+        at = Term::call(call, vec![at, Term::constant(length)]);
+        rest = step.get(digits + 1..)?;
+    }
+    Some(at)
 }
 
 /// A pattern of `:` or `like`, where every `\` is one of the text.
@@ -237,6 +265,83 @@ pub fn literally(text: &str) -> String {
     out
 }
 
+/// A regular expression that ignores the case of its letters one by one, written
+/// out: the index does so for a letter and not for a range of them. `None` where
+/// that is the same, since each range has both cases.
+pub fn letters_folded(pattern: &str) -> Option<String> {
+    let (out, differs) = spelled(pattern);
+    differs.then_some(out)
+}
+
+/// A pattern with both cases of each letter, and whether a range has only one.
+fn spelled(pattern: &str) -> (String, bool) {
+    let mut out = String::new();
+    let mut chars = pattern.chars().peekable();
+    // The ranges of the class it is in.
+    let mut class: Option<Vec<(char, char)>> = None;
+    let (mut within_quotes, mut differs) = (false, false);
+    let both = |out: &mut String, c: char| {
+        out.extend([c.to_ascii_lowercase(), c.to_ascii_uppercase()]);
+    };
+    while let Some(c) = chars.next() {
+        match (c, &mut class) {
+            ('"', None) => within_quotes = !within_quotes,
+            (c, None) if within_quotes && !c.is_ascii_alphabetic() => quoted(&mut out, c),
+            ('\\', _) => {
+                out.push(c);
+                out.extend(chars.next());
+            }
+            ('[', None) => {
+                class = Some(Vec::new());
+                out.push(c);
+                out.extend(chars.next_if_eq(&'^'));
+            }
+            (']', Some(ranges)) => {
+                let other = |c: char| {
+                    if c.is_ascii_lowercase() {
+                        c.to_ascii_uppercase()
+                    } else {
+                        c.to_ascii_lowercase()
+                    }
+                };
+                differs |= ranges.iter().any(|(low, high)| {
+                    low.is_ascii_alphabetic()
+                        && high.is_ascii_alphabetic()
+                        && !ranges.contains(&(other(*low), other(*high)))
+                });
+                class = None;
+                out.push(c);
+            }
+            (c, Some(ranges)) => {
+                let mut ahead = chars.clone();
+                if ahead.next() == Some('-')
+                    && let Some(high) = ahead.next().filter(|c| !matches!(c, ']' | '\\'))
+                {
+                    ranges.push((c, high));
+                    out.extend([c, '-', high]);
+                    chars = ahead;
+                } else if c.is_ascii_alphabetic() {
+                    both(&mut out, c);
+                } else {
+                    out.push(c);
+                }
+            }
+            (c, None) if c.is_ascii_alphabetic() => {
+                out.push('[');
+                both(&mut out, c);
+                out.push(']');
+            }
+            (c, None) => out.push(c),
+        }
+    }
+    (out, differs)
+}
+
+/// The same where no range differs, for a pattern beside one where some does.
+pub fn in_both_cases(pattern: &str) -> String {
+    spelled(pattern).0
+}
+
 fn quoted(out: &mut String, c: char) {
     if c.is_ascii_punctuation() {
         out.push('\\');
@@ -264,13 +369,14 @@ mod tests {
         assert_eq!(length("2024-03-06T10:17"), Some(60_000));
         assert_eq!(length("2024-03-06T10:17:36Z"), Some(1_000));
         assert_eq!(length("2024-03-06T10:17:36.123+01:00"), Some(1));
-        assert_eq!(length("2024-03-06T10:17:36.1"), None);
+        assert_eq!(length("2024-03-06T10:17:36.1"), Some(1));
+        assert_eq!(length("2024-03-06T10:17:36.1239"), Some(1));
         assert_eq!(length("yesterday"), None);
     }
 
     #[test]
     fn a_moment_has_one_fixed_length() {
-        for read in ["", "-5m", "+1d", "-2w"] {
+        for read in ["", "-5m", "+1d", "-2w", "-1h-5m"] {
             assert!(moment(read).is_some(), "{read}");
         }
         for not in ["-1M", "/d", "-1d/d", "-m", "5m", "-"] {
@@ -288,7 +394,52 @@ mod tests {
 
     #[test]
     fn a_number_is_digits() {
-        assert!(number("4624").is_some() && number("-1.5").is_some());
-        assert!(number("1e3").is_none() && number("nan").is_none() && number("0x1").is_none());
+        for read in ["4624", "-1.5", "+7", "1e3", "2.5E-1"] {
+            assert!(number(read).is_some(), "{read}");
+        }
+        for not in ["", "nan", "0x1", "1.", ".5", "1e", "1.2.3", "--1", "inf"] {
+            assert!(number(not).is_none(), "{not}");
+        }
+    }
+
+    #[test]
+    fn a_text_that_looks_like_a_date_is_never_dropped() {
+        for like in [
+            "now",
+            "now/d",
+            "now-1M",
+            "now+1d",
+            "2024-03",
+            "2024-03-06||+1d",
+            "2024||/y",
+        ] {
+            assert!(dated(like), "{like}");
+        }
+        for not in ["nowhere", "2024", "2024-abc", "10-20", "2024-031", "4624"] {
+            assert!(!dated(not), "{not}");
+        }
+        assert!(matches!(time("9999-12-31"), Some(Reading::Beyond(true))));
+        assert!(matches!(
+            time("1500-01-01T10:00:00Z"),
+            Some(Reading::Beyond(false))
+        ));
+        assert!(time("9999-13-31").is_none());
+    }
+
+    #[test]
+    fn letters_fold_and_ranges_do_not() {
+        assert_eq!(letters_folded("[a-z]b1").as_deref(), Some("[a-z][bB]1"));
+        assert_eq!(
+            letters_folded(r"[^x-zq]\w\.").as_deref(),
+            Some(r"[^x-zqQ]\w\.")
+        );
+        assert_eq!(
+            letters_folded(r#""a.b"[c-d]"#).as_deref(),
+            Some(r"[aA]\.[bB][c-d]")
+        );
+        // Every letter of these folds as the node says.
+        for same in ["abc", "[abc]", "[a-zA-Z0-9]", "[0-9]x", r"[\w-]a"] {
+            assert_eq!(letters_folded(same), None, "{same}");
+        }
     }
 }

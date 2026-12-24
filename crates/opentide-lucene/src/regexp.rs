@@ -160,10 +160,30 @@ fn check_with(body: &str, stack: Stack, total: &mut u64) -> Verdict {
     complex.unwrap_or(Verdict::Ok)
 }
 
-/// Whether a regexp matches every text, on Elasticsearch 9. `None` where it is
-/// no regexp or too large to tell.
+/// The one text a regexp matches, on Elasticsearch 9. `None` where it matches
+/// several or none, is no regexp or is too large to tell.
 #[must_use]
-pub fn matches_everything(body: &str) -> Option<bool> {
+pub fn the_one_text(body: &str) -> Option<String> {
+    let one = automaton(body)?;
+    let mut text = String::new();
+    let mut state = 0;
+    // Longer than there are states, it would go in a circle.
+    for _ in 0..=one.len() {
+        let steps = one.trans.get(state)?;
+        match (*one.accept.get(state)?, steps.as_slice()) {
+            (true, []) => return Some(text),
+            (false, [(low, high, to)]) if low == high => {
+                text.push(char::from_u32(*low)?);
+                state = *to;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// What a regexp is as a deterministic automaton.
+fn automaton(body: &str) -> Option<Automaton> {
     let chars: Vec<char> = body.chars().collect();
     let parsed = Parser::new(&chars, Stack::Es9).parse().ok()?;
     if parsed.depth() > MAX_DEPTH || parsed.first_automaton_name().is_some() {
@@ -171,7 +191,14 @@ pub fn matches_everything(body: &str) -> Option<bool> {
     }
     let mut work = 0u64;
     let built = parsed.build(Stack::Es9, &mut work).ok()?;
-    let one = determinize(built, DETERMINIZE_WORK_LIMIT, &mut work).ok()?;
+    determinize(built, DETERMINIZE_WORK_LIMIT, &mut work).ok()
+}
+
+/// Whether a regexp matches every text, on Elasticsearch 9. `None` where it is
+/// no regexp or too large to tell.
+#[must_use]
+pub fn matches_everything(body: &str) -> Option<bool> {
+    let one = automaton(body)?;
     if one.len() == 0 {
         // `#`: it matches nothing.
         return Some(false);

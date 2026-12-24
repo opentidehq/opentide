@@ -3397,6 +3397,27 @@ fn a_regexp_that_matches_every_text_is_told_from_one_that_does_not() {
     assert_eq!(matches_everything("(a"), None);
 }
 
+#[test]
+fn a_regexp_of_one_text_is_that_text() {
+    use crate::regexp::the_one_text;
+    for (body, text) in [
+        ("", ""),
+        ("abc", "abc"),
+        (r"a\.c", "a.c"),
+        ("^a$", "^a$"),
+        ("a[b]c", "abc"),
+        ("(abc)", "abc"),
+        ("(a|a)", "a"),
+        ("a{2}", "aa"),
+        ("\"a*b\"", "a*b"),
+    ] {
+        assert_eq!(the_one_text(body).as_deref(), Some(text), "{body}");
+    }
+    for several in ["a.", "a|b", "[ab]", "a*", "a?", "#", "(a"] {
+        assert_eq!(the_one_text(several), None, "{several}");
+    }
+}
+
 /// #4790: Elasticsearch 9.5.5 and Lucene 10.5.2 fail an empty group wherever it is.
 #[test]
 fn an_empty_group_is_an_error() {

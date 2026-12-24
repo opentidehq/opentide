@@ -16,8 +16,10 @@ use opentide_core::ByteSpan;
 use opentide_eql::reading::{field, span, string_value};
 use opentide_eql::{Catalog, SyntaxKind as K, SyntaxNode};
 
-use super::value::{Literal, Reading, expression, glob, literally, wild};
-use crate::esql::value::{Ty, has_every_ipv4, number, stored};
+use super::value::{
+    Literal, Reading, expression, glob, in_both_cases, letters_folded, literally, wild,
+};
+use crate::esql::value::{Ty, address, has_every_ipv4, number, stored};
 use crate::form::{Argument, Boxed, Constant, Op, Predicate, Term, Unknown, Why};
 use crate::profile::{Given, Lowers};
 use crate::seal::Connective;
@@ -34,8 +36,12 @@ pub fn has(node: &SyntaxNode, kind: K) -> bool {
     node.children_with_tokens().any(|c| c.kind() == kind)
 }
 
+/// The most terms of a run of `+` or `*`: each is a level in the module, which
+/// nests no deeper than 64.
+const LONGEST: usize = 32;
+
 /// What parentheses hold.
-fn bare(node: &SyntaxNode) -> SyntaxNode {
+pub fn bare(node: &SyntaxNode) -> SyntaxNode {
     let mut node = node.clone();
     while node.kind() == K::PARENTHESIZED_EXPRESSION {
         match node.children().next() {
@@ -46,27 +52,66 @@ fn bare(node: &SyntaxNode) -> SyntaxNode {
     node
 }
 
-/// What a condition is for every event, where it reads no field to say so.
-pub fn settled(node: &SyntaxNode) -> Option<bool> {
+/// What a condition is without an event to read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Settled {
+    /// It reads a field.
+    No,
+    /// It is this for every event.
+    Is(bool),
+    /// It reads none, or one that may have no mapping, and this lowering does not
+    /// say what it is.
+    Unsure,
+}
+
+/// Whether a condition is the same for every event.
+pub fn settled(node: &SyntaxNode, source: &str) -> Settled {
     let node = bare(node);
     match node.kind() {
-        K::BOOLEAN => Some(node.text() == "true"),
-        K::NOT_EXPRESSION => inside(&node).first().and_then(settled).map(|is| !is),
+        K::BOOLEAN => Settled::Is(node.text() == "true"),
+        K::NOT_EXPRESSION => match inside(&node).first().map(|n| settled(n, source)) {
+            Some(Settled::Is(is)) => Settled::Is(!is),
+            Some(other) => other,
+            None => Settled::Unsure,
+        },
         K::AND_EXPRESSION | K::OR_EXPRESSION => {
-            let decides = node.kind() == K::OR_EXPRESSION;
-            let parts: Vec<_> = inside(&node).iter().map(settled).collect();
-            if parts.contains(&Some(decides)) {
-                Some(decides)
-            } else {
-                parts.iter().all(Option::is_some).then_some(!decides)
+            let decides = Settled::Is(node.kind() == K::OR_EXPRESSION);
+            let parts: Vec<_> = inside(&node).iter().map(|n| settled(n, source)).collect();
+            [decides, Settled::Unsure, Settled::No]
+                .into_iter()
+                .find(|one| parts.contains(one))
+                .unwrap_or(Settled::Is(node.kind() == K::AND_EXPRESSION))
+        }
+        _ => {
+            let mut fields = node.descendants().filter(|n| n.kind() == K::FIELD);
+            let sure = |n: SyntaxNode| field(&n, source).is_some_and(|(_, optional)| !optional);
+            if fields.any(sure) {
+                return Settled::No;
+            }
+            let parts: Vec<_> = inside(&node).iter().map(bare).collect();
+            match (node.kind(), parts.as_slice()) {
+                (K::COMPARISON, [left, right]) if has(&node, K::EQ_EQ) => {
+                    let of = |n: &SyntaxNode| literal_of(n, source);
+                    of(left)
+                        .zip(of(right))
+                        .map_or(Settled::Unsure, |(left, right)| {
+                            Settled::Is(match (&left, &right) {
+                                (Literal::Int(n), Literal::Real(x, _))
+                                | (Literal::Real(x, _), Literal::Int(n)) => {
+                                    n.to_string() == x.to_string()
+                                }
+                                _ => left == right,
+                            })
+                        })
+                }
+                _ => Settled::Unsure,
             }
         }
-        _ => None,
     }
 }
 
 /// The parts of a chain of one connective, whatever its parentheses.
-fn chain(node: &SyntaxNode, kind: K) -> Vec<SyntaxNode> {
+pub fn chain(node: &SyntaxNode, kind: K) -> Vec<SyntaxNode> {
     let mut out = Vec::new();
     let mut stack: Vec<SyntaxNode> = inside(node);
     stack.reverse();
@@ -137,6 +182,15 @@ impl Cond {
         }
     }
 
+    /// One that never has an answer.
+    fn none() -> Self {
+        Self {
+            holds: Predicate::literal(Truth::False),
+            has: Some(Predicate::literal(Truth::False)),
+            safe: true,
+        }
+    }
+
     /// Whether it selects an event.
     fn selects(self) -> Predicate {
         match self.has {
@@ -167,6 +221,8 @@ struct Reads {
     script: Option<Vec<String>>,
     /// The optional fields.
     optional: Vec<String>,
+    /// Whether it reads another field.
+    sure: bool,
 }
 
 /// One query's conditions at work.
@@ -178,6 +234,8 @@ pub struct Lower<'q> {
     /// Whether every index holds documents of ECS.
     ecs: bool,
     reads: Reads,
+    /// The key of a step, and that of the step whose condition is asked of it too.
+    pub renamed: Option<(String, String)>,
 }
 
 /// A box of a call that nothing but its arguments decides.
@@ -197,7 +255,11 @@ fn test(of: Term, op: Op, values: Vec<Term>) -> Predicate {
     Predicate::test(of, op, values, Truth::False)
 }
 
+/// One of some, which none is where there are none.
 fn any_of(mut of: Vec<Predicate>) -> Predicate {
+    if of.is_empty() {
+        return Predicate::literal(Truth::False);
+    }
     match (of.pop(), of.is_empty()) {
         (Some(only), true) => only,
         (last, _) => {
@@ -227,6 +289,7 @@ impl<'q> Lower<'q> {
             source,
             ecs,
             reads: Reads::default(),
+            renamed: None,
         }
     }
 
@@ -247,10 +310,14 @@ impl<'q> Lower<'q> {
 
     /// A field as a column of the event.
     pub fn column(&self, name: &str) -> Term {
-        Term::field(&Self::stored(name), None)
+        Term::field(&self.stored(name), None)
     }
 
-    fn stored(name: &str) -> String {
+    fn stored(&self, name: &str) -> String {
+        let name = match &self.renamed {
+            Some((from, to)) if from == name => to,
+            _ => name,
+        };
         if name == "@timestamp" {
             "$time".to_owned()
         } else {
@@ -346,11 +413,7 @@ impl<'q> Lower<'q> {
                     Truth::False
                 }))
             }
-            K::NULL => Cond {
-                holds: Predicate::literal(Truth::False),
-                has: Some(Predicate::literal(Truth::False)),
-                safe: true,
-            },
+            K::NULL => Cond::none(),
             K::FIELD => self.asked(false, true, |lower| {
                 let of = lower.value(node).term;
                 test(of, Op::Eq(None), vec![Literal::Bool(true).term()])
@@ -363,8 +426,8 @@ impl<'q> Lower<'q> {
     }
 
     /// A condition the index is asked, or one a script computes from each
-    /// combination of the values its fields have. `nothing` says that an optional
-    /// field without a mapping leaves it without an answer.
+    /// combination of the values its fields have. `nothing` says that it has no
+    /// answer where every field it reads is optional and without a mapping.
     fn asked(
         &mut self,
         script: bool,
@@ -373,7 +436,7 @@ impl<'q> Lower<'q> {
     ) -> Cond {
         self.reads = Reads {
             script: script.then(Vec::new),
-            optional: Vec::new(),
+            ..Reads::default()
         };
         let mut holds = make(self);
         let reads = std::mem::take(&mut self.reads);
@@ -383,7 +446,8 @@ impl<'q> Lower<'q> {
                 holds = Predicate::settle(holds);
             }
         }
-        let has = (nothing && !reads.optional.is_empty()).then(|| self.mapped(&reads.optional));
+        let has = (nothing && !reads.sure && !reads.optional.is_empty())
+            .then(|| self.mapped(&reads.optional));
         Cond {
             holds,
             has,
@@ -391,26 +455,23 @@ impl<'q> Lower<'q> {
         }
     }
 
-    /// Whether an index has each of these fields. One an event has is in an
-    /// index.
+    /// Whether an index has one of these fields. One an event has is in an index.
     fn mapped(&self, fields: &[String]) -> Predicate {
-        let each = fields.iter().map(|name| {
-            let why = self.unknown("unmapped", Some(name));
-            let yes = Predicate::literal(Truth::True);
-            let no = Predicate::literal(Truth::False);
-            Predicate::some_of(vec![
-                Predicate::present(self.column(name)),
-                Predicate::open(&why, yes, no),
-            ])
-        });
-        let mut each: Vec<_> = each.collect();
-        match (each.pop(), each.is_empty()) {
-            (Some(only), true) => only,
-            (last, _) => {
-                each.extend(last);
-                Predicate::all(each)
-            }
+        let mut each = Vec::new();
+        for name in fields {
+            each.push(Predicate::present(self.column(name)));
+            each.push(self.by_mapping(
+                name,
+                Predicate::literal(Truth::True),
+                Predicate::literal(Truth::False),
+            ));
         }
+        Predicate::some_of(each)
+    }
+
+    /// One predicate where an index has a field, and another where none has.
+    fn by_mapping(&self, name: &str, mapped: Predicate, not: Predicate) -> Predicate {
+        Predicate::open(&self.unknown("unmapped", Some(name)), mapped, not)
     }
 
     /// What `!=` and `not in` give: the answer turned around.
@@ -425,8 +486,8 @@ impl<'q> Lower<'q> {
         }
     }
 
-    /// The letter case of an operator that ignores it. The index folds ASCII
-    /// only, a script every letter.
+    /// The letter case of a text beside an operator that ignores it. The index
+    /// folds ASCII only, a script every letter; a pattern folds ASCII in both.
     fn folds(&self) -> Case {
         if self.reads.script.is_some() {
             Case::Simple
@@ -483,6 +544,52 @@ impl<'q> Lower<'q> {
         if literal == Some(Literal::Null) {
             return self.with_null(left, operator, script);
         }
+        if left.kind() == K::NULL && !matches!(operator, K::EQ_EQ | K::NOT_EQ) {
+            return Cond::none();
+        }
+        let nulls = nulls_in(left, self.source);
+        if !matches!(nulls, Nulls::None) {
+            return self.around_null(&nulls, left, right, operator);
+        }
+        self.compared(left, right, operator, literal)
+    }
+
+    /// A sum with `null` in it, or with an optional field beside another. The
+    /// planner solves it for the other field, and what comes of that is not
+    /// followed.
+    fn around_null(
+        &mut self,
+        nulls: &Nulls,
+        left: &SyntaxNode,
+        right: &SyntaxNode,
+        operator: K,
+    ) -> Cond {
+        let boxed = self.asked(false, false, |lower| {
+            let args = vec![lower.value(left).term, lower.value(right).term];
+            Predicate::settle(Predicate::truth(pure(node_operator(operator), args)))
+        });
+        let Nulls::Field(name) = nulls else {
+            return boxed;
+        };
+        let literal = self.literal(right);
+        let of = self.compared(left, right, operator, literal);
+        let there = Predicate::all(vec![
+            Predicate::present(self.column(name)),
+            of.holds.again(),
+        ]);
+        let holds = self.by_mapping(name, of.holds, boxed.holds);
+        // An event that has the field is in an index.
+        Cond::sure(any_of(vec![there, holds]))
+    }
+
+    fn compared(
+        &mut self,
+        left: &SyntaxNode,
+        right: &SyntaxNode,
+        operator: K,
+        literal: Option<Literal>,
+    ) -> Cond {
+        let script = left.kind() != K::FIELD;
         match operator {
             K::EQ_EQ | K::NOT_EQ => {
                 let is = self.asked(script, false, |lower| {
@@ -510,15 +617,22 @@ impl<'q> Lower<'q> {
         }
     }
 
-    /// `x == null` asks whether `x` has no value, `x != null` whether it has one,
-    /// and no value is before or after `null`.
+    /// `x == null` asks whether `x` has no value and `x != null` whether it has one.
+    /// So does `x < null` of a field, for the index is asked for a range without an
+    /// end; a computed value is not before or after `null`.
     fn with_null(&mut self, of: &SyntaxNode, operator: K, script: bool) -> Cond {
         if !matches!(operator, K::EQ_EQ | K::NOT_EQ) {
-            return Cond {
-                holds: Predicate::literal(Truth::False),
-                has: Some(Predicate::literal(Truth::False)),
-                safe: true,
-            };
+            if !reads_a_field(of) {
+                return Cond::none();
+            }
+            return self.asked(script, true, |lower| {
+                let of = lower.value(of).term;
+                if script {
+                    Predicate::literal(Truth::False)
+                } else {
+                    Predicate::present(of)
+                }
+            });
         }
         let negate = operator == K::NOT_EQ;
         if !script {
@@ -527,7 +641,7 @@ impl<'q> Lower<'q> {
         }
         // A script gives null for a missing field, and where it computes none.
         let mut none = Vec::new();
-        for name in fields_in(of, self.source) {
+        for (name, _) in fields_in(of, self.source) {
             none.push(Predicate::not(Predicate::present(self.column(&name))));
         }
         let computed = self.asked(true, false, |lower| {
@@ -547,17 +661,26 @@ impl<'q> Lower<'q> {
                 if matches!(
                     node.kind(),
                     K::FUNCTION_CALL | K::COMPARISON | K::PREDICATE_EXPRESSION
-                ) && inside(node).iter().all(|n| {
-                    !n.descendants()
-                        .any(|n| matches!(n.kind(), K::NULL | K::COMPARISON))
-                }) =>
+                ) && !has(node, K::NOT_EQ)
+                    && !has(node, K::NOT_KW)
+                    && inside(node).iter().all(|n| {
+                        !n.descendants()
+                            .any(|n| matches!(n.kind(), K::NULL | K::COMPARISON))
+                    }) =>
             {
-                // It is null where a field it reads has no value.
-                let fields = fields_in(node, self.source);
-                let each = fields
-                    .iter()
-                    .map(|name| Predicate::not(Predicate::present(self.column(name))));
-                let is = any_of(each.collect());
+                // It is null where a field it reads has no value; but `==` is
+                // false, not null, where no index has the field.
+                let definite = has(node, K::EQ_EQ) || self.is_one_text(node);
+                let mut each = Vec::new();
+                for (name, optional) in fields_in(node, self.source) {
+                    let lacks = Predicate::not(Predicate::present(self.column(&name)));
+                    each.push(if definite && optional {
+                        Predicate::all(vec![lacks, self.mapped(&[name])])
+                    } else {
+                        lacks
+                    });
+                }
+                let is = any_of(each);
                 return Cond::sure(if negate { negated(is) } else { is });
             }
             _ => {
@@ -570,6 +693,18 @@ impl<'q> Lower<'q> {
         let of = self.condition(node);
         // A node of its own, since the comparison has another place.
         let holds = Predicate::settle(self.placed(of.holds, at));
+        if node.kind() == K::AND_EXPRESSION {
+            // Without an answer to one of its parts there is none to the whole.
+            return Cond {
+                holds: if whether == negate {
+                    negated(holds)
+                } else {
+                    holds
+                },
+                has: of.has,
+                safe: false,
+            };
+        }
         // Without an answer it is neither, so `== false` does not hold.
         let is = if whether {
             Cond {
@@ -612,10 +747,10 @@ impl<'q> Lower<'q> {
     fn equal(&self, of: &Val, literal: &Literal) -> Predicate {
         let mut values = Vec::new();
         let mut tests = Vec::new();
-        for reading in literal.beside(of.ty) {
+        for reading in self.readings(of, literal) {
             match reading {
                 Reading::Value(value) => values.push(value),
-                Reading::Version => {}
+                Reading::Version | Reading::Beyond(_) => {}
                 Reading::Network(network) => {
                     tests.push(in_networks(&of.term, vec![network], of.ty == Ty::Ip));
                 }
@@ -629,8 +764,7 @@ impl<'q> Lower<'q> {
                     tests.push(Predicate::settle(some));
                 }
                 Reading::Moment(_) | Reading::Unread => {
-                    let of = pure("==", vec![of.term.again(), literal.term()]);
-                    tests.push(Predicate::settle(Predicate::truth(of)));
+                    tests.push(boxed_at_times("==", of, literal));
                 }
             }
         }
@@ -640,22 +774,35 @@ impl<'q> Lower<'q> {
         any_of(tests)
     }
 
+    /// What a literal stands for beside a value. Beside one that is computed it is
+    /// only itself.
+    fn readings(&self, of: &Val, literal: &Literal) -> Vec<Reading> {
+        if self.reads.script.is_some() {
+            vec![Reading::Value(literal.term())]
+        } else {
+            literal.beside(of.ty)
+        }
+    }
+
     /// Whether a value is before or after a literal.
     fn ordered(&self, of: &Val, operator: K, literal: &Literal) -> Predicate {
         let boxed = || {
             let args = vec![of.term.again(), literal.term()];
             Predicate::settle(Predicate::truth(pure(node_operator(operator), args)))
         };
-        let only = |word: &str, then: Predicate| {
-            let kind = Term::call("type_of", vec![Term::element("t")]);
-            let is = test(kind, Op::Eq(None), vec![Term::text(word)]);
-            let each = Predicate::all(vec![is, then]);
-            Predicate::settle(Predicate::some(of.term.again(), "t", each))
-        };
         let mut tests = Vec::new();
         let mut version = false;
-        for reading in literal.beside(of.ty) {
+        for reading in self.readings(of, literal) {
             match reading {
+                Reading::Beyond(after) => {
+                    if after == matches!(operator, K::LT | K::LT_EQ) {
+                        let any = Predicate::literal(Truth::True);
+                        tests.push(only_of(of, "time", any));
+                    }
+                }
+                Reading::Unread if of.ty == Ty::Unknown => {
+                    tests.push(boxed_at_times(node_operator(operator), of, literal));
+                }
                 Reading::Value(value) => {
                     tests.push(test(of.term.again(), order(operator), vec![value]));
                 }
@@ -676,8 +823,8 @@ impl<'q> Lower<'q> {
                 }
                 Reading::Network(_) if of.ty == Ty::Unknown => {
                     let args = vec![Term::element("t"), literal.term()];
-                    let of = Predicate::truth(pure(node_operator(operator), args));
-                    tests.push(only("ip", of));
+                    let one = Predicate::truth(pure(node_operator(operator), args));
+                    tests.push(only_of(of, "ip", one));
                 }
                 Reading::Version => version = true,
                 Reading::Network(_) | Reading::Unread => tests.push(boxed()),
@@ -730,17 +877,32 @@ impl<'q> Lower<'q> {
             operator,
             K::IN_TILDE | K::COLON | K::LIKE_TILDE | K::REGEX_TILDE
         );
-        // `like "a"` is `==`, and so is a `regex` of one text without operators.
-        let equals = match (operator, &texts) {
-            (K::LIKE_KW, Some(texts)) => texts.iter().any(|t| !wild(t)),
-            (K::REGEX_KW, Some(texts)) => match texts.as_slice() {
-                [only] => !only.contains(|c: char| c.is_ascii_punctuation() && c != '_'),
-                _ => false,
-            },
-            _ => false,
-        };
+        if texts.as_ref().is_some_and(Vec::is_empty) && values.iter().any(|n| n.kind() == K::NULL) {
+            // Only `null`: neither `in` nor `not in`.
+            return Cond::none();
+        }
+        let pattern = matches!(operator, K::COLON | K::LIKE_KW | K::LIKE_TILDE);
+        let regex = matches!(operator, K::REGEX_KW | K::REGEX_TILDE);
+        let every = texts.as_ref().is_some_and(|texts| {
+            if regex {
+                opentide_lucene::regexp::matches_everything(&texts.join("|")) == Some(true)
+            } else {
+                // The index is asked for each pattern of a list.
+                pattern && (script || texts.len() == 1) && texts.iter().any(|t| any_text(t))
+            }
+        });
+        if every {
+            // It has a value, whichever.
+            let has = self.asked(script, false, |lower| {
+                Predicate::present(lower.value(left).term)
+            });
+            return Self::turned(has, negate);
+        }
+        let equals = self.is_one_text(node);
         let of = self.asked(script, !equals, |lower| {
             let of = lower.value(left);
+            // What reads no field is compared as it is, but with a plain text.
+            let constant = !reads_a_field(left);
             let case = if folded { lower.folds() } else { Case::Exact };
             let boxed = |lower: &mut Self| {
                 let mut args = vec![of.term.again()];
@@ -758,19 +920,26 @@ impl<'q> Lower<'q> {
                     test(of.term, Op::Eq(Some(case.into())), texts)
                 }
                 (K::COLON | K::LIKE_KW | K::LIKE_TILDE, _, Some(texts)) => {
-                    lower.patterns(&of.term, case, folded, &texts)
+                    // `like` finds no empty text in the index.
+                    let empty = script || operator == K::COLON;
+                    let texts: Vec<_> = texts
+                        .into_iter()
+                        .filter(|t| empty || !t.is_empty())
+                        .collect();
+                    lower.patterns(&of.term, folded, constant, &texts)
                 }
-                (K::REGEX_KW | K::REGEX_TILDE, _, Some(texts)) if !script => {
-                    let texts = texts.iter().map(|t| Term::text(t)).collect();
-                    let op = Op::Regex(case.into(), Dialect::Lucene, "s", Span::Whole);
-                    test(of.term, op, texts)
-                }
+                // An empty pattern among others is read in its own way.
                 (K::REGEX_KW | K::REGEX_TILDE, _, Some(texts))
-                    if texts.iter().all(|t| in_java(t)) =>
+                    if texts.len() == 1 || texts.iter().all(|t| !t.is_empty()) =>
                 {
-                    let texts = texts.iter().map(|t| Term::text(t)).collect();
-                    let op = Op::Regex(case.into(), Dialect::Java, "", Span::Whole);
-                    test(of.term, op, texts)
+                    let case = if folded && !constant {
+                        Case::Ascii
+                    } else {
+                        Case::Exact
+                    };
+                    lower
+                        .expressions(&of.term, case, &texts)
+                        .unwrap_or_else(|| boxed(lower))
                 }
                 _ => boxed(lower),
             }
@@ -778,17 +947,76 @@ impl<'q> Lower<'q> {
         Self::turned(of, negate)
     }
 
+    /// Whether an operator with a pattern is `==`: `like "a"`, and a `regex` that
+    /// one text alone matches.
+    fn is_one_text(&self, node: &SyntaxNode) -> bool {
+        let texts: Option<Vec<String>> = inside(node)
+            .iter()
+            .skip(1)
+            .map(|n| match self.literal(&bare(n)) {
+                Some(Literal::Text(text)) => Some(text),
+                _ => None,
+            })
+            .collect();
+        let texts = texts.filter(|texts| !texts.is_empty()).unwrap_or_default();
+        if has(node, K::LIKE_KW) {
+            !texts.is_empty() && texts.iter().all(|t| !wild(t) && !t.is_empty())
+        } else if let (true, [only]) = (has(node, K::REGEX_KW), texts.as_slice()) {
+            opentide_lucene::regexp::the_one_text(only).is_some()
+        } else {
+            false
+        }
+    }
+
+    /// Whether a value matches one of some regular expressions. `None` where no
+    /// node says it.
+    fn expressions(&self, of: &Term, case: Case, texts: &[String]) -> Option<Predicate> {
+        let terms = |texts: &[String]| texts.iter().map(|t| Term::text(t)).collect();
+        if self.reads.script.is_none() {
+            let as_written =
+                matches!(case, Case::Exact) || texts.iter().all(|t| letters_folded(t).is_none());
+            let (case, texts) = if as_written {
+                (case, texts.to_vec())
+            } else {
+                let each = texts
+                    .iter()
+                    .map(|t| letters_folded(t).unwrap_or_else(|| in_both_cases(t)));
+                (Case::Exact, each.collect())
+            };
+            let op = Op::Regex(case.into(), Dialect::Lucene, "s", Span::Whole);
+            return Some(test(of.again(), op, terms(&texts)));
+        }
+        // A script compares with a text where only that one matches, and else has
+        // Java read the pattern.
+        if let [only] = texts
+            && let Some(text) = opentide_lucene::regexp::the_one_text(only)
+        {
+            let case = (!matches!(case, Case::Exact)).then(|| Case::Simple.into());
+            return Some(test(of.again(), Op::Eq(case), vec![Term::text(&text)]));
+        }
+        texts.iter().all(|t| in_java(t)).then(|| {
+            let op = Op::Regex(case.into(), Dialect::Java, "", Span::Whole);
+            test(of.again(), op, terms(texts))
+        })
+    }
+
     /// Whether a value matches one of some patterns, or is one of the texts among
-    /// them.
-    fn patterns(&self, of: &Term, case: Case, folded: bool, texts: &[String]) -> Predicate {
+    /// them. A wildcard beside a constant minds the letter case, whatever the
+    /// operator.
+    fn patterns(&self, of: &Term, folded: bool, constant: bool, texts: &[String]) -> Predicate {
         let (wild, plain): (Vec<_>, Vec<_>) = texts.iter().partition(|t| wild(t));
         let mut found = Vec::new();
         if !plain.is_empty() {
-            let op = Op::Eq(folded.then(|| case.into()));
+            let op = Op::Eq(folded.then(|| self.folds().into()));
             let plain = plain.iter().map(|t| Term::text(t)).collect();
             found.push(test(of.again(), op, plain));
         }
         if !wild.is_empty() {
+            let case = if folded && !constant {
+                Case::Ascii
+            } else {
+                Case::Exact
+            };
             // A script makes a regular expression of the pattern.
             let script = self.reads.script.is_some();
             let (op, says): (_, fn(&str) -> String) = if script {
@@ -838,7 +1066,7 @@ impl<'q> Lower<'q> {
             });
             texts.collect()
         });
-        let script = !(first_is_field && texts.is_some());
+        let script = !(first_is_field && args.iter().skip(1).all(|n| !reads_a_field(n)));
         self.asked(script, true, |lower| {
             let case = if folded { lower.folds() } else { Case::Exact };
             let boxed = |lower: &mut Self| {
@@ -846,6 +1074,14 @@ impl<'q> Lower<'q> {
                 Predicate::settle(Predicate::truth(pure(&name, args)))
             };
             match (name.as_str(), args.as_slice(), &texts) {
+                // The index reads the text that comes of a call, as a pattern too.
+                (_, _, None) if !script => boxed(lower),
+                // A script finds an empty text in none.
+                ("stringContains", _, Some(texts))
+                    if script && texts.iter().all(String::is_empty) =>
+                {
+                    Predicate::literal(Truth::False)
+                }
                 ("cidrMatch", [of, ..], Some(networks)) if !networks.is_empty() => {
                     let of = lower.value(of).term;
                     in_networks(&of, networks.clone(), true)
@@ -878,23 +1114,7 @@ impl<'q> Lower<'q> {
 
     /// The literal a node is.
     fn literal(&self, node: &SyntaxNode) -> Option<Literal> {
-        let raw = self.text(node);
-        match node.kind() {
-            K::NULL => Some(Literal::Null),
-            K::BOOLEAN => Some(Literal::Bool(raw == "true")),
-            K::STRING => string_value(raw).map(Literal::Text),
-            K::NUMBER => written(raw),
-            K::UNARY_EXPRESSION => {
-                let of = inside(node);
-                let [of] = of.as_slice() else { return None };
-                let minus = if has(node, K::MINUS) { "-" } else { "" };
-                let of = bare(of);
-                (of.kind() == K::NUMBER)
-                    .then(|| written(&format!("{minus}{}", self.text(&of))))
-                    .flatten()
-            }
-            _ => None,
-        }
+        literal_of(node, self.source)
     }
 
     /// An expression as a value.
@@ -936,11 +1156,13 @@ impl<'q> Lower<'q> {
 
     /// A field, or in a script the value of it that is read.
     fn read(&mut self, name: &str, optional: bool) -> Val {
-        if optional && !self.reads.optional.iter().any(|n| n == name) {
+        if !optional {
+            self.reads.sure = true;
+        } else if !self.reads.optional.iter().any(|n| n == name) {
             self.reads.optional.push(name.to_owned());
         }
         let ty = self.ty(name);
-        let column = Self::stored(name);
+        let column = self.stored(name);
         let term = match &mut self.reads.script {
             Some(columns) => {
                 columns.push(column);
@@ -953,6 +1175,10 @@ impl<'q> Lower<'q> {
 
     /// A run of `+` and `-`, or of `*`, `/` and `%`, from the left.
     fn computed(&mut self, node: &SyntaxNode) -> Val {
+        if inside(node).len() > LONGEST {
+            let text = Term::text(self.text(node));
+            return Val::new(pure("+", vec![text]), Ty::Unknown);
+        }
         let mut so_far: Option<Val> = None;
         let mut operator = "add";
         for part in node.children_with_tokens() {
@@ -1114,6 +1340,78 @@ fn element(n: usize) -> String {
     format!("v{}", n + 1)
 }
 
+/// The literal a node is.
+fn literal_of(node: &SyntaxNode, source: &str) -> Option<Literal> {
+    let at = span(node);
+    let raw = source.get(at.start..at.end).unwrap_or_default();
+    match node.kind() {
+        K::NULL => Some(Literal::Null),
+        K::BOOLEAN => Some(Literal::Bool(raw == "true")),
+        K::STRING => string_value(raw).map(Literal::Text),
+        K::NUMBER => written(raw),
+        K::UNARY_EXPRESSION => {
+            let of = inside(node);
+            let [of] = of.as_slice() else { return None };
+            let minus = if has(node, K::MINUS) { "-" } else { "" };
+            let of = span(&bare(of));
+            let digits = source.get(of.start..of.end)?;
+            let digits = digits.starts_with(|c: char| c.is_ascii_digit() || c == '.');
+            let raw = source.get(of.start..of.end)?;
+            digits.then(|| written(&format!("{minus}{raw}"))).flatten()
+        }
+        _ => None,
+    }
+}
+
+/// What of a sum is null before any event is read.
+enum Nulls {
+    None,
+    /// The literal.
+    Literal,
+    /// An optional field beside another one, where no index has it.
+    Field(String),
+}
+
+/// The `null` in a computation of numbers.
+fn nulls_in(node: &SyntaxNode, source: &str) -> Nulls {
+    let sum = |n: &SyntaxNode| n.kind() == K::BINARY_EXPRESSION;
+    if !node.descendants().any(|n| sum(&n)) {
+        return Nulls::None;
+    }
+    if node.descendants().any(|n| n.kind() == K::NULL) {
+        return Nulls::Literal;
+    }
+    let fields = fields_in(node, source);
+    match fields.iter().find(|(_, optional)| *optional) {
+        Some((name, _)) if fields.len() > 1 => Nulls::Field(name.clone()),
+        _ => Nulls::None,
+    }
+}
+
+/// Whether a pattern is nothing but `*`.
+fn any_text(pattern: &str) -> bool {
+    !pattern.is_empty() && pattern.bytes().all(|b| b == b'*')
+}
+
+/// A test of those values of a field that have a type.
+fn only_of(of: &Val, word: &str, then: Predicate) -> Predicate {
+    let kind = Term::call("type_of", vec![Term::element("t")]);
+    let is = test(kind, Op::Eq(None), vec![Term::text(word)]);
+    let each = Predicate::all(vec![is, then]);
+    Predicate::settle(Predicate::some(of.term.again(), "t", each))
+}
+
+/// A box of a comparison with a text that is some time, for the values that are
+/// times where the type of the field is not known.
+fn boxed_at_times(operator: &str, of: &Val, literal: &Literal) -> Predicate {
+    let made = |of: Term| Predicate::truth(pure(operator, vec![of, literal.term()]));
+    if of.ty == Ty::Unknown {
+        only_of(of, "time", made(Term::element("t")))
+    } else {
+        Predicate::settle(made(of.term.again()))
+    }
+}
+
 fn written(raw: &str) -> Option<Literal> {
     Some(match number(raw)?.0 {
         Constant::Int(n) => Literal::Int(n),
@@ -1127,14 +1425,14 @@ fn reads_a_field(node: &SyntaxNode) -> bool {
     node.descendants().any(|n| n.kind() == K::FIELD)
 }
 
-/// The fields an expression reads, once each.
-fn fields_in(node: &SyntaxNode, source: &str) -> Vec<String> {
-    let mut all = Vec::new();
+/// The fields an expression reads, once each, and whether each is optional.
+pub fn fields_in(node: &SyntaxNode, source: &str) -> Vec<(String, bool)> {
+    let mut all: Vec<(String, bool)> = Vec::new();
     for node in node.descendants().filter(|n| n.kind() == K::FIELD) {
-        if let Some((name, _)) = field(&node, source)
-            && !all.contains(&name)
+        if let Some((name, optional)) = field(&node, source)
+            && !all.iter().any(|(known, _)| *known == name)
         {
-            all.push(name);
+            all.push((name, optional));
         }
     }
     all
@@ -1169,7 +1467,10 @@ const fn node_operator(operator: K) -> &'static str {
 
 /// Whether an address is in one of some networks. An IPv4 address is the IPv6
 /// one it maps to. `sure` says that the value is an address and no text.
-fn in_networks(of: &Term, mut networks: Vec<String>, sure: bool) -> Predicate {
+fn in_networks(of: &Term, networks: Vec<String>, sure: bool) -> Predicate {
+    // `::ffff:10.0.0.1` is `10.0.0.1`.
+    let networks = networks.into_iter();
+    let mut networks: Vec<_> = networks.map(|n| address(&n).unwrap_or(n)).collect();
     if networks.iter().any(|n| has_every_ipv4(n)) {
         networks.push("0.0.0.0/0".to_owned());
     }

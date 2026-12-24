@@ -11,31 +11,31 @@ language = "eql"
 
 [[answer]]
 to = "letter case"
-says = "Exact for `==`, `!=`, `in`, `like`, `regex`, the functions, the event category and join keys. `:`, `in~`, `like~`, `regex~` and a function with `~` ignore it: of ASCII letters alone where a field is compared with a literal, which the index answers, and of every letter where a script computes the value."
+says = "Exact for `==`, `!=`, `in`, `like`, `regex`, the functions, the event category and join keys. `:`, `in~`, `like~`, `regex~` and a function with `~` ignore it: of ASCII letters alone where a field is compared with a literal, which the index answers, and of every letter where a script compares a computed value with a text. A pattern beside a computed value ignores it of ASCII letters alone, and beside a constant not at all. `regex~` minds it in a range: `[a-z]` finds no capital."
 status = "measured"
-source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators and Elasticsearch 9.5.6: `s : "é"` does not find `É`, and `concat(s, "") : "é"` does'
+source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators and Elasticsearch 9.5.6: `s : "é"` does not find `É`, and `concat(s, "") : "é"` does; `s regex~ "[a-z]oo"` finds `fOO` and not `FOO`'
 
 [[answer]]
 to = "missing"
-says = 'Every condition is true or false. A comparison with a missing value is false, and `!=`, `not in` and `not` turn that to true. `== null` asks whether there is no value, `!= null` whether there is one; `""` is a value. A function of a missing value gives null. An optional field (`?user.id`) that no index has is null when the query is planned: a comparison other than `==` and `!=` then has no answer, `and` with one has none, `or` leaves it out, `not` of one has none, and what has none selects nothing.'
+says = 'Every condition is true or false. A comparison with a missing value is false, and `!=`, `not in` and `not` turn that to true. `== null` asks whether there is no value, `!= null` whether there is one; `""` is a value. A function of a missing value gives null. An optional field (`?user.id`) that no index has is null when the query is planned: a comparison other than `==` and `!=` then has no answer, `and` with one has none, `or` leaves it out, `not` of one has none, and what has none selects nothing. A comparison that also reads a field that is not optional has an answer, but for a sum of the two. `x < null` and its like ask of a field whether it has a value, and have no answer for a computed value.'
 status = "measured"
 source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-optional-fields and Elasticsearch 9.5.6: `not s == "x"` and `s != "x"` keep an event with no s; `not ?nope : "a"` keeps none and `not ?nope == "a"` all'
 
 [[answer]]
 to = "lists"
-says = "A condition holds when one of the values meets it, so `!=` when none is equal. What a script computes, it computes from each combination of one value of each field it reads. Two conditions may be met by two values. As a join key each value is a key."
+says = "A condition holds when one of the values meets it, so `!=` when none is equal. What a script computes, it computes from each combination of one value of each field it reads. Two conditions may be met by two values. As a join key each value is a key, and a condition that reads nothing but a key is asked of every step but `until`."
 status = "measured"
 source = 'Elasticsearch 9.5.6: for s = [aa, bbbb], `s == "aa" and s == "bbbb"` and `length(s) == 4` hold and `length(s) != 4` does not'
 
 [[answer]]
 to = "conversion"
-says = "A literal is read as a value of the field's type: `n == \"7\"`, `b == \"true\"`, `k == 7` for a keyword of `7`, `a == \"10.0.0.0/8\"` for a network, and a date for all the time it names. `in` and `:` take texts for a text field alone. Two fields are not compared. Two whole numbers divide to a whole number, cut toward zero. Where a field's type is not known, every reading of the literal counts."
+says = "A literal is read as a value of the type of the field beside it, and beside a computed value as it is written: `n == \"7\"`, `b == \"true\"`, `k == 7` for a keyword of `7`, `a == \"10.0.0.0/8\"` for a network, and a date for all the time it names. `in` and `:` take texts for a text field alone. Two fields are not compared. Two whole numbers divide to a whole number, cut toward zero. Where a field's type is not known, a text is read as each type it is a value of, but as a time only where it has a month: of a year alone, and of a number, it is not said that a `date` field reads them as times."
 status = "measured"
 source = 'Elasticsearch 9.5.6: `ts == "2024-03-06"` finds each time of that day, `ts > "2024-03-06"` none; `n / 2 == 3` holds for 7'
 
 [[answer]]
 to = "order"
-says = "Events are in the order of their time, then of the request's tiebreaker field, then of their place in the shard. Sequences are in the order in which they ended, samples in none."
+says = "Events are in the order of their time, then of the request's tiebreaker field, then of their place in the shard. An event without a value of either is before the others, and a sequence reads none without its time. Elasticsearch lets an event with a tiebreaker and one of the same time without it follow each other in neither order; the module puts the one without it first. Computed texts are in the order of their UTF-16 units. Sequences are in the order in which they ended, samples in none."
 status = "measured"
 source = "https://www.elastic.co/docs/explore-analyze/query-filter/languages/eql#eql-search-specify-a-sort-tiebreaker and Elasticsearch 9.5.6"
 
@@ -126,7 +126,7 @@ source = "Elasticsearch 9.5.6: Join is not supported"
 [[row]]
 of = "clause"
 names = ["by"]
-code = "The `by` of each step. An event without a value of a key is not read, unless the key is optional: then a missing value is equal to another."
+code = "The `by` of each step. A `long` key never equals a `double` one. An event without a value of a key is not read, unless the key is optional: then a missing value is equal to another."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-sequences-by-keyword and Elasticsearch 9.5.6: `by ?k` joins events that both lack k, `by k` none that does"
 
@@ -154,16 +154,16 @@ source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#e
 [[row]]
 of = "clause"
 names = ["missing event"]
-code = "A step with `forbid`, whose ties are `apart`. As the last one it is not waited for."
+code = "A step with `forbid`, whose ties are `apart`. As the last one it is not waited for. With one at each end a box: only the two together rule a sequence out."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-missing-events and Elasticsearch 9.5.6: one at the time of the event beside it is not between, and one as far off as `maxspan` still rules the sequence out"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-missing-events and Elasticsearch 9.5.6: one at the time of the event beside it is not between, and one as far off as `maxspan` still rules the sequence out; a tiebreaker does not put one between either"
 
 # Pipes ----------------------------------------------------------------------
 
 [[row]]
 of = "pipe"
 names = ["head"]
-code = "A `keep`: the sequences that ended first, or the earliest events. After a `tail` of events, a `filter` by place. Of `any where true`, which asks for nothing, the latest events."
+code = "A `keep`: the sequences that ended first, or the earliest events. After a `tail` of events, a `filter` by place. Of `any where true`, which asks for nothing, the latest events; a box where it is not said whether a condition is always true."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-pipe-ref#eql-pipe-head and Elasticsearch 9.5.6: `tail 5 | head 3` counts from the fifth latest, so of four events it gives two; `any where true | head 2` gives the last two, though the page says the earliest, and `process where true | head 2` the first two"
 
@@ -202,12 +202,12 @@ of = "operator"
 names = [":", "like", "like~"]
 code = "`eq` for what has no wildcard and `glob` for what has one. In a script, the regular expression the script makes of it."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-pattern-comparison-keywords and Elasticsearch 9.5.6: `*` and `?` cannot be escaped; in a script they take no end of a line"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-pattern-comparison-keywords and Elasticsearch 9.5.6: `*` and `?` cannot be escaped; in a script they take no end of a line, but for a pattern of `*` alone, which asks whether there is a value; `like \"\"` finds no empty text in the index, and `: \"\"` does"
 
 [[row]]
 of = "operator"
 names = ["regex", "regex~"]
-code = "`regex` of Lucene's dialect over the whole value; a box where a script computes the value."
+code = "`regex` of Lucene's dialect over the whole value. Of a computed value, Java's dialect where the pattern means the same in it, `eq` where one text alone matches, and else a box."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-pattern-comparison-keywords and Elasticsearch 9.5.6"
 
@@ -216,7 +216,7 @@ of = "operator"
 names = ["in", "in~"]
 code = "`eq` with each value, `not in` its `not`."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-lookup-operators and Elasticsearch 9.5.6: `null` in the list matches nothing"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-lookup-operators and Elasticsearch 9.5.6: `null` in the list matches nothing, and with nothing else in it `not in` does not either"
 
 [[row]]
 of = "operator"
