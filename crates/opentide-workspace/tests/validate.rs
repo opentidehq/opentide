@@ -667,6 +667,59 @@ mod validate {
         }
     }
 
+    /// #4689: a frequency Splunk refuses fails the schema check, and one that
+    /// does not run evenly is a warning that fails nothing, both at the key.
+    #[test]
+    fn splunk_frequencies_fail_or_warn_at_the_key() {
+        let cases = [
+            (
+                "frequency: 90m",
+                Some(("splunk_frequency", Severity::Error)),
+            ),
+            (
+                "frequency: hourly",
+                Some(("splunk_frequency", Severity::Error)),
+            ),
+            (
+                "frequency: 45m",
+                Some(("splunk_frequency_uneven", Severity::Warning)),
+            ),
+            ("frequency: 30m", None),
+            ("frequency: 90m, cron: '0 */2 * * *'", None),
+        ];
+        for (schedule, expected) in cases {
+            let fs = workspace();
+            fs.write(
+                "/ws/objects/rules/a.yaml",
+                format!(
+                    "{}configurations:\n  splunk:\n    status: X\n    query: index=main\n    \
+                     scheduling:\n      schedule: {{{schedule}}}\n",
+                    rule(U1, "A")
+                ),
+            );
+            let validation = run(&fs, &Options::default());
+            let found: Vec<(String, String, Severity)> = all(&validation)
+                .into_iter()
+                .filter(|d| d.code.starts_with("splunk_"))
+                .map(|d| (d.code.clone(), d.field_path.join("."), d.severity))
+                .collect();
+            let expected: Vec<(String, String, Severity)> = expected
+                .into_iter()
+                .map(|(code, severity)| {
+                    let path = "configurations.splunk.scheduling.schedule.frequency";
+                    (code.to_owned(), path.to_owned(), severity)
+                })
+                .collect();
+            assert_eq!(found, expected, "{schedule}");
+            let failed = expected.iter().any(|found| found.2 == Severity::Error);
+            assert_eq!(
+                status(&validation, Check::Schema) == "failed",
+                failed,
+                "{schedule}"
+            );
+        }
+    }
+
     /// Sentinel's documented scheduled-rule bounds (#1916): frequency and
     /// lookback each 5 minutes to 14 days, the lookback at least the
     /// frequency. Each is an error at its key that fails the `schema` check;

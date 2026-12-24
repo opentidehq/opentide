@@ -1,0 +1,3 @@
+- **`opentide validate` checks Splunk frequencies** ([#4689](https://github.com/opentidehq/opentide/issues/4689)).
+  - `splunk_frequency`: an error for a `scheduling.schedule.frequency` Splunk refuses, such as `90m`, `30h` or `31d`
+  - `splunk_frequency_uneven`: a warning for one that does not run evenly, such as `45m`, which runs at :00 and :45; the message names the nearest frequencies that do

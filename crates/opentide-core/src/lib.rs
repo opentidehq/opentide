@@ -4898,6 +4898,13 @@ pub mod codes {
         SENTINEL_LOOKBACK = "sentinel_lookback"
             => "`scheduling.lookback` is shorter than 5 minutes, longer than 14 days, or shorter than `frequency`.";
 
+        // --- Splunk rule blocks.
+        // The frequencies of splunk-1.0 (#4689).
+        SPLUNK_FREQUENCY = "splunk_frequency"
+            => "A Splunk block's `scheduling.schedule.frequency` is not 1 to 60 minutes, 1 to 24 hours or 1 to 30 days, so Splunk refuses the rule.";
+        SPLUNK_FREQUENCY_UNEVEN = "splunk_frequency_uneven"
+            => "A Splunk block's `scheduling.schedule.frequency` does not divide its hour or day, or is more than one day, so the rule's runs are not that far apart.";
+
         // --- Microsoft Defender rule blocks.
         DEFENDER_OUTPUT_COLUMNS = "defender_output_columns"
             => "A Defender custom detection must return the columns Defender requires.";

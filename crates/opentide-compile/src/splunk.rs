@@ -352,6 +352,19 @@ fn timeframe(
     })
 }
 
+/// The times of a real-time search that watches the last `lookback`, as Splunk
+/// Web writes them (`rt-5m`, `rt-0m`): Splunk refuses a search where one of the
+/// two is real-time and the other is not (#4701). The tenant's skew and offset
+/// make room for late runs, which a search that never stops does not have.
+fn real_time_window(lookback: &str) -> Result<(String, String), CompileError> {
+    // Refuses the lookbacks a scheduled search refuses, with its messages.
+    splunk_timerange(lookback, None, 0)?;
+    let (count, unit) = lookback_parts(lookback);
+    let count = whole_count(count.as_bytes()).unwrap_or_default();
+    let unit = unit.map(String::from).unwrap_or_default();
+    Ok((format!("rt-{count}{unit}"), format!("rt-0{unit}")))
+}
+
 /// The earliest time of a lookback (`splunk_timerange`): `-<minutes>m@m`,
 /// the minutes stretched by `skew` (0.1 for 10 %; `None` for no skew) and
 /// moved by `offset`, rounded half to even. The minutes are
@@ -692,9 +705,15 @@ fn scheduling_settings(
         .get("scheduling")
         .and_then(|scheduling| scheduling.get("schedule"))
         .is_some_and(Json::is_filled);
-    if kind.map(str::to_lowercase).as_deref() == Some("real time") {
+    let real_time = kind.map(str::to_lowercase).as_deref() == Some("real time");
+    if real_time {
         config.insert("dispatch.earliest_time".into(), "rt".into());
         config.insert("dispatch.latest_time".into(), "rt".into());
+        // Splunk starts a real-time search as it does any other, by its
+        // schedule: without one it never runs (#4701). It then keeps
+        // running, so the schedule only says how soon it starts.
+        config.insert("is_scheduled".into(), Json::Int(1));
+        config.insert("cron_schedule".into(), "* * * * *".into());
     } else if kind.is_some() || scheduled {
         config.insert("is_scheduled".into(), Json::Int(1));
     }
@@ -717,7 +736,11 @@ fn scheduling_settings(
         }
     }
     if let Some(timerange) = &scheduling.timerange {
-        if let Some(lookback) = set(timerange.lookback.as_ref()) {
+        if let Some(lookback) = set(timerange.lookback.as_ref()).filter(|_| real_time) {
+            let (earliest, latest) = real_time_window(lookback)?;
+            config.insert("dispatch.earliest_time".into(), earliest.into());
+            config.insert("dispatch.latest_time".into(), latest.into());
+        } else if let Some(lookback) = set(timerange.lookback.as_ref()) {
             config.insert(
                 "dispatch.earliest_time".into(),
                 splunk_timerange(lookback, timing.skew, timing.offset)?.into(),
@@ -1261,6 +1284,68 @@ mod tests {
         assert!(cron_to_timeframe("1d", "custom", None, Some(CLOCK)).is_err());
         assert!(cron_to_timeframe("1w", "random", None, Some(CLOCK)).is_err());
         assert!(cron_to_timeframe("xh", "random", None, Some(CLOCK)).is_err());
+    }
+
+    /// #4701: Splunk starts a real-time search by its schedule, and takes a
+    /// real-time earliest time only beside a real-time latest one. Whatever
+    /// the block sets, a `Real Time` search is sent with both, unless the
+    /// block writes a time itself.
+    #[test]
+    fn a_real_time_search_is_scheduled_with_two_real_time_bounds() {
+        let json = |text: &str| serde_json::from_str::<Json>(text).unwrap();
+        let sent = |scheduling: &str, setup: &str| {
+            let written = json(&format!(
+                r#"{{"status":"RELEASE","query":"index=main","scheduling":{scheduling}}}"#
+            ));
+            let settings = deployed_run_settings(
+                "00000000-0000-4000-8005-000000000902",
+                &written,
+                &json(setup),
+            )
+            .unwrap();
+            [
+                "is_scheduled",
+                "cron_schedule",
+                "dispatch.earliest_time",
+                "dispatch.latest_time",
+            ]
+            .map(|key| match settings.get(key) {
+                Some(Json::Str(text)) => text.clone(),
+                Some(Json::Int(number)) => number.to_string(),
+                other => panic!("{key}: {other:?}"),
+            })
+            .join(" | ")
+        };
+        for (scheduling, expected) in [
+            (r#"{"type":"Real Time"}"#, "1 | * * * * * | rt | rt"),
+            (
+                r#"{"type":"real time","schedule":{"frequency":"5m"}}"#,
+                "1 | */5 * * * * | rt | rt",
+            ),
+            (
+                r#"{"type":"Real Time","schedule":{"cron":"0 * * * *"}}"#,
+                "1 | 0 * * * * | rt | rt",
+            ),
+            (
+                r#"{"type":"Real Time","timerange":{"lookback":"1h"}}"#,
+                "1 | * * * * * | rt-1h | rt-0h",
+            ),
+            (
+                r#"{"type":"Real Time","timerange":{"lookback":"30m","latest":"rt-5m"}}"#,
+                "1 | * * * * * | rt-30m | rt-5m",
+            ),
+            (
+                r#"{"type":"Real Time","timerange":{"earliest":"rt-10m@m"}}"#,
+                "1 | * * * * * | rt-10m@m | rt",
+            ),
+        ] {
+            assert_eq!(sent(scheduling, "{}"), expected, "{scheduling}");
+            // Neither the tenant's skew nor its offset moves the window.
+            let setup = r#"{"allow_skew":"50%","schedule_offset":5}"#;
+            assert_eq!(sent(scheduling, setup), expected, "{scheduling}");
+        }
+        assert!(real_time_window("1w").is_err());
+        assert!(real_time_window("-5m").is_err());
     }
 
     #[test]

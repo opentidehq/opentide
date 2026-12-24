@@ -43,18 +43,188 @@ macro_rules! optional_model {
     };
 }
 
-optional_model! {
-    /// When the search runs (`SplunkSchedule`).
-    SplunkSchedule = "SplunkSchedule" {
-        /// `Nm`, `Nh`, or `Nd` (`5m`, `1h`, `1d`). Expected ranges are 1–59 minutes, 1–23 hours, 1–30
-        /// days. A whole number of 1 or more outside the range still converts, with no warning.
-        frequency: String,
-        /// Cron expression. Wins over `frequency` when both are set.
-        cron: String,
-        /// Anchor for `frequency` when the tenant mode is `custom`. Format `HHhmm` (`09h15`). Required
-        /// at deploy for that mode.
-        custom_time: String,
+/// `scheduling.schedule.frequency` is one Splunk refuses, or deploy cannot
+/// convert.
+pub const FREQUENCY: &str = "splunk_frequency";
+
+/// `scheduling.schedule.frequency` converts to a cron whose runs are not that
+/// far apart.
+pub const FREQUENCY_UNEVEN: &str = "splunk_frequency_uneven";
+
+/// Every code the block's conversion reports.
+pub const CONSTRAINT_CODES: [&str; 1] = [FREQUENCY];
+
+/// Every code [`advisories`] reports.
+pub const ADVISORY_CODES: [&str; 1] = [FREQUENCY_UNEVEN];
+
+/// How often a `frequency` (`Nm`, `Nh`, `Nd`) asks a search to run: its unit
+/// and its count, which Splunk takes as a cron step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Frequency {
+    count: i64,
+    unit: char,
+}
+
+/// The longest step Splunk takes for a unit, measured on Splunk Enterprise
+/// 10.9 (splunk-1.0, Frequencies): it answers `400` to `*/61` minutes, `*/25`
+/// hours and `*/31` days.
+const fn longest_step(unit: char) -> Option<i64> {
+    match unit {
+        'm' => Some(60),
+        'h' => Some(24),
+        'd' => Some(30),
+        _ => None,
     }
+}
+
+impl Frequency {
+    /// The frequency `value` writes, when deploy converts it to a cron Splunk
+    /// takes. It is split and counted as a lookback is ([`lookback_parts`],
+    /// [`whole_count`]).
+    fn read(value: &str) -> Option<Self> {
+        let (count, unit) = lookback_parts(value);
+        let unit = unit?;
+        let longest = longest_step(unit)?;
+        let count = whole_count(count.as_bytes()).filter(|count| (1..=longest).contains(count))?;
+        Some(Self { count, unit })
+    }
+
+    /// Whether every two runs are `self` apart. A cron step starts again with
+    /// each hour or day, so its count must divide the hour or the day. No
+    /// count of days but 1 fits every month.
+    const fn is_even(self) -> bool {
+        match longest_step(self.unit) {
+            Some(cycle) if self.unit != 'd' => cycle % self.count == 0,
+            _ => self.count == 1,
+        }
+    }
+
+    /// What to write in place of an uneven frequency.
+    fn instead(self) -> String {
+        let Self { count, unit } = self;
+        if unit == 'd' {
+            return "set `cron` to the days it should run, such as `0 6 * * 1` for every Monday"
+                .to_owned();
+        }
+        let even = |count: &i64| {
+            Self {
+                count: *count,
+                unit,
+            }
+            .is_even()
+        };
+        let longest = longest_step(unit).unwrap_or(count);
+        let shorter = (1..count).rev().find(even).unwrap_or(1);
+        let longer = (count..=longest).find(even).unwrap_or(longest);
+        format!("use `{shorter}{unit}` or `{longer}{unit}`, or set `cron`")
+    }
+}
+
+/// What a `schedule` writes for `frequency` when deploy reads it: not when
+/// `cron` is set, which wins, nor when it is empty.
+fn frequency_read<'a>(cron: Option<&str>, frequency: Option<&'a str>) -> Option<&'a str> {
+    frequency.filter(|value| !value.is_empty() && cron.is_none_or(str::is_empty))
+}
+
+/// The message of `splunk_frequency` ([`FREQUENCY`]), when the schedule earns
+/// it.
+fn refused_frequency(cron: Option<&str>, frequency: Option<&str>) -> Option<String> {
+    let value = frequency_read(cron, frequency)?;
+    if Frequency::read(value).is_some() {
+        return None;
+    }
+    Some(format!(
+        "scheduling.schedule.frequency {} is not a whole number of minutes (1m to 60m), hours \
+         (1h to 24h) or days (1d to 30d): Splunk refuses any other, set `cron` for a longer \
+         schedule",
+        repr::quote(value)
+    ))
+}
+
+/// [`refused_frequency`] as a `mode="after"` validator, at the key.
+fn frequency_bounds(value: &SplunkSchedule, node: Node<'_>, cx: &mut Context) -> bool {
+    let Some(message) = refused_frequency(value.cron.as_deref(), value.frequency.as_deref()) else {
+        return true;
+    };
+    let input = node.get("frequency").unwrap_or(node);
+    cx.at_key("frequency", |cx| {
+        cx.error(
+            crate::error::ErrorKind::Constraint(FREQUENCY),
+            message,
+            input,
+        );
+    });
+    false
+}
+
+/// garde: [`refused_frequency`] on a value built in memory.
+fn garde_schedule(value: &SplunkSchedule, _pins: &Pins) -> garde::Result {
+    match refused_frequency(value.cron.as_deref(), value.frequency.as_deref()) {
+        None => Ok(()),
+        Some(message) => Err(garde::Error::new(format!("{FREQUENCY}: {message}"))),
+    }
+}
+
+/// Every advisory a rule's `splunk` block, as authored, earns
+/// ([`ADVISORY_CODES`]).
+pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
+    let path = ["configurations", "splunk", "scheduling", "schedule"];
+    let Some(schedule) = path.iter().try_fold(rule, |node, key| node.get(key)) else {
+        return Vec::new();
+    };
+    let text = |key| match schedule.get(key).map(|node| node.value()) {
+        Some(Value::Str(text)) => Some(text.as_ref()),
+        _ => None,
+    };
+    let Some(value) = frequency_read(text("cron"), text("frequency")) else {
+        return Vec::new();
+    };
+    let Some(frequency) = Frequency::read(value).filter(|frequency| !frequency.is_even()) else {
+        return Vec::new();
+    };
+    let restarts = match frequency.unit {
+        'm' => "with each hour",
+        'h' => "at midnight",
+        _ => "with each month",
+    };
+    vec![super::Advisory {
+        code: FREQUENCY_UNEVEN,
+        field_path: path
+            .into_iter()
+            .chain(["frequency"])
+            .map(ToOwned::to_owned)
+            .collect(),
+        message: format!(
+            "{} does not run every {}{}: Splunk starts the count again {restarts}. For even runs, \
+             {}",
+            repr::quote(value),
+            frequency.count,
+            frequency.unit,
+            frequency.instead()
+        ),
+    }]
+}
+
+/// When the search runs (`SplunkSchedule`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
+#[serde(deny_unknown_fields)]
+#[garde(context(Pins))]
+#[garde(allow_unvalidated)]
+#[garde(custom(garde_schedule))]
+#[schemars(rename = "SplunkSchedule", description = "")]
+#[from_node(model = "SplunkSchedule", after = "frequency_bounds")]
+pub struct SplunkSchedule {
+    /// `Nm`, `Nh`, or `Nd` (`5m`, `1h`, `1d`), at most `60m`, `24h` or `30d`. A cron step starts
+    /// again with each hour, day or month, so `45m` or `7d` does not run evenly: use `cron`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frequency: Option<String>,
+    /// Cron expression. Wins over `frequency` when both are set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cron: Option<String>,
+    /// Anchor for `frequency` when the tenant mode is `custom`. Format `HHhmm` (`09h15`). Required
+    /// at deploy for that mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_time: Option<String>,
 }
 
 /// A Splunk `lookback` (`Nm`, `Nh`, `Nd`): deploy writes it as an earliest
@@ -311,8 +481,8 @@ optional_model! {
 optional_model! {
     /// Cron or frequency, and the search time range (`SplunkScheduling`).
     SplunkScheduling = "SplunkScheduling" {
-        /// `Real Time` deploys `dispatch.earliest_time` and `dispatch.latest_time` as `rt`. Any other
-        /// non-empty value, or a `schedule` with no `type`, deploys `is_scheduled = 1`.
+        /// `Real Time` deploys a real-time search, which Splunk starts by `schedule` (every minute
+        /// when there is none) and keeps running over `timerange.lookback`. Any other non-empty value, or a `schedule` with no `type`, deploys `is_scheduled = 1`.
         r#type: String,
         /// Splunk `alert.expires` (`2h`, `1d`).
         expires: String,
@@ -615,6 +785,159 @@ fn garde_saved_search_table(
 mod tests {
     use super::*;
     use crate::error::ValueRule;
+
+    /// The runs of a cron step of `count` in a cycle of `length`, from
+    /// `first`, as the distances from each run to the next, over the end of
+    /// the cycle too.
+    fn gaps(count: i64, first: i64, length: i64) -> std::collections::BTreeSet<i64> {
+        let step = usize::try_from(count).unwrap();
+        let runs: Vec<i64> = (first..first + length).step_by(step).collect();
+        let next = runs.iter().skip(1).copied().chain([first + length]);
+        runs.iter()
+            .zip(next)
+            .map(|(run, next)| next - run)
+            .collect()
+    }
+
+    /// #4689, for every count of every unit: a frequency is refused exactly
+    /// past Splunk's longest step, is even exactly when every two runs of its
+    /// cron are that far apart, and what the message offers instead is even
+    /// and on either side of it.
+    #[test]
+    fn every_splunk_frequency_is_even_warned_or_refused() {
+        for (unit, cycles) in [('m', &[60][..]), ('h', &[24]), ('d', &[28, 29, 30, 31])] {
+            for count in 0..=100 {
+                let value = format!("{count}{unit}");
+                let refused = refused_frequency(None, Some(&value));
+                assert_eq!(
+                    refused.is_none(),
+                    (1..=longest_step(unit).unwrap()).contains(&count),
+                    "{value}"
+                );
+                let Some(frequency) = Frequency::read(&value) else {
+                    continue;
+                };
+                let first = i64::from(unit == 'd');
+                let even = cycles
+                    .iter()
+                    .all(|length| gaps(count, first, *length) == [count].into());
+                assert_eq!(frequency.is_even(), even, "{value}");
+                if even || unit == 'd' {
+                    continue;
+                }
+                let instead = frequency.instead();
+                let offered: Vec<Frequency> =
+                    instead.split('`').filter_map(Frequency::read).collect();
+                let [shorter, longer] = offered[..] else {
+                    panic!("{value}: {instead}");
+                };
+                assert!(shorter.is_even() && longer.is_even(), "{value}: {instead}");
+                assert!(shorter.count < count && count < longer.count, "{instead}");
+                let between = (shorter.count + 1..longer.count)
+                    .any(|count| Frequency { count, unit }.is_even());
+                assert!(!between, "{value}: {instead}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_splunk_frequency_is_judged_only_when_deploy_reads_it() {
+        for value in [
+            "0m", "1w", "hourly", "-5m", "+5m", "5", "m", " ", "1.5h", "5M", "90m",
+        ] {
+            let message = refused_frequency(None, Some(value)).unwrap();
+            assert!(message.contains(&repr::quote(value)), "{message}");
+            assert!(
+                refused_frequency(Some(""), Some(value)).is_some(),
+                "{value}"
+            );
+            assert_eq!(refused_frequency(Some("0 * * * *"), Some(value)), None);
+        }
+        assert_eq!(refused_frequency(None, None), None);
+        assert_eq!(refused_frequency(None, Some("")), None);
+        for value in ["5m", " 5 m", "05m", "60m", "24h", "30d"] {
+            assert_eq!(refused_frequency(None, Some(value)), None, "{value:?}");
+        }
+    }
+
+    /// The conversion reports the code at its key; garde on a value built in
+    /// memory.
+    #[test]
+    fn a_refused_splunk_frequency_in_the_conversion_and_garde() {
+        let document = crate::node::load("frequency: 90m\n").unwrap();
+        let mut cx = Context::new();
+        assert!(SplunkSchedule::from_node(document.root_node().unwrap(), &mut cx).is_none());
+        let errors = cx.into_errors();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(
+            errors[0].kind,
+            crate::error::ErrorKind::Constraint(FREQUENCY)
+        );
+        assert_eq!(
+            errors[0].path,
+            [crate::error::PathSegment::Key("frequency".into())]
+        );
+        let built = SplunkSchedule {
+            frequency: Some("90m".into()),
+            cron: None,
+            custom_time: None,
+        };
+        let error = built.validate_with(&Pins::default()).unwrap_err();
+        assert!(error.to_string().contains(FREQUENCY), "{error}");
+    }
+
+    #[test]
+    fn an_uneven_splunk_frequency_is_an_advisory() {
+        let found = |schedule: &str| {
+            let text = format!(
+                "configurations:\n  splunk:\n    scheduling:\n      schedule: {schedule}\n"
+            );
+            let document = crate::node::load(&text).unwrap();
+            advisories(document.root_node().unwrap())
+                .into_iter()
+                .map(|advisory| {
+                    (
+                        advisory.code,
+                        advisory.field_path.join("."),
+                        advisory.message,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let path = "configurations.splunk.scheduling.schedule.frequency".to_owned();
+        assert_eq!(
+            found("{frequency: 45m}"),
+            [(
+                FREQUENCY_UNEVEN,
+                path.clone(),
+                "\"45m\" does not run every 45m: Splunk starts the count again with each hour. \
+                 For even runs, use `30m` or `60m`, or set `cron`"
+                    .to_owned()
+            )]
+        );
+        assert_eq!(
+            found("{frequency: 7d}"),
+            [(
+                FREQUENCY_UNEVEN,
+                path,
+                "\"7d\" does not run every 7d: Splunk starts the count again with each month. \
+                 For even runs, set `cron` to the days it should run, such as `0 6 * * 1` for \
+                 every Monday"
+                    .to_owned()
+            )]
+        );
+        assert!(found("{frequency: 5h}")[0].2.contains("at midnight"));
+        for schedule in [
+            "{frequency: 15m}",
+            "{frequency: 90m}",
+            "{frequency: 45m, cron: '*/45 * * * *'}",
+            "{cron: '0 * * * *'}",
+            "{}",
+            "none",
+        ] {
+            assert_eq!(found(schedule), [], "{schedule}");
+        }
+    }
 
     /// A lookback whose minutes fit an `i64` passes; one more, or a count
     /// too long for any integer, is refused, as deploy refuses it (#1928).
