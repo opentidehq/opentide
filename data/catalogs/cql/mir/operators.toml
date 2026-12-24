@@ -1,0 +1,213 @@
+# The operators and statements of the grammar, which functions.toml does not list.
+profile = "cql/1"
+language = "cql"
+
+[[row]]
+of = "operator"
+names = ["="]
+code = "a test of the text against the pattern: equal, prefix, suffix, contains or glob; `*` alone asks only that the field is there"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-operators.html"
+
+[[row]]
+of = "operator"
+names = ["!="]
+code = "the same test, negated, and true where the field is missing"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-operators.html"
+
+[[row]]
+of = "operator"
+names = ["like"]
+code = "a test that the field contains the pattern"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-operators.html"
+
+[[row]]
+of = "operator"
+names = ["<"]
+code = "a numeric comparison"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-operators.html"
+
+[[row]]
+of = "operator"
+names = ["<="]
+code = "a numeric comparison"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-operators.html"
+
+[[row]]
+of = "operator"
+names = [">"]
+code = "a numeric comparison"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-operators.html"
+
+[[row]]
+of = "operator"
+names = [">="]
+code = "a numeric comparison"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-operators.html"
+
+[[row]]
+of = "operator"
+names = ["regex"]
+code = "a regular expression on the field, anywhere in it, with a column for each named group"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-regex-flags.html"
+
+[[row]]
+of = "operator"
+names = ["free_text"]
+code = "a test that some value of the row contains the text"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-filters.html"
+
+[[row]]
+of = "operator"
+names = ["free_regex"]
+code = "a test that some value of the row matches, and the named groups from @rawstring"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-filters.html"
+
+[[row]]
+of = "operator"
+names = ["and"]
+code = "all, a chain being one list; juxtaposition is `and`"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-operators.html"
+
+[[row]]
+of = "operator"
+names = ["or"]
+code = "any, which binds closer than `and`"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-operators.html"
+
+[[row]]
+of = "operator"
+names = ["not"]
+code = "not, of a test that is never unknown"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-operators.html"
+
+[[row]]
+of = "operator"
+names = ["true"]
+code = "a literal"
+status = "documented"
+source = "https://library.humio.com/lql-grammar/syntax-grammar-guide-subset.html"
+
+[[row]]
+of = "operator"
+names = ["|"]
+code = "the next stage reads what the one before it gives"
+status = "documented"
+source = "https://library.humio.com/lql-grammar/syntax-grammar-guide-subset.html"
+
+[[row]]
+of = "operator"
+names = [":="]
+code = "a column set to the expression, unchanged where the expression gives no value"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html"
+
+[[row]]
+of = "operator"
+names = ["=~"]
+code = "the field as the argument of the function"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-filters.html"
+
+[[row]]
+of = "operator"
+names = ["=="]
+code = "equality of the two expressions"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html"
+
+[[row]]
+of = "operator"
+names = ["+"]
+code = "addition of the two as numbers"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html"
+
+[[row]]
+of = "operator"
+names = ["-"]
+code = "subtraction of the two as numbers, or the negation of one"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html"
+
+[[row]]
+of = "operator"
+names = ["*"]
+code = "multiplication of the two as numbers"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html"
+
+[[row]]
+of = "operator"
+names = ["/"]
+code = "division of the two as numbers"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html"
+
+[[row]]
+of = "operator"
+names = ["%"]
+code = "the remainder; which sign is open"
+status = "open"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html"
+
+[[row]]
+of = "operator"
+names = ["!"]
+code = "the negation of a boolean, or whether a number is 0"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html"
+
+[[row]]
+of = "statement"
+names = ["case"]
+code = "each row takes the first branch whose filters it meets, and no other; a row that meets none is dropped"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html"
+
+[[row]]
+of = "statement"
+names = ["match"]
+code = "each row takes the first branch whose guard the field meets; a row that meets none is dropped"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html"
+
+[[row]]
+of = "statement"
+names = ["stats_shorthand"]
+code = "one group of the aggregates"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-stats.html"
+
+[[row]]
+of = "statement"
+names = ["saved_query"]
+code = "a box: the text does not say what the saved search does"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-function-user.html"
+
+[[row]]
+of = "statement"
+names = ["parameter"]
+code = "`*` where a filter or a function takes it; open where it has a default, or where a number is needed"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html"
+
+[[row]]
+of = "statement"
+names = ["link"]
+code = "the condition that joins the queries of correlate()"
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-correlate.html"
