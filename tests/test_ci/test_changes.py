@@ -599,6 +599,8 @@ def test_the_nightlys_features_are_a_full_runs() -> None:
         ("docs/engine/LANGUAGE.md", {"wiring", "website"}),
         # The pages that restate the platform registry (platform_docs).
         ("AGENTS.md", {"wiring"}),
+        ("docs/cli/deploy.md", {"wiring", "website"}),
+        ("docs/cli/diagnostics.md", {"wiring", "website"}),
         ("docs/cli/new.md", {"wiring", "website"}),
         ("docs/cli/query.md", {"wiring", "website"}),
         ("docs/cli/setup.md", {"wiring", "website"}),

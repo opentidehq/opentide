@@ -13,17 +13,23 @@
 //!   with the folder as its root, every object file that has a finding (and
 //!   every target) opened.
 //!
-//! What the editor shows is `validate`'s findings, and lint's file name and
-//! metadata findings on the same files (`lint::lint_file`, run here file by
-//! file: KG-03 and KG-05, #926). Per file, the multiset of `(code,
-//! severity, range)` must be equal: the range is the 1-based line and
-//! code-point columns (end exclusive) converted here to LSP's 0-based lines
-//! and UTF-16 columns. What the editor adds of its own is the query
-//! analysis of `opentide-analysis` (which `validate`'s queries check covers
-//! in UC-2.5): the engine's standalone analysis of the same text, taken out
-//! first. The platform blocks are not taken out of either side (UC-2.6,
-//! #821): the editor has no check of its own on them, so a server that
-//! published them fails the run, as does any other difference.
+//! What the editor shows is `validate`'s findings, its queries check on the
+//! query engines included, and lint's file name and metadata findings on the
+//! same files (`lint::lint_file`, run here file by file: KG-03 and KG-05,
+//! #926). Per file, the multiset of `(code, severity, range)` must be equal:
+//! the range is the 1-based line and code-point columns (end exclusive)
+//! converted here to LSP's 0-based lines and UTF-16 columns. For a
+//! configuration file only the start line is compared: the two sides place
+//! the columns differently. The editor may show more of the engine's own
+//! analysis of the text than `validate` reports, which is taken out for the
+//! codes `EDITOR_ONLY` lists and for no other. The platform blocks are not taken out of either side (UC-2.6, #821):
+//! the editor has no check of its own on them, so a server that published
+//! them fails the run, as does any other difference.
+//!
+//! A run that compares nothing is not a pass: a kind with no finding on
+//! either side fails unless `NO_FINDING` lists it, as does a listed kind
+//! that has one; a workspace that cannot be opened and a file the server does
+//! not answer for are errors.
 
 use crate::corpus::cli::{Scratch, corpora_dir, load_catalogue, write_workspace};
 use crate::corpus::faults::{self, Kind};
@@ -39,6 +45,31 @@ use std::time::Instant;
 /// One finding as both sides are compared: code, severity, and the range
 /// `(line, character)` to `(line, character)` in LSP's coordinates.
 type Key = (String, String, (u32, u32), (u32, u32));
+
+/// Why a fault kind has no finding to compare.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Silent {
+    /// A known gap: nothing reports the fault.
+    Gap,
+    /// `validate`'s compile check reports it, which the editor does not run.
+    Compile,
+    /// The workspace cannot be opened, so nothing is checked.
+    Unopenable,
+}
+
+/// The fault kinds with no finding to compare. The list is exact.
+const NO_FINDING: &[(&str, Silent)] = &[
+    ("gap-reviewed-in-future", Silent::Gap),
+    ("gap-rule-status-unchecked", Silent::Gap),
+    ("gap-unknown-block-tenant", Silent::Gap),
+    ("gap-extra-configuration-file", Silent::Gap),
+    ("compile-invalid-value-suppression", Silent::Compile),
+    ("compile-missing-field-grouping", Silent::Compile),
+    ("compile-empty-block-response", Silent::Compile),
+    ("compile-failed-elastic-severity", Silent::Gap),
+    ("config-retired-file", Silent::Unopenable),
+    ("config-parse-visibility", Silent::Unopenable),
+];
 
 /// `lsp` commands.
 #[derive(Subcommand)]
@@ -124,11 +155,12 @@ fn parity(only: Option<&BTreeSet<String>>, keep: Option<PathBuf>) -> Result<u8> 
         write_workspace(&workspace, &dir)?;
         let dir = dunce::canonicalize(&dir)
             .with_context(|| format!("cannot resolve {}", dir.display()))?;
-        compare_kind(&dir, &target_paths)
+        compare_kind(&kind.id, &dir, &target_paths)
     });
     for (kind, outcome) in selected.iter().zip(outcomes) {
-        let (count, problems) = outcome?;
+        let (count, mut problems) = outcome?;
         findings += count;
+        problems.extend(silence(&kind.id, count));
         if problems.is_empty() {
             passed += 1;
             println!("ok   {:<48} {count} finding(s)", kind.id);
@@ -142,20 +174,30 @@ fn parity(only: Option<&BTreeSet<String>>, keep: Option<PathBuf>) -> Result<u8> 
     }
     println!(
         "lsp parity --corpus faults: {passed} kinds equal, {failed} differ, {skipped} not \
-         compared (not `validate` alone), {findings} findings, in {:.1} s",
+         compared (not `validate` alone), {findings} findings compared, in {:.1} s",
         started.elapsed().as_secs_f64()
     );
     Ok(u8::from(failed > 0))
 }
 
+/// What is wrong with `kind` comparing `count` findings, by [`NO_FINDING`].
+fn silence(kind: &str, count: usize) -> Option<String> {
+    let listed = NO_FINDING.iter().any(|(id, _)| *id == kind);
+    match (listed, count) {
+        (false, 0) => Some("no finding was compared, and NO_FINDING does not list it".to_owned()),
+        (true, 1..) => Some("NO_FINDING lists it, and it has findings".to_owned()),
+        _ => None,
+    }
+}
+
 /// `validate`'s findings on the workspace at `dir`, by file (absolute):
 /// every object, or the `files` (`--file`) when some are named, as the
-/// editor runs it on its open documents. `None` when the configuration does
+/// editor runs it on its open documents. An error when the configuration does
 /// not resolve (`validate` stops; the editor checks no object).
 type ByFile = BTreeMap<PathBuf, Vec<opentide_workspace::Diagnostic>>;
 
-fn validate(dir: &Path, files: &[PathBuf]) -> Option<ByFile> {
-    use opentide_workspace::validate::{Options, QueriesMode, Selection};
+fn validate(dir: &Path, files: &[PathBuf]) -> Result<ByFile> {
+    use opentide_workspace::validate::{Options, Selection};
     use opentide_workspace::{OsFs, RootOptions, Workspace};
     let workspace = Workspace::open(
         Arc::new(OsFs),
@@ -167,14 +209,14 @@ fn validate(dir: &Path, files: &[PathBuf]) -> Option<ByFile> {
             },
         },
     )
-    .ok()?;
+    .map_err(|error| anyhow::anyhow!("cannot open {}: {error}", dir.display()))?;
     let selection = Selection {
         files: files.iter().map(|f| f.display().to_string()).collect(),
         ..Selection::default()
     };
     let run = workspace.validate(&Options {
         selection: (!files.is_empty()).then_some(&selection),
-        queries: QueriesMode::Off,
+        query_check: Some(&opentide_cli::queries::EngineQueries),
         ..Options::default()
     });
     let mut by_file: ByFile = BTreeMap::new();
@@ -196,7 +238,7 @@ fn validate(dir: &Path, files: &[PathBuf]) -> Option<ByFile> {
             }
         }
     }
-    Some(by_file)
+    Ok(by_file)
 }
 
 /// The UTF-16 offset of the code-point column `column` (from 1) of `line`,
@@ -337,32 +379,67 @@ fn published_blocks(path: &Path, text: &str, published: &[Key], validated: &[Key
         .collect()
 }
 
-/// One kind's workspace: how many findings were compared, and every
-/// difference.
-fn compare_kind(dir: &Path, targets: &[String]) -> Result<(usize, Vec<String>)> {
-    // The files a full run reports on, and the targets, are opened; what
-    // the editor shows for them is `validate --file` on those files.
-    let full = validate(dir, &[]).unwrap_or_default();
-    let mut files: BTreeSet<PathBuf> = full
-        .keys()
-        .filter(|file| {
-            matches!(
-                file.extension().and_then(|e| e.to_str()),
-                Some("yaml" | "yml")
+/// The server's answer to the diagnostic request `id` among `messages`: an
+/// error when there is none, or it holds no list of diagnostics.
+fn answered(messages: &[Value], id: u64, file: &Path) -> Result<Vec<Value>> {
+    messages
+        .iter()
+        .find(|message| message["id"] == id)
+        .and_then(|message| message["result"]["items"].as_array())
+        .cloned()
+        .with_context(|| {
+            format!(
+                "the server gave no diagnostics for {}: {messages:?}",
+                file.display()
             )
         })
-        .cloned()
-        .collect();
-    files.extend(
-        targets
-            .iter()
-            .map(|target| dir.join(target))
-            .filter(|file| file.is_file() && file.starts_with(dir.join("objects"))),
-    );
-    let opened: Vec<PathBuf> = files.iter().cloned().collect();
-    let by_file = validate(dir, &opened).unwrap_or_default();
+}
+
+/// `key` with its columns and end dropped, as a configuration file is compared.
+fn line_only((code, severity, start, _): Key) -> Key {
+    (code, severity, (start.0, 0), (start.0, 0))
+}
+
+/// The codes the editor shows and `validate` does not. Any other finding of
+/// the server alone is a difference: `validate` may have lost it.
+const EDITOR_ONLY: &[&str] = &[
+    // Advice on a query that is valid.
+    "microsoft_defender_unprojected_output",
+    // A warning on the text of a Falco rule's output.
+    "falco_output_syntax",
+];
+
+/// Takes out of `got` what the server shows beyond `want` that is the
+/// engine's own analysis (`own`), for the [`EDITOR_ONLY`] codes.
+fn without_own(got: &mut Vec<Key>, want: &[Key], mut own: Vec<Key>) {
+    let take = |keys: &mut Vec<Key>, key: &Key| {
+        keys.iter().position(|k| k == key).map(|at| keys.remove(at))
+    };
+    // What both sides have is validate's, not the server's extra.
+    for found in want {
+        take(&mut own, found);
+    }
+    for found in got.clone() {
+        if EDITOR_ONLY.contains(&found.0.as_str())
+            && !want.contains(&found)
+            && take(&mut own, &found).is_some()
+        {
+            take(got, &found);
+        }
+    }
+}
+
+/// The URI the server knows `path` by.
+fn uri(path: &Path) -> String {
+    opentide_lsp::uri::path_to_uri(&path.display().to_string())
+}
+
+/// Each of `files`' text, and what the server, rooted at `dir`, answers for
+/// it, by URI.
+type Served = (BTreeMap<PathBuf, String>, BTreeMap<String, Vec<Value>>);
+
+fn serve(dir: &Path, files: &BTreeSet<PathBuf>) -> Result<Served> {
     let mut session = opentide_lsp::MessageSession::new();
-    let uri = |path: &Path| opentide_lsp::uri::path_to_uri(&path.display().to_string());
     let mut send = |message: Value| -> Vec<Value> {
         session
             .handle(&message.to_string())
@@ -380,7 +457,7 @@ fn compare_kind(dir: &Path, targets: &[String]) -> Result<(usize, Vec<String>)> 
         } } }));
     send(json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
     let mut texts: BTreeMap<PathBuf, String> = BTreeMap::new();
-    for file in &files {
+    for file in files {
         let text = std::fs::read_to_string(file)
             .with_context(|| format!("cannot read {}", file.display()))?;
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned();
@@ -390,20 +467,53 @@ fn compare_kind(dir: &Path, targets: &[String]) -> Result<(usize, Vec<String>)> 
         texts.insert(file.clone(), text);
     }
     let mut published: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-    for (id, file) in (2..).zip(&files) {
-        for message in send(json!({ "jsonrpc": "2.0", "id": id,
+    for (id, file) in (2..).zip(files) {
+        let messages = send(json!({ "jsonrpc": "2.0", "id": id,
             "method": "textDocument/diagnostic",
-            "params": { "textDocument": { "uri": uri(file) } } }))
-        {
-            if message["id"] == id {
-                let items = message["result"]["items"]
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default();
-                published.insert(uri(file), items);
-            }
+            "params": { "textDocument": { "uri": uri(file) } } }));
+        published.insert(uri(file), answered(&messages, id, file)?);
+    }
+    Ok((texts, published))
+}
+
+/// One kind's workspace: how many findings were compared, and every
+/// difference.
+fn compare_kind(kind: &str, dir: &Path, targets: &[String]) -> Result<(usize, Vec<String>)> {
+    // The files a full run reports on, and the targets, are opened; what
+    // the editor shows for them is `validate --file` on those files.
+    let full = match validate(dir, &[]) {
+        Ok(full) => full,
+        Err(_) if NO_FINDING.contains(&(kind, Silent::Unopenable)) => return Ok((0, Vec::new())),
+        Err(error) => return Err(error),
+    };
+    let mut files: BTreeSet<PathBuf> = full
+        .keys()
+        .filter(|file| {
+            matches!(
+                file.extension().and_then(|e| e.to_str()),
+                Some("yaml" | "yml" | "toml")
+            )
+        })
+        .cloned()
+        .collect();
+    files.extend(
+        targets
+            .iter()
+            .map(|target| dir.join(target))
+            .filter(|file| file.is_file() && file.starts_with(dir.join("objects"))),
+    );
+    // `validate --file` takes object files; a configuration file's findings are the full run's.
+    let (configurations, opened): (Vec<PathBuf>, Vec<PathBuf>) = files
+        .iter()
+        .cloned()
+        .partition(|file| file.extension().is_some_and(|e| e == "toml"));
+    let mut by_file = validate(dir, &opened)?;
+    for file in configurations {
+        if let Some(found) = full.get(&file) {
+            by_file.insert(file, found.clone());
         }
     }
+    let (texts, published) = serve(dir, &files)?;
     let mut problems = Vec::new();
     let mut count = 0usize;
     for (file, text) in &texts {
@@ -415,14 +525,14 @@ fn compare_kind(dir: &Path, targets: &[String]) -> Result<(usize, Vec<String>)> 
             .get(&uri(file))
             .map(|items| items.iter().map(key_of).collect())
             .unwrap_or_default();
-        for own in engine_own(file, text) {
-            if let Some(at) = got.iter().position(|key| *key == own) {
-                got.remove(at);
-            }
-        }
+        without_own(&mut got, &want, engine_own(file, text));
         // The platform blocks are not taken out: a server that published
         // them shows them here, and as findings validate does not have.
         let blocks = published_blocks(file, text, &got, &want);
+        if file.extension().is_some_and(|e| e == "toml") {
+            want = want.into_iter().map(line_only).collect();
+            got = got.into_iter().map(line_only).collect();
+        }
         want.sort();
         got.sort();
         count += want.len();
@@ -498,6 +608,54 @@ mod tests {
         assert!(published_blocks(file, rule, &own, &own).is_empty());
         let twice = [own.clone(), own.clone()].concat();
         assert_eq!(published_blocks(file, rule, &twice, &own), own);
+    }
+
+    #[test]
+    fn a_kind_without_findings_is_listed_and_a_listed_one_has_none() {
+        assert!(silence("uuid-invalid-rule", 0).is_some());
+        assert!(silence("uuid-invalid-rule", 3).is_none());
+        assert!(silence("config-retired-file", 0).is_none());
+        assert!(silence("config-retired-file", 1).is_some());
+    }
+
+    #[test]
+    fn every_listed_kind_is_a_compared_one_and_a_gap_has_no_code() {
+        let catalogue = load_catalogue(&corpora_dir().join("faults.toml")).unwrap();
+        for (id, _) in NO_FINDING {
+            let kind = catalogue.kind(id).unwrap_or_else(|| panic!("no kind {id}"));
+            assert!(compared(kind).is_ok(), "{id}");
+        }
+        for (id, why) in NO_FINDING {
+            let codes = &catalogue.kind(id).unwrap().codes;
+            assert_eq!(*why == Silent::Gap, codes.is_empty(), "{id}: {codes:?}");
+        }
+    }
+
+    #[test]
+    fn a_missing_answer_is_an_error_and_not_an_empty_one() {
+        let file = Path::new("a.yaml");
+        let answer = json!({ "id": 2, "result": { "items": [] } });
+        assert!(answered(&[answer], 2, file).unwrap().is_empty());
+        for messages in [
+            vec![],
+            vec![json!({ "id": 3, "result": { "items": [] } })],
+            vec![json!({ "id": 2, "error": { "code": -32603 } })],
+        ] {
+            let error = answered(&messages, 2, file).unwrap_err().to_string();
+            assert!(error.contains("no diagnostics for a.yaml"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_workspace_that_cannot_be_opened_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let configurations = dir.path().join(".opentide/configurations");
+        std::fs::create_dir_all(&configurations).unwrap();
+        std::fs::write(configurations.join("visibility.toml"), "x = = 1\n").unwrap();
+        let error = compare_kind("uuid-invalid-rule", dir.path(), &[]).unwrap_err();
+        assert!(error.to_string().starts_with("cannot open"), "{error}");
+        let listed = compare_kind("config-parse-visibility", dir.path(), &[]).unwrap();
+        assert_eq!(listed, (0, Vec::new()));
     }
 
     #[test]

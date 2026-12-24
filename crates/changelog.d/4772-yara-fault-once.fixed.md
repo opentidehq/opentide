@@ -1,0 +1,3 @@
+#### `opentide-lsp`
+- **A YARA fault in a rule block is shown once** ([#4772](https://github.com/opentidehq/opentide/issues/4772)): an `include`, a signature that can never match or a duplicate rule name in `configurations.harfanglab.yara` was shown both as `schema_validation` and under its `yara_*` code. The editor, `opentide/analyze`, `opentide-lsp analyze` and `opentide tui` now show the `yara_*` diagnostic alone, as `opentide validate` does.
+- **API: `validate_file`, `validate_standalone` and `ObjectFindings::for_file` take the engine's analysis** of the text and return both, each fault once. `opentide_workspace::validate::without_engine_reported_yara` is the rule they share with `validate`.

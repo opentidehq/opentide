@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 from tests.corpus_support import materialise_corpus
+from tests.gate import require
 from tests.test_cli.e2e.test_wheel_install_regression import (
     _build_wheel,
     _install,
@@ -67,8 +68,8 @@ def test_a_plugin_runs_on_opentide_installed_from_its_wheel(
     tmp_path: Path, wheel_cache: Path
 ) -> None:
     uv = shutil.which("uv")
-    if uv is None:
-        pytest.skip("uv is required to build and install the wheel")
+    require(uv, "uv", jobs=("ci.yml:python", "coverage.yml:rust"))
+    assert uv
     wheel = _build_wheel(uv, tmp_path / "dist", wheel_cache)
     env_dir = tmp_path / "wheel-venv"
     # The sample plugin's configuration model is a pydantic model: the `plugins` extra.

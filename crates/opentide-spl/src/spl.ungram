@@ -88,12 +88,12 @@ ValueList = '(' (Value | ',')* ')'
 Value = Str | Glob | Identifier | Number | MacroCall | SearchWord
 
 // `TERM(EventID=4688)`, `CASE(Ab)`: the `)` may be missing.
-TermClause = 'TERM' '(' TermText? ')'?
+TermClause = 'TERM' '(' (TermText | MacroCall)? ')'?
 
-CaseClause = 'CASE' '(' TermText? ')'?
+CaseClause = 'CASE' '(' (TermText | MacroCall)? ')'?
 
 // tstats `PREFIX(src=)`, in a `by` clause or an aggregate.
-PrefixClause = 'PREFIX' '(' TermText? ')'?
+PrefixClause = 'PREFIX' '(' (TermText | MacroCall)? ')'?
 
 TermText = 'term_text'
 

@@ -1,0 +1,42 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "a«b=1 | c»d=2 | e­d=3 | f g=4",
+    "diagnostics": [
+      {
+        "code": "cql_parse_error",
+        "severity": "error",
+        "range": "0:1-0:2",
+        "message": "CQL syntax error near `«`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 string",
+      "0:2-0:3 property",
+      "0:3-0:4 operator",
+      "0:4-0:5 number",
+      "0:6-0:7 operator.pipe",
+      "0:8-0:9 string",
+      "0:10-0:11 property",
+      "0:11-0:12 operator",
+      "0:12-0:13 number",
+      "0:14-0:15 operator.pipe",
+      "0:16-0:17 string",
+      "0:18-0:19 property",
+      "0:19-0:20 operator",
+      "0:20-0:21 number",
+      "0:22-0:23 operator.pipe",
+      "0:24-0:25 string",
+      "0:26-0:27 property",
+      "0:27-0:28 operator",
+      "0:28-0:29 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

@@ -5,6 +5,9 @@
 //! `strace` of the same name, which traces Win32 debug events and takes none
 //! of these options).
 
+#[path = "../../testdata/skip.rs"]
+mod skip;
+
 use std::process::Command;
 
 /// The paths the dynamic loader and the C runtime read before `main`, which
@@ -100,8 +103,7 @@ fn stacks(binary: &str, flag: &str, dir: &std::path::Path, probes: &[&str]) -> S
 
 #[test]
 fn the_version_touches_no_file_and_no_network() {
-    if !linux_strace() {
-        eprintln!("skipped: Linux's strace is not installed");
+    if !skip::run(linux_strace(), &["ci.yml:rust-tests"], "Linux's strace") {
         return;
     }
     let instrumented = std::env::var_os("LLVM_PROFILE_FILE").is_some();
@@ -132,8 +134,9 @@ fn the_version_touches_no_file_and_no_network() {
             .env("PWD", dir.path())
             .output()
             .unwrap();
-        if !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("ptrace") {
-            eprintln!("skipped: strace may not trace here (ptrace is denied)");
+        let denied =
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("ptrace");
+        if !skip::run(!denied, &["ci.yml:rust-tests"], "a ptrace strace may use") {
             return;
         }
         assert!(out.status.success(), "{out:?}");

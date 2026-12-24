@@ -1,0 +1,32 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "SigninLogs\n| project-away AppId\n| where UserPrincipalName != \"\"",
+    "diagnostics": [
+      {
+        "code": "kql_where_not_first",
+        "severity": "warning",
+        "range": "2:2-2:31",
+        "message": "`where` is not the first operator after the table reference; filter before later operators (https://learn.microsoft.com/en-us/kusto/query/best-practices)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:10 type",
+      "1:0-1:1 operator.pipe",
+      "1:2-1:14 keyword",
+      "1:15-1:20 property",
+      "2:0-2:1 operator.pipe",
+      "2:2-2:7 keyword",
+      "2:8-2:25 property",
+      "2:26-2:28 operator",
+      "2:29-2:31 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

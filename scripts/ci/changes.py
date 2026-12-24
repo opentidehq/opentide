@@ -330,6 +330,9 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
         "docs/cli/validate.md",
         "docs/usage/installation.md",
         "docs/usage/concepts/platforms.md",
+        # xtask's duties test: the pages its kept exceptions link to (and those above).
+        "docs/cli/deploy.md",
+        "docs/cli/diagnostics.md",
     ),
     # The website sync guard (the `docs` job): opentidehq/website's own
     # `pnpm check:upstream` on this tree. The site publishes docs/ and lists
@@ -426,6 +429,7 @@ def shard_crates(
 
 #: The tests of `CHECKS["wiring"]`, which a shard of their own runs when xtask is not affected.
 WIRING_TESTS = (
+    "duties",
     "engine_vocabulary",
     "language_wiring",
     "lint_policy",

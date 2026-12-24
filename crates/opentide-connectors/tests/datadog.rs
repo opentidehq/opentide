@@ -1877,7 +1877,7 @@ async fn a_search_reads_one_event_past_the_shared_limit_and_says_it_is_cut() {
             .and(path(SEARCH))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "data": events,
-                "meta": {"page": {"after": "next"}},
+                "meta": {"page": {"after": "next"}, "status": "done"},
             })))
             .expect(1)
             .mount(&stand.server)
@@ -2068,6 +2068,17 @@ async fn a_block_s_rule_is_validated_whole() {
     stand.validation(204, 1).await;
     let check = check_rule(&stand.session(), &golden()).await.unwrap();
     assert!(check.errors.is_empty());
+    // Datadog answers 204: a 200 with a body is not its verdict.
+    for body in ["{}", r#"{"message":"slow down"}"#] {
+        let stand = Stand::start().await;
+        Mock::given(method("POST"))
+            .and(path(VALIDATION))
+            .respond_with(ResponseTemplate::new(200).set_body_string(body))
+            .mount(&stand.server)
+            .await;
+        let check = check_rule(&stand.session(), &golden()).await.unwrap();
+        assert!(!check.errors.is_empty(), "{body}");
+    }
     let stand = Stand::start().await;
     Mock::given(method("POST"))
         .and(path(VALIDATION))
@@ -2947,6 +2958,65 @@ async fn an_adoption_whose_listing_falls_short_of_its_total_creates_nothing() {
         assert_eq!(error.failure.code, "datadog_rule_lookup_failed");
         assert_eq!(error.scope, DeployScope::Rule);
         assert!(error.failure.message.contains(shown), "{error:?}");
+    }
+}
+
+/// A rule deleted between two pages moves the ones after it up by one, so the
+/// first of the second page is on no page read, while the rows read still add
+/// up to the total that fell with it (deployment-state, "Page caps and the end
+/// of a listing"). Here that rule is ours: the lookup fails, and nothing is
+/// created beside it.
+#[tokio::test]
+async fn an_adoption_whose_rule_slipped_between_two_pages_creates_nothing() {
+    let stand = Stand::start().await;
+    let others = |ids: std::ops::Range<usize>| -> Vec<serde_json::Value> {
+        ids.map(|at| listed(&format!("rule-{at}"), &["source:okta"]))
+            .collect()
+    };
+    // The tenant holds rule-0 to rule-99, ours, then rule-101 to rule-199;
+    // rule-0 is deleted after the first page.
+    stand.page_of(0, others(0..100), 200).await;
+    stand.page_of(1, others(101..200), 199).await;
+    stand.no_writes().await;
+    let error = Datadog::new()
+        .deployer()
+        .unwrap()
+        .deploy(stand.cx(), &adopting(Operation::Create))
+        .await
+        .unwrap_err();
+    assert_eq!(error.failure.code, "datadog_rule_lookup_failed");
+    assert!(
+        error
+            .failure
+            .message
+            .contains("the listing read 199 rules of the 200"),
+        "{error:?}"
+    );
+}
+
+/// A listed rule deploy cannot read could be the one it looks for: no id, or
+/// tags that are no list, is not a rule without our marker.
+#[tokio::test]
+async fn a_listed_rule_that_does_not_read_fails_the_lookup() {
+    for (rule, why) in [
+        (serde_json::json!({"name": "a", "tags": []}), "has no id"),
+        (
+            serde_json::json!({"id": "a", "tags": "opentide_uuid:x"}),
+            "tags are not a list",
+        ),
+        (serde_json::json!("a"), "is not an object"),
+    ] {
+        let stand = Stand::start().await;
+        stand.page_of(0, vec![rule], 1).await;
+        stand.no_writes().await;
+        let error = Datadog::new()
+            .deployer()
+            .unwrap()
+            .deploy(stand.cx(), &adopting(Operation::Create))
+            .await
+            .unwrap_err();
+        assert_eq!(error.failure.code, "datadog_rule_lookup_failed", "{why}");
+        assert!(error.failure.message.contains(why), "{error:?}");
     }
 }
 
@@ -4309,5 +4379,33 @@ async fn a_retired_rule_is_not_adopted_later_in_the_run() {
             "{read} {delete}"
         );
         assert_eq!(event_names(&after), ["datadog_rule_created"]);
+    }
+}
+
+/// A live check the key is refused for (401, or 403 without the permission)
+/// is the tenant's; a 400 is the query's (`the_live_check_of_a_search_reads_200_and_400`).
+#[tokio::test]
+async fn a_live_check_answered_401_or_403_is_the_keys_refusal() {
+    for status in [401_u16, 403] {
+        let stand = Stand::start().await;
+        Mock::given(method("POST"))
+            .and(path(SEARCH))
+            .respond_with(
+                ResponseTemplate::new(status)
+                    .set_body_json(serde_json::json!({"errors": ["Forbidden"]})),
+            )
+            .mount(&stand.server)
+            .await;
+        let request = QueryRequest::new("*:mimikatz", "datadog", window());
+        let error = Datadog::new()
+            .live_validator()
+            .unwrap()
+            .validate(stand.cx(), &request)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ConnectorError::Authentication { .. }),
+            "{status}: {error:?}"
+        );
     }
 }

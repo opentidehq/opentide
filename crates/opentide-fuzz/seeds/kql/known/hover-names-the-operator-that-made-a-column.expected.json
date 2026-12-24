@@ -1,0 +1,51 @@
+{
+  "at": [
+    84,
+    105
+  ],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "SigninLogs\n| extend strlen(AppId)\n| project-rename User = UserPrincipalName\n| where strlen_AppId > 1 and User == \"x\"",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:10 type",
+      "1:0-1:1 operator.pipe",
+      "1:2-1:8 keyword",
+      "1:9-1:15 function.builtin",
+      "1:15-1:16 punctuation.bracket",
+      "1:16-1:21 property",
+      "1:21-1:22 punctuation.bracket",
+      "2:0-2:1 operator.pipe",
+      "2:2-2:16 keyword",
+      "2:17-2:21 variable",
+      "2:22-2:23 operator",
+      "2:24-2:41 property",
+      "3:0-3:1 operator.pipe",
+      "3:2-3:7 keyword",
+      "3:8-3:20 variable",
+      "3:21-3:22 operator",
+      "3:23-3:24 number",
+      "3:25-3:28 keyword",
+      "3:29-3:33 variable",
+      "3:34-3:36 operator",
+      "3:37-3:40 string"
+    ],
+    "at": [
+      {
+        "offset": 84,
+        "hover": "**strlen_AppId** column (`long`)\n\nMade by `extend`.",
+        "signature": "where(Predicate) [0]"
+      },
+      {
+        "offset": 105,
+        "hover": "**User** column (`string`)\n\nRenamed from `UserPrincipalName` by `project-rename`.",
+        "signature": "where(Predicate) [0]"
+      }
+    ],
+    "complete": []
+  }
+}

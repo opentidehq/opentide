@@ -502,14 +502,19 @@ impl CarbonBlackBacktest {
                 count(page.contacted.as_ref()).unwrap_or(0),
                 count(page.completed.as_ref()).unwrap_or(0),
             );
-            if contacted != 0 && completed >= contacted {
+            let job = crate::completeness::carbon_black_job(
+                contacted,
+                completed,
+                says_no_data(page.message.as_ref()),
+            );
+            if job == crate::completeness::Job::Finished {
                 return Ok(Polled::Complete);
             }
             // An empty window answers no process contacted and says so: the
             // vendor's own "no data" signal (as the connector's `run` reads it),
             // used only here and only with nothing contacted or completed. It is
             // zero rows, not a search to poll until its time runs out.
-            if contacted == 0 && completed == 0 && says_no_data(page.message.as_ref()) {
+            if job == crate::completeness::Job::Empty {
                 found.matched = Some(0);
                 found.available = Some(0);
                 return Ok(Polled::Empty);
@@ -538,7 +543,9 @@ impl CarbonBlackBacktest {
         found: &mut Found,
     ) -> Result<(), ConnectorError> {
         let read = self.read_all_pages(cx, org, results, found).await;
-        if read.is_ok() && (found.matched.is_none() || found.available.is_none()) {
+        if read.is_ok()
+            && !crate::completeness::carbon_black(found.matched, found.available).is_complete()
+        {
             found.partial = true;
         }
         read
@@ -776,14 +783,14 @@ struct Page {
 
 /// Whether a poll's `message` is the vendor's "no data" signal for an empty
 /// window.
-fn says_no_data(message: Option<&Json>) -> bool {
+pub(crate) fn says_no_data(message: Option<&Json>) -> bool {
     message
         .and_then(Json::as_str)
         .is_some_and(|text| text.contains("No data available"))
 }
 
 /// A whole number: a number, or a string of digits.
-fn count(cell: Option<&Json>) -> Option<u64> {
+pub(crate) fn count(cell: Option<&Json>) -> Option<u64> {
     let cell = cell?;
     cell.as_u64().or_else(|| cell.as_str()?.trim().parse().ok())
 }

@@ -1967,7 +1967,7 @@ fn handle_completion(
             let resolvable = session.caps.resolve_completion_documentation
                 && field.is_some_and(|(schema, path)| {
                     opentide_highlight::tide_field_at(schema, path).is_some_and(|tide| {
-                        opentide_analysis::tide::vocab_value(tide, &c.label).is_some()
+                        opentide_analysis::tide::vocab_value(&tide, &c.label).is_some()
                             || own_documentation(schema, path, &c.label) == c.documentation
                     })
                 });
@@ -2191,7 +2191,7 @@ fn handle_resolve(session: &mut Session, mut item: lsp::CompletionItem) -> lsp::
     // to a client that shows no `labelDetails`.
     let resolved_detail = named.map(|(schema, path)| {
         opentide_highlight::tide_field_at(schema, path)
-            .and_then(|field| opentide_analysis::tide::vocab_value(field, &item.label))
+            .and_then(|field| opentide_analysis::tide::vocab_value(&field, &item.label))
             .map(|entry| entry.name)
             .filter(|name| !name.is_empty())
             .map_or_else(|| format!("{schema} {path}"), str::to_owned)
@@ -2216,7 +2216,7 @@ fn handle_resolve(session: &mut Session, mut item: lsp::CompletionItem) -> lsp::
 fn own_documentation(schema: &str, path: &str, label: &str) -> Option<String> {
     let field = opentide_highlight::tide_field_at(schema, path)?;
     // A vocabulary value: its entry's name, identifier and description.
-    if let Some(markdown) = opentide_analysis::tide::vocab_markdown(field, label) {
+    if let Some(markdown) = opentide_analysis::tide::vocab_markdown(&field, label) {
         return Some(markdown.to_owned());
     }
     let index = field.enum_values.iter().position(|value| value == label)?;
@@ -3552,22 +3552,22 @@ fn handle_custom_analyze(
 ) -> Result<Value, String> {
     let language = requested_language(params.language.as_deref(), LanguageId::TideYaml)?;
     let uri = params.uri.unwrap_or_else(|| "memory".to_string());
-    // The object checks are validate's, as for an open document.
-    let mut diagnostics = if language == LanguageId::TideYaml {
-        session.analyze_findings(&uri, opentide_core::strip_bom(&params.text))
-    } else {
-        Vec::new()
-    };
     let host = session.host_for(&uri);
     let response = opentide_analysis::analyze(
         &host,
         opentide_analysis::AnalyzeRequest {
-            uri,
+            uri: uri.clone(),
             language,
-            text: params.text,
+            text: params.text.clone(),
         },
     );
-    diagnostics.extend(response.diagnostics);
+    // The object checks are validate's, as for an open document.
+    let diagnostics = if language == LanguageId::TideYaml {
+        let text = opentide_core::strip_bom(&params.text);
+        session.analyze_findings(&uri, text, &response.diagnostics)
+    } else {
+        response.diagnostics
+    };
     Ok(json!({ "diagnostics": diagnostics }))
 }
 

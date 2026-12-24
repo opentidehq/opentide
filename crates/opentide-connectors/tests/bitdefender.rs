@@ -412,6 +412,26 @@ fn update_sends_the_whole_payload_and_keeps_the_binding() {
     assert_eq!(outcome.failure, None);
 }
 
+/// What a block stopped setting is sent empty, not left out, so
+/// `updateCustomRule` cannot keep the tenant's: no `tags`, no `targets`, no
+/// `filters`.
+#[test]
+fn an_update_sends_what_the_block_no_longer_sets_empty() {
+    let run = Run::new();
+    run.state()
+        .rules
+        .insert(FIRST_ID.to_owned(), json!({"name": "old", "tags": ["old"]}));
+    let mut bare = update(FIRST_ID);
+    bare.compiled.tags.clear();
+    bare.compiled.targets = None;
+    bare.compiled.settings.shift_remove("filters");
+    run.deploy(&bare).unwrap();
+    let params = &run.state().calls[0]["params"];
+    assert_eq!(params["tags"], json!([]));
+    assert_eq!(params["targets"], json!({}));
+    assert_eq!(params["settings"]["filters"], json!([]));
+}
+
 #[test]
 fn disablement_is_an_update_with_status_zero() {
     let run = Run::new();
