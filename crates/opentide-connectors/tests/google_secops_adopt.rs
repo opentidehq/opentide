@@ -833,6 +833,30 @@ fn a_recorded_rule_not_found_that_is_still_listed_fails_the_lookup() {
     }
 }
 
+/// The same for a request whose marker is not a UUID: the listing is read for
+/// the id whatever the marker (deployment-state, "Adoption").
+#[test]
+fn a_rule_whose_marker_is_not_a_uuid_is_gone_only_when_the_listing_lacks_it() {
+    for (held, error) in [(ID, true), (HELD, false)] {
+        runtime().block_on(async {
+            let api = server().await;
+            lost(&api).await;
+            serve(&api, listing(), page(&[(held, text(UUID))]), 1).await;
+            creates(&api, u64::from(!error)).await;
+            let request = marked_update(&[]).marked("not-a-uuid", Vec::new());
+            match deploy(&api, &request).await {
+                Ok(done) => assert_eq!(done.remote_id.as_deref(), Some(NEW)),
+                Err(failed) => {
+                    assert!(error);
+                    assert_eq!(failed.failure.code, "google_secops_rule_lookup_failed");
+                    assert!(failed.partial.is_none());
+                }
+            }
+            api.verify().await;
+        });
+    }
+}
+
 #[test]
 fn a_recorded_rule_the_instance_lost_with_none_marked_is_created_again() {
     runtime().block_on(async {

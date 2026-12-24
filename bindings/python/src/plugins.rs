@@ -13,10 +13,10 @@
 use std::sync::{Arc, OnceLock};
 
 use opentide::plugins::{
-    BoxFuture, ConfigurationCheck, ConfigurationFinding, ConnectorError, Credential, DeployError,
-    DeployOutcome, DeployRequest, DeployScope, Deployer, ENTRY_POINT_GROUP, Json, LiveCheck,
-    LiveValidator, Operation, Platform, PluginError, PluginHost, QueryColumn, QueryOutcome,
-    QueryRequest, QueryRunner, Tenant, TenantContext, TimeWindow,
+    BoxFuture, Completeness, ConfigurationCheck, ConfigurationFinding, ConnectorError, Credential,
+    DeployError, DeployOutcome, DeployRequest, DeployScope, Deployer, ENTRY_POINT_GROUP, Json,
+    LiveCheck, LiveValidator, Operation, Platform, PluginError, PluginHost, QueryColumn,
+    QueryOutcome, QueryRequest, QueryRunner, Tenant, TenantContext, TimeWindow,
 };
 use pyo3::prelude::*;
 use serde_json::{Value, json};
@@ -336,7 +336,11 @@ fn outcome_of(ordered: &Json) -> Result<QueryOutcome, String> {
         columns,
         rows,
         truncated: flag("truncated"),
-        partial: flag("partial"),
+        completeness: if flag("partial") {
+            Completeness::Partial("the plugin says its rows are partial".to_owned())
+        } else {
+            Completeness::Complete
+        },
         warnings: strings(value.get("warnings")),
         vendor_query_id: text("vendor_query_id"),
         sent: text("sent"),
@@ -570,7 +574,7 @@ mod tests {
         );
         let keys: Vec<&str> = outcome.rows[0].keys().map(String::as_str).collect();
         assert_eq!(keys, ["z", "a"]);
-        assert!(outcome.truncated && !outcome.partial);
+        assert!(outcome.truncated && outcome.completeness.is_complete());
         assert_eq!(outcome.warnings, ["w", "3"]);
         assert_eq!(outcome.language.as_deref(), Some("acmeql"));
         let typed = outcome_of(&ordered(

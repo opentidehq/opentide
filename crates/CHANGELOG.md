@@ -6,6 +6,375 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-24
+
+Sigma and SentinelOne's S1QL are checked as you type, field names are checked against vendor schemas, and large workspaces are fast again.
+
+### Breaking
+
+#### `opentide-sigma`
+
+- **HarfangLab Sigma modifiers a 6.3.25 tenant refuses now fail `opentide validate`** ([#4196](https://github.com/opentidehq/opentide/issues/4196)). Recorded on a HarfangLab 6.3.25 tenant: `exists`, `cased`, `windash`, `wide`, `utf16` and `expand`, which HarfangLab's documentation lists, are refused as unknown, so each is now `sigma_modifier_unsupported`, an error; the dialect accepts 16 modifiers, not 22. HarfangLab's `version` alone (`AgentVersion|version`) is now `sigma_modifier_combination` as an error, since the tenant refuses it; with `lt`, `lte`, `gt` or `gte` it passes as before, and its other misuses stay warnings.
+- **HarfangLab Sigma rules the tenant refuses now fail `opentide validate`** ([#4196](https://github.com/opentidehq/opentide/issues/4196)). Under the HarfangLab dialect, a modifier outside HarfangLab's list (`neq`, `i`, `m`, `s`, `minute`, `hour`, `day`, `week`, `month`, `year`) is `sigma_modifier_unsupported` as an error, and a Sigma 1 `| count()` after the condition is `sigma_aggregation` as an error; both were warnings, so `validate` passed rules HarfangLab would not store. Other aggregations stay warnings.
+
+#### `opentide`
+
+- **`HarfangLabSigmaSelection` has a `group` field** ([#4204](https://github.com/opentidehq/opentide/issues/4204); harfanglab-1.0 1.14). It is an `Option<String>`, the selection's OR group. A struct literal of `HarfangLabSigmaSelection` needs `group: None` for an entry without one; reading the struct is unchanged.
+
+#### `opentide-connectors`
+
+- **Public items nothing used are gone** ([#4696](https://github.com/opentidehq/opentide/pull/4696)). opentide never called them, and the facade (`opentide`) never exported them.
+  - `runtime::fan_out`, `runtime::cancel_when`, `runtime::TenantRun` and `runtime::Rows`: run each tenant's work on `runtime::block_on`, and cancel its `CancellationToken` yourself
+  - the `progress` module (`TenantEvent`, `ProgressSink`, `Ndjson`, `Silent`): the command line writes its own `tenant` events, and their format is unchanged
+  - `error::from_reqwest`, `elastic::DEFAULT_CLIENT_TIMEOUT`, `graylog::DEFINITION_CREATED` and `drift::policy::CONTRACT`: no replacement
+
+#### `opentide-compile`
+
+- **`bitdefender::TARGET_UNKNOWN` and `graylog::ALIAS_UNKNOWN` are gone** ([#4696](https://github.com/opentidehq/opentide/pull/4696)). Use `CompileCode::BitdefenderTargetUnknown.as_str()` and `CompileCode::GraylogAliasUnknown.as_str()`, which they held.
+- **`validate::failures` is private, and the docs `Catalog` loses `names_objective` and `rule_techniques_folded`** ([#4696](https://github.com/opentidehq/opentide/pull/4696)). `validate::Compilers` gives the failures of a workspace's rules.
+
+#### `opentide-core`
+
+- **`catalog::array_items_keeping` is gone** ([#4696](https://github.com/opentidehq/opentide/pull/4696)). opentide never called it, and the facade (`opentide`) never exported it. `catalog::array_items` reads an array's items as before.
+
+#### `opentide-analysis`
+
+- **Entry points nothing used are gone** ([#4696](https://github.com/opentidehq/opentide/pull/4696)). The facade (`opentide`) never exported them.
+  - `analyze_tide_parsed` and `tide::analyze_parsed`: call `analyze` or `tide::analyze` with the text
+  - `elastic_tenants`, which took a `WorkspaceHost`: give the text of `WorkspaceHost::elastic_configuration` to `tide::elastic_tenants`
+- **`catalog_version` returns a `String`, not a `&'static str`** ([#4795](https://github.com/opentidehq/opentide/issues/4795)). Call `.as_str()` on it where a `&str` is wanted.
+
+#### `opentide-kql`
+
+- **`inspect::pipeline_parts` is gone** ([#4696](https://github.com/opentidehq/opentide/pull/4696)). opentide never called it.
+
+#### `opentide-highlight`
+
+- **Tide fields are `TideFieldRef`, not `&'static TideField`** ([#4795](https://github.com/opentidehq/opentide/issues/4795)). `tide_field_at`, `tide_fields_of`, `tide_children` and `load_tide_fields` return it. It derefs to a `TideField` and keeps its catalog alive, so a catalog nothing uses is freed: write `&field` where a `&TideField` is wanted, and clone what outlives the field. `tide_catalog_version` returns a `String`, and `tide_schema_root` a `(String, TideSchemaRoot)`.
+
+### Added
+
+#### `opentide-core`
+
+- **API: `LanguageId::Sigma`**, the Sigma detection rule format ([#1561](https://github.com/opentidehq/opentide/issues/1561)). `LanguageId::QUERY_LANGUAGES` holds it; `LanguageId::parse` reads `sigma` and `opentide-sigma`, and `LanguageId::from_extension` reads `sigma` and no other suffix: `.yml` and `.yaml` stay Tide's. `opentide_core::text::names_sigma` says whether YAML text reads as a Sigma document (a top-level `detection` and `logsource`, or `correlation`, or `filter`).
+- **API: 12 codes for a hunt's pipeline** ([#4106](https://github.com/opentidehq/opentide/issues/4106)), from `codes::S1QL_UNKNOWN_COMMAND` to `codes::S1QL_SUBQUERY_POSITION`.
+- **API: `codes::ECS_UNKNOWN_VALUE` and `codes::ECS_UNEXPECTED_EVENT_TYPE`.** `ecs_unknown_value` is a warning that suggests a replacement; `ecs_unexpected_event_type` is a hint.
+- **API: `codes::S1QL_FIELD_NEAR_MISS`**, the 25th `s1ql_*` code.
+- **A new code, `graylog_schema_field`** ([#4134](https://github.com/opentidehq/opentide/issues/4134)), a warning that suggests a replacement.
+- **`spl_datamodel_value` joins `codes`** ([#4135](https://github.com/opentidehq/opentide/issues/4135)). A hint that suggests a replacement.
+- **API: `codes::S1QL_OCSF_FIELD`**, the 26th `s1ql_*` code.
+- **`DeclaredDatasets` keeps the columns of `graylog` log sources** ([#4143](https://github.com/opentidehq/opentide/issues/4143)). `declared_fields(system)` lists the fields a system's log sources declare and `declares_field(system, name)` asks for one by exact, case-sensitive name. `DatasetKind` is unchanged: Graylog still has no dataset-name opt-in and no `*_dataset_not_declared` code. The new `datasets::FIELDS_ONLY_SYSTEMS` lists the systems (`graylog`) whose log sources declare fields only, and `DeclaredDatasets::is_empty()` now also counts their log sources.
+- **API: `codes::S1QL_OCSF_VALUE`**, the 27th `s1ql_*` code.
+- **API: `codes::YARA_ENGINE_VERSION`**.
+- **API: `codes::KUERY_MIXED_OPERATORS`.** `kuery_mixed_operators` is a warning.
+
+#### `opentide-sigma`
+
+- **Sigma** (`sigma`, `.sigma` files): rules, correlation rules and filters, checked, highlighted, hovered and completed as you type ([`docs/engine/SIGMA.md`](../docs/engine/SIGMA.md)). The new crate `opentide-sigma` reads the YAML subset Sigma uses and the condition grammar in pure Rust into one lossless tree, and consults a dialect: `standard` (the SigmaHQ taxonomy, hints only) and `harfanglab` (HarfangLab's closed catalogue of products, categories, fields and modifiers: errors where the tenant refuses the name, else warnings). It reports the `sigma_*` codes, with pySigma as the conformance reference.
+- **Completion and hover offer HarfangLab's services under `Dialect::HarfangLab`** ([#4330](https://github.com/opentidehq/opentide/issues/4330)). After `service:`, `completions` offers the eight services the check knows (`application`, `security`, `system`, `powershell`, `powershell-classic`, `defender`, `terminalservices-remoteconnectionmanager`, `terminalservices-localsessionmanager`), and `hover` on one of them says what it is. A service outside the list gets no hover. The standard dialect keeps the SigmaHQ taxonomy's services.
+
+#### `opentide-lsp`
+
+- **The editor reads Sigma.** A `.sigma` file, the language id `sigma`, and a YAML document that reads as Sigma and is no Tide object (no `metadata.schema` naming a Tide object, not under `objects/`, not sent as `opentide-yaml`) are analysed as Sigma under the standard dialect; a Tide object is never taken for one.
+- **The editor checks `.s1ql` files and SentinelOne rule bodies** ([#1562](https://github.com/opentidehq/opentide/issues/1562)). Diagnostics, hover, completion, signature help, semantic tokens and the generated `s1ql.tmLanguage.json` grammar; the Tide grammar embeds it in `single_event.query` and `sub_queries[].query`.
+
+#### `opentide-analysis`
+
+- **API: `opentide_analysis::queries::query_file_language_on`** names a query file's language under a platform. `.yml` and `.yaml` are Sigma on `harfanglab` alone.
+- **`s1ql` is a query language of the registry and of Tide YAML** ([#1562](https://github.com/opentidehq/opentide/issues/1562)). `configurations.sentinel_one.condition.single_event.query` and `condition.correlation.sub_queries[].query` are S1QL (the sub-queries under `Context::SUB_QUERY`). `QUERY_LANGUAGES` gains `S1ql`, a `LanguageId` match needs its arm unless it has a wildcard.
+- **A hunt with `system: sentinel_one` is S1QL** ([#4106](https://github.com/opentidehq/opentide/issues/4106)). `hunt_query_language` answers `LanguageId::S1ql` for it, and the editor's hooks read every hunt under the profile `search`.
+- **A HarfangLab `sigma` block's OR groups are assembled as deploy sends them** ([#4204](https://github.com/opentidehq/opentide/issues/4204)). The entries of one selection name that carry a `group` become a list of maps in the document the Sigma engine checks, one per group, so a key repeated within one group is reported as `sigma_duplicate_key` on the second entry's `field` and the same key in two groups is not. The new model codes `harfanglab_sigma_group_mixed` and `harfanglab_sigma_empty` are reported on `selections[i].group`.
+
+#### `opentide-s1ql`
+
+- **A new crate checks SentinelOne's S1QL 2.0, the language of a STAR rule body** ([#1562](https://github.com/opentidehq/opentide/issues/1562)). `analyze` and `analyze_with(text, &Context)` return the findings and the highlight tokens; `Engine` is the crate's `QueryEngine`, which reads the profile from the setting. `Context::SUB_QUERY` adds the two checks that apply only to a Tide rule's correlation sub-query. Adds the `S1ql` variant to `LanguageId`, 24 `s1ql_*` codes in `opentide_core::codes`, and the catalogue in `data/catalogs/s1ql/`.
+- **The profile `search`: a hunt, which is a PowerQuery pipeline** ([#4106](https://github.com/opentidehq/opentide/issues/4106)). `Engine` reads a setting's `Profile::Search` as one, in the analysis, hover, completion and signature help; `File` and `Rule` stay a rule body, whose trees and findings are unchanged. `Context::SEARCH` is the same for `analyze_with`, and `parses_search` for `parses`. `functions.toml` gains a `kind` for each function, and `commands.toml` is new.
+- **`s1ql_field_near_miss`** (a hint, `suggests Replacement`) for a field that is not catalogued and is one edit (two from 16 characters) from a catalogued one under the same first segment when the name's first segment is catalogued ([#4133](https://github.com/opentidehq/opentide/issues/4133), specs/languages/s1ql-1.0.md 1.1). It is not reported for a field with an accessor, an escape or a hyphen join, nor for a one-segment name outside the left side of a comparison and the arguments of `any()` and `all()`. `Finding` gains a `suggestion` field. The fields catalogue gains the OS-source process role (`osSrc.process.*`) and `src.process.netConnCount`, 123 fields.
+- **`s1ql_ocsf_field`** (a hint, `suggests Replacement`) for a field path that is not an OCSF attribute path but is one edit (two from 16 characters) from one, in the one segment `opentide_ocsf::first_miss` reports, with the corrected path as the suggestion ([#4141](https://github.com/opentidehq/opentide/issues/4141), specs/languages/s1ql-1.0.md 1.2). SentinelOne AI SIEM keeps a normalised event's OCSF attributes at the event root, so the namespace is open and only a near miss whose corrected path resolves whole is reported; a one-segment name, a name under a catalogued root (`src`, `event`, ...), an accessor, an escape, a hyphen join, a `:` and a path below a scalar get none. A path OCSF resolves is no longer a `s1ql_field_near_miss`, so a field has one finding. Hover on an uncatalogued OCSF path gives its OCSF type and completion after `<object>.` offers `opentide_ocsf::children`. `opentide-s1ql` depends on `opentide-ocsf`.
+- **`s1ql_ocsf_value` reports a value OCSF does not define** ([#4191](https://github.com/opentidehq/opentide/issues/4191), specs/languages/s1ql-1.0.md 1.3). A hint (`suggests Replacement`) for each literal compared by `=`, `==`, `!=`, `in` or `in:anycase` with an OCSF enum attribute that no event class's enum holds (`severity_id = 7`). A quoted number is the number; a caption that one number has is suggested as that number. Hover on a number of an OCSF enum attribute gives its caption.
+
+#### `opentide-ecs`
+
+- **ECS allowed values are checked** ([#4129](https://github.com/opentidehq/opentide/issues/4129)). `allowed_value_near_miss(field, value, case_insensitive)` gives the allowed value of `event.category`, `event.type`, `event.kind`, `event.outcome` or another field with ECS allowed values that a literal is a near miss of (at most two edits, a third of its length; a case-only difference is one, as Elasticsearch matches keywords exactly); `unknown_value_diagnostic` builds `ecs_unknown_value` (warning, suggesting the allowed value) and `unexpected_event_type_diagnostic` builds `ecs_unexpected_event_type` (hint). `AllowedValue::expected_event_types` carries ECS's expected `event.type` values per `event.category`, and `data/catalogs/ecs/fields.json` is regenerated from the same pinned ECS commit with that one key added. Fields the workspace declares in `visibility.toml` are exempt.
+
+#### `opentide-esql`
+
+- **`ecs_unknown_value` and `ecs_unexpected_event_type` in ES|QL** ([#4129](https://github.com/opentidehq/opentide/issues/4129)). On ECS indices, a literal compared with `==`, `!=`, `IN` or `NOT IN` against a column read from the indices (`FROM logs-* | WHERE event.category == "proces"`) is a near miss of an allowed value; an `event.type` literal of `==` or `IN` that no `event.category` pinned by `==` or `IN` in a `WHERE` expects is hinted. Wildcards, `LIKE`, `:` and the query's own columns are not checked.
+- **The query inside `KQL("…")` and `QSTR("…")` has diagnostics, semantic tokens, hover and completion** ([#4475](https://github.com/opentidehq/opentide/issues/4475)). The string is analysed as `kuery` or `lucene`, with their codes; ranges and suggestions are mapped through its escapes. A string that is not a literal is left alone. `esql_unavailable` marks the first form of the query that 8.19's older KQL grammar does not read. `query_at(source, offset)` gives the inner query (`InnerQuery`: language, text, offset) the cursor is in, also in a string not closed yet; hover and completion there answer as for the inner language, ECS fields included.
+
+#### `opentide-eql`
+
+- **`ecs_unknown_value` and `ecs_unexpected_event_type` in EQL** ([#4129](https://github.com/opentidehq/opentide/issues/4129)). On ECS indices, the category an event query is written for (`proces where …`) and a literal of `==`, `!=`, `in`, `in~` or `:` are checked against ECS's allowed values (`:` and `in~` ignore case, so only a typo is reported); an `event.type` that the event's category (its header, or a top-level `event.category` equality) does not expect is hinted, per event of a sequence. `ecs_diagnostics_for(source, category_field)` takes the rule's `event_category_override`: the header is then checked against that field's allowed values and pins no `event.category`; the Tide rule check passes the elastic block's `eql.event_category_override`.
+
+#### `opentide-kuery`
+
+- **`ecs_unknown_value` and `ecs_unexpected_event_type` in Kibana KQL** ([#4129](https://github.com/opentidehq/opentide/issues/4129)). On ECS indices, a literal of `field:value`, quoted or in a `( … )` list, is a near miss of an allowed value; an `event.type` is hinted when the query's top-level `and` chain pins `event.category` to values that do not expect it.
+- **`elasticsearch`: KQL as Elasticsearch's own parser reads it** ([#4475](https://github.com/opentidehq/opentide/issues/4475)), for ES|QL's `KQL()`. `analyze`, `ecs_diagnostics` and `parses` follow the grammar of Elasticsearch 9.2; `newer_grammar` lists what 8.19 reads otherwise. New code `kuery_mixed_operators`, where `and` and `or` group otherwise than in Kibana.
+
+#### `opentide-lucene`
+
+- **`ecs_unknown_value` and `ecs_unexpected_event_type` in Lucene (Elastic dialect)** ([#4129](https://github.com/opentidehq/opentide/issues/4129)). On ECS indices, a term or phrase of `field:value` is a near miss of an allowed value; an `event.type` is hinted when the query's `AND` chain pins `event.category` to values that do not expect it. Wildcards, fuzzy terms, regexps and ranges are not checked.
+- **The Graylog dialect checks field names against the Graylog Schema** ([#4134](https://github.com/opentidehq/opentide/issues/4134)). `data/catalogs/graylog/fields.toml` holds 292 fields (name, type, entity, origin, `lowercase`, `analyzed`), generated by `scripts/engine/sync_graylog_schema.py` from Graylog2/graylog-schema at a pinned commit (CC BY-SA 4.0: names, types and markers only, with a `NOTICE`); the new `graylog_schema` module reads it.
+  - `graylog_schema_field` (warning, suggests a replacement) reports a field name that is a schema field in another case or one edit from one, unless it is likely a field of its own (a plural or singular, the field without an underscore, `http_referer`, a digit, an edit inside a word of four letters or fewer), a schema field, a built-in message field, `_exists_` or holds a wildcard. `graylog_analyzed_field` covers the `text/standard` schema fields too.
+  - `hover_dialect` and `completions_dialect` in the Graylog dialect describe and offer the schema's fields. The Elastic and Carbon Black dialects are unchanged.
+- **The Graylog dialect knows the fields `visibility.toml` declares** ([#4143](https://github.com/opentidehq/opentide/issues/4143)). A field declared on any `graylog` log source is a field of the site.
+  - `graylog_schema_field` skips a declared name. Matching is exact and case-sensitive, so a declared `Source_IP` leaves a near miss on `source_ip` reported.
+  - `graylog_analyzed_field` follows the declared type: `text` is analysed, any other type is not, even where the schema types that name as `text`. `message` and `full_message` stay analysed.
+  - `hover_dialect` shows a declared field as declared (type, log source, description) in place of a schema field of the same name; `completions_dialect` offers it with the detail `<type> (visibility.toml)` and without duplicating the schema field.
+  - When several log sources declare one name, the first in file order wins (type, description). The lookups are internal to the crate: this adds no public item to `opentide-lucene`.
+- **API: `Dialect::Esql { lenient }`** ([#4475](https://github.com/opentidehq/opentide/issues/4475)), the query inside ES|QL's `QSTR()`. When lenient, `QSTR()`'s default, a regexp Lucene refuses is a warning.
+
+#### `opentide-cql`
+
+- **CQL field near misses** ([#4130](https://github.com/opentidehq/opentide/issues/4130)). `opentide-cql` depends on `opentide-ecs`. In a query that reads CrowdStrike Parsing Standard data (a `#Vendor` or `#event.module` pin, or a `#repo` pin the catalog does not list as CrowdStrike-managed, and no `#event_simpleName`), a field that `opentide_ecs::unknown_field` finds to be a near miss of an ECS field is `cql_unknown_field`, a warning with the field as its suggestion. Where every pinned `#event_simpleName` is a catalogued event, a field that is a near miss of the fields seen with it or of `common_fields` is `cql_event_field_near_miss`, a hint. Both read the left of a filter and the arguments of `field` parameters; neither reads a name the query assigns (`:=`, `as=`, `eval`, regex named groups) or any name after a parsing, join or saved-search step.
+  - `Vendor.*`, `@*`, `#*` and names with a capital letter after the first segment (CPS's extension rule) are never reported. The `observer.type` values are not checked: CrowdStrike lists them as non-exhaustive.
+
+#### `opentide-kql`
+
+- **A string compared with an enumerated ASIM column that is not one of its values is `kql_unknown_value`, a warning** ([#4131](https://github.com/opentidehq/opentide/issues/4131)). `EventResult == "Sucess"` after `_Im_Authentication` says that `Success`, `Failure`, `Partial` and `NA` are the values, and suggests the near one as the literal to write. It covers `==`, `!=`, `in` and `!in` (exact) and `=~`, `!~`, `in~` and `!in~` (case ignored), on a column that still comes from the ASIM parser: an `extend` or `project-rename` that remade it, and a `union` of parsers of two schemas, end the check. The catalog `data/catalogs/kql/asim/asim.toml` gains `values` on 240 columns (`EventResult`, each schema's `EventType`, `EventSeverity`, `DvcAction`, the enumerated `*Type` columns), read by `scripts/engine/sync_asim_schemas.py` from `ASimTester.csv` at the same pinned commit; `AsimColumn` gains `values`, and `Asim::values(schema, column)` reads them.
+- **An ASIM parser called with a misspelling of one of its parameters, or a literal of the wrong type, is `kql_asim_parameter`, an error** ([#4131](https://github.com/opentidehq/opentide/issues/4131)). `_Im_Dns(domain_has_anyy=...)` names the near parameter (names are case-sensitive in Kusto; a name near none of the parser's is not reported, as Microsoft adds parameters to its parsers); a string given for a `datetime`, `int` or `bool` parameter, a `bool` for a `string` or `int` one, a number for a `datetime` or `bool` one, and a positional argument past the parser's last parameter are errors. A call with no arguments, a parser the catalog lists no parameters of, and a `let` that shadows the parser's name are not checked.
+- **Hover on an ASIM column lists its values** ([#4131](https://github.com/opentidehq/opentide/issues/4131)): `Values: Success, Failure, Partial, NA.`
+- **Every Defender advanced hunting table has columns the engine checks** ([#4136](https://github.com/opentidehq/opentide/issues/4136)). 21 of the 65 tables (`EntraIdSignInEvents`, `ExposureGraphNodes`, `DataSecurityEvents`, the `DeviceTvm*` and `DeviceBaselineCompliance*` tables, ...) had columns in neither the curated catalog nor the Azure Monitor reference, so `kql_unknown_column` and `kql_type_mismatch` never fired on them. `data/catalogs/kql/defender/schema.toml`, generated by `scripts/engine/sync_defender_schema.py` from the tables' advanced hunting reference pages (names and types only), is merged under the Defender dialect by `profile_rows`: a column the curated file or the reference has (in any case) keeps its row, its docs and its type; a table the file lists is documented, so a near miss of a column is reported. Of the pages' types only `datetime` and `bool` are kept (`rows_model::trusted_page_type`): wherever the service also types a column, those two always agree with it, while the pages' `string`, `int`, `long`, `dynamic` and `guid` are wrong for 29 of the 1,121 columns both type (a JSON column `string`, a port `int`), so a column with one of them is known by name and its type unchecked. The Sentinel dialect is unchanged. The pages spell about 0.85% of their names in another case than the service does, so a name that differs only in case from a column only the generated schema lists (`accountupn` for `AccountUpn`) is not reported; the same case difference from a curated or reference column still is, and so is any other near miss.
+
+#### `opentide-ocsf`
+
+- **New crate: the OCSF catalog** ([#4132](https://github.com/opentidehq/opentide/issues/4132), epic [#4128](https://github.com/opentidehq/opentide/issues/4128)). `opentide-ocsf` holds the Open Cybersecurity Schema Framework 1.10 (generated by `scripts/engine/sync_ocsf_catalog.py` from a pinned `ocsf/ocsf-schema` commit, Apache-2.0): the categories, 81 event classes, 196 objects, 1,050 attributes and the enums of the `*_id` attributes, with their captions, and no description. `resolve` takes a dotted path (`src_endpoint.ip`, `evidences.actor.user.name`) to its type, container and enum, or to a `PathError` naming the failing segment and its near miss; `children` lists the attributes under a path for completion; `class_by_uid` and `class_by_name` look a class up. The query engines of the platforms that store OCSF events share it.
+- **The platform extensions are in the catalog** ([#4142](https://github.com/opentidehq/opentide/issues/4142), epic [#4128](https://github.com/opentidehq/opentide/issues/4128)). `scripts/engine/sync_ocsf_catalog.py` now reads `extensions/linux`, `macos` and `windows` of the pinned `ocsf/ocsf-schema` commit: 7 event classes (Windows' `registry_key_activity` `201001`, `registry_value_activity`, `windows_resource_activity`, `windows_service_activity`, `registry_key_query` `205004`, `registry_value_query`, `prefetch_query` `205019`), 4 objects (`reg_key`, `reg_value`, `win_resource`, `win_service`), 29 attributes and the `reg_key_path_t` data type (held, but unused: the catalog keeps one type per attribute name, so `reg_key.path` is the dictionary's string `path`), for 88 classes, 200 objects and 1,079 attributes in all. An extension class's `class_uid` is the extension's uid times 100000 plus the category's times 1000 plus its own, and its category is its own or its `extends` chain's. An extension document with no name patches the core object it extends before any `extends` chain is resolved, so `process` gains `token_elevation_type_id`, `hosted_services`, `auid`, `euid`, `egid` and `group`, and `evidences`, `query_evidence` and `startup_item` gain the registry and service objects; a patched object stays core. A name that two definitions give differently stops the script.
+  - `Catalog::extensions`, `Catalog::extension`, `Catalog::extension_by_uid` (and the free functions `extensions`, `extension`, `extension_by_uid`) list Linux (1), Windows `win` (2) and macOS (3) with their captions and versions; the new `Extension` struct holds them.
+  - `Class::extension`, `Object::extension` and `Attribute::extension` are the name of the extension that defines the item (`Some("win")`), `None` for the core schema. Additive: nothing existing changes.
+- **Checks shared by the OCSF engines** ([#4191](https://github.com/opentidehq/opentide/issues/4191)).
+  - `is_unheld_extension_uid`: whether a uid belongs to an extension the catalog lacks (moved from `opentide-datadog`, whose findings are unchanged)
+  - `listed` and `LIST_LIMIT`: an enum's values as a message writes them
+  - `Resolved::captions`: every caption of an id's numbers, where the event classes differ on one
+
+#### `opentide-datadog`
+
+- **`@ocsf.*` is checked against OCSF.** Datadog Cloud SIEM puts OCSF events under the `ocsf` attribute. `datadog_ocsf_attribute` (warning, with the near miss as its suggestion) reports a path no OCSF class or object has (`@ocsf.src_endpoint.ipp`); the paths Datadog's own integrations write are spared. `datadog_ocsf_value` (warning) reports a literal an enum attribute cannot take (`@ocsf.severity_id:7`, `@ocsf.class_uid:9999`) and a caption `@ocsf.class_name` or `@ocsf.category_name` does not list; wildcards, comparisons and ranges are not checked, nor is a `class_uid` from 400000, a `type_uid` from 40000000 or a `category_uid` from 30, which only a vendor's OCSF extension defines (the Windows, Linux and macOS extensions are checked, #4142). Hover names an `@ocsf.*` attribute (its type, its values) and an enum value (`4` is High), and completion offers the attributes under `@ocsf.` and the values after an enum attribute's colon.
+- **`@ocsf.*` checks cover the Windows, Linux and macOS extensions** ([#4142](https://github.com/opentidehq/opentide/issues/4142)). `@ocsf.class_uid:201001`, `@ocsf.reg_key.path` and `@ocsf.process.token_elevation_type_id:1` are checked against the catalog instead of being spared, so `@ocsf.class_uid:201099`, `@ocsf.class_uid:101001` (Linux defines no class) and `@ocsf.reg_key.pathh` (with `@ocsf.reg_key.path` as the suggestion) are reported. Only the uids of an extension the catalog lacks are still spared: a `class_uid` from 400000 whose extension uid is 4 or more, a `type_uid` from 40000000, and a `category_uid` from 30.
+
+#### `opentide-spl`
+
+- **CIM expected values are a hint, and a raw search scoped by a CIM tag has its fields checked** ([#4135](https://github.com/opentidehq/opentide/issues/4135)). `spl_datamodel_value` (a hint, suggesting the value) reports a literal compared with a `<Dataset>.<field>` after `tstats`, `datamodel`, `from datamodel:` or `pivot` that CIM does not list for the field when it is a near miss of a listed value or the field is a narrow enumeration (`action` of Authentication and Network_Traffic, `severity` of Alerts and Intrusion_Detection). `tag=authentication users=alice` names the tags CIM selects Authentication by, so a field of the base search that is one edit from a field of the dataset is `spl_unknown_datamodel_field` as a warning (an error for the `Prefix.field` form).
+  - `DatamodelRow` gains `tags`, the tags that select a root dataset (`tag=process tag=report`), generated by `scripts/engine/sync_cim_datamodels.py` at the same `pytest-splunk-addon` commit.
+- **The CIM catalogue has datasets for `Splunk_Audit`, `Assets_And_Identities` and `Incident_Management`** ([#4144](https://github.com/opentidehq/opentide/issues/4144)). They are typed from Splunk's public documentation, each dataset citing its page. `Splunk_Audit` is checked like the CIM models, `tag=modaction` included; the other two are known datasets with unchecked fields.
+- **Completion offers the options of twelve more commands** ([#4476](https://github.com/opentidehq/opentide/issues/4476)). `dedup`, `transaction`, `streamstats`, `eventstats`, `mvexpand`, `top`, `rare`, `head`, `map`, `append`, `makemv` and `spath` get their Search Reference options in completion, hover and signature help: `index=main | dedup host ` offers `keepempty`, `keepevents`, `consecutive` and `sortby`, where it offered the eval functions. Inside an eval expression (`head (`, `transaction startswith=eval(`, `streamstats reset_before=(`), completion offers the eval functions and the fields.
+
+#### `opentide-schema`
+
+- **`graylog` is in `COLUMN_TYPES`** ([#4143](https://github.com/opentidehq/opentide/issues/4143)), so `columns` on a `graylog` log source of `visibility.toml` validates. Its types are `boolean`, `byte`, `date`, `double`, `float`, `geo_point`, `integer`, `ip`, `keyword`, `long`, `short` and `text`.
+- **Sentinel's entity mapping and custom detail limits** ([#4693](https://github.com/opentidehq/opentide/issues/4693)): `sentinel_entity_mapping_limit` on `entities`, `sentinel_custom_details_limit` on `alert.custom_details`.
+
+#### `opentide-yara`
+
+- **`yara_engine_version`** (always a warning) flags what YARA added after a profile's oldest engine ([#4214](https://github.com/opentidehq/opentide/issues/4214)). `ProfileData` gains `engines`, the libyara versions the platform's agents run, and `oldest_engine()`. HarfangLab's agents run `["4.5", "4.3", "4.2"]`, with `engine_agents` naming the agents on each. The module members flagged are what libyara's modules declare at v4.3.0 or v4.4.0 and not at the release before (`elf.telfhash`, `dotnet.classes`, `pe.delayed_import_details`, `pe.export_details[i].rva` among them); a structure warns once. `WARNING_CODES` holds 7 codes.
+
+### Changed
+
+#### `opentide-lsp`
+
+- **The WASI language server starts sooner.** The module is 7% smaller (14.8 to 13.8 MB), and under wasmtime a rule's first diagnostics arrive about 10% earlier. If you run it under wasmtime, compile it once with `wasmtime compile` and start the result with `--allow-precompiled`: first diagnostics then take about a third of the time ([Editor hosts](https://github.com/opentidehq/opentide/blob/development/docs/engine/EDITORS.md#wasi-hosts), [#4263](https://github.com/opentidehq/opentide/issues/4263)).
+- **A key in an object's name checks only the objects that read it** ([#4697](https://github.com/opentidehq/opentide/issues/4697)): the diagnostics after it no longer check every object of the workspace. The findings are those of a full run. A key in one file also no longer checks everything while two other files share a UUID.
+- **Replies are written as JSON directly and requests are read in one pass** ([#4697](https://github.com/opentidehq/opentide/issues/4697)): completion, `workspace/symbol`, `workspace/diagnostic` and hover build no JSON tree on the way out. The bytes sent are the same.
+- **The first `workspace/diagnostic` analyses closed files on every core** ([#4703](https://github.com/opentidehq/opentide/issues/4703)), for a client that watches files. The findings are the same.
+- **A repeated `workspace/diagnostic` is answered from the last answer** ([#4703](https://github.com/opentidehq/opentide/issues/4703)): while nothing changed and the client sends the same `previousResultIds`, the server sends the bytes it kept.
+- **A rename checks the rules that share the platform's name** ([#4707](https://github.com/opentidehq/opentide/issues/4707)): typing the name Graylog, Exabeam or Google SecOps gives a rule no longer checks every object of the workspace, only the rules with that name before or after the key and those that refer to it.
+- **Folders with the same configuration usually share one field catalog** ([#4795](https://github.com/opentidehq/opentide/issues/4795)): it is generated once for those that ask one after another.
+
+#### `opentide-workspace`
+
+- **API: `Invalidation::renamed` and `Renamed`** ([#4697](https://github.com/opentidehq/opentide/issues/4697)): when an edit changes names alone, `renamed` holds the files whose expected file name moved, and `Renamed::may_word` says whether a finding may hold an object's name. `Workspace::held` returns which of some paths the workspace holds.
+- **API: `Invalidation::crossed` replaces `cross_changed`** ([#4707](https://github.com/opentidehq/opentide/issues/4707)): a `Crossed` that says which other files' checks an edit reaches, `Nothing`, `Files` or `Everything`, where the boolean said only that it reached some.
+
+#### `opentide-core`
+
+- **API: `codes::marks_deprecated`** ([#4697](https://github.com/opentidehq/opentide/issues/4697)): whether a code reports something deprecated, from the table of codes.
+
+#### `opentide-analysis`
+
+- **API: queries that name one scalar by an alias share its text** ([#4744](https://github.com/opentidehq/opentide/issues/4744)). `InjectedQuery`'s `inner`, `host_map` and `escapes` are `Arc<str>`, `Arc<[usize]>` and `Arc<[ByteSpan]>` (were `String`, `Vec<usize>` and `Vec<ByteSpan>`), and the queries of one scalar, language and platform share the engine's result, so a query that thousands of entries name is held and analysed once. Each entry is still a query of its own.
+
+#### `opentide-highlight`
+
+- **API: `installed_tide_fields`** ([#4795](https://github.com/opentidehq/opentide/issues/4795)): keeps the installed Tide catalog built while the returned `TideFieldsHold` lives, for a host that installs several in turn.
+
+### Fixed
+
+#### `opentide-yaral`
+
+- **`yaral_regex` follows RE2** ([#4148](https://github.com/opentidehq/opentide/issues/4148)): `\p{L}` and `\x{263a}` are no longer refused, and a repetition of a repetition (`a**`), a count above 1,000 alone or nested (`(a{500}){3}`), a POSIX class, group name or flag RE2 lacks are refused before `regex-syntax` reads the pattern. Refusals found there read in RE2's words (`invalid perl operator: RE2 has no look-around`, `invalid escape sequence: RE2 has no back-references`).
+- **`yaral_regex` reports `[[:Alpha:]]`** ([#4285](https://github.com/opentidehq/opentide/issues/4285)): a POSIX class name RE2 lacks is refused whatever its letters (`invalid character class range: [:Alpha:]`).
+- **A `/` after an operand is a division** ([#4665](https://github.com/opentidehq/opentide/issues/4665)): `$risk_score = 100 / 2 // half the score` was refused, and `$e.a / 2 + $e.b / 3` misread, because outside parentheses everything up to the next `/` of the line was read as a regular expression.
+
+#### `opentide-exabeam`
+
+- **`exabeam_regex` refuses nested counts past 1,000** ([#4148](https://github.com/opentidehq/opentide/issues/4148)): `(a{500}){3}` multiplies to 1,500, which RE2 refuses (`invalid repetition size: {3} multiplies nested counts past 1000`); `(a{10}){3}` and `a{1000}` are still clean. A count with a leading zero or more than nine digits (`a{01001}`) is a literal `{`, as RE2 reads it, and no longer `exabeam_regex`.
+- **`exabeam_regex` reports `[[:Alpha:]]`** ([#4285](https://github.com/opentidehq/opentide/issues/4285)): a POSIX class name RE2 lacks is refused whatever its letters (`[:Alpha:] is not an RE2 character class`).
+
+#### `opentide-core`
+
+- **API: `re2::check`, `re2::nested_counts` and `Refusal::NestedRepetition`** ([#4148](https://github.com/opentidehq/opentide/issues/4148)): `check` is `rewrite` and, for a dialect that refuses, RE2's bound on nested counts, found by the proved `re2::read`. `Dialect::YARAL` now refuses (`refuse`), keeps the braces of `\p{..}` and `\x{..}` (`braced`) and reads classes as RE2 does (`class_machine`). `Refusal` gains a variant, so an exhaustive `match` on it needs an arm.
+- **`re2::unknown_property` finds a `\p{..}` name RE2 lacks** ([#4148](https://github.com/opentidehq/opentide/issues/4148), after #4190). `unknown_property(chars)` is the `(from, to)` span of the first `\p{..}`, `\P{..}` or `\pX` of a pattern (not in `\Q..\E`, not after an escaped backslash) whose name is not `Any`, a general category or one of RE2's own script names (163, exact and case-sensitive, checked against google-re2), with an optional leading `^`. It is proved never to panic or overflow and to return a span of at least three characters that starts at a backslash. `re2::negations_flipped` writes `\p{^X}` as `\P{X}` for `regex-syntax` (it leaves a `\Q..\E` run alone). YARA-L's and Exabeam's regular-expression checks use them.
+- **`re2::rewrite` refuses every POSIX class name RE2 lacks** ([#4285](https://github.com/opentidehq/opentide/issues/4285)): for a dialect that refuses, `[[:Alpha:]]`, `[[:FOO:]]` and `[[:a1:]]` are now `Refusal::PosixClass`, as RE2 refuses them; before, only an all-lower-case name was.
+- **API: `re2::Re2Scripts` is public** ([#4299](https://github.com/opentidehq/opentide/issues/4299)): RE2's own 163 script names as a `Scripts` host for `re2::read`, exact and case-sensitive (`Latin`, not `Latn` or `latin`).
+- **`re2::read`'s `Fault::NoArgument` spans the lazy `?`** ([#4499](https://github.com/opentidehq/opentide/issues/4499)): for a `*?`, `+?` or `??` with nothing to repeat, the span is the whole operator, the text RE2's message quotes, as it already was for `{2}?`.
+- **`harfanglab_yara_os`'s description** says a value may join several systems with commas and no blanks ([#4600](https://github.com/opentidehq/opentide/issues/4600)).
+- **`names_tide_schema` finds the `metadata:` block when a comment follows the key** ([#4685](https://github.com/opentidehq/opentide/issues/4685)). Outside an `objects/` folder, the language server did not check a document whose block opened with `metadata: # note`.
+
+#### `opentide-sigma`
+
+- **`harfanglab`: `sigma_unknown_field` and `sigma_unknown_logsource` are errors where the tenant refuses the name** ([#4196](https://github.com/opentidehq/opentide/issues/4196)): a field of another (product, category) pair, the seven names a 6.3.25 tenant refuses everywhere, a product or category outside its list, and a `product` alone. What nobody is known to have tried stays a warning. `Catalog::harfanglab_tried` says which field names were.
+- **HarfangLab's Sigma catalogue is what a HarfangLab 6.3.25 tenant accepts** ([#4197](https://github.com/opentidehq/opentide/issues/4197), [#4198](https://github.com/opentidehq/opentide/issues/4198), [#4199](https://github.com/opentidehq/opentide/issues/4199), [#4200](https://github.com/opentidehq/opentide/issues/4200)). It now has 93 (product, category) pairs and 11,127 field entries, and every category lists its fields, so `sigma_unknown_field` no longer flags most fields in HarfangLab's own rules.
+  - The process, session and agent fields are field families with listed members, per operating system, with no prefix. A name that only looks like one (`ProcessMadeUp`) is reported. A category with no fields of its own but a family that lists members is checked.
+  - New categories: the 11 ETW Threat Intelligence ones; `file_written_executable`, `file_written_pdf`, `ldap_request`, `msi_installation`, `primary_token_change`, `volume_shadow_copy` and `wmi_event` on Windows; `driver_load` on Linux. Also added, marked undocumented: the `filesystem_*` categories, `named_pipe`, `network_event` and `ps_script` on Windows, `file_create`, `file_event` and `filesystem_create` on macOS, and `auth_event` on Linux.
+  - `eventlog` takes the `eventlog` family, which the Windows services share. The seven fields the tenant refuses (`Computer`, `Keywords`, `Level`, `Message`, `Opcode`, `Provider`, `Task`) are no longer fields.
+- **HarfangLab's `version` modifier is accepted** ([#4201](https://github.com/opentidehq/opentide/issues/4201)). Under the HarfangLab dialect, `AgentVersion|gte|version: 3.2.1`, the form HarfangLab's own rules use, is no longer `sigma_unknown_modifier`, and a comparison with `version` takes a version string rather than a number: an unquoted `3.2` there is not `sigma_comparison_decimal`. Other dialects still refuse it: it is not a Sigma modifier.
+- **The HarfangLab dialect reads a `re` value with `regex-syntax`, not RE2** ([#4202](https://github.com/opentidehq/opentide/issues/4202), [#4203](https://github.com/opentidehq/opentide/issues/4203)). `sigma_invalid_regex` under `Dialect::HarfangLab` reports what the `regex` crate's parser refuses (`\Q…\E`, `\101`) and takes what it takes (`(?x)`, `(?i-u)`, `\u2800`, `a{1,1001}`); the standard dialect still reads RE2.
+  - `sigma_invalid_regex`: the inline-flag warning is the standard dialect's alone
+- **A `logsource.service` stands without a `category` under `Dialect::HarfangLab`, and the services and fields HarfangLab's tenant refuses are errors** ([#4205](https://github.com/opentidehq/opentide/issues/4205); harfanglab-1.0 1.32). The eight Windows event log services the spec lists (`application`, `security`, `system`, `powershell`, `powershell-classic`, `defender`, `terminalservices-remoteconnectionmanager`, `terminalservices-localsessionmanager`) pass under `product: windows`. Another is a `sigma_unknown_logsource` error at the service, with the nearest listed one suggested; `auditd` and `sysmon` are its warning, and so is a listed service under another product. The finding on a rule with neither a `category` nor a `service` now names both. A `service` with no `category` has the fields of the `eventlog` field family (`Catalog::harfanglab_service_fields`: the 86 a HarfangLab 6.3.25 tenant accepts and `EventID`, without the seven it refuses on `eventlog`) and the shared families, and another field is a `sigma_unknown_field` error. A field that starts with `event_data.` or `user_data.` is a field under a Windows service or `eventlog`, and a `sigma_unknown_field` error elsewhere. The standard dialect is unchanged.
+- **An upper-case `AND` or `OR` between two operands of a condition is a keyword under `Dialect::HarfangLab`** ([#4206](https://github.com/opentidehq/opentide/issues/4206)). HarfangLab's tenant (6.3.25) accepts `sel1 AND sel2`; the parser now reads the exact words `AND` and `OR` after an operand as `AND_KW` and `OR_KW` and `Dialect::Standard`'s checks refuse the first of a document with `sigma_parse_error` at the keyword, which breaks the document as a syntax error does (pySigma's keywords are lower case). A missing operand's error names the operator as written (`AND`). `syntax_diagnostics` no longer reports them, as it never reads the dialect; `AND` and `OR` in an operand position stay identifiers.
+- **`sigma_comparison_decimal` under the HarfangLab dialect** ([#4220](https://github.com/opentidehq/opentide/issues/4220)). A decimal value with `gt`, `gte`, `lt` or `lte` is an error under `Dialect::HarfangLab`, whose tenant refuses it; the standard dialect is unchanged. The Tide rule block's `selections[].value` follows with [#4279](https://github.com/opentidehq/opentide/issues/4279).
+- **`sigma_invalid_regex` reports a script name RE2 lacks** ([#4299](https://github.com/opentidehq/opentide/issues/4299)): Sigma's reader asks RE2's list (`re2::Re2Scripts`) instead of `regex`, so `\p{Latn}`, `\p{Olditalic}`, `\p{N_Ko}` and `\p{Garay}`, negated or not, are refused in RE2's words (`invalid character class range: \p{Latn}`).
+- **A quoted key spelt with an escape is the same key to the parser as to the checks** ([#4312](https://github.com/opentidehq/opentide/issues/4312)). The parser used to strip only the quotes before choosing the node for the key's value. It now also reads a double-quoted key's `\xNN` and `\uNNNN` escapes, as the model and the checks already did. This holds for every key the parser chooses a node by: `detection`, `logsource`, `filter`, `correlation`, `condition`, `rules`, `timeframe` and `timespan`. So `"\x63ondition": sel` is parsed as a `CONDITION`, where the tree used to hold a search identifier while the checks read the rule's condition.
+- **A quoted field key is cut into its name and modifiers after its escapes are read** ([#4331](https://github.com/opentidehq/opentide/issues/4331)). The lexer cut a field key at its pipes on the source bytes, and the pieces kept their escapes. A double-quoted key's `\xNN` and `\uNNNN` escapes and a single-quoted key's doubled quotes are now read first, as PyYAML does before pySigma splits the key. Each `FIELD_NAME`, `PIPE` and `MODIFIER` token still covers the source characters it came from, so an escaped pipe (`\x7c`) is a `PIPE` token four characters long. The checks, the `re` highlighting and the hover read each piece as the characters its escapes stand for.
+- **Every YAML 1.1 escape of a double-quoted scalar is read** ([#4354](https://github.com/opentidehq/opentide/issues/4354)). Keys, values, field keys and conditions read the escapes PyYAML reads, an escaped line break and its folding included. The lexer read six of them and kept the others as written.
+- **An escape YAML refuses is a `sigma_parse_error` at the escape** ([#4354](https://github.com/opentidehq/opentide/issues/4354)). This covers an unknown escape (`\q`), too few hexadecimal digits (`\x4`), and a surrogate or a number past U+10FFFF. PyYAML refuses the same escapes, a surrogate in its libyaml loader only.
+- **A null condition is one `sigma_attribute_type` error** ([#4354](https://github.com/opentidehq/opentide/issues/4354)). `~` was a `sigma_parse_error`, and `null`, `Null` and `NULL` were a `sigma_unknown_identifier`. A null item of a condition list is reported the same way, at the item. A `condition:` with no value, which had no finding, is one too, at the key.
+- **The errors sigma-1.0 1.6 requires are reported** ([#4489](https://github.com/opentidehq/opentide/issues/4489)). `sigma_invalid_cidr` covers host bits set. `sigma_attribute_type` covers `.inf`, `.nan` and a float that overflows (in a correlation's `condition` too), a `related` entry without `id` or `type`, a filter's `condition` that is a list, and an empty `condition` list. `sigma_missing_attribute` covers a `logsource` that names no `category`, `product` or `service`.
+- **A syntax error at the end of a document belongs to that document** ([#4489](https://github.com/opentidehq/opentide/issues/4489)). An unclosed flow collection or an unfinished condition before a `---` was reported at the marker and counted against the next document, whose checks did not run.
+- **A scalar tagged `!!str` is a string** ([#4489](https://github.com/opentidehq/opentide/issues/4489)), as PyYAML reads it. A quoted `timespan` (`'5m'`) is read as a plain one is.
+- **A file of many broken documents is reported in linear time** ([#4491](https://github.com/opentidehq/opentide/issues/4491)). Placing each document's `sigma_parse_error` walked the file's tree from its start, so the time grew with the square of the number of broken documents. It now goes straight to the token. No finding changes.
+- **`sigma_invalid_regex` quotes a lazy operator whole** ([#4499](https://github.com/opentidehq/opentide/issues/4499)): `(*?a)` is `no argument for repetition operator: *?`, not `*`.
+- **Every check of a value reads the text YAML loads** ([#4529](https://github.com/opentidehq/opentide/issues/4529)): a block scalar without its indentation, folded, and with the last line breaks its header keeps, and a quoted or a plain scalar with its lines folded. `cidr: |-` with a network under it is no longer `sigma_invalid_cidr`, nor `level: |-` and the other attributes `sigma_attribute_type`. A message writes a line break in a value as `\n`.
+- **A tagged date over an empty line is a string** ([#4529](https://github.com/opentidehq/opentide/issues/4529)). `! 2000-12-32`, an empty line and `10:00:00` was a `sigma_attribute_type`.
+- **`sigma_invalid_cidr` names an IPv6 zone** ([#4529](https://github.com/opentidehq/opentide/issues/4529)): `fe80::%eth0/64` was refused as no network at all.
+- **A value pySigma cannot load or compare is an error** ([#4529](https://github.com/opentidehq/opentide/issues/4529)). `sigma_attribute_type` covers three more kinds of value.
+  - In a search: an unquoted date or time, a number past the largest float in any base, and `!!binary` data.
+  - Anywhere in the document: a date the calendar does not have (`2024-13-45`), `0b_` and `0x_`, a tag PyYAML's safe loader does not know (`!foo`), and one that does not fit its value (`!!int x`).
+  - A standard tag types its scalar, quoted or not: `!!int '5'` is a number, `!!float '.inf'` an infinity.
+- **A tag or an anchor on the first key of a mapping that has its own is the key's** ([#4529](https://github.com/opentidehq/opentide/issues/4529)). `x: &a` with `&b k: v` under it no longer makes the mapping's second key a `sigma_parse_error`.
+- **A modifier that takes a string refuses every other value** ([#4529](https://github.com/opentidehq/opentide/issues/4529)). `sigma_modifier_combination` covers a number, a boolean or null under `contains`, `startswith`, `endswith`, `windash`, `cased`, `expand`, `base64`, `base64offset`, the UTF-16 encodings and `cidr`, as it did for `re` and `fieldref`. Beside `exists`, a comparison or a time modifier, one finding says that the two do not combine. `!!str` with nothing after it is the empty string.
+
+#### `opentide-connectors`
+
+- **HarfangLab's own promotion of a Sigma rule to `stable` is not drift** ([#4215](https://github.com/opentidehq/opentide/issues/4215); [harfanglab-1.0 1.14](https://github.com/opentidehq/specifications/blob/main/specs/platforms/harfanglab-1.0.md#drift-read-back)). `harfanglab::unchanged` and `audit_held` read a Sigma rule sent `hl_status: testing` that the tenant holds `stable` as in sync on that member, through the new `harfanglab::promoted`. Any other `hl_status` held against the one sent is still a difference, `stable` sent and `testing` held included, and a YARA file is compared exactly. The proved `compare::unchanged` is unchanged. The specification's fixture `sigma_hl_status_promoted_to_stable` is copied in.
+- **HarfangLab's auditor finds a YARA file by its marker** ([#4389](https://github.com/opentidehq/opentide/issues/4389); [harfanglab-1.0 1.18](https://github.com/opentidehq/specifications/blob/main/specs/platforms/harfanglab-1.0.md#drift-read-back), [drift 1.20](https://github.com/opentidehq/specifications/blob/main/specs/drift.md)). A YARA read-back whose `rule_id` is the rule's uuid has no binding: the auditor looks the file up by its marker, as deploy does, and reads the one candidate. It does the same after a recorded id answers `404` and the complete listing holds that id in no source. It lists each tenant's files once per run and forgets them in `begin_run`, so `HarfangLab` now holds that state and is built with `HarfangLab::default()`, not as a unit value.
+  - `AuditRequest` gains `uuid`, the rule's `metadata.uuid`, which `opentide drift` always sets.
+  - `Audit` gains `found`, the tenant's id of a rule the request named no binding for and the platform found another way; `opentide drift` reports it as the finding's `remote_id`.
+  - `harfanglab::names_yara_source` says whether a tenant names a YARA source.
+  - `AuditError` gains `code`, and `AuditError::coded` builds an `unreadable` failure whose reason is the code: `harfanglab_rule_duplicated` or `harfanglab_rule_lookup_failed`.
+  - A struct literal of any of these types now needs the new field, `None` where there is nothing to give.
+
+#### `opentide-yara`
+
+- **A field two levels after an index is a member** ([#4283](https://github.com/opentidehq/opentide/issues/4283)): yara-x-parser nests the access after an index (`pe.s[0].a.b`), which the checker read as bare identifiers, `yara_undefined_identifier`; it now resolves each part against the value the access has reached, at any depth, and through an index inside the nested access (`signer_info.chain[0].subject`).
+- **Member completion reads the platform's profile** ([#4315](https://github.com/opentidehq/opentide/issues/4315)): `Engine::completions` passes the dialect its `Setting::platform` names to the new `assist::completions_for`, which leaves out a profile's `absent_members` and what is under them. `assist::completions` is `completions_for` with no profile.
+- **A call in the access nested after an index resolves its object there** ([#4320](https://github.com/opentidehq/opentide/issues/4320)): yara-x-parser makes such a call a `FuncCall` with an object, which the checker walked as an expression of its own; the object is now resolved on the value the access has reached, and the call on it.
+- **Completion takes the rule being edited from the syntax tree** ([#4343](https://github.com/opentidehq/opentide/issues/4343)): `assist::completions` and `assist::completions_for` searched the text for `rule `, so a rule named `my_rule`, or one with `rule` in a comment or a string, was offered in its own condition, and its strings could be missed. The tree is the one highlighting parsed: the same text is not parsed again.
+- **`yara_x_only_syntax` names the profile's engines** ([#4489](https://github.com/opentidehq/opentide/issues/4489)): YARA 4.5, 4.3 or 4.2 for HarfangLab, libyara for Bitdefender.
+- **A comment around a hex string's `=` keeps `yara_hex_string`** ([#4670](https://github.com/opentidehq/opentide/issues/4670)): a fault in `$h = /* c */ { … }` was reported as `yara_parse_error`. A comment in `xor( /* c */ 300)` or beside a rule wildcard no longer changes the finding either.
+- **Completion after an import on the same line** ([#4692](https://github.com/opentidehq/opentide/issues/4692)): `import "pe" rule a { condition: pe.` offers the members of `pe`, not the modules. Two imports on one line are both read, and one in a comment is not.
+- **A computed percentage is held to its range** ([#4760](https://github.com/opentidehq/opentide/issues/4760)): `(50+100)% of them` is `yara_number_out_of_range`, as YARA-X 1.23.0 and libyara refuse it; only a literal above 100 was reported. `0%`, or a computed 0, is `yara_x_only_syntax` in a HarfangLab or Bitdefender signature, since libyara reads 1 to 100; a raw `.yar` file takes it, as YARA-X does.
+- **A negative upper bound of a range is an error whatever the lower one is** ([#4760](https://github.com/opentidehq/opentide/issues/4760)): `$a in (filesize..-1)` is now a `yara_number_out_of_range`, as in YARA-X.
+- **A right shift of a negative number by 64 or more is 0** ([#4760](https://github.com/opentidehq/opentide/issues/4760)): `(-1 >> 64) == 0` was reported as always false, and it is always true in YARA-X and libyara.
+- **Constants are folded as YARA-X types them** ([#4760](https://github.com/opentidehq/opentide/issues/4760)). A number above `9223372036854775807` is unsigned, and so is what is computed from it: conditions such as `(0xFFFFFFFFFFFFFFFF & 1) - 2 < 0` now report `yara_number_out_of_range`, as YARA-X refuses them.
+  - `+`, `-` and `*` report an overflow only when the result does not fit, so `9223372036854775807 + 1 + -1` is accepted.
+  - A computed offset or quantifier above `9223372036854775807` reports `yara_number_out_of_range`.
+- **A hex string split by a jump above 200 gets the slow-pattern warning** ([#4761](https://github.com/opentidehq/opentide/issues/4761)): `yara_slow_pattern` now follows the jump's upper bound, as libyara does, so `{ 41 42 43 44 [300] 00 00 }` and `[150-300]` warn.
+
+#### `opentide-esql`
+
+- **`FROM logs/a` is an error** ([#4329](https://github.com/opentidehq/opentide/issues/4329)). `esql_parse_error` now covers an index name in `FROM` or `TS` with a character Elasticsearch refuses. Date math names (`<logs-{now/d}>`) still pass; remote and excluded names are not checked.
+- **`INLINE /* c */ STATS` is underlined whole** ([#4669](https://github.com/opentidehq/opentide/issues/4669)): `esql_unavailable` covered `INLINE` alone when a comment stood between the two keywords.
+- **The ECS checks follow each `FORK` branch and each subquery** ([#4809](https://github.com/opentidehq/opentide/issues/4809)). A branch reads the columns before the `FORK`, and a subquery its own indices. `elastic_dataset_not_declared` reads a subquery's indices too.
+- **A misspelt command in parentheses is one finding** ([#4810](https://github.com/opentidehq/opentide/issues/4810)). Its closing `)` ends the branch or the subquery, with a space before it or not, so no `esql_parse_error` follows.
+- **`esql_metadata_id` is reported on the subquery that lacks `_id`** ([#4810](https://github.com/opentidehq/opentide/issues/4810)), and not where every subquery asks for it.
+- **A no-break space is an error.** It passed as white space, and Elasticsearch refuses it. The error names the character. In an index name it is a warning, since Elasticsearch looks for an index with that character in its name ([#4808](https://github.com/opentidehq/opentide/issues/4808)).
+
+#### `opentide-parse`
+
+- **`Parse::depth` counts the error nodes `build` adds** ([#4336](https://github.com/opentidehq/opentide/issues/4336)). It was one too low for a tree with tokens left unconsumed when the root closed, and for one with a token or a second root after a closed root. Only a grammar with a bug builds such a tree.
+- **Stray closes no longer nest a repaired tree without bound** ([#4336](https://github.com/opentidehq/opentide/issues/4336)). `build` opens at most one error node around the tree and keeps it open to the end. Events that alternated a stray token and a close used to add one node each time, past `MAX_TREE_DEPTH`.
+
+#### `opentide-spl`
+
+- **`=<`, `=>`, `<>` and `!~` in a search are highlighted as operators** ([#4337](https://github.com/opentidehq/opentide/issues/4337)). `highlight` returned no token for the four, while `=` and `==` were `operator`. `spl_search_operator` still reports them as before.
+- **Completion and signature help find the command the cursor is in** ([#4476](https://github.com/opentidehq/opentide/issues/4476)). A `|` in a quoted string or a comment starts no stage (`makemv delim="|" `), and a subsearch's commands are its own: after `join host [search index=main | fields user] `, completion offers the options of `join`. Signature help no longer marks an option that an earlier stage names.
+- **A comment no longer hides `spl_search_operator`** ([#4666](https://github.com/opentidehq/opentide/issues/4666)): ``a ``` c ``` == 1`` is reported as `a == 1` is.
+- **A comment no longer changes `spl_unknown_datamodel_field`** ([#4667](https://github.com/opentidehq/opentide/issues/4667)): a data model name after ``as ``` c ``` `` or ``=``` c ``` `` is not reported, and a misspelled field that touches the comment before it is.
+- **Commands, expression operators and options are read in any case** ([#4691](https://github.com/opentidehq/opentide/issues/4691)): `WHERE`, `And`, `in`, `Like`, `KEEPEVENTS=` and `DATAMODEL=` parse as their usual spelling does. `xor` is an operator, with the precedence of `or` (`SyntaxKind::XOR_KW`).
+- **A `(` or `[` that is closed is no longer reported as never closed in SPL** ([#4745](https://github.com/opentidehq/opentide/issues/4745)). In `(=)`, the error is now at the `=`, the text that cannot be read.
+- **`spl_unknown_command` reports a subsearch that starts with search terms** ([#4776](https://github.com/opentidehq/opentide/issues/4776)). `append [ index=main ]` is an error with the suggestion `search index`: Splunk takes the first word for a command.
+- **`TERM()`, `CASE()` and `PREFIX()` take a macro alone** ([#4797](https://github.com/opentidehq/opentide/issues/4797)): a directive whose whole argument is a macro is no longer a `spl_parse_error`.
+
+#### `opentide-compile`
+
+- **`harfanglab::compile` refuses a Sigma rule whose `name` is over 100 characters** ([#4370](https://github.com/opentidehq/opentide/issues/4370); [harfanglab-1.0](https://github.com/opentidehq/specifications/blob/main/specs/platforms/harfanglab-1.0.md#constraints)). The rule fails with `compile_failed`, the `harfanglab_sigma_name` message, at `name`, so it has no body. Until now only the rule model's check, which `validate` runs, reported it.
+
+#### `opentide-workspace`
+
+- **The `configuration` check reports a HarfangLab tenant with no source of a kind a rule deploys** ([#4371](https://github.com/opentidehq/opentide/issues/4371); [harfanglab-1.0 1.22](https://github.com/opentidehq/specifications/blob/main/specs/platforms/harfanglab-1.0.md#tenant-setup)). The finding is `missing_field` at `tenants.<i>.setup.sigma_source_id` or `yara_source_id`, once per tenant and kind. It names the rules and carries the tenant as `context.tenant`. A tenant with no source at all stays the configuration's single finding.
+- **`datadog_rule_reference` follows the rule it names** ([#4697](https://github.com/opentidehq/opentide/issues/4697)): when a rule gets or loses its `datadog` block, `Workspace::invalidate` names the rules that count its signals, so an editor no longer keeps the old finding on them.
+- **A signal's new UUID reaches the rules that use it when its objective has two UUIDs** ([#4697](https://github.com/opentidehq/opentide/issues/4697)): with a top-level `uuid` and another `metadata.uuid`, an editor kept the rule's old `invalid_ref`, or its absence.
+
+#### `opentide-kql`
+
+- **Completion offers the columns the steps before the cursor leave** ([#4394](https://github.com/opentidehq/opentide/issues/4394)). After `DeviceEvents | summarize Opens = count() by DeviceName | where `, `completions` offers `DeviceName` and `Opens`, not the 72 columns of `DeviceEvents`. Columns made by `extend`, `project`, `let` tables, `print` and ASIM parsers are offered with their type and the operator or schema they come from. A source the catalog does not know still gets the general columns beside the query's own.
+- **Completion offers the tabular operators while one is typed** ([#4395](https://github.com/opentidehq/opentide/issues/4395)). `DeviceEvents | wh` gets the operators that `DeviceEvents | ` gets. A `|` in a string or a comment starts no step.
+- **Hover describes a column that has a table's name as a column** ([#4396](https://github.com/opentidehq/opentide/issues/4396)). `Operation` in `OfficeActivity | where Operation == "x"` is the column of `OfficeActivity`; `opentide_kql::columns` lists it among the references too.
+- **The scope checks read every tabular expression** ([#4690](https://github.com/opentidehq/opentide/issues/4690)): `search *` and `union *` in a `let`, a `join`, a `union` or a function get `kql_rule_search_star` and `kql_rule_union_star` in a Sentinel rule, and `kql_unscoped_search` and `kql_unscoped_union` elsewhere.
+- **The checks read the subqueries of `fork`, `partition`, `mv-apply` and `facet`** ([#4774](https://github.com/opentidehq/opentide/issues/4774)). `kql_unknown_column`, `kql_type_mismatch`, `kql_unknown_value`, `kql_where_not_first` and `kql_join_summarize_before_project` are reported there, and `schema::Analysis::pipelines` holds a pipeline for each subquery.
+- **`kql_where_not_first` is not reported after an operator that picks rows** (`take`, `limit`, `top`, `sample`, `scan`), or for a filter that calls a function of the rows' order (`prev`, `next`, `row_number`, `row_cumsum`).
+- **`not` without parentheses is an error.** `where not Account == "x"` passed, and Kusto refuses it: `not` is a function there. The error (`kql_parse_error`) says to write `not(...)`. A column named `not` is read as one, and `not(a) == b` compares the result of `not(a)` ([#4788](https://github.com/opentidehq/opentide/issues/4788)).
+- **A keyword called as a function is an error.** `where(a)` and `sort by asc (a)` passed, and Kusto refuses them ([#4788](https://github.com/opentidehq/opentide/issues/4788)).
+
+#### `opentide-analysis`
+
+- **Highlighting reads flow lists, flow maps and trailing comments in Tide YAML** ([#4397](https://github.com/opentidehq/opentide/issues/4397)). `techniques: [T1003.001] # why` was one `string` token: it is now `punctuation.bracket`, `punctuation.delimiter` and `comment` tokens, with each item and key coloured as in a block list or mapping, over several lines too. A comment after any other value (`tlp: clear # note`) is a `comment` as well, and one after a key (`metadata: # note`) no longer hides which fields are under it.
+- **A HarfangLab decomposed YARA rule's comma-joined `meta.os` is assembled as the systems it joins** ([#4600](https://github.com/opentidehq/opentide/issues/4600)). For `os: 'Windows,Linux'`, the rule the YARA engine checks writes `file` as `file.pe,file.elf`, exactly as for `os: [Windows, Linux]` and as deploy writes it. `harfanglab_yara_os` checks each joined system: an unknown system or a repeated one is reported, and so is a blank beside a comma.
+- **`tide::extract_injections` finds a query in every YAML spelling of its key** ([#4720](https://github.com/opentidehq/opentide/issues/4720)). For a file that loads, a query's text is the loaded value and its place comes from the loader's marks; the line reader is left for files that do not load. A tab after the colon, a space between a quoted key and its colon, an anchor or tag on the key, `? query`, a flow mapping and an alias no longer hide the query.
+  - `InjectedQuery::is_placed` is false for a loaded query that does not read back in place: it is analysed, and its findings are on its key
+  - API: `ScalarPlace` gains the public field `flow`, so a struct literal of it needs one more field
+
+#### `opentide-lucene`
+
+- **`ecs_type_mismatch` reads the value after a range operator** ([#4475](https://github.com/opentidehq/opentide/issues/4475)). `event.duration:>=5` was an error, as if `>=5` were the value.
+- **Lucene: a regexp with a numeric interval is checked for complexity** ([opentide#4714](https://github.com/opentidehq/opentide/issues/4714)). `/(<17-271>){1,13}/` now reports `lucene_regexp`, as Elasticsearch 8.19 and 9.x refuse it; before, any regexp holding a `<n-m>` was accepted whatever its cost.
+- **An empty group is an error.** `a AND ( )` passed, and Elasticsearch fails the query ([#4790](https://github.com/opentidehq/opentide/issues/4790)).
+- **`~` after a regular expression is a warning.** `/r/~2` was a syntax error. Lucene reads it and ignores the `~2`, which the warning (`lucene_fuzzy`) says ([#4790](https://github.com/opentidehq/opentide/issues/4790)).
+
+#### Across crates
+
+- **Signature help in KQL, EQL and YARA reads no string and no comment** ([#4635](https://github.com/opentidehq/opentide/issues/4635)). A comma or a parenthesis in a string, a comment or a YARA regular expression no longer moves the highlighted argument or picks another function. In KQL and EQL, a string left open on a line above hides that line only. In KQL, an operator's help is the current step's: a `|` in a string starts no step.
+
+#### `opentide-lsp`
+
+- **YARA-L and Exabeam fields complete as fields** ([#4636](https://github.com/opentidehq/opentide/issues/4636)). `textDocument/completion` gave them the kind Text. Variables (YARA-L, Falco) and constants (Falco, Sigma, CQL) have their kinds too.
+- **A YARA fault in a rule block is shown once** ([#4772](https://github.com/opentidehq/opentide/issues/4772)): an `include`, a signature that can never match or a duplicate rule name in `configurations.harfanglab.yara` was shown both as `schema_validation` and under its `yara_*` code. The editor, `opentide/analyze`, `opentide-lsp analyze` and `opentide tui` now show the `yara_*` diagnostic alone, as `opentide validate` does.
+- **API: `validate_file`, `validate_standalone` and `ObjectFindings::for_file` take the engine's analysis** of the text and return both, each fault once. `opentide_workspace::validate::without_engine_reported_yara` is the rule they share with `validate`.
+- **Memory no longer grows with each configuration change** ([#4795](https://github.com/opentidehq/opentide/issues/4795)): each change that altered the Tide field catalog kept about 2.4 MB until the server stopped.
+
+#### `opentide-s1ql`
+
+- **A `$` on its own in an S1QL query is reported as one** ([#4656](https://github.com/opentidehq/opentide/issues/4656)). `$name` in a rule body, or a `$` apart from its name, was reported as a regex shorthand `$"…"` that is never closed.
+- **A `\` at the end of an S1QL query is no longer reported as a string that is never closed** ([#4656](https://github.com/opentidehq/opentide/issues/4656)). It is reported as a backslash with nothing to escape.
+
+#### `opentide-cql`
+
+- **A comment after a blank may stand between a field and `:=`** ([#4668](https://github.com/opentidehq/opentide/issues/4668)): `[404 /* c */ := max(y)]` and `a=1 b /* c */ := 2` were refused with `cql_parse_error`.
+- **`cql_unknown_field` and `cql_event_field_near_miss` read each subquery by its own data** ([#4775](https://github.com/opentidehq/opentide/issues/4775)). The subquery of `join`, `defineTable` or `correlate` is checked by its own pins, and one of `selfJoin` by the query's as well.
+
+#### `opentide-schema`
+
+- **A platform file with a duplicate or padded tenant name is a finding** ([#4684](https://github.com/opentidehq/opentide/issues/4684)). The language server reports `tenant_duplicate_name` at the second `[[tenants]]` table's `name`, and `tenant_name_padded` at a name with white space at either end.
+
+#### `opentide-kuery`
+
+- **A field named `not` is accepted.** `not:a` and `not<5` were errors. Kibana reads `not` as the operator only when white space follows it ([#4789](https://github.com/opentidehq/opentide/issues/4789)).
+
+#### `opentide-eql`
+
+- **A form feed or vertical tab is an error**, as in Elasticsearch ([#4808](https://github.com/opentidehq/opentide/issues/4808)).
+
 ## [1.4.1] - 2026-12-19
 
 The browser build of the language server answers `workspace/diagnostic` again.
@@ -2000,7 +2369,8 @@ The first working server serves KQL, SPL and Tide YAML over stdio and WASM, with
 - **A frozen HighlightSpec with generated editor maps.** Semantic tokens use the standard LSP legend.
 - **Stdio and WASM hosts, with Zed, Helix and Neovim samples.**
 
-[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.4.1...HEAD
+[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/opentidehq/opentide/releases/tag/v1.5.0
 [1.4.1]: https://github.com/opentidehq/opentide/releases/tag/v1.4.1
 [1.4.0]: https://github.com/opentidehq/opentide/releases/tag/v1.4.0
 [1.3.1]: https://github.com/opentidehq/opentide/releases/tag/v1.3.1

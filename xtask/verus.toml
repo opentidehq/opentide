@@ -75,7 +75,9 @@ verified = [
   # char boundaries; an escaped `\{{` opens no tag (#2645).
   "opentide-datadog",
   # `lexer`: `lex` ensures `tiled`, so `lexer::input` builds the parser's
-  # `Input` at a verified `Input::new`, as the other lexers' do (#4118).
+  # `Input` at a verified `Input::new`, as the other lexers' do (#4118);
+  # `distance`: `within` is the optimal string alignment distance at most
+  # the limit, by a banded table that neither panics nor overflows (#4747).
   "opentide-s1ql",
   # `lexer`: `input` passes the hand-written lexer's lexemes through the
   # kernel's `tile`, so the parser's `Input` is built at a verified
@@ -161,6 +163,9 @@ verified = [
   # multiplied into those it nests in, at most 1000) and `balanced` (every
   # group and class closed, no stray `)`), by a spec twin of the reader
   # that `read` is tied to step by step (#4121).
+  # `node::scalar`: a YAML scalar's text is the reference's, written from YAML 1.2.2, and there
+  # is none exactly when the reference has none; `node::span_map`: its map back to the source
+  # is well formed and inside it, and a remap stays inside it (#4757).
   "opentide-core",
   # The dataset container: the header `header` reads is the one the build
   # writes, from any input, and a decode is the header's length (#2610).
@@ -192,9 +197,7 @@ verified = [
   # code sets are sets of the universe, `len` their count; `loader`: list
   # expansion is core's resolve_list, its offset maps in order and in range.
   "opentide-falco",
-  # `tide::span_map`, `tide::parts`: a scalar's map back to the source is well formed, inside
-  # the source the decoder read, and a remap stays inside it; a query keeps the escapes its
-  # bytes need; an assembled query's parts are disjoint and cover its text.
+  # `tide::parts`: an assembled query's parts are disjoint and cover its text.
   "opentide-analysis",
   # `platforms`: the registry's identifiers are unique and round-trip;
   # the platforms' windows and durations: total and saturating;
@@ -241,6 +244,7 @@ verified = [
 # it fails (out of scope), `pending = N` the issue that plans its proofs.
 # `cargo xtask verify-scope` fails for a crate in neither list (#4115).
 unverified = [
+  { crate = "opentide-ci-anchor", rule = 1, reason = "no code: a manifest whose dependencies turn on the features CI's test shards build with" },
   { crate = "opentide", rule = 1, reason = "the SDK facade: re-exports and thin wrappers over crates that carry the proofs, no logic of its own to specify" },
   { crate = "opentide-fuzz", rule = 2, reason = "the fuzz targets' generators and oracles: a flaw is a missed finding in testing, never a wrong answer for a user" },
   { crate = "opentide-fuzz-engine", rule = 4, reason = "LibAFL's core and SanitizerCoverage hooks: the logic is an outside fuzzing library and process control" },
@@ -642,7 +646,6 @@ baseline = [
   "crates/opentide-connectors/src/misp.rs",
   "crates/opentide-connectors/src/plugin.rs",
   "crates/opentide-connectors/src/plugin/host.rs",
-  "crates/opentide-connectors/src/progress.rs",
   "crates/opentide-connectors/src/proxy.rs",
   "crates/opentide-connectors/src/reply.rs",
   "crates/opentide-connectors/src/runtime.rs",
@@ -929,7 +932,6 @@ baseline = [
   "crates/opentide-workspace/src/sysdig_falco.rs",
   "crates/opentide-workspace/src/validate/annotate.rs",
   "crates/opentide-workspace/src/validate/backtest.rs",
-  "crates/opentide-workspace/src/validate/mod.rs",
   "crates/opentide-workspace/src/validate/modified.rs",
   "crates/opentide-workspace/src/validate/names.rs",
   "crates/opentide-workspace/src/validate/objects.rs",

@@ -213,8 +213,8 @@ jobs:
   # One issue for the whole tier: opened or commented on when something failed, closed by the
   # next run on development that passes. It never gates (nothing does here): it files. Only
   # development files: a Run workflow elsewhere prints the summary. Never on a pull request,
-  # whose jobs are its own check. The label is `platform-e2e`, not the nightly's
-  # `nightly-failure`: the nightly's `report` reads the newest open issue of that label as its own.
+  # whose jobs are its own check. The label is `platform-e2e`: `nightly-failure` is for the
+  # scheduled workflows' own issues (scripts/ci/run_report.py).
   report:
     name: Report
     needs: [plan, build, containers]
@@ -282,3 +282,9 @@ jobs:
             gh issue close "${issue}" --reason completed \
               --comment "$(printf 'The platform end-to-end tier on %s (%s) passed: %s\n' "${REF}" "${SHA:0:12}" "${RUN_URL}")"
           fi
+      - name: Fail when the tier did
+        # A target that left no report has no failed job of its own: the night's report reads this one.
+        if: steps.merge.outputs.failing == 'true'
+        run: |
+          echo "::error::the platform end-to-end tier failed: see the summary"
+          exit 1

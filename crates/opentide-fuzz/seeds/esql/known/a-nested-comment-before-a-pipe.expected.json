@@ -1,0 +1,30 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "FROM a /* x /* y */ z */ | LIMIT 1",
+    "diagnostics": [
+      {
+        "code": "esql_metadata_id",
+        "severity": "warning",
+        "range": "0:0-0:4",
+        "message": "non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)",
+        "suggestion": "METADATA _id, _version, _index"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:24 comment",
+      "0:25-0:26 operator.pipe",
+      "0:27-0:32 keyword",
+      "0:33-0:34 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

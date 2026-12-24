@@ -29,16 +29,18 @@ use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
 use crate::answer::Answer;
+use crate::backtest::elastic::is_max_alerts_warning;
 use crate::connector::{
     BoxFuture, LiveCheck, LiveValidator, Platform, Prober, QueryRunner, TenantContext,
     probe_verdict,
 };
 use crate::connector::{
-    DeployError, DeployEvent, DeployFailure, DeployOutcome as ConnectorOutcome, DeployRequest,
-    DeployWarning, Deployer, Operation,
+    Completeness, QueryColumn, QueryOutcome, QueryRequest, Row, TimeWindow, columns_of, flatten,
+    utc_z,
 };
 use crate::connector::{
-    QueryColumn, QueryOutcome, QueryRequest, Row, TimeWindow, columns_of, flatten, utc_z,
+    DeployError, DeployEvent, DeployFailure, DeployOutcome as ConnectorOutcome, DeployRequest,
+    DeployWarning, Deployer, Operation,
 };
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient, object_or_none, read_json};
@@ -50,9 +52,6 @@ pub const PLATFORM: &str = "elastic";
 
 /// The Kibana API version every call names.
 pub const API_VERSION: &str = "2023-10-31";
-
-/// `ElasticClient`'s timeout when the caller names none, in seconds.
-pub const DEFAULT_CLIENT_TIMEOUT: u64 = 30;
 
 /// Kibana caps the alerts one rule execution writes.
 pub const MAX_PREVIEW_ALERTS: usize = 1000;
@@ -2919,7 +2918,31 @@ fn body<T>(answer: &Answer, tenant: &str, what: &str) -> Result<T, ConnectorErro
 where
     T: DeserializeOwned + Default,
 {
+    if crate::error::refuses_credential(answer.status) {
+        let reason = answer
+            .read::<Refusal>()
+            .and_then(|refusal| refusal.reason(answer))
+            .unwrap_or_else(|| answer.text().chars().take(500).collect());
+        return Err(ConnectorError::authentication(
+            PLATFORM,
+            tenant,
+            Some(answer.status),
+            format!(
+                "Elastic refused the credential for the {what} query on {tenant} (HTTP {}): \
+                 {reason}",
+                answer.status
+            ),
+        ));
+    }
     let Some(read) = answer.read::<T>() else {
+        if answer.status == 200 {
+            return Err(crate::completeness::not_understood(
+                PLATFORM,
+                tenant,
+                format!("Elastic did not answer the {what} query on {tenant} with JSON"),
+                answer.not_json_detail(),
+            ));
+        }
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
@@ -2947,13 +2970,11 @@ where
     Ok(read)
 }
 
-/// What a search answer holds: its `hits`, and whether it `timed_out`.
+/// What a search answer holds: its `hits`.
 #[derive(Default, Deserialize)]
 struct SearchAnswer {
     #[serde(default, deserialize_with = "crate::reply::object")]
     hits: Hits,
-    #[serde(default)]
-    timed_out: Member,
 }
 
 /// The `hits` of a [`SearchAnswer`]: an EQL search's `events` and
@@ -2978,15 +2999,13 @@ struct Sequence {
 }
 
 /// What an ES|QL answer holds: its `columns` that are objects, the lists of
-/// `values` (anything else is no row), and whether it `is_partial`.
+/// `values` (anything else is no row).
 #[derive(Default, Deserialize)]
 struct EsqlAnswer {
     #[serde(default, deserialize_with = "lenient")]
     columns: Vec<Lenient<Option<Obj<EsqlColumn>>>>,
     #[serde(default, deserialize_with = "lenient")]
     values: Vec<Lenient<Option<Vec<Json>>>>,
-    #[serde(default)]
-    is_partial: Member,
 }
 
 /// One column of an ES|QL answer.
@@ -3056,6 +3075,17 @@ fn total(hits: &Hits) -> i64 {
         Some(Json::Int(value)) => *value,
         _ => 0,
     }
+}
+
+/// The answer of a search, which holds the list *member*.
+fn searched(
+    answer: &Answer,
+    tenant: &str,
+    member: &str,
+    row: fn(&serde_json::Value) -> bool,
+) -> Result<serde_json::Value, ConnectorError> {
+    crate::completeness::listing(&answer.body, member, row)
+        .ok_or_else(|| crate::completeness::unanswered(PLATFORM, tenant, "Elastic"))
 }
 
 /// What Elasticsearch answers to a call that names a missing index: an
@@ -3212,15 +3242,18 @@ async fn esql(
             false,
         )
         .await?;
+    // `body` first: a refusal keeps the vendor's reason.
     let body: EsqlAnswer = body(&answer, tenant, "ES|QL")?;
+    let said = searched(&answer, tenant, "/values", serde_json::Value::is_array)?;
     let (columns, rows) = esql_answer(&body);
     let truncated = rows.len() > request.limit;
+    let mut warnings = Vec::new();
     Ok(QueryOutcome {
         columns,
         rows: objects(&rows, request.limit),
         truncated,
-        partial: body.is_partial.get().is_some_and(Json::is_true),
-        warnings: Vec::new(),
+        completeness: crate::completeness::elastic(&said).warn(&mut warnings),
+        warnings,
         vendor_query_id: None,
         sent: (sent != request.text.trim()).then_some(sent),
         language: Some("esql".into()),
@@ -3249,15 +3282,30 @@ async fn eql(
             false,
         )
         .await?;
-    let SearchAnswer { hits, timed_out } = body(&answer, tenant, "EQL")?;
+    let SearchAnswer { hits } = body(&answer, tenant, "EQL")?;
+    let said = searched(
+        &answer,
+        tenant,
+        "/hits/events",
+        serde_json::Value::is_object,
+    )
+    .or_else(|_| {
+        searched(
+            &answer,
+            tenant,
+            "/hits/sequences",
+            serde_json::Value::is_object,
+        )
+    })?;
     let rows = eql_rows(&hits);
+    let mut warnings = Vec::new();
     let kept = objects(&rows, request.limit);
     Ok(QueryOutcome {
         columns: columns_of(&kept),
         truncated: rows.len() > request.limit || exceeds(total(&hits), request.limit),
         rows: kept,
-        partial: timed_out.get().is_some_and(Json::is_true),
-        warnings: Vec::new(),
+        completeness: crate::completeness::elastic(&said).warn(&mut warnings),
+        warnings,
         vendor_query_id: None,
         sent: None,
         language: Some("eql".into()),
@@ -3320,15 +3368,17 @@ async fn lucene(
             false,
         )
         .await?;
-    let SearchAnswer { hits, timed_out } = body(&answer, tenant, "Lucene")?;
+    let SearchAnswer { hits } = body(&answer, tenant, "Lucene")?;
+    let said = searched(&answer, tenant, "/hits/hits", serde_json::Value::is_object)?;
     let rows = hit_rows(&hits);
+    let mut warnings = Vec::new();
     let kept = objects(&rows, request.limit);
     Ok(QueryOutcome {
         columns: columns_of(&kept),
         truncated: rows.len() > request.limit || exceeds(total(&hits), request.limit),
         rows: kept,
-        partial: timed_out.get().is_some_and(Json::is_true),
-        warnings: Vec::new(),
+        completeness: crate::completeness::elastic(&said).warn(&mut warnings),
+        warnings,
         vendor_query_id: None,
         sent: None,
         language: Some("lucene".into()),
@@ -3406,6 +3456,35 @@ fn preview_rows(raised: &Hits) -> Vec<Json> {
         .collect()
 }
 
+/// Whether a preview's alerts, searched as *searched*, may miss matches, and
+/// whether Kibana stopped it at the alert cap, which is `truncated`. Any other
+/// warning in its log makes the answer partial, as the backtest refuses it.
+fn preview_completeness(preview: &Preview, searched: Completeness) -> (Completeness, bool) {
+    let (capped, other): (Vec<String>, Vec<String>) = preview
+        .logs()
+        .flat_map(PreviewLog::warnings)
+        .partition(|said| is_max_alerts_warning(said));
+    let mut why = Vec::new();
+    if preview.is_aborted() {
+        why.push("Kibana aborted the preview before it finished".to_owned());
+    }
+    if !other.is_empty() {
+        why.push(format!(
+            "the rule preview reported warnings: {}",
+            other.join("; ")
+        ));
+    }
+    let completeness = if why.is_empty() {
+        searched
+    } else {
+        if let Completeness::Partial(said) = searched {
+            why.push(said);
+        }
+        Completeness::Partial(why.join("; "))
+    };
+    (completeness, !capped.is_empty())
+}
+
 async fn kuery_preview(
     client: &Client,
     cx: TenantContext<'_>,
@@ -3437,10 +3516,9 @@ async fn kuery_preview(
         ));
     }
     if preview_id.is_empty() {
-        return Err(ConnectorError::refused(
+        return Err(crate::completeness::not_understood(
             PLATFORM,
             tenant,
-            Some(answer.status),
             format!("Kibana returned no preview id on {tenant}"),
             None,
         ));
@@ -3479,10 +3557,12 @@ async fn kuery_preview(
     // that points at another cluster never holds the index: it reads as 0 rows
     // too.
     let alerts_index = format!(".preview.alerts-security.alerts-{}", client.space);
-    let raised = if is_index_not_found(&found, &alerts_index) {
-        Hits::default()
+    let (raised, completeness) = if is_index_not_found(&found, &alerts_index) {
+        (Hits::default(), Completeness::Complete)
     } else {
-        body::<SearchAnswer>(&found, tenant, "preview alerts")?.hits
+        let hits = body::<SearchAnswer>(&found, tenant, "preview alerts")?.hits;
+        let said = searched(&found, tenant, "/hits/hits", serde_json::Value::is_object)?;
+        (hits, crate::completeness::elastic(&said))
     };
     let rows = preview_rows(&raised);
     let mut warnings = vec![
@@ -3494,16 +3574,16 @@ async fn kuery_preview(
             "a preview raises at most {MAX_PREVIEW_ALERTS} alerts"
         ));
     }
-    let aborted = preview.is_aborted.get().is_some_and(Json::is_true);
-    if aborted {
-        warnings.push("Kibana aborted the preview before it finished".into());
-    }
+    let (completeness, capped) = preview_completeness(&preview, completeness);
+    let completeness = completeness.warn(&mut warnings);
     let kept = objects(&rows, request.limit);
     Ok(QueryOutcome {
         columns: columns_of(&kept),
-        truncated: rows.len() > request.limit || (rows.len() >= alerts && alerts <= request.limit),
+        truncated: capped
+            || rows.len() > request.limit
+            || (rows.len() >= alerts && alerts <= request.limit),
         rows: kept,
-        partial: aborted,
+        completeness,
         warnings,
         vendor_query_id: Some(preview_id),
         sent: None,
@@ -4570,9 +4650,14 @@ mod tests {
         answer.status = status;
         match body::<Object>(&answer, "t", "ES|QL") {
             Ok(body) => Ok(Json::Object(body).to_compact()),
-            Err(ConnectorError::Refused {
-                message, detail, ..
-            }) => Err(format!("{message} | {}", detail.unwrap_or_default())),
+            Err(
+                ConnectorError::Refused {
+                    message, detail, ..
+                }
+                | ConnectorError::Inconclusive {
+                    message, detail, ..
+                },
+            ) => Err(format!("{message} | {}", detail.unwrap_or_default())),
             Err(other) => panic!("{other:?}"),
         }
     }

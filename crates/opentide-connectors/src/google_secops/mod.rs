@@ -44,8 +44,8 @@ use crate::{Environment, TenantLabel};
 
 use self::auth::{Authorizer, Clock};
 use self::client::{Client, Failure};
-use crate::deploy::adopt::{Listing, Sent, Target, looks_up_gone};
-use crate::deploy::listing::Listings;
+use crate::deploy::adopt::{Sent, Target, looks_up_gone};
+use crate::deploy::listing::{Listings, Shown, shown};
 
 /// The platform's identifier.
 pub const PLATFORM: &str = "google_secops";
@@ -212,6 +212,14 @@ pub async fn check_rule(
     let outcome = match client.verify(&assembled.text).await {
         Ok(outcome) => outcome,
         Err(Failure::Tenant(error)) => return Err(error.into()),
+        // A 2xx the client could not read is not the check's verdict.
+        Err(Failure::Api(error)) if error.http_status < 300 => {
+            return Err(crate::completeness::unanswered(
+                PLATFORM,
+                client.tenant(),
+                "Google SecOps",
+            ));
+        }
         Err(Failure::Api(error)) => {
             let status = if error.status.is_empty() {
                 error.http_status.to_string()
@@ -227,6 +235,14 @@ pub async fn check_rule(
             });
         }
     };
+    // Neither success nor a diagnostic: not `verifyRuleText`'s answer.
+    if !outcome.success && outcome.errors.is_empty() && outcome.warnings.is_empty() {
+        return Err(crate::completeness::unanswered(
+            PLATFORM,
+            client.tenant(),
+            "Google SecOps",
+        ));
+    }
     let mut errors: Vec<String> = outcome
         .errors
         .iter()
@@ -319,6 +335,13 @@ impl QueryRunner for GoogleSecops {
             match client.udm_search(&search::params(request)).await {
                 Ok(answer) => Ok(answer.into_outcome(request.limit)),
                 Err(Failure::Tenant(error)) => Err(error.into()),
+                Err(Failure::Api(error)) if error.http_status < 300 => {
+                    Err(crate::completeness::unanswered(
+                        PLATFORM,
+                        &cx.tenant.label.tenant,
+                        "Google SecOps",
+                    ))
+                }
                 Err(Failure::Api(error)) => {
                     let status = if error.status.is_empty() {
                         format!("HTTP {}", error.http_status)
@@ -561,7 +584,7 @@ impl Deployer for GoogleSecops {
                 }
             };
             let kept = (&self.marked, tenant);
-            let lookup = deploy::Lookup::of(&self.marked, tenant, &uuid, &request.bound_elsewhere);
+            let lookup = lookup(&self.marked, tenant, &uuid, request);
             let located = |failure: DeployFailure| {
                 failure
                     .with_field("platform", PLATFORM)
@@ -571,8 +594,7 @@ impl Deployer for GoogleSecops {
                 let (lookup, authorizer, instance) = (&lookup, &authorizer, &instance);
                 async move {
                     let Some(lookup) = lookup else {
-                        return unmarked(request)
-                            .map_err(|failure| DeployError::rule(located(failure)));
+                        return Err(DeployError::rule(located(unmarked(request))));
                     };
                     let client =
                         Client::new(cx, authorizer, &instance.endpoint, &instance.resource);
@@ -680,15 +702,15 @@ impl GoogleSecops {
                 Err(Failure::Tenant(error)) => return Err(tenant_failure(error)),
                 Err(Failure::Api(error)) if deploy::rule_not_found(&error) => {
                     return match listed(&client, id).await? {
-                        Ok(false) => {
+                        Shown::Gone => {
                             self.marked.forget(tenant, id);
                             Ok(Retired::Gone)
                         }
-                        Ok(true) => Err(unread(format!(
+                        Shown::Listed => Err(unread(format!(
                             "{}; the instance still lists the rule",
                             error.short()
                         ))),
-                        Err(shown) => Err(unread(format!("{}; {shown}", error.short()))),
+                        Shown::Unread(shown) => Err(unread(format!("{}; {shown}", error.short()))),
                     };
                 }
                 Err(Failure::Api(error)) => return Err(unread(error.short())),
@@ -742,14 +764,14 @@ async fn delete_staged(
         Err(Failure::Tenant(error)) => return Err(tenant_failure(error)),
         Err(Failure::Api(error)) if deploy::rule_not_found(&error) => {
             match listed(client, id).await? {
-                Ok(false) => Retired::Gone,
-                Ok(true) => {
+                Shown::Gone => Retired::Gone,
+                Shown::Listed => {
                     return Err(failed(format!(
                         "{}; the instance still lists the rule",
                         error.short()
                     )));
                 }
-                Err(shown) => {
+                Shown::Unread(shown) => {
                     return Err(failed(format!("{}; {shown}", error.short())));
                 }
             }
@@ -782,21 +804,22 @@ async fn delete_staged(
     })
 }
 
-/// Whether the instance's rule list names the rule *id*
-/// ([`Client::rule_listed`]): `Ok(Err)` says why the list could not tell.
+/// What the instance's rule list shows of the rule *id*
+/// ([`Client::rule_listed`]); [`Shown::Unread`] says why it could not tell.
 ///
 /// # Errors
 ///
 /// The tenant's failure, as a deploy has it.
-async fn listed(client: &Client<'_>, id: &str) -> Result<Result<bool, String>, DeployError> {
-    match client.rule_listed(id).await {
-        Ok(listed) => Ok(Ok(listed)),
-        Err(Failure::Tenant(error)) => Err(tenant_failure(error)),
-        Err(Failure::Api(error)) => Ok(Err(format!(
+async fn listed(client: &Client<'_>, id: &str) -> Result<Shown<String>, DeployError> {
+    Ok(match shown(client.rule_listed(id).await) {
+        Shown::Gone => Shown::Gone,
+        Shown::Listed => Shown::Listed,
+        Shown::Unread(Failure::Tenant(error)) => return Err(tenant_failure(error)),
+        Shown::Unread(Failure::Api(error)) => Shown::Unread(format!(
             "listing the instance's rules to confirm it gone failed ({})",
             error.short()
-        ))),
-    }
+        )),
+    })
 }
 
 impl GoogleSecops {
@@ -955,20 +978,39 @@ fn unread(message: String, located: impl Fn(DeployFailure) -> DeployFailure) -> 
     )))
 }
 
-/// The listing of a request whose UUID names no marker: an adoption must
-/// be looked up, so it fails `google_secops_rule_lookup_failed` and nothing
-/// is written; any other request has nothing to find.
-fn unmarked(request: &DeployRequest) -> Result<Listing, DeployFailure> {
-    if request.adopt {
-        return Err(DeployFailure::new(
-            deploy::RULE_LOOKUP_FAILED,
-            format!(
-                "{:?} is not a UUID, so no marker can name it",
-                request.rule_id
-            ),
-        ));
-    }
-    Ok(Listing::Complete(Vec::new()))
+/// *request*'s lookup by the marker *uuid*, `None` when it is not one a
+/// lookup can answer ([`unmarked`]). A recorded rule's marker that is not a
+/// UUID names no rule, but the listing still says whether the recorded id is
+/// gone.
+fn lookup<'s>(
+    marked: &'s Listings<Vec<Marked>>,
+    tenant: &'s str,
+    uuid: &'s str,
+    request: &'s DeployRequest,
+) -> Option<deploy::Lookup<'s>> {
+    let bound = &request.bound_elsewhere;
+    deploy::Lookup::of(marked, tenant, uuid, bound).or_else(|| {
+        (!request.adopt && request.uuid.is_some()).then_some(deploy::Lookup {
+            marked,
+            tenant,
+            uuid,
+            bound,
+        })
+    })
+}
+
+/// Why a request whose UUID names no marker is not looked up: an adoption is
+/// decided by its marker alone, so it fails `google_secops_rule_lookup_failed` and
+/// nothing is written. Never an empty listing, which would say the tenant was
+/// read (a recorded rule answered not found is looked for by its id instead).
+fn unmarked(request: &DeployRequest) -> DeployFailure {
+    DeployFailure::new(
+        deploy::RULE_LOOKUP_FAILED,
+        format!(
+            "{:?} is not a UUID, so no marker can name it",
+            request.rule_id
+        ),
+    )
 }
 
 /// *sent*, the create of a recorded rule found gone: it leads with the

@@ -27,6 +27,7 @@ pub(crate) mod names;
 pub mod objects;
 pub mod scope;
 pub mod states;
+mod verdict;
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -48,8 +49,10 @@ use crate::workspace::Workspace;
 use names::NameGroups;
 use objects::{Graph, ObjectChecks, Subject};
 pub use scope::{Scope, Selection};
+use vstd::prelude::*;
 
 /// One check `validate` can run (`ValidateCheck`).
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Check {
@@ -660,6 +663,8 @@ pub struct Stats {
 }
 
 /// The report: `validate --json`'s `report`.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct Report {
@@ -770,10 +775,7 @@ impl Validation {
     /// The process exit code: 1 when the run fails, 2 when it refused an
     /// option, as the command line's usage error.
     pub fn exit_code(&self) -> i32 {
-        if self.refused.is_some() {
-            return 2;
-        }
-        i32::from(self.failed)
+        verdict::exit_code(self.refused.as_ref(), self.failed)
     }
 
     /// A run that checked nothing: `refusal` says why.
@@ -1996,7 +1998,14 @@ fn check_queries(
     // an engine *error* replaces the model's: with --queries warn the
     // model's error stays, so validate fails the rule as deploy would,
     // and the engine's warning for the same code is dropped instead.
-    *issues = without_engine_reported_yara(std::mem::take(issues), &found.errors);
+    let reported = found.errors.iter().map(|error| {
+        (
+            error.file_path.as_deref(),
+            error.field_path.as_slice(),
+            error.code.as_str(),
+        )
+    });
+    *issues = without_engine_reported_yara(std::mem::take(issues), reported);
     let modelled = model_yara_codes(issues);
     issues.extend(
         found
@@ -2006,7 +2015,7 @@ fn check_queries(
     );
     warnings.extend(found.warnings.into_iter().filter(|issue| {
         !rejected.contains(&query_place(issue))
-            && !modelled.contains(&yara_place(issue, &issue.code))
+            && !modelled.contains(&model_place(issue, &issue.code))
     }));
     Some(found.queries)
 }
@@ -2878,21 +2887,18 @@ fn validation(
     fs: &dyn FileSystem,
     report: Report,
 ) -> Validation {
-    let check_list: Vec<(Check, &'static str)> = match options.check {
+    let run: Vec<Check> = match options.check {
         Some(check) => vec![check],
         None => Check::DEFAULT
             .into_iter()
             .filter(|check| checks.contains(check))
             .collect(),
-    }
-    .into_iter()
-    .map(|check| (check, status(&report, check)))
-    .collect();
-    let warned = report
-        .warnings
-        .iter()
-        .any(|warning| !STRICT_EXEMPT_WARNINGS.contains(&warning.code.as_str()));
-    let failed = !report.ok || (options.strict && warned);
+    };
+    let verdict::Verdict {
+        failed,
+        warned,
+        checks: check_list,
+    } = verdict::verdict(&report, &run, options.strict, seen, counts);
     let files_with = |severity: Severity| {
         report
             .issues
@@ -3100,9 +3106,18 @@ fn model_codes(issue: &Diagnostic) -> Vec<&str> {
 }
 
 /// `(file, configurations block, code)`: where a YARA code is about.
-fn yara_place(issue: &Diagnostic, code: &str) -> (Option<PathBuf>, Vec<String>, String) {
-    let block = issue.field_path.iter().take(2).cloned().collect();
-    (issue.file_path.clone(), block, code.to_owned())
+fn yara_place(
+    file: Option<&Path>,
+    field_path: &[String],
+    code: &str,
+) -> (Option<PathBuf>, Vec<String>, String) {
+    let block = field_path.iter().take(2).cloned().collect();
+    (file.map(Path::to_path_buf), block, code.to_owned())
+}
+
+/// [`yara_place`] of a model finding's `code`.
+fn model_place(issue: &Diagnostic, code: &str) -> (Option<PathBuf>, Vec<String>, String) {
+    yara_place(issue.file_path.as_deref(), &issue.field_path, code)
 }
 
 /// The `yara_*` codes the model reports, each at its block (`_model_yara_codes`).
@@ -3113,7 +3128,7 @@ fn model_yara_codes(issues: &[Diagnostic]) -> BTreeSet<(Option<PathBuf>, Vec<Str
             model_codes(issue)
                 .into_iter()
                 .filter(|code| is_yara_code(code))
-                .map(|code| yara_place(issue, code))
+                .map(|code| model_place(issue, code))
         })
         .collect()
 }
@@ -3124,13 +3139,20 @@ fn model_yara_codes(issues: &[Diagnostic]) -> BTreeSet<(Option<PathBuf>, Vec<Str
 /// paths without the engine keep them; the engine reports the same code at
 /// its line and column. A finding on a `configurations` block is dropped when
 /// every code it carries is a `yara_*` code the engine reported as an error
-/// (`engine`) in that block of that file. A `harfanglab_*` constraint code
-/// keeps it.
-fn without_engine_reported_yara(issues: Vec<Diagnostic>, engine: &[Diagnostic]) -> Vec<Diagnostic> {
-    let reported: BTreeSet<_> = engine
-        .iter()
-        .filter(|item| is_yara_code(&item.code))
-        .map(|item| yara_place(item, &item.code))
+/// (`engine_errors`: each one's file, field path and code) in that block of
+/// that file. A `harfanglab_*` constraint code keeps it.
+///
+/// The one rule for `validate` and the language server, whose engine errors
+/// are its own analysis of the file (#4772).
+#[must_use]
+pub fn without_engine_reported_yara<'a>(
+    issues: Vec<Diagnostic>,
+    engine_errors: impl IntoIterator<Item = (Option<&'a Path>, &'a [String], &'a str)>,
+) -> Vec<Diagnostic> {
+    let reported: BTreeSet<_> = engine_errors
+        .into_iter()
+        .filter(|(_, _, code)| is_yara_code(code))
+        .map(|(file, field_path, code)| yara_place(file, field_path, code))
         .collect();
     if reported.is_empty() {
         return issues;
@@ -3142,7 +3164,7 @@ fn without_engine_reported_yara(issues: Vec<Diagnostic>, engine: &[Diagnostic]) 
             codes.is_empty()
                 || !codes
                     .iter()
-                    .all(|code| is_yara_code(code) && reported.contains(&yara_place(issue, code)))
+                    .all(|code| is_yara_code(code) && reported.contains(&model_place(issue, code)))
         })
         .collect()
 }
@@ -3289,39 +3311,27 @@ fn file_not_found(target: &str) -> Diagnostic {
     .with("object_types", Vec::<String>::new())
 }
 
-/// Whether a check's own findings fail it (`_status_for_check`).
-fn status(report: &Report, check: Check) -> &'static str {
-    let failed = match check {
-        Check::Configuration => report.issues.iter().any(|issue| {
-            issue.object_type == "configuration" || issue.code == DRIFT_POLICY_INVALID
-        }),
-        Check::Queries => report.issues.iter().any(|issue| {
-            issue.context.get("source").and_then(ContextValue::as_str) == Some("engine")
-                || check.issue_codes().contains(&issue.code.as_str())
-        }),
-        _ => {
-            let codes = check.issue_codes();
-            report.issues.iter().any(|issue| {
-                (codes.contains(&issue.code.as_str()) && issue.object_type != "configuration")
-                    || (check == Check::Schema && is_model_constraint(issue))
-                    || (matches!(check, Check::UuidFormat | Check::Schema)
-                        && matches!(issue.code.as_str(), "scope_no_match" | "file_not_found"))
-            })
-        }
-    };
-    if failed { "failed" } else { "passed" }
+/// Whether `--strict` counts *warning*.
+fn counts(warning: &Diagnostic) -> bool {
+    !STRICT_EXEMPT_WARNINGS.contains(&warning.code.as_str())
 }
 
-/// Whether `issue` is a platform block's model finding under its own
-/// constraint code (`microsoft_defender_severity`, `graylog_schedule`, ...):
-/// the `schema` check runs the models, so it fails on one. The codes are the
-/// models' own ([`opentide_schema::objects::platform::constraint_codes`]),
-/// and a finding of the query engine (`source: engine`) under the same code
-/// stays the `queries` check's.
-fn is_model_constraint(issue: &Diagnostic) -> bool {
-    issue.object_type != "configuration"
-        && issue.context.get("source").and_then(ContextValue::as_str) != Some("engine")
-        && opentide_schema::objects::platform::constraint_codes().any(|code| code == issue.code)
+/// What the verdict reads of an error finding (`_status_for_check`), which
+/// decides whose check it fails ([`verdict::verdict`]). The constraint codes
+/// (`microsoft_defender_severity`, `graylog_schedule`, ...) are the platform
+/// models' own ([`opentide_schema::objects::platform::constraint_codes`]):
+/// the `schema` check runs the models, so it fails on one.
+fn seen(issue: &Diagnostic) -> verdict::Seen {
+    let code = issue.code.as_str();
+    verdict::Seen {
+        listed: Check::ALL.map(|check| check.issue_codes().contains(&code)),
+        // The drift policy's findings name no object type.
+        configuration: issue.object_type == "configuration" || code == DRIFT_POLICY_INVALID,
+        engine: issue.context.get("source").and_then(ContextValue::as_str) == Some("engine"),
+        constraint: opentide_schema::objects::platform::constraint_codes()
+            .any(|constraint| constraint == code),
+        scope: matches!(code, "scope_no_match" | "file_not_found"),
+    }
 }
 
 /// The `deployment_state_*` findings on the shards under
@@ -4448,17 +4458,27 @@ mod tests {
     /// `configuration` check's.
     #[test]
     fn a_constraint_code_is_the_schema_checks_on_a_model_finding_only() {
+        let model_constraint = |issue: &Diagnostic| verdict::model_constraint(&seen(issue));
         let model = Diagnostic::error("microsoft_defender_severity", "m").object("u", "rule");
-        assert!(is_model_constraint(&model));
+        assert!(model_constraint(&model));
         let engine = model.clone().with("source", "engine");
-        assert!(!is_model_constraint(&engine));
+        assert!(!model_constraint(&engine));
         let configuration =
             Diagnostic::error("microsoft_defender_severity", "m").object("", "configuration");
-        assert!(!is_model_constraint(&configuration));
-        assert!(!is_model_constraint(&Diagnostic::error(
+        assert!(!model_constraint(&configuration));
+        assert!(!model_constraint(&Diagnostic::error(
             "kql_parse_error",
             "m"
         )));
+    }
+
+    /// The verdict reads a code at its check's place in [`Check::ALL`].
+    #[test]
+    fn each_check_is_at_its_place() {
+        assert_eq!(
+            Check::ALL.map(verdict::place),
+            std::array::from_fn(|index| index)
+        );
     }
 
     #[test]
@@ -4507,7 +4527,7 @@ mod tests {
             &["configurations", "harfanglab", "yara_signature"],
         );
         assert_eq!(
-            yara_place(&issue, "yara_include"),
+            model_place(&issue, "yara_include"),
             (
                 Some(PathBuf::from("/ws/objects/rules/a.yaml")),
                 vec!["configurations".to_owned(), "harfanglab".to_owned()],
@@ -4516,7 +4536,7 @@ mod tests {
         );
         let unfiled = Diagnostic::error("yara_include", "m").at(["configurations"]);
         assert_eq!(
-            yara_place(&unfiled, "yara_x"),
+            model_place(&unfiled, "yara_x"),
             (None, vec!["configurations".to_owned()], "yara_x".to_owned())
         );
     }
@@ -4557,6 +4577,16 @@ mod tests {
         assert!(model_yara_codes(&[]).is_empty());
     }
 
+    fn keys(engine: &[Diagnostic]) -> impl Iterator<Item = (Option<&Path>, &[String], &str)> {
+        engine.iter().map(|error| {
+            (
+                error.file_path.as_deref(),
+                error.field_path.as_slice(),
+                error.code.as_str(),
+            )
+        })
+    }
+
     /// #1614: a model finding is dropped only when every code it carries is
     /// a YARA code the engine reported in that block of that file.
     #[test]
@@ -4573,7 +4603,7 @@ mod tests {
             yara_finding("kql_syntax", "/a.yaml", &block),
         ];
         let kept = |issues: Vec<Diagnostic>, engine: &[Diagnostic]| -> Vec<Vec<String>> {
-            without_engine_reported_yara(issues, engine)
+            without_engine_reported_yara(issues, keys(engine))
                 .into_iter()
                 .map(|issue| issue.codes)
                 .collect()
@@ -4616,7 +4646,7 @@ mod tests {
         // engine reported: the engine's own code is not a model code.
         let constraint = yara_finding("harfanglab_sigma_level", "/a.yaml", &block);
         assert_eq!(
-            without_engine_reported_yara(vec![constraint], &engine).len(),
+            without_engine_reported_yara(vec![constraint], keys(&engine)).len(),
             1
         );
     }

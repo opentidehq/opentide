@@ -20,6 +20,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from tests.gate import require
 from tests.test_cli.e2e.helpers import EVERY_RULE
 
 pytestmark = pytest.mark.cli_e2e
@@ -51,8 +52,8 @@ def test_pip_installed_wheel_validate_generate_and_skills(
     tmp_path: Path, tide_corpus_repo: Path, wheel_cache: Path
 ) -> None:
     uv = shutil.which("uv")
-    if uv is None:
-        pytest.skip("uv is required to build and install the wheel")
+    require(uv, "uv", jobs=("ci.yml:python", "coverage.yml:rust"))
+    assert uv
 
     dist = tmp_path / "dist"
     env_dir = tmp_path / "wheel-venv"
@@ -299,8 +300,8 @@ def test_bare_wheel_mcp_start_answers_a_stdio_initialize(
     bare install still serves.
     """
     uv = shutil.which("uv")
-    if uv is None:
-        pytest.skip("uv is required to build and install the wheel")
+    require(uv, "uv", jobs=("ci.yml:python", "coverage.yml:rust"))
+    assert uv
 
     wheel = _build_wheel(uv, tmp_path / "dist", wheel_cache)
     env_dir = tmp_path / "bare-venv"
@@ -345,8 +346,8 @@ def test_wheel_installed_with_a_retired_extra_still_answers_a_stdio_initialize(
     working without a change.
     """
     uv = shutil.which("uv")
-    if uv is None:
-        pytest.skip("uv is required to build and install the wheel")
+    require(uv, "uv", jobs=("ci.yml:python", "coverage.yml:rust"))
+    assert uv
 
     wheel = _build_wheel(uv, tmp_path / "dist", wheel_cache)
     env_dir = tmp_path / "mcp-venv"
@@ -409,8 +410,8 @@ def test_bare_wheel_has_only_the_plugins_extra_and_no_vendor_sdks(
     pydantic included, are installed (UC-6.2, #1180).
     """
     uv = shutil.which("uv")
-    if uv is None:
-        pytest.skip("uv is required to build and install the wheel")
+    require(uv, "uv", jobs=("ci.yml:python", "coverage.yml:rust"))
+    assert uv
 
     wheel = _build_wheel(uv, tmp_path / "dist", wheel_cache)
     python = _install(uv, tmp_path / "sdk-venv", str(wheel))
@@ -433,8 +434,8 @@ def test_bare_wheel_has_only_the_plugins_extra_and_no_vendor_sdks(
 def test_bare_wheel_installs_the_engine_with_no_extra(tmp_path: Path, wheel_cache: Path) -> None:
     """``pip install opentide`` brings the analysis engine: offline queries and the LSP (#332)."""
     uv = shutil.which("uv")
-    if uv is None:
-        pytest.skip("uv is required to build and install the wheel")
+    require(uv, "uv", jobs=("ci.yml:python", "coverage.yml:rust"))
+    assert uv
 
     wheel = _build_wheel(uv, tmp_path / "dist", wheel_cache)
     # One wheel carries the engine, for every CPython from 3.11 on.
@@ -516,7 +517,7 @@ def test_concurrent_wheel_builds_share_one_build(
 def test_a_wheelhouse_wheel_is_used_without_building(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """CI builds opentide's wheel once (the gate's `build` job): the tests install that one."""
+    """CI builds opentide's wheel once (the gate's `native` job): the tests install that one."""
 
     def no_build(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         raise AssertionError(f"built a wheel: {cmd}")

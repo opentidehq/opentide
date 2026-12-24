@@ -21,7 +21,6 @@ import { cpus, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
-import { Worker } from 'node:worker_threads';
 
 const argv = process.argv.slice(2);
 const sep = argv.indexOf('--');
@@ -29,8 +28,7 @@ const opts = { runs: 10, warm: 10, pause: 0, wspull: 'auto', diag: 'pull', watch
 const flags = sep < 0 ? argv : argv.slice(0, sep);
 for (let i = 0; i < flags.length; i += 2) opts[flags[i].replace(/^--/, '')] = flags[i + 1];
 const command = sep < 0 ? [] : argv.slice(sep + 1);
-const worker = opts.worker; // a worker_threads transport (the browser engine's node build), instead of a process
-if (!opts.workspace || (command.length === 0 && !worker)) {
+if (!opts.workspace || command.length === 0) {
   console.error('usage: lsp-bench.mjs --workspace DIR [--runs N --warm N --label L --out FILE --diag pull|push --watch on|off --doc REL] -- cmd args...');
   process.exit(2);
 }
@@ -77,8 +75,7 @@ function capabilities() {
 }
 
 // ---------------------------------------------------------------------------
-// Transports: a child process speaking Content-Length frames, or a worker_threads Worker with one
-// message per JSON-RPC message (what the extension's engine tier does).
+// The transport: a child process speaking Content-Length frames.
 
 function frameReader(onMessage) {
   let buf = Buffer.alloc(0);
@@ -117,42 +114,6 @@ function startProcess(onMessage) {
     stderr: () => Buffer.concat(stderr).toString('utf8'),
     pids: () => processTree(child.pid),
   };
-}
-
-function startWorker(onMessage) {
-  // The engine's worker (scripts/perf/engine-worker.mjs): JSON text per message, as the extension posts it.
-  const w = new Worker(resolve(worker), { workerData: { module: opts.module, glue: opts.glue } });
-  w.on('message', (m) => {
-    const text = typeof m === 'string' ? m : JSON.stringify(m);
-    onMessage(JSON.parse(text), Buffer.byteLength(text));
-  });
-  w.on('error', (e) => { console.error('worker error', e); });
-  return {
-    pid: process.pid,
-    send(msg) { w.postMessage(JSON.stringify(msg)); },
-    kill() { w.terminate(); },
-    exited: new Promise((r) => w.on('exit', r)),
-    stderr: () => '',
-    pids: () => [process.pid],
-  };
-}
-
-// A host with no filesystem is given the workspace on `initialize` (the extension's feed:
-// src/engine/feed.ts): the object files under objects/ and visibility.toml.
-function suppliedWorkspace() {
-  const documents = [];
-  const walk = (dir) => {
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      const p = join(dir, e.name);
-      if (e.isDirectory()) walk(p);
-      else if (/\.ya?ml$/i.test(e.name)) documents.push({ uri: pathToFileURL(p).href, text: readFileSync(p, 'utf8') });
-    }
-  };
-  walk(join(workspace, 'objects'));
-  documents.sort((a, b) => (a.uri < b.uri ? -1 : 1));
-  let visibility;
-  try { visibility = readFileSync(join(workspace, '.opentide/configurations/visibility.toml'), 'utf8'); } catch { /* none */ }
-  return { documents, ...(visibility !== undefined ? { visibility } : {}) };
 }
 
 function processTree(root) {
@@ -267,7 +228,7 @@ async function oneRun(runIndex) {
       server.send({ jsonrpc: '2.0', id: msg.id, result });
     }
   };
-  const server = worker ? startWorker(handle) : startProcess(handle);
+  const server = startProcess(handle);
   const request = (method, params) => {
     const id = nextId++;
     const t0 = performance.now();
@@ -288,7 +249,6 @@ async function oneRun(runIndex) {
     rootUri,
     workspaceFolders: [{ uri: rootUri, name: 'ws' }],
     capabilities: capabilities(),
-    initializationOptions: worker ? { workspace: suppliedWorkspace() } : undefined,
   });
   // What the server does decides how its diagnostics are read: a client that pulls gets pull
   // diagnostics only from a server that advertises them, else the server pushes.
@@ -461,7 +421,7 @@ for (const name of Object.keys(ok[0]?.scenarios ?? {})) {
 
 const report = {
   label: opts.label,
-  command: worker ? [`worker:${worker}`, ...command] : command,
+  command,
   workspace,
   doc: opts.doc,
   diag: opts.diag,

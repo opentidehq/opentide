@@ -33,16 +33,16 @@ use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
-    BoxFuture, CodedError, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
-    DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryColumn,
-    QueryOutcome, QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext,
-    TenantState,
+    BoxFuture, CodedError, Completeness, DeployError, DeployEvent, DeployFailure, DeployOutcome,
+    DeployRequest, DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober,
+    QueryColumn, QueryOutcome, QueryRequest, QueryRunner, Retired, Row, StagedDelete,
+    TenantContext, TenantState,
 };
 use crate::deploy::adopt::{Listing, Sent, Target, looks_up_gone};
 use crate::deploy::listing::{ListedRule, Listings};
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
-use crate::reply::{Lenient, Member, Obj, lenient, object};
+use crate::reply::{Lenient, Member, Obj, OtherType, lenient, object, text_or_none};
 use crate::retry::RetryPolicy;
 
 /// The platform's identifier.
@@ -705,12 +705,14 @@ impl<'a> Client<'a> {
             Err(error) => return Ok(Err(error)),
         };
         Ok(match Self::json(&answer, &method, VALIDATE_PATH) {
-            Ok(payload @ Json::Object(_)) => Ok(Verdict::from_json(&payload)),
+            Ok(payload) if payload.get("status").and_then(Json::as_str).is_some() => {
+                Ok(Verdict::from_json(&payload))
+            }
             Ok(_) => Err(ApiError {
                 method: method.as_str().to_owned(),
                 path: VALIDATE_PATH.to_owned(),
                 status: answer.status,
-                message: "not an object".to_owned(),
+                message: "the answer holds no status".to_owned(),
                 errors: Vec::new(),
             }),
             Err(error) => Err(error),
@@ -732,7 +734,25 @@ impl<'a> Client<'a> {
             Ok(answer) => answer,
             Err(error) => return Ok(Err(error)),
         };
-        Ok(Self::json(&answer, &method, MESSAGES_PATH).map(|payload| Rows::from_json(&payload)))
+        Ok(
+            Self::json(&answer, &method, MESSAGES_PATH).and_then(|payload| {
+                // A row that is no list is not Graylog's: the answer is not
+                // read as the rows that are.
+                let shaped = payload
+                    .get("datarows")
+                    .and_then(Json::as_array)
+                    .is_some_and(|rows| rows.iter().all(|row| row.as_array().is_some()));
+                Rows::from_json(&payload)
+                    .filter(|_| shaped)
+                    .ok_or_else(|| ApiError {
+                        method: method.as_str().to_owned(),
+                        path: MESSAGES_PATH.to_owned(),
+                        status: answer.status,
+                        message: "the answer holds no datarows".to_owned(),
+                        errors: Vec::new(),
+                    })
+            }),
+        )
     }
 
     /// `POST /api/events/definitions?schedule=true`; the definition the answer
@@ -907,30 +927,31 @@ struct Listed {
 
 impl Listed {
     /// The definition's id (text, not empty), tags and description; `None`
-    /// for a member that is not an object or has no id.
-    fn of(definition: &Json) -> Option<Self> {
-        let id = definition.get("id")?.as_str()?.trim().to_owned();
-        if id.is_empty() {
-            return None;
-        }
+    /// for a definition without an id.
+    ///
+    /// # Errors
+    ///
+    /// A definition that is no object, or whose id, tags, a tag or
+    /// description is there in another type: it could be the one deploy looks
+    /// for (#4825).
+    fn of(definition: &Json) -> Result<Option<Self>, OtherType> {
+        let definition = definition.as_object().ok_or(OtherType)?;
+        let text = |key: &str| text_or_none(definition.get(key));
+        let id = text("id")?.unwrap_or_default().trim().to_owned();
         let tags = match definition.get("tags") {
+            None | Some(Json::Null) => Vec::new(),
             Some(Json::Array(tags)) => tags
                 .iter()
-                .filter_map(Json::as_str)
-                .map(str::to_owned)
-                .collect(),
-            _ => Vec::new(),
+                .map(|tag| tag.as_str().map(str::to_owned).ok_or(OtherType))
+                .collect::<Result<_, _>>()?,
+            Some(_) => return Err(OtherType),
         };
-        let description = definition
-            .get("description")
-            .and_then(Json::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        Some(Self {
+        let description = text("description")?.unwrap_or_default().to_owned();
+        Ok((!id.is_empty()).then_some(Self {
             id,
             tags,
             description,
-        })
+        }))
     }
 
     /// Whether the definition carries the marker of the rule *uuid* on a
@@ -1042,7 +1063,7 @@ fn noted(
             listings.forget(tenant, target);
             // The definition as the listing shows it: the bare one, as the
             // update sends it (the create wraps it in `entity` from 7.0).
-            if let Some(listed) = Listed::of(&update_body(compiled, id)) {
+            if let Ok(Some(listed)) = Listed::of(&update_body(compiled, id)) {
                 listings.record(tenant, id, listed);
             }
         }
@@ -1084,10 +1105,7 @@ async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> 
     };
     client.reads_every_definition().await??;
     let mut found: Vec<Listed> = Vec::new();
-    let mut ids = std::collections::BTreeSet::new();
-    let mut without_id = 0_usize;
-    let mut read = 0_usize;
-    let mut largest = 0_usize;
+    let mut census = crate::paging::Census::new();
     for page in 1..=LISTING_MAX_PAGES {
         let path = format!("{DEFINITIONS_PATH}?page={page}&per_page={LISTING_PAGE_SIZE}");
         let answer = client.send(method.clone(), &path, None, None).await??;
@@ -1109,25 +1127,59 @@ async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> 
             .into());
         };
         for item in items {
-            match Listed::of(item) {
-                Some(listed) if ids.insert(listed.id.clone()) => found.push(listed),
-                Some(_) => {}
-                None => without_id += 1,
+            let Ok(listed) = Listed::of(item) else {
+                return Err(failed(
+                    &path,
+                    answer.status,
+                    "the page lists an event definition whose id, tags or description can't be \
+                     read",
+                )
+                .into());
+            };
+            let (counted, fresh) = census.item(listed.as_ref().map(|listed| listed.id.clone()));
+            census = counted;
+            if fresh {
+                found.extend(listed);
             }
         }
-        read = ids.len() + without_id;
-        largest = largest.max(usize::try_from(total).unwrap_or(usize::MAX));
-        if read >= largest {
+        census = census.total(total);
+        if census.whole() {
             return Ok(found);
         }
         if items.len() < LISTING_PAGE_SIZE {
             return Err(Unlisted::Short {
-                read,
-                total: largest,
+                read: census.held(),
+                total: census.expected(),
             });
         }
     }
-    Err(Unlisted::Capped { read })
+    Err(Unlisted::Capped {
+        read: census.held(),
+    })
+}
+
+/// The ids of the tenant's event definitions, as deploy lists them to find a
+/// rule by its marker. Nothing is written.
+///
+/// # Errors
+///
+/// The listing failed, or did not come back whole (the rule's
+/// `graylog_rule_lookup_failed`); a refused token or no answer is the
+/// tenant's.
+pub async fn listed_ids(client: &Client<'_>) -> Result<Vec<String>, DeployError> {
+    let lookup_failed =
+        |message: String| DeployError::rule(DeployFailure::new(RULE_LOOKUP_FAILED, message));
+    match list_definitions(client).await {
+        Ok(listed) => Ok(listed.into_iter().map(|definition| definition.id).collect()),
+        Err(Unlisted::Capped { read }) => Err(lookup_failed(format!(
+            "the listing stopped after {read} event definitions, with more to read"
+        ))),
+        Err(Unlisted::Short { read, total }) => Err(lookup_failed(format!(
+            "the listing read {read} event definitions of the {total} its answers count"
+        ))),
+        Err(Unlisted::Failure(Failure::Rule(error))) => Err(lookup_failed(error.to_string())),
+        Err(Unlisted::Failure(Failure::Tenant(error))) => Err(tenant_failure(error)),
+    }
 }
 
 /// A lookup of one rule by its marker: the run's listings, the rule's
@@ -1967,8 +2019,10 @@ struct SchemaEntry {
 
 /// The columns and rows of a `/api/search/messages` answer: a value
 /// Graylog left out (`-`) or null is not in its row.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Rows {
+    /// Whether rows may be missing.
+    pub completeness: Completeness,
     /// The columns, in the answer's order.
     pub columns: Vec<QueryColumn>,
     /// The rows, each by column name.
@@ -1976,8 +2030,9 @@ pub struct Rows {
 }
 
 impl Rows {
-    /// The rows an answer holds; none for JSON of another shape.
-    fn from_json(payload: &Json) -> Self {
+    /// The rows an answer holds; `None` for JSON without a `datarows` list.
+    fn from_json(payload: &Json) -> Option<Self> {
+        payload.get("datarows")?.as_array()?;
         let answer: RowsAnswer = crate::reply::read_json(payload);
         let columns: Vec<QueryColumn> = answer
             .schema
@@ -2009,7 +2064,13 @@ impl Rows {
                 row
             })
             .collect();
-        Self { columns, rows }
+        Some(Self {
+            completeness: crate::completeness::listed_errors(
+                payload.get("errors").and_then(Json::as_array),
+            ),
+            columns,
+            rows,
+        })
     }
 }
 
@@ -2023,6 +2084,15 @@ fn refused(tenant: &str, error: &ApiError) -> ConnectorError {
             tenant,
             error.status,
             format!("Graylog answered HTTP {} on {tenant}", error.status),
+            Some(error.detail()),
+        );
+    }
+    // A 2xx is here only because its body was not the answer's.
+    if (200..300).contains(&error.status) {
+        return crate::completeness::not_understood(
+            PLATFORM,
+            tenant,
+            format!("Graylog did not answer the query on {tenant}"),
             Some(error.detail()),
         );
     }
@@ -2076,8 +2146,6 @@ impl Graylog {
     }
 }
 
-/// The event a created definition's id is logged with.
-pub const DEFINITION_CREATED: &str = "graylog_definition_created";
 /// A version opentide cannot deploy to, or no version (a tenant's failure).
 pub const VERSION_UNSUPPORTED: &str = "graylog_version_unsupported";
 /// Notifications a definition names that deploy could not read (a warning).
@@ -2179,7 +2247,7 @@ impl Deployer for Graylog {
     /// `entity`). A version that does not revoke access tokens reliably is
     /// the outcome's `graylog_version_vulnerable` warning, as `opentide
     /// deploy` warns of it. What was done is the outcome's event
-    /// ([`DEFINITION_CREATED`], `graylog_definition_updated`,
+    /// (`graylog_definition_created`, `graylog_definition_updated`,
     /// `graylog_definition_deleted`, each with its `definition_id`).
     ///
     /// A rule Graylog refuses fails with its own code (`graylog_query_invalid`,
@@ -2384,7 +2452,11 @@ impl Graylog {
         };
         // A `2xx` that is not this definition (a proxy's `{}`) proves
         // nothing: nothing is deleted on it.
-        let Some(listed) = Listed::of(&held).filter(|listed| listed.id == id) else {
+        let Some(listed) = Listed::of(&held)
+            .ok()
+            .flatten()
+            .filter(|listed| listed.id == id)
+        else {
             return Err(failed(&ApiError {
                 method: crate::transport::Method::GET.as_str().to_owned(),
                 path: delete_path(id),
@@ -2712,17 +2784,26 @@ impl QueryRunner for Graylog {
                     Json::Array(fields.into_iter().map(Json::Str).collect()),
                 );
             }
-            let Rows { columns, rows } = client
+            let Rows {
+                columns,
+                rows,
+                completeness,
+            } = client
                 .search_messages(&Json::Object(body), Some(request.timeout))
                 .await?
                 .map_err(|error| refused(&cx.tenant.label.tenant, &error))?;
             let truncated = rows.len() > request.limit;
+            let mut warnings = Vec::new();
+            let completeness = completeness.warn(&mut warnings);
             Ok(QueryOutcome {
                 columns,
                 rows: rows.into_iter().take(request.limit).collect(),
                 truncated,
+                completeness,
+                warnings,
+                vendor_query_id: None,
+                sent: None,
                 language: Some("lucene".to_owned()),
-                ..QueryOutcome::default()
             })
         })
     }
@@ -3493,7 +3574,7 @@ mod tests {
     /// The columns' `(name, type)` and the rows of a messages answer, as
     /// the client reads them (a row as its compact JSON).
     fn rows_of(text: &str) -> (Vec<(String, Option<String>)>, Vec<String>) {
-        let Rows { columns, rows } = Rows::from_json(&json_of(text));
+        let Rows { columns, rows, .. } = Rows::from_json(&json_of(text)).unwrap();
         (
             columns
                 .into_iter()
@@ -3644,9 +3725,11 @@ mod tests {
     /// schema entry or a row is skipped.
     #[test]
     fn rows_read_odd_answers_as_they_always_did() {
+        // No `datarows` list is no search answer, never 0 rows.
         for body in ["[]", "null", "7", "{}", r#"{"schema":5,"datarows":5}"#] {
-            assert_eq!(rows_of(body), (vec![], vec![]), "{body}");
+            assert_eq!(Rows::from_json(&json_of(body)), None, "{body}");
         }
+        assert_eq!(rows_of(r#"{"datarows":[]}"#), (vec![], vec![]));
         // Rows without a schema are empty rows.
         assert_eq!(
             rows_of(r#"{"datarows":[["a"],[],"x",7,null,{"a":1}]}"#),

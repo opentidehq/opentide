@@ -30,7 +30,7 @@ use crate::connector::{
     DeployRequest, DeployScope, Operation, RULE_GONE, TenantContext, TenantState,
 };
 use crate::deploy::adopt::{self, Codes, Listing, Sent, Target};
-use crate::deploy::listing::Listings;
+use crate::deploy::listing::{Listings, lists};
 use crate::deploy::outcome::IdChange;
 use crate::error::ConnectorError;
 
@@ -175,7 +175,7 @@ async fn list(client: Client<'_>) -> Result<Vec<YaraFile>, Stopped> {
     let endpoint = format!("{}{YARA}", client.base().map_err(stopped)?);
     let mut url = endpoint.clone();
     let mut files = Vec::new();
-    let mut total: Option<usize> = None;
+    let mut census = crate::paging::Census::new();
     for _ in 0..PAGE_CAP {
         let request = client
             .request(crate::transport::Method::GET, &url)
@@ -192,25 +192,32 @@ async fn list(client: Client<'_>) -> Result<Vec<YaraFile>, Stopped> {
             .and_then(Json::as_array)
             .ok_or_else(|| unread("a page has no `results` list"))?;
         for item in results {
-            files.push(file_of(item)?);
+            let file = file_of(item)?;
+            let (counted, fresh) = census.item(file.id.clone());
+            census = counted;
+            if fresh {
+                files.push(file);
+            }
         }
         match page.get("count") {
             None | Some(Json::Null) => {}
             Some(count) => {
                 let count = count
                     .as_u64()
-                    .and_then(|count| usize::try_from(count).ok())
                     .ok_or_else(|| unread("`count` is not a number"))?;
-                total = Some(total.map_or(count, |known| known.max(count)));
+                census = census.total(count);
             }
         }
         match page.get("next") {
             Some(Json::Null) => {
-                return match total {
-                    Some(total) if files.len() < total => {
-                        Err(Stopped::Incomplete(Incomplete::Short(files.len(), total)))
-                    }
-                    _ => Ok(files),
+                // A listing that gave no `count` has its last page alone to end on.
+                return if census.whole() {
+                    Ok(files)
+                } else {
+                    Err(Stopped::Incomplete(Incomplete::Short(
+                        census.held(),
+                        census.expected(),
+                    )))
                 };
             }
             Some(Json::Str(next)) => url = next_page(&endpoint, next)?,
@@ -218,6 +225,28 @@ async fn list(client: Client<'_>) -> Result<Vec<YaraFile>, Stopped> {
         }
     }
     Err(Stopped::Incomplete(Incomplete::Capped(files.len())))
+}
+
+/// The tenant's YARA files, as deploy lists them to find a rule by its marker. Nothing is
+/// written.
+///
+/// # Errors
+///
+/// The listing failed, or did not come back whole (the rule's
+/// `harfanglab_rule_lookup_failed`); a refused token or no answer is the tenant's.
+pub async fn list_files(client: Client<'_>) -> Result<Vec<YaraFile>, DeployError> {
+    list(client).await.map_err(|stopped| match stopped {
+        Stopped::Tenant(error) => *error,
+        Stopped::Incomplete(why) => lookup_failed(match why {
+            Incomplete::Failed(why) => why,
+            Incomplete::Capped(read) => {
+                format!("the listing stopped after {read} YARA files, with more to read")
+            }
+            Incomplete::Short(read, total) => {
+                format!("the listing read {read} YARA files of the {total} its answers count")
+            }
+        }),
+    })
 }
 
 /// The URL of the page *next* names: its query, on the tenant's own endpoint, so the token is
@@ -358,6 +387,7 @@ pub(super) async fn not_proven_gone(
         )));
     }
     Ok(match listing(client, cache).await? {
+        Ok(files) if !lists(&files, |file| file.id.as_deref() == Some(id)) => None,
         Ok(files) => files
             .iter()
             .find(|file| file.id.as_deref() == Some(id))

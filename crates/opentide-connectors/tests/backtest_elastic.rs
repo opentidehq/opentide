@@ -9,6 +9,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "support/stand.rs"]
+mod shared;
+
 use std::path::Path;
 use std::time::Duration;
 
@@ -33,42 +36,20 @@ use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use shared::{at, window};
+
 const PREVIEW: &str = "/api/detection_engine/rules/preview";
 const ALERTS: &str = "/.preview.alerts-security.alerts-default/_search";
 /// Text only the tenant's answers carry: it must never reach a result.
 const VENDOR_WORDS: &str = "vendor-words-must-not-reach-a-result";
 
 fn fixture(name: &str) -> (u16, Value) {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/backtest/elastic")
-        .join(format!("{name}.json"));
-    let value: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
-    assert!(
-        value["synthetic"]
-            .as_str()
-            .is_some_and(|why| !why.is_empty()),
-        "{name} is not marked synthetic"
-    );
-    (
-        u16::try_from(value["status"].as_u64().unwrap()).unwrap(),
-        value["body"].clone(),
-    )
+    shared::reply("elastic", name)
 }
 
 fn answer(name: &str) -> ResponseTemplate {
     let (status, body) = fixture(name);
     ResponseTemplate::new(status).set_body_json(body)
-}
-
-fn at(text: &str) -> jiff::Timestamp {
-    text.parse().unwrap()
-}
-
-fn window(start: &str, end: &str) -> TimeWindow {
-    TimeWindow {
-        start: at(start),
-        end: at(end),
-    }
 }
 
 fn compiled(value: Value) -> Json {
@@ -163,13 +144,7 @@ impl Stand {
 
     /// Every request the tenant took, `METHOD path`.
     async fn received(&self) -> Vec<String> {
-        self.server
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .map(|request| format!("{} {}", request.method, request.url.path()))
-            .collect()
+        shared::received(&self.server).await
     }
 
     async fn body_of(&self, at: &str) -> Value {
@@ -2674,7 +2649,8 @@ async fn a_scope_count_needs_both_the_scope_origin_and_a_scope() {
         let mut request = source_request(LanguageId::Kuery, &[], "");
         request.origin = origin;
         request.scope = scope;
-        assert!(source_events(&stand, &request).await.is_err(), "{origin:?}");
+        let error = source_events(&stand, &request).await.unwrap_err();
+        assert!(refused(&error), "{origin:?}: {error:?}");
         assert_eq!(stand.received().await, Vec::<String>::new(), "{origin:?}");
     }
 }
@@ -2782,7 +2758,8 @@ async fn an_es_ql_scope_count_is_refused_and_nothing_is_sent() {
     let mut request = source_request(LanguageId::Esql, &[], "");
     request.origin = opentide_connectors::backtest::SourceOrigin::Scope;
     request.scope = scoped(&["sysmon-*"]);
-    assert!(source_events(&stand, &request).await.is_err());
+    let error = source_events(&stand, &request).await.unwrap_err();
+    assert!(refused(&error), "{error:?}");
     assert_eq!(stand.received().await, Vec::<String>::new());
 }
 
@@ -2794,10 +2771,8 @@ async fn a_scope_count_of_a_rule_on_a_data_view_is_refused_and_nothing_is_sent()
         let mut request = source_request(language, &[], "");
         request.origin = opentide_connectors::backtest::SourceOrigin::Scope;
         request.scope = scoped(&["#data_view:dv-1"]);
-        assert!(
-            source_events(&stand, &request).await.is_err(),
-            "{language:?}"
-        );
+        let error = source_events(&stand, &request).await.unwrap_err();
+        assert!(refused(&error), "{language:?}: {error:?}");
         assert_eq!(stand.received().await, Vec::<String>::new(), "{language:?}");
     }
 }
@@ -2809,7 +2784,8 @@ async fn a_query_count_of_a_kibana_kql_rule_is_still_refused() {
     let mut request = source_request(LanguageId::Kuery, &[], "");
     request.origin = opentide_connectors::backtest::SourceOrigin::Query;
     request.scope = Vec::new();
-    assert!(source_events(&stand, &request).await.is_err());
+    let error = source_events(&stand, &request).await.unwrap_err();
+    assert!(refused(&error), "{error:?}");
     assert_eq!(stand.received().await, Vec::<String>::new());
 }
 

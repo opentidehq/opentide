@@ -421,9 +421,7 @@ fn lucene_syntax(
         } else {
             None
         }
-    } else if (trimmed.starts_with('[') || trimmed.starts_with('{'))
-        && (trimmed.contains(" TO ") || trimmed.contains(" to "))
-    {
+    } else if (trimmed.starts_with('[') || trimmed.starts_with('{')) && has_range_word(trimmed) {
         diagnostic(
             Severity::Warning,
             LuceneSign::Range,
@@ -452,6 +450,18 @@ fn lucene_syntax(
     }
 }
 
+/// Whether `text` has `TO` or `to` between two other words, whatever whitespace
+/// divides them.
+fn has_range_word(text: &str) -> bool {
+    let mut words = text.split_whitespace().skip(1).peekable();
+    while let Some(word) = words.next() {
+        if matches!(word, "TO" | "to") && words.peek().is_some() {
+            return true;
+        }
+    }
+    false
+}
+
 /// Kibana's `Or` and `And` need whitespace on both sides and `Not` after it:
 /// `not(a:1)` and `a:1 and(b:2)` are syntax errors.
 fn keyword_spacing(token: &SyntaxToken, source: &str, lines: &LineIndex<'_>) -> Option<Diagnostic> {
@@ -477,7 +487,7 @@ fn exclusive_range(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Op
     // The nested query is the node after the field.
     let query = node.children().nth(1)?;
     let body = text(query.text_range(), source);
-    (query.kind() == K::ValueExpression && (body.contains(" TO ") || body.contains(" to "))).then(|| {
+    (query.kind() == K::ValueExpression && has_range_word(body)).then(|| {
         Diagnostic::warning(
             codes::KUERY_LUCENE_SYNTAX,
             "`{a TO b}` is a Lucene range; Kibana reads `field:{ ... }` as a nested query. Use `field > a and field < b`",

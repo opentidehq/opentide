@@ -154,7 +154,7 @@ impl Reply {
     /// `detail` (the check's `rejected` list, a deploy's `tenant_refused`).
     fn refusal(&self, tenant: &str, message: String, detail: Option<String>) -> ConnectorError {
         let status = self.answer.status;
-        if matches!(status, 401 | 403) {
+        if crate::error::refuses_credential(status) {
             return ConnectorError::authentication(
                 PLATFORM,
                 tenant,
@@ -221,7 +221,7 @@ impl Reply {
             });
         }
         let all = all_messages(&parse(text.as_bytes()));
-        if matches!(status, 401 | 403) {
+        if crate::error::refuses_credential(status) {
             // The credential (401) or the account's rights (403), not the
             // query: no query was checked (#1658, E8). Splunk refuses a query
             // it cannot parse with a 400.
@@ -1741,18 +1741,28 @@ impl Splunk {
         } else {
             names.into_iter().map(QueryColumn::named).collect()
         };
+        let answered = crate::completeness::listing(
+            &reply.answer.body,
+            "/results",
+            serde_json::Value::is_object,
+        )
+        .ok_or_else(|| crate::completeness::unanswered(PLATFORM, &tenant, "Splunk"))?;
+        let said = answered
+            .get("messages")
+            .and_then(|said| serde_json::from_value::<Json>(said.clone()).ok());
         let warning = messages(&body, &["WARN"]);
+        let mut warnings = Vec::new();
+        if !warning.is_empty() {
+            warnings.push(warning);
+        }
+        let completeness = crate::completeness::splunk(said.as_ref()).warn(&mut warnings);
         let truncated = rows.len() > request.limit;
         Ok(QueryOutcome {
             columns,
             rows: rows.into_iter().take(request.limit).collect(),
             truncated,
-            partial: false,
-            warnings: if warning.is_empty() {
-                Vec::new()
-            } else {
-                vec![warning]
-            },
+            completeness,
+            warnings,
             vendor_query_id: None,
             sent: (sent != request.text.trim()).then_some(sent),
             language: Some("spl".into()),
@@ -1794,8 +1804,11 @@ impl Splunk {
         if reply.failed() {
             return reply.check_failure(&tenant);
         }
-        // Another 2xx is neither a refusal nor an acceptance: the query
-        // passes, with no error and no warning.
+        // The parser answers the `commands` it read: any other 2xx did not
+        // parse the query, so it is not valid (#4683).
+        if crate::completeness::listing(&reply.answer.body, "/commands", |_| true).is_none() {
+            return Err(crate::completeness::unanswered(PLATFORM, &tenant, "Splunk"));
+        }
         Ok(LiveCheck::default())
     }
 }
@@ -2081,6 +2094,16 @@ fn left_by_cleanup(
                 .unraised(),
             )
         }
+        RenameCleanup::Except { name, holder } => (name == old).then(|| {
+            DeployWarning::new(
+                RENAMED_KEPT,
+                format!(
+                    "saved search {old:?} on tenant {tenant:?} is the copy of rule {uuid} that \
+                     {holder} staged, which is open, so it was not deleted: opentide deploy \
+                     retire-staging does once no open change lists it"
+                ),
+            )
+        }),
         RenameCleanup::Nothing { .. } => Some(kept(", which accepts RELEASE")),
         RenameCleanup::NothingShared { shared, .. } => Some(kept(&format!(" ({shared})"))),
         RenameCleanup::Only { names } if names.iter().any(|name| name == old) => None,

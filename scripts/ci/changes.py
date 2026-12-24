@@ -1,4 +1,4 @@
-"""What a CI run must check: ci.yml's `changes` job (.github/AGENTS.md, "The PR gate").
+"""What a CI run must check: ci.yml's `changes` job (.github/AGENTS.md, "What runs where").
 
 A pull request is checked where it changed: the files it touches map to the
 jobs that test them, and a change in a workspace crate to that crate and every
@@ -286,6 +286,8 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
     "fields": (
         "crates/opentide-schema/src/objects/*",
         "crates/opentide-schema/src/platforms.rs",
+        # The commit of the specifications it reads.
+        "data/specifications.lock.json",
         "xtask/src/spec_fields.rs",
     ),
     # `cargo xtask stubs --check` (the `stubs` job): the committed stubs of
@@ -301,14 +303,10 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
         "xtask/src/main.rs",
         "xtask/Cargo.toml",
     ),
-    # xtask's language_wiring test (the `wiring` job), which runs `cargo xtask
-    # check-languages`' check: the files outside a crate it reads, so that a
-    # pull request that drops a language from one fails its gate. A crate's
-    # change runs it in `build` (xtask is in every crate's reverse closure);
-    # the workflows and this file are EVERYTHING. Also xtask's whole-tree source tests
-    # (`unsafe_listing`, `engine_vocabulary`, `masking`: they read every crate's Rust, so a
-    # crate xtask does not depend on, like opentide-fuzz-engine, still has to run them,
-    # #3074): any Rust file.
+    # xtask's tests that read files of the tree xtask is not built from (WIRING_TESTS), when xtask
+    # is not affected itself: every crate's Rust (`unsafe_listing`, `engine_vocabulary`,
+    # `lint_policy`, `masking`; xtask does not depend on opentide-fuzz-engine, say), and the
+    # places each query language must be in, outside a crate (`language_wiring`).
     "wiring": (
         "*.rs",
         "scripts/engine/wasm-smoke.mjs",
@@ -324,10 +322,6 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
         "src/opentide/_native/__init__.pyi",
         "tests/bench/instructions.toml",
         "crates/testdata/corpus/*",
-        # `cargo xtask fuzz-floors` (a step of the `wiring` job, #2891): the two tables
-        # that hold a fuzz floor.
-        "xtask/coverage.toml",
-        "xtask/fuzz.toml",
         # xtask's platform_docs test: the pages that restate the registry.
         "AGENTS.md",
         "docs/cli/new.md",
@@ -336,8 +330,11 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
         "docs/cli/validate.md",
         "docs/usage/installation.md",
         "docs/usage/concepts/platforms.md",
+        # xtask's duties test: the pages its kept exceptions link to (and those above).
+        "docs/cli/deploy.md",
+        "docs/cli/diagnostics.md",
     ),
-    # The website sync guard (the `website` job): opentidehq/website's own
+    # The website sync guard (the `docs` job): opentidehq/website's own
     # `pnpm check:upstream` on this tree. The site publishes docs/ and lists
     # every crate a release publishes from crates/*/Cargo.toml (a crate added,
     # removed or set to `publish = false`).
@@ -370,49 +367,55 @@ FEATURES: Mapping[str, str] = {
     "opentide/plugins,opentide/queries",
 }
 
-#: Built with the affected crates on a pull request, never run unless
-#: affected: their dev-dependencies turn on third-party features (tokio's
-#: `test-util`; getrandom's `std` and `sys_rng`, through proptest) that the
-#: push's `--workspace` build, which saves the compiler cache, resolves with.
-#: Without them a leaf change resolved tokio and getrandom differently, and
-#: every crate above them (hyper, reqwest, rmcp, tempfile, uuid,
-#: opentide-schema...) hashed differently and missed the cache: measured on a
-#: one-line change in opentide-yara, 2026-11-14, 254 s of third-party compiles
-#: and opentide-schema's 65 s on the critical path. With them, every unit a
-#: pull request builds is one the push built: check with
-#: `cargo tree -e normal,build,dev -f '{p} {f}'` on `--workspace` and on a
-#: pull request's packages.
-ANCHORS = ("opentide-connectors", "opentide-workspace")
+#: Built with each shard's crates: an unpublished crate with no code, whose dependencies turn on the
+#: third-party features the push's `--workspace` build resolves with. A library's features are in
+#: its cache key, so without it a shard compiles, for minutes, what the push's cache holds under
+#: other features. scripts/ci/anchor_drift.py (a step of `engine-lint`) holds it to the workspace.
+ANCHOR = "opentide-ci-anchor"
 
-#: The Rust tests of a pull request run in up to SHARDS jobs (ci.yml's `rust-tests`), each building
-#: and testing its share of the affected crates: sccache caches no test binary, and the test
-#: targets' compiles were 60% of a warm build (2026-12). A shard costs about four minutes before
-#: its crates (the runner, the restored cache, the dependencies); one more pays off past
-#: SHARD_MINUTES of crate work. A push runs one job with every test (profile `ci`), which saves
-#: the compiler cache the shards restore.
-SHARDS = 6
+#: The crates that build opentide-analysis without the `queries` feature opentide-cli asks it for: a
+#: shard of one turns it on through a feature of the anchor. Not one of its defaults, or every
+#: shard would compile every query language.
+SHARD_FEATURES: Mapping[str, str] = dict.fromkeys(
+    ("opentide-analysis", "opentide-connectors", "opentide-lsp", "opentide-wasm"),
+    f"{ANCHOR}/queries",
+)
+
+#: The Rust tests run in up to SHARDS jobs (ci.yml's `rust-tests`), each building and testing its
+#: share of the affected crates: sccache caches no test binary, and the test targets' compiles are
+#: most of a warm build. A shard costs about four minutes before its crates (the runner, the
+#: restored cache, the dependencies); one more pays off past SHARD_MINUTES of crate work, and more
+#: than SHARDS cannot make the longest, opentide-cli's, shorter.
+SHARDS = 5
 SHARD_MINUTES = 1.0
-#: Each crate's weight in minutes (scripts/ci/shard_weights.py says how it is measured); a crate
-#: the file does not name weighs DEFAULT_WEIGHT.
-WEIGHTS: Mapping[str, float] = json.loads(
+_MEASURED: Mapping[str, Mapping[str, float]] = json.loads(
     (ROOT / "scripts" / "ci" / "shard-weights.json").read_text(encoding="utf-8")
-)["minutes"]
+)
+#: Each crate's weight in minutes on a pull request, and on a push, which runs the slow tests too
+#: (scripts/ci/shard_weights.py says how they are measured). A crate the file does not name weighs
+#: DEFAULT_WEIGHT.
+WEIGHTS = _MEASURED["minutes"]
+PUSH_WEIGHTS = _MEASURED["push"]
 DEFAULT_WEIGHT = 0.5
 #: Crates kept in one shard: xtask writes the CLI snapshots' generated workspaces (ci.yml).
 TOGETHER: tuple[tuple[str, ...], ...] = (("opentide-cli", "xtask"),)
 
 
-def shard_crates(crates: Iterable[str]) -> list[list[str]]:
+def shard_crates(
+    crates: Iterable[str], weights: Mapping[str, float] | None = None
+) -> list[list[str]]:
     """The affected crates in shards of about equal weight (heaviest first, each into the
-    lightest shard), TOGETHER's crates in one."""
-    pending = set(crates)
+    lightest shard), TOGETHER's crates in one. Not the anchor: it has no test, and every shard
+    builds it."""
+    weights = WEIGHTS if weights is None else weights
+    pending = set(crates) - {ANCHOR}
     groups: list[list[str]] = []
     for together in TOGETHER:
         if pending & set(together):
             groups.append(sorted(pending & set(together)))
             pending -= set(together)
     groups += [[c] for c in sorted(pending)]
-    weight = {tuple(g): sum(WEIGHTS.get(c, DEFAULT_WEIGHT) for c in g) for g in groups}
+    weight = {tuple(g): sum(weights.get(c, DEFAULT_WEIGHT) for c in g) for g in groups}
     total = sum(weight.values())
     count = max(1, min(SHARDS, len(groups), math.ceil(total / SHARD_MINUTES)))
     shards: list[list[str]] = [[] for _ in range(count)]
@@ -423,6 +426,17 @@ def shard_crates(crates: Iterable[str]) -> list[list[str]]:
         loads[lightest] += weight[tuple(group)]
     return [sorted(s) for s in shards if s]
 
+
+#: The tests of `CHECKS["wiring"]`, which a shard of their own runs when xtask is not affected.
+WIRING_TESTS = (
+    "duties",
+    "engine_vocabulary",
+    "language_wiring",
+    "lint_policy",
+    "masking",
+    "platform_docs",
+    "unsafe_listing",
+)
 
 #: `cargo xtask throughput --check` (the `throughput` job) runs when a crate
 #: the benches measure is affected (any crate the analysis or the modifiers are
@@ -455,32 +469,37 @@ class Plan:
     proofs: set[str] | None = None
 
     def shards(self, members: list[str]) -> list[dict[str, str]]:
-        """`rust-tests`' matrix: what each job builds (its crates and the anchors) and the
-        nextest filter of the tests it runs (its crates'). A full run is one job: the whole
-        workspace, which saves the compiler cache."""
-        if not self.crates:
-            return []
-        if self.mode == "full":
-            return [
-                {
-                    "name": "all",
-                    "crates": " ".join(members),
-                    "packages": "--workspace",
-                    "features": _features(members),
-                    "filter": "all()",
-                }
-            ]
+        """`rust-tests`' jobs: what each builds (its crates and the anchor) and the
+        nextest filter of the tests it runs: its crates', or WIRING_TESTS in a job of their own
+        when only they are needed of xtask. A full run's first job builds the whole workspace,
+        to save the compiler cache every other run restores, and tests nothing."""
+        full = self.mode == "full"
         out = []
-        groups = shard_crates(self.crates)
-        for index, group in enumerate(groups, 1):
-            built = sorted(set(group) | (set(ANCHORS) & set(members)))
+        if full:
             out.append(
                 {
-                    "name": f"{index}/{len(groups)}",
+                    "name": "build",
+                    "crates": "",
+                    "packages": "--workspace",
+                    "features": features(members),
+                    "filter": "",
+                }
+            )
+        tested = [
+            (group, " | ".join(f"package(={c})" for c in group))
+            for group in shard_crates(self.crates, PUSH_WEIGHTS if full else WEIGHTS)
+        ]
+        if "wiring" in self.checks and "xtask" not in self.crates:
+            tested.append((["xtask"], f"binary_id(/^xtask::({'|'.join(WIRING_TESTS)})$/)"))
+        for index, (group, tests) in enumerate(tested, 1):
+            built = built_with(*group)
+            out.append(
+                {
+                    "name": f"{index}/{len(tested)}",
                     "crates": " ".join(group),
                     "packages": " ".join(f"-p {c}" for c in built),
-                    "features": _features(built),
-                    "filter": " | ".join(f"package(={c})" for c in group),
+                    "features": features(built, SHARD_FEATURES),
+                    "filter": tests,
                 }
             )
         return out
@@ -491,11 +510,16 @@ class Plan:
         crates = sorted(self.crates)
         rust = "rust" in self.areas or bool(crates)
         python = "python" in self.areas
+        shards = self.shards(members)
         out = {
             "mode": self.mode,
             "crates": " ".join(crates),
-            # The Rust tests' jobs (`rust-tests`) and the nextest profile they run.
-            "shards": json.dumps(self.shards(members)),
+            # The Rust tests' jobs (`rust-tests`): their names, which are its matrix (GitHub shows
+            # a plain value beside the job's name), what each builds and runs, and the profile.
+            "shard_names": json.dumps([shard["name"] for shard in shards]),
+            "shards": json.dumps(
+                {s["name"]: {k: v for k, v in s.items() if k != "name"} for s in shards}
+            ),
             "profile": "ci" if self.mode == "full" else "pr",
             "rust": _bool(rust),
             "python": _bool(python),
@@ -528,8 +552,15 @@ def _bool(value: bool) -> str:
     return "true" if value else "false"
 
 
-def _features(crates: Iterable[str]) -> str:
-    chosen = [FEATURES[c] for c in sorted(crates) if c in FEATURES]
+def built_with(*crates: str) -> list[str]:
+    """What a shard of *crates* compiles: them and the anchor."""
+    return sorted({*crates, ANCHOR})
+
+
+def features(crates: Iterable[str], *more: Mapping[str, str]) -> str:
+    """The `--features` argument of a build of *crates*: FEATURES', and *more*'s (a shard's:
+    SHARD_FEATURES)."""
+    chosen = {table[c]: None for table in (FEATURES, *more) for c in sorted(crates) if c in table}
     return f"--features {','.join(chosen)}" if chosen else ""
 
 
@@ -741,7 +772,7 @@ def plan_run(env: Mapping[str, str], metadata: Mapping[str, Any]) -> Plan:
 def all_features(metadata: Mapping[str, Any]) -> str:
     """The test features of the whole workspace (a full run's `features` output)."""
     dirs, _ = workspace_graph(metadata)
-    return _features(dirs)
+    return features(dirs)
 
 
 def main(argv: list[str]) -> int:

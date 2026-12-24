@@ -10,7 +10,7 @@ description: "Every opentide-<id> crate puts each part of the shared architectur
 | Status | Accepted (maintainer, 2026-11-30) |
 | Date | 2026-11-30 |
 | Decision | [#2239](https://github.com/opentidehq/opentide/issues/2239), with the refinements of §3 |
-| Issues | [#2239](https://github.com/opentidehq/opentide/issues/2239); the check is `cargo xtask check-languages` ([#2237](https://github.com/opentidehq/opentide/issues/2237)); every crate is on the layout ([#2404](https://github.com/opentidehq/opentide/pull/2404)); the one piece of work left is Exabeam's checker on the rowan tree and its `.ungram` ([#1612](https://github.com/opentidehq/opentide/issues/1612); its Falco half is done, #2250 to #2252, and Datadog, CQL and SPL's was [#2236](https://github.com/opentidehq/opentide/issues/2236)) |
+| Issues | [#2239](https://github.com/opentidehq/opentide/issues/2239); the check is `cargo xtask check-languages` ([#2237](https://github.com/opentidehq/opentide/issues/2237)); every crate is on the layout ([#2404](https://github.com/opentidehq/opentide/pull/2404)); each checks on its one rowan tree ([#1612](https://github.com/opentidehq/opentide/issues/1612) for Falco and Exabeam, [#2236](https://github.com/opentidehq/opentide/issues/2236) for Datadog, CQL and SPL) |
 
 ## Context
 
@@ -186,8 +186,8 @@ condition, and checks it for every `LanguageId::QUERY_LANGUAGES` entry. Every cu
 an entry of its `EXCEPTIONS` table. The entry is owned by #2239 and says where the role is today
 (`src/diagnose.rs`), or that the part is missing. YARA's subset entries are owned by ADR 0012. As
 for the other artefacts, an entry that no longer waives anything fails, so the table only shrinks.
-The `.ungram` gap of Exabeam stays #1612's (Falco's closed with `falco.ungram`, §4a), and those of
-kuery and Lucene stay ADR 0012's. The check lands in its own pull request after this ADR.
+The `.ungram` gaps of Falco (§4a) and Exabeam closed with #1612, and those of kuery and Lucene stay
+ADR 0012's. The check lands in its own pull request after this ADR.
 
 ### 6. Migration
 
@@ -200,8 +200,8 @@ kuery and Lucene stay ADR 0012's. The check lands in its own pull request after 
    (#2250 to #2252), and Datadog, CQL and SPL after #2236. CQL (one deviation, `trees`) and Datadog
    were closest to the layout; SPL, whose `syntax/` holds the whole front end, was furthest. Done:
    #2236 merged, and every crate is on the layout (#2404, #2239), Exabeam's included, so
-   `EXCEPTIONS` holds only the `.ungram` gaps and YARA's subset. Exabeam's checker still parses
-   the text a second time (#1612's other half, open): that is the work left, and it is no move.
+   `EXCEPTIONS` holds only the `.ungram` gaps and YARA's subset. Exabeam's checker parsed the
+   text a second time until #1612's other half, which was no move.
 
 ## Consequences
 

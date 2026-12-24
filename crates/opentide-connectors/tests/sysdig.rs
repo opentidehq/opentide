@@ -11,6 +11,9 @@
 mod cassette_support;
 mod held_port;
 
+#[path = "support/stand.rs"]
+mod shared;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -28,6 +31,8 @@ use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::state::sysdig::Recorded as Binding;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 use tokio_util::sync::CancellationToken;
+
+use shared::Recorded;
 
 const TOKEN: (&str, &str) = ("SYSDIG_SECURE_API_TOKEN", "sysdig-test-token-only");
 const UUID: &str = "00000000-0000-4000-8003-0000005d1a90";
@@ -121,6 +126,7 @@ fn ok_named(name: &str, state: IdChange, policies: Option<&[i64]>, landed: &[&st
         lost: false,
         ended: opentide_workspace::state::sysdig::OffTenant::default(),
         released: None,
+        beside: None,
     }
 }
 
@@ -1885,29 +1891,6 @@ impl wiremock::Respond for Stand {
             ("PUT", "/api/v2/policies/7", _) => held.put_policy(body()),
             _ => ResponseTemplate::new(404).set_body_string(r#"{"message":"no route"}"#),
         }
-    }
-}
-
-/// A clock that sleeps by moving its time, and records each sleep.
-#[derive(Default)]
-struct Recorded {
-    now: std::sync::Mutex<std::time::Duration>,
-    slept: std::sync::Mutex<Vec<std::time::Duration>>,
-}
-
-impl opentide_connectors::pace::Clock for Recorded {
-    fn now(&self) -> std::time::Duration {
-        *self.now.lock().unwrap()
-    }
-
-    fn sleep<'a>(
-        &'a self,
-        duration: std::time::Duration,
-        _cancel: &'a CancellationToken,
-    ) -> opentide_connectors::connector::BoxFuture<'a, Result<(), ConnectorError>> {
-        *self.now.lock().unwrap() += duration;
-        self.slept.lock().unwrap().push(duration);
-        Box::pin(async { Ok(()) })
     }
 }
 

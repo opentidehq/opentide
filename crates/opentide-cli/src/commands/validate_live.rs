@@ -33,7 +33,9 @@ use opentide_compile::Json as CJson;
 use opentide_compile::plan::{SelectOptions, Tenant as PlanTenant};
 use opentide_compile::rule_query::rule_queries;
 use opentide_compile::strategy::{self, RunStrategies, StatusStrategy};
-use opentide_connectors::connector::{LiveCheck, QueryRequest, TenantContext, TimeWindow};
+use opentide_connectors::connector::{
+    Completeness, LiveCheck, QueryOutcome, QueryRequest, TenantContext, TimeWindow,
+};
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::elastic::{Elastic, ElasticError};
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Registry, Tenant};
@@ -2023,9 +2025,8 @@ fn validating(rule: &opentide_compile::Rule, tenant: &str) {
 /// *stops* the run, the futures after it are dropped, started or not, and
 /// *emit* gets nothing after it.
 ///
-/// [`opentide_connectors::runtime::fan_out`]'s bound and order for work that
-/// borrows the command's context: the futures are polled here, in this
-/// task, not spawned, so they need be neither `'static` nor `Send`.
+/// The work may borrow the command's context: the futures are polled here, in
+/// this task, not spawned, so they need be neither `'static` nor `Send`.
 async fn in_order<T, F: std::future::Future<Output = T>>(
     work: Vec<F>,
     limit: usize,
@@ -2147,6 +2148,17 @@ impl Asked<'_> {
     }
 }
 
+/// A check's *warnings*, with why its search was partial: a query that "runs"
+/// on part of the data says so.
+fn live_warnings(mut warnings: Vec<String>, result: Option<&QueryOutcome>) -> Vec<String> {
+    if let Some(Completeness::Partial(why)) = result.map(|result| &result.completeness)
+        && !warnings.contains(why)
+    {
+        warnings.push(why.clone());
+    }
+    warnings
+}
+
 /// A query the tenant answered: its errors and warnings logged, and on
 /// Defender a rejected query's XDR tables named.
 fn answered(
@@ -2155,8 +2167,9 @@ fn answered(
     tenant: &str,
     label: Option<String>,
     text: &str,
-    found: LiveCheck,
+    mut found: LiveCheck,
 ) -> RuleCheck {
+    found.warnings = live_warnings(found.warnings, found.result.as_ref());
     if platform == "microsoft_defender" && !found.errors.is_empty() {
         let mut tables =
             opentide_connectors::microsoft_defender::defender_xdr_tables_in_query(text);
@@ -3175,6 +3188,28 @@ fn tenant_names(batches: &[Batch]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_check_whose_search_was_partial_warns_of_it() {
+        let mut result = QueryOutcome {
+            columns: Vec::new(),
+            rows: Vec::new(),
+            truncated: false,
+            completeness: Completeness::Partial("the search timed out".into()),
+            warnings: Vec::new(),
+            vendor_query_id: None,
+            sent: None,
+            language: None,
+        };
+        let said = vec!["kept".to_owned()];
+        assert_eq!(
+            live_warnings(said.clone(), Some(&result)),
+            ["kept", "the search timed out"]
+        );
+        result.completeness = Completeness::Complete;
+        assert_eq!(live_warnings(said.clone(), Some(&result)), ["kept"]);
+        assert_eq!(live_warnings(said, None), ["kept"]);
+    }
 
     #[test]
     fn a_refused_datadog_tenant_is_advised_on_its_scopes_and_cloud_siem() {

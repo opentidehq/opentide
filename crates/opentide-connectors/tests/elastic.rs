@@ -1356,11 +1356,14 @@ fn a_lucene_query_elasticsearch_parses_passes_the_live_check() {
         outcome.unwrap(),
         ["Lucene query syntax not checked: sources not onboarded yet: logs-*"]
     );
-    let (outcome, _) = live_checked(&block, wiremock::ResponseTemplate::new(403));
-    assert!(
-        matches!(outcome, Err(ElasticError::Tenant(ref error)) if error.contains("HTTP 403")),
-        "{outcome:?}"
-    );
+    for status in [401, 403] {
+        let (outcome, _) = live_checked(&block, wiremock::ResponseTemplate::new(status));
+        assert!(
+            matches!(outcome, Err(ElasticError::Tenant(ref error))
+                if error.contains(&format!("HTTP {status}"))),
+            "{status}: {outcome:?}"
+        );
+    }
 }
 
 /// An indicator match rule's indicator query is checked on the indicator

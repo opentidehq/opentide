@@ -330,9 +330,11 @@ struct Status {
     done: Member,
     /// The events, the objects among them.
     #[serde(default, deserialize_with = "lenient")]
-    events: Vec<Lenient<Option<Object>>>,
+    events: Option<Vec<Lenient<Option<Object>>>>,
     #[serde(default, deserialize_with = "lenient")]
     messages: Vec<Json>,
+    #[serde(default, deserialize_with = "lenient")]
+    warnings: Vec<Json>,
 }
 
 /// Whether a polled search is cancelled, and whether it is done.
@@ -348,6 +350,7 @@ fn events_of(status: &Status) -> Vec<Row> {
     status
         .events
         .iter()
+        .flatten()
         .filter_map(|event| event.0.as_ref())
         .map(flatten)
         .collect()
@@ -356,8 +359,9 @@ fn events_of(status: &Status) -> Vec<Row> {
 /// The messages of a finished search, each as text (an object's `message`).
 fn messages_of(status: &Status) -> Vec<String> {
     status
-        .messages
+        .warnings
         .iter()
+        .chain(&status.messages)
         .map(|item| match item {
             Json::Object(object) => object
                 .get("message")
@@ -930,14 +934,14 @@ fn listed_ids(body: &Json) -> Option<(Vec<String>, Option<i64>)> {
     Some((ids, total))
 }
 
-/// Whether the listing ends with a page of *taken* ids, *read* ids read in
-/// all: `Some(true)` it ends, `Some(false)` it goes on, `None` it cannot be
-/// read to its end (a short page, or an empty one, before the *total* the
-/// tenant reports). The listing ends on the total, never on a short page
+/// Whether the listing ends with a page of *taken* ids, *census* the ids read
+/// in all: `Some(true)` it ends, `Some(false)` it goes on, `None` it cannot be
+/// read to its end (a short page, or an empty one, before the largest total
+/// the tenant reported). The listing ends on the total, never on a short page
 /// alone (crowdstrike-1.0, Paging): a `limit` the tenant capped silently
 /// would otherwise read as the whole listing.
-fn listing_ends(taken: usize, read: usize, total: u64) -> Option<bool> {
-    if u64::try_from(read).is_ok_and(|read| read >= total) {
+fn listing_ends(taken: usize, census: &crate::paging::Census) -> Option<bool> {
+    if census.whole() {
         Some(true)
     } else if taken < LIST_PAGE {
         None
@@ -948,8 +952,9 @@ fn listing_ends(taken: usize, read: usize, total: u64) -> Option<bool> {
 
 /// The rules of an answer to a read of rules (`resources`), each with its
 /// `rule_id` (what a deploy records) and the opentide marker its description
-/// ends with, beside its version `id` when it has one. `None` when the answer has no `resources` list or an item has
-/// no text `rule_id`.
+/// ends with, beside its version `id` when it has one. `None` when the answer
+/// has no `resources` list, or an item has no text `rule_id` or a
+/// `description` that is there but is no text (#4825).
 fn marked_rules(body: &Json) -> Option<Vec<(Marked, Option<String>)>> {
     body.get("resources")?
         .as_array()?
@@ -957,9 +962,8 @@ fn marked_rules(body: &Json) -> Option<Vec<(Marked, Option<String>)>> {
         .map(|resource| {
             let id = resource.get("rule_id").and_then(Json::as_str)?;
             let version = resource.get("id").and_then(Json::as_str).map(str::to_owned);
-            let description = resource
-                .get("description")
-                .and_then(Json::as_str)
+            let description = crate::reply::text_or_none(resource.get("description"))
+                .ok()?
                 .unwrap_or_default();
             let marked = Marked {
                 id: id.to_owned(),
@@ -1125,9 +1129,10 @@ impl<'a> Session<'a> {
     /// descriptions end with (#4233): the rule ids are paged
     /// (`GET queries/rules/v1?limit=100&offset=<n>`, no filter), `n` the ids
     /// read so far, and each page's rules are read
-    /// (`GET entities/rules/v1?ids=…`). The listing ends when the ids read
-    /// reach `meta.pagination.total`, never on a short page alone. Nothing
-    /// is written.
+    /// (`GET entities/rules/v1?ids=…`). The listing ends when the distinct ids
+    /// read reach the largest `meta.pagination.total` a page gave
+    /// ([`crate::paging::Census`]), never on a short page alone. Nothing is
+    /// written.
     ///
     /// # Errors
     ///
@@ -1138,7 +1143,9 @@ impl<'a> Session<'a> {
     /// `meta.pagination.total`, or a negative one.
     pub async fn list_marked(&self) -> Result<Vec<Marked>, ConnectorError> {
         let tenant = &self.cx.tenant.label.tenant;
+        // The rows read, repeated ones too: the offset of the next page.
         let mut read = 0_usize;
+        let mut census = crate::paging::Census::new();
         let mut marked: Vec<Marked> = Vec::new();
         let mut pages = crate::paging::Pages::new(LIST_PAGE_CAP);
         while pages.take() {
@@ -1163,17 +1170,29 @@ impl<'a> Session<'a> {
                     Some(answer.text()),
                 ));
             };
-            let ends = listing_ends(ids.len(), read, total).ok_or_else(|| {
+            census = census.total(total);
+            let taken = ids.len();
+            let mut unread = Vec::with_capacity(taken);
+            for id in ids {
+                let (counted, fresh) = census.item(Some(id.clone()));
+                census = counted;
+                if fresh {
+                    unread.push(id);
+                }
+            }
+            let ends = listing_ends(taken, &census).ok_or_else(|| {
                 refused(
                     self.cx,
                     Some(answer.status),
                     format!(
-                        "The listing of the correlation rule ids of tenant {tenant} ended at {read} of {total} ids"
+                        "The listing of the correlation rule ids of tenant {tenant} ended at {} of {} ids",
+                        census.held(),
+                        census.expected()
                     ),
                     Some(answer.text()),
                 )
             })?;
-            for batch in batches(&ids) {
+            for batch in batches(&unread) {
                 let query = batch
                     .iter()
                     .fold(
@@ -1447,13 +1466,32 @@ impl<'a> Session<'a> {
             }
         };
         let rows = events_of(&status);
-        let warnings = messages_of(&status);
+        // Events none of which is an object are not 0 rows.
+        if status
+            .events
+            .as_ref()
+            .is_none_or(|events| !events.is_empty() && rows.is_empty())
+        {
+            return Err(crate::completeness::unanswered(
+                PLATFORM,
+                tenant,
+                "Next-Gen SIEM",
+            ));
+        }
+        let mut warnings = messages_of(&status);
+        let completeness = crate::completeness::crowdstrike(
+            progress_of(&status).0
+                // An event that is no object is a row not shown.
+                || status.events.as_ref().is_some_and(|events| events.len() > rows.len()),
+            !status.messages.is_empty() || !status.warnings.is_empty(),
+        )
+        .warn(&mut warnings);
         let kept: Vec<Row> = rows.iter().take(request.limit).cloned().collect();
         Ok(QueryOutcome {
             columns: columns_of(&kept),
             truncated: rows.len() > request.limit,
             rows: kept,
-            partial: false,
+            completeness,
             warnings,
             vendor_query_id: Some(job_id),
             sent: (sent != request.text.trim()).then_some(sent),
@@ -1474,6 +1512,14 @@ impl<'a> Session<'a> {
                 .await?;
             let status: Status = self.object(&answer, "read the search")?;
             let (cancelled, done) = progress_of(&status);
+            // A poll always says whether the job is done.
+            if status.done.get().is_none() {
+                return Err(crate::completeness::unanswered(
+                    PLATFORM,
+                    tenant,
+                    "Next-Gen SIEM",
+                ));
+            }
             if cancelled {
                 return Err(refused(
                     self.cx,
@@ -1525,15 +1571,27 @@ impl<'a> Session<'a> {
         action: &str,
     ) -> Result<T, ConnectorError> {
         let tenant = &self.cx.tenant.label.tenant;
+        if crate::error::refuses_credential(answer.status) {
+            let needs = if answer.status == 403 {
+                "the API client needs the NGSIEM: Read and Write scopes".to_owned()
+            } else {
+                answer.text_head(500)
+            };
+            return Err(ConnectorError::authentication(
+                PLATFORM,
+                tenant,
+                Some(answer.status),
+                format!(
+                    "Next-Gen SIEM could not {action} on {tenant} (HTTP {}): {needs}",
+                    answer.status
+                ),
+            ));
+        }
         // A 3xx is a refusal too: a redirect the client could not follow.
         if !(200..300).contains(&answer.status) {
-            let detail = if answer.status == 403 {
-                Some("the API client needs the NGSIEM: Read and Write scopes".to_owned())
-            } else {
-                answer
-                    .not_json_detail()
-                    .or_else(|| Some(answer.text_head(500)).filter(|text| !text.is_empty()))
-            };
+            let detail = answer
+                .not_json_detail()
+                .or_else(|| Some(answer.text_head(500)).filter(|text| !text.is_empty()));
             return Err(refused(
                 self.cx,
                 Some(answer.status),
@@ -1779,18 +1837,23 @@ impl Deployer for Crowdstrike {
             };
             let tenant = cx.tenant.label.tenant.as_str();
             let forget = |id: &str| self.marked.forget(tenant, id);
-            let lookup = marker::is_uuid(&uuid).then(|| Lookup {
-                marked: &self.marked,
-                tenant,
-                uuid: &uuid,
-                bound: &request.bound_elsewhere,
-            });
+            // A recorded rule's marker that is not a UUID names no rule, but the
+            // listing still says whether the recorded id is gone.
+            let lookup =
+                (marker::is_uuid(&uuid) || !request.adopt && request.uuid.is_some()).then(|| {
+                    Lookup {
+                        marked: &self.marked,
+                        tenant,
+                        uuid: &uuid,
+                        bound: &request.bound_elsewhere,
+                    }
+                });
             let find = |gone: Option<String>| {
                 let (lookup, session) = (&lookup, &session);
                 async move {
                     match lookup {
                         Some(lookup) => lookup.listing(session, gone.as_deref()).await,
-                        None => unmarked(request, tenant),
+                        None => Err(unmarked(request, tenant)),
                     }
                 }
             };
@@ -2043,30 +2106,31 @@ impl Lookup<'_> {
     fn created(&self, id: &str) {
         let marked = Marked {
             id: id.to_owned(),
-            uuids: vec![self.uuid.to_owned()],
+            uuids: marker::is_uuid(self.uuid)
+                .then(|| self.uuid.to_owned())
+                .into_iter()
+                .collect(),
         };
         self.marked.record(self.tenant, id, marked);
     }
 }
 
-/// The listing of a request whose UUID names no marker: an adoption must be
-/// looked up, so it fails [`RULE_LOOKUP_FAILED`] and nothing is written; any
-/// other request has nothing to find.
-fn unmarked(request: &DeployRequest, tenant: &str) -> Result<Listing, DeployError> {
-    if request.adopt {
-        return Err(DeployError::rule(
-            DeployFailure::new(
-                RULE_LOOKUP_FAILED,
-                format!(
-                    "{:?} is not a UUID, so no marker can name it",
-                    request.rule_id
-                ),
-            )
-            .with_field("platform", PLATFORM)
-            .with_field("tenant", tenant),
-        ));
-    }
-    Ok(Listing::Complete(Vec::new()))
+/// Why a request whose UUID names no marker is not looked up: an adoption is
+/// decided by its marker alone, so it fails [`RULE_LOOKUP_FAILED`] and
+/// nothing is written. Never an empty listing, which would say the tenant was
+/// read (a recorded rule answered not found is looked for by its id instead).
+fn unmarked(request: &DeployRequest, tenant: &str) -> DeployError {
+    DeployError::rule(
+        DeployFailure::new(
+            RULE_LOOKUP_FAILED,
+            format!(
+                "{:?} is not a UUID, so no marker can name it",
+                request.rule_id
+            ),
+        )
+        .with_field("platform", PLATFORM)
+        .with_field("tenant", tenant),
+    )
 }
 
 /// *body* as the update of the rule *id*: a create's rule (an adoption sends
@@ -2102,15 +2166,20 @@ fn create_body(body: &[u8]) -> Vec<u8> {
 }
 
 /// The warning for the rule *id* of *tenant*, updated but for the stop bound
-/// its block no longer sets.
-fn stop_kept(tenant: &str, id: &str) -> DeployWarning {
+/// its block no longer sets; whether the deployment shard names it (*bound*).
+fn stop_kept(tenant: &str, id: &str, bound: bool) -> DeployWarning {
+    let whose = if bound {
+        "the deployment shard binds this id for production"
+    } else {
+        "no deployment shard says it is not production's"
+    };
     DeployWarning::new(
         opentide_compile::state_plan::SHARD_KEPT,
         format!(
             "rule {id} on tenant {:?} keeps its stop bound: removing one takes deleting the rule \
-             and creating it again, the deployment shard binds this id for production, and this \
-             run cannot persist state. The rest of the update was sent; the production run \
-             (--strategy RELEASE on the default branch) creates the rule again after merge.",
+             and creating it again, {whose}, and this run cannot persist state. The rest of the \
+             update was sent; the next production run (--strategy RELEASE on the default branch) \
+             creates the rule again.",
             tenant.trim()
         ),
     )
@@ -2141,6 +2210,7 @@ async fn apply(
                 return Ok(Sent::Gone(DeployOutcome {
                     id_change: None,
                     sysdig: None,
+                    sysdig_beside: None,
                     events,
                     remote_id: None,
                     operation: request.operation,
@@ -2164,13 +2234,15 @@ async fn apply(
             let body = update_body(&request.body, &id);
             let recreated = held.as_ref().and_then(|held| recreation(&body, held));
             // Row 3c (deployment-state 1.45): the rule production's binding
-            // names keeps its id in a run that cannot persist state. The
-            // rest of the update is sent; the stop bound stays.
+            // names keeps its id in a run that cannot persist state, as does
+            // any rule while production's binding is not written. The rest of
+            // the update is sent; the stop bound stays.
             let kept = recreated.is_some()
                 && request.keep_bound.is_some()
-                && request.shard_bound.as_deref() == Some(id.as_str());
+                && (request.shard_bound.as_deref()).is_none_or(|bound| bound == id);
             if kept {
-                warnings.push(stop_kept(&session.cx.tenant.label.tenant, &id));
+                let tenant = &session.cx.tenant.label.tenant;
+                warnings.push(stop_kept(tenant, &id, request.shard_bound.is_some()));
             }
             if let Some(create) = recreated.filter(|_| !kept) {
                 // A stop bound the block no longer sets cannot be cleared by
@@ -2199,6 +2271,7 @@ async fn apply(
     Ok(Sent::Done(DeployOutcome {
         id_change,
         sysdig: None,
+        sysdig_beside: None,
         events,
         remote_id,
         operation: request.operation,
@@ -2437,6 +2510,7 @@ mod tests {
             r#"{"resources":[{"id":"v"}]}"#,
             r#"{"resources":[{"rule_id":7}]}"#,
             r#"{"resources":[{"rule_id":"a"},"x"]}"#,
+            r#"{"resources":[{"rule_id":"a","description":["x"]}]}"#,
         ] {
             assert!(marked_rules(&parsed(bad)).is_none(), "{bad}");
         }
@@ -2466,14 +2540,21 @@ mod tests {
     /// The listing ends on the total, never on a short page alone.
     #[test]
     fn a_listing_ends_on_the_total_never_on_a_short_page_alone() {
-        assert_eq!(listing_ends(100, 100, 101), Some(false));
-        assert_eq!(listing_ends(100, 100, 100), Some(true));
-        assert_eq!(listing_ends(100, 200, 199), Some(true));
-        assert_eq!(listing_ends(2, 102, 102), Some(true));
-        assert_eq!(listing_ends(2, 102, 103), None);
-        assert_eq!(listing_ends(99, 99, 100), None);
-        assert_eq!(listing_ends(0, 0, 0), Some(true));
-        assert_eq!(listing_ends(0, 0, 1), None);
+        let ends = |taken: usize, read: usize, total: u64| {
+            let mut census = crate::paging::Census::new().total(total);
+            for id in 0..read {
+                census = census.item(Some(format!("rule-{id}"))).0;
+            }
+            listing_ends(taken, &census)
+        };
+        assert_eq!(ends(100, 100, 101), Some(false));
+        assert_eq!(ends(100, 100, 100), Some(true));
+        assert_eq!(ends(100, 200, 199), Some(true));
+        assert_eq!(ends(2, 102, 102), Some(true));
+        assert_eq!(ends(2, 102, 103), None);
+        assert_eq!(ends(99, 99, 100), None);
+        assert_eq!(ends(0, 0, 0), Some(true));
+        assert_eq!(ends(0, 0, 1), None);
     }
 
     /// The reads take at most 100 ids: 101 are a batch of 100 and one.

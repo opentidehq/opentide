@@ -7,7 +7,7 @@
 #
 # `cargo test --workspace` stays the plain check and needs no install. nextest
 # does not run doctests: `cargo test --workspace --doc` runs them, as CI does
-# (ci.yml, job `engine-test`: `cargo test --workspace --locked --doc`).
+# (ci.yml, job `rust-tests`).
 
 # The `mutants` profile (at the end) needs wrapper scripts (0.9.98, experimental),
 # `relative-to` (0.9.99) and profile inheritance (0.9.115): an older nextest says so
@@ -107,12 +107,10 @@ path = "junit.xml"
 
 # The pull request's tests (ci.yml's `rust-tests` on a pull request): `ci`'s, but the slow ones,
 # which a push to a base branch and the nightly still run (profile `ci`). Each filter below took
-# 30 s or more of a full run on the gate's runner (2026-12-11; 46 tests, 0.5% of the tests and
-# 43% of the time). In a week of pull requests the slow tests were the only failing ones five
-# times: the CLI snapshots' generated cases three times (not listed here: they stay in the pull
-# request's run) and the fuzz budgets (74 and 117 s) twice, which a push now catches on its
-# merge. A name that no longer matches only runs its test again; keep a new test under about
-# 30 s on the runner, or add it here.
+# 30 s or more of a full run on the gate's runner. The CLI snapshots' generated cases are as slow
+# and stay: they are what fails most. A name that no longer matches only runs its test again; keep
+# a new test under about 30 s on the runner, or add it here. scripts/ci/shard_weights.py names the
+# slow tests a pull request still runs, from a push's report.
 [profile.pr]
 inherits = "ci"
 default-filter = """
@@ -120,14 +118,14 @@ not (
     binary_id(/::long_runs$/)
     | binary_id(opentide-fuzz::budgets)
     | (binary_id(opentide-fuzz::replay) & test(/_random$|^yara_saved$/))
-    | (binary_id(opentide-fuzz) & test(/^generate::query::(elastic|rule_validity)::(every_node_kind_of_each_grammar_is_drawn|at_least_four_eql_queries_in_five_parse)$/))
+    | (binary_id(opentide-fuzz) & test(/^generate::query::(elastic|rule_validity)::(every_node_kind_of_each_grammar_is_drawn|at_least_four_eql_queries_in_five_parse|the_stack_of_the_setting_picks_the_commands_and_functions)$/))
     | (binary_id(opentide-fuzz-engine::operations) & test(/^a_timeout_with_the_work_on_a_/))
     | binary_id(opentide-exabeam::one_walk)
     | binary_id(opentide-falco::list_expansion)
     | (binary_id(opentide-falco::lowering) & test(=what_the_tree_reads_is_the_parse))
     | (binary_id(opentide-falco::tree_verdicts) & test(=the_tree_refuses_as_libsinsp_refuses))
-    | (binary_id(opentide-lsp::incremental_differential) & test(/^incremental_findings_equal_/))
     | test(/^lexer::tests::the_proved_/)
+    | (binary_id(opentide-s1ql::parser_depth) & test(=nesting_past_the_limit_is_one_error))
     | (binary_id(opentide-spl) & test(/^lexer::tests::(name_tokens_lex_as_they_did|raw_text_lexes_as_it_did|the_guard_on_a_compound_start)/))
     | (binary_id(/::parser_depth$/) & test(/^(chains_of_modifiers_and_operators|nesting_past_the_limit_is_one_diagnostic_on_a_small_stack)$/))
     | (binary_id(/::entry_points(_stack)?$/) & test(/^(a_million_character_token_of_each_class|long_tokens_in_a_query)$/))
@@ -139,7 +137,7 @@ not (
 )
 """
 
-# The nightly's mutation testing (nightly.yml's `mutants` job passes
+# The nightly's mutation testing (mutants.yml's `shards` job passes
 # `--cargo-test-arg=--profile=mutants`): the default profile's tests, each
 # process under an address-space cap (MUTANTS_TEST_AS_MB, set by the job), so a
 # mutant that loops while allocating fails its test instead of exhausting the

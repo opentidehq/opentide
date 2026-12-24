@@ -48,12 +48,12 @@ use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
-    BoxFuture, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
+    BoxFuture, Completeness, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
     DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryOutcome,
     QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext, columns_of, flatten,
 };
 use crate::deploy::adopt::{Listing, Sent, Target, looks_up_gone};
-use crate::deploy::listing::ListedRule;
+use crate::deploy::listing::{ListedRule, Shown, lists, shown};
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::pace::Pacer;
@@ -663,7 +663,7 @@ impl<'a> Session<'a> {
                 self.token_for(&action, true).await?;
                 continue;
             }
-            if matches!(status, 401 | 403) {
+            if crate::error::refuses_credential(status) {
                 return Err(self.refused(&reply, &action).into());
             }
             if status == 409 {
@@ -1252,9 +1252,10 @@ fn listing_key(session: &Session<'_>) -> String {
 ///
 /// # Errors
 ///
-/// The listing's failure, a listing that is not a list of rules, and a
-/// listing with rules of which none has a `description` text: the marker
-/// cannot be read there, so "no match" would be a guess.
+/// The listing's failure, a listing that is not a list of rules, one with a
+/// rule whose `description` is there but is no text (#4825), and a listing
+/// with rules of which none has a `description` text: the marker cannot be
+/// read there, so "no match" would be a guess.
 pub async fn rules_marked(
     session: &Session<'_>,
     listings: &Listings,
@@ -1267,6 +1268,17 @@ pub async fn rules_marked(
     else {
         return Ok(Listing::StillListed);
     };
+    if rules
+        .iter()
+        .any(|rule| crate::reply::text_or_none(rule.get("description")).is_err())
+    {
+        return Err(ApiError::new(
+            format!("GET {RULES_PATH}"),
+            200,
+            "the answer lists a rule whose description is not text, so its marker can't be read",
+        )
+        .into());
+    }
     let readable = rules
         .iter()
         .any(|rule| matches!(rule.get("description"), Some(Json::Str(_))));
@@ -1752,15 +1764,15 @@ async fn unconfirmed_gone(
     rule_id: &str,
     error: &ApiError,
 ) -> Result<Option<Event>, Failure> {
-    let shown = match session.all_rules().await {
-        Ok(rules) if !rules.iter().any(|rule| rule.is(rule_id)) => {
-            return Ok(None);
-        }
-        Ok(_) => "the tenant's rule list still holds the rule".to_owned(),
-        Err(Failure::Api(listing)) => {
+    let listed = session.all_rules().await;
+    let listed = listed.map(|rules| lists(&rules, |rule| rule.is(rule_id)));
+    let shown = match shown(listed) {
+        Shown::Gone => return Ok(None),
+        Shown::Listed => "the tenant's rule list still holds the rule".to_owned(),
+        Shown::Unread(Failure::Api(listing)) => {
             format!("listing the tenant's rules to confirm it gone failed ({listing})")
         }
-        Err(other) => return Err(other),
+        Shown::Unread(other) => return Err(other),
     };
     Ok(Some(Event::new(
         crate::tenant_codes::EXABEAM.request_failed,
@@ -2070,7 +2082,7 @@ async fn search(
     session: &Session<'_>,
     body: &Json,
     timeout: Duration,
-) -> Result<Search, ConnectorError> {
+) -> Result<(Search, Completeness), ConnectorError> {
     let tenant = session.tenant().to_owned();
     let refused = |status: u16, message: String, detail: Option<String>| {
         ConnectorError::refused(PLATFORM, &tenant, Some(status), message, detail)
@@ -2097,13 +2109,28 @@ async fn search(
     };
     let action = format!("POST {SEARCH_PATH}");
     match reply.answer.status {
-        200 => reply.answer.read::<Search>().ok_or_else(|| {
-            refused(
-                200,
-                format!("Exabeam did not answer the search with JSON on {tenant}"),
-                None,
+        200 => {
+            let found = reply.answer.read::<Search>().ok_or_else(|| {
+                crate::completeness::not_understood(
+                    PLATFORM,
+                    &tenant,
+                    format!("Exabeam did not answer the search with JSON on {tenant}"),
+                    None,
+                )
+            })?;
+            let said = crate::completeness::listing(
+                &reply.answer.body,
+                "/rows",
+                serde_json::Value::is_object,
             )
-        }),
+            .ok_or_else(|| crate::completeness::unanswered(PLATFORM, &tenant, "Exabeam"))?;
+            Ok((
+                found,
+                crate::completeness::listed_errors(
+                    said.get("errors").and_then(serde_json::Value::as_array),
+                ),
+            ))
+        }
         400 => Err(refused(
             400,
             format!("Exabeam refused the query on {tenant}"),
@@ -2131,7 +2158,8 @@ pub async fn run_query(
         limit,
         &selected_columns(&request.text),
     );
-    let (rows, total) = rows(&search(session, &body, request.timeout).await?);
+    let (found, completeness) = search(session, &body, request.timeout).await?;
+    let (rows, total) = rows(&found);
     let shown: Vec<Row> = rows.iter().take(request.limit).cloned().collect();
     let mut warnings = Vec::new();
     if request.limit >= MAX_ROWS {
@@ -2141,13 +2169,16 @@ pub async fn run_query(
         || total.is_some_and(|total| {
             usize::try_from(total).map_or(total > 0, |total| total > shown.len())
         });
+    let completeness = completeness.warn(&mut warnings);
     Ok(QueryOutcome {
         columns: columns_of(&shown),
         rows: shown,
         truncated,
+        completeness,
         warnings,
+        vendor_query_id: None,
+        sent: None,
         language: Some("exabeam".to_owned()),
-        ..QueryOutcome::default()
     })
 }
 
@@ -2165,13 +2196,18 @@ pub async fn check_query(
         1,
         &[],
     );
-    let (rows, _) = rows(&search(session, &body, request.timeout).await?);
+    let (found, completeness) = search(session, &body, request.timeout).await?;
+    let (rows, _) = rows(&found);
     Ok(LiveCheck {
         result: Some(QueryOutcome {
             columns: columns_of(&rows),
             rows,
+            truncated: false,
+            completeness,
+            warnings: Vec::new(),
+            vendor_query_id: None,
+            sent: None,
             language: Some("exabeam".to_owned()),
-            ..QueryOutcome::default()
         }),
         ..LiveCheck::default()
     })

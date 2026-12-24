@@ -14,6 +14,7 @@ use crate::{AnalyzeResult, SyntaxNode, ecs, tree};
 use gates::{
     SyntaxElement, element_span, first_token, is_named, nodes_after, parts, span_of, text_of,
 };
+use opentide_core::text::foreign_space;
 use opentide_core::{ByteSpan, Diagnostic, Range, Severity, codes, span_to_range};
 use opentide_highlight::HighlightSpec;
 use rowan::NodeOrToken;
@@ -53,7 +54,11 @@ pub(crate) fn analyze_with_lines(source: &str, target: Option<StackTarget>) -> A
     let walked = walk(&tree.syntax);
     // The tokens of the queries inside `KQL("…")` and `QSTR("…")`.
     let mut inner = InnerTokens::new();
+    let mut subqueries = Vec::new();
     for node in walked.named {
+        if node.kind() == K::SOURCE_SUBQUERY {
+            subqueries.push(node.clone());
+        }
         node_diagnostics(
             &node,
             source,
@@ -75,8 +80,11 @@ pub(crate) fn analyze_with_lines(source: &str, target: Option<StackTarget>) -> A
         diagnostics.push(d);
     }
     // The indices `FROM` reads: undeclared ones, and ECS field checks when
-    // every one holds ECS documents.
-    opentide_ecs::merge(&mut diagnostics, ecs::dataset_diagnostics(&tree, source));
+    // every one holds ECS documents, for the query and each subquery.
+    opentide_ecs::merge(
+        &mut diagnostics,
+        ecs::dataset_diagnostics(&tree, &subqueries, source),
+    );
     // The tree the checks read: a second parse doubled the cost of a long query.
     let tokens = highlight_leaves(spec, walked.leaves, source, catalog, &inner);
     AnalyzeResult {
@@ -184,6 +192,7 @@ fn node_diagnostics(
         }
     } else if kind == K::INDEX_PATTERN {
         diagnostics.extend(index_characters(node, source));
+        diagnostics.extend(index_space(node, source));
     } else if kind == K::QUALIFIED_INTERVAL {
         // The number; the unit after it.
         let value = node
@@ -244,6 +253,17 @@ fn index_characters(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
             "an index name cannot contain `{refused}`; Elasticsearch refuses `\\`, `/`, `?`, `\"`, `<`, `>`, `|`, a space and a comma in one, and takes a date math name as `<logs-{{now/d}}>`"
         ),
         range(source, span_of(&name)),
+    ))
+}
+
+/// An index pattern with a no-break space or the like in it, which
+/// Elasticsearch takes for a part of the name: `Unknown index [logs\u{a0}]`.
+fn index_space(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
+    let space = foreign_space(text_of(node, source))?;
+    Some(Diagnostic::warning(
+        codes::ESQL_PARSE_ERROR,
+        format!("this index name holds {space}"),
+        range(source, span_of(node)),
     ))
 }
 
@@ -1292,6 +1312,16 @@ fn parse_problem(tree: &tree::Tree, source: &str) -> Option<Diagnostic> {
         Some(c) if stop(c) => rest.split_at_checked(c.len_utf8()).map_or(rest, |(c, _)| c),
         _ => chunk.split(stop).next().unwrap_or_default(),
     };
+    if word.is_empty()
+        && let Some(c) = rest.chars().next()
+        && let Some(space) = foreign_space(c.encode_utf8(&mut [0; 4]))
+    {
+        return Some(Diagnostic::error(
+            codes::ESQL_PARSE_ERROR,
+            format!("ES|QL syntax error near {space}"),
+            range(source, ByteSpan::new(at, at + c.len_utf8())),
+        ));
+    }
     let near = if word.is_empty() {
         "ES|QL syntax error at the end of the query".to_string()
     } else {
@@ -1490,6 +1520,13 @@ fn unknown_command(node: &SyntaxNode, source: &str, suggestions: &mut Suggestion
     // The name: the command's first node.
     let name_node = node.children().next().unwrap_or_else(|| node.clone());
     let name = text_of(&name_node, source);
+    if let Some(space) = foreign_space(name) {
+        return Diagnostic::error(
+            codes::ESQL_UNKNOWN_COMMAND,
+            format!("this ES|QL command's name holds {space}"),
+            range(source, span_of(&name_node)),
+        );
+    }
     let mut d = Diagnostic::error(
         codes::ESQL_UNKNOWN_COMMAND,
         format!(
@@ -1721,25 +1758,45 @@ pub fn requests_document_id(source: &str) -> bool {
         .any(|node| is_metadata_id(&node, source))
 }
 
+/// The first `FROM` command of `query` (or a subquery) whose rows an alert
+/// can't tell apart: it has no `METADATA _id`, and reads an index itself or a
+/// subquery that lacks it too (`FROM (FROM a METADATA _id), (FROM b METADATA
+/// _id)` has it, #4810). An aggregation's rows are no documents, and need none.
+fn source_without_id(query: &SyntaxNode, source: &str) -> Option<SyntaxNode> {
+    // The queries still to read, the next one last: subqueries nest as deep
+    // as the parser lets them.
+    let mut queries = vec![query.clone()];
+    while let Some(query) = queries.pop() {
+        let mut commands = parts(&query).into_iter().filter_map(NodeOrToken::into_node);
+        let Some(from) = commands.next().filter(|c| c.kind() == K::FROM_COMMAND) else {
+            continue;
+        };
+        if commands.any(|c| c.kind() == K::STATS_COMMAND)
+            || from
+                .children()
+                .filter(|part| part.kind() == K::METADATA)
+                .any(|clause| clause.children().any(|f| is_metadata_id(&f, source)))
+        {
+            continue;
+        }
+        let read: Vec<SyntaxNode> = from
+            .children()
+            .filter(|part| part.kind() != K::METADATA)
+            .collect();
+        if read.is_empty() || read.iter().any(|part| part.kind() != K::SOURCE_SUBQUERY) {
+            return Some(from);
+        }
+        queries.extend(read.into_iter().rev());
+    }
+    None
+}
+
 /// Non-aggregating `FROM` queries need `METADATA _id` so Elastic Security can
 /// de-duplicate alerts ([elastic-1.0] Advisories).
 fn metadata_id_advisory(root: &SyntaxNode, source: &str) -> Option<Diagnostic> {
     let query = root.children().find(|c| c.kind() == K::QUERY)?;
-    let mut commands = parts(&query).into_iter().filter_map(NodeOrToken::into_node);
-    let source_cmd = commands.next()?;
-    if source_cmd.kind() != K::FROM_COMMAND {
-        return None;
-    }
-    if commands.any(|c| c.kind() == K::STATS_COMMAND) {
-        return None;
-    }
+    let source_cmd = source_without_id(&query, source)?;
     let metadata = source_cmd.children().find(|c| c.kind() == K::METADATA);
-    if metadata
-        .as_ref()
-        .is_some_and(|m| m.children().any(|f| is_metadata_id(&f, source)))
-    {
-        return None;
-    }
     let span = metadata
         .as_ref()
         .map_or_else(|| keyword_span(&source_cmd), span_of);

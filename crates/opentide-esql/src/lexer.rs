@@ -26,7 +26,6 @@ use opentide_spec::Work;
 use opentide_spec::{
     CommentReading, comment_end, comment_run, comment_step, lead_width, lemma_ascii_char,
     lemma_char_end, lemma_char_within, lemma_owes_total, lemma_paid_step, owes, push_reading,
-    white_space_at,
 };
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -148,6 +147,9 @@ enum Mode {
     Policy,
     /// The text of a command the grammar does not know.
     Unknown,
+    /// The same inside parentheses, where a `)` may end the command: each
+    /// parenthesis is a token of its own.
+    UnknownNested,
     /// `PROMQL` text.
     Promql,
     /// After `LOOKUP`, `LEFT`, `RIGHT` or `FULL`: `JOIN` comes next.
@@ -240,12 +242,12 @@ fn take(rest: &str, ok: impl Fn(char) -> bool) -> usize {
 }
 
 /// An index pattern: runs of characters other than ``:"=|,[]/()`` and
-/// whitespace, where a `/` joins the next character unless that is `*`. The
+/// Elasticsearch's white space, where a `/` joins the next character unless that is `*`. The
 /// scan as it was before it was proved (#2639), kept as the tests' reference
 /// for `source_text_at`.
 #[cfg(test)]
 fn source_text(rest: &str) -> usize {
-    let plain = |c: char| !c.is_whitespace() && !":\"=|,[]/()".contains(c);
+    let plain = |c: char| !matches!(c, ' ' | '\t' | '\n' | '\r') && !":\"=|,[]/()".contains(c);
     let mut end = 0;
     let mut chars = rest.char_indices().peekable();
     while let Some((i, c)) = chars.next() {
@@ -489,6 +491,16 @@ impl Modes<'_> {
         let mut kind = kind;
         match kind {
             K::PIPE => self.set(START_COMMAND),
+            // The text's own parentheses are text; the first `)` that closes
+            // none of them closes the subquery or the branch.
+            K::L_PAREN if mode == Mode::UnknownNested => {
+                kind = K::UNKNOWN_WORD;
+                self.frame.parens = self.frame.parens.saturating_add(1);
+            }
+            K::R_PAREN if mode == Mode::UnknownNested && self.frame.parens > 0 => {
+                kind = K::UNKNOWN_WORD;
+                self.frame.parens -= 1;
+            }
             K::SEMI if self.stack.is_empty() => self.set(START_QUERY),
             K::L_PAREN => self.open(was_in),
             K::R_PAREN => {
@@ -508,16 +520,14 @@ impl Modes<'_> {
                         self.set(frame);
                     }
                     None => self.set(Frame {
-                        mode: Mode::Unknown,
+                        mode: if self.stack.is_empty() {
+                            Mode::Unknown
+                        } else {
+                            Mode::UnknownNested
+                        },
                         cmd: Cmd::Other,
                         parens: 0,
                     }),
-                }
-            }
-            K::UNKNOWN_WORD if text == ")" && !self.stack.is_empty() => {
-                kind = K::R_PAREN;
-                if let Some(frame) = self.stack.pop() {
-                    self.set(frame);
                 }
             }
             K::POLICY_PART if self.seen > 1 && (word("on") || word("with")) => {
@@ -680,41 +690,10 @@ fn lead_width_of(c: u8) -> usize {
     }
 }
 
-/// `white_space_at`, read.
-#[expect(
-    clippy::manual_range_contains,
-    reason = "Verus specifies no `RangeInclusive::contains`"
-)]
-#[verus_spec(r => ensures r == white_space_at(b@, i as int))]
+/// `elastic_white_at`, read.
+#[verus_spec(r => ensures r == elastic_white_at(b@, i as int))]
 fn is_white_space_at(b: &[u8], i: usize) -> bool {
-    let len = b.len();
-    if i >= len {
-        return false;
-    }
-    let c = b[i];
-    if (0x09 <= c && c <= 0x0D) || c == 0x20 {
-        return true;
-    }
-    if c == 0xC2 {
-        return i + 1 < len && (b[i + 1] == 0x85 || b[i + 1] == 0xA0);
-    }
-    if len - i <= 2 {
-        return false;
-    }
-    let (second, third) = (b[i + 1], b[i + 2]);
-    match c {
-        0xE1 => second == 0x9A && third == 0x80,
-        0xE2 => {
-            (second == 0x80
-                && ((0x80 <= third && third <= 0x8A)
-                    || third == 0xA8
-                    || third == 0xA9
-                    || third == 0xAF))
-                || (second == 0x81 && third == 0x9F)
-        }
-        0xE3 => second == 0x80 && third == 0x80,
-        _ => false,
-    }
+    i < b.len() && (b[i] == 0x20 || b[i] == 0x09 || b[i] == 0x0A || b[i] == 0x0D)
 }
 
 /// Whether `c` is one of the bytes of `set`.
@@ -1925,6 +1904,11 @@ fn text_token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (K, usize) 
             let end = take_text(s, pos, b"|\"", true);
             (K::UNKNOWN_WORD, end)
         }
+        Mode::UnknownNested => {
+            proof_with! { Tracked(&mut taken) }
+            let end = take_text(s, pos, b"|()\"", true);
+            (K::UNKNOWN_WORD, end)
+        }
         Mode::Promql => {
             proof_with! { Tracked(&mut taken) }
             let end = take_text(s, pos, b"|()\"", true);
@@ -2325,9 +2309,15 @@ spec fn tq_read(t: Triple, b: Seq<u8>, start: int) -> int {
 // lexemes tile the source. The modes (`Modes`, `follow`) pick which scanner
 // reads and are outside the proof, which claims nothing of them. One call is
 // trusted: logos's longest match of the expression tokens, each of which is
-// ASCII text (`tok_at`). White space is read from its UTF-8 bytes
-// (`opentide_spec::white_space_at`), which a test holds to
-// `char::is_whitespace` for every `char`.
+// ASCII text (`tok_at`).
+/// White space is Elasticsearch's four characters and no more: `WS` and
+/// `UNQUOTED_SOURCE_PART` in its `EsqlBaseLexer` name space, tab, line feed and
+/// carriage return. A no-break space is an error, or part of an index's name
+/// (#4808, `crates/testdata/oracles/esql/`).
+pub open spec fn elastic_white_at(b: Seq<u8>, i: int) -> bool {
+    0 <= i < b.len() && (b[i] == 0x20 || b[i] == 0x09 || b[i] == 0x0A || b[i] == 0x0D)
+}
+
 // The kinds, as they are: `token` names them.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
@@ -2496,16 +2486,21 @@ mod tests {
         );
     }
 
-    /// The bytes `white_space_at` reads are `char::is_whitespace`'s (Unicode's `White_Space`)
-    /// for every `char`, alone and with a character after it.
+    /// Elasticsearch's white space.
+    fn is_white(c: char) -> bool {
+        matches!(c, ' ' | '\t' | '\n' | '\r')
+    }
+
+    /// White space is Elasticsearch's four characters, for every `char`, alone and with a
+    /// character after it.
     #[test]
-    fn white_space_at_is_char_is_whitespace() {
+    fn white_space_is_elasticsearchs() {
         let mut buf = [0_u8; 8];
         for c in '\0'..=char::MAX {
             let n = c.encode_utf8(&mut buf).len();
             buf[n] = b'a';
-            assert_eq!(is_white_space_at(&buf[..n], 0), c.is_whitespace(), "{c:?}");
-            assert_eq!(is_white_space_at(&buf[..=n], 0), c.is_whitespace(), "{c:?}");
+            assert_eq!(is_white_space_at(&buf[..n], 0), is_white(c), "{c:?}");
+            assert_eq!(is_white_space_at(&buf[..=n], 0), is_white(c), "{c:?}");
         }
     }
 
@@ -2520,15 +2515,13 @@ mod tests {
         type Mode = (&'static [u8], bool, fn(char) -> bool);
         let modes: [Mode; 4] = [
             (b"[]()/|\"", true, |c| {
-                !c.is_whitespace() && !"[]()/|\"".contains(c)
+                !is_white(c) && !"[]()/|\"".contains(c)
             }),
             (b" \t\r\n\\/?\"<>|,#:()", false, |c| {
                 !" \t\r\n\\/?\"<>|,#:()".contains(c)
             }),
-            (b"|\"", true, |c| !c.is_whitespace() && !"|\"".contains(c)),
-            (b"|()\"", true, |c| {
-                !c.is_whitespace() && !"|()\"".contains(c)
-            }),
+            (b"|\"", true, |c| !is_white(c) && !"|\"".contains(c)),
+            (b"|()\"", true, |c| !is_white(c) && !"|()\"".contains(c)),
         ];
         for len in 1..=6_u32 {
             for n in 0..alphabet.len().pow(len) {
@@ -2539,7 +2532,7 @@ mod tests {
                     let rest = source.split_at(at).1;
                     assert_eq!(
                         take_spaces(&source, at) - at,
-                        take(rest, char::is_whitespace),
+                        take(rest, is_white),
                         "{source:?} at {at}"
                     );
                     for (k, (stop, ws, ok)) in modes.iter().enumerate() {
@@ -2801,10 +2794,19 @@ mod tests {
         assert_eq!(kinds("FROM a, (SET b)")[4].0, K::COMMAND_WORD);
     }
 
-    /// A `)` standing alone after an unknown command's text closes the
-    /// subquery it is in; at the top level it is the command's text.
+    /// The first `)` after an unknown command's text that closes none of the
+    /// text's own parentheses closes the subquery it is in, with a space
+    /// before it or not (#4810); at the top level it is the command's text.
     #[test]
-    fn a_lone_parenthesis_closes_an_unknown_command_s_subquery() {
+    fn a_parenthesis_closes_an_unknown_command_s_subquery() {
+        for text in ["x == 1", "f(x)", "f(x, (y))", "\"a)\""] {
+            let query = format!("FROM a | FORK (WHER {text}) (KEEP y)");
+            let got = kinds(&query);
+            let close = got.iter().rposition(|k| k.0 == K::R_PAREN).unwrap();
+            assert_eq!(got[close - 3].1, "(", "{text}: {got:?}");
+            assert_eq!(got[close - 2], (K::WORD, "KEEP"), "{text}: {got:?}");
+            assert_eq!(got[close - 4], (K::R_PAREN, ")"), "{text}: {got:?}");
+        }
         let got = kinds("FROM a, (FROM b | FOO x ) | WHERE y");
         assert_eq!(
             &got[8..],
@@ -2818,7 +2820,7 @@ mod tests {
         );
         let got = kinds("FOO x ) | WHERE y");
         assert_eq!(&got[1..3], [(K::UNKNOWN_WORD, "x"), (K::UNKNOWN_WORD, ")")]);
-        // Only a `)` alone: `(` is text there too.
+        // `(` is text there too, and a pipe forgets one that is open.
         let got = kinds("FROM a, (FROM b | FOO x ( | WHERE y)");
         assert_eq!(got[9], (K::UNKNOWN_WORD, "("));
     }

@@ -207,7 +207,7 @@ Splunk also parses `==`, `<>`, `=>`, `=<` and `!~` in a search (`status==200`, `
 
 See the dedicated inventory: [subsearches.md](subsearches.md).
 
-Square brackets run a **subsearch** first. The subsearch must start with a generating command (`search` is implied inside the brackets if the first token is not generating). Results are typically formatted into a parenthesized `OR` clause, or consumed by `join` / `append` / `return`.
+Square brackets run a **subsearch** first. The subsearch must start with a command, with a `|` before it or not: `search` is **not** implied inside the brackets. `[ index=b ]` fails the whole search (`Unknown search command 'index'.`, measured on Splunk 10), and the engine reports it as `spl_unknown_command` (error, with a fix); `[ search index=b ]` is the form to write. Results are typically formatted into a parenthesized `OR` clause, or consumed by `join` / `append` / `return`.
 
 ```spl
 index=web

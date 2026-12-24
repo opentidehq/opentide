@@ -8,7 +8,7 @@
 //! a mask: an identifier holding `REDACT` (`REDACTED`, `REDACTION_MARKER`), a
 //! string literal holding a run of two or more `*`, or `[redacted]` or
 //! `<redacted>` in any case. Line comments are left out, so a comment may
-//! still say what the code no longer does. The `wiring` CI job runs it on any
+//! still say what the code no longer does. CI runs it on any
 //! `.rs` change (#3074): xtask does not depend on every crate.
 //!
 //! shortcut: the scan is lexical. A character literal `'"'` is read as a

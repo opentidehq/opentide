@@ -47,7 +47,7 @@ exit: 0
       ],
       "elapsed_ms": 0,
       "language": "cql",
-      "partial": false,
+      "partial": true,
       "row_count": 2,
       "rows": [
         {
@@ -73,7 +73,8 @@ exit: 0
       "vendor_query_id": "search-all-job-1",
       "warnings": [
         "the search hit a limit",
-        "plain warning"
+        "plain warning",
+        "partial result: Next-Gen SIEM cancelled the search or reported messages on it"
       ]
     }
   ],

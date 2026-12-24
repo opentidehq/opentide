@@ -496,6 +496,9 @@ fn raw_arguments(p: &mut Parser<'_>) {
     }
     if at(p, K::TERM_TEXT_TOKEN) {
         leaf(p, K::TERM_TEXT, K::TERM_TEXT_TOKEN);
+    } else if at(p, K::MACRO_TOKEN) {
+        // Splunk expands the macro before it reads the directive.
+        macro_call(p);
     }
     p.eat(K::R_PAREN.raw());
 }
@@ -503,6 +506,15 @@ fn raw_arguments(p: &mut Parser<'_>) {
 #[cfg(test)]
 mod tests {
     use super::super::tests::render;
+
+    #[test]
+    fn a_directive_takes_a_macro_alone() {
+        for directive in ["TERM", "CASE", "PREFIX"] {
+            let out = render(&format!("search {directive}(`ip(1)`) a"));
+            assert!(out.ends_with("--\n"), "{out}");
+            assert_eq!(out.matches("MACRO_CALL@").count(), 1, "{out}");
+        }
+    }
 
     #[test]
     fn terms_booleans_and_groups() {

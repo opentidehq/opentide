@@ -18,9 +18,9 @@ use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
-    BoxFuture, DeployEvent, DeployOutcome, DeployRequest, Deployer, LiveCheck, LiveValidator,
-    Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest, QueryRunner,
-    RULE_UNCHANGED, Row, TenantContext, kql_with_limit, probe_verdict,
+    BoxFuture, Completeness, DeployEvent, DeployOutcome, DeployRequest, Deployer, LiveCheck,
+    LiveValidator, Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest,
+    QueryRunner, RULE_UNCHANGED, Row, TenantContext, kql_with_limit, probe_verdict,
 };
 use crate::entra::{CredentialNames, FederationNames};
 use crate::error::ConnectorError;
@@ -346,7 +346,9 @@ impl Sentinel {
                             address: ARM_ENDPOINT.into(),
                             reason: format!(
                                 "listing the analytics rules: {}",
-                                answer.not_json_page().unwrap_or_default()
+                                answer.not_json_page().unwrap_or_else(|| {
+                                    "the answer is not a page of rules".to_owned()
+                                })
                             ),
                             status: Some(answer.status),
                         });
@@ -418,20 +420,36 @@ impl Sentinel {
             return Err(query_failure(&answer, &tenant));
         }
         let Some((columns, rows, partial, warnings)) = result_of(&answer) else {
-            return Err(ConnectorError::refused(
+            return Err(crate::completeness::not_understood(
                 PLATFORM,
                 &tenant,
-                Some(answer.status),
-                format!("Log Analytics refused the query on {tenant}"),
+                format!("Log Analytics did not answer the search on {tenant} with its results"),
                 answer.not_json_detail(),
             ));
         };
+        // A partial answer holds its `error` and may hold no table.
+        crate::completeness::listing(&answer.body, "/tables", |table| {
+            table
+                .get("rows")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|rows| rows.iter().all(serde_json::Value::is_array))
+        })
+        .ok_or_else(|| crate::completeness::unanswered(PLATFORM, &tenant, "Log Analytics"))?;
+        let mut completeness = crate::completeness::error_beside_rows(
+            serde_json::from_slice::<Json>(&answer.body)
+                .ok()
+                .as_ref()
+                .and_then(|body| body.get("error")),
+        );
+        if partial && let Some(said) = warnings.first() {
+            completeness = Completeness::Partial(said.clone());
+        }
         let truncated = rows.len() > request.limit;
         Ok(QueryOutcome {
             columns,
             rows: rows.into_iter().take(request.limit).collect(),
             truncated,
-            partial,
+            completeness,
             warnings,
             vendor_query_id: None,
             sent: (sent != request.text.trim()).then_some(sent),
@@ -603,28 +621,11 @@ fn is_empty(value: &Json) -> bool {
     }
 }
 
-/// A page of ARM's list.
-#[derive(Default, Deserialize)]
-struct ArmPage {
-    /// The rules, as ARM wrote them.
-    #[serde(default, deserialize_with = "lenient")]
-    value: Vec<Json>,
-    /// The next page's address.
-    #[serde(default, rename = "nextLink")]
-    next_link: Member,
-}
-
 /// A page of ARM's list: the rules it holds and the `nextLink` it names;
-/// `None` when the answer is not JSON.
+/// `None` when the answer is not such a page ([`crate::reply::listed_page`]).
 fn page_of(answer: &Answer) -> Option<(Vec<Json>, Option<String>)> {
-    let page: ArmPage = answer.read()?;
-    let link = page
-        .next_link
-        .get()
-        .and_then(Json::as_str)
-        .filter(|link| !link.is_empty())
-        .map(str::to_owned);
-    Some((page.value, link))
+    let page = answer.json()?;
+    crate::reply::listed_page(page.get("value"), page.get("nextLink"))
 }
 
 /// Log Analytics' answer to a query.
@@ -1086,6 +1087,7 @@ impl Deployer for Sentinel {
                 return Ok(DeployOutcome {
                     id_change: None,
                     sysdig: None,
+                    sysdig_beside: None,
                     events: if gone {
                         vec![
                             DeployEvent::new(crate::connector::RULE_GONE)
@@ -1122,6 +1124,7 @@ impl Deployer for Sentinel {
             Ok(DeployOutcome {
                 id_change: None,
                 sysdig: None,
+                sysdig_beside: None,
                 events: vec![
                     DeployEvent::new(event).with_field("rule_id", request.rule_id.clone()),
                 ],
@@ -1555,20 +1558,25 @@ mod tests {
             .map(|(items, link)| (items.iter().map(Json::to_compact).collect::<Vec<_>>(), link))
     }
 
-    /// What the list reads of a page, whatever its shape: the rules of
-    /// `value` when it is a list, the `nextLink` when it is a non-empty
-    /// string, and nothing for anything else; no page at all when it is not
-    /// JSON.
+    /// What the list reads of a page: the rules of `value` and the `nextLink`,
+    /// none when it is absent, `null` or empty. Any other answer is no page:
+    /// read as an empty or a last one, it would leave rules out in silence
+    /// (#4803).
     #[test]
-    fn a_page_gives_its_rules_and_its_link_and_ignores_the_rest() {
+    fn a_page_gives_its_rules_and_its_link_and_anything_else_is_no_page() {
         assert_eq!(
-            page(r#"{"value":[{"b":1,"a":2},3],"nextLink":"https://x/y"}"#),
-            Some((
-                vec![r#"{"b":1,"a":2}"#.into(), "3".into()],
-                Some("https://x/y".into())
-            ))
+            page(r#"{"value":[{"b":1,"a":2}],"nextLink":"https://x/y"}"#),
+            Some((vec![r#"{"b":1,"a":2}"#.into()], Some("https://x/y".into())))
         );
+        for last in [
+            r#"{"value":[]}"#,
+            r#"{"value":[],"nextLink":null}"#,
+            r#"{"value":[],"nextLink":""}"#,
+        ] {
+            assert_eq!(page(last), Some((Vec::new(), None)), "{last}");
+        }
         for body in [
+            r#"{"value":[{},3]}"#,
             r#"{"value":{"a":1},"nextLink":""}"#,
             r#"{"value":"x","nextLink":5}"#,
             r#"{"value":null,"nextLink":null}"#,
@@ -1578,7 +1586,7 @@ mod tests {
             "null",
             "7",
         ] {
-            assert_eq!(page(body), Some((Vec::new(), None)), "{body}");
+            assert_eq!(page(body), None, "{body}");
         }
         assert_eq!(page("<html>"), None);
         assert_eq!(page(""), None);

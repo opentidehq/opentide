@@ -10,7 +10,7 @@ use opentide_core::{Diagnostic as EngineDiagnostic, Position, Range, Severity};
 use opentide_workspace::fs::{DirEntry, EntryKind};
 use opentide_workspace::lint;
 use opentide_workspace::validate::{
-    ObjectMemo, Options as ValidateOptions, QueriesMode, Selection,
+    ObjectMemo, Options as ValidateOptions, QueriesMode, Selection, without_engine_reported_yara,
 };
 use opentide_workspace::{
     Change, Crossed, Diagnostic, FileSystem, MemoryFs, OpenError, Options, OsFs, Renamed,
@@ -884,7 +884,7 @@ impl RootChecks {
         {
             return Arc::clone(found);
         }
-        if self.workspace(root, buffers.clone()).is_none() {
+        if self.workspace(root, buffers).is_none() {
             return Arc::default();
         }
         if self.all.as_ref().is_some_and(|kept| kept.epoch == epoch)
@@ -1494,6 +1494,31 @@ pub(crate) fn engine_diagnostics(
         .flatten()
         .map(|finding| engine_diagnostic(text, finding))
         .collect()
+}
+
+/// What the server shows on a Tide object: `validate`'s findings, placed in
+/// `text`, then the engine's `analysis` of it, a fault both find once, by
+/// `validate`'s own rule (#4772).
+pub(crate) fn object_diagnostics(
+    text: &str,
+    findings: Option<&Vec<Diagnostic>>,
+    analysis: &[EngineDiagnostic],
+) -> Vec<EngineDiagnostic> {
+    let findings = findings.cloned().unwrap_or_default();
+    // The analysis is of this one file, however the findings name it.
+    let files: HashSet<Option<PathBuf>> = findings.iter().map(|f| f.file_path.clone()).collect();
+    let errors = files.iter().flat_map(|file| {
+        analysis
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .filter_map(move |d| Some((file.as_deref(), d.field_path.as_deref()?, d.code.as_str())))
+    });
+    let mut shown: Vec<EngineDiagnostic> = without_engine_reported_yara(findings, errors)
+        .iter()
+        .map(|finding| engine_diagnostic(text, finding))
+        .collect();
+    shown.extend_from_slice(analysis);
+    shown
 }
 
 /// A finding as the editor's diagnostic: its code, severity, message and

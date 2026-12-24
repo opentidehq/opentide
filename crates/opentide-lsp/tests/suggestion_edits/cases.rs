@@ -56,6 +56,7 @@ const CASES: &[Case] = &[
     edit("esql", "esql_metadata_id", "FROM a [METADATA _version] | WHERE a == 1"),
     edit("esql", "esql_metadata_id", "FROM \"logs-a,b\", /* c, */ cluster:logs-*// d\n, \"\"\"e|f\"\"\" // g, h\n| WHERE a == 1"),
     edit("esql", "esql_metadata_id", "FROM a, (FROM b | WHERE x == \")|\") | WHERE a == 1"),
+    exact("esql", "esql_metadata_id", "FROM (FROM a METADATA _id), (FROM b) | LIMIT 1", "FROM (FROM a METADATA _id), (FROM b METADATA _id, _version, _index) | LIMIT 1"),
     exact("esql", "esql_metadata_id", "FROM <logs-{now/d}> | WHERE a == 1", "FROM <logs-{now/d}> METADATA _id, _version, _index | WHERE a == 1"),
     exact("esql", "esql_metadata_id", "FROM a, b:c-* // d\n| WHERE a == 1", "FROM a, b:c-* METADATA _id, _version, _index // d\n| WHERE a == 1"),
     // Where the list ends is not read: no edit rather than a wrong one.

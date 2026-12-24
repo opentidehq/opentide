@@ -11,3 +11,18 @@
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-dbg-in-tests = true
+
+# Held in the crates that ask for it with
+# `#![cfg_attr(not(test), warn(clippy::disallowed_methods))]` at their root: the libraries that
+# read a repository, an environment or a tenant. Tests, tools, build scripts and the command line
+# write files and read variables freely. The clock is not here: `jiff::Timestamp::now` is the
+# default of a run's `now` in 18 places of the connectors alone.
+disallowed-methods = [
+  { path = "std::fs::write", reason = "a crash leaves half a file: `opentide_workspace::fs::write_atomically`" },
+  { path = "std::fs::File::create", reason = "it empties the file first: `opentide_workspace::fs::write_atomically`" },
+  { path = "std::env::var", reason = "a library reads the environment its caller gave the run" },
+  { path = "std::env::var_os", reason = "a library reads the environment its caller gave the run" },
+  { path = "std::env::vars", reason = "a library reads the environment its caller gave the run" },
+  { path = "std::env::vars_os", reason = "a library reads the environment its caller gave the run" },
+  { path = "std::time::SystemTime::now", reason = "a library reads the clock its caller gave the run" },
+]

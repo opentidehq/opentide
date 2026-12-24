@@ -1,1 +1,0 @@
-- **No `METADATA _id` advice on an ES|QL hunt** ([#4487](https://github.com/opentidehq/opentide/issues/4487)). `esql_metadata_id` is about de-duplicating a rule's alerts, and a hunt raises none. `opentide lint` and the editor report it on rule queries only.

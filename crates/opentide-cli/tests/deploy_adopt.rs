@@ -11,8 +11,11 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
+use cli::Buffer;
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -286,21 +289,6 @@ fn workspace(status: &str, recorded: Option<&str>) -> tempfile::TempDir {
     dir
 }
 
-/// What the run wrote on stderr.
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// `deploy --platform sentinel_one --strategy <strategy> --all` in `ws`.
 fn deploy(ws: &Path, strategy: &str, env: &Env, registry: &Registry) -> (Sent, String, String) {
     deploy_with(ws, args_of(strategy), env, registry)
@@ -344,7 +332,7 @@ fn deploy_logging(
     let (sent, stderr) = tracing::subscriber::with_default(subscriber(layer), || {
         deploy_in(ws, &args, env, registry)
     });
-    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let log = captured.text();
     (sent, stderr, log)
 }
 
@@ -376,7 +364,7 @@ fn deploy_in(ws: &Path, args: &Args, env: &Env, registry: &Registry) -> (Sent, S
             debug: false,
         },
     );
-    let stderr = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+    let stderr = buffer.text();
     (sent, stderr)
 }
 
@@ -1618,26 +1606,7 @@ fn a_push_that_deploys_nothing_still_fails_on_a_record_it_could_not_fold() {
     let dir = ws.path().join(".opentide/inflight/deployment");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(format!("{UUID}.json")), "{ not json").unwrap();
-    let git = |args: &[&str]| {
-        let output = isolate::command(&mut std::process::Command::new("git"))
-            .args([
-                "-c",
-                "init.defaultBranch=main",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .current_dir(ws.path())
-            .envs([
-                ("GIT_AUTHOR_NAME", "t"),
-                ("GIT_AUTHOR_EMAIL", "t@opentide.invalid"),
-                ("GIT_COMMITTER_NAME", "t"),
-                ("GIT_COMMITTER_EMAIL", "t@opentide.invalid"),
-            ])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-    };
+    let git = |args: &[&str]| isolate::git(ws.path(), args);
     git(&["init", "-q"]);
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "base"]);
@@ -1695,7 +1664,38 @@ fn pull_request_41(events: &Path) -> Env {
         ("GITHUB_ACTIONS", "true"),
         ("GITHUB_EVENT_NAME", "pull_request"),
         ("GITHUB_EVENT_PATH", event.to_str().unwrap()),
+        ("GITHUB_BASE_REF", "main"),
     ])
+}
+
+/// Makes `origin/main`, the branch pull request 41 targets, one that holds
+/// another rule and not `UUID`'s: production does not deploy that one.
+fn target_branch_without_the_rule(ws: &Path) {
+    let git = |args: &[&str]| {
+        let output = isolate::command(&mut std::process::Command::new("git"))
+            .args(["-c", "user.name=t", "-c", "user.email=t@opentide.invalid"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(ws)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    let other = ws.join("objects/rules/other.yaml");
+    std::fs::write(
+        &other,
+        "name: Other\nmetadata:\n  uuid: 00000000-0000-4000-8099-0000000000fe\n",
+    )
+    .unwrap();
+    git(&["init", "-q"]);
+    git(&[
+        "add",
+        ".opentide/configurations",
+        "objects/rules/other.yaml",
+    ]);
+    git(&["commit", "-q", "-m", "tip"]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    std::fs::remove_file(other).unwrap();
 }
 
 /// The rule's inflight id record, parsed, if there is one.
@@ -1810,6 +1810,7 @@ fn a_pull_request_deletion_goes_through_the_records_binding_and_removes_it() {
     let events = tempfile::tempdir().unwrap();
     let env = pull_request_41(events.path());
     let ws = workspace("STAGING", None);
+    target_branch_without_the_rule(ws.path());
     let (registry, seen) = fake(true, vec![ids(&[])]);
     deploy(ws.path(), "PREVIEW", &env, &registry);
     assert_eq!(
@@ -2077,6 +2078,7 @@ fn a_pull_request_deletion_deletes_only_its_own_copy_and_never_looks_it_up_once_
     let env = pull_request_41(events.path());
 
     let ws = workspace("REMOVED", None);
+    target_branch_without_the_rule(ws.path());
     let record = record_held_by(ws.path(), GONE, &[41]);
     let (registry, seen) = fake(true, vec![ids(&[FOUND])]);
     let (sent, _, log) = deploy(ws.path(), "RELEASE", &env, &registry);

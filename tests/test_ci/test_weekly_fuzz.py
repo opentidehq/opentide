@@ -657,6 +657,39 @@ def test_a_survivor_only_the_replays_build_compiles_is_reported_and_a_tests_is_n
     assert f"- left out by a `cfg`: `{live['name']}`" not in text
 
 
+@pytest.mark.parametrize(
+    ("outcomes", "code"),
+    [
+        ({"unviable": 2}, 1),
+        ({}, 1),
+        ({"unviable": 1, "caught": 1}, 0),
+        ({"missed": 1}, 0),
+        ({"timeout": 1}, 0),
+    ],
+)
+def test_a_run_that_tested_no_mutant_is_red(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcomes: dict[str, int], code: int
+) -> None:
+    """2026-12-23: "0 caught, 0 missed, 293 unviable", and the run was green."""
+    listed = [
+        entry("src/lib.rs", 1, f"replace a -> u8 with {n}", package="p", fn="a") for n in (0, 1)
+    ]
+    left = iter(m["name"] for m in listed)
+    by_outcome = {outcome: [next(left) for _ in range(n)] for outcome, n in outcomes.items()}
+    write_shard(tmp_path / "shards", listed, by_outcome, 0)
+    (tmp_path / "metadata.json").write_text('{"packages": [{"name": "p", "features": {}}]}')
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text("fn a() -> u8 { 2 }\n", encoding="utf-8")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    args = argparse.Namespace(
+        shards=tmp_path / "shards", shard_count=1, plan=tmp_path / "plan", head="abc",
+        corpus_run="42", root=tmp_path, metadata=tmp_path / "metadata.json", file_issues=False,
+        known=False, dry_run_dir=None,
+    )  # fmt: skip
+    cargo = json.dumps(listed)
+    assert wf.mutants_report(args, run_gh=FakeGh(), cargo=lambda *a, **k: cargo) == code
+
+
 def test_groups_past_the_cap_fold_into_one_issue_that_names_its_crates() -> None:
     groups = [
         nm.Group(title="", reference=f"c{i}", mutants=[object()] * (20 - i)) for i in range(12)

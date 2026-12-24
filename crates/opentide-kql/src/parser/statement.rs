@@ -1,7 +1,8 @@
 //! The statements: `let`, `declare query_parameters`, a function definition, a
 //! type, a control command.
 
-use super::{P, expr, reserved, tabular};
+use super::reserved::{self, Place};
+use super::{P, expr, tabular};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::TokenSet;
 
@@ -12,7 +13,8 @@ pub(super) fn source_file(p: &mut P<'_>) {
     let m = p.start();
     let mut queries = false;
     loop {
-        if p.current() == K::LET_KW {
+        // `let | take 1` reads a table named `let`.
+        if p.current() == K::LET_KW && p.nth(1) != K::PIPE {
             let_statement(p);
         } else if at_query_parameters(p) {
             query_parameters(p);
@@ -70,7 +72,7 @@ fn query_parameters(p: &mut P<'_>) {
 fn let_statement(p: &mut P<'_>) {
     let m = p.start();
     p.bump();
-    p.expect_name();
+    p.expect_name_at(Place::Listed);
     p.expect(K::EQ);
     let_value(p);
     statement_end(p);
@@ -191,7 +193,7 @@ fn function_definition(p: &mut P<'_>) {
 /// `name: type = default`
 pub(super) fn parameter(p: &mut P<'_>) {
     let m = p.start();
-    p.expect_name();
+    p.expect_name_at(Place::Declared);
     p.expect(K::COLON);
     type_(p);
     if p.eat(K::EQ) {
@@ -209,7 +211,7 @@ pub(super) fn type_(p: &mut P<'_>) {
         if !p.eat(K::STAR) {
             loop {
                 let column = p.start();
-                p.expect_name();
+                p.expect_name_at(Place::Declared);
                 p.expect(K::COLON);
                 if p.enter() {
                     type_(p);

@@ -9,7 +9,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
-use std::path::Path;
+#[path = "support/stand.rs"]
+mod shared;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -40,6 +42,8 @@ use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use shared::{Recorded, at, window as span};
+
 const INDEXES: &str = "/api/v1/logs/config/indexes";
 const JOBS: &str = "/api/v2/siem-historical-detections/jobs";
 const JOB: &str = "/api/v2/siem-historical-detections/jobs/job-1";
@@ -52,59 +56,12 @@ const NAME: &str = "opentide backtest: Impossible logins [run-1]";
 const VENDOR_WORDS: &str = "vendor-words-must-not-reach-a-result";
 
 fn fixture(name: &str) -> (u16, Value) {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/backtest/datadog_jobs")
-        .join(format!("{name}.json"));
-    let value: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
-    assert!(
-        value["synthetic"]
-            .as_str()
-            .is_some_and(|why| !why.is_empty()),
-        "{name} is not marked synthetic"
-    );
-    (
-        u16::try_from(value["status"].as_u64().unwrap()).unwrap(),
-        value["body"].clone(),
-    )
+    shared::reply("datadog_jobs", name)
 }
 
 fn answer(name: &str) -> ResponseTemplate {
     let (status, body) = fixture(name);
     ResponseTemplate::new(status).set_body_json(body)
-}
-
-fn at(text: &str) -> jiff::Timestamp {
-    text.parse().unwrap()
-}
-
-fn span(start: &str, end: &str) -> TimeWindow {
-    TimeWindow {
-        start: at(start),
-        end: at(end),
-    }
-}
-
-/// A clock that sleeps by moving its time, and records each sleep.
-#[derive(Default)]
-struct Recorded {
-    now: Mutex<Duration>,
-    slept: Mutex<Vec<Duration>>,
-}
-
-impl WaitClock for Recorded {
-    fn now(&self) -> Duration {
-        *self.now.lock().unwrap()
-    }
-
-    fn sleep<'a>(
-        &'a self,
-        duration: Duration,
-        _cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<(), ConnectorError>> {
-        *self.now.lock().unwrap() += duration;
-        self.slept.lock().unwrap().push(duration);
-        Box::pin(async { Ok(()) })
-    }
 }
 
 /// A clock whose first sleep cancels the run, as a command's cancellation
@@ -301,13 +258,7 @@ impl Stand {
 
     /// Every request the tenant took, `METHOD path`.
     async fn received(&self) -> Vec<String> {
-        self.server
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .map(|request| format!("{} {}", request.method, request.url.path()))
-            .collect()
+        shared::received(&self.server).await
     }
 
     async fn native(&self, request: &NativeRequest) -> Result<NativeAlerts, ConnectorError> {

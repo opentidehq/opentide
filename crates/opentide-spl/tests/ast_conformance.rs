@@ -2,11 +2,13 @@
 //! file, the children of each node match the rule the grammar documents
 //! (`cargo xtask codegen` writes the rules as data).
 
+#[path = "../../testdata/corpus_files.rs"]
+mod corpus_files;
+
 use opentide_parse::conformance::{Visits, assert_accessors, check};
 use opentide_spl::ast::{RULES, exercise};
 use opentide_spl::syntax::{GRAMMAR, parse};
 use std::path::Path;
-use std::path::PathBuf;
 
 #[expect(
     clippy::expect_used,
@@ -21,29 +23,9 @@ fn body(path: &Path) -> String {
     }
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "test helpers outside #[test] functions: a panic fails the test"
-)]
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(dir).expect("dir").flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            walk(&path, out);
-        } else if path.extension().is_some_and(|e| e == "spl") {
-            out.push(path);
-        }
-    }
-}
-
 #[test]
 fn every_accepted_file_conforms_to_the_ungram() {
-    let mut files = Vec::new();
-    walk(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
-        &mut files,
-    );
-    files.sort();
+    let files = corpus_files::corpus("spl", 250);
     let (mut checked, mut failures) = (0, Vec::new());
     for path in files {
         let source = body(&path);
@@ -76,12 +58,7 @@ const EXTRA: &[&str] = &["search a=1 | where (a > 1) AND (b < 2)"];
 /// child node; and the corpus has a node of every kind of the grammar bar `UNREACHABLE`.
 #[test]
 fn every_accessor_agrees_with_the_grammar_on_the_corpus_trees() {
-    let mut files = Vec::new();
-    walk(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata"),
-        &mut files,
-    );
-    files.sort();
+    let files = corpus_files::corpus("spl", 250);
     let mut visits = Visits::default();
     for path in files {
         let (tree, parse) = parse(&body(&path));

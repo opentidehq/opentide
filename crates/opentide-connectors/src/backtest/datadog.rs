@@ -766,26 +766,21 @@ struct Reply {
 }
 
 /// The reply in `answer`'s `200`, by the fields the API documents; `None`
-/// when it is not an object with `data`.
+/// when it is not an object with `data`, or its cursor can't be read.
 fn reply_of(answer: &Answer) -> Option<Reply> {
     let value: Value = answer.read()?;
     let data = value.get("data")?.as_object()?;
     // An answer with no `buckets` is not "no data": it cannot be read.
     let buckets = data.get("buckets")?.as_array()?.clone();
     let status = value.pointer("/meta/status").and_then(Value::as_str);
-    let warned = value
-        .pointer("/meta/warnings")
-        .and_then(Value::as_array)
-        .is_some_and(|warnings| !warnings.is_empty());
+    // A count needs more than a query does: an answer that does not say it is
+    // done is not counted as whole.
+    let partial = status != Some("done") || !crate::completeness::datadog(&value).is_complete();
     Some(Reply {
         buckets,
         timed_out: status == Some("timeout"),
-        partial: status != Some("done") || warned,
-        after: value
-            .pointer("/meta/page/after")
-            .and_then(Value::as_str)
-            .filter(|after| !after.is_empty())
-            .map(str::to_owned),
+        partial,
+        after: crate::completeness::datadog_cursor(&value)?,
     })
 }
 

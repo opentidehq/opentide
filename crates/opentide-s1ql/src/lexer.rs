@@ -28,19 +28,21 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 /// The rule of `'…'`: a backslash takes the character after it; a line break does not end the
 /// string.
+#[verus_verify]
 pub(crate) const SINGLE: QuoteRule = QuoteRule {
     delim: b'\'',
     escape: Escape::Backslash,
-    stops: ByteSet::none(),
-    unescaped: ByteSet::none(),
+    stops: ByteSet(0),
+    unescaped: ByteSet(0),
 };
 
 /// The rule of `"…"` (and of `$"…"`).
+#[verus_verify]
 pub(crate) const DOUBLE: QuoteRule = QuoteRule {
     delim: b'"',
     escape: Escape::Backslash,
-    stops: ByteSet::none(),
-    unescaped: ByteSet::none(),
+    stops: ByteSet(0),
+    unescaped: ByteSet(0),
 };
 
 /// What the lexer's scans remember of the text (logos's `extras`, fresh for each text).

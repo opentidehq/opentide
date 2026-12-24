@@ -5,36 +5,18 @@
 //! `[A-Za-z][A-Za-z0-9_]*~` as [`SyntaxKind::TILDE_WORD`]; the parser re-kinds the ones its
 //! grammar expects as keywords. Elasticsearch reserves every keyword, in lower case only.
 
-use opentide_parse::{TokenKind, TokenSet};
-
-macro_rules! kinds {
-    (
-        tokens: [$($token:ident),* $(,)?],
-        nodes: [$($node:ident),* $(,)?] $(,)?
-    ) => {
-        /// A token or node kind. Tokens come first (below `TokenSet::CAPACITY`).
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        #[repr(u16)]
-        #[expect(
-            non_camel_case_types,
-            reason = "the kinds are written as rust-analyzer's are, and named by the ungram"
-        )]
-        // Exported, clippy leaves the acronyms alone; included by path in a test, it does not.
-        #[allow(
-            clippy::upper_case_acronyms,
-            reason = "the kinds are written as rust-analyzer's are, and named by the ungram"
-        )]
-        pub enum SyntaxKind {
-            $($token,)* $($node,)*
-        }
-
-        /// Every kind, in declaration order.
-        const ALL: &[SyntaxKind] = &[$(SyntaxKind::$token,)* $(SyntaxKind::$node,)*];
-    };
-}
-
-kinds! {
-    tokens: [
+opentide_parse::kinds! {
+    /// A token or node kind. Tokens come first (below `TokenSet::CAPACITY`).
+    #[expect(
+        non_camel_case_types,
+        reason = "the kinds are written as rust-analyzer's are, and named by the ungram"
+    )]
+    // Exported, clippy leaves the acronyms alone; included by path in a test, it does not.
+    #[allow(
+        clippy::upper_case_acronyms,
+        reason = "the kinds are written as rust-analyzer's are, and named by the ungram"
+    )]
+    pub enum SyntaxKind {
         // Trivia.
         WHITESPACE, LINE_COMMENT, BLOCK_COMMENT,
         // Words and literals. `WORD` is an identifier or a keyword; `TILDE_WORD` is a name
@@ -53,8 +35,8 @@ kinds! {
         ERROR_TOKEN,
         // Past the last token.
         EOF,
-    ],
-    nodes: [
+
+        // Nodes. `ERROR` is a run of tokens the grammar did not expect.
         ERROR,
         // One per node of `eql.ungram`, named as tree-sitter's (`PIPE_STAGE` is its `pipe`).
         SOURCE_FILE,
@@ -65,26 +47,19 @@ kinds! {
         UNARY_EXPRESSION, BINARY_EXPRESSION, PREDICATE_EXPRESSION, PARENTHESIZED_EXPRESSION,
         FUNCTION_CALL, CASE_INSENSITIVE_NAME, FIELD, OPTIONAL_MARKER, INDEX, IDENTIFIER,
         QUOTED_IDENTIFIER, NULL, BOOLEAN, NUMBER, STRING,
-    ],
+    }
+
+    /// Every kind, in declaration order.
+    const ALL;
 }
 
 impl SyntaxKind {
-    /// The raw rowan kind.
-    pub const fn raw(self) -> rowan::SyntaxKind {
-        rowan::SyntaxKind(self as u16)
-    }
-
     /// Whitespace or a comment.
     pub const fn is_trivia(self) -> bool {
         matches!(
             self,
             Self::WHITESPACE | Self::LINE_COMMENT | Self::BLOCK_COMMENT
         )
-    }
-
-    /// The kind of a raw rowan kind (`ERROR` for one that is none of ours).
-    pub fn from_raw(raw: rowan::SyntaxKind) -> Self {
-        ALL.get(usize::from(raw.0)).copied().unwrap_or(Self::ERROR)
     }
 
     /// How an error message spells a token the parser expected; `""` for a kind a message
@@ -144,37 +119,13 @@ impl SyntaxKind {
             _ => "",
         }
     }
-
-    /// A set of token kinds.
-    ///
-    /// Call it in a `const` (an item or a `const { }` block): a node kind
-    /// there fails the build instead of a run.
-    pub const fn set(kinds: &[Self]) -> TokenSet {
-        let mut set = TokenSet::EMPTY;
-        let mut i = 0;
-        while i < kinds.len() {
-            let Some(kind) = TokenKind::new(kinds[i].raw()) else {
-                panic!("a node kind in a token set");
-            };
-            set = set.with(kind);
-            i += 1;
-        }
-        set
-    }
 }
 
-/// The rowan language of EQL.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Lang {}
+opentide_parse::kind_plumbing! {
+    pub impl SyntaxKind { all: ALL, first_node: ERROR, error: ERROR }
 
-impl rowan::Language for Lang {
-    type Kind = SyntaxKind;
-    fn kind_from_raw(raw: rowan::SyntaxKind) -> SyntaxKind {
-        SyntaxKind::from_raw(raw)
-    }
-    fn kind_to_raw(kind: SyntaxKind) -> rowan::SyntaxKind {
-        kind.raw()
-    }
+    /// The rowan language of EQL.
+    pub enum Lang {}
 }
 
 /// A node of an EQL tree.
@@ -253,6 +204,7 @@ pub fn node_kinds() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opentide_parse::TokenSet;
 
     #[test]
     fn every_token_kind_fits_a_token_set() {
