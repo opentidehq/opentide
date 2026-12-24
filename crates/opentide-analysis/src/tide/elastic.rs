@@ -9,7 +9,8 @@
 
 use crate::tide::vocabs::bundled_vocabs;
 use crate::tide::yaml::YamlNode;
-use crate::tide::yaml_scalar::mapping_keys;
+use crate::tide::yaml_keys::{YamlKey, mapping_keys};
+use crate::tide::yaml_scalar::line_keys;
 use crate::tide::{IndexedObject, InjectedQuery, remap_span};
 use opentide_core::tree::{Node, Value};
 use opentide_core::{ByteSpan, Diagnostic, LanguageId, Range, codes, span_to_range};
@@ -225,16 +226,21 @@ pub(crate) fn stack_target(
 /// Range of the key at `path` (`["configurations", "elastic", ...]`), or of
 /// the nearest ancestor key that is written.
 pub(crate) fn path_range(source: &str, path: &[&str]) -> Range {
-    let keys = mapping_keys(source);
+    // The lines first: a block with many findings asks for each one's place, and they place all
+    // but the unusual spellings.
+    let keys = line_keys(source);
+    if !keys.iter().any(|key| key.path_is(path)) {
+        return key_range(source, &mapping_keys(source), path);
+    }
+    key_range(source, &keys, path)
+}
+
+/// [`path_range`] in the `keys` of `source`.
+fn key_range(source: &str, keys: &[YamlKey], path: &[&str]) -> Range {
     for depth in (1..=path.len()).rev() {
         let want = &path[..depth];
         if let Some(k) = keys.iter().find(|k| k.path_is(want)) {
-            let key = want[depth - 1];
-            let start = k
-                .tail(source)
-                .find(key)
-                .map_or(k.key_start, |i| k.key_start + i);
-            return span_to_range(source, ByteSpan::new(start, start + key.len()));
+            return span_to_range(source, k.token(source));
         }
     }
     Range::point(0, 0)
@@ -315,6 +321,19 @@ pub(crate) fn eql_category_field<'a>(
 /// it is written between that key and the next one, else the key.
 fn item_range(source: &str, path: &[&str], item: &str) -> Range {
     let keys = mapping_keys(source);
+    let written = keys
+        .iter()
+        .filter(|key| key.item_of(path) || key.path_is(path))
+        .filter_map(|key| key.read(source))
+        .find(|scalar| scalar.is_placed() && scalar.text() == item);
+    if let Some(scalar) = written
+        && let (Some(&first), Some(end)) = (
+            scalar.map().first(),
+            scalar.host_end(item.len().saturating_sub(1)),
+        )
+    {
+        return span_to_range(source, ByteSpan::new(first, end));
+    }
     if let Some(i) = keys.iter().position(|k| k.path_is(path)) {
         let key = &keys[i];
         // Past the key itself, so a value equal to the key name is not hit.

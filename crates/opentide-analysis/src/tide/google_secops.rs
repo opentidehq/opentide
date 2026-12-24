@@ -253,14 +253,10 @@ fn checked_block(block: Node<'_>) -> Option<NodeRef> {
         .then_some(block)
 }
 
-/// Whether the source's Google SecOps block is checked as a rule, so that its
+/// Whether the Google SecOps block of the object `root` is checked as a rule, so that its
 /// sections are queries: see [`checked_block`].
-pub(crate) fn checked(source: &str) -> bool {
-    crate::tide::yaml::parse(source)
-        .and_then(|root| {
-            let block = root.node().get("configurations")?.get(PLATFORM)?;
-            checked_block(block)
-        })
+pub(crate) fn checked(root: Option<Node<'_>>) -> bool {
+    root.and_then(|root| checked_block(root.get("configurations")?.get(PLATFORM)?))
         .is_some()
 }
 
@@ -459,13 +455,13 @@ mod tests {
         let source = "configurations:\n  google_secops:\n    condition: |\n      $e\n";
         let root = crate::tide::yaml::parse(source).unwrap();
         assert!(assembled(source, root.node().get("configurations")).is_none());
-        assert!(!checked(source));
+        assert!(!checked(Some(root.node())));
         assert!(assembled(source, None).is_none());
         let header = "configurations:\n  google_secops:\n    events: |\n      \
                       $e.metadata.event_type = \"USER_LOGIN\"\n      condition:\n      $e\n";
         let root = crate::tide::yaml::parse(header).unwrap();
         assert!(assembled(header, root.node().get("configurations")).is_none());
-        assert!(!checked(header));
+        assert!(!checked(Some(root.node())));
     }
 
     #[test]
