@@ -570,6 +570,7 @@ pub fn retired_description(rule: &Rule) -> String {
 
 /// The rule a saved search's *description* names ([`described`]): the
 /// UUID on its last line that is not blank, when that line is the marker's.
+/// Text after the marker that is not a UUID names no rule: a person wrote it.
 pub fn marked_rule(description: &str) -> Option<&str> {
     description
         .lines()
@@ -578,7 +579,7 @@ pub fn marked_rule(description: &str) -> Option<&str> {
         .find(|line| !line.is_empty())?
         .strip_prefix(RULE_MARKER)
         .map(str::trim)
-        .filter(|uuid| !uuid.is_empty())
+        .filter(|uuid| opentide_core::ids::canonical(uuid).is_some())
 }
 
 /// The saved search's settings from the block, as the model reads it and as
@@ -1022,8 +1023,8 @@ fn actions_config(
 }
 
 /// The writes a deploy sends for `rule` to `tenant` when the saved search
-/// does not exist yet: the create (`POST .../saved/searches/`, name and
-/// search), then the two updates of its settings
+/// does not exist yet: the create (`POST .../saved/searches/`, name,
+/// search and description), then the two updates of its settings
 /// (`POST .../saved/searches/<name>`), each with the `search` first; for a
 /// DELETION status, the `DELETE` of the saved search (`delete_writes`). Without a `clock` (a dry run), a schedule read
 /// at send time (`current`) is written with placeholders
@@ -1104,6 +1105,11 @@ pub fn compile(
     let mut create = Object::new();
     create.insert("name".into(), name.clone().into());
     create.insert("search".into(), query.clone().into());
+    // The marker goes with the create, so that a saved search whose updates
+    // then fail is known as the rule's (#4653).
+    if let Some(description) = first.get("description") {
+        create.insert("description".into(), description.clone());
+    }
     let unsendable = |error: NotASegment| CompileError::failed(DISPLAY, &error.to_string());
     let collection = saved_searches(tenant).map_err(unsendable)?;
     let path = format!("{collection}{}", segment(&name).map_err(unsendable)?);
