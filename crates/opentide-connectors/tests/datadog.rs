@@ -2527,6 +2527,77 @@ async fn the_1_2_forms_record_their_id_and_are_updated_in_place() {
     }
 }
 
+/// Deploys `body` over `held` on a stand whose `PUT` stores as Datadog does,
+/// keeping every property the request leaves out, and returns the outcome and
+/// the rule the tenant then holds.
+async fn put_over(
+    body: &Json,
+    held: &serde_json::Value,
+) -> (datadog::RuleOutcome, serde_json::Value) {
+    let stand = Stand::start().await;
+    stand.stored(held.clone()).await;
+    stand.validation(204, 1).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("{RULES}/{ID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(stored_form(body, 4)))
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    let deploy = RuleDeploy {
+        body: body.clone(),
+        ..update()
+    };
+    let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
+    let requests = stand.server.received_requests().await.unwrap();
+    let put = requests
+        .iter()
+        .find(|request| request.method.as_str() == "PUT")
+        .unwrap();
+    let sent: serde_json::Value = serde_json::from_slice(&put.body).unwrap();
+    let mut after = held.clone();
+    for (key, value) in sent.as_object().unwrap() {
+        after[key] = value.clone();
+    }
+    (outcome, after)
+}
+
+/// What a rule no longer has is removed from the tenant, so the next deploy
+/// finds the rule unchanged (#4778): calculated fields under a schedule that
+/// stays, and a schedule with them.
+#[tokio::test]
+async fn an_update_clears_what_the_rule_no_longer_has() {
+    let scheduled = fixture_body("rule-datadog-scheduled-1.2.create.api.json");
+    let without = |keys: &[&str]| {
+        let mut body = as_json(&scheduled);
+        for key in keys {
+            body.as_object_mut().unwrap().remove(*key).unwrap();
+        }
+        serde_json::from_value::<Json>(body).unwrap()
+    };
+    for (body, held, changed) in [
+        (
+            without(&["calculatedFields"]),
+            stored_form(&scheduled, 3),
+            vec!["calculatedFields"],
+        ),
+        (
+            without(&["calculatedFields", "schedulingOptions"]),
+            stored_form(&scheduled, 3),
+            vec!["schedulingOptions", "calculatedFields"],
+        ),
+    ] {
+        let (outcome, after) = put_over(&body, &held).await;
+        assert_eq!(outcome.failure, None, "{changed:?}");
+        assert_eq!(outcome.changed, changed);
+        let after: Json = serde_json::from_value(after).unwrap();
+        assert_eq!(
+            datadog::differences(&body, after.as_object().unwrap()),
+            Vec::<&str>::new(),
+            "the next deploy still finds a difference after {changed:?}"
+        );
+    }
+}
+
 /// The spec's third-party update golden is the update body: Datadog's
 /// defaults, no schedule, no `type`, and the version read.
 #[test]

@@ -2434,7 +2434,7 @@ exit: 0
     },
     {
       "code": "spl_unknown_command",
-      "meaning": "The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command."
+      "meaning": "The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command or a subsearch starts with search terms."
     },
     {
       "code": "spl_unknown_datamodel",

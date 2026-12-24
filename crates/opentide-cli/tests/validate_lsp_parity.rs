@@ -130,7 +130,7 @@ fn validate_and_the_language_server_report_the_same_codes_on_the_same_lines() {
         // The editor adds lint's file name and metadata findings
         // (docs/engine/EDITORS.md): `validate` does not report them.
         let found: Vec<_> = findings
-            .for_file(&file, &text)
+            .for_file(&file, &text, &[])
             .into_iter()
             .filter(|finding| {
                 !matches!(

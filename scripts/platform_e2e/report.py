@@ -13,9 +13,13 @@ then for each target every step with its seconds, the slowest steps, the volume 
 bulk and the cycles, and the product versions. A job's own summary is ``--reports`` of its
 report alone with ``--summary "$GITHUB_STEP_SUMMARY"``.
 
+The planned targets are the ``plan`` job's ``containers`` output in ``needs.json`` (plan.py's
+matrix). A planned target without a readable report is a problem, and so is having no report
+at all.
+
 Prints ``failing=true|false`` (and writes it to ``--github-output``): ``true`` when a target
-failed, a listed known failure passed (its entry is stale), or a job failed or was cancelled.
-Skipped targets and known failures do not make it true. Stdlib only.
+failed or left no readable report, a listed known failure passed (its entry is stale), or a job
+failed or was cancelled. Skipped targets and known failures do not make it true. Stdlib only.
 """
 
 from __future__ import annotations
@@ -54,6 +58,29 @@ def headline(failure: str) -> str:
     return (lines[0] if lines else failure)[:240]
 
 
+def planned_targets(needs: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """The targets the ``plan`` job of *needs* planned, and what is wrong with its list."""
+    plan = needs.get("plan")
+    if plan is None:
+        return [], []
+    try:
+        names = [row["target"] for row in json.loads(plan["outputs"]["containers"])]
+    except (KeyError, TypeError, ValueError):
+        return [], ["the plan left no readable list of targets"]
+    return names, [] if names else ["the plan named no target"]
+
+
+def missing_reports(targets: list[dict[str, Any]], needs: dict[str, Any]) -> list[str]:
+    """What should have reported and did not, as problem lines."""
+    planned, problems = planned_targets(needs)
+    reported = {target["target"] for target in targets}
+    problems += [f"`{name}` was planned and left no readable report" for name in planned
+                 if name not in reported]  # fmt: skip
+    if not targets:
+        problems.append("no report from any target: nothing was checked")
+    return problems
+
+
 def analyse(
     targets: list[dict[str, Any]], needs: dict[str, Any]
 ) -> tuple[list[str], list[str], list[str]]:
@@ -68,6 +95,8 @@ def analyse(
             continue
         if target.get("error"):
             problems.append(f"`{name}` could not run: `{headline(target['error'])}`")
+        elif not target.get("steps"):
+            problems.append(f"`{name}` reported no step: nothing was checked")
         for step in target.get("steps", []):
             status = step["status"]
             if status == "failed":
@@ -81,6 +110,7 @@ def analyse(
                 problems.append(f"`{name}` step `{step['name']}`: {step['reason']}")
             elif status == "known_failure":
                 known.append(f"`{name}` step `{step['name']}`: {step['reason']}")
+    problems += missing_reports(targets, needs)
     for job, result in sorted(needs.items()):
         state = result.get("result") if isinstance(result, dict) else str(result)
         if state not in FINE:

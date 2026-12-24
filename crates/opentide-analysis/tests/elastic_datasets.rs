@@ -80,6 +80,25 @@ fn install(datasets: Option<&str>) {
     .unwrap();
 }
 
+/// Each index an ES|QL query reads, itself or in a subquery (#4809).
+#[test]
+fn an_undeclared_index_is_found_in_a_subquery() {
+    install(Some(DATASETS));
+    for query in [
+        "FROM filebeat-* | LIMIT 1",
+        "FROM filebeat-*, (FROM logs-*) | LIMIT 1",
+        "FROM logs-*, (FROM filebeat-*) | LIMIT 1",
+        "FROM logs-* | WHERE host.name IN (FROM filebeat-* | KEEP host.name)",
+    ] {
+        assert_eq!(
+            codes_of(&esql(query), codes::ELASTIC_DATASET_NOT_DECLARED).len(),
+            1,
+            "{query}"
+        );
+    }
+    install(None);
+}
+
 #[test]
 #[expect(
     clippy::cast_possible_truncation,
