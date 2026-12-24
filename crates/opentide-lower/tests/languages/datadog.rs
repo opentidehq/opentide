@@ -31,6 +31,16 @@ fn cases() {
     common::cases(profile().unwrap(), |case| lower(&case.query, surface(case)));
 }
 
+/// How deep the objects and lists of a module are in each other.
+fn depth(of: &Value) -> usize {
+    let below = match of {
+        Value::Array(items) => items.iter().map(depth).max(),
+        Value::Object(members) => members.values().map(depth).max(),
+        _ => return 0,
+    };
+    1 + below.unwrap_or_default()
+}
+
 /// As deep as the parser reads, on a thread with 1 MB of stack: what is
 /// past the lowering's bound is a box, and nothing gives up.
 #[test]
@@ -56,6 +66,9 @@ fn nesting_is_bounded() {
             .unwrap();
         assert_eq!(lowered.gave_up, None);
         assert!(lowered.module.write().contains(r#""box":"group""#));
+        // The lowest bound that a module's nesting is planned to have.
+        let deep = depth(&serde_json::from_str(&lowered.module.write()).unwrap());
+        assert!(deep <= 64, "{deep}");
     }
 }
 

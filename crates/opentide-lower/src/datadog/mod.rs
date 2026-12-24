@@ -26,10 +26,10 @@ use crate::words::Truth;
 use self::clause::Target;
 
 /// How deep in predicates a connective may be and still be lowered, `not`
-/// counting two since it settles what it negates. What is deeper is a box. A
-/// module may nest 64 deep (`opentide_mir::DEEPEST`), and the checker of `opentide-mir` takes a stack
-/// frame or more for each predicate, and a debug build overflows 1 MB a little
-/// above 20.
+/// counting two since it settles what it negates. What is deeper is a box. How
+/// deep a module may nest is bounded: at this depth the deepest of these is 44
+/// objects and lists deep. And the checker of `opentide-mir` takes a stack frame
+/// or more for each predicate: a debug build overflows 1 MB a little above 20.
 const DEEP: usize = 14;
 
 static PROFILE: LazyLock<Result<Profile, Wrong>> = LazyLock::new(|| {

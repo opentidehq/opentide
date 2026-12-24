@@ -167,8 +167,8 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 of = 'syntax'
 names = ['match_all']
 test = '{"lit":true}'
-status = 'documented'
-source = 'https://docs.datadoghq.com/logs/log_configuration/indexes/'
+status = 'measured'
+source = 'https://github.com/vectordotdev/vrl/blob/main/src/datadog/search/grammar.pest (`matchall`)'
 
 [[row]]
 of = 'syntax'
@@ -355,7 +355,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'text'
 names = ['wildcard']
-code = 'A pattern of one word matches a word of the message; escaped spaces join words that follow each other.'
+code = 'A pattern of one word matches a word of the message; escaped spaces join words that follow each other. What a pattern with another separator in it matches is open.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 

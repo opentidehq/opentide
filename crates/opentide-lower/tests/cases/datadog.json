@@ -307,8 +307,8 @@
    "syntax::match_all",
    "syntax::query"
   ],
-  "says": "documented",
-  "source": "https://docs.datadoghq.com/logs/log_configuration/indexes/",
+  "says": "measured",
+  "source": "https://github.com/vectordotdev/vrl/blob/main/src/datadog/search/grammar.pest",
   "events": [
    {
     "fields": {

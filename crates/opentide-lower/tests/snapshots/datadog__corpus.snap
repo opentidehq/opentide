@@ -1,5 +1,5 @@
 ---
-source: crates/opentide-lower/tests/languages/../common/mod.rs
+source: crates/opentide-lower/tests/common/mod.rs
 ---
 2907 queries: 2501 with neither, 0 with a box, 406 with an open value
    228  open datadog:tag_case

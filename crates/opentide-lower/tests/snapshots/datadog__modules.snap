@@ -1,5 +1,5 @@
 ---
-source: crates/opentide-lower/tests/languages/../common/mod.rs
+source: crates/opentide-lower/tests/common/mod.rs
 ---
 ## implied_and_of_tags
 host:web-1 device:d1 service:api env:prod version:2 trace_id:abc
