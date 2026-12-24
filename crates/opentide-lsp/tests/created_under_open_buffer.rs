@@ -10,105 +10,41 @@
 )]
 
 mod common;
+#[path = "common/session.rs"]
+mod session;
 
 use common::{Scratch, file_uri, repo_root};
-use opentide_lsp::MessageSession;
-use serde_json::{Value, json};
+use serde_json::json;
+use session::{Capabilities, Client};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-struct Client {
-    session: MessageSession,
-    next_id: u64,
+/// A server on `root` whose client pulls and watches files.
+fn start(root: &Path) -> Client {
+    Client::start(root, Capabilities::PULL_AND_WATCH)
 }
 
-impl Client {
-    fn start(root: &Path) -> Self {
-        let mut client = Self {
-            session: MessageSession::new(),
-            next_id: 1,
-        };
-        client.request(
-            "initialize",
-            json!({
-                "processId": null,
-                "rootUri": file_uri(root),
-                "capabilities": {
-                    "textDocument": { "diagnostic": { "dynamicRegistration": false } },
-                    "workspace": {
-                        "diagnostics": { "refreshSupport": true },
-                        "didChangeWatchedFiles": { "dynamicRegistration": true }
-                    },
-                },
-            }),
-        );
-        client.notify("initialized", json!({}));
-        client
-    }
+fn close(client: &mut Client, uri: &str) {
+    client.notify(
+        "textDocument/didClose",
+        json!({ "textDocument": { "uri": uri } }),
+    );
+}
 
-    fn send(&mut self, message: &Value) -> Vec<Value> {
-        self.session
-            .handle(&message.to_string())
-            .iter()
-            .map(|text| serde_json::from_str(text).unwrap())
-            .collect()
-    }
+fn created(client: &mut Client, uri: &str) {
+    client.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({ "changes": [{ "uri": uri, "type": 1 }] }),
+    );
+}
 
-    fn notify(&mut self, method: &str, params: Value) {
-        self.send(&json!({ "jsonrpc": "2.0", "method": method, "params": params }));
+/// The codes a workspace pull reports for each file, by file name, sorted.
+fn codes(client: &mut Client) -> BTreeMap<String, Vec<String>> {
+    let mut codes = client.workspace_codes();
+    for found in codes.values_mut() {
+        found.sort();
     }
-
-    fn request(&mut self, method: &str, params: Value) -> Value {
-        let id = self.next_id;
-        self.next_id += 1;
-        self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
-            .into_iter()
-            .find(|m| m["id"] == id && m.get("method").is_none())
-            .unwrap_or_else(|| panic!("{method}: no answer"))["result"]
-            .clone()
-    }
-
-    fn open(&mut self, uri: &str, text: &str) {
-        self.notify(
-            "textDocument/didOpen",
-            json!({ "textDocument": { "uri": uri, "languageId": "opentide-yaml", "version": 1, "text": text } }),
-        );
-    }
-
-    fn close(&mut self, uri: &str) {
-        self.notify(
-            "textDocument/didClose",
-            json!({ "textDocument": { "uri": uri } }),
-        );
-    }
-
-    fn created(&mut self, uri: &str) {
-        self.notify(
-            "workspace/didChangeWatchedFiles",
-            json!({ "changes": [{ "uri": uri, "type": 1 }] }),
-        );
-    }
-
-    /// The codes a workspace pull reports for each file, by file name.
-    fn codes(&mut self) -> BTreeMap<String, Vec<String>> {
-        let report = self.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
-        report["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|item| {
-                let uri = item["uri"].as_str().unwrap();
-                let mut codes: Vec<String> = item["items"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .filter_map(|d| d["code"].as_str().map(str::to_owned))
-                    .collect();
-                codes.sort();
-                (uri.rsplit('/').next().unwrap().to_owned(), codes)
-            })
-            .collect()
-    }
+    codes
 }
 
 fn rule() -> String {
@@ -136,16 +72,16 @@ fn a_file_created_under_an_open_buffer_changes_no_workspace_answer_while_open_or
         let buffer = rule();
         let uri = file_uri(&p);
 
-        let mut kept = Client::start(root);
-        kept.open(&uri, &buffer);
-        let before = kept.codes();
+        let mut kept = start(root);
+        kept.open(&p, &buffer);
+        let before = codes(&mut kept);
         // Created on disk with another uuid, and reported; the buffer stays.
         std::fs::write(&p, &other).unwrap();
-        kept.created(&uri);
-        let open_kept = kept.codes();
-        let mut fresh = Client::start(root);
-        fresh.open(&uri, &buffer);
-        let open_fresh = fresh.codes();
+        created(&mut kept, &uri);
+        let open_kept = codes(&mut kept);
+        let mut fresh = start(root);
+        fresh.open(&p, &buffer);
+        let open_fresh = codes(&mut fresh);
         assert_eq!(
             open_kept, open_fresh,
             "round {round}: open (before: {before:?})"
@@ -159,9 +95,9 @@ fn a_file_created_under_an_open_buffer_changes_no_workspace_answer_while_open_or
         );
 
         // Closed: the disk is the object.
-        kept.close(&uri);
-        let closed_kept = kept.codes();
-        let closed_fresh = Client::start(root).codes();
+        close(&mut kept, &uri);
+        let closed_kept = codes(&mut kept);
+        let closed_fresh = codes(&mut start(root));
         assert_eq!(closed_kept, closed_fresh, "round {round}: closed");
         // The disk's `p` is its own object now, and the duplicate is gone.
         assert!(
