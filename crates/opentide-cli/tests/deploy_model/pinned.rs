@@ -25,7 +25,26 @@ pub struct Known {
 
 /// The bugs the model knows. When one is fixed its history keeps the laws,
 /// `known_failures_still_fail` fails, and the entry moves to [`FIXED`].
-pub const KNOWN: [Known; 9] = [
+pub const KNOWN: [Known; 10] = [
+    Known {
+        bug: "The default branch deletes the file of a rule it had retired, and the production job \
+              sends the delete again on staging too: the copy of a pull request that is still \
+              open goes, and the record goes on naming it (#4794).",
+        platforms: &[&ELASTIC, &SPLUNK],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  merge 1
+                  push 2: edit a
+                  push 1: retire a
+                  merge 1
+                  push 1: delete file a
+                  merge 1",
+        takes: Some(&["retire", "delete file", "merge"]),
+        says: &[
+            "is not there as an open pull request has it",
+            "holds: nothing",
+        ],
+    },
     Known {
         bug: "A closed pull request's copy of a rule the default branch disabled runs on, named by \
               no state, when production has no copy: the cleanup leaves it to production, which \
