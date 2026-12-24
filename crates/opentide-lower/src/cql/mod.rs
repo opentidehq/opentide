@@ -24,10 +24,11 @@ use std::sync::LazyLock;
 use opentide_core::ByteSpan;
 use opentide_cql::ast;
 use opentide_cql::{SyntaxKind, SyntaxNode};
+use opentide_mir::Kind as Is;
 use opentide_parse::ast::AstNode;
 
 use crate::form::{
-    Aggregate, Argument, Boxed, From, Keys, Limit, Order, Plan, Predicate, Term, Why,
+    Aggregate, Argument, Boxed, From, Json, Keys, Limit, Order, Plan, Predicate, Term, Why,
 };
 use crate::profile::{Profile, Wrong};
 use crate::seal::Connective;
@@ -35,8 +36,11 @@ use crate::session::{Lowered, Refused, Session};
 use crate::words::{BoxRows, Dir, Place};
 
 /// How deep filters, expressions, branches and subqueries are read before the
-/// rest is one box. A module may nest 400 deep, and each level costs a few.
-const DEPTH: usize = 32;
+/// rest is one box. A module may nest 400 deep, but a debug build checks a
+/// deep one only on a large stack: at this depth a 1 MiB stack holds it.
+const DEPTH: usize = 16;
+/// The most plans that nest in one before it gets a name.
+const PLANS: usize = 20;
 
 /// The events a search reads.
 const SOURCE: &str = "events";
@@ -97,6 +101,31 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
     let at = text::span(pipeline.syntax());
     let main = of.tail(flow, at);
     of.s.finish(main)
+}
+
+/// Whether more than [`PLANS`] plans nest, by the inputs of the nodes.
+fn deep(plan: &Json) -> bool {
+    let mut level = vec![plan];
+    for _ in 0..PLANS {
+        let mut below = Vec::new();
+        for node in level {
+            let Is::Object(members) = &node.kind else {
+                continue;
+            };
+            for (name, value) in members {
+                match (name.as_str(), &value.kind) {
+                    ("input" | "left" | "right" | "plan", _) => below.push(value),
+                    ("inputs", Is::List(all)) => below.extend(all),
+                    _ => {}
+                }
+            }
+        }
+        if below.is_empty() {
+            return false;
+        }
+        level = below;
+    }
+    true
 }
 
 /// Tells the session what the tree has, before anything is made of it.
@@ -268,9 +297,20 @@ impl Lowerer<'_> {
     fn pipeline(&mut self, of: &ast::Pipeline, flow: &mut Flow) {
         for step in of.steps() {
             self.step(&step, flow);
-            let plan = std::mem::replace(&mut flow.plan, Plan::named(""));
-            flow.plan = self.s.eased(plan);
+            self.eased(flow);
         }
+    }
+
+    /// Gives a deep plan a name, after each stage. The session does this too,
+    /// but later, where a debug build no longer checks it on 1 MiB.
+    fn eased(&mut self, flow: &mut Flow) {
+        let plan = std::mem::replace(&mut flow.plan, Plan::named(""));
+        flow.plan = if deep(plan.draft()) {
+            let name = self.name("stage");
+            self.s.plan(&name, plan, false)
+        } else {
+            self.s.eased(plan)
+        };
     }
 
     fn step(&mut self, step: &ast::Step, flow: &mut Flow) {

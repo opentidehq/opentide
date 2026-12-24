@@ -553,7 +553,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-linreg.
 [[row]]
 of = "function"
 names = ["lookup"]
-code = "the other name of match()"
+box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-match.html"
 

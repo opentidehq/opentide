@@ -1,0 +1,50 @@
+---
+source: crates/opentide-lower/tests/common/mod.rs
+---
+80 queries: 9 with neither, 42 with a box, 58 with an open value
+    27  open cql:group_missing_key
+    16  open cql:concat_missing
+    13  open cql:sort_missing
+    11  open cql:ignore_case
+     9  open cql:number_equality
+     9  open cql:regex_case
+     8  box correlate (unsupported)
+     8  box saved search (unresolved)
+     6  open cql:parameter_value
+     6  open cql:unicode_case
+     5  open cql:false_positives
+     5  open cql:free_text_capture
+     4  box ioc:lookup (unsupported)
+     4  box ipLocation (unsupported)
+     3  box array:contains (unsupported)
+     3  box case (unsupported)
+     3  box kvParse (unsupported)
+     3  box parseJson (unsupported)
+     3  box readFile (unsupported)
+     3  box timeChart (unsupported)
+     3  open cql:round_half
+     2  box format (unsupported)
+     2  box groupBy (unsupported)
+     2  box match (unsupported)
+     2  box parseInt (unsupported)
+     2  box split (unsupported)
+     2  open cql:empty_aggregate
+     2  open cql:join_missing_key
+     1  box array:filter (unsupported)
+     1  box array:reduceAll (unsupported)
+     1  box asn (unsupported)
+     1  box communityId (unsupported)
+     1  box concatArray (unsupported)
+     1  box defineTable (unsupported)
+     1  box formatDuration (unsupported)
+     1  box formatTime (unsupported)
+     1  box join (unsupported)
+     1  box parseCsv (unsupported)
+     1  box parseTimestamp (unsupported)
+     1  box sankey (unsupported)
+     1  box selfJoin (unsupported)
+     1  box shannonEntropy (unsupported)
+     1  box stats (unsupported)
+     1  box top (unsupported)
+     1  open cql:parameter_default
+     1  open cql:remainder_sign

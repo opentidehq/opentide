@@ -194,7 +194,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-stats.h
 [[row]]
 of = "statement"
 names = ["saved_query"]
-code = "a box: the text does not say what the saved search does"
+box = { why = "unresolved" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/syntax-function-user.html"
 
@@ -208,6 +208,6 @@ source = "https://library.humio.com/crowdstrike-query-language/syntax-fields-use
 [[row]]
 of = "statement"
 names = ["link"]
-code = "the condition that joins the queries of correlate()"
+box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-correlate.html"

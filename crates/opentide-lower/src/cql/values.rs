@@ -101,9 +101,14 @@ impl Lowerer<'_> {
         }
         let given = match &primary {
             Some(primary) => {
-                let value = call.get(primary)?.clone();
+                let mut value = call.get(primary)?.clone();
+                // A list of one field is that field.
                 if matches!(value.expr, Some(ast::Expr::Array(_))) {
-                    return None;
+                    let mut elements = value.elements();
+                    if elements.len() != 1 {
+                        return None;
+                    }
+                    value = elements.remove(0);
                 }
                 let term = self.field_or_value(&value, cols, primary);
                 vec![Given { term, test: None }]

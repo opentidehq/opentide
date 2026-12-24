@@ -291,8 +291,7 @@ impl Lowerer<'_> {
             self.extract(&mut arm, branch.extracts, branch.at);
             for step in &branch.steps {
                 self.step(step, &mut arm);
-                let plan = std::mem::replace(&mut arm.plan, Plan::named(""));
-                arm.plan = self.s.eased(plan);
+                self.eased(&mut arm);
             }
             flow.aggregated |= arm.aggregated;
             columns.push(arm.cols);

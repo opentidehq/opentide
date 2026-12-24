@@ -404,7 +404,11 @@ impl Lowerer<'_> {
         if !call.only(&["field", "percentiles", "accuracy", "as"]) {
             return None;
         }
-        let name = call.output(self.query)?;
+        // The fields are `_50`, or `name_50` with `as=name`.
+        let name = match call.get("as") {
+            Some(name) => name.literal(self.query)?,
+            None => String::new(),
+        };
         let mut wanted: Vec<String> = call
             .all("percentiles")
             .iter()

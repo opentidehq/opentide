@@ -232,10 +232,20 @@ impl Lowerer<'_> {
             ast::Filter::NotFilter(not) => match not.operand() {
                 // A test that is negated adds no column.
                 Some(operand) => {
-                    let of = text::span(unparen(operand.clone()).syntax());
+                    let bare = unparen(operand.clone());
+                    let of = text::span(bare.syntax());
+                    // It is two nodes, so it counts for two.
+                    self.depth += 1;
                     let inner = self.condition(&operand, cols).test;
-                    let settled = self.at(Predicate::settle(inner), of);
-                    Cond::of(Predicate::not(settled))
+                    self.depth -= 1;
+                    // A `not` under a `not` has two values already, and one
+                    // node less keeps a long chain of them shallow.
+                    let inner = if matches!(bare, ast::Filter::NotFilter(_)) {
+                        inner
+                    } else {
+                        self.at(Predicate::settle(inner), of)
+                    };
+                    Cond::of(Predicate::not(inner))
                 }
                 None => Cond::of(self.boxed_test(at, "not", Why::Unsupported)),
             },

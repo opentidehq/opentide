@@ -53,7 +53,7 @@ impl Lowerer<'_> {
 
     /// `join()`, or `!join()`.
     pub(super) fn join(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        if !self.joined(call, flow, at, false) {
+        if !self.joined(call, flow, at, None) {
             self.box_call(call, flow, at);
         }
     }
@@ -64,7 +64,7 @@ impl Lowerer<'_> {
         call: &Call,
         flow: &mut Flow,
         at: ByteSpan,
-        negated: bool,
+        negated: Option<ByteSpan>,
     ) -> bool {
         if self.depth >= DEPTH / 4
             || !call.only(&["query", "field", "key", "include", "mode", "max", "limit"])
@@ -90,13 +90,16 @@ impl Lowerer<'_> {
         } else {
             keys
         };
-        if fields.is_empty() || fields.len() != keys.len() || (negated && !include.is_empty()) {
+        if fields.is_empty()
+            || fields.len() != keys.len()
+            || (negated.is_some() && !include.is_empty())
+        {
             return false;
         }
         let left = match call.literal(self.query, "mode").as_deref() {
             None if call.get("mode").is_none() => false,
             Some("inner") => false,
-            Some("left") if !negated => true,
+            Some("left") if negated.is_none() => true,
             _ => return false,
         };
 
@@ -123,20 +126,48 @@ impl Lowerer<'_> {
             set.push((name.clone(), value));
             columns.push((name.clone(), numeric));
         }
-        self.node(&mut sub, at, |plan| plan.project(set, Vec::new()));
-        if !negated {
-            self.node(&mut sub, at, |plan| {
-                plan.keep(max, Keys::by(per, MissingKey::Drop), Order::default())
-            });
+        // A negated join is a `not` of the query: it is kept as one, over
+        // whether the left join found a row.
+        if negated.is_some() {
+            let hit = self.at(Term::constant(Constant::Bool(true)), at);
+            set.push(("$hit".to_owned(), hit));
         }
-        let kind = if negated {
-            JoinKind::Anti
-        } else if left {
+        self.node(&mut sub, at, |plan| plan.project(set, Vec::new()));
+        let max = if negated.is_some() {
+            Limit::stated(1)
+        } else {
+            max
+        };
+        self.node(&mut sub, at, |plan| {
+            plan.keep(max, Keys::by(per, MissingKey::Drop), Order::default())
+        });
+        let left = left || negated.is_some();
+        self.join_to(flow, at, sub.plan, left, on, !columns.is_empty());
+        if let Some(written) = negated {
+            self.none_found(flow, at, call.at, written);
+        }
+        for (name, numeric) in columns {
+            flow.cols.set(&name, numeric);
+        }
+        true
+    }
+
+    /// The join of the rows with a subquery's, on its keys.
+    fn join_to(
+        &mut self,
+        flow: &mut Flow,
+        at: ByteSpan,
+        right: Plan,
+        left: bool,
+        on: Vec<(Term, Term)>,
+        adds: bool,
+    ) {
+        let kind = if left {
             JoinKind::Left
         } else {
             JoinKind::Inner
         };
-        let missing = if negated || left {
+        let missing = if left {
             Choice::open(
                 &self.profile.unknown("join_missing_key"),
                 MissingKey::Alone,
@@ -145,19 +176,19 @@ impl Lowerer<'_> {
         } else {
             MissingKey::Drop.into()
         };
-        let right = sub.plan;
         self.node(flow, at, |plan| {
             let node = Plan::join(kind, plan, right, Keys::by(on, missing));
-            if columns.is_empty() {
-                node
-            } else {
-                node.clash(Clash::Right)
-            }
+            if adds { node.clash(Clash::Right) } else { node }
         });
-        for (name, numeric) in columns {
-            flow.cols.set(&name, numeric);
-        }
-        true
+    }
+
+    /// `not` over whether a row was found: what `!join()` and `!match()` keep.
+    fn none_found(&mut self, flow: &mut Flow, at: ByteSpan, call: ByteSpan, written: ByteSpan) {
+        let hit = self.at(Term::field("$hit", None), call);
+        let there = self.at(Predicate::present(hit), call);
+        let settled = self.at(Predicate::settle(there), call);
+        let not = self.at(Predicate::not(settled), written);
+        self.node(flow, at, |plan| plan.filter(not));
     }
 
     /// The filters of a `{ ... }` that has nothing else.
@@ -340,14 +371,21 @@ impl Lowerer<'_> {
         call: &Call,
         flow: &mut Flow,
         at: ByteSpan,
-        negated: bool,
+        negated: Option<ByteSpan>,
     ) {
         if !self.matched(call, flow, at, negated) {
             self.box_call(call, flow, at);
         }
     }
 
-    fn matched(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan, negated: bool) -> bool {
+    fn matched(
+        &mut self,
+        call: &Call,
+        flow: &mut Flow,
+        at: ByteSpan,
+        written: Option<ByteSpan>,
+    ) -> bool {
+        let negated = written.is_some();
         if !call.only(&[
             "file",
             "field",
@@ -437,12 +475,8 @@ impl Lowerer<'_> {
         self.node(flow, at, |plan| {
             plan.apply(params, inner, negated || !strict)
         });
-        if negated {
-            let hit = self.at(Term::field("$hit", None), call.at);
-            let there = self.at(Predicate::present(hit), call.at);
-            let settled = self.at(Predicate::settle(there), call.at);
-            let not = self.at(Predicate::not(settled), at);
-            self.node(flow, at, |plan| plan.filter(not));
+        if let Some(written) = written {
+            self.none_found(flow, at, call.at, written);
         } else {
             for name in &include {
                 flow.cols.set(name, false);

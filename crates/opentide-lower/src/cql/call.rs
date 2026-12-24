@@ -48,17 +48,17 @@ impl Lowerer<'_> {
         if let Some(field) = field {
             bind_field(&mut call, field);
         }
+        // `!f()` is where the `!` is, also after `field =~`.
+        let written = super::text::span(negated.syntax());
         match call.name.as_str() {
-            "match" => return self.match_table(&call, flow, at, true),
-            "join" if self.joined(&call, flow, at, true) => return,
+            "match" => return self.match_table(&call, flow, at, Some(written)),
+            "join" if self.joined(&call, flow, at, Some(written)) => return,
             _ => {}
         }
         match self.call_test(&call, &flow.cols) {
             Some(cond) => {
                 let inner = self.at(cond.test, call.at);
                 let settled = self.at(Predicate::settle(inner), call.at);
-                // `!f()` is where the `!` is, also after `field =~`.
-                let written = super::text::span(negated.syntax());
                 let not = self.at(Predicate::not(settled), written);
                 self.node(flow, at, |plan| plan.filter(not));
             }
@@ -113,7 +113,7 @@ impl Lowerer<'_> {
             "eval" => self.eval(call, flow, at),
             "join" => self.join(call, flow, at),
             "selfJoinFilter" => self.self_join_filter(call, flow, at),
-            "match" => self.match_table(call, flow, at, false),
+            "match" => self.match_table(call, flow, at, None),
             "defineTable" => self.define_table(call, flow, at),
             _ => {
                 if let Some(cond) = self.call_test(call, &flow.cols) {
@@ -129,10 +129,18 @@ impl Lowerer<'_> {
     /// A function that adds a column to each row. Whether it is one that is
     /// lowered.
     fn value_step(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
-        let input = call
-            .function
-            .and_then(opentide_cql::catalog::Function::unnamed_parameter)
-            .and_then(|p| call.literal(self.query, &p.name));
+        // The column the function reads, which it writes to without `as`.
+        let input = if call.name == "replace" {
+            match call.get("field") {
+                Some(field) => field.literal(self.query),
+                None => Some(RAW.to_owned()),
+            }
+        } else {
+            call.function
+                .and_then(opentide_cql::catalog::Function::unnamed_parameter)
+                .filter(|p| p.ty != "string")
+                .and_then(|p| call.literal(self.query, &p.name))
+        };
         let Some((value, ty)) = self.function_value(call, &flow.cols) else {
             return false;
         };
@@ -388,7 +396,9 @@ impl Lowerer<'_> {
     }
 
     fn cidr(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
-        if !call.only(&["field", "subnet", "negate"]) {
+        // `negate` is deprecated, and what it does with a missing field is
+        // not said; `!cidr()` is.
+        if !call.only(&["field", "subnet"]) {
             return None;
         }
         let field = call.literal(self.query, "field")?;
@@ -400,15 +410,8 @@ impl Lowerer<'_> {
         if subnets.is_empty() {
             return None;
         }
-        let negate = call.flag(self.query, "negate", false)?;
         let read = self.read(&field, cols, call.at).0;
-        let test = Predicate::test(read, Op::Cidr, subnets, Truth::False);
-        if !negate {
-            return Some(test);
-        }
-        let test = self.at(test, call.at);
-        let settled = self.at(Predicate::settle(test), call.at);
-        Some(Predicate::not(settled))
+        Some(Predicate::test(read, Op::Cidr, subnets, Truth::False))
     }
 
     fn text_test(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
