@@ -152,8 +152,8 @@ fn rule(platform: &str) -> String {
 }
 
 /// Most objects of a workspace carry no query: for `validate`'s queries check
-/// and for `lint`'s, such an object is neither parsed nor given a line table
-/// (a work count, ADR 0014 §1).
+/// and for `lint`'s, such an object is given no line table (a work count,
+/// ADR 0014 §1).
 #[test]
 fn an_object_without_a_query_costs_no_line_table() {
     let host = opentide_analysis::MemoryWorkspace::default();

@@ -1041,11 +1041,11 @@ pub fn diagnostics_parsed(
 ) -> Vec<Diagnostic> {
     let source = opentide_core::strip_bom(source);
     let root = yaml::root_of(document);
+    let injections = injection::injections_of(source, Some(root.node()));
+    if injections.is_empty() {
+        return Vec::new();
+    }
     opentide_core::with_line_index(source, || {
-        let injections = injection::injections_of(source, Some(root.node()));
-        if injections.is_empty() {
-            return Vec::new();
-        }
         let Some(object) = TideObject::from_node(source, root.node()) else {
             return Vec::new();
         };
@@ -1231,15 +1231,15 @@ pub struct QueryAnalysis {
 /// sections are one rule, and a stand-in in it does not parse.
 pub fn analyze_queries(source: &str, elastic_tenants: &[ElasticTenant]) -> Vec<QueryAnalysis> {
     let source = opentide_core::strip_bom(source);
+    let root = yaml::parse(source);
+    let root = root.as_ref().map(NodeRef::node);
+    // The object is read for its queries' blocks: most objects of a
+    // workspace (its threats, its objectives) carry no query.
+    let injections = injection::injections_of(source, root);
+    if injections.is_empty() {
+        return Vec::new();
+    }
     opentide_core::with_line_index(source, || {
-        let root = yaml::parse(source);
-        let root = root.as_ref().map(NodeRef::node);
-        // The object is read for its queries' blocks: most objects of a
-        // workspace (its threats, its objectives) carry no query.
-        let injections = injection::injections_of(source, root);
-        if injections.is_empty() {
-            return Vec::new();
-        }
         let configurations = root
             .and_then(|root| TideObject::from_node(source, root))
             .and_then(|object| object.configurations);
