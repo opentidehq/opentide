@@ -117,10 +117,6 @@ soft-canonicalize = { version = "0.5", default-features = false, features = ["du
 # A path resolved without Windows' `\\?\` prefix where it can be written
 # without one (`new`'s printed and written paths).
 dunce.workspace = true
-# The folder walks on disk (`new`, `migrate`, `doctor`, `setup skills`):
-# sorted siblings, links to folders not followed, or followed with loops cut.
-# The workspace's `FileSystem` (opentide-workspace) walks its own trees.
-walkdir.workspace = true
 # Percent-encoded paths in links and SARIF URIs.
 percent-encoding.workspace = true
 # `opentide explain <code>` in human mode: the page's Markdown, parsed for the terminal.

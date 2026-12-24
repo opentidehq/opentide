@@ -1,0 +1,453 @@
+# How the Exabeam Query Language lowers to the detection MIR (#4921): the ten
+# answers of specs/mir.md "Profiles", why each value is open, and a row for each
+# entry of the language. `documented` rows name the page that says it. Those
+# pages are Exabeam's Search guide, its correlation rule guide, its known issues
+# and its API reference, read on 2026-12-24. Where two statements of theirs
+# disagree, the value is open.
+
+profile = "exabeam/1"
+language = "exabeam"
+
+# The ten answers.
+
+[[answer]]
+to = "letter case"
+says = "A field match, a wildcard in a value, free text, WLDi, RGXi and a context table lookup ignore case. `==`, a backtick keyword, WLD and RGX compare case. Exabeam does not say how letters outside ASCII are folded: a value that has one is open between Unicode simple folding and ASCII folding. One row of the same page says a loose keyword match is `not case-insensitive`, and lists `weB` as a result of `Web`; the query syntax page says it is case-insensitive. Field names take the catalogue's spelling. Whether GROUP-BY and DISTINCT ignore case is not stated: open."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+[[answer]]
+to = "missing"
+says = "The filter has two values. Every test but `null` is false on a field with no value: a match, a comparison, a range, a CIDR block, a regular expression and a context table lookup. So NOT of one of them keeps the event: the guide asks for `NOT field:null` beside a NOT to leave such events out. Every NOT is written `not(settle(p))`. `field:null` is the absence itself. COUNT of a field skips nulls. What a null key does in GROUP-BY is not stated: open."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+[[answer]]
+to = "lists"
+says = "Exabeam does not say what a test does with a field of several values. For a field the catalogue types as an array, a test is open between some element and the list as one value; any other field is read element by element, as a search index does. Each test reads the list on its own. A list the query writes, `f:(\"a\",\"b\")`, is an OR of its values."
+status = "open"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-syntax"
+
+[[answer]]
+to = "conversion"
+says = "Fields have the types of the Common Information Model (data/catalogs/exabeam/fields.toml). A number field compares by value, a boolean field as a boolean, a time field as an instant, and a comparison or a range compares numbers, quoted or not. A custom field, `c_`, is text. A test of text reads another type as its text. What an unquoted number means on a text field, or on a field the catalogue does not have, is open between a word of its text and a number; an unquoted address, between words and an address."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+[[answer]]
+to = "order"
+says = "The console sorts a search by time in the direction its user picks, which is no part of the query, so without ORDER-BY a LIMIT leaves the engine to pick. ORDER-BY does not state a default direction, nor where nulls go: both open. Ties are the engine's pick."
+status = "open"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-advanced-query-language-operators"
+
+[[answer]]
+to = "limits"
+says = "A search with no LIMIT returns at most 3000 results through the API, whose `limit` is 3000 by default, and that is how opentide runs one: a search module ends in that keep. In the console the same search has no limit, and shows 500. FOREACH takes at most 100000 distinct values. A context table of more than 100000 rows cannot be used, and a lookup reads at most 90 days. A search with a pipe reads at most 7 days and counts against 1000 a month."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-advanced-query-language-operators"
+
+[[answer]]
+to = "time"
+says = "A correlation rule reads events by their `approxLogTime`, which is this profile's event time; its window, four minutes, and its delay belong to the rule. A time literal without a zone is UTC. A comparison of a time field reads its number as milliseconds since 1970, as a range does. The language has no now() and no bins."
+status = "documented"
+source = "https://docs.exabeam.com/correlation-rules/create-correlation-rules/correlation-rule-evaluation-delay"
+
+[[answer]]
+to = "empty input"
+says = "Whether an aggregation without GROUP-BY gives a row over no events is not stated: open. A search whose context table is empty returns nothing."
+status = "open"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-aggregation-functions"
+
+[[answer]]
+to = "words"
+says = "Special characters separate words. Which ones do in a field is open: the guide says that `first-name` and `first_name` are one token each, and lists `First Name` and `name-of-the-month-first` among the results of the same searches, which has `-` and `_` separate. In free text `-` separates, since `web` finds `web-north`; whether `_` does is open. A special character is read as one of ASCII that is no letter or digit: no page speaks of others. A field match of several words asks for all of them in any order."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+[[answer]]
+to = "fields"
+says = "`approxLogTime` is $time and `ingest_time` is $arrived. `time`, when the activity occurred, and `raw_log_time` are columns of their own. Address, number, boolean and time fields match by value, not by words, where the row says so. Exabeam has no published table schema beyond the Common Information Model."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+# Why each value is open.
+
+[[open]]
+name = "folding"
+reason = "Exabeam says matching ignores case, and not how letters outside ASCII are folded."
+
+[[open]]
+name = "field_words"
+reason = "The guide says `-` and `_` join a word of a field, and its results for the same searches have them separate words."
+
+[[open]]
+name = "braces"
+reason = "The guide says `{ }` leaves the ends of a range out, and its table reads `count:{1 TO 5}` as 1 <= count <= 5."
+
+[[open]]
+name = "regex_backslash"
+reason = "The guide says a backslash is reserved in the query and in the pattern, and not whether RE2 is given `\\\\` as one backslash or as two."
+
+[[open]]
+name = "slash_case"
+reason = "No page says whether a pattern between slashes compares case."
+
+[[open]]
+name = "not_selected"
+reason = "A pipe hands on the result of the SELECT before it, and the guide reads a field that SELECT leaves out behind one: no page says what it gives."
+
+[[open]]
+name = "alias_beside_star"
+reason = "`SELECT *, a AS b` has two columns b where the event has one: no page says whose value stays."
+
+[[open]]
+name = "alias_in_where"
+reason = "No page says whether a WHERE may read a name that AS gives in the same statement, other than of RGX_EXTRACT."
+
+[[open]]
+name = "text_underscore"
+reason = "Free text is cut at special characters; no page says whether `_` is one there."
+
+[[open]]
+name = "unquoted_word"
+reason = "Exabeam documents string values in quotes. A bare one may be a word match or the whole value."
+
+[[open]]
+name = "unquoted_number"
+reason = "The field is text, or its type is not known: an unquoted number may match its words or its value."
+
+[[open]]
+name = "unquoted_address"
+reason = "The guide groups addresses with strings, which match by words, and ranges show they are stored as addresses."
+
+[[open]]
+name = "wildcard_across"
+reason = "A wildcard matches a token; no page says what one does in a value that has separators."
+
+[[open]]
+name = "wld_anchor"
+reason = "The guide says `WLD(\"MiCrO*\")` matches MiCrO and what follows, and not whether something may stand before it."
+
+[[open]]
+name = "slash_value"
+reason = "A value between slashes may be a regular expression or a literal path: the guide has both."
+
+[[open]]
+name = "wildcard_escape"
+reason = "No page says whether a backslash before `*` or `?` in WLD escapes it or stands for itself."
+
+[[open]]
+name = "no_words"
+reason = "The value has no word character, and no page says what a match of it finds."
+
+[[open]]
+name = "adjacent"
+reason = "Two terms side by side are documented as AND between free text only; elsewhere no page says AND or OR."
+
+[[open]]
+name = "list_elements"
+reason = "No page says whether a test of an array field looks at its elements or at the list."
+
+[[open]]
+name = "group_case"
+reason = "No page says whether GROUP-BY and DISTINCT put values that differ in case together."
+
+[[open]]
+name = "group_missing"
+reason = "No page says whether events without the key form a group."
+
+[[open]]
+name = "order_direction"
+reason = "No page says which way ORDER-BY sorts without ASC or DESC."
+
+[[open]]
+name = "order_nulls"
+reason = "No page says where ORDER-BY puts rows without the value."
+
+[[open]]
+name = "empty_aggregate"
+reason = "No page says whether an aggregation of no events gives a row."
+
+[[open]]
+name = "foreach_limit"
+reason = "No page says whether the LIMIT after FOREACH counts for each value or for the whole result."
+
+[[open]]
+name = "extract_group"
+reason = "No page says whether RGX_EXTRACT takes the whole match or the capture group."
+
+# Operators of a field term. `:` and `=` are the same operator.
+
+[[row]]
+of = "operator"
+names = [":", "="]
+code = "A loose keyword match: every word of the value is a word of the field, in any order, ignoring case. What parts two words is open. A wildcard matches a word. Other forms of the value are rows of `value`."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+[[row]]
+of = "operator"
+names = ["=="]
+test = '{"test": {"arg": 0}, "op": "eq", "values": [{"args": 1}], "case": "exact", "missing": false}'
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+[[row]]
+of = "operator"
+names = ["<"]
+test = '{"test": {"arg": 0}, "op": "lt", "values": [{"arg": 1}], "as": "number", "missing": false}'
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+[[row]]
+of = "operator"
+names = ["<="]
+test = '{"test": {"arg": 0}, "op": "le", "values": [{"arg": 1}], "as": "number", "missing": false}'
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+[[row]]
+of = "operator"
+names = [">"]
+test = '{"test": {"arg": 0}, "op": "gt", "values": [{"arg": 1}], "as": "number", "missing": false}'
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+[[row]]
+of = "operator"
+names = [">="]
+test = '{"test": {"arg": 0}, "op": "ge", "values": [{"arg": 1}], "as": "number", "missing": false}'
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+[[row]]
+of = "operator"
+names = ["!="]
+box = { why = "unresolved" }
+status = "open"
+source = "Exabeam documents no `!=`: NOT is how a value is left out."
+
+# Keywords.
+
+[[row]]
+of = "keyword"
+names = ["AND"]
+code = "`all`, with one flat list for a chain. Terms side by side without it are `all` between free text, and open between `all` and `any` elsewhere."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/free-text-search"
+
+[[row]]
+of = "keyword"
+names = ["OR"]
+code = "`any`, with one flat list for a chain."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-syntax"
+
+[[row]]
+of = "keyword"
+names = ["NOT"]
+code = "`not(settle(p))`: an event without the field passes a NOT."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+[[row]]
+of = "keyword"
+names = ["TO"]
+code = "A range: `ge` and `le` for `[ ]`, open between those and `gt` and `lt` for `{ }`, one test where a bound is `*`. Numbers, IPv4 addresses, or instants."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+[[row]]
+of = "keyword"
+names = ["IN"]
+code = "A lookup of one row by key: the count of the reference table's rows whose column equals the value, ignoring case, is above 0. Without a column it is the table's key column, which its maker chooses and names: its value is a box over the table's row. A table that has no rows makes the search give nothing."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/context-tables-in-search"
+
+[[row]]
+of = "keyword"
+names = ["SELECT"]
+code = "A `map` that keeps the named columns, after the group where it aggregates. An aggregation without AS is named `f0_`. Where several columns have no AS, or RGX_EXTRACT has none, no page gives their names: they get names of the module's own, and a box that names them stands above. A later statement that reads a field SELECT left out is open."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-advanced-query-language-operators"
+
+[[row]]
+of = "keyword"
+names = ["DISTINCT"]
+code = "A `group` by the selected columns. The API reference has a DISTINCT in the SELECT clause, and says no more of it."
+status = "open"
+source = "https://docs.exabeam.com/exabeam-api-reference/search/search/search-for-events"
+
+[[row]]
+of = "keyword"
+names = ["FROM"]
+code = "Reading the name that AS gave the statement just before changes nothing, so both are left out; any other FROM is a box: no page describes it."
+status = "open"
+source = "The language names FROM; no page of the guide describes it."
+
+[[row]]
+of = "keyword"
+names = ["WHERE"]
+code = "A `filter`. A bare filter is an implicit WHERE."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-advanced-query-language-operators"
+
+[[row]]
+of = "keyword"
+names = ["AS"]
+code = "In SELECT, the column's name. After a statement, the name its result has for a later FROM."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-advanced-query-language-operators"
+
+[[row]]
+of = "keyword"
+names = ["GROUP-BY"]
+code = "A `group` by the fields, with the aggregations of SELECT. Without a SELECT it shows its fields. Case and null keys are open."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-advanced-query-language-operators"
+
+[[row]]
+of = "keyword"
+names = ["ORDER-BY", "ASC", "DESC"]
+code = "The order of the `keep` that reads it: a LIMIT, or the search's default limit. A sort nothing reads is left out."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-advanced-query-language-operators"
+
+[[row]]
+of = "keyword"
+names = ["LIMIT"]
+code = "A `keep` of the first rows."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-advanced-query-language-operators"
+
+[[row]]
+of = "keyword"
+names = ["FOREACH"]
+code = "An `apply`: for each distinct value of the field in the result so far, the sub-query over the events, `@field` being that value. At most 100000 values."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-advanced-query-language-operators"
+
+# Filter functions. Their argument is a pattern; a value and a free term take them.
+
+[[row]]
+of = "function"
+names = ["RGX"]
+test = '{"test": {"arg": 0}, "op": "regex", "values": [{"arg": 1}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}'
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-regex"
+
+[[row]]
+of = "function"
+names = ["RGXi"]
+test = '{"test": {"arg": 0}, "op": "regex", "values": [{"arg": 1}], "case": "simple", "dialect": "re2", "span": "part", "missing": false}'
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-regex"
+
+[[row]]
+of = "function"
+names = ["WLD"]
+test = '{"test": {"arg": 0}, "op": "glob", "values": [{"arg": 1}], "case": "exact", "wildcards": "*?", "missing": false}'
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-wildcards"
+
+[[row]]
+of = "function"
+names = ["WLDi"]
+test = '{"test": {"arg": 0}, "op": "glob", "values": [{"arg": 1}], "case": "simple", "wildcards": "*?", "missing": false}'
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-wildcards"
+
+# Aggregations.
+
+[[row]]
+of = "function"
+names = ["COUNT"]
+code = "`count` of the rows for `*`, else of the field's values that are not null."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-aggregation-functions"
+
+[[row]]
+of = "function"
+names = ["MIN", "MAX"]
+code = "`min`, `max`: the guide gives the lowest and highest number or text."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-aggregation-functions"
+
+[[row]]
+of = "function"
+names = ["SUM", "AVG"]
+code = "`sum`, `avg`."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-aggregation-functions"
+
+[[row]]
+of = "function"
+names = ["RGX_EXTRACT"]
+code = "A `map` under the filter, so that WHERE and GROUP-BY can read the new column: `capture` of the field's text, missing where nothing matches, open between the whole match and the group where the pattern has one. Without a field it reads the raw log, which is a box."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/dynamic-field-extraction"
+
+# Forms of a value.
+
+[[row]]
+of = "value"
+names = ["null"]
+code = "`not(present(field))`."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+[[row]]
+of = "value"
+names = ["list"]
+code = "One test with several values where they are tested alike, else `any` of their tests."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+[[row]]
+of = "value"
+names = ["number"]
+code = "On a number field, `eq` by value."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+[[row]]
+of = "value"
+names = ["boolean"]
+code = "`eq` as a boolean."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+[[row]]
+of = "value"
+names = ["cidr"]
+code = "`cidr`: the address is in the IPv4 block."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+[[row]]
+of = "value"
+names = ["wildcard"]
+code = "`glob` over the words of the field, ignoring case: `*` is any run of characters and `?` one. In a quoted value with a space, wildcards are not wildcards. Whether a word holds `-` and `_` is open."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+[[row]]
+of = "value"
+names = ["keyword"]
+code = "A value between backticks: `contains`, comparing case. Backticks around a part of a value are a box."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
+
+[[row]]
+of = "value"
+names = ["free_text"]
+code = "A test over every value of the event. Its words may be anywhere, in any order; a wildcard matches a word; a backtick keyword is literal text. RGX and WLD without a field are matched against the raw log, which an event need not have among its fields: a box."
+status = "documented"
+source = "https://docs.exabeam.com/search/performing-searches/advanced-search/free-text-search"
+
+[[row]]
+of = "value"
+names = ["default_limit"]
+code = "A search's last `keep`: 3000 rows, the default of the API's `limit`."
+status = "documented"
+source = "https://docs.exabeam.com/exabeam-api-reference/search/search/search-for-events"

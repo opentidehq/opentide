@@ -1,0 +1,200 @@
+//! Datadog's log search syntax.
+
+use opentide_datadog::Profile as Surface;
+use opentide_lower::datadog::{lower, profile};
+use serde_json::{Value, json};
+
+use crate::common::{self, Case};
+
+/// The productions of the grammar and the reserved attributes.
+#[test]
+fn census() {
+    let syntax = opentide_datadog::debug_node_kinds();
+    let reserved = opentide_datadog::catalog::Catalog::cached()
+        .reserved
+        .iter()
+        .map(|a| ("attribute", a.name.clone()));
+    let catalogue = syntax.into_iter().map(|k| ("syntax", k)).chain(reserved);
+    common::census(profile().unwrap(), catalogue, &[]);
+}
+
+/// Where a case says that it runs: a rule, unless it says a search.
+fn surface(case: &Case) -> Surface {
+    match case.with.get("surface").and_then(serde_json::Value::as_str) {
+        Some("search") => Surface::Search,
+        _ => Surface::Rule,
+    }
+}
+
+#[test]
+fn cases() {
+    common::cases(profile().unwrap(), |case| lower(&case.query, surface(case)));
+}
+
+/// How deep the objects and lists of a module are in each other.
+fn depth(of: &Value) -> usize {
+    let below = match of {
+        Value::Array(items) => items.iter().map(depth).max(),
+        Value::Object(members) => members.values().map(depth).max(),
+        _ => return 0,
+    };
+    1 + below.unwrap_or_default()
+}
+
+/// As deep as the parser reads, on a thread with 1 MB of stack: what is
+/// past the lowering's bound is a box, and nothing gives up.
+#[test]
+fn nesting_is_bounded() {
+    let mut both = "@a:[1 TO 5]".to_owned();
+    let mut values = "[1 TO 5]".to_owned();
+    for n in 0..998 {
+        let word = if n % 2 == 0 { "OR" } else { "AND" };
+        both = format!("({both} {word} @b:{n})");
+        values = format!("({values} {word} a*\\ b-c?)");
+    }
+    let mut not = "@a:1".to_owned();
+    for _ in 0..499 {
+        not = format!("-({not})");
+    }
+    for query in [both, not, format!("message:{values}")] {
+        let lowered = std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(move || lower(&query, Surface::Rule))
+            .unwrap()
+            .join()
+            .unwrap()
+            .unwrap();
+        assert_eq!(lowered.gave_up, None);
+        assert!(lowered.module.write().contains(r#""box":"group""#));
+        // The lowest bound that a module's nesting is planned to have.
+        let deep = depth(&serde_json::from_str(&lowered.module.write()).unwrap());
+        assert!(deep <= 64, "{deep}");
+    }
+}
+
+/// What a live organisation answered to each probe, an open value being one
+/// that every candidate answers alike.
+#[test]
+fn oracle() {
+    let probes = common::root().join("crates/testdata/oracles/datadog");
+    let read = |name: &str| std::fs::read_to_string(probes.join(name)).unwrap();
+    let given: Value = serde_json::from_str(&read("events.json")).unwrap();
+    let mut cases = Vec::new();
+    for line in read("expected.tsv").lines().skip(1) {
+        let columns: Vec<&str> = line.split('\t').collect();
+        let [name, rules, _, matched] = columns.as_slice() else {
+            panic!("{line}");
+        };
+        if *rules != "OK" {
+            continue;
+        }
+        let events: Vec<Value> = given[*name]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| {
+                // What scripts/engine/oracles/datadog/live.py sends with each.
+                let mut fields = json!({
+                    "source": "otprobe", "tags": ["env:probe"], "env": "probe",
+                    "host": "probe-host", "message": "probe", "service": "otprobe",
+                });
+                for (key, value) in event.as_object().unwrap() {
+                    match key.as_str() {
+                        "message" => fields["message"] = value.clone(),
+                        "ddtags" => {
+                            let (key, tag) = value.as_str().unwrap().split_once(':').unwrap();
+                            fields["tags"] = json!([value]);
+                            fields[key] = json!(tag);
+                        }
+                        _ => fields[format!("@{key}")] = value.clone(),
+                    }
+                }
+                json!({ "fields": fields })
+            })
+            .collect();
+        let ids: Vec<String> = ('a'..='z')
+            .zip(matched.chars())
+            .filter(|(_, hit)| *hit == '1')
+            .map(|(id, _)| id.to_string())
+            .collect();
+        let case: Case = serde_json::from_value(json!({
+            "name": name, "query": read(name).trim_end_matches('\n'), "covers": [],
+            "says": "measured", "source": "expected.tsv", "events": events, "ids": ids,
+        }))
+        .unwrap();
+        cases.push(case);
+    }
+    assert!(cases.len() > 50, "{} probes", cases.len());
+    let run: Vec<(&Case, Value)> = cases
+        .iter()
+        .map(|case| {
+            let lowered = lower(&case.query, Surface::Rule).unwrap();
+            assert_eq!(lowered.gave_up, None, "{}", case.name);
+            (case, serde_json::from_str(&lowered.module.write()).unwrap())
+        })
+        .collect();
+    let wrong = common::run(&run);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A list of 3,000 parts takes some ten times what one of 300 does. The bound
+/// is far from both that and the hundred times of a quadratic one.
+#[test]
+fn a_long_list_is_linear() {
+    let clauses = |parts: usize| {
+        let of: Vec<String> = (0..parts).map(|n| format!("@a:{n}")).collect();
+        of.join(" OR ")
+    };
+    // One part that is no plain value makes each of them a test of its own.
+    let values = |parts: usize| {
+        let of: Vec<String> = (0..parts).map(|n| n.to_string()).collect();
+        format!("@a:(-x OR {})", of.join(" OR "))
+    };
+    let takes = |query: String| {
+        (0..3)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                assert_eq!(lower(&query, Surface::Rule).unwrap().gave_up, None);
+                start.elapsed()
+            })
+            .min()
+            .unwrap()
+    };
+    for (short, long) in [(clauses(300), clauses(3000)), (values(300), values(3000))] {
+        let (short, long) = (takes(short), takes(long));
+        assert!(long < short * 40, "300: {short:?}, 3000: {long:?}");
+    }
+}
+
+/// Every fixture that parses, and every query that Datadog publishes, but
+/// those that `EXCEPTIONS.toml` says do not parse.
+#[test]
+fn corpus() {
+    let testdata = common::root().join("crates/testdata");
+    let mut queries = Vec::new();
+    let fixtures = testdata.join("corpus/datadog");
+    for entry in std::fs::read_dir(&fixtures).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if name.contains("__valid.") {
+            // The first line is the fixture's tag, never query text.
+            let text = std::fs::read_to_string(&path).unwrap();
+            let body: Vec<&str> = text.lines().skip(1).collect();
+            queries.push((name, body.join("\n")));
+        }
+    }
+    let external = testdata.join("conformance/external/datadog");
+    let exceptions = std::fs::read_to_string(external.join("EXCEPTIONS.toml")).unwrap();
+    let published = std::fs::read_to_string(external.join("published.jsonl")).unwrap();
+    for (n, line) in published.lines().enumerate() {
+        let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+        let query = entry["query"].as_str().unwrap();
+        let quoted = serde_json::to_string(query).unwrap();
+        if exceptions.contains(&quoted) || exceptions.contains(&format!("'{query}'")) {
+            continue;
+        }
+        queries.push((format!("published.jsonl:{}", n + 1), query.to_owned()));
+    }
+    queries.sort();
+    common::corpus(profile().unwrap(), &queries, |q| lower(q, Surface::Rule));
+}

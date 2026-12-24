@@ -115,11 +115,10 @@ fn node_version(root: Node<'_>) -> i64 {
 /// The shards of `folder` by object UUID, a later file winning: files that are not JSON objects
 /// are skipped.
 fn shards(folder: &Path) -> IndexMap<String, (std::path::PathBuf, JsonValue)> {
-    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(folder)
+    let mut paths: Vec<std::path::PathBuf> = opentide_workspace::fs::list(folder)
+        .unwrap_or_default()
         .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
+        .map(opentide_workspace::fs::Listed::into_path)
         .filter(|path| path.extension().is_some_and(|ext| ext == "json") && path.is_file())
         .collect();
     paths.sort();

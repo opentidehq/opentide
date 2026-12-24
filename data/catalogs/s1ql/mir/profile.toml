@@ -1,0 +1,37 @@
+# The profile of S1QL 2.0 as a STAR custom rule reads it: one filter expression
+# over single events. The operators and the functions it shares with a hunt are
+# operators.toml and functions.toml.
+
+profile = "s1ql/1"
+language = "s1ql"
+
+[[answer]]
+to = "order"
+says = "A rule body filters events one at a time: no order matters."
+status = "documented"
+source = "https://app.scalyr.com/help/query-language"
+
+[[answer]]
+to = "limits"
+says = "The body itself states no limit."
+status = "documented"
+source = "https://app.scalyr.com/help/query-language"
+
+[[answer]]
+to = "time"
+says = "The run selects the events; timestamp is the event's own time."
+status = "documented"
+source = "https://app.scalyr.com/help/power-queries"
+
+[[answer]]
+to = "empty input"
+says = "A filter of no event gives no row."
+status = "documented"
+source = "https://app.scalyr.com/help/query-language"
+
+[[row]]
+of = "shortcut"
+names = ["cmdline", "dns", "filepath", "hash", "ip", "md5", "name", "sha1", "sha256", "storylineid", "uid", "username"]
+box = { why = "closed" }
+status = "documented"
+source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md"

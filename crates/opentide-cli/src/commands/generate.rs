@@ -1185,12 +1185,12 @@ fn changed_object_files(root: &Path, cx: &Context<'_>) -> Vec<PathBuf> {
 /// baseline, sorted by path. Read with gix, as `generate docs --changed`
 /// reads it, so the `git` program is not needed (#1955).
 fn work_tree_changes(root: &Path, env: &Env) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(root.join("objects")) else {
+    let Ok(entries) = opentide_workspace::fs::list(&root.join("objects")) else {
         return Vec::new();
     };
     let mut folders: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
+        .into_iter()
+        .map(opentide_workspace::fs::Listed::into_path)
         .filter(|path| path.is_dir())
         .collect();
     folders.sort();
@@ -2288,12 +2288,9 @@ mod tests {
 
     /// The files under `dir`, at any depth.
     fn walk(dir: &Path) -> usize {
-        walkdir::WalkDir::new(dir)
-            .min_depth(1)
-            .follow_links(true)
-            .into_iter()
-            .map(Result::unwrap)
-            .filter(|entry| !entry.file_type().is_dir())
+        opentide_workspace::fs::walk(dir)
+            .iter()
+            .filter(|entry| !entry.is_dir())
             .count()
     }
 }

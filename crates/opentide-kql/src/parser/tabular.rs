@@ -122,7 +122,7 @@ fn source(p: &mut P<'_>) {
             p.done(m, K::MATERIALIZE_EXPRESSION);
         }
         K::SEARCH_KW | K::FIND_KW => search_source(p),
-        _ if p.name_at(0) && next == K::L_PAREN => call_or_qualified_table(p, false),
+        _ if p.call_at(0) => call_or_qualified_table(p, false),
         _ => table_name(p, next != K::ON_KW),
     }
 }
@@ -152,7 +152,7 @@ fn at_scalar_source(p: &P<'_>) -> bool {
         | K::MATERIALIZE_KW
         | K::SEARCH_KW
         | K::FIND_KW => false,
-        _ if p.name_at(0) => {
+        _ if p.any_name_at(0) => {
             let after = if p.nth(1) == K::L_PAREN {
                 p.after_group(1)
             } else {
@@ -162,6 +162,8 @@ fn at_scalar_source(p: &P<'_>) -> bool {
                 // `T.a`; after a call, a `.` is a scope's table
                 // (`database("d").T`), or an error (`DATABASE("d").T`).
                 K::DOT => after == 1,
+                // `T[0]`, `f(1)['a']`.
+                K::L_BRACKET => true,
                 K::IN_KW => p.nth(after + 1) == K::L_PAREN,
                 K::PLUS
                 | K::MINUS
@@ -189,24 +191,9 @@ const SCOPES: [&str; 4] = ["cluster", "database", "workspace", "app"];
 /// `starts` when it starts a query, and is no operand (`union T`, `join T`).
 fn table_name(p: &mut P<'_>, starts: bool) {
     let m = p.start();
-    let touching = |p: &P<'_>, n: usize| {
-        p.0.nth_range(n)
-            .zip(p.0.nth_range(n + 1))
-            .is_some_and(|(a, b)| a.end() == b.start())
-    };
-    if p.at(K::L_BRACKET)
-        && p.nth(1) == K::STRING
-        && p.nth(2) == K::R_BRACKET
-        && touching(p, 0)
-        && touching(p, 1)
-        && p.0.nth_text(1).starts_with(['\'', '"'])
-    {
-        // `.['My Table']` after a scope: the lexer reads a `[` after a dot
-        // as an index, so the quoted name comes as its three tokens.
-        p.bump();
-        p.bump();
-        p.bump();
-    } else if !p.eat(K::QUOTED_IDENT) {
+    // `.['My Table']` after a scope: the lexer reads a `[` after a dot as an
+    // index, so the quoted name comes as its three tokens.
+    if !(p.eat(K::QUOTED_IDENT) || p.at(K::L_BRACKET) && p.eat_open_name()) {
         // Kusto starts a query at these two operators: no table is meant.
         if !starts || !matches!(p.nth_text(0), "project" | "__executeAndCache") {
             p.refuse_reserved(Place::Read);
@@ -225,13 +212,15 @@ fn table_name(p: &mut P<'_>, starts: bool) {
 /// it stays a call, and one with a dot but no table after it is an error.
 fn call_or_qualified_table(p: &mut P<'_>, patterns: bool) {
     let scope = |p: &P<'_>| {
-        if !(p.name_at(0) && p.nth(1) == K::L_PAREN) {
+        if !p.call_at(0) {
             return None;
         }
-        SCOPES.into_iter().find(|scope| p.0.nth_text(0) == *scope)
+        let name = crate::schema::unquote_name(p.nth_text(0));
+        SCOPES.into_iter().find(|scope| name == *scope)
     };
     let Some(first) = scope(p) else {
-        expr::function_call(p);
+        let typeof_ = p.current() == K::TYPEOF_KW;
+        table_call(p, typeof_);
         return;
     };
     let call = expr::function_call(p);
@@ -242,6 +231,7 @@ fn call_or_qualified_table(p: &mut P<'_>, patterns: bool) {
     p.bump();
     // `cluster(...)` names the cluster a `database(...)` is in.
     if first == "cluster" {
+        reread_called(p);
         if scope(p) == Some("database") {
             expr::function_call(p);
         } else {
@@ -253,7 +243,12 @@ fn call_or_qualified_table(p: &mut P<'_>, patterns: bool) {
             return;
         }
     }
-    if !(patterns && table_run(p, Some(K::TABLE_REF))) {
+    reread_called(p);
+    if p.call_at(0) {
+        // `database("d").f(1)`: a function stored there.
+        p.refuse_reserved(Place::Called);
+        expr::function_call(p);
+    } else if !(patterns && table_run(p, Some(K::TABLE_REF))) {
         table_name(p, false);
     }
     p.done(m, K::QUALIFIED_TABLE);
@@ -381,13 +376,29 @@ fn top_operator(p: &mut P<'_>) -> K {
 fn evaluate_operator(p: &mut P<'_>) -> K {
     p.bump();
     hint_options(p);
-    if p.name_at(0) && p.nth(1) == K::L_PAREN {
+    if p.call_at(0) {
         p.refuse_reserved(Place::Called);
         expr::function_call(p);
     } else {
         p.expected("a plugin call");
     }
+    if p.eat(K::COLON) {
+        evaluate_schema(p);
+    }
     K::EVALUATE_OPERATOR
+}
+
+/// The columns a plugin returns: `(Name: string, Port: int)`, after a `*` for
+/// those it is given. Kusto takes `()`, and `(* a: int)` with no comma.
+fn evaluate_schema(p: &mut P<'_>) {
+    let m = p.start();
+    p.expect(K::L_PAREN);
+    let columns = !p.eat(K::STAR) || p.eat(K::COMMA) || p.current() != K::R_PAREN;
+    if columns && p.current() != K::R_PAREN {
+        column_types(p);
+    }
+    p.expect(K::R_PAREN);
+    p.done(m, K::EVALUATE_SCHEMA);
 }
 
 /// `distinct` and its columns or `*`.
@@ -402,6 +413,24 @@ fn distinct_operator(p: &mut P<'_>) -> K {
         list(p, assignment_or_expr);
     }
     K::DISTINCT_OPERATOR
+}
+
+/// A call where a table or a list may stand, its name no keyword.
+fn table_call(p: &mut P<'_>, typeof_: bool) {
+    let word = p.nth_text(0);
+    if p.current() == K::BOOLEAN || reserved::in_table_calls(word) {
+        let message = reserved::called_message(word);
+        p.error(&message);
+    }
+    expr::call(p, typeof_);
+}
+
+/// Asks for `['f'](` after a dot to be read again as a name: before a `(` it
+/// is no index.
+fn reread_called(p: &mut P<'_>) {
+    if p.nth(3) == K::L_PAREN && p.at_open_name() {
+        p.reread_name();
+    }
 }
 
 /// `render` and its legacy properties.
@@ -483,7 +512,7 @@ fn sample_distinct_operator(p: &mut P<'_>) -> K {
 fn fork_operator(p: &mut P<'_>) -> K {
     p.bump();
     fork_branch(p);
-    while p.at(K::L_PAREN) || (p.name_at(0) && p.nth(1) == K::EQ) {
+    while p.at(K::L_PAREN) || (p.nth(1) == K::EQ && p.any_name_at(0)) {
         fork_branch(p);
     }
     K::FORK_OPERATOR
@@ -760,7 +789,14 @@ fn at_option(p: &P<'_>) -> bool {
 }
 
 /// The options whose value names a column.
-const NAMING: &[&str] = &["with_itemindex", "with_source", "withsource"];
+const NAMING: &[&str] = &[
+    "with_itemindex",
+    "with_node_id",
+    "with_source",
+    "with_source_id",
+    "with_target_id",
+    "withsource",
+];
 
 /// `name = value`: the value is a word, a boolean, a number or a string.
 fn option_value(p: &mut P<'_>) {
@@ -792,8 +828,20 @@ fn option_after_name(p: &mut P<'_>, kind: K) {
     if naming && p.current() != K::BOOLEAN {
         p.refuse_reserved(Place::Listed);
     }
-    option_value(p);
+    named_option_value(p, naming);
     p.done(m, kind);
+}
+
+/// An option's value, which may be bracketed when it names a column
+/// (`naming`): `kind=['inner']` means no kind to Kusto.
+fn named_option_value(p: &mut P<'_>, naming: bool) {
+    if naming && p.current() == K::QUOTED_IDENT {
+        let v = p.start();
+        p.bump();
+        p.done(v, K::OPTION_VALUE);
+    } else {
+        option_value(p);
+    }
 }
 
 /// `kind=inner isfuzzy=true hint.strategy=shuffle`: any name.
@@ -822,7 +870,7 @@ fn mv_options(p: &mut P<'_>) {
         if naming && p.current() != K::BOOLEAN {
             p.refuse_reserved(Place::Listed);
         }
-        option_value(p);
+        named_option_value(p, naming);
         p.done(m, K::MV_OPTION);
     }
 }
@@ -902,7 +950,7 @@ fn union_leg(p: &mut P<'_>) {
         tabular_expression(p);
         p.expect(K::R_PAREN);
         p.done(m, K::PAREN_TABULAR);
-    } else if p.name_at(0) && p.nth(1) == K::L_PAREN {
+    } else if p.call_at(0) {
         call_or_qualified_table(p, true);
     } else if !table_run(p, Some(K::TABLE_REF)) {
         table_name(p, false);
@@ -957,9 +1005,8 @@ fn table_run(p: &mut P<'_>, plain: Option<K>) -> bool {
 /// One table of a search's `in` list: a name, a pattern, or a table in
 /// another scope (`database("d").T`, `cluster("c").database("d").T*`).
 fn search_table(p: &mut P<'_>) {
-    if p.name_at(0)
-        && p.nth(1) == K::L_PAREN
-        && SCOPES.contains(&p.nth_text(0))
+    if p.call_at(0)
+        && SCOPES.contains(&crate::schema::unquote_name(p.nth_text(0)))
         && p.nth(p.after_group(1)) == K::DOT
     {
         call_or_qualified_table(p, true);
@@ -979,7 +1026,7 @@ fn parse_operator(p: &mut P<'_>) -> K {
     expr::expr(p);
     p.expect(K::WITH_KW);
     let mut pieces = 0;
-    while matches!(p.current(), K::STRING | K::STAR) || p.name_at(0) {
+    while matches!(p.current(), K::STRING | K::STAR) || p.any_name_at(0) || p.at_open_name() {
         parse_piece(p);
         pieces += 1;
     }
@@ -996,8 +1043,14 @@ fn parse_piece(p: &mut P<'_>) {
         p.bump();
         p.done(m, K::PARSE_PIECE);
     } else {
-        p.refuse_reserved(Place::Declared);
-        p.bump_as(K::IDENT);
+        // After a string or a type the lexer reads an index: again, as a name.
+        if p.at_open_name() {
+            p.reread_name();
+            p.eat_open_name();
+        } else {
+            p.refuse_reserved(Place::Declared);
+            p.bump_any_name();
+        }
         if p.eat(K::COLON) {
             statement::type_(p);
         }
@@ -1157,9 +1210,9 @@ fn top_nested_clause(p: &mut P<'_>) {
 /// `name = (subquery)` or `(subquery)`.
 fn fork_branch(p: &mut P<'_>) {
     let m = p.start();
-    if p.name_at(0) && p.nth(1) == K::EQ {
+    if p.nth(1) == K::EQ && p.any_name_at(0) {
         p.refuse_reserved(Place::Listed);
-        p.bump_as(K::IDENT);
+        p.bump_any_name();
         p.bump();
     }
     paren_subquery(p);
@@ -1194,8 +1247,8 @@ fn partition(p: &mut P<'_>) -> K {
     if p.eat(K::IN_KW) {
         if p.at(K::DYNAMIC_KW) {
             expr::dynamic_literal(p);
-        } else if p.name_at(0) && p.nth(1) == K::L_PAREN {
-            expr::function_call(p);
+        } else if p.call_at(0) {
+            table_call(p, false);
         } else {
             p.expected("a call or a dynamic list");
         }
@@ -1300,6 +1353,12 @@ fn datatable(p: &mut P<'_>) {
 /// `(a: string, b: int, ...)`, with an optional trailing comma.
 fn typed_columns(p: &mut P<'_>) {
     p.expect(K::L_PAREN);
+    column_types(p);
+    p.expect(K::R_PAREN);
+}
+
+/// `a: string, b: int`, with an optional trailing comma before the `)`.
+fn column_types(p: &mut P<'_>) {
     loop {
         let c = p.start();
         p.expect_name_at(Place::Declared);
@@ -1310,7 +1369,6 @@ fn typed_columns(p: &mut P<'_>) {
             break;
         }
     }
-    p.expect(K::R_PAREN);
 }
 
 /// `externaldata (c: string) [@"https://..."] with (format = "csv")`
@@ -1632,6 +1690,14 @@ fn make_graph(p: &mut P<'_>) -> K {
         list(p, make_graph_node_table);
         p.done(m, K::MAKE_GRAPH_NODES);
     } else if at_named_option(p, &["with_node_id"]) {
+        // The column it makes: `with_node_id=1` is an error here, though not
+        // in `graph-to-table`.
+        if matches!(
+            p.nth(2),
+            K::NUMBER | K::TIMESPAN | K::STRING | K::BOOLEAN | K::MINUS | K::PLUS
+        ) {
+            p.expected("a name");
+        }
         option_after_name(p, K::OPERATOR_OPTION);
     }
     if p.nth_text(0) == "partitioned"
@@ -1653,9 +1719,7 @@ fn make_graph(p: &mut P<'_>) -> K {
 
 /// The partition column: a name, bare, not a reference.
 fn graph_name_token(p: &mut P<'_>) {
-    if !p.eat(K::QUOTED_IDENT) {
-        p.expect_name_at(Place::Listed);
-    }
+    p.expect_name_at(Place::Listed);
 }
 
 /// `Nodes on id`, the table a source, as a join's right side is.

@@ -1,0 +1,2 @@
+let ['two tables'] = () { SigninLogs };
+union ['two tables'](), SigninLogs

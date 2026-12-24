@@ -1,0 +1,3 @@
+SigninLogs
+| mv-expand kind=array ['ConditionalAccessPolicies']
+| parse Identity with "a" ['First Part'] "b" ['Second Part']

@@ -186,13 +186,16 @@ impl Copy<'_> {
     /// no file of the YARA source carries the rule's marker (a tenant with no YARA source needs
     /// no listing). A single marked file is production's, left and forgotten, when the tip
     /// deploys the rule to the tenant as a YARA file (harfanglab-1.0 1.27); otherwise, or with
-    /// more than one, nothing proves which copy it is, and the entry is kept (1.28).
+    /// more than one, nothing proves which copy it is, and the entry is kept (1.28). A file
+    /// deployment state names by its own id is not the copy: the rule changed from Sigma to
+    /// YARA, and the value is the Sigma rule's (1.45, #4851).
     async fn both_gone(&self) -> Result<Retired, DeployError> {
         let source = yara::yara_source(self.client.cx)?;
         // A listing of its own: nothing earlier in the run is trusted.
         let cache = yara::Cache::default();
         let uuid = self.request.uuid();
-        match yara::marked_files(self.client, &cache, source.as_deref(), uuid).await? {
+        let marked = yara::marked_files(self.client, &cache, source.as_deref(), uuid).await?;
+        match marked.besides(|id| self.request.names_file(id)) {
             Marked::None => Ok(Retired::Gone),
             Marked::Unread(why) => Err(self.unread(Some(404), why)),
             Marked::Files(ids) if ids.len() == 1 && self.request.is_production_yara() => {

@@ -149,10 +149,10 @@ fn is_tabular(p: &P<'_>) -> bool {
         | K::MATERIALIZE_KW
         | K::SEARCH_KW
         | K::FIND_KW => true,
-        K::RANGE_KW if p.name_at(1) && p.nth(2) == K::FROM_KW => true,
+        K::RANGE_KW if p.any_name_at(1) && p.nth(2) == K::FROM_KW => true,
         K::DYNAMIC_KW | K::TOSCALAR_KW if p.nth(1) == K::L_PAREN => false,
         K::BOOLEAN | K::NULL_KW => false,
-        _ if p.name_at(0) => {
+        _ if p.any_name_at(0) => {
             let end = if p.nth(1) == K::L_PAREN {
                 p.after_group(1)
             } else {

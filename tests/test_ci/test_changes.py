@@ -11,6 +11,7 @@ import importlib.util
 import json
 import math
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -139,14 +140,16 @@ VERIFIED = (
     "opentide-connectors",
     "opentide-analysis",
 )
-# The pin's own list, read before the fixture below replaces it.
+# The pin's own list and its crates' times, read before the fixture below replaces them.
 PINNED: tuple[str, ...] = changes.VERIFIED
+TIMES: Mapping[str, float] = changes.PROOF_SECONDS
 
 
 @pytest.fixture(autouse=True)
 def fixed_verified(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Plans see `VERIFIED`, not whatever xtask/verus.toml lists today."""
+    """Plans see `VERIFIED`, not whatever xtask/verus.toml lists today, nor its crates' times."""
     monkeypatch.setattr(changes, "VERIFIED", VERIFIED)
+    monkeypatch.setattr(changes, "PROOF_SECONDS", {})
 
 
 def _id(name: str) -> str:
@@ -196,6 +199,14 @@ def shards(outputs: dict[str, str]) -> list[dict[str, str]]:
     """`rust-tests`' jobs, in the order of its matrix."""
     planned = json.loads(outputs["shards"])
     return [{"name": name, **planned[name]} for name in json.loads(outputs["shard_names"])]
+
+
+def proofs(outputs: dict[str, str]) -> list[str]:
+    """What each of the `verify` jobs proves, in the order of its matrix."""
+    planned = json.loads(outputs["proofs"])
+    names = json.loads(outputs["proof_names"])
+    assert list(planned) == names
+    return [planned[name] for name in names]
 
 
 def filters(outputs: dict[str, str]) -> str:
@@ -682,41 +693,89 @@ def test_the_proofs_run_when_a_verified_crate_or_the_pin_changes(path: str, runs
 
 
 @pytest.mark.parametrize(
-    ("paths", "packages"),
+    ("paths", "crates"),
     [
         # A verified crate: its own proofs, and those of the verified crates
         # above it, in xtask/verus.toml's order.
-        (("crates/opentide-connectors/src/lib.rs",), "-p opentide-connectors"),
+        (("crates/opentide-connectors/src/lib.rs",), ("opentide-connectors",)),
         (
             ("crates/opentide-kql/src/check.rs",),
-            "-p opentide-kql -p opentide-schema -p opentide-compile "
-            "-p opentide-connectors -p opentide-analysis",
+            (
+                "opentide-kql",
+                "opentide-schema",
+                "opentide-compile",
+                "opentide-connectors",
+                "opentide-analysis",
+            ),
         ),
         # An unverified crate below a verified one: the proofs built on it.
-        (("crates/opentide-kuery/src/parse.rs",), "-p opentide-analysis"),
+        (("crates/opentide-kuery/src/parse.rs",), ("opentide-analysis",)),
         # A crate above every verified one: no proof.
-        (("crates/opentide-cli/src/main.rs",), ""),
-        # The pin or the command: every proof (no `-p`), with a crate or not.
-        (("xtask/verus.toml",), ""),
-        (("xtask/verus/src/lib.rs", "crates/opentide-kql/src/check.rs"), ""),
+        (("crates/opentide-cli/src/main.rs",), ()),
+        # The pin or the command: every proof, with a crate or not.
+        (("xtask/verus.toml",), VERIFIED),
+        (("xtask/verus/src/lib.rs", "crates/opentide-kql/src/check.rs"), VERIFIED),
         # No proof to run.
-        (("docs/usage/configuration.md",), ""),
+        (("docs/usage/configuration.md",), ()),
     ],
 )
 def test_a_pull_request_proves_only_the_verified_crates_it_reaches(
-    paths: tuple[str, ...], packages: str
+    paths: tuple[str, ...], crates: tuple[str, ...]
 ) -> None:
-    """The `verify` job's `cargo xtask verify` arguments (#2631): a pull request
-    proves the verified crates its change reaches, in one `cargo verus` run;
-    the pin or the command proves every one (no `-p`)."""
-    assert plan(*paths)["verify_packages"] == packages
+    """The `verify` jobs' `cargo xtask verify` arguments (#2631): a pull request
+    proves the verified crates its change reaches; the pin or the command
+    proves every one. (These few take one job.)"""
+    expected = [" ".join(f"-p {crate}" for crate in crates)] if crates else []
+    assert proofs(plan(*paths)) == expected
+
+
+def test_the_proofs_run_in_the_fewest_jobs_that_are_done_in_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A machine proves its slowest crate after the others, which prove two at a time."""
+    monkeypatch.setattr(changes, "VERIFIED", ("a", "b", "c", "d", "new"))
+    monkeypatch.setattr(changes, "DEFAULT_PROOF_SECONDS", 10.0)
+    seconds = {"a": 20.0, "b": 90.0, "c": 70.0, "d": 6.0}
+    monkeypatch.setattr(changes, "PROOF_SECONDS", seconds)
+    assert changes.proof_time([90.0, 20.0, 10.0]) == 105.0
+    assert changes.proof_time([]) == 0.0
+    # One machine: 90 + (70 + 20 + 10 + 6) / 2 = 143 s. `new` has no time yet.
+    monkeypatch.setattr(changes, "PROOF_TARGET_SECONDS", 143.0)
+    assert changes.proof_shards(changes.VERIFIED) == [["a", "b", "c", "d", "new"]]
+    # Two: the two slowest apart, and the rest where they are done first.
+    monkeypatch.setattr(changes, "PROOF_TARGET_SECONDS", 142.0)
+    assert changes.proof_shards(changes.VERIFIED) == [["b"], ["a", "c", "d", "new"]]
+    # No more machines help once the slowest crate alone takes the time.
+    monkeypatch.setattr(changes, "PROOF_TARGET_SECONDS", 1.0)
+    assert len(changes.proof_shards(changes.VERIFIED)) == 2
+    assert changes.proof_shards([]) == []
+
+
+def test_the_proofs_run_in_at_most_five_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
+    crates = tuple(f"c{n}" for n in range(40))
+    monkeypatch.setattr(changes, "VERIFIED", crates)
+    monkeypatch.setattr(changes, "PROOF_SECONDS", dict.fromkeys(crates, 100.0))
+    shards = changes.proof_shards(crates)
+    assert [len(shard) for shard in shards] == [8] * changes.PROOF_SHARDS
+
+
+def test_the_workspaces_proofs_are_each_in_one_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real pin and times: no proof is left out or run twice, and the two slowest crates,
+    where the second would wait for the first's proof on one machine, are apart."""
+    monkeypatch.setattr(changes, "VERIFIED", PINNED)
+    monkeypatch.setattr(changes, "PROOF_SECONDS", TIMES)
+    shards = changes.proof_shards(PINNED)
+    assert sorted(c for shard in shards for c in shard) == sorted(PINNED)
+    assert len(shards) > 1
+    slowest = sorted(PINNED, key=lambda c: -TIMES.get(c, 0))[:2]
+    assert not any(set(slowest) <= set(shard) for shard in shards)
 
 
 def test_a_release_pull_request_proves_every_verified_crate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A release pull request checks everything (#2631): its `verify` job proves
-    every verified crate (no `-p`), even when its change reaches only one."""
+    every verified crate, even when its change reaches only one."""
     monkeypatch.setattr(
         changes, "changed_paths", lambda base, head: ["crates/opentide-connectors/src/lib.rs"]
     )
@@ -733,17 +792,19 @@ def test_a_release_pull_request_proves_every_verified_crate(
     dirs, _ = changes.workspace_graph(metadata())
     outputs = result.outputs(dirs)
     assert outputs["verify"] == "true"
-    assert outputs["verify_packages"] == ""
+    assert proofs(outputs) == [" ".join(f"-p {crate}" for crate in VERIFIED)]
 
 
-def test_the_verify_job_passes_the_packages_to_the_command() -> None:
-    """ci.yml hands `verify_packages` to `cargo xtask verify`, which keeps its
+def test_the_verify_jobs_pass_their_crates_to_the_command() -> None:
+    """ci.yml hands each shard of `proofs` to `cargo xtask verify`, which keeps its
     pin check whatever it proves."""
     workflow = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml").read_text(
         encoding="utf-8"
     )
-    assert "verify_packages: ${{ steps.plan.outputs.verify_packages }}" in workflow
-    assert "PACKAGES: ${{ needs.changes.outputs.verify_packages }}" in workflow
+    assert "proof_names: ${{ steps.plan.outputs.proof_names }}" in workflow
+    assert "proofs: ${{ steps.plan.outputs.proofs }}" in workflow
+    assert "shard: ${{ fromJSON(needs.changes.outputs.proof_names) }}" in workflow
+    assert "PACKAGES: ${{ fromJSON(needs.changes.outputs.proofs)[matrix.shard] }}" in workflow
     assert 'read -ra pkg_args <<< "${PACKAGES}"' in workflow
     # The driver alone (#2716), not xtask and the workspace it links, with
     # the proof budgets (#2718).

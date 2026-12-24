@@ -1,0 +1,1 @@
+- **CrowdStrike: a stop a pull request keeps is no longer a difference** ([#4839](https://github.com/opentidehq/opentide/issues/4839)). Verification reported it as `different`, and every rerun sent the same change again. The rerun now reads `unchanged`.
