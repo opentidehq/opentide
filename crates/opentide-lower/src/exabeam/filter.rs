@@ -17,9 +17,10 @@ use crate::words::{As, Case, Truth};
 use super::value::{Column, Holds, How, Leaf, Scalar, number};
 use super::{Lowering, span};
 
-/// How deep connectives may nest in a predicate, a `not` or a list of parts
-/// counting two, before the rest is a box.
-const DEEPEST_FILTER: usize = 100;
+/// How deep connectives may nest in a predicate, a `not` counting two, before
+/// the rest is a box. The module's checker recurses once a level, and in a
+/// debug build about twenty levels fill a stack of 1 MB.
+const DEEPEST_FILTER: usize = 12;
 
 /// The column of a context table that is named by no column of its own.
 const KEY: &str = "key";
@@ -126,7 +127,7 @@ impl Lowering<'_> {
             Expr::OrExpression(_) => {
                 let parts = operands(&expr, Connective::Any)
                     .into_iter()
-                    .map(|part| self.predicate(part.expr, depth + 2))
+                    .map(|part| self.predicate(part.expr, depth + 1))
                     .collect();
                 Predicate::some_of(parts)
             }
@@ -162,7 +163,7 @@ impl Lowering<'_> {
         let before = self.adjacent;
         let made: Vec<Predicate> = parts
             .into_iter()
-            .map(|part| self.predicate(part.expr, depth + 2))
+            .map(|part| self.predicate(part.expr, depth + 1))
             .collect();
         if !unsaid.contains(&true) {
             return Predicate::all(made);

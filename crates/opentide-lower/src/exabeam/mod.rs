@@ -72,6 +72,8 @@ struct Lowering<'q> {
     named: Option<(String, ByteSpan)>,
     /// Whether the last statement states a `LIMIT`.
     limited: bool,
+    /// How many plans were given names of their own.
+    parts: usize,
 }
 
 fn span(node: &SyntaxNode) -> ByteSpan {
@@ -140,6 +142,7 @@ pub fn lower(query: &str, runs: Runs) -> Result<Lowered, Refused> {
         order: None,
         named: None,
         limited: false,
+        parts: 0,
     };
     let plan = lowering.file(file.as_ref(), runs);
     lowering.session.finish(plan)

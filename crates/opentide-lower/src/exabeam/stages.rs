@@ -9,7 +9,7 @@ use opentide_exabeam::check::{re2_refusal, unescape};
 use opentide_parse::ast::AstNode;
 
 use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Choice, From, Keys, Limit, Order, Plan, Term, Why,
+    Agg, Aggregate, Argument, Boxed, Choice, From, Keys, Limit, Order, Plan, Term, Why, under,
 };
 use crate::words::{
     BoxRows, Dir, KeepTies, ListKey, MissingKey, OnEmpty, PastApply, PastKeep, Place,
@@ -20,6 +20,8 @@ use super::{Lowering, events, span};
 
 /// The most distinct values `FOREACH` takes.
 const FOREACH_VALUES: u32 = 100_000;
+/// How many nodes stand over each other before those below get a name.
+const DEEPEST_PLAN: usize = 8;
 /// The column that holds the value `FOREACH` is at.
 const EACH: &str = "$each";
 
@@ -248,9 +250,27 @@ impl Lowering<'_> {
                 Query::Statement(statement) => self.statement(plan, statement),
                 Query::ForeachStatement(each) => self.foreach(plan, each, preceded || place > 0),
             };
-            plan = self.session.eased(plan);
+            plan = self.eased(plan);
         }
         plan
+    }
+
+    /// The same plan, or, when many nodes stand over each other, a reference to
+    /// it by a name: the checker of a module recurses once a node, and the
+    /// session's own limit is more than a stack of 1 MB takes in a debug build.
+    fn eased(&mut self, plan: Plan) -> Plan {
+        let mut deep = 0;
+        let mut node = plan.draft();
+        while let Some(input) = under(node, "input") {
+            node = input;
+            deep += 1;
+        }
+        if deep < DEEPEST_PLAN {
+            return plan;
+        }
+        self.parts += 1;
+        let name = format!("part::{}", self.parts);
+        self.session.plan(&name, plan, false)
     }
 
     /// A stage that is not lowered.

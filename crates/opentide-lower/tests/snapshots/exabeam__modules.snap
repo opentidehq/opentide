@@ -1,4 +1,362 @@
 ---
 source: crates/opentide-lower/tests/common/mod.rs
 ---
+## colon_is_a_word_match_that_ignores_case
+product:"Web"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,13],"input":{"at":[0,13],"input":{"at":[0,13],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,13],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"product"},"tokenizer":"exabeam","values":[{"const":"Web"}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
 
+## equals_is_the_same_as_colon
+product="Web"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,13],"input":{"at":[0,13],"input":{"at":[0,13],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,13],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"product"},"tokenizer":"exabeam","values":[{"const":"Web"}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## not_a_match_keeps_an_event_without_the_field
+NOT product:"Web"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,17],"input":{"at":[0,17],"input":{"at":[0,17],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,17],"not":{"settle":{"at":[4,17],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"product"},"tokenizer":"exabeam","values":[{"const":"Web"}]}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## not_not_is_the_match_again
+NOT NOT product:"web"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,21],"input":{"at":[0,21],"input":{"at":[0,21],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,21],"not":{"settle":{"at":[4,21],"not":{"settle":{"at":[8,21],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"product"},"tokenizer":"exabeam","values":[{"const":"web"}]}}}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## several_words_are_all_wanted_in_any_order
+product:"web application"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"at":[0,25],"input":{"at":[0,25],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,25],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"product"},"tokenizer":"exabeam","values":[{"const":"web application"}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## hyphen_and_underscore_join_a_word
+user:"first"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,12],"input":{"at":[0,12],"input":{"at":[0,12],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,12],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"user"},"tokenizer":"exabeam","values":[{"const":"first"}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## a_keyword_in_backticks_is_literal_text
+product:"`web application`"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"at":[0,27],"input":{"at":[0,27],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,27],"case":"exact","elements":"any","missing":false,"op":"contains","test":{"field":"product"},"values":[{"const":"web application"}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## not_a_keyword_keeps_the_absent
+NOT user:"`SYSTEM`"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"at":[0,19],"input":{"at":[0,19],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,19],"not":{"settle":{"at":[4,19],"case":"exact","elements":"any","missing":false,"op":"contains","test":{"field":"user"},"values":[{"const":"SYSTEM"}]}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## double_equals_is_the_whole_value_in_its_case
+product=="web application"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,26],"input":{"at":[0,26],"input":{"at":[0,26],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,26],"case":"exact","elements":"any","missing":false,"op":"eq","test":{"field":"product"},"values":[{"const":"web application"}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## not_double_equals_keeps_the_absent
+NOT product=="web"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"at":[0,18],"input":{"at":[0,18],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,18],"not":{"settle":{"at":[4,18],"case":"exact","elements":"any","missing":false,"op":"eq","test":{"field":"product"},"values":[{"const":"web"}]}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## null_is_a_field_with_no_value
+user:null
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,9],"input":{"at":[0,9],"input":{"at":[0,9],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,9],"not":{"present":{"field":"user"}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## not_null_is_a_field_with_a_value
+NOT user:NULL
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,13],"input":{"at":[0,13],"input":{"at":[0,13],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,13],"not":{"settle":{"at":[4,13],"not":{"present":{"field":"user"}}}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## a_list_is_any_of_its_values
+user:("joe", "jane")
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"at":[0,20],"input":{"at":[0,20],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,20],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"user"},"tokenizer":"exabeam","values":[{"const":"joe"},{"const":"jane"}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## not_a_list_keeps_the_absent
+NOT user:("joe", "jane")
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"at":[0,24],"input":{"at":[0,24],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,24],"not":{"settle":{"at":[4,24],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"user"},"tokenizer":"exabeam","values":[{"const":"joe"},{"const":"jane"}]}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## a_list_with_null
+NOT src_ip:(127.0.0.1, null)
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"at":[0,28],"input":{"at":[0,28],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,28],"not":{"settle":{"any":[{"at":[4,28],"id":"exabeam:unquoted_address","open":[{"at":[4,28],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"src_ip"},"tokenizer":"exabeam","values":[{"const":"127.0.0.1"}]},{"as":"ip","at":[4,28],"elements":"any","missing":false,"op":"eq","test":{"field":"src_ip"},"values":[{"const":"127.0.0.1","type":"ip"}]}],"reason":"The guide groups addresses with strings, which match by words, and ranges show they are stored as addresses."},{"at":[4,28],"not":{"present":{"field":"src_ip"}}}],"at":[4,28]}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## a_number_field_compares_by_value
+dest_port:(139, 445)
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"at":[0,20],"input":{"at":[0,20],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"as":"number","at":[0,20],"elements":"any","missing":false,"op":"eq","test":{"field":"dest_port"},"values":[{"const":139},{"const":445}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## a_boolean
+parsed:TRUE
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,11],"input":{"at":[0,11],"input":{"at":[0,11],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"as":"bool","at":[0,11],"elements":"any","missing":false,"op":"eq","test":{"field":"parsed"},"values":[{"const":true}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## greater_than_a_number
+bytes_in > 1000
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,15],"input":{"at":[0,15],"input":{"at":[0,15],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"as":"number","at":[0,15],"elements":"any","missing":false,"op":"gt","test":{"field":"bytes_in"},"values":[{"const":1000}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## not_greater_keeps_the_absent
+NOT bytes_in:>1000
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"at":[0,18],"input":{"at":[0,18],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,18],"not":{"settle":{"as":"number","at":[4,18],"elements":"any","missing":false,"op":"gt","test":{"field":"bytes_in"},"values":[{"const":1000}]}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## at_least_than_a_number
+bytes_in >= 1000
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"at":[0,16],"input":{"at":[0,16],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"as":"number","at":[0,16],"elements":"any","missing":false,"op":"ge","test":{"field":"bytes_in"},"values":[{"const":1000}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## not_at_least_keeps_the_absent
+NOT bytes_in:>=1000
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"at":[0,19],"input":{"at":[0,19],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,19],"not":{"settle":{"as":"number","at":[4,19],"elements":"any","missing":false,"op":"ge","test":{"field":"bytes_in"},"values":[{"const":1000}]}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## less_than_a_number
+bytes_in < 1000
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,15],"input":{"at":[0,15],"input":{"at":[0,15],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"as":"number","at":[0,15],"elements":"any","missing":false,"op":"lt","test":{"field":"bytes_in"},"values":[{"const":1000}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## not_less_keeps_the_absent
+NOT bytes_in:<1000
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"at":[0,18],"input":{"at":[0,18],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,18],"not":{"settle":{"as":"number","at":[4,18],"elements":"any","missing":false,"op":"lt","test":{"field":"bytes_in"},"values":[{"const":1000}]}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## at_most_than_a_number
+bytes_in <= 1000
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"at":[0,16],"input":{"at":[0,16],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"as":"number","at":[0,16],"elements":"any","missing":false,"op":"le","test":{"field":"bytes_in"},"values":[{"const":1000}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## not_at_most_keeps_the_absent
+NOT bytes_in:<=1000
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"at":[0,19],"input":{"at":[0,19],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,19],"not":{"settle":{"as":"number","at":[4,19],"elements":"any","missing":false,"op":"le","test":{"field":"bytes_in"},"values":[{"const":1000}]}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## a_range_includes_its_ends
+event_count:[1 TO 5]
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"at":[0,20],"input":{"at":[0,20],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"number","at":[0,20],"elements":"any","missing":false,"op":"ge","test":{"field":"event_count"},"values":[{"const":1}]},{"as":"number","at":[0,20],"elements":"any","missing":false,"op":"le","test":{"field":"event_count"},"values":[{"const":5}]}],"at":[0,20]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## braces_leave_the_ends_out
+event_count:{1 TO 5}
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"at":[0,20],"input":{"at":[0,20],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"number","at":[0,20],"elements":"any","missing":false,"op":"gt","test":{"field":"event_count"},"values":[{"const":1}]},{"as":"number","at":[0,20],"elements":"any","missing":false,"op":"lt","test":{"field":"event_count"},"values":[{"const":5}]}],"at":[0,20]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## a_range_with_no_end
+event_count:[3 TO *]
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"at":[0,20],"input":{"at":[0,20],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"as":"number","at":[0,20],"elements":"any","missing":false,"op":"ge","test":{"field":"event_count"},"values":[{"const":3}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## not_a_range_keeps_the_absent
+NOT event_count:[1 TO 5]
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"at":[0,24],"input":{"at":[0,24],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,24],"not":{"settle":{"all":[{"as":"number","at":[4,24],"elements":"any","missing":false,"op":"ge","test":{"field":"event_count"},"values":[{"const":1}]},{"as":"number","at":[4,24],"elements":"any","missing":false,"op":"le","test":{"field":"event_count"},"values":[{"const":5}]}],"at":[4,24]}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## an_address_range
+dest_ip:[192.168.10.0 TO 192.168.10.255]
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"at":[0,40],"input":{"at":[0,40],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"ip","at":[0,40],"elements":"any","missing":false,"op":"ge","test":{"field":"dest_ip"},"values":[{"const":"192.168.10.0","type":"ip"}]},{"as":"ip","at":[0,40],"elements":"any","missing":false,"op":"le","test":{"field":"dest_ip"},"values":[{"const":"192.168.10.255","type":"ip"}]}],"at":[0,40]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## a_cidr_block
+NOT dest_ip:[10.0.0.0/8]
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"at":[0,24],"input":{"at":[0,24],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,24],"not":{"settle":{"as":"ip","at":[4,24],"elements":"any","missing":false,"op":"cidr","test":{"field":"dest_ip"},"values":[{"const":"10.0.0.0/8"}]}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## a_range_of_instants
+time:[2026-11-01T00:00:00Z TO 2026-11-08T00:00:00Z]
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,51],"input":{"at":[0,51],"input":{"at":[0,51],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"time","at":[0,51],"elements":"any","missing":false,"op":"ge","test":{"field":"time"},"values":[{"const":"2026-11-01T00:00:00Z"}]},{"as":"time","at":[0,51],"elements":"any","missing":false,"op":"le","test":{"field":"time"},"values":[{"const":"2026-11-08T00:00:00Z"}]}],"at":[0,51]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## epoch_milliseconds_of_approx_log_time
+approxLogTime:[1767225601000 TO *]
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"at":[0,34],"input":{"at":[0,34],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"as":"time","at":[0,34],"elements":"any","missing":false,"op":"ge","test":{"field":"$time"},"values":[{"const":"2026-01-01T00:00:01Z","type":"time"}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## a_wildcard_matches_a_word_and_ignores_case
+product:"W*b"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,13],"input":{"at":[0,13],"input":{"at":[0,13],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,13],"case":"simple","elements":"any","missing":false,"op":"glob","test":{"all":true,"args":[{"field":"product"}],"call":"capture","case":"exact","dialect":"re2","lists":"each","pattern":"[A-Za-z0-9_-]+"},"values":[{"const":"W*b"}],"wildcards":"*?"}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## a_question_mark_is_one_character
+user:a?c
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,8],"input":{"at":[0,8],"input":{"at":[0,8],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,8],"case":"simple","elements":"any","missing":false,"op":"glob","test":{"all":true,"args":[{"field":"user"}],"call":"capture","case":"exact","dialect":"re2","lists":"each","pattern":"[A-Za-z0-9_-]+"},"values":[{"const":"a?c"}],"wildcards":"*?"}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## not_a_wildcard_keeps_the_absent
+NOT user:"adm*"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,15],"input":{"at":[0,15],"input":{"at":[0,15],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,15],"not":{"settle":{"at":[4,15],"case":"simple","elements":"any","missing":false,"op":"glob","test":{"all":true,"args":[{"field":"user"}],"call":"capture","case":"exact","dialect":"re2","lists":"each","pattern":"[A-Za-z0-9_-]+"},"values":[{"const":"adm*"}],"wildcards":"*?"}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## no_wildcard_inside_a_phrase
+product:"web appl*"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"at":[0,19],"input":{"at":[0,19],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,19],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"product"},"tokenizer":"exabeam","values":[{"const":"web appl*"}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## rgx_is_found_in_part_of_the_value
+user:RGX("[0-9]{7,15}")
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,23],"input":{"at":[0,23],"input":{"at":[0,23],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,23],"case":"exact","dialect":"re2","elements":"any","missing":false,"op":"regex","span":"part","test":{"field":"user"},"values":[{"const":"[0-9]{7,15}"}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## rgx_compares_case
+user:RGX("^SQK$")
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,17],"input":{"at":[0,17],"input":{"at":[0,17],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,17],"case":"exact","dialect":"re2","elements":"any","missing":false,"op":"regex","span":"part","test":{"field":"user"},"values":[{"const":"^SQK$"}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## rgxi_ignores_case
+user:RGXi("^sqk$")
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"at":[0,18],"input":{"at":[0,18],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,18],"case":"simple","dialect":"re2","elements":"any","missing":false,"op":"regex","span":"part","test":{"field":"user"},"values":[{"const":"^sqk$"}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## not_rgx_keeps_the_absent
+NOT user:RGX("^a")
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"at":[0,18],"input":{"at":[0,18],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,18],"not":{"settle":{"at":[4,18],"case":"exact","dialect":"re2","elements":"any","missing":false,"op":"regex","span":"part","test":{"field":"user"},"values":[{"const":"^a"}]}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## wld_compares_case
+vendor:WLD("MiCrO*")
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"at":[0,20],"input":{"at":[0,20],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,20],"id":"exabeam:wld_anchor","open":[{"at":[0,20],"case":"exact","elements":"any","missing":false,"op":"glob","test":{"field":"vendor"},"values":[{"const":"MiCrO*"}],"wildcards":"*?"},{"at":[0,20],"case":"exact","elements":"any","missing":false,"op":"glob","test":{"field":"vendor"},"values":[{"const":"*MiCrO*"}],"wildcards":"*?"}],"reason":"No page says whether WLD matches the whole value or a part of it."}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## wldi_ignores_case
+vendor:WLDi("MiCrO*")
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,21],"input":{"at":[0,21],"input":{"at":[0,21],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,21],"id":"exabeam:wld_anchor","open":[{"at":[0,21],"case":"simple","elements":"any","missing":false,"op":"glob","test":{"field":"vendor"},"values":[{"const":"MiCrO*"}],"wildcards":"*?"},{"at":[0,21],"case":"simple","elements":"any","missing":false,"op":"glob","test":{"field":"vendor"},"values":[{"const":"*MiCrO*"}],"wildcards":"*?"}],"reason":"No page says whether WLD matches the whole value or a part of it."}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## wld_of_a_path_with_backslashes
+process_path:WLDi("*\\temp\\*")
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,31],"input":{"at":[0,31],"input":{"at":[0,31],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,31],"case":"simple","elements":"any","missing":false,"op":"glob","test":{"field":"process_path"},"values":[{"const":"*\\\\temp\\\\*"}],"wildcards":"*?"}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## wld_as_a_part_match
+vendor:WLDi("micro*")
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,21],"input":{"at":[0,21],"input":{"at":[0,21],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,21],"id":"exabeam:wld_anchor","open":[{"at":[0,21],"case":"simple","elements":"any","missing":false,"op":"glob","test":{"field":"vendor"},"values":[{"const":"micro*"}],"wildcards":"*?"},{"at":[0,21],"case":"simple","elements":"any","missing":false,"op":"glob","test":{"field":"vendor"},"values":[{"const":"*micro*"}],"wildcards":"*?"}],"reason":"No page says whether WLD matches the whole value or a part of it."}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## free_text_searches_every_value
+web
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,3],"input":{"at":[0,3],"input":{"at":[0,3],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,3],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"args":[{"row":"values"},{"const":" "}],"call":"join"},"tokenizer":{"id":"exabeam:text_underscore","open":["exabeam_text","exabeam_text_underscore"],"reason":"Free text is cut at special characters; no page says whether `_` is one there, as it is not in a field."},"values":[{"const":"web"}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam_text":"[A-Za-z0-9]+","exabeam_text_underscore":"[A-Za-z0-9_]+"}}
+
+## adjacent_free_text_is_and
+web application
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,15],"input":{"at":[0,15],"input":{"at":[0,15],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[0,3],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"args":[{"row":"values"},{"const":" "}],"call":"join"},"tokenizer":{"id":"exabeam:text_underscore","open":["exabeam_text","exabeam_text_underscore"],"reason":"Free text is cut at special characters; no page says whether `_` is one there, as it is not in a field."},"values":[{"const":"web"}]},{"at":[4,15],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"args":[{"row":"values"},{"const":" "}],"call":"join"},"tokenizer":{"id":"exabeam:text_underscore","open":["exabeam_text","exabeam_text_underscore"],"reason":"Free text is cut at special characters; no page says whether `_` is one there, as it is not in a field."},"values":[{"const":"application"}]}],"at":[0,15]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam_text":"[A-Za-z0-9]+","exabeam_text_underscore":"[A-Za-z0-9_]+"}}
+
+## free_text_in_quotes_is_its_words
+"application web"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,17],"input":{"at":[0,17],"input":{"at":[0,17],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,17],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"args":[{"row":"values"},{"const":" "}],"call":"join"},"tokenizer":{"id":"exabeam:text_underscore","open":["exabeam_text","exabeam_text_underscore"],"reason":"Free text is cut at special characters; no page says whether `_` is one there, as it is not in a field."},"values":[{"const":"application web"}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam_text":"[A-Za-z0-9]+","exabeam_text_underscore":"[A-Za-z0-9_]+"}}
+
+## not_free_text
+NOT web
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,7],"input":{"at":[0,7],"input":{"at":[0,7],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"not":{"settle":{"at":[4,7],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"args":[{"row":"values"},{"const":" "}],"call":"join"},"tokenizer":{"id":"exabeam:text_underscore","open":["exabeam_text","exabeam_text_underscore"],"reason":"Free text is cut at special characters; no page says whether `_` is one there, as it is not in a field."},"values":[{"const":"web"}]}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam_text":"[A-Za-z0-9]+","exabeam_text_underscore":"[A-Za-z0-9_]+"}}
+
+## a_free_keyword_in_backticks_compares_case
+"`Web Application`"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"at":[0,19],"input":{"at":[0,19],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,19],"case":"exact","elements":"any","missing":false,"op":"contains","test":{"row":"values"},"values":[{"const":"Web Application"}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## a_free_wildcard_matches_a_word
+We*
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,3],"input":{"at":[0,3],"input":{"at":[0,3],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,3],"case":"simple","elements":"any","missing":false,"op":"glob","test":{"all":true,"args":[{"row":"values"}],"call":"capture","case":"exact","dialect":"re2","lists":"each","pattern":"[A-Za-z0-9_-]+"},"values":[{"const":"We*"}],"wildcards":"*?"}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## a_free_rgx
+RGX("^adm")
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,11],"input":{"at":[0,11],"input":{"at":[0,11],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,11],"case":"exact","dialect":"re2","elements":"any","missing":false,"op":"regex","span":"part","test":{"row":"values"},"values":[{"const":"^adm"}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## and_binds_tighter_than_or
+user:"a" OR product:"b" AND vendor:"c"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,38],"input":{"at":[0,38],"input":{"at":[0,38],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"any":[{"at":[0,8],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"user"},"tokenizer":"exabeam","values":[{"const":"a"}]},{"all":[{"at":[12,23],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"product"},"tokenizer":"exabeam","values":[{"const":"b"}]},{"at":[28,38],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"vendor"},"tokenizer":"exabeam","values":[{"const":"c"}]}],"at":[12,38]}],"at":[0,38]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## parentheses
+(user:"a" OR product:"b") AND vendor:"c"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"at":[0,40],"input":{"at":[0,40],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"all":[{"any":[{"at":[1,9],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"user"},"tokenizer":"exabeam","values":[{"const":"a"}]},{"at":[13,24],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"product"},"tokenizer":"exabeam","values":[{"const":"b"}]}],"at":[1,24]},{"at":[30,40],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"vendor"},"tokenizer":"exabeam","values":[{"const":"c"}]}],"at":[0,40]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## terms_side_by_side_as_and
+user:"a" vendor:"c"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"at":[0,19],"input":{"at":[0,19],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,19],"id":"exabeam:adjacent","open":[{"all":[{"at":[0,8],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"user"},"tokenizer":"exabeam","values":[{"const":"a"}]},{"at":[9,19],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"vendor"},"tokenizer":"exabeam","values":[{"const":"c"}]}],"at":[0,19]},{"any":[{"at":[0,8],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"user"},"tokenizer":"exabeam","values":[{"const":"a"}]},{"at":[9,19],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"vendor"},"tokenizer":"exabeam","values":[{"const":"c"}]}],"at":[0,19]}],"reason":"Two terms side by side are documented as AND between free text only; elsewhere no page says AND or OR."}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## terms_side_by_side_as_or
+user:"a" vendor:"c"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"at":[0,19],"input":{"at":[0,19],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,19],"id":"exabeam:adjacent","open":[{"all":[{"at":[0,8],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"user"},"tokenizer":"exabeam","values":[{"const":"a"}]},{"at":[9,19],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"vendor"},"tokenizer":"exabeam","values":[{"const":"c"}]}],"at":[0,19]},{"any":[{"at":[0,8],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"user"},"tokenizer":"exabeam","values":[{"const":"a"}]},{"at":[9,19],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"vendor"},"tokenizer":"exabeam","values":[{"const":"c"}]}],"at":[0,19]}],"reason":"Two terms side by side are documented as AND between free text only; elsewhere no page says AND or OR."}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## a_context_table_matches_the_whole_value_and_ignores_case
+user IN "Privileged Accounts"
+{"alert":null,"bounds":[{"max":{"from":"engine","value":100000},"name":"exabeam:context_rows","reason":"A context table of more rows cannot be used."}],"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"at":[0,29],"from":"engine","input":{"at":[0,29],"input":{"at":[0,29],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,29],"missing":false,"op":"gt","test":{"at":[0,29],"column":"n","params":[["v",{"field":"user"}]],"scalar":{"aggs":[{"agg":"count","at":[0,29],"name":"n"}],"at":[0,29],"input":{"at":[0,29],"input":{"at":[0,29],"columns":["key"],"name":"Privileged Accounts","node":"reference"},"node":"filter","where":{"at":[0,29],"case":"simple","missing":false,"op":"eq","test":{"field":"key"},"values":[{"param":"v"}]}},"keys":[],"node":"group","on_empty":"row"}},"values":[{"const":0}]}},"node":"filter","where":{"at":[0,29],"from":"engine","missing":false,"op":"gt","test":{"at":[0,29],"column":"n","scalar":{"aggs":[{"agg":"count","at":[0,29],"name":"n"}],"at":[0,29],"input":{"at":[0,29],"columns":["key"],"name":"Privileged Accounts","node":"reference"},"keys":[],"node":"group","on_empty":"row"}},"values":[{"const":0}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## not_in_a_context_table_keeps_the_absent
+NOT user IN "Privileged Accounts"
+{"alert":null,"bounds":[{"max":{"from":"engine","value":100000},"name":"exabeam:context_rows","reason":"A context table of more rows cannot be used."}],"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,33],"input":{"at":[0,33],"from":"engine","input":{"at":[0,33],"input":{"at":[0,33],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,33],"not":{"settle":{"at":[4,33],"missing":false,"op":"gt","test":{"at":[4,33],"column":"n","params":[["v",{"field":"user"}]],"scalar":{"aggs":[{"agg":"count","at":[4,33],"name":"n"}],"at":[4,33],"input":{"at":[4,33],"input":{"at":[4,33],"columns":["key"],"name":"Privileged Accounts","node":"reference"},"node":"filter","where":{"at":[4,33],"case":"simple","missing":false,"op":"eq","test":{"field":"key"},"values":[{"param":"v"}]}},"keys":[],"node":"group","on_empty":"row"}},"values":[{"const":0}]}}}},"node":"filter","where":{"at":[0,33],"from":"engine","missing":false,"op":"gt","test":{"at":[0,33],"column":"n","scalar":{"aggs":[{"agg":"count","at":[0,33],"name":"n"}],"at":[0,33],"input":{"at":[0,33],"columns":["key"],"name":"Privileged Accounts","node":"reference"},"keys":[],"node":"group","on_empty":"row"}},"values":[{"const":0}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## a_column_of_a_context_table
+src_host IN "Jump Hosts"."Hostname"
+{"alert":null,"bounds":[{"max":{"from":"engine","value":100000},"name":"exabeam:context_rows","reason":"A context table of more rows cannot be used."}],"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"at":[0,35],"from":"engine","input":{"at":[0,35],"input":{"at":[0,35],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,35],"missing":false,"op":"gt","test":{"at":[0,35],"column":"n","params":[["v",{"field":"src_host"}]],"scalar":{"aggs":[{"agg":"count","at":[0,35],"name":"n"}],"at":[0,35],"input":{"at":[0,35],"input":{"at":[0,35],"columns":["Hostname"],"name":"Jump Hosts","node":"reference"},"node":"filter","where":{"at":[0,35],"case":"simple","missing":false,"op":"eq","test":{"field":"Hostname"},"values":[{"param":"v"}]}},"keys":[],"node":"group","on_empty":"row"}},"values":[{"const":0}]}},"node":"filter","where":{"at":[0,35],"from":"engine","missing":false,"op":"gt","test":{"at":[0,35],"column":"n","scalar":{"aggs":[{"agg":"count","at":[0,35],"name":"n"}],"at":[0,35],"input":{"at":[0,35],"columns":["Hostname"],"name":"Jump Hosts","node":"reference"},"keys":[],"node":"group","on_empty":"row"}},"values":[{"const":0}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## an_empty_context_table_gives_nothing
+NOT user IN "Privileged Accounts"
+{"alert":null,"bounds":[{"max":{"from":"engine","value":100000},"name":"exabeam:context_rows","reason":"A context table of more rows cannot be used."}],"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,33],"input":{"at":[0,33],"from":"engine","input":{"at":[0,33],"input":{"at":[0,33],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,33],"not":{"settle":{"at":[4,33],"missing":false,"op":"gt","test":{"at":[4,33],"column":"n","params":[["v",{"field":"user"}]],"scalar":{"aggs":[{"agg":"count","at":[4,33],"name":"n"}],"at":[4,33],"input":{"at":[4,33],"input":{"at":[4,33],"columns":["key"],"name":"Privileged Accounts","node":"reference"},"node":"filter","where":{"at":[4,33],"case":"simple","missing":false,"op":"eq","test":{"field":"key"},"values":[{"param":"v"}]}},"keys":[],"node":"group","on_empty":"row"}},"values":[{"const":0}]}}}},"node":"filter","where":{"at":[0,33],"from":"engine","missing":false,"op":"gt","test":{"at":[0,33],"column":"n","scalar":{"aggs":[{"agg":"count","at":[0,33],"name":"n"}],"at":[0,33],"input":{"at":[0,33],"columns":["key"],"name":"Privileged Accounts","node":"reference"},"keys":[],"node":"group","on_empty":"row"}},"values":[{"const":0}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## select_names_its_columns
+SELECT user AS account WHERE outcome:"success"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,46],"input":{"at":[0,22],"input":{"at":[23,46],"input":{"at":[0,46],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[29,46],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"outcome"},"tokenizer":"exabeam","values":[{"const":"success"}]}},"keep":[],"node":"map","set":[["account",{"field":"user"}]]},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## select_star_keeps_every_column
+SELECT *, user AS account WHERE outcome:"success"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,49],"input":{"at":[0,25],"input":{"at":[26,49],"input":{"at":[0,49],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[32,49],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"outcome"},"tokenizer":"exabeam","values":[{"const":"success"}]}},"node":"map","set":[["account",{"field":"user"}]]},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## count_of_rows_and_of_values
+SELECT user, COUNT(*) AS n, COUNT(bytes_in) AS m GROUP-BY user
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,62],"input":{"at":[0,48],"input":{"aggs":[{"agg":"count","at":[0,48],"name":"n"},{"agg":"count","at":[0,48],"name":"m","of":{"field":"bytes_in"}}],"at":[49,62],"input":{"at":[0,62],"clock":"time","name":"events","node":"source"},"keys":[["user",{"id":"exabeam:group_case","open":[{"field":"user"},{"args":[{"field":"user"}],"call":"lower","case":"simple"}],"reason":"No page says whether GROUP-BY and DISTINCT put values that differ in case together."}]],"list_key":"whole","missing_key":{"id":"exabeam:group_missing","open":["same","drop"],"reason":"No page says whether events without the key form a group."},"node":"group"},"keep":["user","n","m"],"node":"map","set":[]},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## sum_min_max_avg
+SELECT user, SUM(bytes_in) AS s, MIN(bytes_in) AS lo, MAX(bytes_in) AS hi, AVG(bytes_in) AS a GROUP-BY user
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,107],"input":{"at":[0,93],"input":{"aggs":[{"agg":"sum","at":[0,93],"name":"s","of":{"field":"bytes_in"}},{"agg":"min","at":[0,93],"name":"lo","of":{"field":"bytes_in"}},{"agg":"max","at":[0,93],"name":"hi","of":{"field":"bytes_in"}},{"agg":"avg","at":[0,93],"name":"a","of":{"field":"bytes_in"}}],"at":[94,107],"input":{"at":[0,107],"clock":"time","name":"events","node":"source"},"keys":[["user",{"id":"exabeam:group_case","open":[{"field":"user"},{"args":[{"field":"user"}],"call":"lower","case":"simple"}],"reason":"No page says whether GROUP-BY and DISTINCT put values that differ in case together."}]],"list_key":"whole","missing_key":{"id":"exabeam:group_missing","open":["same","drop"],"reason":"No page says whether events without the key form a group."},"node":"group"},"keep":["user","s","lo","hi","a"],"node":"map","set":[]},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## an_unnamed_aggregate
+SELECT COUNT(*) WHERE outcome:"fail"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"aggs":[{"agg":"count","at":[0,15],"name":"f0_"}],"at":[0,15],"input":{"at":[16,36],"input":{"at":[0,36],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[22,36],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"outcome"},"tokenizer":"exabeam","values":[{"const":"fail"}]}},"keys":[],"node":"group","on_empty":{"id":"exabeam:empty_aggregate","open":["row","none"],"reason":"No page says whether an aggregation of no events gives a row."}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## distinct
+SELECT DISTINCT user
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"aggs":[],"at":[0,20],"input":{"at":[0,20],"clock":"time","name":"events","node":"source"},"keys":[["user",{"id":"exabeam:group_case","open":[{"field":"user"},{"args":[{"field":"user"}],"call":"lower","case":"simple"}],"reason":"No page says whether GROUP-BY and DISTINCT put values that differ in case together."}]],"list_key":"whole","missing_key":{"id":"exabeam:group_missing","open":["same","drop"],"reason":"No page says whether events without the key form a group."},"node":"group"},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## order_descending_then_limit
+SELECT user, COUNT(*) AS n GROUP-BY user ORDER-BY n DESC LIMIT 1
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[57,64],"input":{"at":[0,26],"input":{"aggs":[{"agg":"count","at":[0,26],"name":"n"}],"at":[27,40],"input":{"at":[0,64],"clock":"time","name":"events","node":"source"},"keys":[["user",{"id":"exabeam:group_case","open":[{"field":"user"},{"args":[{"field":"user"}],"call":"lower","case":"simple"}],"reason":"No page says whether GROUP-BY and DISTINCT put values that differ in case together."}]],"list_key":"whole","missing_key":{"id":"exabeam:group_missing","open":["same","drop"],"reason":"No page says whether events without the key form a group."},"node":"group"},"keep":["user","n"],"node":"map","set":[]},"n":1,"node":"keep","order":[{"by":{"at":[41,56],"field":"n"},"dir":"desc","missing":{"id":"exabeam:order_nulls","open":["last","first"],"reason":"No page says where ORDER-BY puts rows without the value."}}],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## order_ascending_then_limit
+SELECT user, COUNT(*) AS n GROUP-BY user ORDER-BY n ASC LIMIT 1
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[56,63],"input":{"at":[0,26],"input":{"aggs":[{"agg":"count","at":[0,26],"name":"n"}],"at":[27,40],"input":{"at":[0,63],"clock":"time","name":"events","node":"source"},"keys":[["user",{"id":"exabeam:group_case","open":[{"field":"user"},{"args":[{"field":"user"}],"call":"lower","case":"simple"}],"reason":"No page says whether GROUP-BY and DISTINCT put values that differ in case together."}]],"list_key":"whole","missing_key":{"id":"exabeam:group_missing","open":["same","drop"],"reason":"No page says whether events without the key form a group."},"node":"group"},"keep":["user","n"],"node":"map","set":[]},"n":1,"node":"keep","order":[{"by":{"at":[41,55],"field":"n"},"dir":"asc","missing":{"id":"exabeam:order_nulls","open":["last","first"],"reason":"No page says where ORDER-BY puts rows without the value."}}],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## order_by_a_column_not_shown
+SELECT user ORDER-BY bytes_in DESC LIMIT 1
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[35,42],"input":{"at":[0,11],"input":{"at":[0,42],"clock":"time","name":"events","node":"source"},"keep":["user"],"node":"map","set":[["$s0",{"field":"bytes_in"}]]},"n":1,"node":"keep","order":[{"by":{"at":[12,34],"field":"$s0"},"dir":"desc","missing":{"id":"exabeam:order_nulls","open":["last","first"],"reason":"No page says where ORDER-BY puts rows without the value."}}],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## a_sum_ordered_and_filtered_after_a_pipe
+SELECT user, SUM(bytes_in) AS sent GROUP-BY user | sent > 50
+{"alert":null,"bounds":[{"max":{"from":"engine","value":7},"name":"exabeam:pipe_days","reason":"A search with a pipe reads at most 7 days."}],"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,60],"input":{"at":[51,60],"input":{"at":[0,34],"input":{"aggs":[{"agg":"sum","at":[0,34],"name":"sent","of":{"field":"bytes_in"}}],"at":[35,48],"input":{"at":[0,60],"clock":"time","name":"events","node":"source"},"keys":[["user",{"id":"exabeam:group_case","open":[{"field":"user"},{"args":[{"field":"user"}],"call":"lower","case":"simple"}],"reason":"No page says whether GROUP-BY and DISTINCT put values that differ in case together."}]],"list_key":"whole","missing_key":{"id":"exabeam:group_missing","open":["same","drop"],"reason":"No page says whether events without the key form a group."},"node":"group"},"keep":["user","sent"],"node":"map","set":[]},"node":"filter","where":{"as":"number","at":[51,60],"elements":"any","missing":false,"op":"gt","test":{"field":"sent"},"values":[{"const":50}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## from_the_name_just_given
+outcome:"success" AS ok | SELECT user FROM ok
+{"alert":null,"bounds":[{"max":{"from":"engine","value":7},"name":"exabeam:pipe_days","reason":"A search with a pipe reads at most 7 days."}],"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,45],"input":{"at":[26,37],"input":{"at":[0,17],"input":{"at":[0,45],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,17],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"outcome"},"tokenizer":"exabeam","values":[{"const":"success"}]}},"keep":["user"],"node":"map","set":[]},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## foreach_runs_the_sub_query_for_each_value
+kind:"login" | FOREACH dest_host [ SELECT src_host, dest_ip WHERE src_host: @dest_host AND kind:"net" ]
+{"alert":null,"bounds":[{"max":{"from":"engine","value":7},"name":"exabeam:pipe_days","reason":"A search with a pipe reads at most 7 days."}],"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,103],"input":{"at":[15,103],"input":{"aggs":[],"at":[15,103],"input":{"at":[0,12],"input":{"at":[0,103],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,12],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"kind"},"tokenizer":"exabeam","values":[{"const":"login"}]}},"keys":[["$each",{"field":"dest_host"}]],"list_key":"each","missing_key":"drop","node":"group"},"kind":"inner","max":{"from":"engine","value":100000},"node":"apply","params":[["v",{"field":"$each"}]],"past":"cut","plan":{"at":[35,59],"input":{"at":[60,101],"input":{"at":[15,103],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[66,86],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"src_host"},"tokenizer":"exabeam","values":[{"param":"v"}]},{"at":[91,101],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"kind"},"tokenizer":"exabeam","values":[{"const":"net"}]}],"at":[66,101]}},"keep":["src_host","dest_ip"],"node":"map","set":[]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## foreach_limit_over_the_whole_result
+kind:"login" | FOREACH dest_host [ SELECT src_host, dest_ip WHERE src_host: @dest_host AND kind:"net" ] LIMIT 1
+{"alert":null,"bounds":[{"max":{"from":"engine","value":7},"name":"exabeam:pipe_days","reason":"A search with a pipe reads at most 7 days."}],"language":"exabeam","mir":"1.0","plans":{"main":{"at":[104,111],"input":{"at":[15,111],"input":{"aggs":[],"at":[15,111],"input":{"at":[0,12],"input":{"at":[0,111],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,12],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"kind"},"tokenizer":"exabeam","values":[{"const":"login"}]}},"keys":[["$each",{"field":"dest_host"}]],"list_key":"each","missing_key":"drop","node":"group"},"kind":"inner","max":{"from":"engine","value":100000},"node":"apply","params":[["v",{"field":"$each"}]],"past":"cut","plan":{"at":[35,59],"input":{"at":[60,101],"input":{"at":[15,111],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[66,86],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"src_host"},"tokenizer":"exabeam","values":[{"param":"v"}]},{"at":[91,101],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"kind"},"tokenizer":"exabeam","values":[{"const":"net"}]}],"at":[66,101]}},"keep":["src_host","dest_ip"],"node":"map","set":[]}},"missing_key":"same","n":1,"node":"keep","order":[],"past":"cut","per":[{"id":"exabeam:foreach_limit","open":[{"const":"all"},{"field":"$each"}],"reason":"No page says whether the LIMIT after FOREACH counts for each value or for the whole result."}],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## extract_the_capture_group
+SELECT process_command_line AS c, RGX_EXTRACT(process_command_line, "-enc\s+(\S+)") AS e
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,88],"input":{"at":[0,88],"input":{"at":[0,88],"input":{"at":[0,88],"clock":"time","name":"events","node":"source"},"node":"map","set":[["e",{"at":[0,88],"id":"exabeam:extract_group","open":[{"args":[{"field":"process_command_line"}],"call":"capture","case":"exact","dialect":"re2","group":0,"pattern":"-enc\\s+(\\S+)"},{"args":[{"field":"process_command_line"}],"call":"capture","case":"exact","dialect":"re2","group":1,"pattern":"-enc\\s+(\\S+)"}],"reason":"No page says whether RGX_EXTRACT takes the whole match or the capture group."}]]},"keep":["e"],"node":"map","set":[["c",{"field":"process_command_line"}]]},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## an_extracted_column_is_read_by_where
+SELECT process_command_line AS c, RGX_EXTRACT(process_command_line, "-enc\s+(\S+)") AS e WHERE NOT e=NULL
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,105],"input":{"at":[0,88],"input":{"at":[89,105],"input":{"at":[0,88],"input":{"at":[0,105],"clock":"time","name":"events","node":"source"},"node":"map","set":[["e",{"at":[0,88],"id":"exabeam:extract_group","open":[{"args":[{"field":"process_command_line"}],"call":"capture","case":"exact","dialect":"re2","group":0,"pattern":"-enc\\s+(\\S+)"},{"args":[{"field":"process_command_line"}],"call":"capture","case":"exact","dialect":"re2","group":1,"pattern":"-enc\\s+(\\S+)"}],"reason":"No page says whether RGX_EXTRACT takes the whole match or the capture group."}]]},"node":"filter","where":{"at":[95,105],"not":{"settle":{"at":[99,105],"not":{"present":{"field":"e"}}}}}},"keep":["e"],"node":"map","set":[["c",{"field":"process_command_line"}]]},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## a_rule_is_a_filter
+vendor:"Microsoft" AND event_code:("1102", "104")
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,49],"input":{"at":[0,49],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[0,18],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"vendor"},"tokenizer":"exabeam","values":[{"const":"Microsoft"}]},{"at":[23,49],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"event_code"},"tokenizer":"exabeam","values":[{"const":"1102"},{"const":"104"}]}],"at":[0,49]}}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## not_wld_keeps_the_absent
+NOT vendor:WLD("Mi*")
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,21],"input":{"at":[0,21],"input":{"at":[0,21],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,21],"not":{"settle":{"at":[4,21],"id":"exabeam:wld_anchor","open":[{"at":[4,21],"case":"exact","elements":"any","missing":false,"op":"glob","test":{"field":"vendor"},"values":[{"const":"Mi*"}],"wildcards":"*?"},{"at":[4,21],"case":"exact","elements":"any","missing":false,"op":"glob","test":{"field":"vendor"},"values":[{"const":"*Mi*"}],"wildcards":"*?"}],"reason":"No page says whether WLD matches the whole value or a part of it."}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## not_wldi_keeps_the_absent
+NOT vendor:WLDi("mi*")
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,22],"input":{"at":[0,22],"input":{"at":[0,22],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,22],"not":{"settle":{"at":[4,22],"id":"exabeam:wld_anchor","open":[{"at":[4,22],"case":"simple","elements":"any","missing":false,"op":"glob","test":{"field":"vendor"},"values":[{"const":"mi*"}],"wildcards":"*?"},{"at":[4,22],"case":"simple","elements":"any","missing":false,"op":"glob","test":{"field":"vendor"},"values":[{"const":"*mi*"}],"wildcards":"*?"}],"reason":"No page says whether WLD matches the whole value or a part of it."}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## not_rgxi_keeps_the_absent
+NOT vendor:RGXi("^mi")
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,22],"input":{"at":[0,22],"input":{"at":[0,22],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,22],"not":{"settle":{"at":[4,22],"case":"simple","dialect":"re2","elements":"any","missing":false,"op":"regex","span":"part","test":{"field":"vendor"},"values":[{"const":"^mi"}]}}}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## some_element_of_a_list_matches
+user:"joe"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,10],"input":{"at":[0,10],"input":{"at":[0,10],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"user"},"tokenizer":"exabeam","values":[{"const":"joe"}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## an_unquoted_number_on_a_text_field_0
+c_code:007
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,10],"input":{"at":[0,10],"input":{"at":[0,10],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"id":"exabeam:unquoted_number","open":[{"at":[0,10],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"c_code"},"tokenizer":"exabeam","values":[{"const":"007"}]},{"as":"number","at":[0,10],"elements":"any","missing":false,"op":"eq","test":{"field":"c_code"},"values":[{"const":7}]}],"reason":"The field is text, or its type is not known: an unquoted number may match its words or its value."}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## an_unquoted_number_on_a_text_field_1
+c_code:007
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,10],"input":{"at":[0,10],"input":{"at":[0,10],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"id":"exabeam:unquoted_number","open":[{"at":[0,10],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"c_code"},"tokenizer":"exabeam","values":[{"const":"007"}]},{"as":"number","at":[0,10],"elements":"any","missing":false,"op":"eq","test":{"field":"c_code"},"values":[{"const":7}]}],"reason":"The field is text, or its type is not known: an unquoted number may match its words or its value."}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## an_unquoted_word_0
+c_name:admin
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,12],"input":{"at":[0,12],"input":{"at":[0,12],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,12],"id":"exabeam:unquoted_word","open":[{"at":[0,12],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"c_name"},"tokenizer":"exabeam","values":[{"const":"admin"}]},{"at":[0,12],"case":"exact","elements":"any","missing":false,"op":"eq","test":{"field":"c_name"},"values":[{"const":"admin"}]}],"reason":"Exabeam documents string values in quotes. A bare one may be a word match or the whole value."}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## an_unquoted_word_1
+c_name:admin
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,12],"input":{"at":[0,12],"input":{"at":[0,12],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,12],"id":"exabeam:unquoted_word","open":[{"at":[0,12],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"c_name"},"tokenizer":"exabeam","values":[{"const":"admin"}]},{"at":[0,12],"case":"exact","elements":"any","missing":false,"op":"eq","test":{"field":"c_name"},"values":[{"const":"admin"}]}],"reason":"Exabeam documents string values in quotes. A bare one may be a word match or the whole value."}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## underscore_in_free_text_0
+app
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,3],"input":{"at":[0,3],"input":{"at":[0,3],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,3],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"args":[{"row":"values"},{"const":" "}],"call":"join"},"tokenizer":{"id":"exabeam:text_underscore","open":["exabeam_text","exabeam_text_underscore"],"reason":"Free text is cut at special characters; no page says whether `_` is one there, as it is not in a field."},"values":[{"const":"app"}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam_text":"[A-Za-z0-9]+","exabeam_text_underscore":"[A-Za-z0-9_]+"}}
+
+## underscore_in_free_text_1
+app
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,3],"input":{"at":[0,3],"input":{"at":[0,3],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,3],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"args":[{"row":"values"},{"const":" "}],"call":"join"},"tokenizer":{"id":"exabeam:text_underscore","open":["exabeam_text","exabeam_text_underscore"],"reason":"Free text is cut at special characters; no page says whether `_` is one there, as it is not in a field."},"values":[{"const":"app"}]}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam_text":"[A-Za-z0-9]+","exabeam_text_underscore":"[A-Za-z0-9_]+"}}
+
+## a_value_between_slashes_0
+c_path:"/tmp/"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,14],"input":{"at":[0,14],"input":{"at":[0,14],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,14],"id":"exabeam:slash_value","open":[{"at":[0,14],"case":"simple","dialect":"re2","elements":"any","missing":false,"op":"regex","span":"part","test":{"field":"c_path"},"values":[{"const":"tmp"}]},{"at":[0,14],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"c_path"},"tokenizer":"exabeam","values":[{"const":"/tmp/"}]}],"reason":"A value between slashes may be a regular expression or a literal path: the guide has both."}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## a_value_between_slashes_1
+c_path:"/tmp/"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,14],"input":{"at":[0,14],"input":{"at":[0,14],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,14],"id":"exabeam:slash_value","open":[{"at":[0,14],"case":"simple","dialect":"re2","elements":"any","missing":false,"op":"regex","span":"part","test":{"field":"c_path"},"values":[{"const":"tmp"}]},{"at":[0,14],"case":"simple","elements":"any","missing":false,"op":"word","part":"all_words","test":{"field":"c_path"},"tokenizer":"exabeam","values":[{"const":"/tmp/"}]}],"reason":"A value between slashes may be a regular expression or a literal path: the guide has both."}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1","tokenizers":{"exabeam":"[A-Za-z0-9_-]+"}}
+
+## a_wildcard_among_separators_0
+c_file:"*.exe"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,14],"input":{"at":[0,14],"input":{"at":[0,14],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,14],"id":"exabeam:wildcard_across","open":[{"at":[0,14],"case":"simple","elements":"any","missing":false,"op":"glob","test":{"all":true,"args":[{"field":"c_file"}],"call":"capture","case":"exact","dialect":"re2","lists":"each","pattern":"[A-Za-z0-9_-]+"},"values":[{"const":"*.exe"}],"wildcards":"*?"},{"at":[0,14],"case":"simple","elements":"any","missing":false,"op":"glob","test":{"field":"c_file"},"values":[{"const":"*.exe"}],"wildcards":"*?"}],"reason":"A wildcard matches a token; no page says what one does in a value that has separators."}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}
+
+## a_wildcard_among_separators_1
+c_file:"*.exe"
+{"alert":null,"language":"exabeam","mir":"1.0","plans":{"main":{"at":[0,14],"input":{"at":[0,14],"input":{"at":[0,14],"clock":"time","name":"events","node":"source"},"node":"filter","where":{"at":[0,14],"id":"exabeam:wildcard_across","open":[{"at":[0,14],"case":"simple","elements":"any","missing":false,"op":"glob","test":{"all":true,"args":[{"field":"c_file"}],"call":"capture","case":"exact","dialect":"re2","lists":"each","pattern":"[A-Za-z0-9_-]+"},"values":[{"const":"*.exe"}],"wildcards":"*?"},{"at":[0,14],"case":"simple","elements":"any","missing":false,"op":"glob","test":{"field":"c_file"},"values":[{"const":"*.exe"}],"wildcards":"*?"}],"reason":"A wildcard matches a token; no page says what one does in a value that has separators."}},"n":{"from":"default","value":3000},"node":"keep","order":[],"past":"cut","per":[],"ties":"pick"}},"profile":"exabeam/1"}

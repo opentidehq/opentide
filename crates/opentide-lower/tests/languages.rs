@@ -63,6 +63,7 @@ mod exabeam {
 
     use opentide_exabeam::Profile as Runs;
     use opentide_lower::exabeam::{lower, profile};
+    use opentide_lower::session::Refused;
 
     use crate::common::{cases as run, census as held, corpus as read, root};
 
@@ -84,6 +85,86 @@ mod exabeam {
                 _ => None,
             });
         held(profile().unwrap(), catalogue, &[]);
+    }
+
+    /// The names of the boxes a module has.
+    fn boxes(query: &str, runs: Runs) -> Vec<String> {
+        let lowered = lower(query, runs).unwrap();
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let written = lowered.module.write();
+        written
+            .split("\"box\":\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next().map(str::to_owned))
+            .collect()
+    }
+
+    #[test]
+    fn a_text_that_is_no_query_is_refused() {
+        assert!(matches!(lower("  ", Runs::Rule), Err(Refused::Empty)));
+        for broken in ["/user:\"a\"", "user:(", "a AND", "user:\"a"] {
+            assert!(
+                matches!(lower(broken, Runs::Search), Err(Refused::Syntax(..))),
+                "{broken}"
+            );
+        }
+        // An empty search returns every event.
+        assert_eq!(boxes("", Runs::Search), Vec::<String>::new());
+    }
+
+    #[test]
+    fn what_is_not_read_is_a_box() {
+        for (query, runs, name) in [
+            ("user:\"a\" | user:\"b\"", Runs::Rule, "advanced search"),
+            ("SELECT user LIMIT 1", Runs::Rule, "advanced search"),
+            ("user != \"a\"", Runs::Search, "!="),
+            ("user: @dest_host", Runs::Search, "@"),
+            ("SELECT user, COUNT(*) AS n", Runs::Search, "GROUP-BY"),
+            ("SELECT user FROM nowhere", Runs::Search, "FROM"),
+            ("FOREACH user [ SELECT user ]", Runs::Search, "FOREACH"),
+            ("time:\"2026-01-01T00:00:00Z\"", Runs::Search, "time value"),
+            ("dest_ip:[fe80::/10]", Runs::Search, "CIDR"),
+            ("user:RGX(\"(?=a)\")", Runs::Search, "RGX"),
+            ("RGX_EXTRACT(user, \"a\")", Runs::Search, "RGX_EXTRACT"),
+        ] {
+            assert_eq!(boxes(query, runs), [name], "{query}");
+        }
+    }
+
+    #[test]
+    fn a_deep_or_long_query_neither_gives_up_nor_overflows() {
+        let nested = |open: &str, close: &str, deep: usize| {
+            format!("{}a:1{}", open.repeat(deep), close.repeat(deep))
+        };
+        let queries = [
+            nested("NOT ", "", 199),
+            nested("(b:1 OR ", ")", 199),
+            nested("(b:1 AND NOT (", "))", 90),
+            vec!["a:1"; 5_000].join(" OR "),
+            vec!["a:1"; 2_000].join(" "),
+            vec!["a:1"; 400].join(" | "),
+            format!("a:({})", vec!["\"v\""; 5_000].join(",")),
+            format!(
+                "x | {}",
+                vec!["SELECT * WHERE a:1 LIMIT 5"; 100].join(" | ")
+            ),
+        ];
+        std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(move || {
+                for query in &queries {
+                    let lowered = lower(query, Runs::Search);
+                    let short: String = query.chars().take(40).collect();
+                    match lowered {
+                        Ok(lowered) => assert_eq!(lowered.gave_up, None, "{short}"),
+                        Err(Refused::Syntax(..)) => {}
+                        Err(refused) => panic!("{short}: {refused}"),
+                    }
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]
