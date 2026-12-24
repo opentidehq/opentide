@@ -641,6 +641,7 @@ impl Lowerer<'_> {
         if !scratch.is_empty() {
             self.node(flow, at, |plan| plan.without(scratch));
         }
+        self.closes(&flow.cols);
         flow.cols = Columns {
             changed: true,
             no_time: true,
@@ -733,6 +734,7 @@ impl Lowerer<'_> {
         let greatest = self.at(Term::field(&column, None), at);
         let order = Order(vec![(greatest, Dir::Desc.into(), Place::Last.into())]);
         self.node(flow, at, |plan| plan.keep(limit, Keys::None, order));
+        self.closes(&flow.cols);
         flow.cols = Columns {
             changed: true,
             no_time: true,

@@ -151,6 +151,11 @@ impl Lowerer<'_> {
 
     /// Only these columns, and the event's own.
     fn only(&mut self, flow: &mut Flow, at: ByteSpan, names: Vec<String>) {
+        for name in &names {
+            self.wants(name, &flow.cols);
+        }
+        self.closes(&flow.cols);
+        flow.cols.open.clear();
         flow.cols.made.retain(|n| names.contains(n));
         flow.cols.lists.retain(|n| names.contains(n));
         flow.cols.no_time |= !names.iter().any(|n| n == TIMESTAMP);

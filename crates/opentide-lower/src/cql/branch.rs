@@ -1,8 +1,11 @@
 //! `case { }` and `match { }`.
 //!
-//! A row takes the first branch it meets, and a row that meets none is
-//! dropped. `$case` holds the number of that branch, and each branch is a plan
-//! of its own over the rows with its number.
+//! A row takes the first branch whose pipeline gives it, and a row that none
+//! gives is dropped. Where the filters of each branch come first, `$case` holds
+//! the number of a row's branch, and each branch is a plan of its own over the
+//! rows with its number. A filter after another stage may read what that stage
+//! set, so a branch then reads the rows that no branch before it gave, which
+//! `$row` tells apart.
 //!
 //! Verus: out of scope (rule 4): it is driven from `rowan` trees
 
@@ -13,8 +16,8 @@ use opentide_cql::ast;
 use opentide_cql::catalog::Function;
 use opentide_parse::ast::AstNode;
 
-use crate::form::{Constant, Op, Plan, Predicate, Term, Why};
-use crate::words::Truth;
+use crate::form::{Agg, Aggregate, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term, Why};
+use crate::words::{JoinKind, MissingKey, Truth};
 
 use super::args::{Arg, Call};
 use super::filter::{Cond, literal_regexp, parameter_default};
@@ -23,6 +26,8 @@ use super::{Columns, DEPTH, Flow, Lowerer};
 
 /// The most branches that are lowered.
 const BRANCHES: usize = 64;
+/// The most of them where a stage of one leaves rows out.
+const LATE: usize = 16;
 
 /// The stages a branch of `case` may have beside its filters: those that keep
 /// every row and only change columns.
@@ -43,6 +48,8 @@ struct Branch {
     when: Predicate,
     extracts: Vec<(String, Term)>,
     steps: Vec<ast::Step>,
+    /// Whether one of its stages leaves rows out.
+    late: bool,
     at: ByteSpan,
 }
 
@@ -75,7 +82,14 @@ impl Lowerer<'_> {
         let mut tests = Vec::new();
         let mut extracts = Vec::new();
         let mut steps = Vec::new();
+        let mut late = false;
         for step in pipeline.steps() {
+            // A filter after another stage may read a column it set.
+            if !steps.is_empty() {
+                late |= self.leaves_out(&step, cols)?;
+                steps.push(step);
+                continue;
+            }
             let (cond, is_filter) = match &step {
                 ast::Step::Filter(filter) => (Some(self.condition(filter, cols)), true),
                 ast::Step::FunctionCall(_) | ast::Step::FieldShorthand(_) => {
@@ -96,8 +110,8 @@ impl Lowerer<'_> {
                         cond
                     });
                     let filter = cond.is_some();
-                    if !filter && !self.keeps_rows(&call, cols) {
-                        return None;
+                    if !filter {
+                        late |= self.leaves_out(&step, cols)?;
                     }
                     (cond, filter)
                 }
@@ -109,14 +123,12 @@ impl Lowerer<'_> {
                     let test = self.at(Predicate::not(settled), text::span(step.syntax()));
                     (Some(Cond::of(test)), true)
                 }
-                ast::Step::Assignment(_) => (None, false),
-                _ => return None,
+                _ => {
+                    late |= self.leaves_out(&step, cols)?;
+                    (None, false)
+                }
             };
             if is_filter {
-                // A filter after a column was set may read it.
-                if !steps.is_empty() {
-                    return None;
-                }
                 let cond = cond?;
                 tests.push(cond.test);
                 extracts.extend(cond.extracts);
@@ -133,6 +145,7 @@ impl Lowerer<'_> {
             when,
             extracts,
             steps,
+            late,
             at,
         })
     }
@@ -154,17 +167,49 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Whether a stage of a branch leaves rows out; `None` for one that may
+    /// also give other rows, which no branch has.
+    fn leaves_out(&mut self, step: &ast::Step, cols: &Columns) -> Option<bool> {
+        match step {
+            ast::Step::Filter(_) | ast::Step::NegatedFunctionCall(_) => Some(true),
+            ast::Step::Assignment(_) => Some(false),
+            ast::Step::FunctionCall(_) | ast::Step::FieldShorthand(_) => {
+                let call = self.branch_call(step)?;
+                if call.name == "match" {
+                    let one = call.get("nrows").is_none() && call.get("include").is_some();
+                    return call.flag(self.query, "strict", true).filter(|_| one);
+                }
+                if call.function.is_some_and(is_filter) || call.name == "ioc:lookup" {
+                    return call
+                        .flag(self.query, "strict", false)
+                        .map(|strict| strict || call.name != "ioc:lookup");
+                }
+                self.keeps_rows(&call, cols).then_some(false)
+            }
+            // A row that no branch of the inner one gives is left out.
+            ast::Step::CaseStatement(of) => of
+                .case_branches()
+                .filter_map(|b| b.pipeline())
+                .flat_map(|p| p.steps().collect::<Vec<_>>())
+                .all(|s| self.leaves_out(&s, cols).is_some())
+                .then_some(true),
+            ast::Step::MatchStatement(of) => of
+                .match_branches()
+                .filter_map(|b| b.body())
+                .flat_map(|p| p.steps().collect::<Vec<_>>())
+                .all(|s| self.leaves_out(&s, cols).is_some())
+                .then_some(true),
+            _ => None,
+        }
+    }
+
     /// Whether a call keeps every row and only changes columns.
     fn keeps_rows(&mut self, call: &Call, cols: &Columns) -> bool {
         // A function with an `as` adds a column to the rows it is given.
         let adds = call
             .function
             .is_some_and(|f| !f.aggregate && f.parameters.iter().any(|p| p.name == "as"));
-        // `ioc:lookup()` filters only when it is told to.
-        let looks_up =
-            call.name == "ioc:lookup" && call.flag(self.query, "strict", false) == Some(false);
-        adds || looks_up
-            || KEEPS_ROWS.contains(&call.name.as_str())
+        adds || KEEPS_ROWS.contains(&call.name.as_str())
             || self.function_value(call, cols).is_some()
     }
 
@@ -242,10 +287,16 @@ impl Lowerer<'_> {
         };
         let when = self.at(cond.test, guard_at);
         let body = branch.body()?;
+        let steps: Vec<ast::Step> = body.steps().collect();
+        let mut late = false;
+        for step in &steps {
+            late |= self.leaves_out(step, cols)?;
+        }
         Some(Branch {
             when,
             extracts: cond.extracts,
-            steps: body.steps().collect(),
+            steps,
+            late,
             at: text::span(body.syntax()),
         })
     }
@@ -264,6 +315,12 @@ impl Lowerer<'_> {
             };
             self.node(flow, at, |plan| plan.filter(test));
             return;
+        }
+        if branches.iter().any(|b| b.late) {
+            if branches.len() > LATE {
+                return self.opaque(flow, at, "case", Why::Unsupported);
+            }
+            return self.late(flow, branches, at);
         }
         let mut cases = Vec::new();
         for (i, branch) in branches.iter_mut().enumerate() {
@@ -294,13 +351,46 @@ impl Lowerer<'_> {
             );
             self.node(&mut arm, branch.at, |plan| plan.filter(test));
             self.extract(&mut arm, branch.extracts, branch.at);
-            for step in &branch.steps {
-                self.step(step, &mut arm);
-                self.eased(&mut arm);
-            }
+            self.stages(&branch.steps, &mut arm);
             flow.aggregated |= arm.aggregated;
             columns.push(arm.cols);
             arms.push(arm.plan);
+        }
+        self.depth -= 1;
+        flow.plan = self.at(Plan::union(arms), at);
+        merge(&mut flow.cols, &columns);
+    }
+
+    /// The plan of branches with a stage that leaves rows out: each reads the
+    /// rows that those before it did not give.
+    fn late(&mut self, flow: &mut Flow, branches: Vec<Branch>, at: ByteSpan) {
+        let number = self.at(Aggregate::new("$row", Agg::RowNumber), at);
+        self.node(flow, at, |plan| {
+            plan.window(Keys::None, Order::default(), Frame::All, vec![number])
+        });
+        let mut arms = Vec::new();
+        let mut columns: Vec<Columns> = Vec::new();
+        self.depth += 1;
+        for branch in branches {
+            let name = self.name("cases");
+            let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+            flow.plan = self.s.plan(&name, input, true);
+            let mut arm = Flow::new(self.at(Plan::named(&name), at));
+            arm.cols = flow.cols.clone();
+            arm.aggregated = flow.aggregated;
+            self.node(&mut arm, branch.at, |plan| plan.filter(branch.when));
+            self.extract(&mut arm, branch.extracts, branch.at);
+            self.stages(&branch.steps, &mut arm);
+            columns.push(arm.cols);
+            let given = self.name("branch");
+            let given = self.s.plan(&given, arm.plan, true);
+            let row = || self.at(Term::field("$row", None), branch.at);
+            let same = Keys::by(vec![(row(), row())], MissingKey::Drop);
+            let rest = self.at(given.again(), branch.at);
+            self.node(flow, branch.at, |plan| {
+                Plan::join(JoinKind::Anti, plan, rest, same)
+            });
+            arms.push(self.at(given, branch.at));
         }
         self.depth -= 1;
         flow.plan = self.at(Plan::union(arms), at);

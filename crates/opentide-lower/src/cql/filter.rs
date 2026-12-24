@@ -539,7 +539,10 @@ impl Lowerer<'_> {
     /// The values of the event a row was made from, where they are still there.
     pub(super) fn event(&self, cols: &Columns, at: ByteSpan) -> Option<Term> {
         let term = match cols.event {
-            Event::Row => Term::row(),
+            Event::Row => {
+                self.everything(cols);
+                Term::row()
+            }
             Event::Kept => Term::field(KEPT, None),
             Event::Lost => return None,
         };

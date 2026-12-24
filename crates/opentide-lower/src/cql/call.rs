@@ -114,6 +114,7 @@ impl Lowerer<'_> {
             "correlate" => self.correlate(call, flow, at),
             "createEvents" => self.create_events(call, flow, at),
             "dropEvent" => self.drop_event(call, flow, at),
+            "readFile" => self.read_file(call, flow, at),
             "eval" => self.eval(call, flow, at),
             "join" => self.join(call, flow, at),
             "selfJoinFilter" => self.self_join_filter(call, flow, at),
@@ -254,6 +255,8 @@ impl Lowerer<'_> {
                 under(&["country", "city", "lat", "lon", "state"]),
             ),
             "asn" => (BoxRows::Each, under(&["asn", "org"])),
+            // The rows of the main query pass.
+            "defineTable" => (BoxRows::Each, Some(Vec::new())),
             "ioc:lookup" => match call.flag(self.query, "strict", false) {
                 Some(false) => (BoxRows::Each, None),
                 _ => (BoxRows::Some, None),
@@ -261,7 +264,7 @@ impl Lowerer<'_> {
             // These make rows, take columns away, or are not of the pipeline's rows.
             "copyEvent" | "split" | "join" | "match" | "matchAsArray" | "regex" | "beta:param"
             | "beta:repeating" | "drop" | "rename" | "select" | "array:drop" | "array:rename"
-            | "defineTable" | "remoteTable" | "setTimeInterval" => (BoxRows::Any, None),
+            | "remoteTable" | "setTimeInterval" => (BoxRows::Any, None),
             _ if function.aggregate => (BoxRows::Any, None),
             _ if kind("filter") => (BoxRows::Some, Some(Vec::new())),
             // Both write more than one field.

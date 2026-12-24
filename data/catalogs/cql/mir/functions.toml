@@ -315,7 +315,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-default
 [[row]]
 of = "function"
 names = ["defineTable"]
-code = "a named plan that match() reads"
+code = "a named plan that match() and readFile() read. A box with `include=*`, whose columns no page can say, or another view"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-definetable.html"
 
@@ -518,7 +518,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-iplocat
 [[row]]
 of = "function"
 names = ["join"]
-code = "a join with the subquery, `max` rows of it for a key"
+code = "a join with the subquery, `max` rows of it for a key. A box for another view or repository, which is no source of this query"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-join.html"
 
@@ -574,7 +574,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-lowerca
 [[row]]
 of = "function"
 names = ["match"]
-code = "a join with the reference table, or with the table defineTable() made"
+code = "for each event, `nrows` rows of the reference table, or of the table defineTable() made. Without `include`, the columns that the query reads before a stage gives columns of its own, or a box where none does. The last matching row of a file is the one used, but a reference table has no order: the engine picks"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-match.html"
 
@@ -917,7 +917,7 @@ source = "https://library.humio.com/release-notes/release-notes-deprecated.html"
 [[row]]
 of = "function"
 names = ["readFile"]
-box = { why = "unsupported", reads = "table" }
+code = "the rows of the reference tables, one after another, with the columns of `include`. Without it, those that the query reads before a stage gives columns of its own, or a box where none does"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-readfile.html"
 

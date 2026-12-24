@@ -93,16 +93,21 @@ impl Call {
                         .name()
                         .map(|n| text::unquote(text::text(query, n.syntax())))
                         .unwrap_or_default();
+                    // `table` is another name of `file`, for a table the query
+                    // defines.
+                    let name = if name == "table" { "file" } else { &name };
                     let parameter = function.and_then(|f| {
                         f.parameters
                             .iter()
-                            .find(|p| p.answers_to(&name))
+                            .find(|p| p.answers_to(name))
                             .map(|p| p.name.clone())
                     });
                     of.stray |= parameter.is_none();
                     if let Some(value) = one.value() {
-                        of.args
-                            .push((parameter.unwrap_or(name), Arg::new(value.syntax().clone())));
+                        of.args.push((
+                            parameter.unwrap_or_else(|| name.to_owned()),
+                            Arg::new(value.syntax().clone()),
+                        ));
                     }
                 }
             }

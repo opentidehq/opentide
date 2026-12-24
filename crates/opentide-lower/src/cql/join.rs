@@ -2,24 +2,32 @@
 //!
 //! Verus: out of scope (rule 4): it is driven from `rowan` trees
 
+use std::collections::BTreeSet;
+
 use opentide_core::ByteSpan;
 use opentide_cql::ast;
 use opentide_parse::ast::AstNode;
 
-use crate::form::{Choice, Constant, From, Keys, Limit, Op, Order, Plan, Predicate, Term};
-use crate::words::{Case, Clash, JoinKind, MissingKey, Truth, Wildcards};
+use crate::form::{
+    Choice, Constant, Duration, From, Keys, Limit, Op, Order, Plan, Predicate, Reach, Term,
+};
+use crate::words::{Case, Clash, Dir, JoinKind, MissingKey, Place, Truth, Wildcards};
 
 use super::args::{Arg, Call};
-use super::{DEPTH, Flow, Lowerer, SOURCE};
+use super::{Columns, DEPTH, Event, Flow, Lowerer, SOURCE};
 
 /// The rows of a subquery `join()` reads unless told.
 const SUBQUERY_ROWS: u32 = 100_000;
+
+/// The rows of a table one event can match with `nrows=max`.
+const MATCHES: u32 = 500;
 
 /// A table `defineTable()` made.
 pub(super) struct Table {
     /// Its plan, until something reads it.
     pub plan: Option<Plan>,
-    pub columns: Vec<String>,
+    /// `None` for a table of a call that is not lowered.
+    pub columns: Option<Vec<String>>,
     pub at: ByteSpan,
 }
 
@@ -40,10 +48,30 @@ impl Lowerer<'_> {
             .collect()
     }
 
-    /// A pipeline of its own over the events.
-    fn inner(&mut self, pipeline: &ast::Pipeline) -> Flow {
-        let at = super::text::span(pipeline.syntax());
-        let source = self.at(Plan::source(&[SOURCE.to_owned()]), at);
+    /// The events a subquery reads: those of the time of the main query, or
+    /// from `start` to `end`, each so long before the end of the main query.
+    /// `None` for a time that is not a length.
+    fn subquery_source(&self, call: &Call) -> Option<Plan> {
+        let source = Plan::source(&[SOURCE.to_owned()]);
+        if call.get("start").is_none() && call.get("end").is_none() {
+            return Some(source);
+        }
+        let edge = |name: &str| {
+            let Some(arg) = call.get(name) else {
+                return Some(self.at(Term::edge(name == "start"), call.at));
+            };
+            let seconds = super::text::seconds(&arg.literal(self.query)?)?;
+            let end = self.at(Term::edge(false), arg.at());
+            let before = Term::constant(Constant::Duration(Duration::seconds(seconds)));
+            let before = self.at(before, arg.at());
+            Some(self.at(Term::call("subtract", vec![end, before]), arg.at()))
+        };
+        Some(source.window_of(Reach::Between(edge("start")?, edge("end")?)))
+    }
+
+    /// A pipeline of its own over the events of a source.
+    fn inner(&mut self, pipeline: &ast::Pipeline, source: Plan) -> Flow {
+        let source = self.at(source, super::text::span(pipeline.syntax()));
         let mut flow = Flow::new(source);
         self.depth += 1;
         self.pipeline(pipeline, &mut flow);
@@ -67,10 +95,15 @@ impl Lowerer<'_> {
         negated: Option<ByteSpan>,
     ) -> bool {
         if self.depth >= DEPTH / 4
-            || !call.only(&["query", "field", "key", "include", "mode", "max", "limit"])
+            || !call.only(&[
+                "query", "field", "key", "include", "mode", "max", "limit", "start", "end",
+            ])
         {
             return false;
         }
+        let Some(source) = self.subquery_source(call) else {
+            return false;
+        };
         let number = |of: &Self, parameter: &str, default: u32| match call.get(parameter) {
             None => Some(Limit::by(From::Default, default)),
             Some(a) => a.literal(of.query)?.parse().ok().map(Limit::stated),
@@ -103,7 +136,7 @@ impl Lowerer<'_> {
             _ => return false,
         };
 
-        let mut sub = self.inner(&pipeline);
+        let mut sub = self.inner(&pipeline, source);
         self.node(&mut sub, at, |plan| {
             plan.keep(rows, Keys::None, Order::default())
         });
@@ -132,6 +165,7 @@ impl Lowerer<'_> {
             let hit = self.at(Term::constant(Constant::Bool(true)), at);
             set.push(("$hit".to_owned(), hit));
         }
+        self.closes(&sub.cols);
         self.node(&mut sub, at, |plan| plan.project(set, Vec::new()));
         let max = if negated.is_some() {
             Limit::stated(1)
@@ -267,23 +301,39 @@ impl Lowerer<'_> {
         let name = call.literal(self.query, "name");
         let include = self.listed(call, "include").filter(|i| !i.is_empty());
         let pipeline = call.get("query").and_then(subquery);
-        let (Some(name), Some(include), Some(pipeline), true) = (
-            name,
+        let whole = include.iter().flatten().any(|column| column == "*");
+        let (Some(name), Some(include), Some(pipeline), Some(source), true) = (
+            name.clone(),
             include,
             pipeline,
-            call.only(&["query", "name", "include"]) && self.depth < DEPTH / 4,
+            self.subquery_source(call),
+            call.only(&["query", "name", "include", "start", "end"])
+                && !whole
+                && self.depth < DEPTH / 4,
         ) else {
+            // No lookup file is meant where the name is read.
+            if let Some(name) = name {
+                let table = Table {
+                    plan: None,
+                    columns: None,
+                    at,
+                };
+                if let Some(old) = self.tables.insert(name, table) {
+                    self.unread(&old);
+                }
+            }
             return self.box_call(call, flow, at);
         };
-        let mut sub = self.inner(&pipeline);
+        let mut sub = self.inner(&pipeline, source);
         let set: Vec<(String, Term)> = include
             .iter()
             .map(|column| (column.clone(), self.read(column, &sub.cols, at).0))
             .collect();
+        self.closes(&sub.cols);
         self.node(&mut sub, at, |plan| plan.project(set, Vec::new()));
         let table = Table {
             plan: Some(sub.plan),
-            columns: include,
+            columns: Some(include),
             at,
         };
         if let Some(old) = self.tables.insert(name, table) {
@@ -304,7 +354,8 @@ impl Lowerer<'_> {
         let name = format!("table::{file}");
         match self.tables.get_mut(file) {
             Some(table) => {
-                if !columns.iter().all(|c| table.columns.contains(c)) {
+                let held = table.columns.as_ref()?;
+                if !columns.iter().all(|c| held.contains(c)) {
                     return None;
                 }
                 if let Some(plan) = table.plan.take() {
@@ -314,6 +365,89 @@ impl Lowerer<'_> {
             }
             None => Some(self.at(Plan::reference(file, columns), at)),
         }
+    }
+
+    /// The columns of a table that a stage takes all of: those of the query's
+    /// own table, or those of a file that the query reads.
+    fn all_columns(&self, file: &str, stage: ByteSpan) -> Option<(Vec<String>, bool)> {
+        match self.tables.get(file) {
+            Some(table) => Some((table.columns.clone()?, true)),
+            None => Some((self.file_columns(stage.start)?, false)),
+        }
+    }
+
+    /// `readFile()`: the rows of files and tables, one after another, and
+    /// nothing of what came before.
+    pub(super) fn read_file(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+        if !self.files_read(call, flow, at) {
+            self.box_call(call, flow, at);
+        }
+    }
+
+    fn files_read(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
+        let rows = match call.get("limit") {
+            None => Some(None),
+            Some(n) => n
+                .literal(self.query)
+                .and_then(|n| n.parse().ok())
+                .map(|n| Some(Limit::stated(n))),
+        };
+        let (Some(files), Some(include), Some(rows), true) = (
+            self.listed(call, "file").filter(|f| !f.is_empty()),
+            self.listed(call, "include"),
+            rows,
+            call.only(&["file", "include", "limit"]) && self.only_source(flow),
+        ) else {
+            return false;
+        };
+        let mut plans = Vec::new();
+        let mut made = BTreeSet::new();
+        let mut open = false;
+        for file in files {
+            let (all, known) = match (self.tables.get(&file), include.is_empty()) {
+                (None, false) => (include.clone(), true),
+                (Some(table), false) => {
+                    let Some(held) = &table.columns else {
+                        return false;
+                    };
+                    let asked = include.iter().filter(|c| held.contains(c));
+                    (asked.cloned().collect(), true)
+                }
+                (_, true) => match self.all_columns(&file, at) {
+                    Some(columns) => columns,
+                    None => return false,
+                },
+            };
+            made.extend(all.iter().cloned());
+            open |= !known;
+            let Some(plan) = self.table_rows(&file, all, at) else {
+                return false;
+            };
+            plans.push(plan);
+        }
+        flow.plan = match plans.len() {
+            1 => plans.remove(0),
+            _ => self.at(Plan::union(plans), at),
+        };
+        if !include.is_empty() {
+            self.node(flow, at, |plan| plan.project(Vec::new(), include));
+        }
+        if let Some(rows) = rows {
+            self.node(flow, at, |plan| {
+                plan.keep(rows, Keys::None, Order::default())
+            });
+        }
+        flow.cols = Columns {
+            made,
+            changed: true,
+            no_time: true,
+            event: Event::Lost,
+            ..Columns::default()
+        };
+        if open {
+            flow.cols.open.insert(at.start, BTreeSet::new());
+        }
+        true
     }
 
     /// Whether a row of a table is the one for a key, in a `match()` mode.
@@ -343,6 +477,29 @@ impl Lowerer<'_> {
         self.at(test, at)
     }
 
+    /// Which matching rows come first: the most specific subnet, the first
+    /// pattern in lexicographical order. In a file the last row does, but the
+    /// rows of a reference table have no place.
+    fn match_order(&self, mode: &str, columns: &[String], at: ByteSpan) -> Order {
+        let Some(column) = columns.first() else {
+            return Order::default();
+        };
+        let held = self.at(Term::field(column, None), at);
+        match mode {
+            "cidr" => {
+                let slash = self.at(Term::text("/"), at);
+                let parts = self.at(Term::call("split", vec![held, slash]), at);
+                let second = self.at(Term::constant(Constant::Int(1)), at);
+                let bits = self.at(Term::call("get", vec![parts, second]), at);
+                let bits = Term::call("cast", vec![bits]).with("to", "int");
+                let bits = self.at(bits, at);
+                Order(vec![(bits, Dir::Desc.into(), Place::First.into())])
+            }
+            "glob" => Order(vec![(held, Dir::Asc.into(), Place::Last.into())]),
+            _ => Order::default(),
+        }
+    }
+
     /// `match()`, or `!match()`.
     pub(super) fn match_table(
         &mut self,
@@ -354,6 +511,23 @@ impl Lowerer<'_> {
         if !self.matched(call, flow, at, negated) {
             self.box_call(call, flow, at);
         }
+    }
+
+    /// The mode of a `match()`, and how many rows an event can match.
+    fn match_rows(&self, call: &Call) -> Option<(String, Limit<u32>)> {
+        let mode = match call.get("mode") {
+            None => "string".to_owned(),
+            Some(mode) => mode.literal(self.query)?.to_ascii_lowercase(),
+        };
+        let rows = match call.get("nrows") {
+            None => Limit::by(From::Default, 1),
+            Some(n) => match n.literal(self.query)?.as_str() {
+                "max" => Limit::stated(MATCHES),
+                n => Limit::stated(n.parse().ok()?),
+            },
+        };
+        let known = matches!(mode.as_str(), "string" | "glob" | "cidr");
+        known.then_some((mode, rows))
     }
 
     fn matched(
@@ -391,32 +565,26 @@ impl Lowerer<'_> {
         } else {
             columns
         };
-        // Without `include` every column of the file is added, and which it
-        // has is not in the query.
-        if fields.is_empty()
-            || fields.len() != columns.len()
-            || (include.is_empty() && !negated)
-            || (negated && !strict)
-        {
+        if fields.is_empty() || fields.len() != columns.len() || (negated && !strict) {
             return false;
         }
-        let mode = match call.get("mode") {
-            None => "string".to_owned(),
-            Some(mode) => match mode.literal(self.query) {
-                Some(mode) => mode.to_ascii_lowercase(),
-                None => return false,
-            },
-        };
-        if !matches!(mode.as_str(), "string" | "glob" | "cidr") {
+        let Some((mode, rows)) = self.match_rows(call) else {
             return false;
-        }
-        let rows = match call.get("nrows") {
-            None => Limit::by(From::Default, 1),
-            Some(n) => match n.literal(self.query).and_then(|n| n.parse().ok()) {
-                Some(n) => Limit::stated(n),
-                None => return false,
-            },
         };
+        // Without `include` every column but those of the key is added.
+        let mut open = false;
+        let mut include = include;
+        if include.is_empty() && !negated {
+            let Some((all, known)) = self.all_columns(&file, at) else {
+                return false;
+            };
+            include = all.into_iter().filter(|c| !columns.contains(c)).collect();
+            // The event's own time and identity are not read by these names.
+            if include.iter().any(|c| c.starts_with('@')) {
+                return false;
+            }
+            open = !known;
+        }
         let mut needed = columns.clone();
         needed.extend(include.iter().filter(|c| !columns.contains(c)).cloned());
         let Some(table) = self.table_rows(&file, needed, at) else {
@@ -436,9 +604,8 @@ impl Lowerer<'_> {
         };
         let mut found = Flow::new(table);
         self.node(&mut found, at, |plan| plan.filter(test));
-        self.node(&mut found, at, |plan| {
-            plan.keep(rows, Keys::None, Order::default())
-        });
+        let order = self.match_order(&mode, &columns, at);
+        self.node(&mut found, at, |plan| plan.keep(rows, Keys::None, order));
         let set: Vec<(String, Term)> = if negated {
             let hit = self.at(Term::constant(Constant::Bool(true)), at);
             vec![("$hit".to_owned(), hit)]
@@ -458,6 +625,11 @@ impl Lowerer<'_> {
         } else {
             for name in &include {
                 flow.cols.set(name, false);
+            }
+            if open {
+                flow.cols
+                    .open
+                    .insert(at.start, columns.into_iter().collect());
             }
         }
         true

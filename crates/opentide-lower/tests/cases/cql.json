@@ -8903,5 +8903,632 @@
     "B.z": "x"
    }
   ]
+ },
+ {
+  "name": "readFile gives the rows of a file and none of the events",
+  "query": "readFile(\"m.csv\") | a=1 | table([a, b])",
+  "covers": [
+   "function::readFile"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-readfile.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1",
+     "b": "event"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "m.csv": [
+     {
+      "a": "1",
+      "b": "x",
+      "c": "left out"
+     },
+     {
+      "a": "2",
+      "b": "y"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "a": "1",
+    "b": "x"
+   }
+  ]
+ },
+ {
+  "name": "readFile gives the rows of every file it names",
+  "query": "readFile([\"m.csv\",\"n.csv\"], include=[a, b])",
+  "covers": [
+   "function::readFile"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-readfile.html",
+  "events": [],
+  "environment": {
+   "references": {
+    "m.csv": [
+     {
+      "a": "1",
+      "b": "x",
+      "c": "no"
+     },
+     {
+      "a": "2"
+     }
+    ],
+    "n.csv": [
+     {
+      "b": "y",
+      "c": "no"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "a": "1",
+    "b": "x"
+   },
+   {
+    "a": "2"
+   },
+   {
+    "b": "y"
+   }
+  ]
+ },
+ {
+  "name": "readFile gives no more rows than its limit",
+  "query": "readFile(\"m.csv\", include=a, limit=2) | count()",
+  "covers": [
+   "function::readFile"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-readfile.html",
+  "events": [],
+  "environment": {
+   "references": {
+    "m.csv": [
+     {
+      "a": "1"
+     },
+     {
+      "a": "2"
+     },
+     {
+      "a": "3"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "readFile reads a table of the query, by either name of its parameter",
+  "query": "defineTable(query={t=def}, name=\"roles\", include=[u, role]) | readFile(table=\"roles\")",
+  "covers": [
+   "function::readFile",
+   "function::defineTable"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-readfile.html",
+  "events": [
+   {
+    "fields": {
+     "t": "def",
+     "u": "bob",
+     "role": "admin",
+     "x": "1"
+    }
+   },
+   {
+    "fields": {
+     "t": "use",
+     "u": "amy"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "bob",
+    "role": "admin"
+   }
+  ]
+ },
+ {
+  "name": "match without include adds every column but the key",
+  "query": "defineTable(query={t=def}, name=\"roles\", include=[u, role, team]) | t=use | match(table=\"roles\", field=user, column=u)",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "t": "def",
+     "u": "bob",
+     "role": "admin",
+     "team": "red"
+    }
+   },
+   {
+    "fields": {
+     "t": "use",
+     "user": "bob",
+     "role": "old"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "t": "use",
+    "user": "bob",
+    "role": "admin",
+    "team": "red"
+   }
+  ]
+ },
+ {
+  "name": "match without include adds the columns of a file that later stages read",
+  "query": "match(\"m.csv\", field=k, column=c) | groupBy([k, c, owner, kept])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "k": "1",
+     "c": "own",
+     "kept": "event"
+    }
+   },
+   {
+    "fields": {
+     "k": "9"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "m.csv": [
+     {
+      "c": "1",
+      "owner": "ann"
+     },
+     {
+      "c": "2",
+      "owner": "bea"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "k": "1",
+    "c": "own",
+    "owner": "ann",
+    "kept": "event",
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "match in mode cidr takes the most specific subnet",
+  "query": "match(\"n.csv\", field=ip, column=net, mode=cidr, include=zone) | table([ip, zone])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "ip": "10.1.2.3"
+    }
+   },
+   {
+    "fields": {
+     "ip": "10.9.9.9"
+    }
+   },
+   {
+    "fields": {
+     "ip": "192.0.2.1"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "n.csv": [
+     {
+      "net": "10.0.0.0/8",
+      "zone": "all"
+     },
+     {
+      "net": "10.1.2.0/24",
+      "zone": "lab"
+     },
+     {
+      "net": "10.1.0.0/16",
+      "zone": "site"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "ip": "10.1.2.3",
+    "zone": "lab"
+   },
+   {
+    "ip": "10.9.9.9",
+    "zone": "all"
+   }
+  ]
+ },
+ {
+  "name": "match in mode glob takes the first pattern in lexicographical order",
+  "query": "match(\"n.csv\", field=h, column=p, mode=glob, include=zone) | table([h, zone])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "h": "web-1"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "n.csv": [
+     {
+      "p": "web*",
+      "zone": "web"
+     },
+     {
+      "p": "*-1",
+      "zone": "star"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "h": "web-1",
+    "zone": "star"
+   }
+  ]
+ },
+ {
+  "name": "match with nrows=max gives an event for each row",
+  "query": "match(\"n.csv\", field=k, nrows=max, include=v) | table([k, v])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "k": "c"
+    }
+   },
+   {
+    "fields": {
+     "k": "d"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "n.csv": [
+     {
+      "k": "c",
+      "v": "1"
+     },
+     {
+      "k": "a",
+      "v": "9"
+     },
+     {
+      "k": "c",
+      "v": "2"
+     },
+     {
+      "k": "c",
+      "v": "3"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "k": "c",
+    "v": "1"
+   },
+   {
+    "k": "c",
+    "v": "2"
+   },
+   {
+    "k": "c",
+    "v": "3"
+   }
+  ]
+ },
+ {
+  "name": "a branch whose later filter fails leaves the row to the next",
+  "query": "case { lower(url) | _lower != \"http*\" | kind := \"temp\"; * | kind := \"web\" } | table([url, kind])",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "url": "ftp://a"
+    }
+   },
+   {
+    "fields": {
+     "url": "HTTP://b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "url": "ftp://a",
+    "kind": "temp"
+   },
+   {
+    "url": "HTTP://b",
+    "kind": "web"
+   }
+  ]
+ },
+ {
+  "name": "a row that every later filter refuses is dropped",
+  "query": "case { x := a | x = 1; y := b | y = 1 }",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1",
+     "b": "1"
+    }
+   },
+   {
+    "fields": {
+     "a": "2",
+     "b": "1"
+    }
+   },
+   {
+    "fields": {
+     "a": "2",
+     "b": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "1",
+    "b": "1",
+    "x": "1"
+   },
+   {
+    "a": "2",
+    "b": "1",
+    "y": "1"
+   }
+  ]
+ },
+ {
+  "name": "a branch with a match{} gives the rows that match{} gives",
+  "query": "case { src=sys | id match { k => z := \"kube\"; d => z := \"docker\" }; src=* | z := \"other\" } | table([src, id, z])",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "src": "sys",
+     "id": "k"
+    }
+   },
+   {
+    "fields": {
+     "src": "sys",
+     "id": "d"
+    }
+   },
+   {
+    "fields": {
+     "src": "sys",
+     "id": "q"
+    }
+   },
+   {
+    "fields": {
+     "src": "app"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "src": "sys",
+    "id": "k",
+    "z": "kube"
+   },
+   {
+    "src": "sys",
+    "id": "d",
+    "z": "docker"
+   },
+   {
+    "src": "sys",
+    "id": "q",
+    "z": "other"
+   },
+   {
+    "src": "app",
+    "z": "other"
+   }
+  ]
+ },
+ {
+  "name": "a branch may look a row up in a file",
+  "query": "case { a=* | k := lower(a) | match(file=\"m.csv\", field=k, column=c, include=[d], strict=false); * } | table([a, d])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "a": "X"
+    }
+   },
+   {
+    "fields": {
+     "a": "Y"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "references": {
+    "m.csv": [
+     {
+      "c": "x",
+      "d": "1"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "a": "X",
+    "d": "1"
+   },
+   {
+    "a": "Y"
+   },
+   {}
+  ]
+ },
+ {
+  "name": "a strict match in a branch leaves the rows it lacks to the next",
+  "query": "case { match(file=\"m.csv\", field=a, column=c, include=[d]); * | d := \"none\" } | table([a, d])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "a": "x"
+    }
+   },
+   {
+    "fields": {
+     "a": "y"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "m.csv": [
+     {
+      "c": "x",
+      "d": "1"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "a": "x",
+    "d": "1"
+   },
+   {
+    "a": "y",
+    "d": "none"
+   }
+  ]
+ },
+ {
+  "name": "the first clause of match{} that gives the row is the one",
+  "query": "a match { x => b := c | b = 1; * => b := \"other\" } | table([a, b])",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "a": "x",
+     "c": "1"
+    }
+   },
+   {
+    "fields": {
+     "a": "x",
+     "c": "2"
+    }
+   },
+   {
+    "fields": {
+     "a": "y",
+     "c": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "x",
+    "b": "1"
+   },
+   {
+    "a": "x",
+    "b": "other"
+   },
+   {
+    "a": "y",
+    "b": "other"
+   }
+  ]
  }
 ]

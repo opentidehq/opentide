@@ -44,10 +44,29 @@ struct Query {
     at: ByteSpan,
 }
 
+/// What a call says.
+struct Pattern {
+    queries: Vec<Query>,
+    links: Vec<Ends>,
+    /// The fields that every event of a match shares.
+    shared: Vec<String>,
+    /// Whether a match has the fields of its links.
+    constraints: bool,
+    /// Whether some query gives all its fields.
+    everything: bool,
+    root: usize,
+    most: Limit<u32>,
+    ordered: bool,
+    order: Order,
+    within: Option<Limit<Duration>>,
+}
+
 impl Lowerer<'_> {
     pub(super) fn correlate(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        if !self.correlated(call, flow, at) {
-            self.box_call(call, flow, at);
+        let deep = self.depth >= DEPTH / 4 || flow.aggregated;
+        match self.pattern(call, at).filter(|_| !deep) {
+            Some(pattern) => self.correlated(pattern, flow, at),
+            None => self.box_call(call, flow, at),
         }
     }
 
@@ -165,7 +184,8 @@ impl Lowerer<'_> {
         Some(Order(vec![key(time), key("$id")]))
     }
 
-    fn correlated(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
+    /// The call, when it is one that is lowered.
+    fn pattern(&self, call: &Call, at: ByteSpan) -> Option<Pattern> {
         let known = [
             "query",
             "globalConstraints",
@@ -181,66 +201,66 @@ impl Lowerer<'_> {
         ];
         let twice = |name: &str| call.args.iter().filter(|(n, _)| n == name).count() > 1;
         if call.stray
-            || self.depth >= DEPTH / 4
-            || flow.aggregated
             || call
                 .args
                 .iter()
                 .any(|(n, _)| !known.contains(&n.as_str()) || (n != "query" && twice(n)))
         {
-            return false;
+            return None;
         }
-        let queries: Option<Vec<Query>> = call
+        let queries: Vec<Query> = call
             .all("query")
             .iter()
             .map(|q| self.correlate_query(q))
-            .collect();
-        let shared: Option<Vec<String>> = call
+            .collect::<Option<_>>()?;
+        let shared: Vec<String> = call
             .all("globalConstraints")
             .iter()
             .map(|a| a.literal(self.query))
-            .collect();
-        let (Some(queries), Some(shared), Some(ordered), Some(false), Some(constraints)) = (
-            queries.filter(|q| (2..=QUERIES).contains(&q.len())),
-            shared,
-            call.flag(self.query, "sequence", false),
-            call.flag(self.query, "includeMatchesOnceOnly", false),
-            call.flag(self.query, "includeConstraintValues", true),
-        ) else {
-            return false;
-        };
+            .collect::<Option<_>>()?;
+        let ordered = call.flag(self.query, "sequence", false)?;
+        let constraints = call.flag(self.query, "includeConstraintValues", true)?;
         let alike = |(i, q): (usize, &Query)| queries.iter().skip(i + 1).any(|p| p.name == q.name);
-        if queries.iter().enumerate().any(alike) || (!ordered && call.get("sequenceBy").is_some()) {
-            return false;
+        if !(2..=QUERIES).contains(&queries.len())
+            || call.flag(self.query, "includeMatchesOnceOnly", false)?
+            || queries.iter().enumerate().any(alike)
+            || (!ordered && call.get("sequenceBy").is_some())
+        {
+            return None;
         }
-        let (Some(links), Some(order)) = (Self::links(&queries), self.correlate_order(call, at))
-        else {
-            return false;
-        };
         let root = match call.get("root") {
-            None => Some(0),
-            Some(root) => root
-                .literal(self.query)
-                .and_then(|root| queries.iter().position(|q| q.name == root)),
+            None => 0,
+            Some(root) => {
+                let root = root.literal(self.query)?;
+                queries.iter().position(|q| q.name == root)?
+            }
         };
         let most = match call.get("maxPerRoot") {
-            None => Some(Limit::by(From::Default, 1)),
-            Some(most) => most
-                .literal(self.query)
-                .and_then(|n| n.parse().ok())
-                .map(Limit::stated),
+            None => Limit::by(From::Default, 1),
+            Some(most) => Limit::stated(most.literal(self.query)?.parse().ok()?),
         };
         let within = match call.get("within") {
-            None => Some(None),
-            Some(within) => within
-                .literal(self.query)
-                .and_then(|w| text::seconds(&w))
-                .map(|w| Some(Limit::stated(Duration::seconds(w)))),
+            None => None,
+            Some(within) => {
+                let seconds = text::seconds(&within.literal(self.query)?)?;
+                Some(Limit::stated(Duration::seconds(seconds)))
+            }
         };
-        let (Some(root), Some(most), Some(within)) = (root, most, within) else {
-            return false;
-        };
+        Some(Pattern {
+            links: Self::links(&queries)?,
+            order: self.correlate_order(call, at)?,
+            everything: queries.iter().any(|q| q.all),
+            queries,
+            shared,
+            constraints,
+            root,
+            most,
+            ordered,
+            within,
+        })
+    }
 
+    fn correlated(&mut self, of: Pattern, flow: &mut Flow, at: ByteSpan) {
         // The rows each query reads are those of the stages before.
         let source = if self.only_source(flow) {
             flow.plan.again()
@@ -251,25 +271,27 @@ impl Lowerer<'_> {
         };
         let mut steps = Vec::new();
         let mut columns = Vec::new();
-        let everything = queries.iter().any(|q| q.all);
-        for (i, query) in queries.iter().enumerate() {
+        for (i, query) in of.queries.iter().enumerate() {
             let mut own = Flow::new(self.at(source.again(), query.at));
             own.cols = flow.cols.clone();
             self.depth += 1;
             self.stages(&query.steps, &mut own);
             self.depth -= 1;
-            let (step, names) = self.correlate_step(
-                query,
-                i,
-                own,
-                &queries,
-                &links,
-                &shared,
-                (constraints, everything),
-            );
+            let (step, names) = self.correlate_step(&of, query, i, own);
             steps.push(step);
             columns.extend(names.into_iter().map(|n| format!("{}.{n}", query.name)));
         }
+        let Pattern {
+            queries,
+            shared,
+            everything,
+            root,
+            most,
+            ordered,
+            order,
+            within,
+            ..
+        } = of;
         let of = Sequence {
             order,
             ties: StepTies::Pick.into(),
@@ -287,39 +309,35 @@ impl Lowerer<'_> {
         });
         self.first_matches(flow, at, &queries, root, (most, ordered));
         self.matches_columns(flow, at, &queries, &columns, (root, ordered, everything));
-        true
     }
 
     /// The rows of one query with the columns the match gives and reads, and
     /// the names of those it gives.
     fn correlate_step(
         &mut self,
+        of: &Pattern,
         query: &Query,
         i: usize,
         mut own: Flow,
-        queries: &[Query],
-        links: &[Ends],
-        shared: &[String],
-        (constraints, everything): (bool, bool),
     ) -> (Step, Vec<String>) {
         let mut names: Vec<String> = STANDARD.iter().map(|n| (*n).to_owned()).collect();
-        let linked = links.iter().flat_map(|(one, two, _)| [one, two]);
+        let linked = of.links.iter().flat_map(|(one, two, _)| [one, two]);
         let mut add = |name: &String| {
             if !names.contains(name) {
                 names.push(name.clone());
             }
         };
         query.include.iter().for_each(&mut add);
-        if constraints {
+        if of.constraints {
             linked.filter(|(j, _)| *j == i).for_each(|(_, f)| add(f));
-            shared.iter().for_each(add);
+            of.shared.iter().for_each(add);
         }
         let mut set: Vec<(String, Term)> = names
             .iter()
             .map(|n| (n.clone(), self.read(n, &own.cols, query.at).0))
             .collect();
         let mut tests = Vec::new();
-        for (l, (later, earlier, at)) in links.iter().enumerate() {
+        for (l, (later, earlier, at)) in of.links.iter().enumerate() {
             let column = format!("$link{l}");
             for (j, field) in [later, earlier] {
                 if *j == i {
@@ -327,19 +345,19 @@ impl Lowerer<'_> {
                 }
             }
             if later.0 == i {
-                let other = queries.get(earlier.0).map_or("", |q| q.name.as_str());
+                let other = of.queries.get(earlier.0).map_or("", |q| q.name.as_str());
                 tests.push((column, other, *at));
             }
         }
         let mut by = Vec::new();
-        for (k, field) in shared.iter().enumerate() {
+        for (k, field) in of.shared.iter().enumerate() {
             let column = format!("$key{k}");
             set.push((column.clone(), self.read(field, &own.cols, query.at).0));
             by.push(self.at(Term::field(&column, None), query.at));
         }
         let events = super::transform::EVENT.map(str::to_owned).to_vec();
         self.node(&mut own, query.at, |plan| {
-            if everything {
+            if of.everything {
                 plan.map(set)
             } else {
                 plan.project(set, events)
@@ -430,6 +448,10 @@ impl Lowerer<'_> {
                 let any = self.at(Term::any(&self.profile.unknown("correlate_event")), at);
                 set.push((name.to_owned(), any));
             }
+        }
+        self.closes(&flow.cols);
+        if everything {
+            self.everything(&flow.cols);
         }
         flow.cols = Columns {
             changed: true,
