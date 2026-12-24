@@ -312,7 +312,10 @@ pub(super) fn rewrites(language: LanguageId, text: &str, lexemes: &[ByteSpan]) -
             "comment_first",
             vec![Edit::insert(start, format!("{mark} note\n"))],
         );
-        if language != LanguageId::Sigma || !is_a_block_scalar(text, lexemes) {
+        // A backslash that ends the text would escape the line end put in: S1QL
+        // reads `no\` as a name, and takes the character after one into it.
+        let escapes = text.ends_with('\\');
+        if !escapes && (language != LanguageId::Sigma || !is_a_block_scalar(text, lexemes)) {
             add(
                 "comment_last",
                 vec![Edit::insert(text.len(), format!("\n{mark} note"))],
@@ -1066,6 +1069,14 @@ mod tests {
         assert!(!names(LanguageId::S1ql, "`\n|`").contains(&"lone_cr"));
         assert!(names(LanguageId::S1ql, "`a`\n| b").contains(&"lone_cr"));
         assert!(names(LanguageId::S1ql, "`\n|`").contains(&"crlf"));
+    }
+
+    /// The fuzz run on #4926: the line end before the comment became part of the name.
+    #[test]
+    fn a_text_that_ends_with_a_backslash_gets_no_comment_after_it() {
+        assert!(!names(LanguageId::S1ql, "a | no\\").contains(&"comment_last"));
+        assert!(names(LanguageId::S1ql, "a | no").contains(&"comment_last"));
+        assert!(names(LanguageId::S1ql, "a | no\\").contains(&"comment_first"));
     }
 
     /// #4873 to #4877: a hex string that does not parse is a `yara_hex_string`,
