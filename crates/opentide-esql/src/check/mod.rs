@@ -1743,13 +1743,25 @@ fn metadata_id_advisory(root: &SyntaxNode, source: &str) -> Option<Diagnostic> {
     let span = metadata
         .as_ref()
         .map_or_else(|| keyword_span(&source_cmd), span_of);
+    // A clause the fix rewrites keeps the fields it names.
+    let fix = metadata.as_ref().map_or_else(
+        || "METADATA _id, _version, _index".to_owned(),
+        |clause| {
+            let written = text_of(clause, source).trim_end();
+            // The bracketed form of 8.19 keeps `_id` inside its brackets.
+            match written.strip_suffix(']') {
+                Some(open) => format!("{open}, _id]"),
+                None => format!("{written}, _id"),
+            }
+        },
+    );
     Some(
         Diagnostic::warning(
             codes::ESQL_METADATA_ID,
             "non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)",
             range(source, span),
         )
-        .with_suggestion("METADATA _id, _version, _index"),
+        .with_suggestion(fix),
     )
 }
 

@@ -46,6 +46,8 @@ pub fn load(workspace: &Workspace, now: jiff::Timestamp) -> Result<BacktestConfi
             Some(read_file(fs, &file, workspace.root())?)
         } else if fs.is_dir(&file) {
             return Err(unreadable(&file, workspace.root(), "it is a directory"));
+        } else if let Err(error) = fs.kind_if_present(&file) {
+            return Err(unreadable(&file, workspace.root(), &error.to_string()));
         } else {
             None
         };
