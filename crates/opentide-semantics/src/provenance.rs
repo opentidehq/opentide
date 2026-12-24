@@ -257,7 +257,7 @@ proof fn lemma_input(
         plan_parts(p).len() > 0,
         plan_parts(p)[0].0 == Part::Plan(input),
         brings(Part::Plan(p), 0),
-        decreases_to!(p => input),
+        is_smaller_than(input, p),
     ensures
         backed_if(
             table(World { module: m, env: e, run, left }, input, at),

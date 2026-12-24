@@ -344,6 +344,48 @@ spec fn gives(
     }
 }
 
+/// What is left after some characters more.
+proof fn lemma_on(s: Seq<char>, at: int, n: int)
+    ensures
+        0 <= at && 0 <= n && at + n <= s.len() ==> s.skip(at).skip(n) == s.skip(at + n),
+{
+    if 0 <= at && 0 <= n && at + n <= s.len() {
+        assert(s.skip(at).skip(n) =~= s.skip(at + n));
+    }
+}
+
+/// A value that is no string, list or object is one of three words or a
+/// number.
+#[verifier::spinoff_prover]
+proof fn lemma_simple(s: Seq<char>)
+    requires
+        s.len() > 0,
+        unspaced(s) == s,
+        s[0] != '"' && s[0] != '[' && s[0] != '{',
+    ensures
+        valued(s) == if starts(s, seq!['n', 'u', 'l', 'l']) {
+            Some((formal::Json::Null, s.skip(4)))
+        } else if starts(s, seq!['t', 'r', 'u', 'e']) {
+            Some((formal::Json::Bool(true), s.skip(4)))
+        } else if starts(s, seq!['f', 'a', 'l', 's', 'e']) {
+            Some((formal::Json::Bool(false), s.skip(5)))
+        } else {
+            number(s)
+        },
+{
+    hide(number);
+    hide(unspaced);
+    hide(grammar::items);
+    hide(grammar::members);
+    reveal(valued);
+    reveal_strlit("null");
+    reveal_strlit("true");
+    reveal_strlit("false");
+    assert("null"@ =~= seq!['n', 'u', 'l', 'l']);
+    assert("true"@ =~= seq!['t', 'r', 'u', 'e']);
+    assert("false"@ =~= seq!['f', 'a', 'l', 's', 'e']);
+}
+
 /// White space before a value is nothing to it.
 proof fn lemma_spaced(s: Seq<char>)
     ensures
@@ -711,7 +753,6 @@ fn fraction(s: &[char], at: usize) -> usize {
 /// their end; and the end of it all, with a fraction and an exponent.
 // rlimit(30): five texts cut from one, each a `skip` or `take` of another.
 #[verus_verify(spinoff_prover, rlimit(30))]
-#[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
     requires
         at <= s@.len(),
@@ -878,18 +919,10 @@ fn stands(s: &[char], at: usize, word: &[char]) -> bool {
 )]
 fn simple(s: &[char], at: usize) -> Option<(Json, usize)> {
     proof! {
-        reveal(valued);
+        lemma_simple(s@.skip(at as int));
         lemma_leaf();
-        reveal_strlit("null");
-        reveal_strlit("true");
-        reveal_strlit("false");
-        assert("null"@ =~= seq!['n', 'u', 'l', 'l']);
-        assert("true"@ =~= seq!['t', 'r', 'u', 'e']);
-        assert("false"@ =~= seq!['f', 'a', 'l', 's', 'e']);
-        assert forall|n: int| at + n <= s@.len() && n >= 0 implies
-            s@.skip(at as int).skip(n) == #[trigger] s@.skip(at + n) by {
-            assert(s@.skip(at as int).skip(n) =~= s@.skip(at + n));
-        }
+        lemma_on(s@, at as int, 4);
+        lemma_on(s@, at as int, 5);
     }
     let (kind, long) = if stands(s, at, &['n', 'u', 'l', 'l']) {
         (Kind::Null, 4)
