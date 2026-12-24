@@ -1761,6 +1761,8 @@ async fn run(
                 outcome
                     .warnings
                     .push(shard_kept(event, rule_id, &rule.name));
+                // Nothing deleted: reported kept, its id not forgotten (#4725).
+                outcome.kept = true;
                 return Ok(());
             }
             // A pending replacement's old rule is retired first, so that a

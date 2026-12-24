@@ -36,7 +36,9 @@ A Sentinel deploy reads each analytics rule before it writes it, so a rule the w
 
 `opentide validate` checks a scheduled Sentinel rule's `scheduling.frequency` and `scheduling.lookback` against the bounds Sentinel enforces at deploy: each from 5 minutes to 14 days, the lookback at least the frequency (`sentinel_frequency`, `sentinel_lookback`). A near-real-time rule (`nrt: true`) is not checked: deploy sends neither.
 
-A `sentinel` block's query is checked as an analytics rule: `search *`, `union *` and a query over 10,000 characters are errors (`kql_rule_search_star`, `kql_rule_union_star`, `kql_rule_too_long`), as Microsoft does not allow them in a scheduled rule. A Sentinel hunt's search may use them, and keeps the performance warnings `kql_unscoped_search` and `kql_unscoped_union`.
+It also checks the limits Microsoft documents for one rule: at most 10 entity mappings of at most 3 identifiers each (`sentinel_entity_mapping_limit`), and at most 20 custom details (`sentinel_custom_details_limit`).
+
+A `sentinel` block's query is checked as an analytics rule: `search *` and `union *`, wherever they are in it, and a query over 10,000 characters are errors (`kql_rule_search_star`, `kql_rule_union_star`, `kql_rule_too_long`), as Microsoft does not allow them in a scheduled rule. A Sentinel hunt's search may use them, and keeps the performance warnings `kql_unscoped_search` and `kql_unscoped_union`.
 
 CrowdStrike stores a Next-Gen SIEM correlation rule, whose `query` is CrowdStrike Query Language (CQL, Falcon LogScale's language). The analysis engine checks it offline; opentide calls no CrowdStrike query check, so `validate query --platform crowdstrike --live` reports `supported: false`. HarfangLab stores a Sigma rule or a YARA rule. Its YARA is checked offline, as YARA-X 1.x compiles it (the HarfangLab profile also refuses syntax only YARA-X has), and so is its Sigma, under the Sigma engine's `harfanglab` dialect; `--live` reports `supported: false`.
 

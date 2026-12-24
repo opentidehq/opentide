@@ -3611,6 +3611,7 @@ dependencies = [
  "pep440_rs",
  "percent-encoding",
  "portable-pty",
+ "proptest",
  "pulldown-cmark",
  "ratatui",
  "ratatui-core",

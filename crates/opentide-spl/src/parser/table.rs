@@ -4,12 +4,12 @@
 //! reads a comma as a separator, so it takes a doubled or trailing one.
 
 use super::expr;
-use super::leaf;
 use super::search;
 use super::stats::{
     at_bare_boolean, at_call, at_field, at_option, at_stage_end, command_option, commas, kw,
     name_leaf,
 };
+use super::{at_name, at_word, leaf};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::Parser;
 use rowan::{TextRange, TextSize};
@@ -33,8 +33,7 @@ pub(super) fn is_table_command(word: &str) -> bool {
 }
 
 /// Reads the command at the current token.
-pub(super) fn command(p: &mut Parser<'_>) {
-    let name = p.current_text();
+pub(super) fn command(p: &mut Parser<'_>, name: &str) {
     let (node, keyword) = match name {
         "table" => (K::TABLE_COMMAND, K::TABLE_KW),
         "fields" => (K::FIELDS_COMMAND, K::FIELDS_KW),
@@ -195,15 +194,18 @@ const DEDUP_OPTIONS: [(&str, K); 3] = [
 ];
 
 /// `keepevents`, `keepempty` and `consecutive` are keywords of `dedup`.
+/// In another case than lower, the word is the option only with its `=`.
 fn at_dedup_option(p: &Parser<'_>) -> bool {
-    p.current() == K::IDENT.raw() && DEDUP_OPTIONS.iter().any(|(n, _)| *n == p.current_text())
+    DEDUP_OPTIONS
+        .iter()
+        .any(|(n, _)| at_name(p, n) || (at_word(p, n) && at_option(p)))
 }
 
 fn dedup_option(p: &mut Parser<'_>) {
     let m = p.start();
     let keyword = DEDUP_OPTIONS
         .iter()
-        .find(|(n, _)| *n == p.current_text())
+        .find(|(n, _)| at_word(p, n))
         .map_or(K::KEEPEVENTS_KW, |(_, k)| *k);
     p.bump_as(keyword.raw());
     if p.eat(K::EQ.raw()) {
@@ -267,11 +269,6 @@ fn dedup(p: &mut Parser<'_>) {
             p.error("expected a sort key");
         }
     }
-}
-
-/// The case-sensitive word `word`.
-fn at_word(p: &Parser<'_>, word: &str) -> bool {
-    p.current() == K::IDENT.raw() && p.current_text() == word
 }
 
 /// `+x`, `-x`, `x`, `num(x)`; a sign wants its key.
@@ -342,7 +339,7 @@ fn rex(p: &mut Parser<'_>) {
         if !pattern && p.eat(K::COMMA.raw()) {
             continue;
         }
-        if at_option(p) && p.current_text() == "field" {
+        if at_option(p) && at_word(p, "field") {
             // `field=` names a field: a name or a quoted name.
             let m = p.start();
             name_leaf(p);
@@ -409,7 +406,7 @@ fn mvexpand(p: &mut Parser<'_>) {
 /// `makemv [delim="x"] [options] field`; `delim` is a keyword.
 fn makemv(p: &mut Parser<'_>) {
     loop {
-        if at_word(p, "delim") {
+        if at_name(p, "delim") || (at_word(p, "delim") && at_option(p)) {
             p.bump_as(K::DELIM_KW.raw());
             if p.eat(K::EQ.raw()) {
                 if p.current() == K::STRING_TOKEN.raw() {

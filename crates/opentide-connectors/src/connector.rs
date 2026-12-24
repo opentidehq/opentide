@@ -678,6 +678,14 @@ impl DeployOutcome {
             .find(|warning| kept && !self.released && warning.code == crate::sysdig::RULE_SHARED)
     }
 
+    /// Whether the deploy left production's rule as it is and wrote nothing
+    /// ([`RULE_KEPT`](crate::sysdig::RULE_KEPT)).
+    pub(crate) fn kept(&self) -> bool {
+        self.events
+            .iter()
+            .any(|event| event.name == crate::sysdig::RULE_KEPT)
+    }
+
     /// `operation` done by a by-id connector that says what it did to the
     /// stored id (`change`, #2939); `remote_id` is what that change means
     /// for a request naming `rule_id`.

@@ -4897,6 +4897,11 @@ pub mod codes {
             => "`scheduling.frequency` is shorter than 5 minutes or longer than 14 days.";
         SENTINEL_LOOKBACK = "sentinel_lookback"
             => "`scheduling.lookback` is shorter than 5 minutes, longer than 14 days, or shorter than `frequency`.";
+        // The limits Microsoft documents for a rule (#4693).
+        SENTINEL_ENTITY_MAPPING_LIMIT = "sentinel_entity_mapping_limit"
+            => "`entities` has more than 10 mappings, or a mapping has more than 3 identifiers.";
+        SENTINEL_CUSTOM_DETAILS_LIMIT = "sentinel_custom_details_limit"
+            => "`alert.custom_details` has more than 20 details.";
 
         // --- Splunk rule blocks.
         // The frequencies of splunk-1.0 (#4689).

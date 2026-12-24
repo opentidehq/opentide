@@ -513,7 +513,7 @@ fn release_taken_back(
         && !lists(sysdig_duplicates(record, tenant), &old)
     {
         displaced.push(entry);
-        displaced.sort_by(|a, b| id_of(a).cmp(&id_of(b)));
+        displaced.sort_by(|a, b| id_of(a).cmp(id_of(b)));
     }
     record.set_displaced(platform, tenant.trim(), displaced)
 }

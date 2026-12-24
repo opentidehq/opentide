@@ -6,7 +6,7 @@
 //! cannot know which side is larger.
 
 use crate::schema::{self, Analysis, Known};
-use foldhash::{HashMap, HashMapExt};
+use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
 
 const CITE: &str = "https://learn.microsoft.com/en-us/kusto/query/best-practices";
@@ -84,10 +84,25 @@ impl ScopeTokens {
     pub(crate) fn see(&mut self, token: &crate::syntax::SyntaxToken) {
         let range = token.text_range();
         let (start, end) = (usize::from(range.start()), usize::from(range.end()));
-        if let Some(tok) = scope_token(token.kind(), start, end, token.text()) {
+        if let Some(mut tok) = scope_token(token.kind(), start, end, token.text()) {
+            tok.tabular = starts_tabular(token);
             self.0.push(tok);
         }
     }
+}
+
+/// Whether `token` is the `search` or `union` that starts a tabular
+/// expression, wherever that is: a `let`, a `join`'s or a `union`'s
+/// parentheses, a function's body (#4690). A `search` after a pipe reads the
+/// rows before it, and a column may have either name.
+fn starts_tabular(token: &crate::syntax::SyntaxToken) -> bool {
+    use crate::syntax::SyntaxKind as K;
+    let node = match token.kind() {
+        K::SEARCH_KW => K::SEARCH_SOURCE,
+        K::UNION_KW => K::UNION_OPERATOR,
+        _ => return false,
+    };
+    token.parent().is_some_and(|parent| parent.kind() == node)
 }
 
 /// The pipeline starts from a table (or ASIM parser), not a `let`.
@@ -215,6 +230,8 @@ enum Kind {
     String,
     /// A number (`2`, `1.5`, `10m`): a scalar, never a table (`2 * 3`).
     Number,
+    /// `}`: the end of a function's body, and of the statement in it.
+    RBrace,
     /// Any other token (an operator, a bracket, a character no token takes):
     /// it takes the place it stands in, so a `*` after it is no table.
     Other,
@@ -224,6 +241,10 @@ struct Tok {
     start: usize,
     end: usize,
     kind: Kind,
+    /// [`starts_tabular`]. The checks also take a `search` or `union` that
+    /// starts a statement by its tokens alone: a query too broken for its
+    /// tree to say so still gets them.
+    tabular: bool,
 }
 
 /// The scope checks' reading of one of the lexer's tokens, of `kind` over
@@ -248,25 +269,31 @@ fn scope_token(
         K::L_PAREN => Kind::LParen,
         K::R_PAREN => Kind::RParen,
         K::SEMICOLON => Kind::Semi,
+        K::R_BRACE => Kind::RBrace,
         _ if text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') => {
             Kind::Word(text.to_string())
         }
         _ => Kind::Other,
     };
-    Some(Tok { start, end, kind })
+    Some(Tok {
+        start,
+        end,
+        kind,
+        tabular: false,
+    })
 }
 
-/// The tokens of `source` the scope checks read, from the lexer
-/// (`lexer::lex_kql`): for a rule's checks, which have no tree.
+/// The tokens of `source` the scope checks read, for a rule's checks. The
+/// parse is the one the analysis of the same text made (`parse_once`).
 fn tokenize(source: &str) -> Vec<Tok> {
-    use crate::syntax::SyntaxKind as K;
-    crate::lexer::lex_kql(source)
-        .into_iter()
-        .filter_map(|l| {
-            let (start, end) = (usize::from(l.range.start()), usize::from(l.range.end()));
-            scope_token(K::from_raw(l.kind), start, end, source.get(start..end)?)
-        })
-        .collect()
+    let root = crate::syntax::SyntaxNode::new_root(crate::parser::parse_once(source).green);
+    let mut tokens = ScopeTokens::default();
+    for element in root.descendants_with_tokens() {
+        if let rowan::NodeOrToken::Token(token) = element {
+            tokens.see(&token);
+        }
+    }
+    tokens.0
 }
 
 enum SearchShape {
@@ -276,6 +303,15 @@ enum SearchShape {
 }
 
 fn warn_scope(tokens: &[Tok], lines: &LineIndex, out: &mut Vec<Diagnostic>) {
+    // The findings already made, by code and start: a query can hold as many
+    // as it has tokens, so a search of `out` for each would be quadratic.
+    let mut seen: HashSet<(&'static str, usize)> = HashSet::new();
+    let mut push = |out: &mut Vec<Diagnostic>, code: &'static str, message, start, end| {
+        if start < end && seen.insert((code, start)) {
+            let range = lines.range(ByteSpan::new(start, end));
+            out.push(Diagnostic::warning(code, message, range));
+        }
+    };
     let mut depth = 0i32;
     let mut at_source = true;
     let mut after_pipe = false;
@@ -299,7 +335,6 @@ fn warn_scope(tokens: &[Tok], lines: &LineIndex, out: &mut Vec<Diagnostic>) {
             Kind::Star if at_source => {
                 push(
                     out,
-                    lines,
                     codes::KQL_WILDCARD_TABLE,
                     format!(
                         "wildcard table `*` scans every table; name the table instead ({CITE})"
@@ -310,11 +345,10 @@ fn warn_scope(tokens: &[Tok], lines: &LineIndex, out: &mut Vec<Diagnostic>) {
                 at_source = false;
                 after_pipe = false;
             }
-            Kind::Word(word) if word == "search" && at_source => {
+            Kind::Word(word) if word == "search" && (at_source || tok.tabular) => {
                 match classify_search(tokens, i) {
                     SearchShape::Unscoped => push(
                         out,
-                        lines,
                         codes::KQL_UNSCOPED_SEARCH,
                         format!(
                             "unscoped `search` reads every table; scope it with `in (Table, ...)` or start from a table ({CITE})"
@@ -326,7 +360,6 @@ fn warn_scope(tokens: &[Tok], lines: &LineIndex, out: &mut Vec<Diagnostic>) {
                         for (start, end) in stars {
                             push(
                                 out,
-                                lines,
                                 codes::KQL_WILDCARD_TABLE,
                                 format!(
                                     "wildcard table `*` scans every table; name the table instead ({CITE})"
@@ -341,11 +374,10 @@ fn warn_scope(tokens: &[Tok], lines: &LineIndex, out: &mut Vec<Diagnostic>) {
                 at_source = false;
                 after_pipe = false;
             }
-            Kind::Word(word) if word == "union" && (at_source || after_pipe) => {
+            Kind::Word(word) if word == "union" && (at_source || after_pipe || tok.tabular) => {
                 if let Some((start, end)) = union_star(tokens, i) {
                     push(
                         out,
-                        lines,
                         codes::KQL_UNSCOPED_UNION,
                         format!(
                             "unscoped `union` uses wildcard table `*` and reads every table; name the tables instead ({CITE})"
@@ -357,7 +389,12 @@ fn warn_scope(tokens: &[Tok], lines: &LineIndex, out: &mut Vec<Diagnostic>) {
                 at_source = false;
                 after_pipe = false;
             }
-            Kind::Word(_) | Kind::String | Kind::Star | Kind::Number | Kind::Other => {
+            Kind::Word(_)
+            | Kind::String
+            | Kind::Star
+            | Kind::Number
+            | Kind::RBrace
+            | Kind::Other => {
                 if at_source {
                     at_source = false;
                 }
@@ -372,6 +409,10 @@ fn warn_scope(tokens: &[Tok], lines: &LineIndex, out: &mut Vec<Diagnostic>) {
 /// errors at the same places the scope warnings take, the `search` keyword
 /// and the `*` of the union.
 pub(crate) fn rule_scope(source: &str, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
+    // Most rules hold neither word: their tree is not walked again.
+    if !source.contains('*') || !(source.contains("search") || source.contains("union")) {
+        return;
+    }
     let tokens = tokenize(source);
     let mut depth = 0i32;
     let mut at_source = true;
@@ -391,7 +432,7 @@ pub(crate) fn rule_scope(source: &str, lines: &LineIndex<'_>, out: &mut Vec<Diag
                 after_pipe = true;
                 at_source = false;
             }
-            Kind::Word(word) if word == "search" && at_source => {
+            Kind::Word(word) if word == "search" && (at_source || tok.tabular) => {
                 if search_star(&tokens, i) {
                     out.push(Diagnostic::error(
                         codes::KQL_RULE_SEARCH_STAR,
@@ -403,7 +444,7 @@ pub(crate) fn rule_scope(source: &str, lines: &LineIndex<'_>, out: &mut Vec<Diag
                 at_source = false;
                 after_pipe = false;
             }
-            Kind::Word(word) if word == "union" && (at_source || after_pipe) => {
+            Kind::Word(word) if word == "union" && (at_source || after_pipe || tok.tabular) => {
                 if let Some((start, end)) = union_star(&tokens, i) {
                     out.push(Diagnostic::error(
                         codes::KQL_RULE_UNION_STAR,
@@ -415,7 +456,12 @@ pub(crate) fn rule_scope(source: &str, lines: &LineIndex<'_>, out: &mut Vec<Diag
                 at_source = false;
                 after_pipe = false;
             }
-            Kind::Word(_) | Kind::String | Kind::Star | Kind::Number | Kind::Other => {
+            Kind::Word(_)
+            | Kind::String
+            | Kind::Star
+            | Kind::Number
+            | Kind::RBrace
+            | Kind::Other => {
                 at_source = false;
                 after_pipe = false;
             }
@@ -431,7 +477,7 @@ fn search_star(tokens: &[Tok], index: usize) -> bool {
     let mut star = false;
     for (offset, tok) in tokens.iter().enumerate().skip(index + 1) {
         match &tok.kind {
-            Kind::Pipe | Kind::Semi if depth == 0 => break,
+            Kind::Pipe | Kind::Semi | Kind::RBrace if depth == 0 => break,
             Kind::RParen if depth == 0 => break,
             Kind::LParen => depth += 1,
             Kind::RParen => depth -= 1,
@@ -450,7 +496,7 @@ fn classify_search(tokens: &[Tok], index: usize) -> SearchShape {
     let mut predicate = false;
     for (offset, tok) in tokens.iter().enumerate().skip(index + 1) {
         match &tok.kind {
-            Kind::Pipe | Kind::Semi if depth == 0 => break,
+            Kind::Pipe | Kind::Semi | Kind::RBrace if depth == 0 => break,
             Kind::RParen if depth == 0 => break,
             Kind::LParen => {
                 if saw_in && depth == 0 && list_at.is_none() {
@@ -512,7 +558,7 @@ fn union_star(tokens: &[Tok], union_idx: usize) -> Option<(usize, usize)> {
     let mut depth = 0i32;
     for (i, tok) in tokens.iter().enumerate().skip(union_idx + 1) {
         match &tok.kind {
-            Kind::Pipe | Kind::Semi if depth == 0 => break,
+            Kind::Pipe | Kind::Semi | Kind::RBrace if depth == 0 => break,
             Kind::RParen if depth == 0 => break,
             Kind::LParen => depth += 1,
             Kind::RParen => depth -= 1,

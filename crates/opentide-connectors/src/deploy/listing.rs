@@ -24,10 +24,15 @@
 //!   refusals and rate limits: they fail the later lookups by marker, while a
 //!   listing that settles a create or a `404` is still tried).
 //! - **What the run writes is noted**: [`Listings::record`] adds a rule it
-//!   created, [`Listings::forget`] drops one it deleted or found gone. A note
+//!   created, [`Listings::forget`] drops one it deleted, or
+//!   made again under a new id. A note
 //!   made while a load runs is applied to its answer too, which may have been
 //!   read before the write. With no listing kept and none running there is
 //!   nothing to note: the next load reads the tenant after the write.
+//! - **A rule answered not found is not dropped** ([`Listings::doubt`],
+//!   #4724): the answer alone does not say it is gone (a scope, a delay on the
+//!   vendor's side), and a later lookup that no longer found it would create
+//!   a second. The tenant is listed again instead.
 //! - **[`Listings::after`]** is [`Listings::get`] for a caller that needs a
 //!   listing begun after a [`Moment`] (a create sent, a `404` answered): the
 //!   kept one when it was, else a new one, which replaces it.
@@ -82,6 +87,12 @@ struct State<T> {
     /// What was noted since the load now running began.
     notes: Vec<Note<T>>,
     failure: Option<String>,
+    /// How many loads had begun when the tenant answered not found for a rule
+    /// the kept listing holds ([`Listings::doubt`]): callers load again until
+    /// a listing begun after it is kept.
+    stale: Option<u64>,
+    /// The ids so answered this run, each with how many loads had begun.
+    doubted: Vec<(String, u64)>,
     /// The load whose listing held a rule the tenant had answered not found
     /// ([`Listings::proving`]).
     contradicted: Option<u64>,
@@ -132,6 +143,8 @@ impl<T: Clone> Listings<T> {
                     loading: false,
                     notes: Vec::new(),
                     failure: None,
+                    stale: None,
+                    doubted: Vec::new(),
                     contradicted: None,
                 }),
             })
@@ -185,6 +198,7 @@ impl<T: Clone> Listings<T> {
         let begun = {
             let mut state = locked(&slot.state);
             if let Some((begun, listing)) = &state.kept
+                && state.stale.is_none()
                 && *begun > moment.0
             {
                 return Ok(Arc::clone(listing));
@@ -204,6 +218,10 @@ impl<T: Clone> Listings<T> {
         }
         let listing = Arc::new(listing);
         state.kept = Some((begun, Arc::clone(&listing)));
+        // One begun before the answer it is to settle does not settle it.
+        if state.stale.is_some_and(|doubted| begun > doubted) {
+            state.stale = None;
+        }
         Ok(listing)
     }
 
@@ -325,11 +343,46 @@ impl<R: ListedRule> Listings<Vec<R>> {
         });
     }
 
-    /// The rule *id*, deleted on *tenant* or found gone by this run: a later
-    /// lookup does not find what is no longer there.
+    /// The rule *id*, deleted on *tenant* by this run, or made again under a
+    /// new id ([`Listings::record`] notes that one): a later lookup does not
+    /// find it. One the tenant only answered not
+    /// found is [`Listings::doubt`]'s.
     pub fn forget(&self, tenant: &str, id: &str) {
         let id = id.to_owned();
         self.note(tenant, move |rules| rules.retain(|listed| !listed.is(&id)));
+    }
+
+    /// The rule *id*, which *tenant* answered not found and no listing has
+    /// confirmed gone: when the kept listing holds it, the next lookup lists
+    /// the tenant again, and finds the rule or not as the tenant then lists
+    /// it (#4724).
+    ///
+    /// A listing begun after such an answer that still holds the rule serves
+    /// the rest of the run, as [`Listings::proving`]'s does: credentials that
+    /// reach none of a tenant's rules must not list it again for each.
+    pub fn doubt(&self, tenant: &str, id: &str) {
+        let Some(slot) = self.known(tenant) else {
+            return;
+        };
+        let Moment(now) = self.now();
+        let mut state = locked(&slot.state);
+        let state = &mut *state;
+        let Some((begun, listing)) = &state.kept else {
+            return;
+        };
+        let holds = |id: &str| listing.iter().any(|rule| rule.is(id));
+        if state.stale.is_some() {
+            state.doubted.push((id.to_owned(), now));
+        } else if state
+            .doubted
+            .iter()
+            .any(|(doubted, at)| begun > at && holds(doubted))
+        {
+            state.contradicted = Some(*begun);
+        } else if holds(id) && state.contradicted != Some(*begun) {
+            state.doubted.push((id.to_owned(), now));
+            state.stale = Some(now);
+        }
     }
 }
 

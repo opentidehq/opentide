@@ -577,6 +577,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`scope_no_match`](#scope_no_match) | A `--file`, `--uuid` or `--type` selection matched no object, so nothing was validated. |
 | [`search_language`](#search_language) | A search under `response.procedure.searches` sets `language` with a `system` other than `elastic`, or to a value that is not one of Elastic's languages. |
 | [`self_signal`](#self_signal) | An entry of `objective.signals` on an `objective::1.1` document binds a signal (`reuse`) that the same objective defines: the UUID is the `uuid` of one of its own definition entries. |
+| [`sentinel_custom_details_limit`](#sentinel_custom_details_limit) | A Microsoft Sentinel block's `alert.custom_details` has more than 20 details. |
+| [`sentinel_entity_mapping_limit`](#sentinel_entity_mapping_limit) | A Microsoft Sentinel block has more than 10 entity mappings, or an entity mapping has more than 3 identifiers. |
 | [`sentinel_frequency`](#sentinel_frequency) | A Microsoft Sentinel block's `scheduling.frequency` is shorter than 5 minutes or longer than 14 days. |
 | [`sentinel_lookback`](#sentinel_lookback) | A Microsoft Sentinel block's `scheduling.lookback` is shorter than 5 minutes, longer than 14 days, or shorter than its frequency. |
 | [`sentinel_one_rule_adopted`](#sentinel_one_rule_adopted) | A SentinelOne STAR rule that carries the rule's opentide marker was found and adopted: its id is recorded. |
@@ -9494,7 +9496,7 @@ Nothing to fix: no command reports this code any more. A suppression list or SAR
 
 An object file has no UUID, so it cannot be indexed.
 
-Severity: error. Reported by `opentide validate` (schema check).
+Severity: error. Reported by `opentide validate` (schema and queries checks).
 
 ### Example
 
@@ -11013,6 +11015,52 @@ objective:
 ### How to fix
 
 An objective lists a signal once. Remove the binding: the definition above it already counts. UUIDs compare without regard to case, so a `reuse` that differs from the definition's `uuid` only in case is the same signal.
+
+## sentinel_custom_details_limit
+
+A Microsoft Sentinel block's `alert.custom_details` has more than 20 details.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on a `sentinel` block (sentinel-1.0), on `alert.custom_details`. A repeated `key` counts once, as deploy sends it. Microsoft's [custom details docs](https://learn.microsoft.com/en-us/azure/sentinel/surface-custom-details-in-alerts) (read 2026-12-24) say: "You can define up to 20 custom details in a single analytics rule", as do its [service limits](https://learn.microsoft.com/en-us/azure/sentinel/sentinel-service-limits). The check rests on these pages: the answer a workspace gives a rule past them was not observed. Microsoft also drops the values past 2 KB per alert, which opentide cannot check: they are known only when the rule runs.
+
+### Example
+
+```yaml
+configurations:
+  sentinel:
+    alert:
+      custom_details:
+        - {key: Detail1, column: Column1}
+        # Detail2 to Detail20
+        - {key: Detail21, column: Column21}
+```
+
+### How to fix
+
+Keep the details an analyst needs first, at most 20. Several columns can share one detail: join them in the query (`extend Process = strcat(FileName, " ", CommandLine)`) and map the new column.
+
+## sentinel_entity_mapping_limit
+
+A Microsoft Sentinel block has more than 10 entity mappings, or an entity mapping has more than 3 identifiers.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on a `sentinel` block (sentinel-1.0): on `entities` for more than 10 mappings, on `entities.<n>.mappings` for more than 3 identifiers. Microsoft's [entity mapping docs](https://learn.microsoft.com/en-us/azure/sentinel/map-data-fields-to-entities) (read 2026-12-24) say: "You can define up to 10 entity mappings in a single analytics rule", and "You can define up to three identifiers for a given entity mapping." Its [service limits](https://learn.microsoft.com/en-us/azure/sentinel/sentinel-service-limits) list the first too. The check rests on these pages: the answer a workspace gives a rule past them was not observed.
+
+### Example
+
+```yaml
+configurations:
+  sentinel:
+    entities:
+      - entity: Host
+        mappings:
+          - {identifier: FullName, column: Computer}
+          - {identifier: HostName, column: HostName}
+          - {identifier: DnsDomain, column: DnsDomain}
+          - {identifier: AzureID, column: _ResourceId}
+```
+
+### How to fix
+
+Keep the strongest identifiers of each entity, at most 3 (for a host, `FullName`, or `HostName` with `DnsDomain`), and at most 10 mappings: those an analyst would pivot on first. A column that identifies no entity can go in `alert.custom_details`.
 
 ## sentinel_frequency
 
