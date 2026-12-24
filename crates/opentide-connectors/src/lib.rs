@@ -8,8 +8,8 @@
 //! the environment and never printed ([`credentials`]), the connector traits
 //! the platforms implement and their registry ([`connector`]), the tokio
 //! runtime with a bounded fan-out over tenants and cancellation
-//! ([`runtime`]), progress events ([`progress`]) and the errors with the
-//! failure codes they map to ([`error`]).
+//! ([`runtime`]) and the errors with the failure codes they map to
+//! ([`error`]).
 //!
 //! The platforms built on it: [`crowdstrike`], [`microsoft_defender`], [`elastic`],
 //! [`harfanglab`], [`sentinel_one`] and [`sysdig`] (UC-4.2, #832), the REST
