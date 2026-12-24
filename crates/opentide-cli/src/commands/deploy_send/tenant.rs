@@ -15,6 +15,7 @@ use opentide_connectors::deploy::outcome::{IdKind, Keeps, keeps};
 use opentide_schema::platforms::PlatformId;
 use opentide_workspace::OsFs;
 use opentide_workspace::state::inflight::{Change, RecordOwner};
+use opentide_workspace::state::sysdig::Recorded;
 
 use super::{At, Connection, DeployLog, Planned, Raised, RuleResult, Sender};
 use crate::commands::deploy_state::StateError;
@@ -650,9 +651,9 @@ pub(super) fn bound_on(
             RecordOwner::Retiring => {
                 let back = bound.listed_by.filter(|_| persists || !bound.displaced);
                 if let Some(uuid) = &back {
-                    let entry = |name| (uuid.clone(), bound.id.clone(), name);
-                    listed_tunings.extend(bound.listed_tuning.map(entry));
-                    displaced_rules.extend(bound.displaced_rule.map(entry));
+                    let of = || (uuid.clone(), bound.id.clone());
+                    listed_tunings.extend(bound.listed_tuning.map(|name| (of().0, of().1, name)));
+                    displaced_rules.extend(bound.displaced_rule.map(|held| (of().0, of().1, held)));
                 }
                 retiring.push((bound.id, back));
             }
@@ -704,9 +705,9 @@ pub(super) struct Bound {
     /// the rule that may take each back, its id and the name it is listed by.
     pub listed_tunings: Vec<(String, String, String)>,
     /// Of [`Self::retiring`], the displaced ids that are no tunings and that
-    /// a rule may take back, whatever their marker: the rule, the id and the
-    /// name it is listed by.
-    pub displaced_rules: Vec<(String, String, String)>,
+    /// a rule may take back, whatever their marker: the rule, the id and what
+    /// the list records of it.
+    pub displaced_rules: Vec<(String, String, Recorded)>,
     /// The tunings the files of another tenant of the backend hold
     /// ([`Sender::shared_tunings`]) and, in a run that persists state, those
     /// the records bind on this one ([`copied_tunings`]), as
@@ -764,12 +765,12 @@ impl Bound {
             .collect()
     }
 
-    /// The displaced rules the rule *uuid* takes back, by id and name.
-    fn own_displaced(&self, uuid: &str) -> Vec<(String, String)> {
+    /// The displaced rules the rule *uuid* takes back, by id.
+    fn own_displaced(&self, uuid: &str) -> Vec<(String, Recorded)> {
         self.displaced_rules
             .iter()
             .filter(|(owner, _, _)| owner == uuid)
-            .map(|(_, id, name)| (id.clone(), name.clone()))
+            .map(|(_, id, held)| (id.clone(), held.clone()))
             .collect()
     }
 }
@@ -861,7 +862,8 @@ mod tests {
         assert_eq!(bound.retiring_ids(), ["43", "44", "45", "46", "47"]);
         assert_eq!(others(&bound, ONE), ["44", "46", "47"]);
         assert_eq!(others(&bound, TWO), ["43", "44", "45"]);
-        let displaced = |id: &str| vec![(id.to_owned(), format!("N{id}"))];
+        let displaced =
+            |id: &str| vec![(id.to_owned(), super::Recorded::new(format!("N{id}"), []))];
         assert_eq!(bound.own_displaced(ONE), displaced("45"));
         assert_eq!(bound.own_displaced(TWO), displaced("47"));
         assert_eq!(bound.own_tunings(ONE, false), []);

@@ -1416,10 +1416,10 @@ pub struct RecordBinding {
     /// With [`Self::listed_by`], the name of an id listed as a tuning,
     /// which carries no marker: it is taken back by this name.
     pub listed_tuning: Option<String>,
-    /// With [`Self::listed_by`], the name of a `displaced` id that is no
-    /// tuning: the shard it came from proved it the rule's, so it is taken
-    /// back by this name with or without the marker (#4702).
-    pub displaced_rule: Option<String>,
+    /// With [`Self::listed_by`], what the list records of a `displaced` id
+    /// that is no tuning: the shard it came from proved it the rule's, so it
+    /// is taken back by its name with or without the marker (#4702).
+    pub displaced_rule: Option<sysdig::Recorded>,
     /// Whether the id is under `displaced`.
     pub displaced: bool,
 }
@@ -1483,8 +1483,9 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
                             let listed = sysdig::read(binding).ok().filter(|_| back);
                             let of_kind = |tuning: bool| {
                                 (listed.as_ref())
-                                    .filter(|(_, listed)| listed.tuning == tuning)
-                                    .map(|(_, listed)| listed.name.clone())
+                                    .map(|(_, listed)| listed)
+                                    .filter(|listed| listed.tuning == tuning)
+                                    .cloned()
                             };
                             ids.push(RecordBinding {
                                 platform: platform.clone(),
@@ -1493,7 +1494,7 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
                                 owner: RecordOwner::Retiring,
                                 tuning: false,
                                 listed_by: back.then(|| record.object_uuid.clone()),
-                                listed_tuning: of_kind(true),
+                                listed_tuning: of_kind(true).map(|listed| listed.name),
                                 displaced_rule: of_kind(false).filter(|_| displaced),
                                 displaced,
                             });

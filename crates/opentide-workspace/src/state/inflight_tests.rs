@@ -1608,7 +1608,7 @@ fn record_bindings_lists_each_bound_and_retiring_id() {
         .or_default()
         .insert(
             "lab".to_owned(),
-            vec![json!({"id": "12", "name": "Old", "policies": []})],
+            vec![json!({"id": "12", "name": "Old", "policies": [9]})],
         );
     record.save(&fs).unwrap();
     put(&fs, &format!("{OTHER}.json"), "{ not json");
@@ -1646,7 +1646,8 @@ fn record_bindings_lists_each_bound_and_retiring_id() {
     let none = |displaced| (None, None, None, displaced);
     let own = |tuning: Option<&str>, rule: Option<&str>| {
         let text = |name: Option<&str>| name.map(str::to_owned);
-        (Some(UUID.to_owned()), text(tuning), text(rule), true)
+        let rule = rule.map(|name| sysdig::Recorded::new(name, vec![9]));
+        (Some(UUID.to_owned()), text(tuning), rule, true)
     };
     let rules = [
         none(false),

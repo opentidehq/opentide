@@ -51,11 +51,15 @@ pub const FREQUENCY: &str = "splunk_frequency";
 /// far apart.
 pub const FREQUENCY_UNEVEN: &str = "splunk_frequency_uneven";
 
+/// A `Real Time` rule sets an `earliest` or a `latest` that is not a
+/// real-time one, so Splunk never runs it.
+pub const REAL_TIME_BOUNDS: &str = "splunk_real_time_bounds";
+
 /// Every code the block's conversion reports.
 pub const CONSTRAINT_CODES: [&str; 1] = [FREQUENCY];
 
 /// Every code [`advisories`] reports.
-pub const ADVISORY_CODES: [&str; 1] = [FREQUENCY_UNEVEN];
+pub const ADVISORY_CODES: [&str; 2] = [FREQUENCY_UNEVEN, REAL_TIME_BOUNDS];
 
 /// How often a `frequency` (`Nm`, `Nh`, `Nd`) asks a search to run: its unit
 /// and its count, which Splunk takes as a cron step.
@@ -126,11 +130,26 @@ fn frequency_read<'a>(cron: Option<&str>, frequency: Option<&'a str>) -> Option<
     frequency.filter(|value| !value.is_empty() && cron.is_none_or(str::is_empty))
 }
 
+/// The `advanced` key deploy sends in place of the block's own schedule.
+const CRON_SCHEDULE: &str = "cron_schedule";
+
+/// Whether deploy converts `value` to a cron, which Splunk may refuse.
+fn converts(value: &str) -> bool {
+    let (count, unit) = lookback_parts(value);
+    unit.is_some_and(|unit| longest_step(unit).is_some())
+        && whole_count(count.as_bytes()).is_some_and(|count| count >= 1)
+}
+
 /// The message of `splunk_frequency` ([`FREQUENCY`]), when the schedule earns
-/// it.
-fn refused_frequency(cron: Option<&str>, frequency: Option<&str>) -> Option<String> {
+/// it. An `advanced` `cron_schedule` (`replaced`) is sent in place of the
+/// frequency's cron, which must then only convert.
+fn refused_frequency(
+    cron: Option<&str>,
+    frequency: Option<&str>,
+    replaced: bool,
+) -> Option<String> {
     let value = frequency_read(cron, frequency)?;
-    if Frequency::read(value).is_some() {
+    if Frequency::read(value).is_some() || replaced && converts(value) {
         return None;
     }
     Some(format!(
@@ -141,60 +160,154 @@ fn refused_frequency(cron: Option<&str>, frequency: Option<&str>) -> Option<Stri
     ))
 }
 
-/// [`refused_frequency`] as a `mode="after"` validator, at the key.
-fn frequency_bounds(value: &SplunkSchedule, node: Node<'_>, cx: &mut Context) -> bool {
-    let Some(message) = refused_frequency(value.cron.as_deref(), value.frequency.as_deref()) else {
+/// [`refused_frequency`] of a block.
+fn refused_schedule(block: &SplunkConfig) -> Option<String> {
+    let schedule = block.scheduling.as_ref()?.schedule.as_ref()?;
+    let replaced = (block.advanced.as_ref()).is_some_and(|table| table.contains_key(CRON_SCHEDULE));
+    refused_frequency(
+        schedule.cron.as_deref(),
+        schedule.frequency.as_deref(),
+        replaced,
+    )
+}
+
+/// [`refused_schedule`] as a `mode="after"` validator, at the key.
+fn frequency_bounds(block: &SplunkConfig, node: Node<'_>, cx: &mut Context) -> bool {
+    let Some(message) = refused_schedule(block) else {
         return true;
     };
-    let input = node.get("frequency").unwrap_or(node);
-    cx.at_key("frequency", |cx| {
-        cx.error(
-            crate::error::ErrorKind::Constraint(FREQUENCY),
-            message,
-            input,
-        );
+    let path = ["scheduling", "schedule", "frequency"];
+    let input = path
+        .iter()
+        .try_fold(node, |node, key| node.get(key))
+        .unwrap_or(node);
+    let [scheduling, schedule, frequency] = path;
+    cx.at_key(scheduling, |cx| {
+        cx.at_key(schedule, |cx| {
+            cx.at_key(frequency, |cx| {
+                cx.error(
+                    crate::error::ErrorKind::Constraint(FREQUENCY),
+                    message,
+                    input,
+                );
+            });
+        });
     });
     false
 }
 
-/// garde: [`refused_frequency`] on a value built in memory.
-fn garde_schedule(value: &SplunkSchedule, _pins: &Pins) -> garde::Result {
-    match refused_frequency(value.cron.as_deref(), value.frequency.as_deref()) {
+/// garde: [`refused_schedule`] on a value built in memory.
+fn garde_schedule(block: &SplunkConfig, _pins: &Pins) -> garde::Result {
+    match refused_schedule(block) {
         None => Ok(()),
         Some(message) => Err(garde::Error::new(format!("{FREQUENCY}: {message}"))),
     }
 }
 
+/// Whether a `scheduling.type` asks for a real-time search, in any case.
+#[must_use]
+pub fn is_real_time(kind: &str) -> bool {
+    kind.to_lowercase() == "real time"
+}
+
+/// Whether a time the block writes is a real-time one (`rt`, `rt-5m`).
+#[must_use]
+pub fn is_real_time_bound(time: &str) -> bool {
+    time.starts_with("rt")
+}
+
 /// Every advisory a rule's `splunk` block, as authored, earns
 /// ([`ADVISORY_CODES`]).
 pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
-    let path = ["configurations", "splunk", "scheduling", "schedule"];
-    let Some(schedule) = path.iter().try_fold(rule, |node, key| node.get(key)) else {
+    let block = rule
+        .get("configurations")
+        .and_then(|node| node.get("splunk"));
+    let Some((block, scheduling)) = block.and_then(|block| Some((block, block.get("scheduling")?)))
+    else {
         return Vec::new();
     };
-    let text = |key| match schedule.get(key).map(|node| node.value()) {
-        Some(Value::Str(text)) => Some(text),
+    let real_time = text(scheduling, "type").is_some_and(is_real_time);
+    let found = if real_time {
+        ordinary_bounds(block, scheduling)
+    } else {
+        uneven_frequency(block, scheduling)
+    };
+    found.into_iter().collect()
+}
+
+/// The text `node` writes under `key`.
+fn text<'a>(node: Node<'a>, key: &str) -> Option<&'a str> {
+    match node.get(key)?.value() {
+        Value::Str(text) => Some(text),
         _ => None,
-    };
-    let Some(value) = frequency_read(text("cron"), text("frequency")) else {
-        return Vec::new();
-    };
-    let Some(frequency) = Frequency::read(value).filter(|frequency| !frequency.is_even()) else {
-        return Vec::new();
-    };
+    }
+}
+
+/// Whether the block's `advanced` table sets `key`.
+fn overrides(block: Node<'_>, key: &str) -> bool {
+    block
+        .get("advanced")
+        .is_some_and(|table| table.get(key).is_some())
+}
+
+/// The advisory of `code` at `key` of the block's `scheduling`.
+fn advisory(code: &'static str, key: [&str; 2], message: String) -> super::Advisory {
+    super::Advisory {
+        code,
+        field_path: ["configurations", "splunk", "scheduling"]
+            .into_iter()
+            .chain(key)
+            .map(ToOwned::to_owned)
+            .collect(),
+        message,
+    }
+}
+
+/// `splunk_real_time_bounds` ([`REAL_TIME_BOUNDS`]): a `Real Time` rule whose
+/// `earliest` or `latest` is not real-time, unless `advanced` sets the times
+/// or the schedule itself.
+fn ordinary_bounds(block: Node<'_>, scheduling: Node<'_>) -> Option<super::Advisory> {
+    let set = [
+        "is_scheduled",
+        "dispatch.earliest_time",
+        "dispatch.latest_time",
+    ];
+    if set.into_iter().any(|key| overrides(block, key)) {
+        return None;
+    }
+    let timerange = scheduling.get("timerange")?;
+    let (key, value) = ["earliest", "latest"].into_iter().find_map(|key| {
+        let value = text(timerange, key).filter(|value| !value.is_empty())?;
+        (!is_real_time_bound(value)).then_some((key, value))
+    })?;
+    Some(advisory(
+        REAL_TIME_BOUNDS,
+        ["timerange", key],
+        format!(
+            "{} is not a real-time {key} time, so this `Real Time` rule never runs. Leave \
+             `earliest` and `latest` out, set `lookback` for the window to watch, or remove \
+             `type` and set a `schedule`",
+            repr::quote(value)
+        ),
+    ))
+}
+
+/// `splunk_frequency_uneven` ([`FREQUENCY_UNEVEN`]), unless `advanced` sends
+/// another schedule.
+fn uneven_frequency(block: Node<'_>, scheduling: Node<'_>) -> Option<super::Advisory> {
+    let schedule = scheduling.get("schedule")?;
+    let value = frequency_read(text(schedule, "cron"), text(schedule, "frequency"))
+        .filter(|_| !overrides(block, CRON_SCHEDULE))?;
+    let frequency = Frequency::read(value).filter(|frequency| !frequency.is_even())?;
     let restarts = match frequency.unit {
         'm' => "with each hour",
         'h' => "at midnight",
         _ => "with each month",
     };
-    vec![super::Advisory {
-        code: FREQUENCY_UNEVEN,
-        field_path: path
-            .into_iter()
-            .chain(["frequency"])
-            .map(ToOwned::to_owned)
-            .collect(),
-        message: format!(
+    Some(advisory(
+        FREQUENCY_UNEVEN,
+        ["schedule", "frequency"],
+        format!(
             "{} does not run every {}{}: Splunk starts the count again {restarts}. For even runs, \
              {}",
             repr::quote(value),
@@ -202,29 +315,21 @@ pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
             frequency.unit,
             frequency.instead()
         ),
-    }]
+    ))
 }
 
-/// When the search runs (`SplunkSchedule`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
-#[serde(deny_unknown_fields)]
-#[garde(context(Pins))]
-#[garde(allow_unvalidated)]
-#[garde(custom(garde_schedule))]
-#[schemars(rename = "SplunkSchedule", description = "")]
-#[from_node(model = "SplunkSchedule", after = "frequency_bounds")]
-pub struct SplunkSchedule {
-    /// `Nm`, `Nh`, or `Nd` (`5m`, `1h`, `1d`), at most `60m`, `24h` or `30d`. A cron step starts
-    /// again with each hour, day or month, so `45m` or `7d` does not run evenly: use `cron`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub frequency: Option<String>,
-    /// Cron expression. Wins over `frequency` when both are set.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cron: Option<String>,
-    /// Anchor for `frequency` when the tenant mode is `custom`. Format `HHhmm` (`09h15`). Required
-    /// at deploy for that mode.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub custom_time: Option<String>,
+optional_model! {
+    /// When the search runs (`SplunkSchedule`).
+    SplunkSchedule = "SplunkSchedule" {
+        /// `Nm`, `Nh`, or `Nd` (`5m`, `1h`, `1d`), at most `60m`, `24h` or `30d`. A cron step starts
+        /// again with each hour, day or month, so `45m` or `7d` does not run evenly: use `cron`.
+        frequency: String,
+        /// Cron expression. Wins over `frequency` when both are set.
+        cron: String,
+        /// Anchor for `frequency` when the tenant mode is `custom`. Format `HHhmm` (`09h15`). Required
+        /// at deploy for that mode.
+        custom_time: String,
+    }
 }
 
 /// A Splunk `lookback` (`Nm`, `Nh`, `Nd`): deploy writes it as an earliest
@@ -665,8 +770,9 @@ platform_block! {
     #[serde(deny_unknown_fields)]
     #[garde(context(Pins))]
     #[garde(allow_unvalidated)]
+    #[garde(custom(garde_schedule))]
     #[schemars(rename = "SplunkConfig", description = "")]
-    #[from_node(model = "SplunkConfig")]
+    #[from_node(model = "SplunkConfig", after = "frequency_bounds")]
     pub struct SplunkConfig ["platform::splunk::1.0"] {
         /// The search the rule runs, in SPL.
         #[schemars(extend("tide.template.multiline" = true, "tide.template.spacer" = true))]
@@ -808,7 +914,7 @@ mod tests {
         for (unit, cycles) in [('m', &[60][..]), ('h', &[24]), ('d', &[28, 29, 30, 31])] {
             for count in 0..=100 {
                 let value = format!("{count}{unit}");
-                let refused = refused_frequency(None, Some(&value));
+                let refused = refused_frequency(None, Some(&value), false);
                 assert_eq!(
                     refused.is_none(),
                     (1..=longest_step(unit).unwrap()).contains(&count),
@@ -845,18 +951,31 @@ mod tests {
         for value in [
             "0m", "1w", "hourly", "-5m", "+5m", "5", "m", " ", "1.5h", "5M", "90m",
         ] {
-            let message = refused_frequency(None, Some(value)).unwrap();
+            let message = refused_frequency(None, Some(value), false).unwrap();
             assert!(message.contains(&repr::quote(value)), "{message}");
             assert!(
-                refused_frequency(Some(""), Some(value)).is_some(),
+                refused_frequency(Some(""), Some(value), false).is_some(),
                 "{value}"
             );
-            assert_eq!(refused_frequency(Some("0 * * * *"), Some(value)), None);
+            assert_eq!(
+                refused_frequency(Some("0 * * * *"), Some(value), false),
+                None
+            );
+            // `advanced` sends another cron: deploy still converts this one.
+            assert_eq!(
+                refused_frequency(None, Some(value), true).is_none(),
+                value == "90m",
+                "{value}"
+            );
         }
-        assert_eq!(refused_frequency(None, None), None);
-        assert_eq!(refused_frequency(None, Some("")), None);
+        assert_eq!(refused_frequency(None, None, false), None);
+        assert_eq!(refused_frequency(None, Some(""), false), None);
         for value in ["5m", " 5 m", "05m", "60m", "24h", "30d"] {
-            assert_eq!(refused_frequency(None, Some(value)), None, "{value:?}");
+            assert_eq!(
+                refused_frequency(None, Some(value), false),
+                None,
+                "{value:?}"
+            );
         }
     }
 
@@ -864,26 +983,87 @@ mod tests {
     /// memory.
     #[test]
     fn a_refused_splunk_frequency_in_the_conversion_and_garde() {
-        let document = crate::node::load("frequency: 90m\n").unwrap();
-        let mut cx = Context::new();
-        assert!(SplunkSchedule::from_node(document.root_node().unwrap(), &mut cx).is_none());
-        let errors = cx.into_errors();
+        let block = |rest: &str| {
+            let text = format!(
+                "schema: platform::splunk::1.0\nstatus: RELEASE\nquery: index=main\n{rest}"
+            );
+            let document = crate::node::load(&text).unwrap();
+            let mut cx = Context::new();
+            let block = SplunkConfig::from_node(document.root_node().unwrap(), &mut cx);
+            (block, cx.into_errors())
+        };
+        let refused = "scheduling: {schedule: {frequency: 90m}}\n";
+        let (none, errors) = block(refused);
+        assert!(none.is_none());
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert_eq!(
             errors[0].kind,
             crate::error::ErrorKind::Constraint(FREQUENCY)
         );
-        assert_eq!(
-            errors[0].path,
-            [crate::error::PathSegment::Key("frequency".into())]
-        );
-        let built = SplunkSchedule {
-            frequency: Some("90m".into()),
-            cron: None,
-            custom_time: None,
-        };
+        let path = ["scheduling", "schedule", "frequency"]
+            .map(|key| crate::error::PathSegment::Key(key.into()));
+        assert_eq!(errors[0].path, path);
+        // Deploy sends the `advanced` cron, which Splunk takes.
+        let sent = "advanced: {cron_schedule: '0 */2 * * *'}\n";
+        let (built, errors) = block(&format!("{refused}{sent}"));
+        assert_eq!(errors.len(), 0, "{errors:?}");
+        let mut built = built.unwrap();
+        built.validate_with(&Pins::default()).unwrap();
+        built.advanced = None;
         let error = built.validate_with(&Pins::default()).unwrap_err();
         assert!(error.to_string().contains(FREQUENCY), "{error}");
+    }
+
+    /// A `Real Time` rule with an ordinary time is told it never runs, at the
+    /// first such time, unless `advanced` writes the search itself; its
+    /// schedule, which only starts it, is not judged.
+    #[test]
+    fn a_real_time_rule_with_an_ordinary_time_is_an_advisory() {
+        let found = |scheduling: &str, advanced: &str| {
+            let text = format!(
+                "configurations:\n  splunk:\n    scheduling: {scheduling}\n    advanced: {advanced}\n"
+            );
+            let document = crate::node::load(&text).unwrap();
+            advisories(document.root_node().unwrap())
+                .into_iter()
+                .map(|advisory| (advisory.code, advisory.field_path.join(".")))
+                .collect::<Vec<_>>()
+        };
+        for (timerange, key) in [
+            ("{earliest: -15m, latest: now}", Some("earliest")),
+            ("{lookback: 60m, latest: now}", Some("latest")),
+            ("{earliest: rt-5m, latest: now}", Some("latest")),
+            ("{earliest: rt-5m, latest: rt}", None),
+            ("{earliest: '', lookback: 5m}", None),
+            ("{lookback: 60m}", None),
+        ] {
+            for kind in ["Real Time", "real time"] {
+                let scheduling = format!(
+                    "{{type: {kind}, schedule: {{frequency: 45m}}, timerange: {timerange}}}"
+                );
+                let path = |key| format!("configurations.splunk.scheduling.timerange.{key}");
+                let expected = Vec::from_iter(key.map(|key| (REAL_TIME_BOUNDS, path(key))));
+                assert_eq!(found(&scheduling, "{}"), expected, "{timerange}");
+                for key in [
+                    "is_scheduled",
+                    "dispatch.earliest_time",
+                    "dispatch.latest_time",
+                ] {
+                    let advanced = format!("{{{key}: '1'}}");
+                    assert_eq!(found(&scheduling, &advanced), [], "{timerange} {key}");
+                }
+            }
+        }
+        let scheduled = "{type: Scheduled, timerange: {earliest: -15m, latest: now}}";
+        assert_eq!(found(scheduled, "{}"), []);
+        assert_eq!(found("{schedule: {frequency: 45m}}", "{}").len(), 1);
+        assert_eq!(
+            found(
+                "{schedule: {frequency: 45m}}",
+                "{cron_schedule: '0 * * * *'}"
+            ),
+            []
+        );
     }
 
     #[test]

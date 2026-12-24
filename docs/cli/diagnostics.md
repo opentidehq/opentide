@@ -649,6 +649,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`splunk_macro_unconfirmed`](#splunk_macro_unconfirmed) | A Splunk macro create got no answer, or a server error, and a read did not show it landed. |
 | [`splunk_macro_unknown`](#splunk_macro_unknown) | A Splunk rule calls a macro that no step of the resolution holds. |
 | [`splunk_macro_unverified`](#splunk_macro_unverified) | A Splunk search macro to retire is on a tenant with no committed snapshot. |
+| [`splunk_real_time_bounds`](#splunk_real_time_bounds) | A Splunk `Real Time` rule writes an `earliest` or `latest` time that is not a real-time one, so it never runs. |
 | [`splunk_snapshot_drift`](#splunk_snapshot_drift) | A Splunk tenant's snapshot in the workspace differs from the tenant. |
 | [`splunk_sync_failed`](#splunk_sync_failed) | A Splunk tenant's snapshot could not be read from the tenant, or written into the workspace. |
 | [`sysdig_create_unconfirmed`](#sysdig_create_unconfirmed) | A Sysdig rule create got no answer, or a server error, so whether the rule exists is unknown. |
@@ -12240,6 +12241,22 @@ splunk_macro_unverified: tenant prod has no committed snapshot, so deploy cannot
 ### How to fix
 
 Run `opentide sync splunk --tenant <tenant>`, commit the snapshot, and deploy again.
+
+## splunk_real_time_bounds
+
+A Splunk `Real Time` rule writes an `earliest` or `latest` time that is not a real-time one, so it never runs.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
 
 ## splunk_snapshot_drift
 

@@ -485,7 +485,8 @@ fn lists(list: &[Value], id: &str) -> bool {
 /// back. While the record binds any other rule, a `duplicates` entry stays: it
 /// tells the fold that binding is older than the shard's, and displaces
 /// nothing. A rule the `displaced` entry was still replacing, which only that
-/// entry names, is listed under `duplicates` (#4702).
+/// entry names, takes its place under `displaced`: a shard bound it too, so
+/// the cleanup deletes it with or without its marker (#4702).
 fn release_taken_back(
     record: &mut DeploymentRecord,
     tenant: &str,
@@ -502,19 +503,17 @@ fn release_taken_back(
         list.retain(|entry| id_of(entry) != id);
         record.set_duplicates(platform, tenant.trim(), list)?;
     }
-    let (taken, displaced): (Vec<Value>, Vec<Value>) = sysdig_displaced(record, tenant)
+    let (taken, mut displaced): (Vec<Value>, Vec<Value>) = sysdig_displaced(record, tenant)
         .iter()
         .cloned()
         .partition(|entry| id_of(entry) == id);
     if let Some((old, entry)) = taken.first().and_then(super::retire::replaced)
         && !names(binding, &old)
         && !lists(&displaced, &old)
+        && !lists(sysdig_duplicates(record, tenant), &old)
     {
-        let mut list = sysdig_duplicates(record, tenant).to_vec();
-        if let Err(at) = list.binary_search_by(|listed| id_of(listed).cmp(&old)) {
-            list.insert(at, entry);
-            record.set_duplicates(platform, tenant.trim(), list)?;
-        }
+        displaced.push(entry);
+        displaced.sort_by(|a, b| id_of(a).cmp(&id_of(b)));
     }
     record.set_displaced(platform, tenant.trim(), displaced)
 }
@@ -1143,8 +1142,8 @@ mod tests {
 
     /// #4702: a rule production takes back from `displaced` leaves the list,
     /// whatever the record binds, with the policies its entry names. The rule
-    /// the entry was still replacing goes to `duplicates`, once, unless the
-    /// shard's binding or another `displaced` entry names it.
+    /// the entry was still replacing takes its place there, unless the shard's
+    /// binding or another entry names it.
     #[test]
     fn a_displaced_sysdig_rule_taken_back_leaves_the_record() {
         let entry = |id: &str| serde_json::json!({"id": id, "name": "Rule", "policies": [9]});
@@ -1154,7 +1153,7 @@ mod tests {
             (true, "42", None, vec![old.clone()]),
             (true, "40", None, vec![]),
             (true, "42", Some("displaced"), vec![]),
-            (true, "42", Some("duplicates"), vec![entry("40")]),
+            (true, "42", Some("duplicates"), vec![]),
         ] {
             let case = format!("{replaces} {replacing} {also:?}");
             let dir = tempfile::tempdir().unwrap();
@@ -1182,9 +1181,15 @@ mod tests {
             assert_eq!(bound.recorded.policies, [7, 9], "{case}");
             let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
             let mut left = Vec::from_iter((also == Some("displaced")).then(|| entry("40")));
+            left.extend(listed);
             left.push(entry("45"));
             assert_eq!(record.displaced["sysdig"]["eu"], left, "{case}");
-            assert_eq!(super::sysdig_duplicates(&record, "eu"), listed, "{case}");
+            let duplicates = Vec::from_iter((also == Some("duplicates")).then(|| entry("40")));
+            assert_eq!(
+                super::sysdig_duplicates(&record, "eu"),
+                duplicates,
+                "{case}"
+            );
         }
     }
 

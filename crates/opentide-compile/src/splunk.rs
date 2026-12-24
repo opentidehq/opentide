@@ -9,7 +9,7 @@
 
 use opentide_schema::objects::platform::splunk::{
     LookbackError, SavedSearchValue, SplunkActions, SplunkConfig, SplunkScheduling, SplunkTrigger,
-    lookback_minutes, lookback_parts, whole_count,
+    is_real_time, is_real_time_bound, lookback_minutes, lookback_parts, whole_count,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_schema::objects::platform::splunk::{lookback_spec, whole_count_spec};
@@ -705,15 +705,27 @@ fn scheduling_settings(
         .get("scheduling")
         .and_then(|scheduling| scheduling.get("schedule"))
         .is_some_and(Json::is_filled);
-    let real_time = kind.map(str::to_lowercase).as_deref() == Some("real time");
+    let real_time = kind.is_some_and(is_real_time);
+    // An ordinary time the block writes makes it an ordinary search, whose
+    // times are sent as they always were: scheduled every minute, it would
+    // alert again and again for one event (`splunk_real_time_bounds`).
+    let streams = real_time
+        && scheduling.timerange.as_ref().is_none_or(|timerange| {
+            [&timerange.earliest, &timerange.latest]
+                .into_iter()
+                .filter_map(|time| set(time.as_ref()))
+                .all(is_real_time_bound)
+        });
     if real_time {
         config.insert("dispatch.earliest_time".into(), "rt".into());
         config.insert("dispatch.latest_time".into(), "rt".into());
-        // Splunk starts a real-time search as it does any other, by its
-        // schedule: without one it never runs (#4701). It then keeps
-        // running, so the schedule only says how soon it starts.
-        config.insert("is_scheduled".into(), Json::Int(1));
-        config.insert("cron_schedule".into(), "* * * * *".into());
+        if streams {
+            // Splunk starts a real-time search as it does any other, by its
+            // schedule: without one it never runs (#4701). It then keeps
+            // running, so the schedule only says how soon it starts.
+            config.insert("is_scheduled".into(), Json::Int(1));
+            config.insert("cron_schedule".into(), "* * * * *".into());
+        }
     } else if kind.is_some() || scheduled {
         config.insert("is_scheduled".into(), Json::Int(1));
     }
@@ -736,7 +748,7 @@ fn scheduling_settings(
         }
     }
     if let Some(timerange) = &scheduling.timerange {
-        if let Some(lookback) = set(timerange.lookback.as_ref()).filter(|_| real_time) {
+        if let Some(lookback) = set(timerange.lookback.as_ref()).filter(|_| streams) {
             let (earliest, latest) = real_time_window(lookback)?;
             config.insert("dispatch.earliest_time".into(), earliest.into());
             config.insert("dispatch.latest_time".into(), latest.into());
@@ -1343,6 +1355,26 @@ mod tests {
             // Neither the tenant's skew nor its offset moves the window.
             let setup = r#"{"allow_skew":"50%","schedule_offset":5}"#;
             assert_eq!(sent(scheduling, setup), expected, "{scheduling}");
+        }
+        // An ordinary time: sent as before, and not scheduled.
+        for (timerange, earliest, latest) in [
+            (r#"{"lookback":"60m","latest":"now"}"#, "-60m@m", "now"),
+            (r#"{"earliest":"-15m","latest":"now"}"#, "-15m", "now"),
+            (r#"{"earliest":"-15m"}"#, "-15m", "rt"),
+        ] {
+            let settings = deployed_run_settings(
+                "00000000-0000-4000-8005-000000000902",
+                &json(&format!(
+                    r#"{{"status":"RELEASE","query":"index=main","scheduling":{{"type":"Real Time","timerange":{timerange}}}}}"#
+                )),
+                &json("{}"),
+            )
+            .unwrap();
+            let text = |key: &str| settings.get(key).and_then(Json::as_str);
+            assert_eq!(text("dispatch.earliest_time"), Some(earliest));
+            assert_eq!(text("dispatch.latest_time"), Some(latest));
+            assert_eq!(settings.get("is_scheduled"), None, "{timerange}");
+            assert_eq!(settings.get("cron_schedule"), None, "{timerange}");
         }
         assert!(real_time_window("1w").is_err());
         assert!(real_time_window("-5m").is_err());

@@ -2557,6 +2557,10 @@ exit: 0
       "meaning": "A Splunk search macro to retire is on a tenant with no committed snapshot."
     },
     {
+      "code": "splunk_real_time_bounds",
+      "meaning": "A Splunk `Real Time` rule writes an `earliest` or `latest` time that is not a real-time one, so it never runs."
+    },
+    {
       "code": "splunk_snapshot_drift",
       "meaning": "A Splunk tenant's snapshot in the workspace differs from the tenant."
     },
@@ -3125,13 +3129,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "778 diagnostic codes",
+  "message": "779 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 778
+    "codes": 779
   }
 }
 

@@ -16313,6 +16313,24 @@ fn sysdig_production_takes_a_displaced_rule_back() {
     }
 }
 
+/// #4702: while the default branch deploys a displaced rule's name disabled,
+/// the cleanup keeps a rule, which production disables, and deletes a tuning,
+/// which production only removes: kept, it would run on for good.
+#[test]
+fn sysdig_a_cleanup_deletes_the_displaced_tuning_a_disabled_block_names() {
+    for tuning in [false, true] {
+        let run = SysdigRename::new("00000000-0000-4000-8099-000000000328", tuning);
+        run.pull_request(41, "New name");
+        run.production("Third name", Some(r#"{"github": {"41": "open"}}"#));
+        run.production("New name", Some(r#"{"github": {"41": "merged"}}"#));
+        run.named("Third name", "DISABLED");
+        retire_staging(run.ws.path(), Vec::new());
+        let left = run.stand.rules();
+        assert!(left.contains(&"43".to_owned()), "{left:?}");
+        assert_eq!(left.contains(&"44".to_owned()), !tuning, "{left:?}");
+    }
+}
+
 /// A rename to a second name, a third and back to the second in one pull
 /// request: the last run takes 43 back, a tuning too, which it finds by the
 /// record's list and the name the tenant holds it under. Closed, the pull
