@@ -1,0 +1,38 @@
+---
+source: crates/opentide-lower/tests/common/mod.rs
+---
+86 queries: 49 with neither, 37 with a box, 6 with an open value
+    18  box tostring (unsupported)
+     6  box bag_unpack (unsupported)
+     6  box parse_xml (unsupported)
+     5  box make-graph (unsupported)
+     5  box mv-expand (unsupported)
+     5  box pivot (unsupported)
+     5  box substring (unsupported)
+     5  box toint (unsupported)
+     5  open kql:column-exists
+     4  box tolong (unsupported)
+     4  open kql:letter-case
+     2  box make-series (unsupported)
+     2  box row_window_session (unsupported)
+     2  box the mean of no value (unsupported)
+     1  box (a, b) = (unsupported)
+     1  box a call of a member (unsupported)
+     1  box division by zero (unsupported)
+     1  box facet (unsupported)
+     1  box find (unsupported)
+     1  box fork (unsupported)
+     1  box graph-mark-components (unsupported)
+     1  box graph-match (unsupported)
+     1  box graph-shortest-paths (unsupported)
+     1  box graph-to-table (unsupported)
+     1  box make_bag (unsupported)
+     1  box parse-kv (unsupported)
+     1  box partition (unsupported)
+     1  box range (unsupported)
+     1  box reduce (unsupported)
+     1  box scan (unsupported)
+     1  box todatetime (unsupported)
+     1  box top-hitters (unsupported)
+     1  box top-nested (unsupported)
+     1  box toreal (unsupported)

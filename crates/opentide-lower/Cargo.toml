@@ -15,13 +15,21 @@ workspace = true
 
 [dependencies]
 opentide-core.workspace = true
+# The profiles (`data/catalogs/<language>/mir/`), carried in.
+opentide-dataset.workspace = true
+opentide-kql.workspace = true
 opentide-mir.workspace = true
+opentide-parse.workspace = true
 # The words of a module's options are the formal definition's own types.
 opentide-semantics.workspace = true
+rowan.workspace = true
 serde.workspace = true
 toml.workspace = true
 # The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
 vstd.workspace = true
+
+[build-dependencies]
+opentide-dataset = { workspace = true, features = ["encode"] }
 
 [dev-dependencies]
 arbtest.workspace = true

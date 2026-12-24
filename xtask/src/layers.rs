@@ -1231,7 +1231,10 @@ mod tests {
             "opentide-lower",
             &[
                 ("opentide-core", None),
+                ("opentide-dataset", None),
+                ("opentide-kql", None),
                 ("opentide-mir", None),
+                ("opentide-parse", None),
                 ("opentide-semantics", None),
                 ("vstd", None),
             ],

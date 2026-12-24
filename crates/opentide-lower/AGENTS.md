@@ -41,6 +41,23 @@ A language is a module of its own on these (`kql` is the first, #4518), with its
 6. `Session::finish` seals it. `Lowered::gave_up` is a bug here, never the query's: a test over a
    corpus of real queries holds it to none.
 
+## How a language is tested
+
+`tests/languages.rs` has a module for each, and `tests/common/` what all are held to:
+
+- `census`: the profile answers the ten questions, and every entry of the catalogue has a row or is
+  excused with a reason; every row is a well-formed part of a module.
+- `cases`: `tests/cases/<language>.json` has queries, a log for each and the rows it gives, which the
+  specification's reference evaluator finds too. An open value that a case does not answer has to
+  give the same rows for each candidate. Write a case where a wrong lowering would give other rows:
+  a missing field, the other letter case, a second value, a tie, an edge. `says` is what the rows
+  rest on: `measured`, `documented` or `hand`.
+- `corpus`: every query of the corpora lowers, also cut short. The snapshot counts the boxes and open
+  values by name.
+
+`INSTA_UPDATE=always cargo test -p opentide-lower --test languages <language>` records the snapshots;
+read the modules in them.
+
 ## Rules
 
 - Total: no query makes a lowering panic, and every query that parses has a module.

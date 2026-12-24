@@ -9,6 +9,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod form;
+pub mod kql;
 pub mod profile;
 pub mod seal;
 pub mod session;
