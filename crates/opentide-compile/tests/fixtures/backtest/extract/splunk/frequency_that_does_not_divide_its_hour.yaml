@@ -1,0 +1,11 @@
+# Source: https://help.splunk.com/en/splunk-enterprise/administer/admin-manual/10.6/configuration-file-reference/10.6.1-configuration-file-reference/savedsearches.conf
+# Source: crates/opentide-compile/src/splunk.rs deployed_run_settings (what deploy writes, opentide#4687)
+# Behaviour: a frequency of 45m is deployed as */45, which runs at :00 and :45, and is replayed so
+block:
+  status: RELEASE
+  query: index=main sourcetype=WinEventLog EventCode=4625
+  scheduling:
+    schedule:
+      frequency: 45m
+    timerange:
+      lookback: 45m

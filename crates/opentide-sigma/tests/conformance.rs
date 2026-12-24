@@ -55,10 +55,13 @@ fn expected(code: &str, dialect: Dialect, warning: bool) -> Severity {
         return Severity::Warning;
     }
     match (code, dialect) {
-        // HarfangLab's tenant refuses `count()` and a modifier outside its list (#4196): errors;
-        // its other aggregations are the `warning` fixture.
-        (codes::SIGMA_UNKNOWN_LOGSOURCE | codes::SIGMA_UNKNOWN_FIELD, Dialect::HarfangLab)
-        | (codes::SIGMA_UNUSED_IDENTIFIER, _) => Severity::Warning,
+        (codes::SIGMA_UNUSED_IDENTIFIER, _) => Severity::Warning,
+        // HarfangLab's tenant refuses `count()`, a modifier outside its list, and the log sources
+        // and fields it does not know (#4196): errors; what it is not known to refuse is the
+        // `warning` fixture.
+        (codes::SIGMA_UNKNOWN_LOGSOURCE | codes::SIGMA_UNKNOWN_FIELD, Dialect::HarfangLab) => {
+            Severity::Error
+        }
         (
             codes::SIGMA_UNKNOWN_LOGSOURCE
             | codes::SIGMA_UNKNOWN_FIELD

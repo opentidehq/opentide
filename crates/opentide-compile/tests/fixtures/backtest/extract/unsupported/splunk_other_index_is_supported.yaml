@@ -3,6 +3,7 @@
 # Behaviour: an index that only starts with risk is another index: supported
 platform: splunk
 block:
+  status: RELEASE
   query: "index=risky_business sourcetype=audit | stats count by user"
   scheduling:
     schedule:

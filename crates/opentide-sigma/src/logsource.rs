@@ -3,9 +3,10 @@
 //! field keys are checked against (`sigma_unknown_field`).
 //!
 //! Under the standard dialect the taxonomy advises (a hint) and a log source it does not list
-//! is the team's own. Under `harfanglab` the catalogue is closed (a warning), and it needs a
-//! `product` and a `category` or a `service` (one of [`HARFANGLAB_SERVICES`]); what the tenant
-//! refuses is an error: an unknown service, and a field a service does not have.
+//! is the team's own. Under `harfanglab` the catalogue is closed, and it needs a `product` and a
+//! `category` or a `service` (one of [`HARFANGLAB_SERVICES`]): a name the tenant is known to refuse
+//! is an error, another outside the catalogue a warning (harfanglab-1.0 1.40, "Unknown log sources
+//! and fields").
 //!
 //! Verus: out of scope (rule 5): the log sources mirror the dialect's catalogue
 
@@ -42,6 +43,31 @@ const HARFANGLAB_SERVICE_PRODUCT: &str = "windows";
 /// The category whose fields a service has: a service accepts the same fields as `eventlog`.
 const HARFANGLAB_EVENT_LOG: &str = "eventlog";
 
+/// The categories the tenant takes with no `product` (#4197): under a product whose catalogue
+/// lacks one, nobody tried it.
+const HARFANGLAB_PRODUCTLESS: [&str; 9] = [
+    "file_download",
+    "file_read",
+    "file_remove",
+    "file_rename",
+    "file_shadowcopy",
+    "file_write",
+    "file_written_antivirus",
+    "file_written_executable",
+    "file_written_pdf",
+];
+
+/// Which fields outside a log source's own HarfangLab's tenant is known to refuse, an error.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refused {
+    /// None: the field gets the dialect's usual severity.
+    Unknown,
+    /// The names that were tried on every category ([`Catalog::harfanglab_tried`]).
+    Tried,
+    /// Every field: a `service` with no `category`.
+    Every,
+}
+
 /// A document's log source, as the checks of its fields need it.
 pub(crate) struct Logsource {
     /// The fields a search of this document is checked against; `None` where the catalogue lists
@@ -53,9 +79,8 @@ pub(crate) struct Logsource {
     /// member) is one of the log source's fields: under `harfanglab`, with a `service` or the
     /// category `eventlog` (harfanglab-1.0 1.32, "Event data fields").
     pub(crate) event_log: bool,
-    /// Whether the tenant refuses a field outside [`Self::fields`], so that it is an error rather
-    /// than the dialect's usual severity: under `harfanglab`, a `service` with no `category`.
-    pub(crate) closed: bool,
+    /// The fields outside [`Self::fields`] that are an error, since the tenant refuses them.
+    pub(crate) refused: Refused,
 }
 
 impl Logsource {
@@ -64,7 +89,7 @@ impl Logsource {
             fields: None,
             name: String::new(),
             event_log: false,
-            closed: false,
+            refused: Refused::Unknown,
         }
     }
 }
@@ -161,7 +186,7 @@ pub(crate) fn fields(
                 fields: ctx.catalog.fields(product, category, service),
                 name: name(product, category, service),
                 event_log: false,
-                closed: false,
+                refused: Refused::Unknown,
             }
         }
         Dialect::HarfangLab => {
@@ -175,7 +200,12 @@ pub(crate) fn fields(
                     fields: ctx.catalog.fields(Some(p), Some(c), None),
                     name: name(Some(p), Some(c), service),
                     event_log,
-                    closed: false,
+                    // A category beside a service was not tried field by field.
+                    refused: if service.is_none() {
+                        Refused::Tried
+                    } else {
+                        Refused::Unknown
+                    },
                 },
                 // A Windows service has the `eventlog` family, and the tenant refuses another field.
                 (Some(p), None, Some(s))
@@ -185,13 +215,10 @@ pub(crate) fn fields(
                         fields: ctx.catalog.harfanglab_service_fields(),
                         name: name(Some(p), None, Some(s)),
                         event_log,
-                        closed: true,
+                        refused: Refused::Every,
                     }
                 }
-                _ => Logsource {
-                    event_log,
-                    ..Logsource::open()
-                },
+                _ => Logsource::open(),
             }
         }
     }
@@ -303,10 +330,20 @@ fn harfanglab(
         }
         return;
     };
+    // The tenant's list of log sources is closed, but a category beside a service was not tried.
+    let refused = if service.is_none() {
+        Severity::Error
+    } else {
+        Severity::Warning
+    };
+    let severity = match category {
+        Some(c) if HARFANGLAB_PRODUCTLESS.contains(&c.text.as_str()) => Severity::Warning,
+        _ => refused,
+    };
     if !catalog.has_product(&p.text) {
         sink.suggest(
             code,
-            Severity::Warning,
+            severity,
             p.span,
             format!(
                 "`{}` is not a HarfangLab product ({})",
@@ -318,7 +355,7 @@ fn harfanglab(
         return;
     }
     match category {
-        None if service.is_none() => sink.warning(
+        None if service.is_none() => sink.error(
             code,
             at,
             format!(
@@ -329,7 +366,7 @@ fn harfanglab(
         None => {}
         Some(c) if !catalog.has_category(Some(&p.text), &c.text) => sink.suggest(
             code,
-            Severity::Warning,
+            severity,
             c.span,
             format!(
                 "`{}` is not a category of the HarfangLab product {}",
@@ -500,11 +537,11 @@ mod tests {
         );
     }
 
-    /// Neither a `category` nor a `service`: the warning names both.
+    /// Neither a `category` nor a `service`: the error names both.
     #[test]
     fn harfanglab_needs_a_category_or_a_service() {
         let needs = |message: &str, at: &str| {
-            vec![(Severity::Warning, message.to_owned(), at.to_owned(), None)]
+            vec![(Severity::Error, message.to_owned(), at.to_owned(), None)]
         };
         assert_eq!(
             harfanglab("{product: windows}"),
@@ -535,6 +572,40 @@ mod tests {
                 "HarfangLab's Sigma needs a `category` or a `service` in `logsource`",
             ]
         );
+    }
+
+    /// #4196: a product or category outside the catalogue is an error, since the tenant's list of
+    /// log sources is closed; a warning where nobody tried it: a category the tenant takes with no
+    /// product, and any beside a service.
+    #[test]
+    fn harfanglab_refuses_a_log_source_outside_its_catalogue() {
+        let severities = |logsource: &str| {
+            harfanglab(logsource)
+                .into_iter()
+                .map(|f| f.0)
+                .collect::<Vec<_>>()
+        };
+        for refused in [
+            "{product: windows, category: dns}",
+            "{product: linux, category: filesystem_create}",
+            "{product: plan9, category: process_creation}",
+            "{product: plan9}",
+        ] {
+            assert_eq!(severities(refused), [Severity::Error], "{refused}");
+        }
+        for untried in [
+            "{product: windows, category: file_written_antivirus}",
+            "{product: linux, category: file_read}",
+            "{product: windows, category: dns, service: security}",
+            "{product: plan9, service: auditd}",
+            "{category: file_read}",
+            "{category: process_creation}",
+        ] {
+            let found = severities(untried);
+            assert!(!found.is_empty(), "{untried}");
+            assert!(found.iter().all(|s| *s == Severity::Warning), "{untried}");
+        }
+        assert_eq!(severities("{product: windows, category: file_read}"), []);
     }
 
     /// #4205: a `service` outside the eight is an error at the service, which the tenant refuses

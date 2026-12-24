@@ -3,6 +3,7 @@
 # Behaviour: a bare index=* beside a sourcetype list that has stash may read the risk index: unsupported
 platform: splunk
 block:
+  status: RELEASE
   query: "index=* sourcetype IN (stash) | stats count"
   scheduling:
     schedule:

@@ -434,18 +434,18 @@ fn compare(part: Part, a: &Tenant, b: &Tenant, env: Env<'_>) -> Compared {
 
 /// Two APIs, each a region's (*named*) or an address in its place
 /// (*addresses*), as *base* builds them. An address beside a region that
-/// differ may be a proxy to it, so it tells nothing.
+/// differ may be a proxy to it, so it tells nothing. Two unread APIs are one
+/// only when one variable stands for the same setting in both.
 fn api(
     named: (Read, Read),
     addresses: (Read, Read),
     base: impl Fn(Option<&str>, Option<&str>) -> Option<String>,
 ) -> Compared {
-    let one = |named: &Read, url: &Read| -> Result<(bool, Option<String>), String> {
+    let one = |named: &Read, url: &Read| -> Result<(bool, Option<String>), (bool, String)> {
         match (named, url) {
             (_, Read::Value(url)) => Ok((true, base(None, Some(url)))),
-            (_, Read::Unset(variable)) | (Read::Unset(variable), Read::Missing) => {
-                Err(variable.clone())
-            }
+            (_, Read::Unset(variable)) => Err((true, variable.clone())),
+            (Read::Unset(variable), Read::Missing) => Err((false, variable.clone())),
             (Read::Value(named), Read::Missing) => {
                 Ok((false, base(Some(named.to_ascii_lowercase().as_str()), None)))
             }

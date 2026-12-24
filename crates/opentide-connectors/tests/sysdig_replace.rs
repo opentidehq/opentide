@@ -3380,3 +3380,96 @@ mod histories {
         next
     }
 }
+
+/// The failure message of a replacement cut short names the steps still to do,
+/// and no other: the new name leaves its policies only for a rule to disable
+/// that took one already on the tenant.
+#[test]
+fn sysdig_a_partial_replacement_names_only_the_steps_left() {
+    // A rule to disable creates its new rule in no policy: none to leave.
+    let stand = Stand::new(&[OLD], &[]);
+    stand.hold(42, OLD, false);
+    stand.fail("PUT", "/api/v2/policies/7", 500, r#"{"message":"boom"}"#, 1);
+    let mut rule = update("42", NEW, &["7"]);
+    rule.disable = true;
+    let (outcome, sent) = deploy(&stand, &rule);
+    assert_eq!(
+        outcome.failure.unwrap().message,
+        format!(
+            "update policy 'policy 7': HTTP 500: boom; the replacement still has to remove \
+             '{OLD}' from the policies that hold it, then delete rule 42"
+        ),
+        "{sent:?}"
+    );
+
+    // An enabled rule that takes one already there joins it to its policies.
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    let (stand, marked) = renamed_to_a_marked_rule(Operation::Update);
+    stand.fail("PUT", "/api/v2/policies/9", 500, r#"{"message":"boom"}"#, 1);
+    let request = DeployRequest::new("42", Operation::Update, marked.body)
+        .with_policies(Some(vec!["9".to_owned()]))
+        .with_recorded(Some(Recorded::new(OLD, [7])))
+        .marked("00000000-0000-4000-8003-0000000000aa", Vec::new());
+    stand.0.lock().unwrap().rules.remove(&43);
+    stand.0.lock().unwrap().policies.get_mut(&9).unwrap()["ruleNames"] = json!([]);
+    let (failed, sent) = deploy_with(&stand, |cx| {
+        block_on(deployer.deploy(cx, &request)).unwrap()
+    });
+    assert_eq!(
+        failed.unwrap_err().failure.message,
+        format!(
+            "update policy 'policy 9': HTTP 500: boom; the replacement still has to add the new \
+             rule to policy 'policy 9' (9), then remove '{OLD}' from the policies that hold it, \
+             then delete rule 42"
+        ),
+        "{sent:?}"
+    );
+}
+
+/// The lookup of the rules of [`NEW`].
+const NEW_LOOKUP: &str = "/api/secure/rules/groups?name=opentide-scratch+rule+%28renamed%29";
+
+/// The rule being replaced is never taken as its own replacement, though the
+/// lookup lists it under the new name with the marker, and one rule listed
+/// twice is one rule, not two that carry the marker.
+#[test]
+fn sysdig_a_replacement_takes_a_marked_rule_once_and_never_the_rule_it_replaces() {
+    let uuid = "00000000-0000-4000-8003-0000000000aa";
+    let listed = |id: i64| {
+        let mut rule = body(NEW, false);
+        rule["tags"] = json!(["opentide", format!("opentide_uuid:{uuid}")]);
+        rule["id"] = id.into();
+        rule["version"] = 1.into();
+        rule
+    };
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    for (lookup, taken, rules) in [
+        // Only the replaced rule: a new one is created.
+        (json!([listed(42)]), "43", vec![43]),
+        (json!([listed(42), listed(44), listed(44)]), "44", vec![44]),
+    ] {
+        let stand = Stand::new(&[OLD], &[]);
+        stand.hold(42, OLD, false);
+        if taken == "44" {
+            stand.0.lock().unwrap().rules.insert(44, listed(44));
+        }
+        stand.fail("GET", NEW_LOOKUP, 200, lookup.to_string().leak(), 1);
+        let request = DeployRequest::new(
+            "42",
+            Operation::Update,
+            serde_json::to_vec(&body(NEW, false)).unwrap(),
+        )
+        .with_policies(Some(vec!["7".to_owned()]))
+        .with_recorded(Some(Recorded::new(OLD, [7])))
+        .marked(uuid, Vec::new());
+        let (done, sent) = deploy_with(&stand, |cx| {
+            block_on(deployer.deploy(cx, &request)).unwrap()
+        });
+        let done = done.unwrap_or_else(|error| panic!("{sent:?}: {error:?}"));
+        assert_eq!(done.remote_id.as_deref(), Some(taken), "{sent:?}");
+        assert_eq!(stand.rules(), rules, "{sent:?}");
+        assert_eq!(stand.names(7), json!([NEW]), "{sent:?}");
+    }
+}

@@ -3,6 +3,7 @@
 # Behaviour: an index that a subsearch returns is not a literal, and a search the grammar cannot parse is read as text
 platform: splunk
 block:
+  status: RELEASE
   query: "index=[ | inputlookup idx | fields index ] | stats count"
   scheduling:
     schedule:

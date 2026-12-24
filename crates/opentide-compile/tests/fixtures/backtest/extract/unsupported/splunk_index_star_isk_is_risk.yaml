@@ -3,6 +3,7 @@
 # Behaviour: a glob that matches risk and has a literal character is the risk index, however it matches: unsupported
 platform: splunk
 block:
+  status: RELEASE
   query: "index=*isk | stats count"
   scheduling:
     schedule:

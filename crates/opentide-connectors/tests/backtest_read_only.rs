@@ -45,10 +45,11 @@ const ALLOWED_WRITES: &[(&str, &str)] = &[
 ];
 
 /// The shared files of `src/backtest/`: checked against every list.
-const SHARED: [&str; 10] = [
+const SHARED: [&str; 11] = [
     "mod.rs",
     "plan/mod.rs",
     "plan/chunk.rs",
+    "plan/grid.rs",
     "plan/phase.rs",
     "plan/sample.rs",
     "exec.rs",

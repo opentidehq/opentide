@@ -158,6 +158,13 @@ sessions held 32 of the 47 open issues, and none had an assignee.
 - **Claim** before the first edit: assign the issue, then post one comment with the state, the
   owning session's title and link, and the PR once there is one. An issue split between sessions
   names each part's owner.
+- **Book** every issue on the milestone of the release that will ship it, when you file it and again
+  when you claim it: no open issue is without one, and a closed one keeps the release that shipped
+  it. A bug goes on the next release unless its fix is too large or too risky for it; a feature goes
+  on the release that has room for it, never on one whose scope is closed. An epic is on the release
+  of its last sub-issue. When none fits, take the most sensible one and say so in the issue. Move
+  the issue when its fix moves. Other repositories: the specifications' milestones are named for the
+  opentide release that implements them (`opentide 2.0.0`), the rest use their own versions.
 - **Check** after claiming. Assigning is not a lock: if another session holds an older **live**
   claim (not "Released") on the same work, that session keeps it. Delete your comment and leave the
   assignee, which is the same account for both.
@@ -179,9 +186,13 @@ sessions held 32 of the 47 open issues, and none had an assignee.
 R=repos/opentidehq/opentide; ME=$(gh api user --jq .login)
 gh api "$R/issues?state=open&assignee=none&per_page=100" \
   --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'
+gh api "$R/milestones" --jq '.[] | "\(.number) \(.title)"'               # the open releases
+gh api "$R/issues?state=open&milestone=none&per_page=100" \
+  --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'       # must print nothing
 
 N=1234                 # the issue
 CLAIM=/tmp/claim-$N.md # outside the repository, so that it is never committed
+gh api -X PATCH "$R/issues/$N" -F milestone=4                            # a milestone's number
 gh api "$R/issues/$N/assignees" -f "assignees[]=$ME"
 ID=$(gh api "$R/issues/$N/comments" -F body=@"$CLAIM" --jq .id)          # claim; keep the id
 
@@ -209,4 +220,5 @@ PR #<number>, or what comes first while there is none.
   the result is correct and thinner than everything before it.
 - A brief for Rust code that does not ask for the mutants run, and a review that takes the counts
   line on trust.
+- An issue filed or worked on without a milestone, so that nobody can tell which release has its fix.
 - An issue worked on with no assignee and no claim comment, so that the next session starts it again.

@@ -1703,6 +1703,24 @@ pub(crate) fn availability(
     None
 }
 
+/// Whether `node` is the field `_id` of a `METADATA` clause.
+fn is_metadata_id(node: &SyntaxNode, source: &str) -> bool {
+    node.kind() == K::METADATA_FIELD && text_of(node, source) == "_id"
+}
+
+/// Whether the query asks a source for each document's `_id`
+/// (`FROM logs-* METADATA _id`), which Kibana knows an alert's document by: its
+/// own source, or a subquery's (`FROM a, (FROM b METADATA _id)`). Read from the
+/// tree, so a comment beside the name changes nothing, and a comment or a string
+/// that says the clause is not one (#4688). A later `KEEP`, `DROP` or `STATS`
+/// may still leave the column out of the result.
+#[must_use]
+pub fn requests_document_id(source: &str) -> bool {
+    crate::syntax_tree(source)
+        .descendants()
+        .any(|node| is_metadata_id(&node, source))
+}
+
 /// Non-aggregating `FROM` queries need `METADATA _id` so Elastic Security can
 /// de-duplicate alerts ([elastic-1.0] Advisories).
 fn metadata_id_advisory(root: &SyntaxNode, source: &str) -> Option<Diagnostic> {
@@ -1716,11 +1734,10 @@ fn metadata_id_advisory(root: &SyntaxNode, source: &str) -> Option<Diagnostic> {
         return None;
     }
     let metadata = source_cmd.children().find(|c| c.kind() == K::METADATA);
-    let has_id = metadata.as_ref().is_some_and(|m| {
-        m.children()
-            .any(|f| f.kind() == K::METADATA_FIELD && text_of(&f, source) == "_id")
-    });
-    if has_id {
+    if metadata
+        .as_ref()
+        .is_some_and(|m| m.children().any(|f| is_metadata_id(&f, source)))
+    {
         return None;
     }
     let span = metadata

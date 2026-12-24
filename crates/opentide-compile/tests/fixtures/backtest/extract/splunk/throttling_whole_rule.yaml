@@ -2,6 +2,7 @@
 # Source: RFC 0023 Appendix A.3 (opentidehq/specifications, rfcs/0023-backtesting-and-alert-budgets.md)
 # Behaviour: trigger.throttling with no fields suppresses the whole search for its duration
 block:
+  status: RELEASE
   query: index=main sourcetype=WinEventLog EventCode=4625
   scheduling:
     schedule:

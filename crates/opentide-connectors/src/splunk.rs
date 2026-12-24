@@ -1439,6 +1439,29 @@ impl Splunk {
         Ok(())
     }
 
+    /// Deletes the saved search the delete *request* of the rule *uuid*
+    /// names, unless it is not the rule's ([`left_by_delete`]): whether it
+    /// was deleted, and what the run says of it.
+    async fn delete_named(
+        &self,
+        cx: TenantContext<'_>,
+        request: &DeployRequest,
+        uuid: Option<&str>,
+    ) -> Result<(bool, Option<DeployWarning>), ConnectorError> {
+        let name = &request.rule_id;
+        let Some(found) = self.saved_search(cx, name).await? else {
+            return Ok((false, None));
+        };
+        let left = uuid.and_then(|uuid| left_by_delete(cx, &found, (name, uuid), request));
+        if left.is_some() {
+            return Ok((false, left));
+        }
+        self.delete_saved_search(cx, name).await?;
+        // Said, not raised: the run's warnings are for what to check.
+        let deleted = DeployWarning::new("splunk_alert_deleted", name.clone()).unraised();
+        Ok((true, Some(deleted)))
+    }
+
     /// [`Deployer::deploy`]: the saved search `request` names written, or
     /// deleted, and a renamed rule's old saved searches deleted.
     async fn deploy_saved_search(
@@ -1474,13 +1497,9 @@ impl Splunk {
         // a server error, a route that is not found) fails the rule.
         let mut gone = false;
         if request.operation == Operation::Delete {
-            if self.saved_search(cx, name).await?.is_some() {
-                self.delete_saved_search(cx, name).await?;
-                // Said, not raised: the run's warnings are for what to check.
-                warnings.push(DeployWarning::new("splunk_alert_deleted", name.clone()).unraised());
-            } else {
-                gone = true;
-            }
+            let (deleted, warning) = self.delete_named(cx, request, uuid.as_deref()).await?;
+            gone = !deleted;
+            warnings.extend(warning);
         } else {
             // The tenant already having it as sent (`Some(false)`) is
             // unchanged; the rename cleanup below runs all the same, so an
@@ -1931,6 +1950,44 @@ pub const SAVED_SEARCH_KEPT: &str = "splunk_saved_search_kept";
 /// The code of a rule written under its name whose old saved search could
 /// not be looked up or deleted.
 pub const RENAMED_CLEANUP_FAILED: &str = "splunk_renamed_search_not_deleted";
+
+/// The warning of a saved search that has a deleted rule's name and is not
+/// that rule's, so the delete left it.
+pub const NOT_THE_RULES: &str = "splunk_saved_search_not_the_rules";
+
+/// Why the delete of the rule *uuid* leaves *found*, the saved search under
+/// its *name*, as the warning it is reported with; `None` when it is deleted
+/// (#4709). One whose marker names another rule is that rule's, such as the
+/// rule that took the name in the same push. An unmarked one is deleted
+/// where the rule was deployed (it may predate the marker), and left where
+/// the rule may never have been ([`DeployRequest::only_marked`]).
+fn left_by_delete(
+    cx: TenantContext<'_>,
+    found: &SavedSearch,
+    (name, uuid): (&str, &str),
+    request: &DeployRequest,
+) -> Option<DeployWarning> {
+    let description = found.content.iter().find(|(key, _)| key == "description");
+    let owner = description.and_then(|(_, text)| opentide_compile::splunk::marked_rule(text));
+    let why = match owner {
+        Some(rule) if rule == uuid => return None,
+        Some(other) => format!("is rule {other}'s"),
+        None if request.only_marked => "does not carry the rule's marker".to_owned(),
+        None => return None,
+    };
+    let tenant = cx.tenant.label.tenant.trim();
+    let message = format!(
+        "saved search {name:?} on tenant {tenant:?} {why}, so deleting rule {uuid} left it"
+    );
+    let left = DeployWarning::new(NOT_THE_RULES, message);
+    // Another rule's needs no look; an unmarked one may be this rule's,
+    // its description edited by hand.
+    Some(if owner.is_some() {
+        left.unraised()
+    } else {
+        left
+    })
+}
 
 /// Why the rename cleanup of the rule *uuid* leaves its earlier name *old*
 /// under *cleanup* (deployment 1.21, splunk-1.0 1.10 "Pull-request
