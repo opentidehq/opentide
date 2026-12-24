@@ -296,6 +296,7 @@ impl HttpClient {
         let failed = |error: ConnectorError| SendFailure {
             error,
             unsent: false,
+            certificate_refused: false,
         };
         // `biased`: a connection cancelled before (or while) a step is
         // ready is interrupted, never answered by whichever branch tokio
@@ -315,6 +316,7 @@ impl HttpClient {
                 failure,
                 TransportFailure::Connect { .. } | TransportFailure::CertificateRefused { .. }
             ),
+            certificate_refused: matches!(failure, TransportFailure::CertificateRefused { .. }),
             error: self.error(failure, &url),
         };
         // The sends are the policy's (`retry::Resends::next`, proved): at
@@ -408,6 +410,9 @@ pub struct SendFailure {
     /// The request never left: its connection could not be made, or the
     /// tenant's certificate was refused, so the tenant did nothing with it.
     pub unsent: bool,
+    /// The certificate of the tenant, or of a proxy that reads the traffic,
+    /// is not one the settings trust: it would be refused again.
+    pub certificate_refused: bool,
 }
 
 /// What reached a tenant, counted by [`HttpClient::attempt`].

@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::interrupt::watched;
-use opentide_connectors::{Environment, HttpClient, HttpSettings, TenantLabel};
+use opentide_connectors::retry::{RetryPolicy, is_transient_status, parse_retry_after};
+use opentide_connectors::{ConnectorError, Environment, HttpClient, HttpSettings, TenantLabel};
 use tokio_util::sync::CancellationToken;
 
 use crate::commands::{Block, Report};
@@ -243,10 +244,60 @@ pub fn parse_manifest(
     }
 }
 
+/// Why a file of the skills repository could not be read, in fixed words: the
+/// transport's own go to the log at `debug`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// No connection to the host, or one that was dropped.
+    Unreachable(&'static str),
+    /// The host's certificate, or that of a proxy that reads the traffic, is
+    /// not trusted.
+    Untrusted(&'static str),
+    /// The host took the request and did not answer in time.
+    TimedOut(&'static str),
+    /// The host answered something else than the file.
+    Status(&'static str, u16),
+    /// The proxy or certificate settings cannot be used.
+    Setup(String),
+    /// What was read cannot be used, or is not asked for.
+    Unusable(&'static str),
+    /// Ctrl-C.
+    Interrupted,
+}
+
+impl Failure {
+    fn of(host: &'static str, error: &ConnectorError) -> Self {
+        tracing::debug!(host, error = %error, "skills_request_failed");
+        match error {
+            ConnectorError::Unreachable { .. } => Self::Unreachable(host),
+            ConnectorError::Timeout { .. } => Self::TimedOut(host),
+            ConnectorError::Setup { message, .. } => Self::Setup(message.clone()),
+            ConnectorError::Cancelled => Self::Interrupted,
+            _ => Self::Unusable("the answer could not be read"),
+        }
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreachable(host) => write!(f, "no connection to {host}"),
+            Self::Untrusted(host) => {
+                write!(f, "the certificate shown for {host} is not trusted")
+            }
+            Self::TimedOut(host) => write!(f, "no answer from {host} in time"),
+            Self::Status(host, status) => write!(f, "{host} answered HTTP {status}"),
+            Self::Setup(message) => f.write_str(message),
+            Self::Unusable(what) => f.write_str(what),
+            Self::Interrupted => f.write_str("interrupted"),
+        }
+    }
+}
+
 /// The message of a catalogue that could not be read.
-pub fn unavailable() -> String {
+pub fn unavailable(failure: &Failure) -> String {
     format!(
-        "Could not fetch skills catalogue from {DEFAULT_SOURCE}@{DEFAULT_REF}. \
+        "Could not fetch skills catalogue from {DEFAULT_SOURCE}@{DEFAULT_REF}: {failure}. \
          Check network access and that the skills repository is publicly reachable."
     )
 }
@@ -268,48 +319,145 @@ pub fn repo_file_path(path: &str) -> Option<&str> {
     Some(path)
 }
 
-/// The body of a `GET` of `url`, or `None` when it cannot be read: any
-/// transport failure or an answer that is not 2xx. `accept` is the
-/// request's `Accept` header, when it sends one.
-fn get(url: &str, accept: Option<&str>, network: Network<'_>) -> Option<Vec<u8>> {
+/// How one `GET` failed.
+struct Attempt {
+    failure: Failure,
+    /// Whether it may succeed if sent again.
+    again: bool,
+    /// The wait its `Retry-After` asks for.
+    asked: Option<Duration>,
+}
+
+impl Attempt {
+    fn last(failure: Failure) -> Self {
+        Self {
+            failure,
+            again: false,
+            asked: None,
+        }
+    }
+
+    /// No connection, one that was dropped, or an answer cut short: reading a
+    /// public file twice changes nothing, so each may be sent again.
+    fn of(host: &'static str, error: &ConnectorError) -> Self {
+        Self {
+            failure: Failure::of(host, error),
+            again: matches!(
+                error,
+                ConnectorError::Unreachable { .. } | ConnectorError::Answer { .. }
+            ),
+            asked: None,
+        }
+    }
+}
+
+/// The body of a `GET` of `path` on `host`. A connection that fails or drops
+/// and an answer that says to try again (a 429, a gateway's 502 to 504) are
+/// sent again as often as the connectors do, after their waits
+/// ([`RetryPolicy::standard`]) or the one the answer asks for, while it is
+/// less than [`TIMEOUT`] since the first was sent: a host that is slow to
+/// fail holds the command no longer than it did. `accept` is the request's `Accept`
+/// header, when it sends one.
+fn get(
+    host: &'static str,
+    path: &str,
+    accept: Option<&str>,
+    network: Network<'_>,
+) -> Result<Vec<u8>, Failure> {
     let environment = Environment::from_pairs(network.env.iter());
     let settings = HttpSettings {
         timeout: TIMEOUT,
         ..HttpSettings::default()
     };
     let label = TenantLabel::new("skills", DEFAULT_SOURCE);
-    let client = HttpClient::new(&label, &settings, &environment, network.proxy).ok()?;
+    let client = HttpClient::new(&label, &settings, &environment, network.proxy)
+        .map_err(|error| Failure::of(host, &error))?;
+    let url = format!("https://{host}{path}");
     let interrupted = network.interrupted;
-    opentide_connectors::runtime::sync_call(|| {
+    let read = opentide_connectors::runtime::sync_call(|| {
         opentide_connectors::runtime::block_on(async {
             let cancel = CancellationToken::new();
-            let work = async {
-                let mut request = client.request(opentide_connectors::transport::Method::GET, url);
+            let request = || {
+                let mut request = client.request(opentide_connectors::transport::Method::GET, &url);
                 if let Some(accept) = accept {
                     request =
                         request.header(opentide_connectors::transport::header::ACCEPT, accept);
                 }
-                let answer = client.send(request.build().ok()?, &cancel).await.ok()?;
-                if !answer.status().is_success() {
-                    return None;
-                }
-                client.bytes(answer, &cancel).await.ok()
+                request.build()
             };
-            // Ctrl-C stops the fetch.
-            watched(async { Ok(work.await) }, &cancel, interrupted).await
+            let attempt = async || {
+                let Ok(request) = request() else {
+                    return Err(Attempt::last(Failure::Unusable(
+                        "the request could not be made",
+                    )));
+                };
+                let answer = match client.send_or_unsent(request, &cancel).await {
+                    Ok(answer) => answer,
+                    Err(failed) if failed.certificate_refused => {
+                        return Err(Attempt::last(Failure::Untrusted(host)));
+                    }
+                    Err(failed) => return Err(Attempt::of(host, &failed.error)),
+                };
+                let status = answer.status();
+                if !status.is_success() {
+                    let asked = answer
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|value| value.to_str().ok())
+                        .and_then(|value| parse_retry_after(value, jiff::Timestamp::now()));
+                    return Err(Attempt {
+                        failure: Failure::Status(host, status.as_u16()),
+                        again: is_transient_status(status.as_u16()),
+                        asked,
+                    });
+                }
+                let read = client.bytes(answer, &cancel).await;
+                read.map_err(|error| Attempt::of(host, &error))
+            };
+            let work = async {
+                let end = tokio::time::Instant::now() + TIMEOUT;
+                let policy = RetryPolicy::standard();
+                let mut failed = match attempt().await {
+                    Ok(body) => return Ok(Ok(body)),
+                    Err(failed) => failed,
+                };
+                for retry in 0..policy.max_retries {
+                    let pause = failed.asked.unwrap_or_else(|| policy.backoff(retry));
+                    // What asks for a wait past the end is not waited for.
+                    if !failed.again || tokio::time::Instant::now() + pause >= end {
+                        break;
+                    }
+                    tokio::select! {
+                        biased;
+                        () = cancel.cancelled() => return Err(ConnectorError::Cancelled),
+                        () = tokio::time::sleep(pause) => {}
+                    }
+                    match tokio::time::timeout_at(end, attempt()).await {
+                        Ok(Ok(body)) => return Ok(Ok(body)),
+                        Ok(Err(next)) => failed = next,
+                        Err(_) => break,
+                    }
+                }
+                Ok(Err(failed.failure))
+            };
+            // Ctrl-C stops the fetch, and the wait before the next one.
+            watched(work, &cancel, interrupted).await
         })
-        .ok()
-        .and_then(Result::ok)
-        .flatten()
-    })
-    .ok()
-    .flatten()
+    });
+    match read {
+        Ok(Ok(Ok(read))) => read,
+        Ok(Ok(Err(error))) => Err(Failure::of(host, &error)),
+        // No runtime to run it on, or a panic.
+        Ok(Err(_)) | Err(_) => Err(Failure::Unusable("the request could not be made")),
+    }
 }
 
-/// The bytes of `path` in the skills repository at `git_ref`, or `None`
-/// when they cannot be read: any transport failure or an answer that is not
-/// 2xx.
-pub fn fetch_file(path: &str, git_ref: &str, network: Network<'_>) -> Option<Vec<u8>> {
+/// The bytes of `path` in the skills repository at `git_ref`.
+///
+/// # Errors
+///
+/// They cannot be read: any transport failure, or an answer that is not 2xx.
+pub fn fetch_file(path: &str, git_ref: &str, network: Network<'_>) -> Result<Vec<u8>, Failure> {
     let Some(path) = repo_file_path(path).filter(|_| ref_is_contained(git_ref)) else {
         tracing::warn!(
             source = DEFAULT_SOURCE,
@@ -317,60 +465,72 @@ pub fn fetch_file(path: &str, git_ref: &str, network: Network<'_>) -> Option<Vec
             path,
             "skills_download_url_rejected"
         );
-        return None;
+        return Err(Failure::Unusable("a file outside the repository is named"));
     };
     get(
-        &format!("https://{RAW_HOST}/{DEFAULT_SOURCE}/{git_ref}/{path}"),
+        RAW_HOST,
+        &format!("/{DEFAULT_SOURCE}/{git_ref}/{path}"),
         None,
         network,
     )
 }
 
 /// Every blob path of the skills repository at `git_ref`, from one call of
-/// GitHub's trees API; `None` when it cannot be
-/// read, or GitHub cut it short (`truncated`): a skill is never installed
-/// with files missing.
-pub fn fetch_tree(git_ref: &str, network: Network<'_>) -> Option<Vec<String>> {
+/// GitHub's trees API.
+///
+/// # Errors
+///
+/// It cannot be read, or GitHub cut it short (`truncated`): a skill is never
+/// installed with files missing.
+pub fn fetch_tree(git_ref: &str, network: Network<'_>) -> Result<Vec<String>, Failure> {
     if !ref_is_contained(git_ref) {
         tracing::warn!(
             source = DEFAULT_SOURCE,
             "ref" = git_ref,
             "skills_tree_url_rejected"
         );
-        return None;
+        return Err(Failure::Unusable("a ref outside the repository is named"));
     }
-    let url = format!("https://{API_HOST}/repos/{DEFAULT_SOURCE}/git/trees/{git_ref}?recursive=1");
-    let body = get(&url, Some("application/vnd.github+json"), network)?;
-    let data: serde_json::Value = serde_json::from_slice(&body).ok()?;
-    let data = data.as_object()?;
+    let body = get(
+        API_HOST,
+        &format!("/repos/{DEFAULT_SOURCE}/git/trees/{git_ref}?recursive=1"),
+        Some("application/vnd.github+json"),
+        network,
+    )?;
+    let data: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
     if data.get("truncated") == Some(&serde_json::Value::Bool(true)) {
-        return None;
+        return Err(Failure::Unusable("GitHub cut the list of files short"));
     }
-    let tree = data.get("tree")?.as_array()?;
-    Some(
-        tree.iter()
-            .filter_map(serde_json::Value::as_object)
-            .filter(|item| item.get("type").and_then(serde_json::Value::as_str) == Some("blob"))
-            .filter_map(|item| item.get("path").and_then(serde_json::Value::as_str))
-            .map(str::to_owned)
-            .collect(),
-    )
+    let Some(tree) = data.get("tree").and_then(serde_json::Value::as_array) else {
+        return Err(Failure::Unusable("the answer is not a list of files"));
+    };
+    Ok(tree
+        .iter()
+        .filter_map(serde_json::Value::as_object)
+        .filter(|item| item.get("type").and_then(serde_json::Value::as_str) == Some("blob"))
+        .filter_map(|item| item.get("path").and_then(serde_json::Value::as_str))
+        .map(str::to_owned)
+        .collect())
 }
 
 /// The live catalogue; never a packaged copy.
 pub fn load(refresh: bool, network: Network<'_>) -> Result<Manifest, String> {
-    let parsed = fetch_file("manifest.json", DEFAULT_REF, network)
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
-    match parsed {
-        Some(serde_json::Value::Object(data)) => Ok(parse_manifest(&data, refresh)),
-        _ => {
+    let read = fetch_file("manifest.json", DEFAULT_REF, network).and_then(|bytes| {
+        match serde_json::from_slice(&bytes) {
+            Ok(serde_json::Value::Object(data)) => Ok(data),
+            _ => Err(Failure::Unusable("the answer is not a manifest")),
+        }
+    });
+    match read {
+        Ok(data) => Ok(parse_manifest(&data, refresh)),
+        Err(failure) => {
             tracing::error!(
                 source = DEFAULT_SOURCE,
                 "ref" = DEFAULT_REF,
+                reason = %failure,
                 "skills_manifest_remote_unavailable"
             );
-            Err(unavailable())
+            Err(unavailable(&failure))
         }
     }
 }
@@ -701,15 +861,20 @@ mod tests {
             proxy: None,
             interrupted: &never,
         };
-        assert_eq!(fetch_file("../secrets", DEFAULT_REF, network), None);
-        assert_eq!(fetch_file("manifest.json", "../main", network), None);
+        let outside = Err(Failure::Unusable("a file outside the repository is named"));
+        assert_eq!(fetch_file("../secrets", DEFAULT_REF, network), outside);
+        assert_eq!(fetch_file("manifest.json", "../main", network), outside);
         // Refused by the proxy the environment names: no catalogue.
-        assert_eq!(load(false, network).unwrap_err(), unavailable());
+        assert_eq!(
+            load(false, network).unwrap_err(),
+            unavailable(&Failure::Unreachable(RAW_HOST))
+        );
     }
 
     /// The skills repository's raw host, answered by a local stand-in through
     /// the recording proxy (nothing is recorded or written): each request's
     /// path gets the status and body *answers* name for it, else a 404.
+    /// Several answers for one path are given in turn, the last one from then on.
     struct Catalogue {
         _proxy: opentide_cassette::Proxy,
         _ca: tempfile::NamedTempFile,
@@ -719,7 +884,7 @@ mod tests {
     impl Catalogue {
         fn serving(answers: &[(&str, u16, &str)]) -> Self {
             use std::io::{Read as _, Write as _};
-            let answers: Vec<(String, u16, String)> = answers
+            let mut answers: Vec<(String, u16, String)> = answers
                 .iter()
                 .map(|(path, status, body)| ((*path).to_owned(), *status, (*body).to_owned()))
                 .collect();
@@ -731,15 +896,23 @@ mod tests {
                     let read = stream.read(&mut buffer).unwrap_or(0);
                     let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
                     let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
-                    let (status, body) = answers
-                        .iter()
-                        .find(|(wanted, _, _)| *wanted == path)
-                        .map_or((404, "404: Not Found".to_owned()), |(_, status, body)| {
-                            (*status, body.clone())
-                        });
+                    let mut own = (0..answers.len()).filter(|at| answers[*at].0 == path);
+                    let (status, body) = match (own.next(), own.next()) {
+                        (Some(at), Some(_)) => {
+                            let (_, status, body) = answers.remove(at);
+                            (status, body)
+                        }
+                        (Some(at), None) => (answers[at].1, answers[at].2.clone()),
+                        (None, _) => (404, "404: Not Found".to_owned()),
+                    };
+                    let asked = if status == 429 {
+                        "Retry-After: 60\r\n"
+                    } else {
+                        ""
+                    };
                     let _ = write!(
                         stream,
-                        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        "HTTP/1.1 {status} X\r\n{asked}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
                     );
                 }
@@ -799,11 +972,11 @@ mod tests {
         let served = Catalogue::serving(&[(MANIFEST_PATH, 200, MANIFEST)]);
         let manifest = load(false, network(&served.env)).unwrap();
         assert_eq!(manifest.entries[0].slug, "fancy-skill");
-        for status in [404, 500, 503] {
+        for status in [404, 500] {
             let failing = Catalogue::serving(&[(MANIFEST_PATH, status, MANIFEST)]);
             assert_eq!(
                 load(false, network(&failing.env)).unwrap_err(),
-                unavailable(),
+                unavailable(&Failure::Status(RAW_HOST, status)),
                 "{status}"
             );
             let report = discover(
@@ -825,6 +998,106 @@ mod tests {
                     .starts_with("Could not fetch skills catalogue")
             );
         }
+    }
+
+    #[test]
+    fn a_gateways_error_is_asked_again_and_named_when_it_lasts() {
+        // #4945: one lost request ended the command.
+        let served = Catalogue::serving(&[
+            (MANIFEST_PATH, 503, "try again"),
+            (MANIFEST_PATH, 200, MANIFEST),
+        ]);
+        assert!(load(false, network(&served.env)).is_ok());
+        let failing = Catalogue::serving(&[(MANIFEST_PATH, 503, "try again")]);
+        assert_eq!(
+            load(false, network(&failing.env)).unwrap_err(),
+            "Could not fetch skills catalogue from opentidehq/skills@main: \
+             raw.githubusercontent.com answered HTTP 503. Check network access and that the \
+             skills repository is publicly reachable."
+        );
+        // An answer that is not a manifest is not asked for again.
+        let other = Catalogue::serving(&[
+            (MANIFEST_PATH, 200, "<html>sign in</html>"),
+            (MANIFEST_PATH, 200, MANIFEST),
+        ]);
+        assert_eq!(
+            load(false, network(&other.env)).unwrap_err(),
+            unavailable(&Failure::Unusable("the answer is not a manifest"))
+        );
+    }
+
+    #[test]
+    fn a_connection_that_drops_is_made_again_a_few_times() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let made = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let count = std::sync::Arc::clone(&made);
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                drop(stream);
+            }
+        });
+        let env = Env::from_pairs([("HTTPS_PROXY", proxy.as_str())]);
+        assert_eq!(
+            load(false, network(&env)).unwrap_err(),
+            unavailable(&Failure::Unreachable(RAW_HOST))
+        );
+        assert_eq!(
+            made.load(std::sync::atomic::Ordering::SeqCst),
+            1 + RetryPolicy::standard().max_retries
+        );
+    }
+
+    #[test]
+    fn a_wait_past_the_end_is_not_waited_for() {
+        // The stand-in asks for a minute with every 429.
+        let limited = Catalogue::serving(&[(MANIFEST_PATH, 429, "slow down")]);
+        let started = std::time::Instant::now();
+        assert_eq!(
+            load(false, network(&limited.env)).unwrap_err(),
+            unavailable(&Failure::Status(RAW_HOST, 429))
+        );
+        assert!(started.elapsed() < Duration::from_secs(5), "waited");
+    }
+
+    #[test]
+    fn a_certificate_that_is_not_trusted_is_named_and_not_asked_again() {
+        let served = Catalogue::serving(&[(MANIFEST_PATH, 200, MANIFEST)]);
+        // The proxy reads the traffic, and its authority is not in the bundle.
+        let other = Catalogue::serving(&[]);
+        let env = Env::from_pairs(served.env.iter().map(|(name, value)| {
+            let foreign = other.env.iter().find(|(at, _)| *at == name);
+            match foreign {
+                Some((_, bundle)) if name.contains("CA") || name.contains("CERT") => (name, bundle),
+                _ => (name, value),
+            }
+        }));
+        let started = std::time::Instant::now();
+        assert_eq!(
+            load(false, network(&env)).unwrap_err(),
+            unavailable(&Failure::Untrusted(RAW_HOST))
+        );
+        assert!(
+            started.elapsed() < RetryPolicy::standard().base_delay,
+            "sent again"
+        );
+    }
+
+    #[test]
+    fn what_may_be_sent_again() {
+        let unreachable = |reason: &str| ConnectorError::Unreachable {
+            platform: "skills".into(),
+            tenant: DEFAULT_SOURCE.into(),
+            address: format!("https://{RAW_HOST}"),
+            reason: reason.into(),
+        };
+        let dropped = Attempt::of(RAW_HOST, &unreachable("connection reset"));
+        assert!(dropped.again);
+        assert_eq!(dropped.failure, Failure::Unreachable(RAW_HOST));
+        let interrupted = Attempt::of(RAW_HOST, &ConnectorError::Cancelled);
+        assert!(!interrupted.again);
+        assert_eq!(interrupted.failure, Failure::Interrupted);
     }
 
     #[test]

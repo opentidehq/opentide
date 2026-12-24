@@ -23,7 +23,7 @@ use std::path::{Component, Path, PathBuf};
 use super::files::{StepResult, strings};
 use super::jsonc;
 use super::stage::Stage;
-use crate::commands::skills::{self as catalogue, Manifest, Network};
+use crate::commands::skills::{self as catalogue, Failure, Manifest, Network};
 use crate::json::Json;
 
 /// The skills installed when none is named.
@@ -182,7 +182,7 @@ impl Error {
 pub struct Catalogue<'a> {
     network: Network<'a>,
     manifest: OnceCell<Result<Manifest, String>>,
-    tree: OnceCell<Option<Vec<String>>>,
+    tree: OnceCell<Result<Vec<String>, Failure>>,
 }
 
 impl std::fmt::Debug for Catalogue<'_> {
@@ -216,15 +216,16 @@ impl<'a> Catalogue<'a> {
     }
 
     /// Every file of the repository at the catalogue's ref.
-    fn tree(&self, git_ref: &str) -> Option<&[String]> {
+    fn tree(&self, git_ref: &str) -> Result<&[String], Failure> {
         self.tree
             .get_or_init(|| catalogue::fetch_tree(git_ref, self.network))
             .as_deref()
+            .map_err(Clone::clone)
     }
 
-    /// The files under `folder/`, sorted, or `None` when the list cannot be
+    /// The files under `folder/`, sorted; an error when the list cannot be
     /// read or names a path that would leave the folder.
-    fn files_under(&self, folder: &str, git_ref: &str) -> Option<Vec<String>> {
+    fn files_under(&self, folder: &str, git_ref: &str) -> Result<Vec<String>, Failure> {
         let blobs = self.tree(git_ref)?;
         let prefix = format!("{folder}/");
         let mut paths = Vec::new();
@@ -234,16 +235,16 @@ impl<'a> Catalogue<'a> {
             };
             if catalogue::repo_file_path(rest).is_none() {
                 tracing::warn!(path = path.as_str(), "skills_tree_path_rejected");
-                return None;
+                return Err(Failure::Unusable("a file outside the skill is named"));
             }
             paths.push(path.clone());
         }
         paths.sort();
-        Some(paths)
+        Ok(paths)
     }
 
     /// The bytes of the repository's file at `path`.
-    fn file(&self, path: &str, git_ref: &str) -> Option<Vec<u8>> {
+    fn file(&self, path: &str, git_ref: &str) -> Result<Vec<u8>, Failure> {
         catalogue::fetch_file(path, git_ref, self.network)
     }
 }
@@ -254,9 +255,9 @@ fn is_bundled(slug: &str) -> bool {
 }
 
 /// The message of a skill that could not be downloaded.
-fn download_error(slug: &str, git_ref: &str) -> Error {
+fn download_error(slug: &str, git_ref: &str, failure: &Failure) -> Error {
     Error::Failed(format!(
-        "Could not download skill '{slug}' from {}@{git_ref}. Check network access and that the skills repository is publicly reachable.",
+        "Could not download skill '{slug}' from {}@{git_ref}: {failure}. Check network access and that the skills repository is publicly reachable.",
         catalogue::DEFAULT_SOURCE
     ))
 }
@@ -307,7 +308,7 @@ pub fn unavailable(options: &Options, catalogue: &Catalogue<'_>) -> Result<Vec<S
             !is_bundled(slug)
                 && catalogue
                     .file(&format!("skills/{slug}/SKILL.md"), &git_ref)
-                    .is_none()
+                    .is_err()
         })
         .collect())
 }
@@ -344,23 +345,23 @@ fn bundled_files(slug: &str) -> Option<Files> {
 }
 
 /// Every file under `skills/<slug>/` in the catalogue, by its path in the
-/// skill, or `None` when one is missing.
-fn catalogue_files(slug: &str, git_ref: &str, catalogue: &Catalogue<'_>) -> Option<Files> {
+/// skill; an error when one is missing.
+fn catalogue_files(slug: &str, git_ref: &str, catalogue: &Catalogue<'_>) -> Result<Files, Failure> {
     let folder = format!("skills/{slug}");
-    let paths = catalogue
-        .files_under(&folder, git_ref)
-        .filter(|paths| !paths.is_empty())?;
+    let paths = catalogue.files_under(&folder, git_ref)?;
     let prefix = format!("{folder}/");
     let mut files = Vec::with_capacity(paths.len());
     for path in paths {
         let bytes = catalogue.file(&path, git_ref)?;
-        let relative = path.strip_prefix(&prefix)?;
-        files.push((relative.to_owned(), bytes));
+        if let Some(relative) = path.strip_prefix(&prefix) {
+            files.push((relative.to_owned(), bytes));
+        }
     }
     files
         .iter()
         .any(|(name, _)| name == "SKILL.md")
         .then_some(files)
+        .ok_or(Failure::Unusable("the skill has no SKILL.md there"))
 }
 
 /// The files of the skill installed at `dest`, read through `stage`.
@@ -402,11 +403,12 @@ fn skill_files(
     {
         return Ok(Fetched::Write(files.clone()));
     }
-    if let Some(files) = catalogue_files(slug, git_ref, catalogue) {
-        return Ok(Fetched::Write(files));
-    }
+    let failure = match catalogue_files(slug, git_ref, catalogue) {
+        Ok(files) => return Ok(Fetched::Write(files)),
+        Err(failure) => failure,
+    };
     let Some(packaged) = bundled else {
-        return Err(download_error(slug, git_ref));
+        return Err(download_error(slug, git_ref, &failure));
     };
     let source = catalogue::DEFAULT_SOURCE;
     let place = format!(".agents/skills/{slug}");
@@ -1176,7 +1178,7 @@ mod tests {
         let mut listed = manifest();
         listed.catalogue_slugs = vec!["detection-engineering".to_owned()];
         let catalogue = loaded(network, Ok(listed));
-        let _ = catalogue.tree.set(Some(Vec::new()));
+        let _ = catalogue.tree.set(Ok(Vec::new()));
         catalogue
     }
 
@@ -1434,7 +1436,8 @@ mod tests {
         // The plugin is registered before the slugs are checked: its
         // settings file is staged although the run is refused.
         assert!(stage.is_file(&dir.path().join(CLAUDE_SETTINGS)));
-        let failing = loaded(network, Err(catalogue::unavailable()));
+        let offline = catalogue::unavailable(&Failure::Unreachable(catalogue::RAW_HOST));
+        let failing = loaded(network, Err(offline.clone()));
         let mut stage = Stage::new();
         assert_eq!(
             install(
@@ -1446,7 +1449,7 @@ mod tests {
                 },
                 &failing
             ),
-            Err(Error::Failed(catalogue::unavailable()))
+            Err(Error::Failed(offline))
         );
         assert_eq!(
             install(&mut stage, dir.path(), &Options::default(), &failing)
@@ -1485,7 +1488,7 @@ mod tests {
             description: String::new(),
         });
         let catalogue = loaded(network, Ok(known));
-        let _ = catalogue.tree.set(Some(vec![
+        let _ = catalogue.tree.set(Ok(vec![
             "skills/remote/SKILL.md".into(),
             "skills/remote/../escape".into(),
         ]));
@@ -1498,7 +1501,7 @@ mod tests {
         let error = install(&mut Stage::new(), dir.path(), &options, &catalogue).unwrap_err();
         assert_eq!(
             error.message(),
-            "Could not download skill 'remote' from opentidehq/skills@main. Check network access and that the skills repository is publicly reachable."
+            "Could not download skill 'remote' from opentidehq/skills@main: a file outside the skill is named. Check network access and that the skills repository is publicly reachable."
         );
         // The preflight names it: its SKILL.md cannot be fetched here.
         assert_eq!(unavailable(&options, &catalogue).unwrap(), ["remote"]);
