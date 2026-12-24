@@ -520,8 +520,10 @@ pub open spec fn last_of(rows: Seq<Entry>, row: Entry) -> Option<Entry>
 /// It is one of them.
 pub proof fn lemma_last_of(rows: Seq<Entry>, row: Entry)
     ensures
-        last_of(rows, row) matches Some(one) ==> one.who == row.who && one.key == row.key
-            && exists|k: int| 0 <= k < rows.len() && #[trigger] rows[k] == one,
+        last_of(rows, row) matches Some(one) ==> one.who == row.who && one.key == row.key && exists|
+            k: int,
+        |
+            0 <= k < rows.len() && #[trigger] rows[k] == one,
     decreases rows.len(),
 {
     if rows.len() > 0 {
