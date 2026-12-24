@@ -316,7 +316,7 @@ fn slots(record: &DeploymentRecord) -> BTreeSet<(String, String)> {
             out.insert((platform.clone(), tenant.clone()));
         }
     }
-    for held in [&record.displaced, &record.duplicates] {
+    for held in [&record.displaced, &record.duplicates, &record.joined] {
         for (platform, tenants) in held {
             for tenant in tenants.keys() {
                 out.insert((platform.clone(), tenant.clone()));
@@ -334,6 +334,59 @@ fn ids<'r>(
     held.get(platform)
         .and_then(|tenants| tenants.get(tenant))
         .map_or(&[], Vec::as_slice)
+}
+
+/// `joined` merged, policy by policy: *tip*'s entries with the policies
+/// *ours* added since *base*, without those it took out. An entry left with
+/// no policy goes.
+fn merge_joined(base: &[Value], ours: &[Value], tip: &[Value]) -> Vec<Value> {
+    let pairs = |list: &[Value]| -> Vec<(String, i64, sysdig::Recorded)> {
+        list.iter()
+            .filter_map(|entry| sysdig::read(entry).ok())
+            .flat_map(|(id, recorded)| {
+                let of = recorded.clone();
+                (recorded.policies.into_iter()).map(move |policy| (id.clone(), policy, of.clone()))
+            })
+            .collect()
+    };
+    let merged = merge_ids(
+        &pairs(base),
+        &pairs(ours),
+        &pairs(tip),
+        |(id, policy, _)| (id.clone(), *policy),
+    );
+    let mut out: Vec<(String, sysdig::Recorded)> = Vec::new();
+    for (id, policy, recorded) in merged {
+        match out.last_mut() {
+            Some((held, entry)) if *held == id => entry.policies.push(policy),
+            _ => {
+                let entry = sysdig::Recorded::new(recorded.name, vec![policy]);
+                out.push((id, entry));
+            }
+        }
+    }
+    out.iter()
+        .map(|(id, recorded)| sysdig::object(id, recorded))
+        .collect()
+}
+
+/// *tip*'s `joined` on the tenant with what *ours* changed since *base*
+/// ([`merge_joined`]).
+fn replay_joined(
+    base: &DeploymentRecord,
+    ours: &DeploymentRecord,
+    tip: &mut DeploymentRecord,
+    (platform, tenant): (&str, &str),
+) -> Result<(), StateError> {
+    let joined = merge_joined(
+        ids(&base.joined, platform, tenant),
+        ids(&ours.joined, platform, tenant),
+        ids(&tip.joined, platform, tenant),
+    );
+    if joined != ids(&tip.joined, platform, tenant) {
+        tip.set_joined(tenant, joined)?;
+    }
+    Ok(())
 }
 
 /// Whether *record* binds or lists *id* on the tenant.
@@ -478,6 +531,7 @@ pub fn replay_deployment(
         if duplicates != ids(&tip.duplicates, platform, tenant) {
             tip.set_duplicates(platform, tenant, duplicates)?;
         }
+        replay_joined(base, ours, tip, (platform, tenant))?;
     }
     for (key, value) in &ours.extra {
         tip.extra

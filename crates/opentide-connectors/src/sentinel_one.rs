@@ -2171,6 +2171,7 @@ impl SentinelOne {
                     return Ok(Sent::Gone(DeployOutcome {
                         id_change: None,
                         sysdig: None,
+                        sysdig_beside: None,
                         events,
                         remote_id: None,
                         operation: request.operation,
@@ -2206,6 +2207,7 @@ impl SentinelOne {
         Ok(Sent::Done(DeployOutcome {
             id_change: None,
             sysdig: None,
+            sysdig_beside: None,
             events,
             remote_id,
             operation: request.operation,

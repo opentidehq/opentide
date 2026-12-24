@@ -302,6 +302,64 @@ fn a_sysdig_binding_keeps_its_object_and_its_duplicate_loses_the_replacement() {
     DeploymentRecord::from_file(&fs, &path, None).unwrap();
 }
 
+/// `joined` merges policy by policy: what this run added joins the tip's,
+/// what it took out goes, and an entry with none left goes with them (#4780).
+#[test]
+fn joined_policies_merge_one_by_one() {
+    let with = |entries: &[(&str, &[i64])]| {
+        let mut record = record();
+        let entry =
+            |(id, policies): &(&str, &[i64])| json!({"id": id, "name": "A", "policies": policies});
+        record
+            .set_joined(T, entries.iter().map(entry).collect())
+            .unwrap();
+        record
+    };
+    for (base, ours, tip, expected) in [
+        (
+            with(&[]),
+            with(&[("5", &[1])]),
+            with(&[]),
+            with(&[("5", &[1])]),
+        ),
+        (
+            with(&[]),
+            with(&[("5", &[1])]),
+            with(&[("5", &[2])]),
+            with(&[("5", &[1, 2])]),
+        ),
+        (
+            with(&[("5", &[1])]),
+            with(&[]),
+            with(&[("5", &[1, 2])]),
+            with(&[("5", &[2])]),
+        ),
+        (
+            with(&[("5", &[1])]),
+            with(&[]),
+            with(&[("5", &[1])]),
+            with(&[]),
+        ),
+        (
+            with(&[("5", &[1])]),
+            with(&[("5", &[1])]),
+            with(&[]),
+            with(&[]),
+        ),
+        (
+            with(&[]),
+            with(&[("6", &[1])]),
+            with(&[("5", &[1])]),
+            with(&[("5", &[1]), ("6", &[1])]),
+        ),
+    ] {
+        let case = format!("{:?} {:?} {:?}", base.joined, ours.joined, tip.joined);
+        let mut tip = tip;
+        replay_deployment(&base, &ours, &mut tip, PATH).unwrap();
+        assert_eq!(tip.joined, expected.joined, "{case}");
+    }
+}
+
 #[test]
 fn a_rebind_the_fold_raced_keeps_the_new_id_with_the_runs_changes() {
     // The fold took 100 (change 1 merged) while this run recreated the rule

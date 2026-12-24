@@ -144,6 +144,15 @@ pub enum RenameCleanup {
         /// How the two tenants stand to each other, as the warning says it.
         shared: String,
     },
+    /// Every earlier name but *name*, the copy that an open pull or merge
+    /// request staged: a run that persists state retires the rule, and
+    /// production's saved search has another name (#4794).
+    Except {
+        /// The name the inflight id record binds for *holder*.
+        name: String,
+        /// The open pull or merge request.
+        holder: String,
+    },
 }
 
 /// One compiled rule to deploy (the body `opentide-compile` built).
@@ -255,6 +264,13 @@ pub struct DeployRequest {
     /// the policies recorded that it no longer wants (deployment-state, "An id
     /// taken back", #4702). Empty on any other platform.
     pub rules_displaced: Vec<(String, opentide_workspace::state::sysdig::Recorded)>,
+    /// What deployment state knows of the policies this Sysdig rule was put
+    /// in beyond its binding, by the rule's id on the tenant: the rule its
+    /// inflight id record binds, lists, or names under `joined` (sysdig-1.1,
+    /// Reconcile). Whichever of them the deploy ends up with is in those
+    /// policies, so they count as recorded for it. Empty on any other
+    /// platform.
+    pub policies_known: Vec<(String, opentide_workspace::state::sysdig::Recorded)>,
     /// Whether a delete whose recorded rule the tenant answers gone is done
     /// there, without the lookup by marker row 3b makes otherwise
     /// ([`crate::deploy::adopt`]): `opentide deploy` sets it on a run that
@@ -326,6 +342,7 @@ impl DeployRequest {
             tunings_bound: Vec::new(),
             tunings_listed: Vec::new(),
             rules_displaced: Vec::new(),
+            policies_known: Vec::new(),
             keep_bound: None,
             shard_bound: None,
             shard_replaces: None,
@@ -386,6 +403,17 @@ impl DeployRequest {
         rules: Vec<(String, opentide_workspace::state::sysdig::Recorded)>,
     ) -> Self {
         self.rules_displaced = rules;
+        self
+    }
+
+    /// The same request with what deployment state knows of the policies its
+    /// rule is in ([`DeployRequest::policies_known`]).
+    #[must_use]
+    pub fn with_policies_known(
+        mut self,
+        rules: Vec<(String, opentide_workspace::state::sysdig::Recorded)>,
+    ) -> Self {
+        self.policies_known = rules;
         self
     }
 
@@ -614,6 +642,10 @@ pub struct DeployOutcome {
     /// binding the record then releases (sysdig-1.1 1.28, `remote_id` the
     /// shard's id). `false` for the other platforms.
     pub(crate) released: bool,
+    /// The policies such a take back put the shard's rule in, ended or
+    /// failed: the run cannot record them in the shard, so the inflight id
+    /// record lists them under `joined`. `None` for the other platforms.
+    pub(crate) sysdig_beside: Option<Box<opentide_workspace::state::sysdig::SysdigBinding>>,
 }
 
 /// Equal when what the SDK sees is equal: `id_change`, the crate's own
@@ -629,6 +661,7 @@ impl PartialEq for DeployOutcome {
             id_change: _,
             sysdig: _,
             released: _,
+            sysdig_beside: _,
         } = self;
         *remote_id == other.remote_id
             && *operation == other.operation
@@ -648,6 +681,7 @@ impl DeployOutcome {
             events: Vec::new(),
             id_change: None,
             sysdig: None,
+            sysdig_beside: None,
             released: false,
         }
     }
@@ -979,7 +1013,8 @@ impl DeployError {
         let empty = partial.remote_id.is_none()
             && partial.warnings.is_empty()
             && partial.events.is_empty()
-            && partial.sysdig.is_none();
+            && partial.sysdig.is_none()
+            && partial.sysdig_beside.is_none();
         self.partial = (!empty).then(|| Box::new(partial));
         self
     }

@@ -763,6 +763,7 @@ fn by_the_replay(
             }
         }
     }
+    joined_merge([base, ours, tip, after])?;
     for id in held(base) {
         let place = (id.0.as_str(), id.1.as_str(), id.2.as_str());
         let lists = |record, list| lists(record, list, place);
@@ -776,6 +777,28 @@ fn by_the_replay(
         }
     }
     reported(conflicts, &expected)
+}
+
+/// Each policy of `joined`, by tenant and rule.
+fn joined(record: &DeploymentRecord) -> BTreeSet<(String, String, i64)> {
+    let tenants = record.joined.values().flatten();
+    tenants
+        .flat_map(|(tenant, entries)| entries.iter().map(move |entry| (tenant, entry)))
+        .filter_map(|(tenant, entry)| Some((tenant, sysdig::read(entry).ok()?)))
+        .flat_map(|(tenant, (id, rule))| {
+            (rule.policies.into_iter()).map(move |policy| (tenant.clone(), id.clone(), policy))
+        })
+        .collect()
+}
+
+/// `joined` after a replay: the tip's policies, with those the run added and
+/// without those it took out.
+fn joined_merge([base, ours, tip, after]: [&DeploymentRecord; 4]) -> Verdict {
+    let [base, ours, tip, after] = [base, ours, tip, after].map(joined);
+    let expected: BTreeSet<_> = &(&tip - &(&base - &ours)) | &(&ours - &base);
+    ensure(after == expected, || {
+        format!("joined {after:?}, not {expected:?}")
+    })
 }
 
 /// What the Sysdig binding of one rule says beside its id after a replay: what
@@ -1609,7 +1632,7 @@ mod tests {
     #[test]
     fn every_outcome_is_reached() {
         let (mut fates, mut left) = (BTreeSet::new(), BTreeSet::new());
-        for seed in 0..1_500 {
+        for seed in 0..6_000 {
             let bytes = crate::generate::workspace::spread(seed);
             let mut input = arbitrary::Unstructured::new(&bytes);
             let Some((record, shard, answers)) = scene(&mut Draw::new(&mut input)) else {
@@ -1638,8 +1661,8 @@ mod tests {
         assert_eq!(
             of(&left),
             "Binding Delete, Binding OwnedElsewhere, Binding Production, Displaced Delete, \
-             Displaced OwnedElsewhere, Duplicate Delete, Duplicate OwnedElsewhere, \
-             Duplicate Production, Replaced Delete, Replaced Unfinished"
+             Displaced OwnedElsewhere, Displaced Production, Duplicate Delete, \
+             Duplicate OwnedElsewhere, Duplicate Production, Duplicate Unfinished, Replaced Delete, Replaced Unfinished"
         );
     }
 
