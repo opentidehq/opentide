@@ -422,6 +422,15 @@ impl CarbonBlack {
         cx: TenantContext<'_>,
         plan: &ReportDeploy,
     ) -> Result<Deployed, ConnectorError> {
+        Self::write_report(cx, plan).await.map(|(done, _)| done)
+    }
+
+    /// [`deploy_report`](Self::deploy_report), and the ids of the
+    /// [`Lookup::namesakes`] it left as they are.
+    async fn write_report(
+        cx: TenantContext<'_>,
+        plan: &ReportDeploy,
+    ) -> Result<(Deployed, Vec<String>), ConnectorError> {
         let org = Org::of(cx)?;
         let run = ReportRun {
             cx,
@@ -441,6 +450,7 @@ impl CarbonBlack {
             report_ids,
             own,
             elsewhere,
+            namesakes,
         } = run.lookup().await?;
         let ioc = ioc_of(plan);
         let change = match own {
@@ -456,11 +466,12 @@ impl CarbonBlack {
                 Err(failed) => left.push(failed),
             }
         }
-        Ok(Deployed {
+        let done = Deployed {
             change,
             elsewhere: cleaned,
             left,
-        })
+        };
+        Ok((done, namesakes))
     }
 
     /// A process search over the request's window:
@@ -925,10 +936,26 @@ struct Lookup {
     watchlist: Map<String, Value>,
     /// The ids of its reports, in order.
     report_ids: Vec<String>,
-    /// The rule's report: the last of the rule's title.
+    /// The rule's report: the last of the rule's title that holds the rule's
+    /// IOC ([`is_own`]).
     own: Option<Map<String, Value>>,
     /// Every other report that holds the rule's IOC, in order.
     elsewhere: Vec<Map<String, Value>>,
+    /// The ids of the reports of the rule's title without its IOC, in order:
+    /// a person's, or another rule's. Never written nor deleted.
+    namesakes: Vec<String>,
+}
+
+/// Whether *report* is the report a deploy of *plan* writes: titled with the
+/// rule's name and holding the rule's IOC. The title alone proves nothing: a
+/// person can give a report of their own the same one (#4653).
+fn is_own(report: &Map<String, Value>, plan: &ReportDeploy) -> bool {
+    has_title(report, plan) && holds_ioc(report, &plan.uuid)
+}
+
+/// Whether *report* is titled with the name of *plan*'s rule.
+fn has_title(report: &Map<String, Value>, plan: &ReportDeploy) -> bool {
+    report.get("title").and_then(Value::as_str) == Some(plan.name.as_str())
 }
 
 /// Whether *report* holds an IOC whose id is *uuid*.
@@ -944,8 +971,9 @@ fn holds_ioc(report: &Map<String, Value>, uuid: &str) -> bool {
 
 impl ReportRun<'_> {
     /// The plan's watchlist, the ids of its reports, the rule's report among
-    /// them (the last titled with the rule's name), and the other reports
-    /// that hold the rule's IOC.
+    /// them (the last titled with the rule's name that holds its IOC), the
+    /// other reports that hold the rule's IOC, and those that only share its
+    /// title.
     async fn lookup(&self) -> Result<Lookup, ConnectorError> {
         let (cx, org, plan) = (self.cx, self.org, self.plan);
         let listed = CarbonBlack::get(cx, org, &self.watchlists_path).await?;
@@ -995,16 +1023,23 @@ impl ReportRun<'_> {
                 reports.push(object);
             }
         }
-        let own = reports.iter().rposition(|report| {
-            report.get("title").and_then(Value::as_str) == Some(plan.name.as_str())
-        });
+        let own = reports.iter().rposition(|report| is_own(report, plan));
         let mut elsewhere = Vec::new();
+        let mut namesakes = Vec::new();
         let mut mine = None;
         for (position, report) in reports.into_iter().enumerate() {
             if Some(position) == own {
                 mine = Some(report);
             } else if holds_ioc(&report, &plan.uuid) {
                 elsewhere.push(report);
+            } else if has_title(&report, plan) {
+                namesakes.push(
+                    report
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                );
             }
         }
         Ok(Lookup {
@@ -1012,6 +1047,7 @@ impl ReportRun<'_> {
             report_ids,
             own: mine,
             elsewhere,
+            namesakes,
         })
     }
 
@@ -1294,8 +1330,8 @@ fn stamp(report: &mut Map<String, Value>, now: i64, iocs: Vec<Value>) {
     report.insert("iocs_v2".into(), Value::Array(iocs));
 }
 
-/// What a deploy of *plan* does to *existing*, the report of its title the
-/// tenant holds: pure, so that the deploy and `opentide drift` (which calls
+/// What a deploy of *plan* does to *existing*, the rule's report
+/// ([`is_own`]) as the tenant holds it: pure, so that the deploy and `opentide drift` (which calls
 /// it for its verdict) cannot disagree. A rule that is not deployed deletes
 /// its report, whatever it holds. A rule that is deployed replaces it: its
 /// `iocs_v2` becomes the rule's IOC (*ioc*) alone, so an IOC of another id is
@@ -1518,6 +1554,9 @@ impl Deployer for CarbonBlack {
     /// rule's IOC (shared before platform-carbon-black-cloud 1.4),
     /// `report_ioc_removed` when the IOC was taken out of it and
     /// `report_auto_deleted` when it was its last, so the report was deleted.
+    /// A report with the rule's title but not its IOC is left as it is, and
+    /// said (`carbon_black_report_name_shared`) when the deploy creates the
+    /// rule's own beside it, or finds none to delete.
     /// The report is stamped with the request's time. A deploy that wrote
     /// nothing is `rule_unchanged`.
     fn deploy<'a>(
@@ -1538,11 +1577,14 @@ impl Deployer for CarbonBlack {
                 matches!(request.operation, Operation::Create | Operation::Update),
                 request.time().as_second(),
             );
-            let Deployed {
-                change,
-                elsewhere,
-                left,
-            } = self.deploy_report(cx, &plan).await?;
+            let (
+                Deployed {
+                    change,
+                    elsewhere,
+                    left,
+                },
+                namesakes,
+            ) = Self::write_report(cx, &plan).await?;
             let own = (change == ReportChange::Deleted).then(|| {
                 DeployWarning::new("report_deleted_with_rule", plan.name.clone()).unraised()
             });
@@ -1580,7 +1622,11 @@ impl Deployer for CarbonBlack {
                 )
                 .then(|| request.rule_id.clone()),
                 operation: request.operation,
-                warnings: own.into_iter().chain(others).collect(),
+                warnings: own
+                    .into_iter()
+                    .chain(others)
+                    .chain(name_shared(&plan, change, &namesakes))
+                    .collect(),
                 released: false,
             };
             if left.is_empty() {
@@ -1596,6 +1642,37 @@ impl Deployer for CarbonBlack {
             Err(crate::connector::DeployError::from(error).with_partial(outcome))
         })
     }
+}
+
+/// The warning (`carbon_black_report_name_shared`) of a deploy that created the
+/// rule's report beside *namesakes*, the reports of its title without its IOC,
+/// or found no report of its own to delete. `None` without one, and once the
+/// rule has its own report, so it is said once and not on every deploy.
+fn name_shared(
+    plan: &ReportDeploy,
+    change: ReportChange,
+    namesakes: &[String],
+) -> Option<DeployWarning> {
+    let done = match change {
+        ReportChange::Created => "created the rule's own report beside",
+        ReportChange::Absent => "found no report of the rule to delete, and left",
+        ReportChange::Updated | ReportChange::Unchanged | ReportChange::Deleted => return None,
+    };
+    (!namesakes.is_empty()).then(|| {
+        DeployWarning::new(
+            "carbon_black_report_name_shared",
+            format!(
+                "The watchlist {} already holds a report titled {:?} without the IOC {} of the \
+                 rule (id {}), so opentide did not write it for the rule. The deploy {done} it, \
+                 unchanged. If the rule replaces it, delete it in the console: until then it \
+                 alerts too.",
+                plan.watchlist,
+                plan.name,
+                plan.uuid,
+                namesakes.join(", "),
+            ),
+        )
+    })
 }
 
 /// What a deploy says when the rule's report *title* was written (*change*)
@@ -1947,7 +2024,9 @@ impl CarbonBlack {
     /// deploy looks for it: the watchlists, the watchlist's `report_ids`,
     /// then each `reports/<id>`. The watchlists and each report are read
     /// once for the run, however many rules it compares (N+1 reads); the
-    /// last report of the title is the one, as a deploy takes it. `None`
+    /// last report of the title that holds the rule's IOC is the one, as a
+    /// deploy takes it ([`is_own`]). One of the title whose IOCs do not read
+    /// is taken too: the verdict on it is unreadable, never "missing". `None`
     /// when the watchlist is not there or holds no such report.
     async fn held_report(
         &self,
@@ -1987,7 +2066,9 @@ impl CarbonBlack {
                     read
                 }
             };
-            if report.get("title").and_then(Value::as_str) == Some(plan.name.as_str()) {
+            if report.as_object().is_some_and(|held| {
+                is_own(held, plan) || (has_title(held, plan) && !readable(&report))
+            }) {
                 found = Some(report);
             }
         }

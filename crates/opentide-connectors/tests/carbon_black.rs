@@ -1491,6 +1491,118 @@ fn carbon_black_a_retirement_deletes_its_report_then_the_one_it_shared() {
     );
 }
 
+/// A report titled as the first rule and made by a person: `iocs` are not the
+/// rule's.
+fn persons_report(iocs: serde_json::Value) -> serde_json::Value {
+    other_report("report-person", "Carbon Black Lucene Rule", iocs)
+}
+
+/// The create of the first rule over a watchlist that lists `ids`: the
+/// recorded `POST`, then the watchlist's `PUT` with the new report after them.
+fn created_beside(ids: &[&str]) -> Vec<Interaction> {
+    let recorded = support::cassette("carbon_black/deploy");
+    let post = recorded.interactions[2].clone();
+    assert_eq!(post.request.method, "POST");
+    let mut put = recorded.interactions[3].clone();
+    let Body::Text(body) = &put.request.body else {
+        panic!("the watchlist's PUT is text");
+    };
+    let mut sent: serde_json::Value = serde_json::from_str(body).unwrap();
+    let mut listed = ids.to_vec();
+    listed.push("report-1");
+    sent["report_ids"] = serde_json::json!(listed);
+    // The watchlist is sent back as `lookup_of` lists it.
+    sent["last_update"] = serde_json::json!(1_790_000_100);
+    let answer = sent.to_string();
+    put = exchanged(put, Some(&sent), &answer);
+    vec![post, put]
+}
+
+/// #4653: a report a person made under the rule's name, one with an IOC of
+/// their own or none at all, is never written: the rule gets a report of its
+/// own beside it, and the deploy says so.
+#[test]
+fn carbon_black_a_persons_report_of_the_rules_title_is_left_and_the_rules_created() {
+    let theirs = serde_json::json!({"id": "ioc-person", "match_type": "query", "values": ["x"]});
+    for iocs in [
+        serde_json::json!([theirs]),
+        serde_json::json!([]),
+        serde_json::json!(null),
+    ] {
+        let mut interactions = lookup_of(&["report-person"], &[&persons_report(iocs.clone())]);
+        interactions.extend(created_beside(&["report-person"]));
+        let (tenant, outcome) = step_over(0, interactions);
+        let outcome = outcome.unwrap();
+        assert_eq!(tenant.verify(), Vec::new(), "{iocs}");
+        assert_eq!(
+            codes(&outcome.warnings),
+            [(
+                "carbon_black_report_name_shared",
+                "The watchlist opentide already holds a report titled \"Carbon Black Lucene \
+                 Rule\" without the IOC 00000000-0000-4000-8003-000000000005 of the rule (id \
+                 report-person), so opentide did not write it for the rule. The deploy created \
+                 the rule's own report beside it, unchanged. If the rule replaces it, delete it \
+                 in the console: until then it alerts too."
+            )],
+            "{iocs}"
+        );
+        assert!(outcome.events.is_empty());
+    }
+}
+
+/// #4653: with both reports on the tenant, in either order, a deploy reads the
+/// rule's as unchanged, writes nothing and warns no more.
+#[test]
+fn carbon_black_the_rules_report_is_found_beside_a_persons() {
+    let theirs = serde_json::json!({"id": "ioc-person", "match_type": "query", "values": ["x"]});
+    let person = persons_report(serde_json::json!([theirs]));
+    let own = first_rules_report();
+    for (ids, reports) in [
+        (["report-person", "report-1"], [&person, &own]),
+        (["report-1", "report-person"], [&own, &person]),
+    ] {
+        let (tenant, outcome) = first_rule_over(lookup_of(&ids, &reports));
+        let outcome = outcome.unwrap();
+        assert_eq!(tenant.verify(), Vec::new(), "{ids:?}");
+        assert_eq!(codes(&outcome.warnings), [], "{ids:?}");
+        assert_eq!(outcome.events[0].name, "rule_unchanged", "{ids:?}");
+    }
+}
+
+/// #4653: a retirement deletes the rule's own report and never a person's of
+/// the same title; with the person's alone nothing is sent, and the rule is
+/// gone already.
+#[test]
+fn carbon_black_a_retirement_leaves_a_persons_report_of_the_rules_title() {
+    let theirs = serde_json::json!({"id": "ioc-person", "match_type": "query", "values": ["x"]});
+    let person = persons_report(serde_json::json!([theirs]));
+    let mut both = lookup_of(
+        &["report-1", "report-person"],
+        &[&first_rules_report(), &person],
+    );
+    both.push(delete_of("report-1", 204));
+    let (tenant, outcome) = step_over(4, both);
+    assert_eq!(tenant.verify(), Vec::new());
+    assert_eq!(
+        codes(&outcome.unwrap().warnings),
+        [("report_deleted_with_rule", "Carbon Black Lucene Rule")]
+    );
+
+    let (tenant, outcome) = step_over(4, lookup_of(&["report-person"], &[&person]));
+    let outcome = outcome.unwrap();
+    assert_eq!(tenant.verify(), Vec::new());
+    assert!(outcome.gone());
+    assert_eq!(outcome.warnings.len(), 1);
+    assert_eq!(outcome.warnings[0].code, "carbon_black_report_name_shared");
+    assert!(
+        outcome.warnings[0]
+            .message
+            .contains("found no report of the rule to delete, and left it, unchanged"),
+        "{}",
+        outcome.warnings[0].message
+    );
+}
+
 /// The connector deploys: its `Platform` hands out its `Deployer`.
 #[test]
 fn carbon_black_is_a_platform_that_deploys() {
