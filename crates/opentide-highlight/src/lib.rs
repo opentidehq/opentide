@@ -379,14 +379,23 @@ fn put_catalog(place: &RwLock<Option<Arc<TideCatalog>>>, catalog: Option<Arc<Tid
 /// A workspace's catalog, kept built while this lives ([`installed_tide_fields`]).
 #[derive(Clone)]
 pub struct TideFieldsHold {
-    _catalog: Arc<TideCatalog>,
+    catalog: Arc<TideCatalog>,
 }
+
+/// Two holds are equal when they hold one built catalog.
+impl PartialEq for TideFieldsHold {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.catalog, &other.catalog)
+    }
+}
+
+impl Eq for TideFieldsHold {}
 
 /// The workspace catalog installed ([`install_tide_fields`]), kept built
 /// until the hold drops: a host that installs one workspace's catalog and
 /// then another's in turn holds both, and builds each once.
 pub fn installed_tide_fields() -> Option<TideFieldsHold> {
-    catalog_in(&INSTALLED).map(|catalog| TideFieldsHold { _catalog: catalog })
+    catalog_in(&INSTALLED).map(|catalog| TideFieldsHold { catalog })
 }
 
 thread_local! {

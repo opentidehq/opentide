@@ -151,9 +151,9 @@ pub(crate) struct FieldCatalog {
 type Slot = Arc<OnceLock<Arc<Catalog>>>;
 
 /// The last configuration catalogs were asked for, and where they are or
-/// will be: roots with one configuration (the folders of a workspace, a
-/// server started again in the same process) generate its catalogs once
-/// between them, and a root that asks while another generates them waits for
+/// will be: roots with one configuration that ask one after another (the
+/// folders of a workspace, a server started again in the same process)
+/// generate its catalogs once between them, and a root that asks while another generates them waits for
 /// those on its own thread.
 struct Generated(Mutex<Option<(NodeRef, Slot)>>);
 

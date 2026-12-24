@@ -37,6 +37,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// What the file watcher reports about a path.
 const CREATED: u8 = 1;
@@ -924,8 +925,14 @@ fn incremental_findings_equal_a_fresh_servers(part: u64) {
         None => (first..first + count).collect(),
     };
     // A regression diverges in many sequences, and shrinking costs more than
-    // a pass: print each failure as it is found, and stop after a few.
+    // a pass: print each failure as it is found, and stop after a few, those
+    // of the other parts in this process counted (`cargo test`, the nightly).
     const MAX_FAILURES: usize = 5;
+    static FAILURES: AtomicUsize = AtomicUsize::new(0);
+    assert!(
+        FAILURES.load(Ordering::Relaxed) < MAX_FAILURES,
+        "not run: {MAX_FAILURES} sequences of the other parts diverge"
+    );
     let mut failures = Vec::new();
     for seed in seeds.into_iter().filter(|seed| seed % PARTS == part) {
         let (ops, pull, watch) = sequence(seed, steps);
@@ -963,7 +970,7 @@ fn incremental_findings_equal_a_fresh_servers(part: u64) {
         message.push_str(&difference);
         eprintln!("{message}");
         failures.push(message);
-        if failures.len() >= MAX_FAILURES {
+        if FAILURES.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_FAILURES {
             break;
         }
     }
