@@ -160,6 +160,12 @@ const BLOCK_CODES: [&str; 5] = [
     codes::YARAL_MATCH_SHAPE,
 ];
 
+/// The keys the generated header and meta are written from. The block's own
+/// checks read them (`google_secops_rule_name`, `google_secops_meta_key`), and
+/// the engine never does: a bad one would break the header, and its syntax
+/// error be reported a second time on a section that is right (#4676).
+const HEADER_KEYS: [&str; 2] = ["name", "meta"];
+
 /// Whether `entry`'s value is a YAML alias: an alias resolves to the node its
 /// anchor names, which starts before the entry's own key ends.
 fn is_alias(entry: Entry<'_>) -> bool {
@@ -167,7 +173,8 @@ fn is_alias(entry: Entry<'_>) -> bool {
 }
 
 /// The block as the engine reads it: its text sections that are YAML
-/// aliases left out. `None` when it is not a mapping, has no `events` text,
+/// aliases left out, and the `name` and `meta` the generated header is written
+/// from ([`HEADER_KEYS`]). `None` when it is not a mapping, has no `events` text,
 /// or a section text holds a label, a `rule` header or a lone brace.
 fn checked_block(block: Node<'_>) -> Option<NodeRef> {
     let Value::Map(entries) = block.value() else {
@@ -176,6 +183,9 @@ fn checked_block(block: Node<'_>) -> Option<NodeRef> {
     let mut kept = Vec::with_capacity(entries.len());
     for entry in entries {
         let key = entry.key.as_str().unwrap_or_default();
+        if HEADER_KEYS.contains(&key) {
+            continue;
+        }
         if TEXT_SECTIONS.contains(&key) {
             if is_alias(entry) {
                 continue;
@@ -464,6 +474,49 @@ mod tests {
             .chain(found.block.iter().map(|d| d.code.as_str()))
             .collect();
         assert!(!all.contains(&"yaral_multi_event_match"), "{all:?}");
+    }
+
+    /// A `name` or a `meta` key deploy cannot write is the block's own check to
+    /// report: the sections are read as they are with a good one (#4676).
+    #[test]
+    fn a_bad_name_or_meta_key_hides_and_adds_nothing() {
+        let bad = [
+            "    name: not a name 1!\n",
+            "    meta:\n      bad key: x\n",
+            "    meta:\n      a: [1, {b: c}]\n",
+        ];
+        for header in bad {
+            let (_, found) = block(&format!(
+                "{header}    events: |\n      $e.metadata.event_type = \"PROCESS_LAUNCH\"\n    \
+                 condition: |\n      $e\n"
+            ));
+            assert!(found.sections.is_empty(), "{:?}", found.sections);
+            assert!(found.block.is_empty(), "{:?}", found.block);
+            // A fault of a section is still found, in its text.
+            for (events, condition, key, code) in [
+                (
+                    "$e.principal.hostnam = \"h\"",
+                    "$e",
+                    "events",
+                    codes::YARAL_UNKNOWN_UDM_FIELD,
+                ),
+                (
+                    "$e.metadata.event_type = \"PROCESS_LAUNCH\"",
+                    "$e and and $e",
+                    "condition",
+                    codes::YARAL_PARSE_ERROR,
+                ),
+            ] {
+                let (_, found) = block(&format!(
+                    "{header}    events: |\n      {events}\n    condition: |\n      {condition}\n"
+                ));
+                assert!(
+                    found.section(key).iter().any(|d| d.code == code),
+                    "{header}: {found:?}"
+                );
+                assert!(found.block.is_empty(), "{header}: {found:?}");
+            }
+        }
     }
 
     #[test]
