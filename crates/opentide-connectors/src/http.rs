@@ -296,7 +296,6 @@ impl HttpClient {
         let failed = |error: ConnectorError| SendFailure {
             error,
             unsent: false,
-            certificate_refused: false,
         };
         // `biased`: a connection cancelled before (or while) a step is
         // ready is interrupted, never answered by whichever branch tokio
@@ -316,7 +315,6 @@ impl HttpClient {
                 failure,
                 TransportFailure::Connect { .. } | TransportFailure::CertificateRefused { .. }
             ),
-            certificate_refused: matches!(failure, TransportFailure::CertificateRefused { .. }),
             error: self.error(failure, &url),
         };
         // The sends are the policy's (`retry::Resends::next`, proved): at
@@ -349,6 +347,30 @@ impl HttpClient {
                 Step::Stop(outcome) => return outcome.map_err(unsent),
             }
         }
+    }
+
+    /// Sends *request* once, whatever the tenant's [`RetryPolicy`], and says
+    /// a failure as the transport does: for a caller that decides itself what
+    /// to send again, and tells a refused certificate from a host that is
+    /// down.
+    ///
+    /// # Errors
+    ///
+    /// The [`TransportFailure`]; [`TransportFailure::Cancelled`] when *cancel*
+    /// fires.
+    pub async fn send_once(
+        &self,
+        request: Request,
+        cancel: &CancellationToken,
+    ) -> Result<Response, TransportFailure> {
+        let _permit = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(TransportFailure::Cancelled),
+            permit = self.permits.acquire() => permit.map_err(|_| TransportFailure::Cancelled)?,
+        };
+        self.attempt(request, cancel)
+            .await
+            .unwrap_or(Err(TransportFailure::Cancelled))
     }
 
     /// One attempt at *request*, stopped with [`ConnectorError::Cancelled`]
@@ -410,9 +432,6 @@ pub struct SendFailure {
     /// The request never left: its connection could not be made, or the
     /// tenant's certificate was refused, so the tenant did nothing with it.
     pub unsent: bool,
-    /// The certificate of the tenant, or of a proxy that reads the traffic,
-    /// is not one the settings trust: it would be refused again.
-    pub certificate_refused: bool,
 }
 
 /// What reached a tenant, counted by [`HttpClient::attempt`].

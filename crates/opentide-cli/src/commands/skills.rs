@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use super::interrupt::watched;
 use opentide_connectors::retry::{RetryPolicy, is_transient_status, parse_retry_after};
+use opentide_connectors::transport::TransportFailure;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, HttpSettings, TenantLabel};
 use tokio_util::sync::CancellationToken;
 
@@ -266,14 +267,16 @@ pub enum Failure {
 }
 
 impl Failure {
-    fn of(host: &'static str, error: &ConnectorError) -> Self {
-        tracing::debug!(host, error = %error, "skills_request_failed");
-        match error {
-            ConnectorError::Unreachable { .. } => Self::Unreachable(host),
-            ConnectorError::Timeout { .. } => Self::TimedOut(host),
-            ConnectorError::Setup { message, .. } => Self::Setup(message.clone()),
-            ConnectorError::Cancelled => Self::Interrupted,
-            _ => Self::Unusable("the answer could not be read"),
+    fn of(host: &'static str, failure: &TransportFailure) -> Self {
+        tracing::debug!(host, reason = ?failure, "skills_request_failed");
+        match failure {
+            TransportFailure::Connect { .. } | TransportFailure::Unreachable { .. } => {
+                Self::Unreachable(host)
+            }
+            TransportFailure::CertificateRefused { .. } => Self::Untrusted(host),
+            TransportFailure::Timeout | TransportFailure::Deadline { .. } => Self::TimedOut(host),
+            TransportFailure::Answer { .. } => Self::Unusable("the answer could not be read"),
+            TransportFailure::Cancelled => Self::Interrupted,
         }
     }
 }
@@ -339,12 +342,14 @@ impl Attempt {
 
     /// No connection, one that was dropped, or an answer cut short: reading a
     /// public file twice changes nothing, so each may be sent again.
-    fn of(host: &'static str, error: &ConnectorError) -> Self {
+    fn of(host: &'static str, failure: &TransportFailure) -> Self {
         Self {
-            failure: Failure::of(host, error),
+            failure: Failure::of(host, failure),
             again: matches!(
-                error,
-                ConnectorError::Unreachable { .. } | ConnectorError::Answer { .. }
+                failure,
+                TransportFailure::Connect { .. }
+                    | TransportFailure::Unreachable { .. }
+                    | TransportFailure::Answer { .. }
             ),
             asked: None,
         }
@@ -370,8 +375,12 @@ fn get(
         ..HttpSettings::default()
     };
     let label = TenantLabel::new("skills", DEFAULT_SOURCE);
-    let client = HttpClient::new(&label, &settings, &environment, network.proxy)
-        .map_err(|error| Failure::of(host, &error))?;
+    let client = HttpClient::new(&label, &settings, &environment, network.proxy).map_err(
+        |error| match error {
+            ConnectorError::Setup { message, .. } => Failure::Setup(message),
+            other => Failure::Setup(other.to_string()),
+        },
+    )?;
     let url = format!("https://{host}{path}");
     let interrupted = network.interrupted;
     let read = opentide_connectors::runtime::sync_call(|| {
@@ -391,13 +400,8 @@ fn get(
                         "the request could not be made",
                     )));
                 };
-                let answer = match client.send_or_unsent(request, &cancel).await {
-                    Ok(answer) => answer,
-                    Err(failed) if failed.certificate_refused => {
-                        return Err(Attempt::last(Failure::Untrusted(host)));
-                    }
-                    Err(failed) => return Err(Attempt::of(host, &failed.error)),
-                };
+                let answer = client.send_once(request, &cancel).await;
+                let answer = answer.map_err(|failure| Attempt::of(host, &failure))?;
                 let status = answer.status();
                 if !status.is_success() {
                     let asked = answer
@@ -411,8 +415,9 @@ fn get(
                         asked,
                     });
                 }
-                let read = client.bytes(answer, &cancel).await;
-                read.map_err(|error| Attempt::of(host, &error))
+                answer
+                    .into_body()
+                    .map_err(|failure| Attempt::of(host, &failure))
             };
             let work = async {
                 let end = tokio::time::Instant::now() + TIMEOUT;
@@ -446,7 +451,8 @@ fn get(
     });
     match read {
         Ok(Ok(Ok(read))) => read,
-        Ok(Ok(Err(error))) => Err(Failure::of(host, &error)),
+        // Ctrl-C is the work's only error of this kind.
+        Ok(Ok(Err(_))) => Err(Failure::Interrupted),
         // No runtime to run it on, or a panic.
         Ok(Err(_)) | Err(_) => Err(Failure::Unusable("the request could not be made")),
     }
@@ -1084,16 +1090,18 @@ mod tests {
 
     #[test]
     fn what_may_be_sent_again() {
-        let unreachable = |reason: &str| ConnectorError::Unreachable {
-            platform: "skills".into(),
-            tenant: DEFAULT_SOURCE.into(),
-            address: format!("https://{RAW_HOST}"),
-            reason: reason.into(),
+        let dropped = TransportFailure::Unreachable {
+            reason: "connection reset".into(),
         };
-        let dropped = Attempt::of(RAW_HOST, &unreachable("connection reset"));
+        let dropped = Attempt::of(RAW_HOST, &dropped);
         assert!(dropped.again);
         assert_eq!(dropped.failure, Failure::Unreachable(RAW_HOST));
-        let interrupted = Attempt::of(RAW_HOST, &ConnectorError::Cancelled);
+        let cut = TransportFailure::Answer {
+            reason: "cut short".into(),
+        };
+        assert!(Attempt::of(RAW_HOST, &cut).again);
+        assert!(!Attempt::of(RAW_HOST, &TransportFailure::Timeout).again);
+        let interrupted = Attempt::of(RAW_HOST, &TransportFailure::Cancelled);
         assert!(!interrupted.again);
         assert_eq!(interrupted.failure, Failure::Interrupted);
     }
