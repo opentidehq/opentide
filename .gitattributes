@@ -128,5 +128,6 @@ crates/opentide-schema/tests/oracle/** -text
 # seeds and recorded regressions (a CR is the input), the licences as published.
 crates/opentide-fuzz/seeds/** -text
 crates/opentide-fuzz/regressions/** -text
+crates/opentide-fuzz/known/** -text
 LICENSE -text
 **/LICENSE -text
