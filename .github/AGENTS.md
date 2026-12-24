@@ -126,8 +126,10 @@ writes the workspaces the CLI's snapshots read.
 ### The proofs
 
 A pull request proves the verified crates its change reaches. A push proves every one, and so does a
-change to the pin (`xtask/verus.toml`), the command or the budgets. Only third-party crates are cached:
-a proof runs every time. A crate past twice its budget plus 30 s (`tests/bench/verus.toml`) fails. The
+change to the pin (`xtask/verus.toml`), the command or the budgets. `changes.py` splits the crates into
+the fewest jobs that each take about five minutes (`[seconds]` in `tests/bench/verus.toml`), at most
+five. Only third-party crates are cached: a proof runs every time. A crate past twice its budget plus
+30 s (`tests/bench/verus.toml`) fails. The
 [`verus`](../.agents/skills/verus/SKILL.md) skill has the rest.
 
 ### A deliberate break of the facade's API
