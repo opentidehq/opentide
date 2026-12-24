@@ -1155,7 +1155,7 @@ fn bulk_guard(
     owned: &opentide_compile::Owned,
     changes: &[plan::Change],
 ) -> Result<(), Box<CommandResult>> {
-    let counted = super::deploy::bulk_counted(args.allow_bulk, args.all, cx.env, changes);
+    let counted = super::deploy::bulk_counted((args.allow_bulk, args.all), owned, cx.env, changes);
     let limit = plan::max_changed_rules(&owned.config);
     let over = plan::bulk(&counted, limit);
     if over.is_empty() {

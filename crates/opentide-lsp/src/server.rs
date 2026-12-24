@@ -348,15 +348,7 @@ pub fn validate_file(root: &Path, file: &Path, text: &str) -> Vec<opentide_core:
         0,
         0,
     );
-    found
-        .get(&checks.resolve(&file))
-        .map(|findings| {
-            findings
-                .iter()
-                .map(|finding| crate::checks::engine_diagnostic(text, finding))
-                .collect()
-        })
-        .unwrap_or_default()
+    crate::checks::engine_diagnostics(text, found.get(&checks.resolve(&file)))
 }
 
 /// What `validate` reports on the Tide object `text` of `file`, a file no
@@ -374,15 +366,7 @@ pub fn validate_standalone(file: &Path, text: &str) -> Vec<opentide_core::Diagno
     };
     buffers.files.insert(placed.clone(), text.to_string());
     let found = checks.findings(&root, buffers, vec![placed.clone()], 0, 0);
-    found
-        .get(&checks.resolve(&placed))
-        .map(|findings| {
-            findings
-                .iter()
-                .map(|finding| crate::checks::engine_diagnostic(text, finding))
-                .collect()
-        })
-        .unwrap_or_default()
+    crate::checks::engine_diagnostics(text, found.get(&checks.resolve(&placed)))
 }
 
 /// What `opentide validate` reports on every object of the workspace at
@@ -410,15 +394,7 @@ impl ObjectFindings {
     /// byte-order mark).
     pub fn for_file(&self, file: &Path, text: &str) -> Vec<opentide_core::Diagnostic> {
         let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
-        self.found
-            .get(&self.checks.resolve(&file))
-            .map(|findings| {
-                findings
-                    .iter()
-                    .map(|finding| crate::checks::engine_diagnostic(text, finding))
-                    .collect()
-            })
-            .unwrap_or_default()
+        crate::checks::engine_diagnostics(text, self.found.get(&self.checks.resolve(&file)))
     }
 }
 

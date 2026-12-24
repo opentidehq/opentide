@@ -41,6 +41,7 @@ pub mod sysdig_policies;
 mod vocab_model;
 mod vocabs;
 mod yaml;
+mod yaml_keys;
 mod yaml_path;
 mod yaml_scalar;
 mod yaml_write;
@@ -304,18 +305,16 @@ pub struct ScalarPlace {
     pub end: usize,
     /// The column of the key that holds it.
     pub indent: usize,
+    /// Whether it may be inside a flow collection, where `,` and brackets
+    /// end a plain scalar.
+    pub flow: bool,
 }
 
 impl ScalarPlace {
-    /// The place of the scalar that is the value of `key` in `source`.
-    pub(crate) fn of(source: &str, key: &yaml_scalar::YamlKey) -> Option<Self> {
-        let start = key.scalar?;
-        let scalar = yaml_scalar::scalar_at(source, start, key.column)?;
-        Some(Self {
-            start,
-            end: scalar.end(),
-            indent: key.column,
-        })
+    /// The place of the scalar that is the value of `key` in `source`;
+    /// `None` when there is none, or it is not known.
+    pub(crate) fn of(source: &str, key: &yaml_keys::YamlKey) -> Option<Self> {
+        key.place(&key.read(source)?)
     }
 }
 
@@ -382,8 +381,12 @@ pub(crate) fn reads_back(
     budget.left = left;
     #[cfg(test)]
     READ_BACK_BYTES.with(|bytes| bytes.set(bytes.get() + length));
-    let indent = " ".repeat(place.indent);
-    let edited = format!("{indent}k: {before}{written}{after}\n");
+    let edited = if place.flow {
+        format!("{{k: {before}{written}{after}\n}}")
+    } else {
+        let indent = " ".repeat(place.indent);
+        format!("{indent}k: {before}{written}{after}\n")
+    };
     let Some(root) = yaml::parse(&edited) else {
         return false;
     };
@@ -462,13 +465,12 @@ impl ShownStyles {
     fn places(&self) -> &[(ScalarPlace, ScalarStyle)] {
         self.places.get_or_init(|| {
             let source: &str = &self.source;
-            let mut places: Vec<(ScalarPlace, ScalarStyle)> = yaml_scalar::mapping_keys(source)
+            // A scalar aliases name is read once, not once for each of them.
+            let mut seen = std::collections::BTreeSet::new();
+            let mut places: Vec<(ScalarPlace, ScalarStyle)> = yaml_keys::mapping_keys(source)
                 .iter()
-                .filter_map(|key| {
-                    let place = ScalarPlace::of(source, key)?;
-                    let first = source.get(place.start..)?.chars().next()?;
-                    Some((place, ScalarStyle::of(first)))
-                })
+                .filter(|key| key.scalar.is_some_and(|at| seen.insert(at)))
+                .filter_map(|key| Some((ScalarPlace::of(source, key)?, key.style(source)?)))
                 .collect();
             places.sort_by_key(|(place, _)| place.start);
             places
@@ -506,6 +508,13 @@ pub fn shown_suggestion(source: &str, offset: usize, written: &str) -> String {
 }
 
 impl InjectedQuery {
+    /// Whether the query's map leads to where its text is written. False for a loaded query
+    /// that does not read back in place (#4720): it is checked, and its findings are on its key.
+    #[must_use]
+    pub fn is_placed(&self) -> bool {
+        self.style == ScalarStyle::Assembled || self.place.is_some()
+    }
+
     /// Whether the query is a rule block's, not a hunt's search (ADR 0015 §4).
     pub(crate) fn is_rule(&self) -> bool {
         self.field_path.first().map(String::as_str) == Some("configurations")
@@ -553,6 +562,9 @@ impl InjectedQuery {
     /// never to index out of bounds).
     #[must_use]
     pub fn host_spans(&self) -> Vec<ByteSpan> {
+        if !self.is_placed() {
+            return Vec::new();
+        }
         parts::host_spans(&self.parts, &self.host_map, &self.escapes, self.host_span)
     }
 }
@@ -659,6 +671,9 @@ fn injection_at(
 ) -> Option<(InjectedQuery, usize, String)> {
     let (source, offset) = opentide_core::strip_bom_at(source, offset);
     for inj in extract_injections(source) {
+        if !inj.is_placed() {
+            continue;
+        }
         if let Some(inner) = inj
             .host_map
             .iter()
@@ -721,7 +736,9 @@ fn injection_at(
 /// text after it ([`opentide_core::strip_bom`]), so positions are the ones an
 /// editor shows.
 pub fn extract_injections(source: &str) -> Vec<InjectedQuery> {
-    injection::extract_injections(opentide_core::strip_bom(source))
+    let source = opentide_core::strip_bom(source);
+    let root = yaml::parse(source);
+    injection::injections_of(source, root.as_ref().map(NodeRef::node))
 }
 
 /// The host span of `inner`, a span of `query`'s text. An offset at or past
@@ -1036,9 +1053,9 @@ fn analyze_lines(input: AnalyzeInput<'_>, root: Option<NodeRef>) -> TideAnalyzeR
     let mut diagnostics = Vec::new();
     // A file that is not YAML (`root` is `None`) is `validate`'s
     // `yaml_parse`: no finding here.
-    let Some(object) = root
-        .as_ref()
-        .and_then(|root| TideObject::from_node(input.source, root.node()))
+    let root = root.as_ref().map(NodeRef::node);
+    let Some((root, object)) =
+        root.and_then(|root| Some((root, TideObject::from_node(input.source, root)?)))
     else {
         return TideAnalyzeResult {
             diagnostics,
@@ -1057,14 +1074,14 @@ fn analyze_lines(input: AnalyzeInput<'_>, root: Option<NodeRef>) -> TideAnalyzeR
     let object_type = schema.split("::").next().unwrap_or("").to_string();
 
     // Injected query analysis
-    let injections = extract_injections(input.source);
+    let injections = injection::injections_of(input.source, Some(root));
     let mut skip: Vec<ByteSpan> = injections
         .iter()
         .flat_map(InjectedQuery::host_spans)
         .collect();
     // The fields with a syntax of their own (a condition, a message template, #1919) are
     // coloured by their lexer, not as one string.
-    let fields = field_tokens::field_spans(input.source);
+    let fields = field_tokens::field_spans(input.source, root);
     skip.extend(fields.iter().map(|field| field.host));
     let mut tokens = highlight_tide(spec, input.source, &skip);
     let field_spans: Vec<(ByteSpan, &str)> = fields
@@ -1140,7 +1157,7 @@ fn blocks_of(source: &str, root: Node<'_>, workspace: &[IndexedObject]) -> Vec<D
     let object_type = object_type.split("::").next().unwrap_or("");
     let configurations = object.configurations.as_ref().map(NodeRef::node);
     if let Some(block) = configurations.and_then(|c| c.get("elastic")) {
-        if !carried(source, ELASTIC_QUERY) {
+        if !carried(source, root, ELASTIC_QUERY) {
             out.extend(elastic::dataset_declarations(source, block));
         }
         if object_type == "rule" {
@@ -1148,7 +1165,7 @@ fn blocks_of(source: &str, root: Node<'_>, workspace: &[IndexedObject]) -> Vec<D
         }
     }
     if let Some(block) = configurations.and_then(|c| c.get("sysdig")) {
-        let carried = carried(source, SYSDIG_CONDITION);
+        let carried = carried(source, root, SYSDIG_CONDITION);
         out.extend(falco::tuning_diagnostics(source, block));
         out.extend(sysdig::list_self_references(source, block));
         if !carried {
@@ -1197,12 +1214,16 @@ pub fn analyze_queries(source: &str, elastic_tenants: &[ElasticTenant]) -> Vec<Q
 }
 
 fn analyze_queries_lines(source: &str, elastic_tenants: &[ElasticTenant]) -> Vec<QueryAnalysis> {
-    let configurations = TideObject::parse(source).and_then(|object| object.configurations);
+    let root = yaml::parse(source);
+    let root = root.as_ref().map(NodeRef::node);
+    let configurations = root
+        .and_then(|root| TideObject::from_node(source, root))
+        .and_then(|object| object.configurations);
     let mut out = analyze_injections(
         source,
         configurations.as_ref().map(NodeRef::node),
         elastic_tenants,
-        extract_injections(source),
+        injection::injections_of(source, root),
     );
     attach_to_queries(source, configurations.as_ref().map(NodeRef::node), &mut out);
     out
@@ -1283,10 +1304,10 @@ fn exceptions_beyond_the_model(source: &str, block: Node<'_>) -> Vec<Diagnostic>
         .collect()
 }
 
-/// Whether a query of `source` (not a placeholder) is at `path`, and so
+/// Whether a query of `source`, which loads as `root`, (not a placeholder) is at `path`, and so
 /// carries the block findings [`attach_to_queries`] gives it.
-fn carried(source: &str, path: [&str; 3]) -> bool {
-    extract_injections(source)
+fn carried(source: &str, root: Node<'_>, path: [&str; 3]) -> bool {
+    injection::injections_of(source, Some(root))
         .iter()
         .any(|q| q.field_path == path && !placeholder::is_placeholder_query(source, q))
 }
@@ -1301,6 +1322,7 @@ fn analyze_injections(
     injections: Vec<InjectedQuery>,
 ) -> Vec<QueryAnalysis> {
     let mut out = Vec::with_capacity(injections.len());
+    let mut coloured = std::collections::BTreeSet::new();
     // Every token and finding of every query is placed in the file: one
     // index of its lines, not a scan from the start for each (#817).
     let lines = opentide_core::LineIndex::new(source);
@@ -1346,6 +1368,7 @@ fn analyze_injections(
                 start: 0,
                 end: 0,
                 indent: 0,
+                flow: false,
             }));
             diagnostics.extend(
                 found
@@ -1355,9 +1378,16 @@ fn analyze_injections(
             diagnostics.extend(extra);
             diagnostics.extend(folded::folded_comments(source, &inj, &query_tokens));
         }
+        // Text that is read more than once, by an alias, is coloured once: a query another one
+        // reads too, or a value two parts of an assembled one share.
+        let first = inj.place.is_none_or(|place| coloured.insert(place.start));
+        let assembled = inj.place.is_none();
+        let mut parts = std::collections::BTreeSet::new();
         let tokens = query_tokens
             .iter()
+            .filter(|_| first)
             .filter_map(|t| remap_token(&lines, &inj, t))
+            .filter(|t| !assembled || parts.insert((t.span.start, t.span.end)))
             .collect();
         out.push(QueryAnalysis {
             query: inj,
@@ -1620,6 +1650,44 @@ fn is_secops_section(inj: &InjectedQuery) -> bool {
     )
 }
 
+/// Whether `edit` of `source` holds the very text of `from..to` of an assembled query, and is so
+/// where a fix for it goes. The pieces of such a query have no place of their own to read an
+/// edited one back from, and one that does not read in place has every byte on its key (#4720):
+/// a fix there would replace the key.
+fn written_as_read(
+    source: &str,
+    inj: &InjectedQuery,
+    (from, to): (usize, usize),
+    edit: ByteSpan,
+) -> bool {
+    // An insertion replaces nothing: the character it goes before, or after, tells the place.
+    let same = |inner: std::ops::Range<usize>, host: std::ops::Range<usize>| {
+        !inner.is_empty()
+            && inj
+                .inner
+                .get(inner)
+                .is_some_and(|text| source.get(host) == Some(text))
+    };
+    if from < to {
+        return same(from..to, edit.start..edit.end);
+    }
+    let after = inj
+        .inner
+        .get(from..)
+        .and_then(|text| text.chars().next())
+        .map_or(0, char::len_utf8);
+    let before = inj
+        .inner
+        .get(..from)
+        .and_then(|text| text.chars().next_back())
+        .map_or(0, char::len_utf8);
+    same(from..from + after, edit.start..edit.start + after)
+        || same(
+            from - before..from,
+            edit.start.saturating_sub(before)..edit.start,
+        )
+}
+
 fn remap_diagnostic(
     source: &str,
     (lines, inner): (&opentide_core::LineIndex<'_>, &opentide_core::LineIndex<'_>),
@@ -1640,7 +1708,11 @@ fn remap_diagnostic(
         }
     }
     let end = end.max(start + width);
-    let span = remap_span(inj, ByteSpan::new(start, end));
+    let span = if inj.is_placed() {
+        remap_span(inj, ByteSpan::new(start, end))
+    } else {
+        inj.host_span
+    };
     d.range = lines.range(span);
     // The engine suggests query text; the file holds it in a YAML scalar:
     // the fix is written for the scalar and kept only when the edited file
@@ -1649,6 +1721,9 @@ fn remap_diagnostic(
         let (from, to) = edit_span(&d.code, &inj.inner, start, end);
         let edit = remap_span(inj, ByteSpan::new(from, to));
         let expected = format!("{}{text}{}", inj.inner.get(..from)?, inj.inner.get(to..)?);
+        if inj.style == ScalarStyle::Assembled && !written_as_read(source, inj, (from, to), edit) {
+            return None;
+        }
         yaml_fix(
             source,
             (inj.style, inj.place),
@@ -1669,7 +1744,7 @@ fn remap_token(
     inj: &InjectedQuery,
     token: &HighlightToken,
 ) -> Option<HighlightToken> {
-    if inj.is_synthetic(token.span.start) {
+    if !inj.is_placed() || inj.is_synthetic(token.span.start) {
         return None;
     }
     let mapped = remap_span(inj, token.span);
