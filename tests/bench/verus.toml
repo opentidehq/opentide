@@ -22,8 +22,9 @@ slack = 100.0
 
 # About how long each crate takes on CI's runner (ubuntu-latest, 4 vCPU), in seconds, proving beside
 # the others: the median of five push runs of 24 December 2026 (one run for `opentide-lower`). It
-# plans the nightly's spec gaps (scripts/ci/nightly_mutants.py) and holds nothing. Refresh it from
-# the job's log when a crate's time has clearly changed.
+# plans the proof job's shards (scripts/ci/changes.py) and the nightly's spec gaps
+# (scripts/ci/nightly_mutants.py), and holds nothing. Refresh it from the jobs' logs when a crate's
+# time has clearly changed.
 [seconds]
 opentide-analysis = 6.3
 opentide-cassette = 4.1
