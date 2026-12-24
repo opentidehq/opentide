@@ -535,6 +535,222 @@ fn a_moved_rule_file_is_not_retired() {
     assert!(rows(&sent).iter().all(|row| !row.3), "{:?}", rows(&sent));
 }
 
+/// A rule file moved to where deploy does not read it still holds the rule
+/// (#4728): a subfolder, a linked one, another case of the suffix, another
+/// family's folder. It is never retired, and the run says where it is.
+#[test]
+fn a_rule_file_moved_out_of_deploys_reach_is_not_retired() {
+    for (target, kept) in [
+        ("objects/rules/team/gone.yaml", true),
+        ("objects/rules/team/deep/gone.yml", true),
+        ("objects/rules/linked/gone.yaml", true),
+        ("objects/rules/gone.YAML", true),
+        ("objects/threats/gone.yaml", true),
+        // Out of the objects, or scratch output: the rule has no file.
+        ("archive/gone.yaml", false),
+        ("objects/rules/team/gone.debug.yaml", false),
+        ("objects/rules/team/gone.txt", false),
+    ] {
+        for prune in [true, false] {
+            let ws = sentinel_push();
+            git(ws.path(), &["reset", "-q", "--hard", "HEAD~1"]);
+            let to = ws.path().join(target);
+            std::fs::create_dir_all(ws.path().join("elsewhere")).unwrap();
+            std::os::unix::fs::symlink("../../elsewhere", ws.path().join("objects/rules/linked"))
+                .unwrap();
+            // A link back to the folder it is in is walked once.
+            std::os::unix::fs::symlink(".", ws.path().join("objects/rules/loop")).unwrap();
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::rename(ws.path().join("objects/rules/gone.yaml"), &to).unwrap();
+            // A file that names no UUID holds no rule.
+            std::fs::create_dir_all(ws.path().join("objects/rules/data")).unwrap();
+            std::fs::write(ws.path().join("objects/rules/data/a.yaml"), "a: 1\n").unwrap();
+            git(ws.path(), &["add", "-A"]);
+            git(ws.path(), &["commit", "-q", "-m", "move"]);
+            let (registry, recorder) = recorder("sentinel", Vec::new());
+            let (sent, _) = deploy(ws.path(), &release("sentinel", prune), &registry);
+            let warned = warnings(&sent);
+            let deletes = usize::from(!kept && prune);
+            assert_eq!(
+                recorder.seen.lock().unwrap().len(),
+                deletes,
+                "{target}: {warned:?}"
+            );
+            assert_eq!(
+                get(&sent, "retirable").is_some(),
+                !kept && !prune,
+                "{target}"
+            );
+            let said = warned.iter().any(|warning| {
+                warning.starts_with(&format!(
+                    "rule Gone rule ({GONE}) was deployed earlier and is now in {target}, which"
+                ))
+            });
+            assert_eq!(said, kept, "{target}: {warned:?}");
+        }
+    }
+}
+
+/// The same with `--all`, whose evidence is deployment state.
+#[test]
+fn an_all_run_does_not_retire_a_rule_in_a_subfolder() {
+    let ws = s1_state();
+    let team = ws.path().join("objects/rules/team");
+    std::fs::create_dir_all(&team).unwrap();
+    let block = "  sentinel_one:\n    status: PRODUCTION\n";
+    let text = rule("Gone rule", GONE, block).replace(GONE, &GONE.to_uppercase());
+    std::fs::write(team.join("gone.yaml"), text).unwrap();
+    let (registry, recorder) = recorder("sentinel_one", Vec::new());
+    let mut args = release("sentinel_one", true);
+    args.all = true;
+    let (sent, _) = deploy(ws.path(), &args, &registry);
+    assert!(recorder.seen.lock().unwrap().is_empty());
+    let shard = format!(".opentide/states/deployment/{GONE}.json");
+    assert!(ws.path().join(shard).exists());
+    let warned = warnings(&sent);
+    assert!(
+        warned
+            .iter()
+            .any(|warning| warning.contains("is now in objects/rules/team/gone.yaml")),
+        "{warned:?}"
+    );
+}
+
+/// What a file deploy does not read holds is not known when it does not parse,
+/// mistypes its UUID or is a broken link: nothing is retired, and the warning
+/// names it. A file that is no rule's stops nothing.
+#[test]
+fn a_file_that_may_hold_the_rule_stops_every_retirement() {
+    let block = sentinel_block("PRODUCTION");
+    let typo = rule("Gone rule", "00000000-0000-4000-8113-00000000000", &block);
+    let number = rule("Gone rule", "17", &block);
+    let template = rule("Template", "<uuid>", &block);
+    let link = |to: &str| format!("-> {to}");
+    for (file, text, stops) in [
+        (
+            "objects/rules/team/a.yaml",
+            format!("name: [\n{typo}"),
+            true,
+        ),
+        ("objects/rules/team/a.yaml", typo.clone(), true),
+        ("objects/rules/team/a.yaml", number, true),
+        ("objects/rules/typo.yaml", typo, true),
+        ("objects/rules/shared", link("../../missing/rules"), true),
+        (
+            "objects/rules/team/a.yaml",
+            link("../../../missing.yaml"),
+            true,
+        ),
+        ("objects/rules/a.yaml", link("../../missing.yaml"), true),
+        ("objects/rules/template.yaml", template.clone(), false),
+        ("objects/rules/team/a.yaml", template, false),
+        ("objects/rules/team/a.yaml", "uuid: 17\n".into(), false),
+        (
+            "objects/rules/team/a.yaml",
+            "a: 1\n---\nb: 2\n".into(),
+            false,
+        ),
+        ("objects/rules/team/a.yaml", "{{ range }}\n".into(), false),
+        ("objects/rules/team/a.txt", "name: [\n".into(), false),
+    ] {
+        let ws = sentinel_push();
+        let path = ws.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        match text.strip_prefix("-> ") {
+            Some(to) => std::os::unix::fs::symlink(to, &path).unwrap(),
+            None => std::fs::write(&path, &text).unwrap(),
+        }
+        let (registry, recorder) = recorder("sentinel", Vec::new());
+        let (sent, _) = deploy(ws.path(), &release("sentinel", true), &registry);
+        let warned = warnings(&sent);
+        let deletes = usize::from(!stops);
+        assert_eq!(
+            recorder.seen.lock().unwrap().len(),
+            deletes,
+            "{file} {text}: {warned:?}"
+        );
+        let said = format!(
+            "1 rule deployed earlier has no rule file, but 1 object file could not be read ({file})"
+        );
+        let said = warned.iter().any(|warning| warning.starts_with(&said));
+        assert_eq!(said, stops, "{file} {text}: {warned:?}");
+    }
+}
+
+/// A link that leads out of the workspace to more than the walk lists is not
+/// read whole, so what it holds is not known.
+#[test]
+fn a_link_to_a_large_tree_is_bounded() {
+    let large = tempfile::tempdir().unwrap();
+    for n in 0..20_001 {
+        std::fs::write(large.path().join(format!("{n}.txt")), "").unwrap();
+    }
+    let ws = sentinel_push();
+    std::os::unix::fs::symlink(large.path(), ws.path().join("objects/rules/large")).unwrap();
+    let (registry, recorder) = recorder("sentinel", Vec::new());
+    let (sent, _) = deploy(ws.path(), &release("sentinel", true), &registry);
+    assert!(recorder.seen.lock().unwrap().is_empty());
+    let warned = warnings(&sent);
+    assert!(
+        warned
+            .iter()
+            .any(|warning| warning.contains("(objects/rules/large)")),
+        "{warned:?}"
+    );
+}
+
+/// A file deleted where deploy did not read it does not say that opentide
+/// deployed its rule: an import nobody deployed has the UUID of the tenant's
+/// own rule. Deployment state says so; without it the run only warns.
+#[test]
+fn a_file_deleted_where_deploy_does_not_read_it_needs_deployment_state() {
+    let pushed = |platform: &'static str, setup: &str, file: &str, text: String, id: bool| {
+        let ws = workspace(platform, setup, &[]);
+        let path = ws.path().join("objects/rules").join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+        if id {
+            record(ws.path(), platform, GONE, "42");
+        }
+        deleted_in_last_commit(ws.path(), file);
+        let (registry, recorder) = recorder(platform, Vec::new());
+        let (sent, _) = deploy(ws.path(), &release(platform, true), &registry);
+        let seen = recorder.seen.lock().unwrap().clone();
+        (seen, warnings(&sent))
+    };
+    let sentinel = rule("Gone rule", GONE, &sentinel_block("PRODUCTION"));
+    for (file, text, warns) in [
+        ("team/gone.yaml", sentinel.clone(), true),
+        ("team/gone.YML", sentinel.clone(), true),
+        ("gone.YAML", sentinel, true),
+        ("team/data.yaml", "a: 1\n".into(), false),
+    ] {
+        let (seen, warned) = pushed("sentinel", SENTINEL_SETUP, file, text, false);
+        assert!(seen.is_empty(), "{file}");
+        let said = format!("the deleted file of rule Gone rule ({GONE}) was where deploy does not");
+        assert_eq!(
+            warned.iter().any(|w| w.starts_with(&said)),
+            warns,
+            "{file}: {warned:?}"
+        );
+        assert!(
+            !warned.iter().any(|w| w.contains("names no rule UUID")),
+            "{warned:?}"
+        );
+    }
+    let s1 = rule(
+        "Gone rule",
+        GONE,
+        "  sentinel_one:\n    status: PRODUCTION\n",
+    );
+    let (seen, _) = pushed("sentinel_one", S1_SETUP, "team/gone.yaml", s1, true);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(
+        (seen[0].rule_id.as_str(), seen[0].operation),
+        ("42", Operation::Delete)
+    );
+}
+
 /// Deletes a rule whose *platform* block is *block*, `STATUS` in it replaced
 /// by *status*, in a workspace with a staging tenant `lab` and a `RELEASE`
 /// tenant `production`, `[promotion]` on or off, and prunes. The tenants of

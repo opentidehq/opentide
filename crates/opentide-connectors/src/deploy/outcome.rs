@@ -497,7 +497,8 @@ pub enum Applied {
     Created,
     /// The tenant had the rule; it holds the new one.
     Updated,
-    /// The tenant already held the rule as requested: nothing was written.
+    /// The tenant already held the rule as requested, or production's rule was
+    /// kept: nothing was written.
     Unchanged,
     /// The rule is disabled on the tenant.
     Disabled,
@@ -516,7 +517,7 @@ impl Applied {
     /// shows as the row's action.
     #[must_use]
     pub fn of(done: &DeployOutcome) -> Self {
-        if done.unchanged() {
+        if done.unchanged() || done.kept() {
             return Self::Unchanged;
         }
         if done.operation == Operation::Delete && done.gone() {
@@ -611,6 +612,8 @@ impl StateChange {
             // A Sysdig rule another open change also lists, left as it is with
             // its binding (sysdig-1.1 1.29).
             Some(IdChange::Keep) if done.waits().is_some() => return Self::None,
+            // Production's rule, not deleted: its id is not forgotten (#4725).
+            Some(IdChange::Keep) if done.kept() => return Self::Keep,
             Some(IdChange::Keep) => (Said::Keep, None),
             Some(IdChange::Record(id)) => (Said::Record, Some(id.as_str())),
             Some(IdChange::Forget) => (Said::Forget, None),
