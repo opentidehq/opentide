@@ -282,7 +282,8 @@ pub struct DeployRequest {
     /// when it carries this rule's marker: `opentide deploy --prune` sets it
     /// on a tenant the rule may never have reached (#4709), where an
     /// unmarked one is a person's. One that carries another rule's marker is
-    /// never deleted, whatever this says.
+    /// not deleted, whatever this says. A delete whose body names no rule
+    /// deletes by the name alone.
     pub only_marked: bool,
     /// The id the inflight id record binds on this tenant, whatever the shard
     /// binds: the rule the changes of [`DeployRequest::shared_with`] hold.

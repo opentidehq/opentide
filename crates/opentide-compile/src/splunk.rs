@@ -537,12 +537,13 @@ pub fn retired_description(rule: &Rule) -> String {
 }
 
 /// The rule a saved search's *description* names ([`described`]): the
-/// UUID on its last line, when that line is the marker's.
+/// UUID on its last line that is not blank, when that line is the marker's.
 pub fn marked_rule(description: &str) -> Option<&str> {
     description
         .lines()
-        .last()?
-        .trim()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?
         .strip_prefix(RULE_MARKER)
         .map(str::trim)
         .filter(|uuid| !uuid.is_empty())

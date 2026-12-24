@@ -456,8 +456,14 @@ fn retirable_warning(group: &[&Retirement], tail: fn(&str) -> String) -> Option<
         }
     }
     Some(format!(
-        "{} deployed earlier {} no rule file any more and {} not retired from {}: {}; {}",
+        "{} {} {} no rule file any more and {} not retired from {}: {}; {}",
         plan::plural(rules.len(), "rule"),
+        // Only a production run that failed deployed them there (#4709).
+        if group.iter().all(|retirement| retirement.promoted) {
+            "that may have been deployed"
+        } else {
+            "deployed earlier"
+        },
         if rules.len() == 1 { "has" } else { "have" },
         if rules.len() == 1 { "is" } else { "are" },
         plan::plural(
@@ -748,9 +754,14 @@ fn retire_orphan(
             continue;
         };
         let (own, promoted) = deployed_as(search.owned, &status);
-        // A YARA file's id is the tenant's: state says where it went.
-        let promoted =
-            promoted.filter(|_| !harfanglab || plan::keeps_no_id(&platform, Some(block)));
+        // A YARA file's id is the tenant's: state says where it went. A Carbon
+        // Black Cloud report is removed by hand, so a rule that likely never
+        // had one asks for nothing.
+        let promoted = promoted.filter(|_| match PlatformId::parse(&platform) {
+            Some(PlatformId::Harfanglab) => plan::keeps_no_id(&platform, Some(block)),
+            Some(PlatformId::CarbonBlackCloud) => own.is_some(),
+            _ => true,
+        });
         let tenants: Vec<plan::Tenant> = tables.iter().map(plan::Tenant::from_config).collect();
         let reached = |strategy: Option<StatusStrategy>| -> Vec<&str> {
             strategy

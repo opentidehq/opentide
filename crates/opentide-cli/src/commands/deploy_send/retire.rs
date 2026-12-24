@@ -356,7 +356,7 @@ impl Sender<'_, '_> {
                 // The connector read the tenant's own "no such rule": nothing
                 // was deleted, as on a status-driven delete (#3910).
                 if done.gone() {
-                    result.skip(super::ALREADY_GONE);
+                    result.skip(gone_reason(&done));
                 }
             }
             // Gone already: nothing to retire, and nothing to keep. A
@@ -483,6 +483,18 @@ pub(crate) fn accepts_release(tables: &[opentide_compile::config::Tenant], tenan
                 .strategies
                 .contains(&StatusStrategy::Release)
         })
+}
+
+/// Why the delete *done*, which deleted nothing, is skipped: the tenant has no
+/// such rule, or (Splunk) the saved search under its name is not the rule's
+/// and was left ([`NOT_THE_RULES`], #4709).
+///
+/// [`NOT_THE_RULES`]: opentide_connectors::splunk::NOT_THE_RULES
+pub(super) fn gone_reason(done: &opentide_connectors::connector::DeployOutcome) -> &str {
+    done.warnings
+        .iter()
+        .find(|warning| warning.code == opentide_connectors::splunk::NOT_THE_RULES)
+        .map_or(super::ALREADY_GONE, |left| left.message.as_str())
 }
 
 /// The saved searches a Splunk deploy kept on purpose, as its events name
