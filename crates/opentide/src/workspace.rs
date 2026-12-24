@@ -222,8 +222,7 @@ impl Workspace {
 
     /// Runs `opentide lint` (its `lint.toml`, or the checks `options` names)
     /// without fixing anything: lint's `--fix` renames files, which is the
-    /// command line's to do. The object files are read as they were when the
-    /// workspace was opened, as [`Workspace::validate`] reads them.
+    /// command line's to do.
     ///
     /// The queries check runs on the query engines with the `queries`
     /// feature; without it a lint that runs it fails with `engine_unavailable`

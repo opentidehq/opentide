@@ -2802,27 +2802,42 @@ impl crate::Workspace {
         folder_of(&Tree::of(self).folders, file).is_some()
     }
 
-    /// `lint` on this workspace, with its resolved `lint.toml`, reading the
-    /// object files from this workspace's parse: as they were when it was
-    /// opened, like `validate`. A `lint.toml` opentide cannot use refuses the
-    /// run (exit 2) with the key it names.
+    /// `lint` on this workspace, with its resolved `lint.toml`, reading every
+    /// file as it is on the disk now. A `lint.toml` opentide cannot use
+    /// refuses the run (exit 2) with the key it names.
     pub fn lint(&self, writer: Option<&dyn WriteFs>, options: &LintOptions<'_>) -> LintReport {
+        self.lint_reading(writer, options, &Parses::new())
+    }
+
+    /// [`Workspace::lint`](Self::lint) for a caller that has just opened this
+    /// workspace: a file its index parsed is not read and parsed again.
+    pub fn lint_just_opened(
+        &self,
+        writer: Option<&dyn WriteFs>,
+        options: &LintOptions<'_>,
+    ) -> LintReport {
+        self.lint_reading(writer, options, &Parses::of(&self.index().sources))
+    }
+
+    fn lint_reading(
+        &self,
+        writer: Option<&dyn WriteFs>,
+        options: &LintOptions<'_>,
+        parses: &Parses<'_>,
+    ) -> LintReport {
         let root = self.root().to_path_buf();
         match opentide_schema::configuration::lint::parse_lint_config(
             self.configuration().resolved.get("lint"),
         ) {
-            Ok(config) => {
-                let parses = Parses::of(&self.index().sources);
-                lint_with(
-                    self.fs().as_ref(),
-                    writer,
-                    &Tree::of(self),
-                    &config,
-                    options,
-                    &parses,
-                    None,
-                )
-            }
+            Ok(config) => lint_with(
+                self.fs().as_ref(),
+                writer,
+                &Tree::of(self),
+                &config,
+                options,
+                parses,
+                None,
+            ),
             Err(error) => {
                 let mut report = LintReport::refused(
                     &self.fs().resolve(&root),

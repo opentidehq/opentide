@@ -1,4 +1,3 @@
 - **`validate`, `lint`, `deploy --dry-run` and `generate docs` are faster** ([#4642](https://github.com/opentidehq/opentide/pull/4642)). They print and write what they did before. Together with the look-ups fixed in this release, measured on four cores:
   - With 500 rules, `opentide validate query`, which now uses every core, takes 0.10 seconds (0.25 before), `opentide validate` 0.14 (0.19) and `opentide lint` 0.16 (0.21).
   - With 5,000 rules, `opentide validate` takes 1.2 seconds (3.0 before), `opentide deploy --dry-run` 1.9 (3.9) and `opentide generate docs` 6 (65).
-- **`Workspace.lint` in the SDK lints the files as they were when the workspace was opened** ([#4642](https://github.com/opentidehq/opentide/pull/4642)), as `Workspace.validate` does. It read them from the disk again. Open the workspace again to lint a file that changed since.

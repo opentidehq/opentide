@@ -57,7 +57,7 @@ for (const finding of [...validation.report.issues, ...validation.report.warning
 }
 ```
 
-Opening reads every object file once into one index; each method then reads the index, so keep the `Workspace` and call as many methods on it as you need. `validate` and `lint` report the object files as they were when the workspace was opened. Its methods that read the index (`validate`, `lint`, `info`, `catalog`, `rules`, `coverage`, `tenants`) run synchronously; `deployPlan`, which compiles every rule it selects, returns a promise, as do `Workspace.open`, `runJson` and `main`, which run off Node's event loop. The operations on a tenant, which wait on the network, return promises too: see [Tenant operations](#tenant-operations).
+Opening reads every object file once into one index; each method then reads the index, so keep the `Workspace` and call as many methods on it as you need. Its methods that read the index (`validate`, `lint`, `info`, `catalog`, `rules`, `coverage`, `tenants`) run synchronously; `deployPlan`, which compiles every rule it selects, returns a promise, as do `Workspace.open`, `runJson` and `main`, which run off Node's event loop. The operations on a tenant, which wait on the network, return promises too: see [Tenant operations](#tenant-operations).
 
 ## Validate and lint
 
