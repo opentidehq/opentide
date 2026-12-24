@@ -1021,7 +1021,7 @@ fn check_rule_files(
             .and_then(|bytes| crate::queries::decode(bytes).ok());
         let found = text
             .as_deref()
-            .map(|text| profiles.check_object(text))
+            .map(|text| profiles.check_object_alone(text))
             .unwrap_or_default();
         let path = relative_path(file, Some(root));
         if found.is_empty() {

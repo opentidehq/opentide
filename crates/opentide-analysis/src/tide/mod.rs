@@ -15,7 +15,7 @@ mod falco;
 mod field_tokens;
 mod flow;
 mod folded;
-mod google_secops;
+pub(crate) mod google_secops;
 mod harfanglab_sigma;
 mod injection;
 mod intel;

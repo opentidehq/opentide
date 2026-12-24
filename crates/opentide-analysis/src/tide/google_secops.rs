@@ -14,9 +14,9 @@
 //!   came from (a `match.group_by` item when the finding names it), else on
 //!   the key; one on a section label lands on the section's key
 //!   ([`Assembled::block`]);
-//! - one in the generated header or meta is a platform constraint, which the
-//!   block's own checks report, and is dropped; a syntax error there moves to
-//!   the first section the author wrote.
+//! - the generated header and meta are not the block's `name` and `meta`: a bad
+//!   one is a platform constraint, which the block's own checks report
+//!   ([`header`] gives it to a caller that does not run them).
 //!
 //! The engine of opentide 0.28.1 checks a block the same way, and these
 //! rules follow it:
@@ -38,6 +38,8 @@ use opentide_core::{Diagnostic, Position, Range, codes};
 use opentide_schema::objects::platform::google_secops::assemble::{
     AssembledRule, RuleFacts, assemble_present,
 };
+#[cfg(feature = "queries")]
+use opentide_schema::objects::platform::google_secops::block_findings;
 use opentide_schema::objects::platform::google_secops::yaral::section_header_line;
 
 use crate::tide::yaml::YamlNode;
@@ -165,6 +167,40 @@ const BLOCK_CODES: [&str; 5] = [
 /// the engine never does: a bad one would break the header, and its syntax
 /// error be reported a second time on a section that is right (#4676).
 const HEADER_KEYS: [&str; 2] = ["name", "meta"];
+
+/// What the block's own checks report on [`HEADER_KEYS`]: the rule name or
+/// `meta` key deploy cannot write. `opentide validate` reports it as the
+/// object's schema check; `opentide validate query` runs no schema check, and
+/// a rule with one is no rule there either.
+#[cfg(feature = "queries")]
+pub(crate) fn header(source: &str) -> Vec<Diagnostic> {
+    let Some(root) = crate::tide::yaml::parse(source) else {
+        return Vec::new();
+    };
+    let Some(block) = root
+        .node()
+        .get("configurations")
+        .and_then(|configurations| configurations.get(PLATFORM))
+    else {
+        return Vec::new();
+    };
+    block_findings(block)
+        .into_iter()
+        .filter(|finding| {
+            finding
+                .path
+                .first()
+                .is_some_and(|key| HEADER_KEYS.contains(&key.as_str()))
+        })
+        .map(|finding| {
+            let relative: Vec<&str> = finding.path.iter().map(String::as_str).collect();
+            let target = path(&relative);
+            let parts: Vec<&str> = target.iter().map(String::as_str).collect();
+            let range = crate::tide::elastic::path_range(source, &parts);
+            Diagnostic::error(finding.code, finding.message, range).with_field_path(target)
+        })
+        .collect()
+}
 
 /// Whether `entry`'s value is a YAML alias: an alias resolves to the node its
 /// anchor names, which starts before the entry's own key ends.
