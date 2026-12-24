@@ -476,7 +476,9 @@ and packing, and nothing else shared (`nightly_mutants.py plan --kind spec`, `re
   prints the same patterns the exclusion generator writes as `--re` instead of `--exclude-re`, read
   from the sources (`#[verus_spec]`, `#[verus_verify]`, an `impl` that carries it, never
   `external_body`). Code inside `verus!` is a macro and is not mutated. With nothing proved, the
-  plan lists nothing: an empty `--re` would select every mutant.
+  plan lists nothing: an empty `--re` would select every mutant. cargo-mutants (27.1.0) holds a
+  deleted struct field (`delete field x from struct S expression in f`) to neither argument, so the
+  plan and the report of both nights read the patterns on its list again (`in_the_night`).
 - **The oracle.** cargo-mutants' test command is `$CARGO` (cargo-mutants runs `cargo-mutants mutants`
   itself, not as a `cargo` subcommand, so it can be set): `scripts/ci/mutants-spec-cargo.sh` passes
   every build to cargo, and for the test phase first runs `cargo run -p xtask-verus -- -p <crate>`
@@ -484,6 +486,8 @@ and packing, and nothing else shared (`nightly_mutants.py plan --kind spec`, `re
   A mutant that fails to verify is *caught* (by the proof); one that verifies runs the tests, and
   one the tests also pass is *missed*, a spec gap. The baseline is the same two steps on the
   unmutated tree, so a crate that does not verify fails the shard, as any failing baseline does.
+  A proof that *could not run* (Verus did not start, a crate with no proof) catches nothing: the
+  shard is red with status 70 and its window is tested again the next night.
 - **What a night costs.** A mutant's seconds are its crate's proof (`tests/bench/verus.toml`'s
   budget) plus the crate's tests (the seeds above), so a spec-gap shard holds fewer mutants than a
   tests' one; the plan measures them as the other night does (`spec-gaps-state` carries the costs

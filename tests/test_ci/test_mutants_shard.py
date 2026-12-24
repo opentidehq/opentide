@@ -355,3 +355,81 @@ def test_the_spec_gap_night_with_nothing_proved_is_an_error_not_every_mutant(
 def test_an_unknown_kind_is_an_error(sandbox: dict[str, Path]) -> None:
     done, _ = run_shard(sandbox, 0, MUTANTS_KIND="other")
     assert done.returncode == 1 and "neither tests nor spec" in done.stdout
+
+
+SPEC_CARGO = ROOT / "scripts" / "ci" / "mutants-spec-cargo.sh"
+
+FAKE_PROOF = """#!/bin/sh
+# Stand-in for cargo under the proof-then-tests wrapper: `run` is the proof.
+echo "$*" >> "$FAKE_SEEN"
+[ "$1" = run ] && exit "${FAKE_PROOF_STATUS:-0}"
+exit 0
+"""
+
+
+@pytest.mark.parametrize(
+    ("proof", "says", "recorded"),
+    [
+        (0, "", False),
+        (1, "does not hold: the mutant is caught", False),
+        (2, "could not run (exit 2)", True),
+        (101, "could not run (exit 101)", True),
+        (143, "could not run (exit 143)", False),
+    ],
+)
+def test_only_a_proof_that_does_not_hold_catches_a_mutant(
+    tmp_path: Path, proof: int, says: str, recorded: bool
+) -> None:
+    """Run 51480787614, shards 9 and 11: "xtask-verus has no verified modules" (exit 2) was
+    told as a proof that does not hold. Past the baseline it would count as a caught mutant."""
+    cargo = tmp_path / "cargo"
+    cargo.write_text(FAKE_PROOF, encoding="utf-8")
+    cargo.chmod(cargo.stat().st_mode | stat.S_IXUSR)
+    seen, errors = tmp_path / "seen", tmp_path / "errors"
+    done = subprocess.run(
+        ["bash", str(SPEC_CARGO), "nextest", "run", "--package=opentide-core@1.4.1"],
+        env={
+            **os.environ,
+            "OPENTIDE_REAL_CARGO": str(cargo),
+            "FAKE_SEEN": str(seen),
+            "FAKE_PROOF_STATUS": str(proof),
+            "MUTANTS_PROOF_ERRORS": str(errors),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert done.returncode == proof, done.stderr
+    assert says in done.stderr and ("caught" in done.stderr) == (proof == 1)
+    assert errors.exists() == recorded
+    if recorded:
+        assert "-p opentide-core could not run" in errors.read_text(encoding="utf-8")
+    calls = seen.read_text(encoding="utf-8").splitlines()
+    assert calls[0].endswith("--package xtask-verus -- -p opentide-core")
+    # The tests run only after a proof that holds.
+    assert len(calls) == (2 if proof == 0 else 1)
+
+
+def test_a_shard_whose_proof_could_not_run_is_red_and_does_not_report(
+    sandbox: dict[str, Path],
+) -> None:
+    """cargo-mutants counts such a mutant as caught and exits 0: the shard says otherwise."""
+    prove_one_function(sandbox["work"])
+    fake = sandbox["bin"] / "cargo-mutants"
+    line = "the proof of -p opentide-core could not run (exit 2)"
+    fake.write_text(
+        FAKE_MUTANTS.replace(
+            "exit ", f'[ -z "${{FAKE_ERROR-}}" ] || echo "{line}" >> "$MUTANTS_PROOF_ERRORS"\nexit '
+        ),
+        encoding="utf-8",
+    )
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    done, files = run_shard(sandbox, 0, MUTANTS_KIND="spec", FAKE_ERROR="1")
+    assert done.returncode == 1
+    assert f"::error::{line}" in done.stdout and "cargo mutants exited" not in done.stdout
+    assert files["status"].read_text(encoding="utf-8").strip() == "70"
+    # The next run of the same shard starts from no error.
+    done, files = run_shard(sandbox, 0, MUTANTS_KIND="spec")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert files["status"].read_text(encoding="utf-8").strip() == "0"
