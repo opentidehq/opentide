@@ -26,7 +26,7 @@ pub ghost enum Part {
 }
 
 /// What a part stands under.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Role {
     /// Its rows "are one of several ways to an alert".
     Branch,

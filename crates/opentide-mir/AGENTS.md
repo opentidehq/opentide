@@ -31,6 +31,7 @@ would be a hole in this one.
 | `gathered`, `gather` | every part of a module, and what is asked of all of them |
 | `heights`, `order` | no plan refers to itself: the plans in an order, each after those it names |
 | `names`, `free` | whether a name is given where it stands, and the names each plan still needs |
+| `position` | what a part stands under on each way to it from `main`: `position` (M7, its first half) |
 | `check` | all of it together: `check`, `Fault` (M3) |
 
 ## Invariants
