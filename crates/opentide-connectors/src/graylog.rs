@@ -1084,10 +1084,7 @@ async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> 
     };
     client.reads_every_definition().await??;
     let mut found: Vec<Listed> = Vec::new();
-    let mut ids = std::collections::BTreeSet::new();
-    let mut without_id = 0_usize;
-    let mut read = 0_usize;
-    let mut largest = 0_usize;
+    let mut census = crate::paging::Census::new();
     for page in 1..=LISTING_MAX_PAGES {
         let path = format!("{DEFINITIONS_PATH}?page={page}&per_page={LISTING_PAGE_SIZE}");
         let answer = client.send(method.clone(), &path, None, None).await??;
@@ -1109,25 +1106,27 @@ async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> 
             .into());
         };
         for item in items {
-            match Listed::of(item) {
-                Some(listed) if ids.insert(listed.id.clone()) => found.push(listed),
-                Some(_) => {}
-                None => without_id += 1,
+            let listed = Listed::of(item);
+            let (counted, fresh) = census.item(listed.as_ref().map(|listed| listed.id.clone()));
+            census = counted;
+            if fresh {
+                found.extend(listed);
             }
         }
-        read = ids.len() + without_id;
-        largest = largest.max(usize::try_from(total).unwrap_or(usize::MAX));
-        if read >= largest {
+        census = census.total(total);
+        if census.whole() {
             return Ok(found);
         }
         if items.len() < LISTING_PAGE_SIZE {
             return Err(Unlisted::Short {
-                read,
-                total: largest,
+                read: census.held(),
+                total: census.expected(),
             });
         }
     }
-    Err(Unlisted::Capped { read })
+    Err(Unlisted::Capped {
+        read: census.held(),
+    })
 }
 
 /// A lookup of one rule by its marker: the run's listings, the rule's

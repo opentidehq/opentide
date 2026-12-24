@@ -175,7 +175,7 @@ async fn list(client: Client<'_>) -> Result<Vec<YaraFile>, Stopped> {
     let endpoint = format!("{}{YARA}", client.base().map_err(stopped)?);
     let mut url = endpoint.clone();
     let mut files = Vec::new();
-    let mut total: Option<usize> = None;
+    let mut census = crate::paging::Census::new();
     for _ in 0..PAGE_CAP {
         let request = client
             .request(crate::transport::Method::GET, &url)
@@ -192,25 +192,32 @@ async fn list(client: Client<'_>) -> Result<Vec<YaraFile>, Stopped> {
             .and_then(Json::as_array)
             .ok_or_else(|| unread("a page has no `results` list"))?;
         for item in results {
-            files.push(file_of(item)?);
+            let file = file_of(item)?;
+            let (counted, fresh) = census.item(file.id.clone());
+            census = counted;
+            if fresh {
+                files.push(file);
+            }
         }
         match page.get("count") {
             None | Some(Json::Null) => {}
             Some(count) => {
                 let count = count
                     .as_u64()
-                    .and_then(|count| usize::try_from(count).ok())
                     .ok_or_else(|| unread("`count` is not a number"))?;
-                total = Some(total.map_or(count, |known| known.max(count)));
+                census = census.total(count);
             }
         }
         match page.get("next") {
             Some(Json::Null) => {
-                return match total {
-                    Some(total) if files.len() < total => {
-                        Err(Stopped::Incomplete(Incomplete::Short(files.len(), total)))
-                    }
-                    _ => Ok(files),
+                // A listing that gave no `count` has its last page alone to end on.
+                return if census.whole() {
+                    Ok(files)
+                } else {
+                    Err(Stopped::Incomplete(Incomplete::Short(
+                        census.held(),
+                        census.expected(),
+                    )))
                 };
             }
             Some(Json::Str(next)) => url = next_page(&endpoint, next)?,

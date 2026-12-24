@@ -65,7 +65,7 @@ user gains it; never write a copy beside it.
 | Content-Length framer | `opentide_lsp`'s private `frame` module (`read_raw`; export it in the PR that first needs it outside the crate) | the bytes of one frame, the stream left at the next |
 | Text bound | `opentide_core::text_bound` (`fits`, `check_text`) | the 4 GiB bound decided once where text enters |
 | Durations | `opentide_core::duration` (`duration_seconds`, `elastic_seconds`, `Iso8601::seconds`), with `opentide_connectors::deadline`'s nanosecond kernels (#2947) | a saturating fold of the parts, equal to the exact sum whenever it fits, refusing a value past the vendor's maximum rather than returning a saturated one; a vendor's duration text is read here and `Duration` is crossed only at the edge, in nanoseconds |
-| Ids, paths, paging | `opentide_core::ids`, `opentide_compile::path::seg`, `opentide_connectors::paging` | thin wrappers over one proved reading: the precedent for a kernel every caller uses |
+| Ids, paths, paging | `opentide_core::ids`, `opentide_compile::path::seg`, `opentide_connectors::paging` | thin wrappers over one proved reading: the precedent for a kernel every caller uses. A listing that ends on a total the vendor reports counts through `paging::Census` (#4792), never by its own `read >= total` |
 
 A new kernel goes in the table in the pull request that lands it, with its theorem, and in
 [`docs/internal/proofs.md`](../../../docs/internal/proofs.md)'s *What is proved*.
