@@ -16655,7 +16655,7 @@ cql_parse_error error 0:45-0:46 CQL syntax error near `=`: expected a value
 43..44 punctuation.delimiter
 45..46 operator
 46..47 operator
-48..49 string
+48..49 property
 50..52 operator
 53..61 string
 62..63 punctuation.bracket

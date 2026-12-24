@@ -1341,3 +1341,49 @@ fn a_name_of_four_characters_is_long_enough_for_a_near_miss() {
         )]
     );
 }
+
+/// A comment between an assignment's field and its `:=` is a blank (#4668): the query parses, to
+/// the tree it has with a blank there.
+#[test]
+fn a_comment_before_an_assignment_reads_as_a_blank() {
+    /// The tree's nodes and tokens but blanks and comments, by kind and text.
+    fn shape(query: &str) -> Vec<String> {
+        let (root, parse) = crate::parser::parse(query);
+        assert!(parse.errors.is_empty(), "{query}: {:?}", parse.errors);
+        root.descendants_with_tokens()
+            .filter(|e| {
+                !matches!(
+                    e.kind(),
+                    SyntaxKind::WHITESPACE | SyntaxKind::LINE_COMMENT | SyntaxKind::BLOCK_COMMENT
+                )
+            })
+            .map(|e| match e.as_token() {
+                Some(t) => format!("{:?} {}", t.kind(), t.text()),
+                None => format!("{:?}", e.kind()),
+            })
+            .collect()
+    }
+    // The plain text reads its `1` as a name here, so only that both parse is held.
+    shape("a like := 1");
+    shape("a like /* c */ := 1");
+    for query in [
+        "groupBy(x, function=[404{c}:= max(y)])",
+        "groupBy(x, function=[and{c}:= max(y), z{c}:= min(y)])",
+        "[404{c}:= max(y)]",
+        "404{c}:= 2",
+        "a=1 b{c}:= 2",
+        "a=1 404{c}:= 2",
+        "a=1 and{c}:= 2",
+        "a=1 b or{c}:= 2",
+        "a match{c}:= 2",
+        "a=1 | b{c}:= 2 | true{c}:= 1",
+        "x := 1 404{c}:= 2",
+        "case { a=1 | b{c}:= 2 ; * | not{c}:= 3 }",
+    ] {
+        let plain = shape(&query.replace("{c}", " "));
+        for comment in [" /* c */ ", " /* c */", " // c\n", " /* c */ /* d */ "] {
+            let commented = query.replace("{c}", comment);
+            assert_eq!(shape(&commented), plain, "{commented}");
+        }
+    }
+}

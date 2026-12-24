@@ -45,7 +45,7 @@ snapshots! {
     literals: "$a = \"s\" or $b = `r` or $c = /x\\/y/ or $d = 1.5 or $e = 10m or $f = true or window_start";
     cross_join: "cross join $a, $b\nCROSS JOIN $c";
     keywords_in_any_case: "$a AnD $b oR NOT $c";
-    division_is_a_regex_between_operands: "$a / $b / $c";
+    division_between_operands: "$a / $b / $c";
 }
 
 snapshots! {

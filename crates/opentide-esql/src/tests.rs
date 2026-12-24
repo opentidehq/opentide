@@ -568,6 +568,20 @@ fn declared_target_reports_only_that_stack() {
         "{}",
         d.message
     );
+    // A comment between the two keywords is under the line too (#4669).
+    for keywords in ["INLINE /* c */ STATS", "/* d */ INLINE // c\n STATS"] {
+        let q = format!("FROM logs-* METADATA _id | {keywords} c = COUNT(*) BY host.name");
+        let d = analyze_with(&q, at("8.19")).diagnostics;
+        let d: Vec<_> = d
+            .iter()
+            .filter(|d| d.code == codes::ESQL_UNAVAILABLE)
+            .collect();
+        let [d] = d[..] else { panic!("{d:?}") };
+        let end = opentide_core::offset_to_position(&q, q.find(" c = COUNT").unwrap());
+        assert_eq!(d.range.end, end, "{q}");
+        let start = opentide_core::offset_to_position(&q, q.find("INLINE").unwrap());
+        assert_eq!(d.range.start, start, "{q}");
+    }
     assert!(on("9.3").is_empty(), "{:?}", on("9.3"));
     assert!(on("9.12").is_empty());
     assert!(on("serverless").is_empty());
@@ -994,12 +1008,12 @@ fn the_walk_reads_each_node_s_parts() {
         codes::ESQL_UNAVAILABLE,
     );
     assert_eq!((join[0].0, join[0].1), (22, 31), "{join:?}");
-    // A comment after the join's kind ends the keywords there.
+    // A comment between them is under the line too (#4669).
     let join = found(
         "FROM a METADATA _id | LEFT /* c */ JOIN t ON x",
         codes::ESQL_UNAVAILABLE,
     );
-    assert_eq!((join[0].0, join[0].1), (22, 34), "{join:?}");
+    assert_eq!((join[0].0, join[0].1), (22, 39), "{join:?}");
     let escape = found("ROW a = \"C:\\Windows\"", codes::ESQL_PARSE_ERROR);
     assert_eq!((escape[0].0, escape[0].1), (11, 13), "{escape:?}");
     assert!(

@@ -8,9 +8,9 @@
 //! - every reserved word is read as its keyword in any case (`aNd`), and
 //!   `every`, `first`, `cross`, `join` and `graph_*`, which are keywords only
 //!   where the grammar takes them, as names ([`K::IDENT`]);
-//! - a `/` starts a regular expression whenever one is there to read (longest
-//!   match, as tree-sitter's lexer chose between `/` and a regex), else it is
-//!   the division operator;
+//! - a `/` after an operand is the division operator, unless what it starts
+//!   can only be the regular expression of a new statement (`/web/ = $e.x`);
+//!   anywhere else it starts one whenever one is there to read;
 //! - a path's dot and bracket have no blank before them ([`K::ACCESS_DOT`],
 //!   [`K::INDEX_L_BRACK`]) and follow a variable, a name or `]`; the word
 //!   right after an access dot is a [`K::FIELD_NAME`], whatever it is spelled
@@ -148,26 +148,44 @@ enum Tok {
     Bang,
 }
 
-/// What the lexer knows of the text before: tree-sitter lexed what the parser
-/// could take next, and inside a group (parentheses, brackets) a new statement
-/// cannot start, so after an operand a `/` is a division and `%name` is a
-/// modulo and a name. At the top of a section both start a statement (a
-/// regex, a reference list), the longer match.
+/// What the lexer knows of the text before. After an operand a `/` is a
+/// division, but where it starts a statement ([`starts_statement`]): reading a
+/// regular expression whenever one closes made a comment or a second division
+/// later on the line its end (`$x = 100 / 2 // half`, #4665). Inside a group (parentheses, brackets) a new
+/// statement cannot start either, so after an operand `%name` is a modulo and a
+/// name; at the top of a section it is a reference list, the longer match.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Context {
     /// Open parentheses and brackets.
     depth: u32,
-    /// Whether the last significant token ends an operand.
-    operand: bool,
+    /// What the last significant token was.
+    last: Last,
     /// In a `dedup`, `order`, `select` or `unselect` section: a list of
     /// expressions, not of statements.
     listing: bool,
 }
 
+/// What the last significant token was, to the next.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Last {
+    /// The end of an operand.
+    Operand,
+    /// A dot: a word after it is a name, whatever it is spelled like
+    /// (`network.dhcp.options`).
+    Dot,
+    #[default]
+    Other,
+}
+
 impl Context {
+    /// Whether the last significant token ends an operand.
+    fn operand(self) -> bool {
+        self.last == Last::Operand
+    }
+
     /// Whether the next token can only continue the expression.
     fn continues(self) -> bool {
-        (self.depth > 0 || self.listing) && self.operand
+        (self.depth > 0 || self.listing) && self.operand()
     }
 
     /// The context after a token of `kind`.
@@ -176,16 +194,19 @@ impl Context {
             K::WHITESPACE | K::COMMENT => {}
             K::L_PAREN | K::L_BRACK => {
                 self.depth += 1;
-                self.operand = false;
+                self.last = Last::Other;
             }
             K::R_PAREN | K::R_BRACK => {
                 self.depth = self.depth.saturating_sub(1);
-                self.operand = true;
+                self.last = Last::Operand;
             }
             K::L_BRACE | K::R_BRACE => self = Self::default(),
+            K::DOT => self.last = Last::Dot,
+            _ if ends_operand(kind) => self.last = Last::Operand,
+            _ if self.last == Last::Dot && kind.is_word() => self.last = Last::Operand,
             K::DEDUP_KW | K::ORDER_KW | K::SELECT_KW | K::UNSELECT_KW => {
                 self.listing = true;
-                self.operand = false;
+                self.last = Last::Other;
             }
             K::META_KW
             | K::SETUP_KW
@@ -197,9 +218,9 @@ impl Context {
             | K::EXPORT_KW
             | K::LIMIT_KW => {
                 self.listing = false;
-                self.operand = false;
+                self.last = Last::Other;
             }
-            _ => self.operand = ends_operand(kind),
+            _ => self.last = Last::Other,
         }
         self
     }
@@ -997,16 +1018,76 @@ fn block_comment(lex: &mut logos::Lexer<'_, Tok>) -> bool {
 }
 
 fn slash(lex: &mut logos::Lexer<'_, Tok>) -> Slash {
-    if lex.extras.context.continues() {
+    let context = lex.extras.context;
+    if context.continues() {
         return Slash::Divide;
     }
     let (text, m, memo) = scan_at(lex);
     match scan_regex(text, m, memo) {
-        Some(end) => {
+        Some(end) if !context.operand() || starts_statement(text, m, end, memo) => {
             lex.bump(end - m);
             Slash::Regex
         }
-        None => Slash::Divide,
+        _ => Slash::Divide,
+    }
+}
+
+/// Whether the `/` at an operand's end starts a statement, given where the text
+/// of the regular expression it would open starts (`from`) and where that
+/// expression ends (`end`): a comparison, `in`, `and` or `or` follows it, past
+/// blanks and comments (`/web/ = $e.x`). The second `/` of two divisions has an
+/// operand after it, never one of these; one that opens a regular expression
+/// or is in a string may ([`divides_before`]). What is read is between that `/`
+/// and the next token on either side, so a text is read again at most a bounded
+/// number of times.
+fn starts_statement(text: &str, from: usize, end: usize, memo: &mut Memo) -> bool {
+    let at = trivia_end(text, end, memo);
+    let rest = text.as_bytes().get(at..).unwrap_or_default();
+    let follows = matches!(rest, [b'=' | b'<' | b'>', ..] | [b'!', b'=', ..])
+        || ["in", "and", "or"].iter().any(|word| {
+            let (head, tail) = rest.split_at(word.len().min(rest.len()));
+            head.eq_ignore_ascii_case(word.as_bytes())
+                && !tail
+                    .first()
+                    .is_some_and(|&c| c.is_ascii_alphanumeric() || c == b'_')
+        });
+    follows && !divides_before(text.get(from..end - 1).unwrap_or_default())
+}
+
+/// Whether `body`, the text between two `/` after an operand, is the rest of a
+/// division and what goes on up to a `/` that is no division: one that opens a
+/// regular expression (`/ 1024 > 10 and $e.url = /<a/`) or is in a string
+/// (`/ 1024 > 10 and $e.url = "/=a"`). It starts as a divisor does, and ends
+/// where an operand is due or inside a string. A regular expression with such a
+/// text (`/ a=/`) is read as a division.
+fn divides_before(body: &str) -> bool {
+    let divisor = body
+        .starts_with(|c: char| c.is_ascii_whitespace() || c.is_ascii_digit() || "$(".contains(c));
+    let operand_due = || {
+        let head = body.trim_ascii_end();
+        let word = head.rsplit(|c: char| c.is_ascii_whitespace()).next();
+        head.ends_with(['=', '<', '>', '(', ','])
+            || word.is_some_and(|w| {
+                ["and", "or", "not", "in"]
+                    .iter()
+                    .any(|k| w.eq_ignore_ascii_case(k))
+            })
+    };
+    divisor && (operand_due() || body.bytes().filter(|&b| b == b'"').count() % 2 == 1)
+}
+
+/// The end of the blanks and closed comments at `at`.
+fn trivia_end(text: &str, mut at: usize, memo: &mut Memo) -> usize {
+    loop {
+        at = blanks_end(text, at, memo);
+        at = match text.as_bytes().get(at..at + 2) {
+            Some(b"//") => line_end(text, at + 2, memo),
+            Some(b"/*") => match scan_block(text, at + 2, memo) {
+                Some(end) => end,
+                None => return at,
+            },
+            _ => return at,
+        };
     }
 }
 
@@ -2117,6 +2198,11 @@ mod tests {
                 "{source}: {k:?}"
             );
         }
+        // A segment spelled like a section ends no list.
+        for source in ["select $e.limit %c", "select $e.a.options, $b %c"] {
+            let k = kinds(source);
+            assert!(k.iter().any(|k| k.0 == K::PERCENT), "{source}: {k:?}");
+        }
         // Inside the list the same `%c` is a modulo.
         let k = kinds("select $a %c");
         assert_eq!(k.iter().map(|k| k.0).next_back(), Some(K::IDENT), "{k:?}");
@@ -2174,9 +2260,53 @@ mod tests {
             assert!(!k.contains(&K::REF_LIST_TOKEN), "{source}: {k:?}");
             assert!(k.contains(&K::PERCENT), "{source}");
         }
-        // At the top of a section both start a statement.
+        // At the top of a section `%b` starts a statement; a `/` still divides (#4665), over a
+        // line break too.
         assert!(kinds_of("$a %b").contains(&K::REF_LIST_TOKEN));
-        assert!(kinds_of("$a / $b / $c").contains(&K::REGEX_LIT));
+        for (source, divisions) in [
+            ("$a / $b / $c", 2),
+            ("$x = 100 / 2 // half", 1),
+            ("$x = 100 / 2 /* half */", 1),
+            ("$x = 100\n  / 2 // half", 1),
+            ("$x = max($a) / 2 // half", 1),
+            ("$x = $e.a / 2 + $e.b[0] / 3", 2),
+            // A path's segment spelled like a keyword or a section.
+            ("$x = $e.network.dhcp.options / 2 // half", 1),
+            ("$x = $e.a.and / 2 // half", 1),
+        ] {
+            let k = kinds_of(source);
+            assert!(!k.contains(&K::REGEX_LIT), "{source}: {k:?}");
+            assert_eq!(
+                k.iter().filter(|k| **k == K::SLASH).count(),
+                divisions,
+                "{source}"
+            );
+        }
+        // A regex that a comparison follows starts a statement, whatever is before it.
+        for source in [
+            "$a = 1\n/x/ = $b",
+            "$a = 1 /x/ != $b",
+            "$a = 1\n/x/ /* c */ // d\n = $b",
+            "$a = 1\n/x/ or $b",
+            "f($a)\n/x/ = $b",
+        ] {
+            let k = kinds_of(source);
+            assert!(k.contains(&K::REGEX_LIT), "{source}: {k:?}");
+            assert!(!k.contains(&K::SLASH), "{source}: {k:?}");
+        }
+        // Two divisions, though a comparison comes later, and none in a group.
+        for source in ["$a / 2 + $b / 3 > 5", "$a / 2 // > 5", "($a /x/ = 2)"] {
+            assert!(!kinds_of(source).contains(&K::REGEX_LIT), "{source}");
+        }
+        // After an operator, a keyword or a section's label a `/` is a regex.
+        for source in [
+            "$a = /x/",
+            "$a = 1 and /x/",
+            "events: /x/",
+            "$a = /x/ nocase /y/",
+        ] {
+            assert!(kinds_of(source).contains(&K::REGEX_LIT), "{source}");
+        }
         // Operands start a regex or a list again after an operator or a comma.
         assert!(kinds_of("f($a, %l)").contains(&K::REF_LIST_TOKEN));
         assert!(kinds_of("($a = /x/)").contains(&K::REGEX_LIT));

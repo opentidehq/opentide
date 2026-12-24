@@ -288,8 +288,11 @@ fn diagnostics_of(source: &str, ctx: &Context, ast: &AST<'_>) -> Vec<Diagnostic>
     } else {
         cst::significant_end(source)
     };
+    // Read only for a text with errors: `significant_end` collected them.
+    let tokens = (!ast.errors().is_empty()).then(|| cst::parsed_leaves(source));
+    let tokens = tokens.as_deref().unwrap_or_default();
     findings.extend(ast.errors().iter().map(|e| {
-        let mut finding = errors::classify(e, source);
+        let mut finding = errors::classify(e, tokens);
         if finding.start > last {
             (finding.start, finding.end) = (last, last);
         }
