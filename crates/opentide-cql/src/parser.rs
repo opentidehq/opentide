@@ -369,8 +369,7 @@ enum Next {
 #[inline(never)]
 fn classify(p: &Parser<'_>, prev: Option<Step>) -> Next {
     let after_filter = prev == Some(Step::Filter);
-    if assign_at(p)
-        && (!after_filter || kind(p, 0) != K::STRING_TOKEN && assigned_after_filter(p))
+    if assign_at(p) && (!after_filter || kind(p, 0) != K::STRING_TOKEN && assigned_after_filter(p))
     {
         return Next::Assignment;
     }

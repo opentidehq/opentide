@@ -1024,7 +1024,7 @@ fn slash(lex: &mut logos::Lexer<'_, Tok>) -> Slash {
     }
     let (text, m, memo) = scan_at(lex);
     match scan_regex(text, m, memo) {
-        Some(end) if !context.operand() || starts_statement(text, end, memo) => {
+        Some(end) if !context.operand() || starts_statement(text, m, end, memo) => {
             lex.bump(end - m);
             Slash::Regex
         }
@@ -1032,20 +1032,48 @@ fn slash(lex: &mut logos::Lexer<'_, Tok>) -> Slash {
     }
 }
 
-/// Whether the `/` at an operand's end starts a statement, given the end of
-/// the regular expression it would be: a comparison follows it, after `nocase`,
-/// blanks and comments or none (`/web/ nocase = $e.x`). The second `/` of two
-/// divisions has an operand after it, never a comparison. The blanks and
-/// comments read are those between that `/` and the next token, so a text is
-/// read again at most once for each `/`.
-fn starts_statement(text: &str, end: usize, memo: &mut Memo) -> bool {
-    let mut at = trivia_end(text, end, memo);
-    let word = text.as_bytes().get(at..at + "nocase".len());
-    if word.is_some_and(|w| w.eq_ignore_ascii_case(b"nocase")) {
-        at = trivia_end(text, at + "nocase".len(), memo);
-    }
+/// Whether the `/` at an operand's end starts a statement, given where the text
+/// of the regular expression it would open starts (`from`) and where that
+/// expression ends (`end`): a comparison, `in`, `and` or `or` follows it, past
+/// blanks and comments (`/web/ = $e.x`). The second `/` of two divisions has an
+/// operand after it, never one of these; one that opens a regular expression
+/// or is in a string may ([`divides_before`]). What is read is between that `/`
+/// and the next token on either side, so a text is read again at most a bounded
+/// number of times.
+fn starts_statement(text: &str, from: usize, end: usize, memo: &mut Memo) -> bool {
+    let at = trivia_end(text, end, memo);
     let rest = text.as_bytes().get(at..).unwrap_or_default();
-    matches!(rest, [b'=' | b'<' | b'>', ..] | [b'!', b'=', ..])
+    let follows = matches!(rest, [b'=' | b'<' | b'>', ..] | [b'!', b'=', ..])
+        || ["in", "and", "or"].iter().any(|word| {
+            let (head, tail) = rest.split_at(word.len().min(rest.len()));
+            head.eq_ignore_ascii_case(word.as_bytes())
+                && !tail
+                    .first()
+                    .is_some_and(|&c| c.is_ascii_alphanumeric() || c == b'_')
+        });
+    follows && !divides_before(text.get(from..end - 1).unwrap_or_default())
+}
+
+/// Whether `body`, the text between two `/` after an operand, is the rest of a
+/// division and what goes on up to a `/` that is no division: one that opens a
+/// regular expression (`/ 1024 > 10 and $e.url = /<a/`) or is in a string
+/// (`/ 1024 > 10 and $e.url = "/=a"`). It starts as a divisor does, and ends
+/// where an operand is due or inside a string. A regular expression with such a
+/// text (`/ a=/`) is read as a division.
+fn divides_before(body: &str) -> bool {
+    let divisor = body
+        .starts_with(|c: char| c.is_ascii_whitespace() || c.is_ascii_digit() || "$(".contains(c));
+    let operand_due = || {
+        let head = body.trim_ascii_end();
+        let word = head.rsplit(|c: char| c.is_ascii_whitespace()).next();
+        head.ends_with(['=', '<', '>', '(', ','])
+            || word.is_some_and(|w| {
+                ["and", "or", "not", "in"]
+                    .iter()
+                    .any(|k| w.eq_ignore_ascii_case(k))
+            })
+    };
+    divisor && (operand_due() || body.bytes().filter(|&b| b == b'"').count() % 2 == 1)
 }
 
 /// The end of the blanks and closed comments at `at`.
@@ -2257,8 +2285,9 @@ mod tests {
         // A regex that a comparison follows starts a statement, whatever is before it.
         for source in [
             "$a = 1\n/x/ = $b",
-            "$a = 1 /x/ nocase != $b",
-            "$a = 1\n/x/ /* c */ NOCASE // d\n = $b",
+            "$a = 1 /x/ != $b",
+            "$a = 1\n/x/ /* c */ // d\n = $b",
+            "$a = 1\n/x/ or $b",
             "f($a)\n/x/ = $b",
         ] {
             let k = kinds_of(source);
