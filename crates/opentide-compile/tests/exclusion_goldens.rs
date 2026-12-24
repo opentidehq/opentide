@@ -36,11 +36,17 @@ fn mismatches(file: &str, platform: PlatformId, cases: usize) -> Vec<String> {
         .iter()
         .filter_map(|case| {
             let mut entries = case["exclusions"].clone();
+            // A golden lists its entries in composition order, which is name
+            // order.
+            let names: Vec<&str> = entries
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| entry["name"].as_str().unwrap())
+                .collect();
+            assert!(names.is_sorted(), "{}: {names:?}", platform.as_str());
             // A golden entry holds what compiles: every entry also has these.
-            // A golden lists its entries in composition order, and the compiler
-            // composes by name: a number before each name keeps the order.
-            for (at, entry) in entries.as_array_mut().unwrap().iter_mut().enumerate() {
-                entry["name"] = format!("e{at}-{}", entry["name"].as_str().unwrap()).into();
+            for entry in entries.as_array_mut().unwrap() {
                 entry["reason"] = "r".into();
                 entry["owner"] = "o".into();
             }

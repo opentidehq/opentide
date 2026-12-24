@@ -51,7 +51,7 @@ cases:
     match:
     - field: netconn_ipv4
       cidr: 10.20.0.0/24
-  compiled: (process_cmdline:powershell* AND netconn_count:[1 TO *]) AND NOT ((netconn_ipv4:10.20.0.0\/24))
+  refused: exclusion_operator_unsupported
 - name: cidr-list
   exclusions:
   - name: scanner-ranges
@@ -60,7 +60,7 @@ cases:
       cidr:
       - 10.20.0.0/24
       - 192.0.2.16/28
-  compiled: (process_cmdline:powershell* AND netconn_count:[1 TO *]) AND NOT (((netconn_ipv4:10.20.0.0\/24 OR netconn_ipv4:192.0.2.16\/28)))
+  refused: exclusion_operator_unsupported
 - name: cidr-ipv6
   exclusions:
   - name: scanner-v6

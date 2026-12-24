@@ -286,7 +286,7 @@ Deploy, the dry run and `opentide query --rule` compile the entries that apply t
 | `sentinel`, `microsoft_defender` | The `let` statements, the query, `\| where not((E1) or (E2))`, then each `raw` text. Number, boolean and `cidr` comparisons are wrapped in `coalesce(..., false)` | KQL stages: `where`, `filter`, `search`, `join kind=leftanti` | nothing |
 | `splunk` | The query, `\| search NOT ((E1) OR (E2))`, then each `raw` text, in the saved search's `search`. No other setting changes | SPL stages: `search`, `where`, `regex` | IPv6 `cidr`; a value with `*` or a backtick, which `search` cannot escape |
 | `graylog` | `(<query>) AND NOT ((E1) OR (E2))`, a `raw` expression one more bracketed term. A string is a regular expression with both cases of each letter | a Lucene expression | `cidr`; `message` and `full_message`; a value whose expression is longer than 1,000 characters |
-| `carbon_black_cloud` | `(<query>) AND NOT ((E1) OR (E2))` in the report's query | a Lucene expression, which is how a string is excluded | every string comparison; IPv6 `cidr`. Numbers, booleans and IPv4 networks compile |
+| `carbon_black_cloud` | `(<query>) AND NOT ((E1) OR (E2))` in the report's query | a Lucene expression, which is how a string is excluded | every string comparison; `cidr`. Numbers and booleans compile |
 | `datadog` | `(<query>) -((E1) OR (E2))` in every query of the rule | a search expression, with the case you write | a string that has a letter; `cidr` on a tag (it needs an `@` attribute) |
 
 After `stats` or `table`, only the columns the search returns can be excluded on.

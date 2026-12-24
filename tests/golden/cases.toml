@@ -381,8 +381,8 @@ edits = [{ path = "objects/rules/splunk-a-create.yaml", find = "        cron: \"
 [fixtures.deploy-exclusions-carbon-black]
 kind = "dir"
 source = "tests/golden/fixtures/deploy-tenants"
-about = "`deploy-tenants` whose Carbon Black Cloud rule holds two exclusions that apply, a number and a network, the two it can compare (carbon-black-cloud-1.0, \"Exclusions\")"
-edits = [{ path = "objects/rules/carbon-black-a-retire.yaml", find = "    status: REMOVED\n    query: process_name:cmd.exe\n", replace = "    status: PRODUCTION\n    query: process_name:cmd.exe\n    exclusions:\n      - name: tls-port\n        reason: The proxy\n        owner: soc\n        match: [{field: netconn_port, is: 443}]\n      - name: scan-network\n        reason: The scan network\n        owner: soc\n        match: [{field: netconn_ipv4, cidr: 10.20.0.0/24}]\n" }]
+about = "`deploy-tenants` whose Carbon Black Cloud rule holds two exclusions that apply, on numbers, which with booleans is all it can compare (carbon-black-cloud-1.0, \"Exclusions\")"
+edits = [{ path = "objects/rules/carbon-black-a-retire.yaml", find = "    status: REMOVED\n    query: process_name:cmd.exe\n", replace = "    status: PRODUCTION\n    query: process_name:cmd.exe\n    exclusions:\n      - name: tls-port\n        reason: The proxy\n        owner: soc\n        match: [{field: netconn_port, is: 443}]\n      - name: web-ports\n        reason: The web ports\n        owner: soc\n        match: [{field: netconn_port, is: [80, 8080]}]\n" }]
 
 [fixtures.deploy-exclusions-graylog]
 kind = "dir"

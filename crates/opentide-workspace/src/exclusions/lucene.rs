@@ -5,7 +5,8 @@
 //! Graylog compares a string field with case and has no flag, so a string is
 //! an anchored regular expression with both cases of each letter. Carbon Black
 //! Cloud does not document which fields are tokenised, so a string could match
-//! a part of a value: only numbers, booleans and IPv4 networks are written.
+//! a part of a value, nor whether a watchlist reads an escaped network: only
+//! numbers and booleans are written.
 //!
 //! Verus: out of scope (rule 5): writes each value as Graylog's and Carbon Black's undocumented search syntax is read today, held by the spec's goldens
 
@@ -104,13 +105,10 @@ fn carbon_black(condition: &Condition) -> Result<String, Refusal> {
         )
     };
     let parts = match &condition.operator {
-        Operator::Cidr(ranges) => {
-            super::ipv4_only(ranges)?;
-            // Two bare `/` of one query would enclose a regular expression.
-            ranges
-                .iter()
-                .map(|range| format!("{field}:{}", range.replace('/', "\\/")))
-                .collect()
+        Operator::Cidr(_) => {
+            return Err(Refusal::operator(
+                "`cidr`: whether a watchlist reads an escaped network is not verified".to_owned(),
+            ));
         }
         Operator::Is(values) => values
             .iter()

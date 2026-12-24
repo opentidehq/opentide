@@ -117,17 +117,17 @@ cases:
   refused: exclusion_field
 - name: letterless
   exclusions:
-  - name: pool
-    match:
-    - field: '@network.client.ip'
-      starts_with: 10.20.
   - name: account
     match:
     - field: '@usr.account_id'
       is:
       - '123456789012'
       - '210987654321'
-  compiled: (source:cloudtrail @evt.name:ConsoleLogin) -((@network.client.ip:10.20.*) OR ((@usr.account_id:"123456789012" OR @usr.account_id:"210987654321")))
+  - name: pool
+    match:
+    - field: '@network.client.ip'
+      starts_with: 10.20.
+  compiled: (source:cloudtrail @evt.name:ConsoleLogin) -(((@usr.account_id:"123456789012" OR @usr.account_id:"210987654321")) OR (@network.client.ip:10.20.*))
 - name: cidr-on-a-tag
   exclusions:
   - name: t

@@ -14,18 +14,18 @@ exit: 0
         {
           "expires": null,
           "mode": "inline",
-          "name": "scan-network",
+          "name": "tls-port",
           "owner": "soc",
-          "reason": "The scan network",
+          "reason": "The proxy",
           "source": "rule",
           "status": "applied"
         },
         {
           "expires": null,
           "mode": "inline",
-          "name": "tls-port",
+          "name": "web-ports",
           "owner": "soc",
-          "reason": "The proxy",
+          "reason": "The web ports",
           "source": "rule",
           "status": "applied"
         }
@@ -60,7 +60,7 @@ exit: 0
                   "id": "00000000-0000-4000-8047-000000000061",
                   "match_type": "query",
                   "values": [
-                    "(process_name:cmd.exe) AND NOT ((netconn_ipv4:10.20.0.0\\/24) OR (netconn_port:443))"
+                    "(process_name:cmd.exe) AND NOT ((netconn_port:443) OR ((netconn_port:80 OR netconn_port:8080)))"
                   ]
                 }
               ],
@@ -90,7 +90,7 @@ exit: 0
                     "id": "00000000-0000-4000-8047-000000000061",
                     "match_type": "query",
                     "values": [
-                      "(process_name:cmd.exe) AND NOT ((netconn_ipv4:10.20.0.0\\/24) OR (netconn_port:443))"
+                      "(process_name:cmd.exe) AND NOT ((netconn_port:443) OR ((netconn_port:80 OR netconn_port:8080)))"
                     ]
                   }
                 ],
