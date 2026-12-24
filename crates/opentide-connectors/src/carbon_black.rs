@@ -1311,8 +1311,8 @@ impl ReportRun<'_> {
     /// The report *id* was created but the watchlist did not take it
     /// (*error*): the report is deleted again, so that the tenant is left as
     /// the deploy found it and the next deploy creates it once. The error
-    /// returned names the report; when the delete fails too, it names the
-    /// report's id, which nothing else holds: Carbon Black Cloud's deployment
+    /// returned names the report; when the delete fails too (the watchlist may
+    /// list it all the same, when its answer was lost), it names the report's id, which nothing else holds: Carbon Black Cloud's deployment
     /// state keeps no id.
     async fn unwatched(&self, id: &str, error: ConnectorError) -> ConnectorError {
         let (cx, plan) = (self.cx, self.plan);
@@ -1341,8 +1341,9 @@ impl ReportRun<'_> {
                 plan.name, plan.watchlist
             ),
             Err(why) => format!(
-                "Carbon Black created the report {:?} (id {id}) but could not add it to the \
-                 watchlist {}, nor delete it ({why}): delete the report {id} in the console \
+                "Carbon Black created the report {:?} (id {id}) but did not confirm that the \
+                 watchlist {} lists it, and it could not be deleted ({why}). If the watchlist \
+                 lists report {id}, the next deploy uses it; if not, delete it in the console \
                  before retriggering deployment",
                 plan.name, plan.watchlist
             ),
@@ -1621,7 +1622,7 @@ impl Deployer for CarbonBlack {
     /// A closed change's staging copy (platform-carbon-black-cloud 1.9,
     /// retiring a closed pull request): every watchlist of the org is
     /// listed, each distinct report id a watchlist without a `classifier`
-    /// lists is read once, and the one report whose `iocs_v2` holds the
+    /// lists is read once, and each report whose `iocs_v2` holds the
     /// binding's IOC id (the rule's uuid) alone is deleted. None, every
     /// listed report read, is gone; one holding other IOCs too is left;
     /// a report's own not-found (a JSON `404` naming its id) holds nothing.
@@ -1629,9 +1630,8 @@ impl Deployer for CarbonBlack {
     /// # Errors
     ///
     /// A listing or report that does not read as its shape, a failed read,
-    /// every listed report answering `404`, two or more reports holding the
-    /// IOC, or a `DELETE` Carbon Black Cloud refuses (the rule's failure:
-    /// the caller keeps the binding); a refused token or a connection that
+    /// every listed report answering `404`, or a `DELETE` Carbon Black Cloud
+    /// refuses, once every report was asked for (the rule's failure: the caller keeps the binding); a refused token or a connection that
     /// fails (the tenant's).
     fn retire_staged<'a>(
         &'a self,

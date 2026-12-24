@@ -548,7 +548,7 @@ fn displaced_left(call: &Call<'_>, was: &State, now: &State) -> Verdict {
 /// whichever tenant that is (deployment-state 1.53). A pull request's run that
 /// goes by the shard's rule leaves those it was given and no binding of the
 /// shard names. One that binds a rule keeps what the record said of any other
-/// the shard binds. No other write changes them: production settles them once
+/// a shard names, or that the binding still replaces. No other write changes them: production settles them once
 /// the rule is deployed whole.
 fn joined_left(call: &Call<'_>, was: &State, now: &State) -> Verdict {
     type Policies = BTreeMap<String, BTreeSet<i64>>;
@@ -561,6 +561,12 @@ fn joined_left(call: &Call<'_>, was: &State, now: &State) -> Verdict {
         .filter_map(|tenant| was.shard.sysdig_binding(tenant))
         .collect();
     let bound = |id: &str| shards.iter().any(|shard| shard.id == id);
+    let on_a_shard = |id: &str| {
+        let replaces = |shard: &SysdigBinding| {
+            (shard.recorded.replaces.as_ref()).is_some_and(|old| old.id == id)
+        };
+        bound(id) || shards.iter().any(replaces)
+    };
     let beside = |id: &str, policies: &[i64]| -> BTreeSet<i64> {
         let named = |policy: &i64| {
             (shards.iter()).any(|shard| shard.id == id && shard.recorded.policies.contains(policy))
@@ -578,8 +584,14 @@ fn joined_left(call: &Call<'_>, was: &State, now: &State) -> Verdict {
                 && !(was.record).replaces_shards(&was.shard, call.platform, tenant);
             if !by_shard {
                 let ended = call.ended();
+                let replaced = (now.record.sysdig_binding(tenant))
+                    .and_then(|own| own.recorded.replaces)
+                    .map(|old| old.id);
                 for (id, held) in was.record.sysdig_known(tenant) {
-                    if bound(&id) && id != given.id && !ended.holds(&id) {
+                    // The rule stays: a shard names it, or the new binding
+                    // still replaces it.
+                    let stays = on_a_shard(&id) || replaced.as_deref() == Some(id.as_str());
+                    if stays && id != given.id && !ended.holds(&id) {
                         let left = beside(&id, &held.policies);
                         expected.entry(id).or_default().extend(left);
                     }

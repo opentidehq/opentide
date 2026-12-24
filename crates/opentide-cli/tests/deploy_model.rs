@@ -316,6 +316,20 @@ fn a_copy_lost_under_an_old_name_makes_no_report_a_lie() {
     assert!(broken.is_none(), "{}", broken.unwrap());
 }
 
+/// Sysdig does not leave a policy no deployment state records: a rule disabled
+/// after the state was lost goes on running there, and the job warns of it
+/// (`sysdig_policy_unrecorded`), so "disabled" is no lie.
+#[test]
+fn a_policy_lost_with_the_state_makes_no_report_a_lie() {
+    let history = "push 1: new a
+                   lose the state
+                   push 1: edit a
+                   push 1: disable a
+                   merge 1";
+    let broken = broken(&SYSDIG, Layout::TwoNames, &ops::history(history));
+    assert!(broken.is_none(), "{}", broken.unwrap());
+}
+
 #[test]
 fn known_failures_still_fail() {
     for known in &KNOWN {

@@ -2729,27 +2729,29 @@ async fn rejoin(
     steps: &mut Steps,
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
+    let mut record = |held: &BTreeSet<i64>| {
+        outcome.beside =
+            (!rule.tuning).then(|| SysdigBinding::new(back, binding(rule, held.clone())));
+    };
     for (id, policy) in targets {
         let joined = client
             .edit_policy(&id.to_string(), policy, Edit::Join(&rule.name))
             .await;
+        // One that held it already and no state names was a person's: it is
+        // production's to adopt, as for an update of the shard's rule.
         if client.has_put_in(*id, &rule.name) {
             held.insert(*id);
-            outcome.beside =
-                (!rule.tuning).then(|| SysdigBinding::new(back, binding(rule, held.clone())));
+            record(&held);
         }
         joined?;
         steps.next();
     }
-    if rule.tuning {
+    if rule.tuning || rule.disable {
         return Ok(());
     }
-    outcome.binding = None;
-    let left = leave_undesired(client, rule, &held, targets, outcome).await;
-    if let Some(recorded) = outcome.binding.clone() {
-        outcome.beside = Some(SysdigBinding::new(back, recorded));
-    }
-    left
+    let wanted = |id: &i64| targets.iter().any(|(target, _)| target == id);
+    let leaving = held.iter().copied().filter(|id| !wanted(id)).collect();
+    leave(client, rule, leaving, &mut held, record).await
 }
 
 /// A block back under the name of the rule the shard binds, *back*, in a run
@@ -3472,23 +3474,40 @@ async fn reconcile(
         }
         recorded.difference(&desired_ids).copied().collect()
     };
-    if !leaving.is_empty() {
-        let listed = client.listed_policies().await?;
-        for id in leaving {
-            // A policy the tenant no longer lists was deleted: it counts as
-            // left, as one that answers `404` does.
-            if let Some(name) = policy_named(&listed, id) {
-                client
-                    .edit_policy(&id.to_string(), &name, Edit::Leave(&rule.name))
-                    .await?;
-            }
-            held.remove(&id);
-            outcome.binding = Some(binding(rule, held.clone()));
-        }
-    }
+    leave(client, rule, leaving, &mut held, |held| {
+        outcome.binding = Some(binding(rule, held.clone()));
+    })
+    .await?;
     if !rule.tuning {
         let known: BTreeSet<i64> = recorded.union(&desired_ids).copied().collect();
         unrecorded(client, rule, &known, outcome).await?;
+    }
+    Ok(())
+}
+
+/// Takes the rule out of the policies *leaving*, and each out of *held*, which
+/// *record* is told after every one.
+async fn leave(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    leaving: BTreeSet<i64>,
+    held: &mut BTreeSet<i64>,
+    mut record: impl FnMut(&BTreeSet<i64>),
+) -> Result<(), Failure> {
+    if leaving.is_empty() {
+        return Ok(());
+    }
+    let listed = client.listed_policies().await?;
+    for id in leaving {
+        // A policy the tenant no longer lists was deleted: it counts as left,
+        // as one that answers `404` does.
+        if let Some(name) = policy_named(&listed, id) {
+            client
+                .edit_policy(&id.to_string(), &name, Edit::Leave(&rule.name))
+                .await?;
+        }
+        held.remove(&id);
+        record(held);
     }
     Ok(())
 }

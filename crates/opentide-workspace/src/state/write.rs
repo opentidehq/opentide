@@ -433,14 +433,16 @@ pub fn inflight_sysdig(
                 list.insert(at, super::sysdig::object(&left.id, &left.recorded));
             }
         }
-        // An entry of a rule the shard binds, on whatever tenant, may go, with
-        // what it knew of the rule's policies and the shard does not.
-        if let Some(shard) = &shard {
-            for (id, recorded) in record.sysdig_known(tenant) {
-                let bound = (shard.sysdig.values()).any(|bound| super::sysdig::names(bound, &id));
-                if bound && id != binding.id && !ended.holds(&id) {
-                    record.keep_joined(tenant, (&id, &recorded), &shard.sysdig)?;
-                }
+        // An entry of a rule the shard binds, on whatever tenant, or the
+        // binding still replaces, may go, with what it knew of the rule's
+        // policies and the shard does not.
+        let bindings =
+            (shard.as_ref()).map_or_else(serde_json::Map::new, |shard| shard.sysdig.clone());
+        for (id, recorded) in record.sysdig_known(tenant) {
+            let stays = names(&binding, &id)
+                || (bindings.values()).any(|bound| super::sysdig::names(bound, &id));
+            if stays && id != binding.id && !ended.holds(&id) {
+                record.keep_joined(tenant, (&id, &recorded), &bindings)?;
             }
         }
         record.set_duplicates(super::sysdig::PLATFORM, tenant, list)?;
@@ -723,8 +725,9 @@ fn sysdig_joined<'r>(record: &'r DeploymentRecord, tenant: &str) -> &'r [Value] 
 }
 
 /// Records under the record's `joined` the policies that *binding*, as a run
-/// that cannot write the shard left the rule the shard binds, names and the
-/// shard does not (#4780): the rule is in them, and a later run that no longer
+/// that cannot write the shard left the rule the shard binds (or, while no
+/// shard does, the one the record's binding replaces), names and the shard
+/// does not (#4780): the rule is in them, and a later run that no longer
 /// wants them takes it out. None are left there that the run took it out of.
 ///
 /// # Errors
@@ -744,13 +747,17 @@ pub fn inflight_joined(
         .filter_map(|bound| super::sysdig::read(bound).ok())
         .filter(|(id, _)| *id == binding.id)
         .collect();
-    if bound.is_empty() {
-        return Ok(());
-    }
     let mut beside = binding.recorded.clone().replacing(None);
     let named = |policy: &i64| (bound.iter()).any(|(_, bound)| bound.policies.contains(policy));
     beside.policies.retain(|policy| !named(policy));
     inflight_write(fs, workspace, object_uuid, |record| {
+        // Production's job may have stopped before it wrote the shard: the
+        // rule is then the one the record's binding still replaces.
+        let replaced =
+            || (record.sysdig_binding(tenant)).is_some_and(|own| names(&own, &binding.id));
+        if bound.is_empty() && !replaced() {
+            return Ok(None);
+        }
         let held = sysdig_joined(record, tenant);
         let mut entries: Vec<Value> = (held.iter())
             .filter(|entry| id_of(entry) != binding.id)

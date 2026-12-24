@@ -751,6 +751,18 @@ impl World {
         }
     }
 
+    /// Whether *copy* on *host* is only in policies no state recorded, there
+    /// when a job was cut off or the state was lost ([`Self::maybe_joined`]):
+    /// a job that turns the rule off leaves it in them, and says so.
+    pub fn runs_where_no_state_says(&self, host: &'static str, copy: &Remote) -> bool {
+        let recorded = self.recorded_policies();
+        self.maybe_joined.contains(&(host, copy.id.clone()))
+            && policies(&copy.body).into_iter().all(|policy| {
+                let joined = (host, copy.id.clone(), policy);
+                !recorded.contains(&joined) && !self.forgotten.contains(&joined)
+            })
+    }
+
     /// The policies the deployment state records, by host, rule id and policy
     /// id.
     fn recorded_policies(&self) -> BTreeSet<(&'static str, String, i64)> {
