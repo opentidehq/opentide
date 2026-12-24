@@ -1664,7 +1664,38 @@ fn pull_request_41(events: &Path) -> Env {
         ("GITHUB_ACTIONS", "true"),
         ("GITHUB_EVENT_NAME", "pull_request"),
         ("GITHUB_EVENT_PATH", event.to_str().unwrap()),
+        ("GITHUB_BASE_REF", "main"),
     ])
+}
+
+/// Makes `origin/main`, the branch pull request 41 targets, one that holds
+/// another rule and not `UUID`'s: production does not deploy that one.
+fn target_branch_without_the_rule(ws: &Path) {
+    let git = |args: &[&str]| {
+        let output = isolate::command(&mut std::process::Command::new("git"))
+            .args(["-c", "user.name=t", "-c", "user.email=t@opentide.invalid"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(ws)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    let other = ws.join("objects/rules/other.yaml");
+    std::fs::write(
+        &other,
+        "name: Other\nmetadata:\n  uuid: 00000000-0000-4000-8099-0000000000fe\n",
+    )
+    .unwrap();
+    git(&["init", "-q"]);
+    git(&[
+        "add",
+        ".opentide/configurations",
+        "objects/rules/other.yaml",
+    ]);
+    git(&["commit", "-q", "-m", "tip"]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    std::fs::remove_file(other).unwrap();
 }
 
 /// The rule's inflight id record, parsed, if there is one.
@@ -1779,6 +1810,7 @@ fn a_pull_request_deletion_goes_through_the_records_binding_and_removes_it() {
     let events = tempfile::tempdir().unwrap();
     let env = pull_request_41(events.path());
     let ws = workspace("STAGING", None);
+    target_branch_without_the_rule(ws.path());
     let (registry, seen) = fake(true, vec![ids(&[])]);
     deploy(ws.path(), "PREVIEW", &env, &registry);
     assert_eq!(
@@ -2046,6 +2078,7 @@ fn a_pull_request_deletion_deletes_only_its_own_copy_and_never_looks_it_up_once_
     let env = pull_request_41(events.path());
 
     let ws = workspace("REMOVED", None);
+    target_branch_without_the_rule(ws.path());
     let record = record_held_by(ws.path(), GONE, &[41]);
     let (registry, seen) = fake(true, vec![ids(&[FOUND])]);
     let (sent, _, log) = deploy(ws.path(), "RELEASE", &env, &registry);
