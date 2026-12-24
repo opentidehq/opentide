@@ -62,6 +62,10 @@ crate = "opentide-spec"
 reason = "only Verus ghost code, which a normal build erases: no line to measure"
 
 [[ghost]]
+crate = "opentide-semantics"
+reason = "only Verus specifications (#4515), which a normal build erases: no line to measure"
+
+[[ghost]]
 crate = "opentide-ci-anchor"
 reason = "no code: its manifest turns on the features CI's test shards build with"
 

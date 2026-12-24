@@ -1,0 +1,281 @@
+//! Tests: one value compared with others (specs/mir.md, "Predicates").
+
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::address::read_network;
+use crate::env::Env;
+#[cfg(verus_keep_ghost)]
+use crate::env::{taken, taken_if};
+#[cfg(verus_keep_ghost)]
+use crate::json::as_text;
+use crate::module::{Op, Test};
+#[cfg(verus_keep_ghost)]
+use crate::number::{cast, number};
+use crate::text::*;
+use crate::truth::Truth;
+#[cfg(verus_keep_ghost)]
+use crate::truth::{all, any, not};
+use crate::value::*;
+use crate::words::*;
+
+verus! {
+
+/// Whether one of some values is the same as this one.
+pub open spec fn has_key(items: Seq<Value>, v: Value) -> bool {
+    exists|i: int| 0 <= i < items.len() && key(#[trigger] items[i]) == key(v)
+}
+
+/// A truth value of a condition.
+pub open spec fn said(b: bool) -> Truth {
+    if b {
+        Truth::True
+    } else {
+        Truth::False
+    }
+}
+
+/// Both sides "converted first, as `cast` does"; `None` when one does not.
+/// "`auto` (SPL) compares as numbers when both sides read as numbers, else as
+/// text."
+pub open spec fn converted(to: Option<As>, a: Value, b: Value) -> Option<(Value, Value)> {
+    let both = |x: Value, y: Value|
+        if x is Missing || y is Missing {
+            None
+        } else {
+            Some((x, y))
+        };
+    let to_kind = |k: Kind| both(cast(a, k, None, Fraction::Cut), cast(b, k, None, Fraction::Cut));
+    let as_texts = match (as_text(a), as_text(b)) {
+        (Some(x), Some(y)) => Some((Value::Str(x), Value::Str(y))),
+        _ => None,
+    };
+    let as_numbers = match (number(a), number(b)) {
+        (Some(x), Some(y)) => Some((x, y)),
+        _ => None,
+    };
+    match to {
+        None => Some((a, b)),
+        Some(As::Auto) => if as_numbers is Some {
+            as_numbers
+        } else {
+            as_texts
+        },
+        Some(As::Number) => match (as_number(a), as_number(b)) {
+            (Some(x), Some(y)) => Some((x, y)),
+            _ => None,
+        },
+        Some(As::Str) => as_texts,
+        Some(As::Bool) => to_kind(Kind::Bool),
+        Some(As::Time) => to_kind(Kind::Time),
+        Some(As::Ip) => to_kind(Kind::Ip),
+    }
+}
+
+/// A value as a number, a boolean being 1 or 0.
+pub open spec fn as_number(v: Value) -> Option<Value> {
+    match one(v) {
+        Value::Bool(b) => Some(
+            Value::Int(
+                if b {
+                    1
+                } else {
+                    0
+                },
+            ),
+        ),
+        _ => number(v),
+    }
+}
+
+/// The value with a text's letter case folded.
+pub open spec fn folded(case: Case, v: Value) -> Value {
+    match one(v) {
+        Value::Str(s) => Value::Str(fold(case, s)),
+        v => v,
+    }
+}
+
+/// "The address is in the network; an address without a prefix length is a
+/// network of one."
+pub open spec fn in_network(address: Value, network: Value) -> Truth {
+    let read = |v: Value|
+        match one(v) {
+            Value::Ip(six, n) => Some((six, n, None::<nat>)),
+            Value::Str(s) => read_network(s),
+            _ => None,
+        };
+    match (read(address), read(network)) {
+        (Some((six, n, None)), Some((net_six, net, prefix))) => {
+            let whole: nat = if net_six {
+                128
+            } else {
+                32
+            };
+            let prefix = match prefix {
+                Some(p) => p,
+                None => whole,
+            };
+            if prefix > whole {
+                Truth::Unknown
+            } else {
+                let size = two_to((whole - prefix) as nat);
+                said(six == net_six && n / size == net / size)
+            }
+        },
+        _ => Truth::Unknown,
+    }
+}
+
+/// One value with one other: `Unknown` when it is undecided. "A comparison is
+/// **undecided** when a side is `missing`, an empty list or does not convert,
+/// or when an order is asked between types that have none."
+pub open spec fn compare(e: Env, own: Map<Text, Text>, p: Test, a: Value, b: Value) -> Truth {
+    let case = taken(e, p.case);
+    let (a, b) = (one(a), one(b));
+    if a is Missing || b is Missing || a == Value::List(Seq::empty()) || b == Value::List(
+        Seq::empty(),
+    ) {
+        Truth::Unknown
+    } else if p.op is Cidr {
+        in_network(a, b)
+    } else {
+        match converted(taken_if(e, p.convert), a, b) {
+            None => Truth::Unknown,
+            Some((a, b)) => match p.op {
+                Op::Eq => said(key(folded(case, a)) == key(folded(case, b))),
+                Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                    let (x, y) = (key(folded(case, a)), key(folded(case, b)));
+                    if rank(x) != rank(y) {
+                        Truth::Unknown
+                    } else {
+                        let stands = keys(x, y);
+                        said(
+                            match p.op {
+                                Op::Lt => stands is Before,
+                                Op::Le => !(stands is After),
+                                Op::Gt => stands is After,
+                                _ => !(stands is Before),
+                            },
+                        )
+                    }
+                },
+                _ => match (as_text(a), as_text(b)) {
+                    (Some(s), Some(v)) => on_texts(e, own, p.op, case, s, v),
+                    _ => Truth::Unknown,
+                },
+            },
+        }
+    }
+}
+
+/// The operators on texts.
+pub open spec fn on_texts(
+    e: Env,
+    own: Map<Text, Text>,
+    op: Op,
+    case: Case,
+    s: Text,
+    v: Text,
+) -> Truth {
+    let (t, w) = (fold(case, s), fold(case, v));
+    match op {
+        Op::Prefix => said(starts(t, w)),
+        Op::Suffix => said(ends(t, w)),
+        Op::Contains => said(contains(t, w)),
+        Op::Glob(wildcards) => said(glob(t, pieces(v, taken(e, wildcards), case))),
+        Op::Regex(dialect, flags, span) => match regex_matches(
+            taken(e, dialect),
+            v,
+            flags,
+            case,
+            taken(e, span) is Whole,
+            s,
+        ) {
+            Some(found) => said(found.len() > 0),
+            None => Truth::Unknown,
+        },
+        Op::Word(tokenizer, part) => said(has_word(own, taken(e, tokenizer), taken(e, part), t, w)),
+        _ => Truth::Unknown,
+    }
+}
+
+/// What a test compares with: "a list among `values` stands for its elements,
+/// except that it too is `missing` under `single` and one value under
+/// `whole`".
+pub open spec fn compared_with(values: Seq<Value>, how: Elements) -> Seq<Value> {
+    match how {
+        Elements::Whole => values,
+        Elements::Single => values.map_values(
+            |v: Value|
+                if one(v) is List {
+                    Value::Missing
+                } else {
+                    v
+                },
+        ),
+        _ => values.map_values(
+            |v: Value|
+                match one(v) {
+                    Value::List(items) => if items.len() == 0 {
+                        seq![Value::Missing]
+                    } else {
+                        items
+                    },
+                    v => seq![v],
+                },
+        ).flatten(),
+    }
+}
+
+/// A test's value. "Undecided comparisons combine as unknown under `match` and
+/// `elements`, so one that cannot change the result does not matter."
+#[verifier::opaque_outside_module]
+pub open spec fn test(
+    e: Env,
+    own: Map<Text, Text>,
+    p: Test,
+    tested: Value,
+    values: Seq<Value>,
+) -> Truth {
+    let how = taken(e, p.elements);
+    let tested = one(tested);
+    let against = compared_with(values, how);
+    let matching = |t: Value|
+        {
+            let each = against.map_values(|v: Value| compare(e, own, p, t, v));
+            // "With none, `any` is false and `all` true."
+            if taken(e, p.matches) is Any {
+                any(each)
+            } else {
+                all(each)
+            }
+        };
+    // "Both sides are `missing`."
+    if tested is Missing && exists|i: int|
+        0 <= i < against.len() && (#[trigger] against[i]) is Missing {
+        let missing = taken(e, p.both_missing);
+        missing
+    } else {
+        let out = match (tested, how) {
+            (Value::List(items), Elements::Any) if items.len() > 0 => any(
+                items.map_values(matching),
+            ),
+            (Value::List(items), Elements::All) if items.len() > 0 => all(
+                items.map_values(matching),
+            ),
+            (Value::List(items), Elements::Any | Elements::All) => Truth::Unknown,
+            (Value::List(_), Elements::Single) => matching(Value::Missing),
+            _ => matching(tested),
+        };
+        if out is Unknown {
+            taken(e, p.missing)
+        } else if taken(e, p.negated) {
+            not(out)
+        } else {
+            out
+        }
+    }
+}
+
+} // verus!
