@@ -280,7 +280,17 @@ Deploy, the dry run and `opentide query --rule` compile the entries that apply t
 
 An exclusion that is not one rule's goes in [`exclusions.toml`](../configuration.md#exclusions), which targets rules by uuid or flag.
 
-The other platforms read the key but compile nothing from it, so `validate` refuses a live entry there (`exclusion_unsupported`).
+Each platform has one mode, which [`opentide info --json`](../../cli/info.md) prints as `platforms[].exclusions`:
+
+| Platform | Mode | Compiled by this opentide |
+|----------|------|---------------------------|
+| `sentinel`, `microsoft_defender` | `inline` | yes (`state: available`) |
+| `splunk`, `sentinel_one`, `crowdstrike`, `carbon_black_cloud`, `elastic`, `graylog`, `exabeam`, `google_secops`, `datadog` | `inline` | not yet (`pending`) |
+| `harfanglab` | `inline` for Sigma rules; YARA rules take none | not yet (`pending`) |
+| `sysdig` | `native` (Falco `exceptions`) | not yet (`pending`) |
+| `bitdefender` | `unsupported` | never |
+
+An entry that applies where nothing compiles it is `exclusion_unsupported`: `validate` fails it and that tenant's deploy fails before any request. The message says whether the platform, or the kind of rule, cannot take exclusions, or this opentide does not compile them yet.
 
 An entry written with `query` or `tenant`, the earlier form, is not read: `validate` fails it (`exclusion_invalid`) and it does not deploy. [`opentide migrate`](../../cli/migrate.md#old-sentinel-and-defender-exclusions) rewrites it, or by hand: write `query` as `raw` and `tenant: a` as `tenants: [a]`, and add `name`, `owner` and, with `tenants`, `expires`.
 

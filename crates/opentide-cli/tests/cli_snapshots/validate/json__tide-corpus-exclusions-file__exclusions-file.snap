@@ -96,7 +96,7 @@ exit: 1
         "fix": null,
         "help": null,
         "line": 45,
-        "message": "exclusion `on-splunk`: splunk does not compile exclusions, so it would not apply to 00000000-0000-4000-8003-000000000003; only sentinel and microsoft_defender do",
+        "message": "exclusion `on-splunk`: this opentide does not compile the exclusions of splunk yet, so it would not apply to 00000000-0000-4000-8003-000000000003",
         "object_type": "",
         "object_uuid": "",
         "path": ".opentide/configurations/exclusions.toml",

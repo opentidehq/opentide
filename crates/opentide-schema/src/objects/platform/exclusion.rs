@@ -297,10 +297,11 @@ pub struct Read {
     pub faults: Vec<Fault>,
 }
 
-/// Whether a block of `platform` is written in KQL, the one language `raw`
-/// bindings (`let`) and the compiler read today.
+/// Whether a block of `platform` is written in KQL (the registry's query
+/// language), the one language `raw` bindings (`let`) and the field names are
+/// read by today.
 pub fn is_kql(platform: &str) -> bool {
-    matches!(platform, "sentinel" | "microsoft_defender")
+    crate::platforms::get(platform).is_some_and(|row| row.runner_languages == ["kql"])
 }
 
 /// The entries of an `exclusions` value of a block of `platform`: `null`

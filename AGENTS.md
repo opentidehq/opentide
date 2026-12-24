@@ -196,25 +196,27 @@ Fourteen built-in platforms. The one source of truth is the registry,
 `opentide info --json` (`platforms[].can_deploy`, `can_validate`, `can_query`, `backtest`) prints it. Change a
 capability there, not in a list of names.
 
-| `--platform` | Product | Deploy | Compiled without a tenant (`validate`'s compile check, the dry run's payload) | Tenant check (`validate query --live`) | Offline engine (`validate`'s `queries` check, `validate query`) | `opentide query` | `opentide backtest` |
-|---|---|:-:|:-:|:-:|---|---|---|
-| `sentinel` | Microsoft Sentinel | ✅ | ✅ | ✅ | KQL | KQL | available (replayed) |
-| `microsoft_defender` | Microsoft Defender | ✅ | — | ✅ | KQL | KQL | available (replayed) |
-| `splunk` | Splunk Enterprise Security | ✅ | — | ✅ | SPL | SPL | available (replayed) |
-| `sentinel_one` | SentinelOne | ✅ | — | ✅ | S1QL 2.0 (`.s1ql`) | PowerQuery | available (estimated) |
-| `crowdstrike` | CrowdStrike Falcon | ✅ | — | `supported: false` | CQL | CQL | available (replayed) |
-| `harfanglab` | HarfangLab | ✅ | — | `supported: false` | YARA (HarfangLab profile; `.yar`, `.yara`), Sigma (HarfangLab dialect; `.sigma`, `.yml`, `.yaml`) | telemetry search | no |
-| `carbon_black_cloud` | Carbon Black Cloud | ✅ | — | ✅ | Lucene (Carbon Black dialect) | Lucene | available (estimated) |
-| `elastic` | Elastic Security | ✅ | ✅ | ✅ | ES\|QL, EQL, Kibana KQL, Lucene | ES\|QL, EQL, Kibana KQL, Lucene | available (native) |
-| `sysdig` | Sysdig Secure | ✅ | ✅ | `supported: false` | Falco | — | no |
-| `bitdefender` | Bitdefender GravityZone | ✅ | ✅ | `supported: false` | YARA (Bitdefender profile; `.yar`, `.yara`) | — | no |
-| `graylog` | Graylog | ✅ | ✅ | ✅ | Lucene (Graylog dialect) | Lucene | available (replayed) |
-| `exabeam` | Exabeam New-Scale SIEM | ✅ | ✅ | ✅ | Exabeam Query Language (`.exabeam`) | Exabeam Query Language | available (replayed) |
-| `google_secops` | Google Security Operations | ✅ | ✅ | ✅ | YARA-L 2.0 (`.yaral`, `.yl2`) | YARA-L 2.0 | available (native) |
-| `datadog` | Datadog Cloud SIEM | ✅ | ✅ | ✅ | Datadog search syntax (`.datadog`) | Datadog search syntax (Logs Search) | available (estimated) |
+| `--platform` | Product | Deploy | Compiled without a tenant (`validate`'s compile check, the dry run's payload) | Tenant check (`validate query --live`) | Offline engine (`validate`'s `queries` check, `validate query`) | `opentide query` | `opentide backtest` | Exclusions |
+|---|---|:-:|:-:|:-:|---|---|---|---|
+| `sentinel` | Microsoft Sentinel | ✅ | ✅ | ✅ | KQL | KQL | available (replayed) | available (inline) |
+| `microsoft_defender` | Microsoft Defender | ✅ | — | ✅ | KQL | KQL | available (replayed) | available (inline) |
+| `splunk` | Splunk Enterprise Security | ✅ | — | ✅ | SPL | SPL | available (replayed) | no (target: inline) |
+| `sentinel_one` | SentinelOne | ✅ | — | ✅ | S1QL 2.0 (`.s1ql`) | PowerQuery | available (estimated) | no (target: inline) |
+| `crowdstrike` | CrowdStrike Falcon | ✅ | — | `supported: false` | CQL | CQL | available (replayed) | no (target: inline) |
+| `harfanglab` | HarfangLab | ✅ | — | `supported: false` | YARA (HarfangLab profile; `.yar`, `.yara`), Sigma (HarfangLab dialect; `.sigma`, `.yml`, `.yaml`) | telemetry search | no | no (target: inline) |
+| `carbon_black_cloud` | Carbon Black Cloud | ✅ | — | ✅ | Lucene (Carbon Black dialect) | Lucene | available (estimated) | no (target: inline) |
+| `elastic` | Elastic Security | ✅ | ✅ | ✅ | ES\|QL, EQL, Kibana KQL, Lucene | ES\|QL, EQL, Kibana KQL, Lucene | available (native) | no (target: inline) |
+| `sysdig` | Sysdig Secure | ✅ | ✅ | `supported: false` | Falco | — | no | no (target: native) |
+| `bitdefender` | Bitdefender GravityZone | ✅ | ✅ | `supported: false` | YARA (Bitdefender profile; `.yar`, `.yara`) | — | no | no |
+| `graylog` | Graylog | ✅ | ✅ | ✅ | Lucene (Graylog dialect) | Lucene | available (replayed) | no (target: inline) |
+| `exabeam` | Exabeam New-Scale SIEM | ✅ | ✅ | ✅ | Exabeam Query Language (`.exabeam`) | Exabeam Query Language | available (replayed) | no (target: inline) |
+| `google_secops` | Google Security Operations | ✅ | ✅ | ✅ | YARA-L 2.0 (`.yaral`, `.yl2`) | YARA-L 2.0 | available (native) | no (target: inline) |
+| `datadog` | Datadog Cloud SIEM | ✅ | ✅ | ✅ | Datadog search syntax (`.datadog`) | Datadog search syntax (Logs Search) | available (estimated) | no (target: inline) |
 
-All 14 deploy; 10 have a tenant check, 14 an offline engine, 12 `opentide query`, 11 `opentide backtest` (0 pending). A check a platform
-does not have is `supported: false`, never a fake pass.
+All 14 deploy; 10 have a tenant check, 14 an offline engine, 12 `opentide query`, 11 `opentide backtest` (0 pending). 2 compile exclusions (11 pending, 1 takes none). A check a platform
+does not have is `supported: false`, never a fake pass. **Exclusions** is the registry's `exclusions`: an entry
+that applies on a platform that does not compile them (pending or none) is `exclusion_unsupported`, never dropped.
+HarfangLab's mode is its Sigma rules' (YARA rules take none), Elastic's every rule's but `machine_learning`.
 Every platform's block is also checked by its model (`opentide validate`'s `schema` check) and, in the
 editor, by the language server. A change to this table is a change to the registry, the user docs
 (`docs/cli/validate.md`, `docs/usage/concepts/platforms.md`, `docs/cli/new.md`, `docs/cli/query.md`,

@@ -7,8 +7,8 @@ exit: 0
 
 ━━━ stdout
   version  0.28.1
-platforms  Microsoft Sentinel          enabled · deploy, validate, query
-           Microsoft Defender          enabled · deploy, validate, query
+platforms  Microsoft Sentinel          enabled · deploy, validate, query, exclusions
+           Microsoft Defender          enabled · deploy, validate, query, exclusions
            Splunk Enterprise Security  enabled · deploy, validate, query
            SentinelOne                 enabled · deploy, validate, query
            CrowdStrike Falcon          enabled · deploy, query

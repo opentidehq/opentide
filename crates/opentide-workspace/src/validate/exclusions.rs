@@ -158,6 +158,8 @@ pub fn let_faults(entries: &[(usize, &Exclusion)]) -> Vec<(usize, String)> {
 struct Block<'a> {
     subject: &'a Subject<'a>,
     platform: &'a str,
+    /// Why the block's entries do not compile, when they do not.
+    refusal: Option<String>,
     errors: &'a mut Vec<Diagnostic>,
     warnings: &'a mut Vec<Diagnostic>,
 }
@@ -229,23 +231,16 @@ impl Block<'_> {
     /// What the dates say of `entry`, and a live entry nothing would compile.
     fn dates(&mut self, entry: &Entry, context: &Context) {
         let Entry { index, exclusion } = entry;
-        let (index, name, platform) = (*index, &exclusion.name, self.platform);
+        let (index, name) = (*index, &exclusion.name);
         let expires = exclusion.expires.as_deref().and_then(exclusion::date);
         let settings = context.file.settings;
         if let Some(message) = beyond_lifetime(name, expires, context.reference, settings) {
             self.error(codes::EXCLUSION_LIFETIME, index, Some("expires"), message);
         }
         let live = expires.is_none_or(|expires| context.today <= expires);
-        if !exclusion::is_kql(platform) && exclusion.enabled && live {
-            self.error(
-                codes::EXCLUSION_UNSUPPORTED,
-                index,
-                None,
-                format!(
-                    "exclusion `{name}`: {platform} does not compile exclusions, so it would \
-                     not apply; only sentinel and microsoft_defender do"
-                ),
-            );
+        if let Some(why) = self.refusal.as_ref().filter(|_| exclusion.enabled && live) {
+            let message = format!("exclusion `{name}`: {why}, so it would not apply");
+            self.error(codes::EXCLUSION_UNSUPPORTED, index, None, message);
         }
         let Some(expires) = expires.filter(|_| exclusion.enabled) else {
             return;
@@ -401,23 +396,27 @@ pub(super) fn file_issues<'r>(
         let live = entry.enabled && expires.is_some_and(|expires| context.today <= expires);
         let mut used = false;
         for platform in &matched {
-            let reached: Vec<&str> = rules
+            let reached_blocks: Vec<(&str, Node<'_>)> = rules
                 .clone()
-                .filter(|(uuid, root)| {
-                    root.get("configurations")
-                        .and_then(|blocks| blocks.get(platform))
-                        .is_some_and(|block| {
-                            targeting(file, uuid, platform, block).any(|other| other.name == *name)
-                        })
+                .filter_map(|(uuid, root)| {
+                    let block = root.get("configurations")?.get(platform)?;
+                    targeting(file, uuid, platform, block)
+                        .any(|other| other.name == *name)
+                        .then_some((uuid, block))
                 })
-                .map(|(uuid, _)| uuid)
                 .collect();
-            used |= !reached.is_empty();
-            if live && !exclusion::is_kql(platform) && !reached.is_empty() {
+            used |= !reached_blocks.is_empty();
+            // One finding per reason: the platform's, or a kind of rule's.
+            let mut refused: IndexMap<String, Vec<&str>> = IndexMap::new();
+            for &(uuid, block) in reached_blocks.iter().filter(|_| live) {
+                if let Some(why) = compiler::refusal(platform, Some(&Json::from_node(block))) {
+                    refused.entry(why).or_default().push(uuid);
+                }
+            }
+            for (why, uuids) in refused {
                 let message = format!(
-                    "exclusion `{name}`: {platform} does not compile exclusions, so it would not \
-                     apply to {}; only sentinel and microsoft_defender do",
-                    reached.join(", ")
+                    "exclusion `{name}`: {why}, so it would not apply to {}",
+                    uuids.join(", ")
                 );
                 errors.push(placed(
                     Diagnostic::error(codes::EXCLUSION_UNSUPPORTED, message),
@@ -469,6 +468,7 @@ pub(super) fn issues(
         let mut found = Block {
             subject,
             platform,
+            refusal: compiler::refusal(platform, Some(&Json::from_node(block.value))),
             errors: &mut errors,
             warnings: &mut warnings,
         };
@@ -514,9 +514,6 @@ pub(super) fn issues(
 fn days_between(from: jiff::civil::Date, to: jiff::civil::Date) -> i32 {
     from.until(to).map_or(0, |span| span.get_days())
 }
-
-/// The platforms whose queries hold exclusions.
-const COMPILING: [PlatformId; 2] = [PlatformId::Sentinel, PlatformId::MicrosoftDefender];
 
 /// One `configurations` block of a rule, compiled.
 #[derive(Debug, Clone, PartialEq)]
@@ -720,7 +717,10 @@ pub(super) fn compiled_issues(
     context: &Context,
 ) -> Vec<Diagnostic> {
     let mut found = Vec::new();
-    for platform in COMPILING {
+    for platform in PlatformId::ALL
+        .into_iter()
+        .filter(|id| compiler::compiles(*id))
+    {
         let name = platform.as_str();
         let Some(block) = root.get("configurations").and_then(|all| all.get(name)) else {
             continue;
@@ -861,7 +861,10 @@ pub(super) fn entry_query_issues<'r>(
     let file = &context.file;
     let mut found = Vec::new();
     for (uuid, rule, root) in rules {
-        for platform in COMPILING {
+        for platform in PlatformId::ALL
+            .into_iter()
+            .filter(|id| compiler::compiles(*id))
+        {
             let name = platform.as_str();
             let Some(block) = root.get("configurations").and_then(|all| all.get(name)) else {
                 continue;

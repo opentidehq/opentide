@@ -17,7 +17,7 @@ use opentide_workspace::state::exclusions::{self as state, Applied, Record};
 
 pub use opentide_workspace::exclusions::{
     FileEntry, Finding, RULE_SOURCE, Status, WORKSPACE_SOURCE, applies, compile, compile_with,
-    compile_written, compiles, described, read, status, targeting,
+    compile_written, compiles, described, read, refusal, status, targeting,
 };
 
 use crate::json::{Json, Object};
@@ -56,6 +56,7 @@ pub fn listed(
     if !compiles(platform) {
         return Vec::new();
     }
+    let mode = platform.spec().exclusions.mode_name();
     let mut entries = read(written(rule, platform), platform).unwrap_or_default();
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     let uuid = rule
@@ -78,7 +79,7 @@ pub fn listed(
             let mut row = Object::new();
             row.insert("name".into(), entry.name.into());
             row.insert("source".into(), source.into());
-            row.insert("mode".into(), "inline".into());
+            row.insert("mode".into(), mode.into());
             row.insert("status".into(), status.as_str().into());
             row.insert(
                 "expires".into(),
@@ -216,21 +217,19 @@ pub fn shared(
     )
 }
 
-/// Why a deploy must not send `rule` to `tenant` of a `platform` that
-/// compiles no exclusion, if it must not: an entry applies there, which would
+/// Why a deploy must not send `rule` to `tenant` of a `platform` whose
+/// exclusions do not compile ([`refusal`]), if it must not: an entry applies there, which would
 /// be dropped, or `exclusions.toml` is faulty (exclusions 1.0, "An entry that
 /// applies and cannot be compiled"). `None` for a platform that compiles
-/// them: its compiler refuses there.
+/// them: its compiler refuses what it cannot write.
 pub fn unsupported(
     cx: &crate::Context<'_>,
     rule: &crate::rule::Rule,
     platform: &str,
     tenant: &str,
 ) -> Option<Finding> {
-    if PlatformId::parse(platform).is_some_and(compiles) {
-        return None;
-    }
     let block = rule.block(platform)?;
+    let why = refusal(platform, Some(block))?;
     let shared = match shared(cx, rule, platform) {
         Ok(shared) => shared,
         Err(findings) => return findings.into_iter().next(),
@@ -256,8 +255,7 @@ pub fn unsupported(
         code: codes::EXCLUSION_UNSUPPORTED,
         index: None,
         message: format!(
-            "{platform} does not compile exclusions, so {} would not apply on tenant {tenant}; \
-             only sentinel and microsoft_defender do",
+            "{why}, so {} would not apply on tenant {tenant}",
             names.join(", ")
         ),
     })

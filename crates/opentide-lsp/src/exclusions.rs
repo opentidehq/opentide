@@ -354,8 +354,9 @@ impl Session {
         json!({ "variants": variants })
     }
 
-    /// `query` with the exclusions of the Sentinel block of the rule at
-    /// `uri` for `tenant`; `None` without such a rule.
+    /// `query` with the exclusions of the rule at `uri` for `tenant`: those of
+    /// its first KQL block whose platform compiles them (the registry's order);
+    /// `None` without such a rule.
     pub(crate) fn compiled_with_exclusions(
         &self,
         uri: &str,
@@ -370,9 +371,17 @@ impl Session {
             query: (!query.is_empty()).then_some(query),
             tenant: Some(tenant),
         };
-        let block = in_workspace(self, self.root_for(&path), &path, |workspace, path| {
-            workspace.compiled_exclusions(path, PlatformId::Sentinel, instead)
-        })??;
+        let block = PlatformId::ALL
+            .into_iter()
+            .filter(|id| {
+                opentide_workspace::exclusions::compiles(*id)
+                    && opentide_schema::objects::platform::exclusion::is_kql(id.as_str())
+            })
+            .find_map(|id| {
+                in_workspace(self, self.root_for(&path), &path, |workspace, path| {
+                    workspace.compiled_exclusions(path, id, instead)
+                })?
+            })?;
         block.variants.into_iter().next().map(|v| v.compiled)
     }
 }

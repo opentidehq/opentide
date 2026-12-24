@@ -5946,7 +5946,7 @@ An enabled, unexpired exclusion is on a platform that does not compile exclusion
 
 Severity: error. Reported by `opentide validate` (check `schema`).
 
-Exclusions are compiled for Microsoft Sentinel and Microsoft Defender.
+The message says why: the platform cannot take exclusions (Bitdefender, HarfangLab YARA rules, Elastic `machine_learning` rules), or this opentide does not compile the platform's exclusions yet. `opentide info --json` prints each platform's mode and state in `platforms[].exclusions`; Microsoft Sentinel and Microsoft Defender are `available`.
 
 ### Example
 

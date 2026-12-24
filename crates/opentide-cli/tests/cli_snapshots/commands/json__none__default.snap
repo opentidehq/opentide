@@ -4517,6 +4517,38 @@ exit: 0
       "title": "EnvironmentVariable",
       "type": "object"
     },
+    "ExclusionInfo": {
+      "additionalProperties": true,
+      "description": "A platform's exclusions capability. A platform moves from pending to available as opentide compiles its exclusions; the shape does not change",
+      "properties": {
+        "mode": {
+          "description": "inline (in the query or the rule's filters), native (the vendor's per-rule exception) or unsupported",
+          "enum": [
+            "inline",
+            "native",
+            "unsupported"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "state": {
+          "description": "unsupported (the platform takes none), pending (not compiled by this opentide yet) or available",
+          "enum": [
+            "unsupported",
+            "pending",
+            "available"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "state"
+      ],
+      "title": "ExclusionInfo",
+      "type": "object"
+    },
     "ExclusionsDifference": {
       "additionalProperties": false,
       "description": "One entry whose record differs from what applies today.",
@@ -8214,6 +8246,10 @@ exit: 0
         "enabled": {
           "title": "Enabled",
           "type": "boolean"
+        },
+        "exclusions": {
+          "$ref": "#/$defs/ExclusionInfo",
+          "description": "The platform's exclusions capability: the mode the specification gives it and whether this opentide compiles it"
         },
         "name": {
           "title": "Name",

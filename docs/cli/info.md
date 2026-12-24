@@ -91,6 +91,8 @@ Every view ends with one line counting the catalogue: `✓ 1 rule · 1 threat ·
 
 Each platform's `backtest` is its [backtest](./backtest.md) capability: `state` is `unsupported` (no backtest exists for the platform, `fidelity` is `null`), `pending` (it targets `fidelity`, one of `native`, `replayed` or `estimated`, and no backtester has shipped) or `available`.
 
+Each platform's `exclusions` says how it takes [exclusions](../usage/concepts/platforms.md#exclusions): `mode` is `inline`, `native` or `unsupported`, and `state` is `available`, `pending` (this opentide does not compile the mode yet) or `unsupported`.
+
 `info` emits the same envelope as every other command, so the payload carries the `ok` / `status` / `message` keys alongside its own fields. In the [tutorial](../usage/tutorial.md) repository, with the platform list filtered to Sentinel:
 
 ```json output-of="opentide --json info --platform sentinel"
@@ -100,7 +102,7 @@ Each platform's `backtest` is its [backtest](./backtest.md) capability: `state` 
   "counts": { "rules": 1, "threats": 1, "objectives": 1 },
   "parse_error_count": 0,
   "platforms": [
-    { "name": "sentinel", "enabled": true, "can_deploy": true, "can_validate": true, "can_query": true, "backtest": { "state": "available", "fidelity": "replayed" }, "tenants": [] }
+    { "name": "sentinel", "enabled": true, "can_deploy": true, "can_validate": true, "can_query": true, "backtest": { "state": "available", "fidelity": "replayed" }, "exclusions": { "mode": "inline", "state": "available" }, "tenants": [] }
   ],
   "ok": true,
   "status": "completed",

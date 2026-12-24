@@ -18,7 +18,6 @@ use serde_json::{Map, Value};
 
 use super::models::{INTEGER_KEYED, Model, model_named};
 use crate::keys;
-use crate::objects::platform::exclusion;
 use crate::revisions::REVISIONS;
 
 /// How deep models nest before the renderer stops.
@@ -119,7 +118,8 @@ impl State {
     fn compiles_exclusions(&self) -> bool {
         self.schema_id
             .and_then(|identifier| identifier.split("::").nth(1))
-            .is_some_and(exclusion::is_kql)
+            .and_then(crate::platforms::get)
+            .is_some_and(|platform| platform.exclusions.is_available())
     }
 }
 

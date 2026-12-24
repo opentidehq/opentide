@@ -23,18 +23,18 @@ exit: 1
   ],
   "dry_run": false,
   "duration_ms": 0,
-  "error": "Deployment to splunk failed on Splunk create rule: exclusion_unsupported: splunk does not compile exclusions, so `scanner` would not apply on tenant lab; only sentinel and microsoft_defender do",
+  "error": "Deployment to splunk failed on Splunk create rule: exclusion_unsupported: this opentide does not compile the exclusions of splunk yet, so `scanner` would not apply on tenant lab",
   "exit_code": 1,
   "failure": {
     "argument": null,
     "code": "issues_found",
     "crash_log": null,
-    "message": "Deployment to splunk failed on Splunk create rule: exclusion_unsupported: splunk does not compile exclusions, so `scanner` would not apply on tenant lab; only sentinel and microsoft_defender do",
+    "message": "Deployment to splunk failed on Splunk create rule: exclusion_unsupported: this opentide does not compile the exclusions of splunk yet, so `scanner` would not apply on tenant lab",
     "suggestion": null
   },
   "failures": [
     {
-      "error": "exclusion_unsupported: splunk does not compile exclusions, so `scanner` would not apply on tenant lab; only sentinel and microsoft_defender do",
+      "error": "exclusion_unsupported: this opentide does not compile the exclusions of splunk yet, so `scanner` would not apply on tenant lab",
       "id": "00000000-0000-4000-8047-000000000041",
       "name": "Splunk create rule",
       "platform": "splunk",
@@ -52,7 +52,7 @@ exit: 1
   "results": [
     {
       "action": "upsert",
-      "error": "exclusion_unsupported: splunk does not compile exclusions, so `scanner` would not apply on tenant lab; only sentinel and microsoft_defender do",
+      "error": "exclusion_unsupported: this opentide does not compile the exclusions of splunk yet, so `scanner` would not apply on tenant lab",
       "id": "00000000-0000-4000-8047-000000000041",
       "name": "Splunk create rule",
       "platform": "splunk",

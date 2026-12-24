@@ -19,7 +19,9 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use opentide_schema::platforms::{BacktestSupport, ExternalId, PLATFORMS, Platform};
+use opentide_schema::platforms::{
+    BacktestSupport, ExclusionSupport, ExternalId, PLATFORMS, Platform,
+};
 
 fn read(relative: &str) -> String {
     let path = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).join(relative);
@@ -210,6 +212,27 @@ fn backtest_cell(support: BacktestSupport) -> String {
     }
 }
 
+/// What a table's `Exclusions` cell says of `support`: `no (target: inline)`
+/// while the mode is pending, `no` where the platform takes none, `available
+/// (inline)` once opentide compiles it.
+fn exclusions_cell(support: ExclusionSupport) -> String {
+    match support {
+        ExclusionSupport::Unsupported => "no".to_owned(),
+        ExclusionSupport::Pending(_) => format!("no (target: {})", support.mode_name()),
+        ExclusionSupport::Available(_) => format!("available ({})", support.mode_name()),
+    }
+}
+
+/// The registry's exclusions counts.
+fn exclusions_counts() -> String {
+    format!(
+        "{} compile exclusions ({} pending, {} takes none)",
+        count(|p| p.exclusions.is_available()),
+        count(|p| matches!(p.exclusions, ExclusionSupport::Pending(_))),
+        count(|p| p.exclusions == ExclusionSupport::Unsupported),
+    )
+}
+
 /// What is wrong with the `backtest` cell of `row`'s `column` on `page`
 /// against `support`, if anything.
 fn backtest_wrong_for(
@@ -298,6 +321,14 @@ fn agents_md_s_platforms_table_and_counts_are_the_registry_s() {
             unnamed(query, p.runner_languages).is_empty(),
         );
         wrong.extend(backtest_wrong("AGENTS.md", row, 7));
+        let exclusions = exclusions_cell(p.exclusions);
+        if row.cell(8) != exclusions {
+            wrong.push(format!(
+                "AGENTS.md: `{}`'s exclusions is {:?}, the registry says {exclusions:?}",
+                row.id,
+                row.cell(8)
+            ));
+        }
     }
     let sentence = format!(
         "All {} deploy; {} have a tenant check, {} an offline engine, {} `opentide query`, {}.",
@@ -307,8 +338,11 @@ fn agents_md_s_platforms_table_and_counts_are_the_registry_s() {
         count(|p| p.query_runner),
         backtest_counts(),
     );
-    if !text.replace('\n', " ").contains(&sentence) {
-        wrong.push(format!("AGENTS.md: the counts are not {sentence:?}"));
+    let text = text.replace('\n', " ");
+    for sentence in [sentence, exclusions_counts()] {
+        if !text.contains(&sentence) {
+            wrong.push(format!("AGENTS.md: the counts are not {sentence:?}"));
+        }
     }
     check(&wrong);
 }

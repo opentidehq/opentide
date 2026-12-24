@@ -20,7 +20,7 @@ use opentide_kql::{Dialect, filters, kql_string};
 use opentide_schema::configuration::exclusions::WorkspaceExclusions;
 use opentide_schema::objects::platform::Exclusion;
 use opentide_schema::objects::platform::exclusion::{self, Condition, Literal, Operator};
-use opentide_schema::platforms::PlatformId;
+use opentide_schema::platforms::{self, ExclusionSupport, PlatformId};
 
 use crate::validate::exclusions::{kql_real, let_faults, let_literal};
 
@@ -48,13 +48,43 @@ pub fn described(findings: &[Finding]) -> String {
     reasons.join("; ")
 }
 
-/// Whether `platform` compiles exclusions into the query it deploys
-/// (exclusions 1.0, "Modes per platform": `inline`).
+/// Whether this opentide compiles the exclusions of `platform`, as the
+/// registry says ([`ExclusionSupport::Available`]).
 pub fn compiles(platform: PlatformId) -> bool {
-    matches!(
-        platform,
-        PlatformId::Sentinel | PlatformId::MicrosoftDefender
-    )
+    platform.spec().exclusions.is_available()
+}
+
+/// Why the entries of a `platform` rule whose block is `block` do not
+/// compile, or `None` when they do: the platform, or the kind of rule, takes
+/// none, or this opentide does not compile them yet. Every `validate`, deploy
+/// and query refusal (`exclusion_unsupported`) says it in these words. A
+/// plugin platform takes none.
+pub fn refusal(platform: &str, block: Option<&Json>) -> Option<String> {
+    let Some(row) = platforms::get(platform) else {
+        return Some(format!(
+            "{platform} is a plugin platform, which cannot take exclusions"
+        ));
+    };
+    let text = |key: &str| block.and_then(|block| block.get(key)?.as_str());
+    let kind = match PlatformId::parse(platform) {
+        Some(PlatformId::Harfanglab)
+            if block.is_some_and(|block| block.get("yara").is_some_and(Json::is_filled)) =>
+        {
+            Some("a YARA rule")
+        }
+        Some(PlatformId::Elastic) if text("type") == Some("machine_learning") => {
+            Some("a machine_learning rule")
+        }
+        _ => None,
+    };
+    match (row.exclusions, kind) {
+        (ExclusionSupport::Unsupported, _) => Some(format!("{platform} cannot take exclusions")),
+        (_, Some(kind)) => Some(format!("{kind} of {platform} cannot take exclusions")),
+        (ExclusionSupport::Pending(_), None) => Some(format!(
+            "this opentide does not compile the exclusions of {platform} yet"
+        )),
+        (ExclusionSupport::Available(_), None) => None,
+    }
 }
 
 /// What an entry does for a tenant on a date.

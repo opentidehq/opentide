@@ -111,8 +111,8 @@ pub struct RuleQuery {
     pub label: Option<String>,
     /// What the rows are not (a filter or a threshold the query omits).
     pub note: Option<String>,
-    /// The KQL exclusions deploy compiles into the query per tenant
-    /// (Sentinel, Microsoft Defender).
+    /// The block's `exclusions`, which deploy compiles into the query per
+    /// tenant where the platform's compile ([`crate::exclusions::compiles`]).
     pub exclusions: Option<Json>,
     /// The platform of `exclusions`.
     pub platform: Option<PlatformId>,
@@ -122,6 +122,9 @@ pub struct RuleQuery {
     /// Why the query cannot be written: `exclusions.toml` is faulty, or an
     /// entry applies on a platform that compiles none.
     pub faults: Vec<crate::exclusions::Finding>,
+    /// Why the block's exclusions do not compile
+    /// ([`crate::exclusions::refusal`]), when they do not.
+    pub uncompiled: Option<String>,
 }
 
 impl RuleQuery {
@@ -131,9 +134,20 @@ impl RuleQuery {
         match crate::exclusions::targeting(file, &rule.uuid, rule.block(platform), platform) {
             Ok(found) => {
                 self.shared = found.into_iter().map(|entry| entry.exclusion).collect();
+                if let Some(id) = PlatformId::parse(platform).filter(|_| !self.shared.is_empty()) {
+                    self.on(rule, id);
+                }
             }
             Err(faults) => self.faults = faults,
         }
+    }
+
+    /// The query is `rule`'s for `platform`, whose exclusions it then writes,
+    /// or refuses with the reason they do not compile.
+    fn on(&mut self, rule: &Rule, platform: PlatformId) {
+        self.platform = Some(platform);
+        self.uncompiled =
+            crate::exclusions::refusal(platform.as_str(), rule.block(platform.as_str()));
     }
 
     /// The query as deploy sends it to `tenant` on `date`: with the
@@ -152,36 +166,38 @@ impl RuleQuery {
         if !self.faults.is_empty() {
             return Err(self.faults.clone());
         }
-        match self.platform {
-            Some(platform) if crate::exclusions::compiles(platform) => {
-                let own = crate::exclusions::read(self.exclusions.as_ref(), platform)?;
-                crate::exclusions::compile_with(
-                    &self.text,
-                    &own,
-                    &self.shared,
-                    platform,
-                    tenant,
-                    date,
-                )
+        let own =
+            |platform: PlatformId| crate::exclusions::read(self.exclusions.as_ref(), platform);
+        match (&self.uncompiled, self.platform) {
+            (None, Some(platform)) => crate::exclusions::compile_with(
+                &self.text,
+                &own(platform)?,
+                &self.shared,
+                platform,
+                tenant,
+                date,
+            ),
+            (None, None) => Ok(self.text.clone()),
+            // A query whose exclusions do not compile is not sent without an
+            // entry that applies.
+            (Some(why), platform) => {
+                let own = platform.map(own).transpose()?.unwrap_or_default();
+                match own
+                    .iter()
+                    .chain(&self.shared)
+                    .find(|entry| crate::exclusions::applies(entry, tenant, date))
+                {
+                    Some(entry) => Err(vec![crate::exclusions::Finding {
+                        code: opentide_core::codes::EXCLUSION_UNSUPPORTED,
+                        index: None,
+                        message: format!(
+                            "{why}, so exclusion `{}` would not apply on tenant {tenant}",
+                            entry.name
+                        ),
+                    }]),
+                    None => Ok(self.text.clone()),
+                }
             }
-            // A query of a platform that compiles none is not sent without
-            // an entry that applies.
-            _ => match self
-                .shared
-                .iter()
-                .find(|entry| crate::exclusions::applies(entry, tenant, date))
-            {
-                Some(entry) => Err(vec![crate::exclusions::Finding {
-                    code: opentide_core::codes::EXCLUSION_UNSUPPORTED,
-                    index: None,
-                    message: format!(
-                        "exclusion `{}` applies on tenant {tenant}, and this platform does not \
-                         compile exclusions",
-                        entry.name
-                    ),
-                }]),
-                None => Ok(self.text.clone()),
-            },
         }
     }
 }
@@ -217,6 +233,25 @@ fn required(text: Option<&Json>, rule: &Rule, platform: &str) -> Result<String, 
 /// The rule has no block for `platform`, or the block holds nothing a search
 /// can run; the error's text is the message the command line prints.
 pub fn rule_queries(rule: &Rule, platform: &str) -> Result<Vec<RuleQuery>, RuleQueryError> {
+    let mut queries = block_queries(rule, platform)?;
+    // What `text_for` needs: nothing for a platform that compiles none unless
+    // the block writes entries, which `share` adds to.
+    let exclusions = rule
+        .block(platform)
+        .and_then(|block| field(block, "exclusions"));
+    let id = PlatformId::parse(platform)
+        .filter(|id| crate::exclusions::compiles(*id) || exclusions.is_some());
+    if let Some(id) = id {
+        for query in &mut queries {
+            query.exclusions = exclusions.cloned();
+            query.on(rule, id);
+        }
+    }
+    Ok(queries)
+}
+
+/// [`rule_queries`], without what the block's exclusions add.
+fn block_queries(rule: &Rule, platform: &str) -> Result<Vec<RuleQuery>, RuleQueryError> {
     let name = || rule.name.clone();
     let Some(block) = rule.block(platform) else {
         return Err(RuleQueryError::NoBlock {
@@ -232,12 +267,9 @@ pub fn rule_queries(rule: &Rule, platform: &str) -> Result<Vec<RuleQuery>, RuleQ
         return Err(cannot_be_queried(platform));
     };
     match platform_id {
-        PlatformId::Sentinel | PlatformId::MicrosoftDefender => Ok(vec![RuleQuery {
-            exclusions: field(block, "exclusions").cloned(),
-            platform: Some(platform_id),
-            ..plain(required(block.get("query"), rule, platform)?)
-        }]),
-        PlatformId::Crowdstrike => Ok(vec![plain(required(block.get("query"), rule, platform)?)]),
+        PlatformId::Sentinel | PlatformId::MicrosoftDefender | PlatformId::Crowdstrike => {
+            Ok(vec![plain(required(block.get("query"), rule, platform)?)])
+        }
         // Deploy joins the lines of a multiline Lucene query with spaces.
         PlatformId::CarbonBlackCloud => Ok(vec![plain(
             required(block.get("query"), rule, platform)?
