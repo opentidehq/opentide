@@ -5,18 +5,33 @@
 //! walk of every object for each object is still cheap: `opentide generate
 //! docs` took 0.9 s there and 126 s on 5,000 rules (1.4.0). Two reports of one
 //! binary on one machine need no budget: ten times the objects may cost ten
-//! times the time, and something more. Like [`super::check`], this module is
-//! pure: it reads two reports.
+//! times the time, and something more (`slack`). Like [`super::check`], this
+//! module is pure: it reads two reports.
 
 use super::report::Report;
 use anyhow::{Context, Result, ensure};
 use std::fmt::Write as _;
 
-/// How far over the workspaces' ratio a command may grow: 15 times the time
-/// for 10 times the objects. The commands bench.yml holds to it grow 8 to 11
-/// times on a busy machine; with 1.4.0's scan the dry run grew 17 times and
-/// `generate exports navigator` 41 times.
-const SLACK: f64 = 1.5;
+/// How far over the workspaces' ratio a command may grow: 1.5 is 15 times the
+/// time for 10 times the objects. Each is a fifth or more over the most that the
+/// command measured, on busy machines too, and under what 1.4.0's scan made of
+/// it on a quiet one (`lint` aside, which that scan did not slow).
+///
+/// | Command | Measured | With the scan |
+/// |---|---|---|
+/// | `validate` | 6 to 9 times | 13 to 16 |
+/// | `lint` | 6 to 8 | 7 |
+/// | `deploy --dry-run` | 7 to 12 | 14 to 17 |
+/// | `generate exports navigator` | 7 to 9 | 31 to 45 |
+/// | `generate docs` | 12 to 21 | 65 to 81 |
+fn slack(id: &str) -> f64 {
+    match id {
+        "validate_clean" | "lint" => 1.2,
+        // Its pages grow 35 times: a technique's lists every rule that covers it.
+        "generate_docs" => 4.0,
+        _ => 1.5,
+    }
+}
 
 /// One command at both sizes.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,8 +47,8 @@ pub struct Growth {
 }
 
 impl Growth {
-    /// Whether the command grew no faster than its workspace, within
-    /// `SLACK`.
+    /// Whether the command grew no faster than its workspace, within its
+    /// `slack`.
     pub fn passed(&self) -> bool {
         self.large_s <= self.limit_s
     }
@@ -61,7 +76,7 @@ pub fn growth(small: &Report, large: &Report) -> Result<Vec<Growth>> {
         !large.results.is_empty(),
         "the second report has no command"
     );
-    let limit = SLACK * f64::from(large.scale) / f64::from(small.scale);
+    let ratio = f64::from(large.scale) / f64::from(small.scale);
     let median = |report: &Report, id: &str| {
         report
             .results
@@ -79,7 +94,7 @@ pub fn growth(small: &Report, large: &Report) -> Result<Vec<Growth>> {
                 id: result.id.clone(),
                 small_s,
                 large_s: median(large, &result.id)?,
-                limit_s: small_s * limit,
+                limit_s: small_s * ratio * slack(&result.id),
             })
         })
         .collect()
@@ -146,28 +161,39 @@ mod tests {
     /// passes every budget at scale 1 and fails here.
     #[test]
     fn a_command_that_grows_with_the_square_of_the_workspace_fails() {
-        let small = report(1, &[("validate_clean", 0.361), ("navigator", 0.100)]);
-        let fixed = report(10, &[("validate_clean", 2.67), ("navigator", 0.68)]);
-        let scanning = report(10, &[("validate_clean", 2.67), ("navigator", 4.19)]);
-        let passed = |large: &Report| -> Vec<bool> {
-            let growths = growth(&small, large).unwrap();
+        let held = |[validate, dry_run, docs, navigator]: [f64; 4]| {
+            [
+                ("validate_clean", validate),
+                ("deploy_dry_run", dry_run),
+                ("generate_docs", docs),
+                ("generate_exports_navigator", navigator),
+            ]
+        };
+        let small = report(1, &held([0.140, 0.202, 0.379, 0.052]));
+        let fixed = report(10, &held([1.15, 1.85, 6.26, 0.406]));
+        let small_scanning = report(1, &held([0.195, 0.227, 0.806, 0.073]));
+        let scanning = report(10, &held([3.03, 3.89, 65.1, 3.30]));
+        let passed = |small: &Report, large: &Report| -> Vec<bool> {
+            let growths = growth(small, large).unwrap();
             growths.iter().map(Growth::passed).collect()
         };
-        assert_eq!(passed(&fixed), [true, true]);
-        assert_eq!(passed(&scanning), [true, false]);
-        let shown = table(&growth(&small, &scanning).unwrap());
-        assert!(
-            shown.contains("| navigator | 0.100 s | 4.190 s | 41.9x | 15.0x | ❌"),
-            "{shown}"
-        );
+        assert_eq!(passed(&small, &fixed), [true; 4]);
+        assert_eq!(passed(&small_scanning, &scanning), [false; 4]);
+        let shown = table(&growth(&small_scanning, &scanning).unwrap());
+        for row in [
+            "| validate_clean | 0.195 s | 3.030 s | 15.5x | 12.0x | ❌",
+            "| generate_docs | 0.806 s | 65.100 s | 80.8x | 40.0x | ❌",
+        ] {
+            assert!(shown.contains(row), "{shown}");
+        }
     }
 
     /// The limit follows the two sizes, and only the commands of the large
     /// report are compared.
     #[test]
     fn a_command_may_cost_half_as_much_again_as_its_workspace_grew() {
-        let small = report(2, &[("lint", 1.0), ("generate_docs", 1.0)]);
-        let grew = |seconds: f64| growth(&small, &report(6, &[("lint", seconds)])).unwrap();
+        let small = report(2, &[("info", 1.0), ("generate_docs", 1.0)]);
+        let grew = |seconds: f64| growth(&small, &report(6, &[("info", seconds)])).unwrap();
         assert_eq!(grew(4.4).len(), 1);
         assert!(grew(4.4)[0].passed());
         assert!(!grew(4.6)[0].passed());

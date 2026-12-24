@@ -59,9 +59,9 @@ const INTERNAL_GENERATE: &str = "--internal-generate";
 /// (median, RSS, budget, deltas), and appends it to FILE with --summary.
 ///
 /// --growth compares two reports of one binary on one machine, at --scale 1 and
-/// at --scale 10: a command of LARGE.json that takes more than 1.5 times the
-/// workspaces' ratio (15 times the time for 10 times the objects) fails. It
-/// needs no budget, and prints a Markdown table.
+/// at --scale 10: a command of LARGE.json that takes much more time than the
+/// workspaces' ratio (12 to 15 times the time for 10 times the objects, and 40
+/// for `generate docs`) fails. It needs no budget, and prints a Markdown table.
 #[derive(clap::Args, Debug)]
 #[command(
     after_help = "Exit status: 0 done or passed, 1 a budget or regression check \

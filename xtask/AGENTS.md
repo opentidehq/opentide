@@ -110,8 +110,10 @@ every key.
 - **What fails a run:** more than 10% over the median of `development`'s last three results on the
   same CPU model, or over an absolute budget. With fewer than three results the last one is advice.
   A difference inside the noise floor (20 ms, 2 MiB) never fails.
-- **`--growth`** fails a command that takes more than 15 times as long on 5,000 rules as on 500. It
-  compares two runs of one job, so it needs no budget.
+- **`--growth`** fails a command that takes much more than 10 times as long on 5,000 rules as on 500:
+  the limit is 12 times for `validate` and `lint`, 40 for `generate docs`, whose pages grow faster
+  than the workspace, and 15 for the rest (`slack` in `src/bench/growth.rs`). It compares two runs of
+  one job, so it needs no budget.
 - **A miss you accept** gets a waiver that names its issue. **A change of numbers made on purpose**
   gets an `accepted` entry, with the profile that explains it. The budget itself stays.
 - **Re-record the baseline** only from a CI run on its runner class, in a change of its own.

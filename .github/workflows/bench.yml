@@ -167,14 +167,14 @@ jobs:
 
       # The budgets above are for 500 rules, where a scan of every object for
       # each object still fits: `generate docs` took 126 s on 5,000 rules in
-      # 1.4.0 and passed here. Ten times the workspace may take 15 times the
-      # time. `generate docs` is not held to it: its pages grow 35 times.
+      # 1.4.0 and passed here. How many times the time ten times the workspace
+      # may take is each command's own (xtask/src/bench/growth.rs).
       - name: Check the growth from 500 rules to 5,000
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           cargo xtask bench --engine "$ENGINE" --scale 10 --runs 3 \
-            --only validate_clean,lint,deploy_dry_run,generate_exports_navigator \
+            --only validate_clean,lint,deploy_dry_run,generate_docs,generate_exports_navigator \
             --out bench-10.json > /dev/null
           cargo xtask bench --growth bench.json bench-10.json | tee -a "$GITHUB_STEP_SUMMARY"
 
