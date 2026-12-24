@@ -1,8 +1,6 @@
 # The plan section 11 benchmarks with their budgets (UC-0.8, #806): `cargo xtask bench`
 # (xtask/src/bench/) on the heavy workspace, held by `cargo xtask bench --check` to
-# tests/bench/budgets.toml and to the last result of the comparison base. The rust engine
-# only: the python engine (the oracle, opentide 0.23.0 from PyPI) is frozen, and its
-# baselines in budgets.toml are recorded once; nothing here measures it any more.
+# tests/bench/budgets.toml and to the last result of the comparison base.
 #
 # When: in the nightly (nightly.yml's `benchmarks` job calls this workflow; the schedule
 # runs on the default branch, and Run workflow on nightly.yml runs it on another) and on
@@ -11,12 +9,11 @@
 # fresh processes on one runner class, ubuntu-24.04 (4 vCPU, the class the baseline in
 # budgets.toml was recorded on): numbers from another class are not comparable.
 #
-# The comparison base (BASE_BRANCH): development, where the Rust command line is since
-# the Unified Core landed there (epic #790). The rust engine's last result is the
-# bench-rust artifact of the newest run on BASE_BRANCH, of the nightly or of this workflow run alone, whose job for that
-# engine succeeded on the same CPU model (scripts/ci/bench_reference.py). A job that failed its check is never the
-# reference, so a regression stays red until it is fixed or the budgets are
-# re-recorded on purpose. Each run keeps its own results as the bench-rust
+# The comparison base (BASE_BRANCH) is development. The last result is the bench-rust
+# artifact of the newest run there, of the nightly or of this workflow alone, whose job
+# succeeded on the same CPU model (scripts/ci/bench_reference.py). A job that failed its
+# check is never the reference, so a regression stays red until it is fixed or the
+# budgets are re-recorded on purpose. Each run keeps its own results as the bench-rust
 # artifact for 90 days.
 #
 # Safety: no `pull_request_target`; a run has a read-only token and no secrets.
