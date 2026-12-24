@@ -4052,6 +4052,7 @@ dependencies = [
  "opentide-parse",
  "opentide-s1ql",
  "opentide-semantics",
+ "opentide-sigma",
  "opentide-yaral",
  "rowan",
  "serde",

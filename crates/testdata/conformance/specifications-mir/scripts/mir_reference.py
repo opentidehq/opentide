@@ -418,8 +418,10 @@ def check(module: Any, what: str = "module") -> list[str]:
             if part.get("node") == "ref" and part["plan"] not in plans:
                 found.append(f"plans.{name}: no plan {part['plan']!r}")
             wanted = part.get("tokenizer") or []
-            for cut in wanted["open"] if isinstance(wanted, dict) else listed(wanted):
-                if cut not in {**TOKENIZERS, **module.get("tokenizers", {})} and wanted != {"open": "any"}:
+            if isinstance(wanted, dict):  # an open "any" names none
+                wanted = [] if wanted["open"] == "any" else wanted["open"]
+            for cut in listed(wanted):
+                if cut not in {**TOKENIZERS, **module.get("tokenizers", {})}:
                     found.append(f"plans.{name}: no tokenizer {cut!r}")
             if part.get("node") == "sequence" and part["pick"] == "pending":
                 found += [f"plans.{name}: pending needs {k}: {str(not v).lower()}" for k, v in (("in_order", False), ("reuse", True)) if part.get(k) is v]

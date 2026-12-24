@@ -23,6 +23,12 @@ schemas and definitions are given to it, never fetched.
 A language is a module of its own on these (`kql` is the first, #4518), with its data in
 `data/catalogs/<language>/mir/`.
 
+`sigma` (#4521) lowers a file, not one query: its rules, the correlations over them and the filters
+for them, with the rules of other files from its `Context`. It reads the plain
+`opentide_sigma::rule`, never the tree, and expands a search where a condition names it. Sigma has no
+engine, so what its specification leaves to a product is an open value, and pySigma answers where the
+specification is silent.
+
 ## How to lower a language
 
 1. Write the profile before the code: the ten answers, then a row for every entry of the language's

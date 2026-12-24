@@ -24,6 +24,7 @@ log sources and fields). Sigma is a language with dialects (`Standard`, `Harfang
 | `src/search.rs` | The search identifiers: shapes, each field's modifiers against each other and against its values, `re` and `cidr` validity, `unknown_field` |
 | `src/re2.rs` | The `re` modifier's patterns read as RE2 reads them (pySigma compiles with google-re2): a one-pass reader that refuses what RE2 refuses and hands `regex` a normalised pattern. The standard dialect's only: HarfangLab's patterns are `regex-syntax`'s (`search::rust_regex_error`) and never reach it |
 | `src/condition.rs` | The condition: its references (`unknown_identifier`, `all of them`, patterns that match nothing, unused identifiers) and the Sigma 1 aggregation |
+| `src/rule.rs` | The meaning alone: a file as its rules, correlations and filters, with typed values, a flat condition and the place of each part, for the lowering to the detection MIR (`opentide-lower`'s `sigma`). An entry that a check refuses keeps the reason (`Field::fault`) |
 | `src/assist.rs` | Hover (from the tree: the token and its ancestors) and completion (from the line: the keys above the cursor give its path; the document gives its kind, log source and identifiers) over the catalogues; no signature help: Sigma has no calls |
 | `src/lib.rs` | The API (`parse`, `Dialect`, `analyze`, `Engine`, `syntax_diagnostics`), the `debug_*` hooks; no logic |
 
