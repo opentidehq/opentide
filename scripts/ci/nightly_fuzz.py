@@ -24,9 +24,11 @@ workflow adds around it. Nothing here runs on a pull request.
             With `--weekly` it plans the weekly deep run instead (#2782): the
             six `deep` targets of this week's row of `xtask/fuzz.toml`'s
             `[weekly] rotation` and the `weekly.long` targets, one shard each.
-    report  Reads the shards' triage files and opens one issue per crash
-            signature no open issue holds (a hidden marker in the body), with the
-            signature, the target, the reproducer and the input as base64,
+    report  Reads the shards' triage files and opens one issue per fault
+            no open issue holds (a hidden marker in the body): the crashes of a
+            target that fail the same check, or panic at the same place, are one.
+            It has the signature, the target, the reproducer and the input as
+            base64, and the same of the fault's other crashes,
             labelled `area:fuzzing` and `bug`. `--dry-run` prints the issues it
             would file and files nothing; `--file-issues` files them.
     reach   Replays the merged corpus under `cargo llvm-cov` (`cargo xtask
@@ -100,6 +102,14 @@ INLINE_BYTES = 12_000
 SIGNATURE_CHARS = 500
 MESSAGE_CHARS = 2_000
 LOCATION_CHARS = 200
+#: The most other crashes of a fault an issue or a comment shows, and the most of the
+#: message and the input (base64) of each.
+OTHERS = 10
+OTHER_MESSAGE_CHARS = 500
+OTHER_INPUT_CHARS = 1_000
+#: The check a crash's message names first: the harness's `[check] …`, or, for a
+#: rewritten query, `[rewrite/finding's code] …`.
+CHECK = re.compile(r"\[([a-z0-9_]+)(?:/[a-z0-9_]+)?\] ")
 #: The title's longest message.
 TITLE_MESSAGE = 90
 
@@ -740,13 +750,28 @@ class Crash:
         )  # fmt: skip
 
     @property
+    def fault(self) -> str:
+        """What failed, whatever the input was: the check the message names, else the
+        place of the panic, else the signature.
+
+        A signature holds the text around the failure, so one fault has as many as it
+        has inputs: 14 of the 17 issues of 2026-12-24 were four faults.
+        """
+        if check := CHECK.match(self.message):
+            return f"check {check[1]}"
+        if self.kind == "panic" and self.location:
+            return f"panic {self.location}"
+        return self.signature
+
+    @property
     def key(self) -> str:
-        """The marker's value: 16 hex digits of the signature and the target."""
-        return hashlib.sha256(f"{self.target}\0{self.signature}".encode()).hexdigest()[:16]
+        """The marker's value: 16 hex digits of the fault and the target."""
+        return hashlib.sha256(f"{self.target}\0{self.fault}".encode()).hexdigest()[:16]
 
 
 def read_triage(folder: Path, problems: list[str] | None = None) -> list[Crash]:
-    """The crashes of every `triage/<target>.json` under `folder`, one per (target, signature).
+    """The crashes of every `triage/<target>.json` under `folder`, one per (target, signature):
+    several can be one fault (`Crash.key`).
 
     A report that cannot be read (a shard stopped while writing it) or an entry without
     the fields of one is skipped with an `::error::` and named in `problems`, so one bad
@@ -758,7 +783,7 @@ def read_triage(folder: Path, problems: list[str] | None = None) -> list[Crash]:
         if problems is not None:
             problems.append(what)
 
-    found: dict[str, Crash] = {}
+    found: dict[tuple[str, str], Crash] = {}
     for report in sorted(folder.glob("**/*.json")):
         try:
             text = report.read_text(encoding="utf-8").strip()
@@ -778,7 +803,7 @@ def read_triage(folder: Path, problems: list[str] | None = None) -> list[Crash]:
             except (KeyError, TypeError) as error:
                 bad(f"{report}: an entry without {error}")
                 continue
-            found.setdefault(crash.key, crash)
+            found.setdefault((crash.target, crash.signature), crash)
     return list(found.values())
 
 
@@ -804,7 +829,7 @@ def known_issues(run_gh: Run, repo: str, pattern: re.Pattern[str] = MARKER) -> d
 
 
 def known_keys(run_gh: Run, repo: str) -> set[str]:
-    """The signatures of every open issue labelled `area:fuzzing`."""
+    """The fault keys of every open issue labelled `area:fuzzing`."""
     return set(known_issues(run_gh, repo))
 
 
@@ -834,8 +859,35 @@ def _fence(text: str, language: str = "") -> str:
     return f"{ticks}{language}\n{text}\n{ticks}"
 
 
-def render_issue(crash: Crash, run_url: str) -> tuple[str, str]:
-    """The title and the body of a crash's issue."""
+def by_fault(crashes: Sequence[Crash]) -> list[list[Crash]]:
+    """`crashes` with those of one fault together, those that reproduce first."""
+    faults: dict[str, list[Crash]] = {}
+    for crash in crashes:
+        faults.setdefault(crash.key, []).append(crash)
+    return [sorted(fault, key=lambda crash: not crash.reproduces) for fault in faults.values()]
+
+
+def render_others(crashes: Sequence[Crash]) -> str:
+    """The message and the input of each of `crashes`, the first `OTHERS` of them."""
+    parts = []
+    for crash in crashes[:OTHERS]:
+        parts.append(_fence(capped(crash.message, OTHER_MESSAGE_CHARS)))
+        data = crash.minimised.read_bytes() if crash.minimised.is_file() else b""
+        encoded = base64.b64encode(data).decode()
+        if data and len(encoded) <= OTHER_INPUT_CHARS:
+            parts.append(f"Input, base64: `{encoded}`")
+        else:
+            name = crash.minimised.name.replace("`", "'")
+            parts.append(f"The input is `{name}` in the run's `fuzz-triage-*` artifact.")
+        if not crash.reproduces:
+            parts.append("It passed on a second run: flaky or timing.")
+    if len(crashes) > OTHERS:
+        parts.append(f"{len(crashes) - OTHERS} more are in the run's `fuzz-triage-*` artifact.")
+    return "\n\n".join(parts)
+
+
+def render_issue(crash: Crash, run_url: str, others: Sequence[Crash] = ()) -> tuple[str, str]:
+    """The title and the body of a fault's issue: its first crash, then the `others`."""
     data = crash.minimised.read_bytes() if crash.minimised.is_file() else None
     encoded = base64.b64encode(data).decode() if data is not None else ""
     wrapped = "\n".join(encoded[i : i + 76] for i in range(0, len(encoded), 76))
@@ -863,6 +915,12 @@ def render_issue(crash: Crash, run_url: str) -> tuple[str, str]:
             f"cargo xtask fuzz replay {crash.target} --dir repro"
         )
     )
+    also = (
+        f"The same check or place failed on {len(others)} more inputs. They can still have "
+        f"another cause, so replay each one:\n\n{render_others(others)}\n\n"
+        if others
+        else ""
+    )
     body = f"""The nightly fuzzing found a failure no open issue holds.
 
 | | |
@@ -886,7 +944,7 @@ Reproduce (Linux, from a checkout):
 
 {_fence(reproduce, "sh")}
 
-Fix it as the epic's findings rule says: a unit test that names the fault, the input moved to
+{also}Fix it as the epic's findings rule says: a unit test that names the fault, the input moved to
 `crates/opentide-fuzz/regressions/{crash.target}/`, and no entry for it left in `known.toml`.
 
 Part of {EPIC}.
@@ -928,11 +986,14 @@ def report(args: argparse.Namespace, run_gh: Run = gh) -> int:
     # A dry run never writes, whatever else is asked.
     filing = bool(args.file_issues) and not args.dry_run
     known = known_issues(run_gh, repo) if filing or args.known else {}
-    new = [c for c in crashes if c.key not in known]
-    lines = [f"### Fuzz crashes: {len(crashes)} signatures, {len(new)} new\n\n"]
+    faults = by_fault(crashes)
+    new = [fault for fault in faults if fault[0].key not in known]
+    lines = [
+        f"### Fuzz crashes: {len(crashes)} signatures of {len(faults)} faults, {len(new)} new\n\n"
+    ]
     failures = 0
-    for crash in new:
-        title, body = render_issue(crash, run_url)
+    for first, *others in new:
+        title, body = render_issue(first, run_url, others)
         if filing:
             try:
                 ensure_labels(run_gh, repo)
@@ -946,12 +1007,14 @@ def report(args: argparse.Namespace, run_gh: Run = gh) -> int:
             lines.append(f"- would file: {title}\n")
             if args.dry_run:
                 sys.stdout.write(f"\n===== {title}\n{body}\n")
-    for crash in crashes:
+    for fault in faults:
+        crash = fault[0]
         if crash.key in known:
             number = known[crash.key]
             if filing:
+                seen = f"Seen again in {run_url}, on:\n\n{render_others(fault)}"
                 try:
-                    comment_on(run_gh, repo, number, f"Seen again in {run_url}.")
+                    comment_on(run_gh, repo, number, seen)
                 except subprocess.CalledProcessError as error:
                     failures += 1
                     sys.stdout.write(f"::error::commenting on #{number}: {error}\n")
@@ -1086,7 +1149,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     rating = commands.add_parser("throughput", help="inputs a second per target against its floor")
     rating.add_argument("--stats", type=Path, required=True, help="the shards' stats artifacts")
     rating.add_argument("--plan", type=Path, help="the plan, to name targets with no figures")
-    reporting = commands.add_parser("report", help="open an issue per new crash signature")
+    reporting = commands.add_parser("report", help="open an issue per new fault")
     reporting.add_argument("--triage", type=Path, required=True)
     reporting.add_argument("--file-issues", action="store_true")
     reporting.add_argument("--dry-run", action="store_true", help="print the issues, file none")
