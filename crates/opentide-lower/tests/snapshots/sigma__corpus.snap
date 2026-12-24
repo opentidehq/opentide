@@ -1,0 +1,30 @@
+---
+source: crates/opentide-lower/tests/common/mod.rs
+---
+77 queries: 0 with neither, 30 with a box, 64 with an open value
+    60  open sigma:lists
+    60  open sigma:missing
+    58  open sigma:letter_case
+    23  box logsource (unresolved)
+    12  box condition (unresolved)
+     6  open sigma:regex_span
+     4  open sigma:fieldref
+     4  open sigma:null
+     3  box keyword in the log's text (unsupported)
+     3  open sigma:empty
+     3  open sigma:keyword_words
+     3  open sigma:keywords
+     2  box expand (unresolved)
+     2  open sigma:edge
+     2  open sigma:key_case
+     2  open sigma:missing_key
+     2  open sigma:time_frame
+     1  box aggregation (unsupported)
+     1  box correlation (unresolved)
+     1  box keywords (unsupported)
+     1  box rule::r1 (unresolved)
+     1  open sigma:conversion
+     1  open sigma:nested_time
+     1  open sigma:occurrences
+     1  open sigma:same_event
+     1  open sigma:same_time

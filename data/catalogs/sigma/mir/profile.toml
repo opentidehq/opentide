@@ -1,0 +1,775 @@
+# What Sigma's detection rules mean, as the detection MIR says it (#4521): the lowering of
+# `opentide-lower`'s `sigma`, written down. The form is that of its `profile` module, and the ten
+# answers are what specs/mir.md, "Profiles", asks of a language.
+#
+# Sigma has no engine of its own. Its specification says what a rule means, and a backend turns it
+# into a query of a product, whose own habits then decide the rest. So `documented` is what the
+# specification says, or, where it says nothing, what pySigma, its reference implementation, does to
+# every backend alike. What is left to the backend is an open value, never one backend's answer.
+
+profile = "sigma/1"
+language = "sigma"
+
+[[answer]]
+to = "letter case"
+says = "A value is compared without regard to letter case, unless `cased` is there; a regular expression with regard to it, unless its flag `i` is. Which characters are letters of two cases (A to Z, or Unicode's simple or full folding) nobody says: the open value `letter_case`. The keys of `group-by` and the values that `value_count` counts are open too (`key_case`)."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#general"
+
+[[answer]]
+to = "missing"
+says = "Sigma does not say what a comparison with an absent field gives under `not`: false, so that `not` makes it true, or unknown, so that the event is dropped. Both are found among the products it is converted to. It is the open value `missing`, one answer for a whole rule. `exists` alone is always decided."
+status = "open"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#special-field-values"
+
+[[answer]]
+to = "lists"
+says = "A field with several values is not in the specification: the open value `lists`. The entries of a map are tests of their own, so nothing says that two of them see the same value."
+status = "open"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#detection"
+
+[[answer]]
+to = "conversion"
+says = "Every value is a text: both sides of a comparison are read as one. The comparisons of size take numbers, and whether a field that holds the text `10` is one is the open value `conversion`."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#general"
+
+[[answer]]
+to = "order"
+says = "Nothing in a detection rule reads an order. A correlation reads events by their time, and `temporal_ordered` alone asks for an order; what two events of one instant do in it is the open value `same_time`."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#ordered-temporal-proximity-temporal_ordered"
+
+[[answer]]
+to = "limits"
+says = "The language has none. A backend and its product have theirs, which a rule does not write."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md"
+
+[[answer]]
+to = "time"
+says = "A rule has no window of its own: whoever schedules it sets one. A correlation's `timespan` is a time frame around the events themselves. Whether it slides or lies on a grid is the open value `time_frame`, and whether two events exactly that far apart are in it is `edge`. The time modifiers read a clock without a zone (`time_zone`)."
+status = "open"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#time-selection"
+
+[[answer]]
+to = "empty input"
+says = "No rule gives anything without an event: a count is of the events of a group that has one, so `lt: 5` does not find a group with none."
+status = "documented"
+source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/conversion/base.py"
+
+[[answer]]
+to = "words"
+says = "A keyword is searched for in the whole event. Whether it may be part of a word, and whether the event is its values or the text of the log, is the open value `keywords`."
+status = "open"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#keywords-search"
+
+[[answer]]
+to = "fields"
+says = "Field names are Sigma's taxonomy's, letter case included, and a pipeline gives a product's names for them: the module has the rule's. An event is from the source `product::category::service` of its log source, in that order and with `*` for the parts a rule leaves out. Its own columns are `$id`, `$time`, `$arrived` and `$source`."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-taxonomy.md"
+
+[[open]]
+name = "letter_case"
+reason = "Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."
+
+[[open]]
+name = "missing"
+reason = "Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."
+
+[[open]]
+name = "lists"
+reason = "Sigma does not say what a comparison does with a field of several values."
+
+[[open]]
+name = "null"
+reason = "Sigma says that the meaning of `null` depends on the system the rule is for: a field that is not there, or also one that is an empty text."
+
+[[open]]
+name = "empty"
+reason = "Sigma says that the meaning of `''` depends on the system the rule is for: a field that is there with an empty text, or also one that is not there."
+
+[[open]]
+name = "conversion"
+reason = "Sigma compares sizes of numbers and does not say what a field does that holds a number as a text."
+
+[[open]]
+name = "regex_span"
+reason = "Sigma does not say whether a regular expression has to match the whole of a field or a part of it."
+
+[[open]]
+name = "windash"
+reason = "The specification says that `windash` tries every permutation of its five characters; pySigma replaces a `-` or `/` between a word and no word, and no other."
+
+[[open]]
+name = "keywords"
+reason = "Sigma searches for a keyword in the whole event and does not say whether it may be a part of a word, nor whether the event is the values of its fields or the text of the log."
+
+[[open]]
+name = "keyword_words"
+reason = "Sigma does not say where a word of an event ends."
+
+[[open]]
+name = "time_zone"
+reason = "Sigma says that its time modifiers do not handle time zones: the hour is that of whatever clock the log was written with."
+
+[[open]]
+name = "fieldref"
+reason = "Sigma does not say whether two fields that are both absent are equal."
+
+[[open]]
+name = "time_frame"
+reason = "The specification counts events in a time frame and leaves to the backend whether that slides with the events or lies on a fixed grid."
+
+[[open]]
+name = "edge"
+reason = "Sigma does not say whether two events exactly a `timespan` apart are in one time frame."
+
+[[open]]
+name = "missing_key"
+reason = "Sigma does not say whether events without a field of `group-by` are a group of their own, or in none."
+
+[[open]]
+name = "key_case"
+reason = "Sigma does not say whether two values of a key, or two counted values, that differ only in letter case are one."
+
+[[open]]
+name = "value_fields"
+reason = "The specification links several fields of a `value_count` by AND, and does not say whether that counts their combinations or each by itself."
+
+[[open]]
+name = "same_event"
+reason = "Sigma does not say whether one event that two rules of a `temporal_ordered` match fills both places."
+
+[[open]]
+name = "same_time"
+reason = "Sigma does not say whether two events of the same instant are in order."
+
+[[open]]
+name = "occurrences"
+reason = "Sigma does not say whether a `temporal` correlation gives every combination of events, or one for each group."
+
+[[open]]
+name = "nested_time"
+reason = "Sigma does not say when a correlation that another one names has happened: at its first event or at its last."
+
+[[open]]
+name = "percentile"
+reason = "Sigma does not say how a percentile that falls between two values is found."
+
+[[row]]
+of = "modifier"
+names = ["contains"]
+code = "A `contains` test, or a `glob` with `*` at both ends when a value of the list has wildcards of its own. Of a regular expression, a match of any part. Of a field reference, a `contains` test with the other field."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["startswith"]
+code = "A `prefix` test, or a `glob` with `*` at its end. Of a regular expression, a match from the start of the text."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["endswith"]
+code = "A `suffix` test, or a `glob` with `*` at its start. Of a regular expression, a match up to the end of the text."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["all"]
+code = "An `all` of one test for each value: two values may then be found in two elements of a field with several."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["exists"]
+code = "`present` of the field, or its `not`. The specification asks whether the field is there, be it empty or null; a log's null column is an absent one here, as in specs/mir.md."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["cased"]
+code = "The test's `case` is `exact`."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["neq"]
+code = "The same test, `negated`. Its missing outcome is that of `not` around the test."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["windash"]
+code = "Open between what the specification says, any of `-`, `/`, `–`, `—` and `―` for any other, and the values pySigma makes. One test where the two are the same."
+status = "open"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#string-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["re"]
+code = "A `regex` test with the dialect `pcre`, or `rust` for HarfangLab, whose engine it is. A leading `(?i)`, `(?m)` or `(?s)` is a key of the test."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#regular-expression"
+
+[[row]]
+of = "modifier"
+names = ["i"]
+code = "The regular expression is matched without regard to letter case."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#regular-expression"
+
+[[row]]
+of = "modifier"
+names = ["m", "s"]
+code = "The flag of the regular expression, as written."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#regular-expression"
+
+[[row]]
+of = "modifier"
+names = ["base64"]
+code = "The value is the Base64 of its bytes, padded."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#encoding"
+
+[[row]]
+of = "modifier"
+names = ["base64offset"]
+code = "Three values, one for each place the text may start at in a group of three bytes, without the characters that also depend on what stands next to it."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#encoding"
+
+[[row]]
+of = "modifier"
+names = ["utf16le", "wide"]
+code = "The bytes that a `base64` or `base64offset` after it encodes. Without one, the text with a NUL after each character, which only a text of ASCII has."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#encoding"
+
+[[row]]
+of = "modifier"
+names = ["utf16be"]
+code = "As `utf16le`, the high byte first."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#encoding"
+
+[[row]]
+of = "modifier"
+names = ["utf16"]
+code = "As `utf16le`, after the bytes `FF FE`. Without a Base64 after it no text has those bytes, so it is a box."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#encoding"
+
+[[row]]
+of = "modifier"
+names = ["lt"]
+code = "An `lt` test: the field is less than the number."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#numeric-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["lte"]
+code = "An `le` test: the field is at most the number."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#numeric-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["gt"]
+code = "An `gt` test: the field is more than the number."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#numeric-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["gte"]
+code = "An `ge` test: the field is at least the number."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#numeric-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["minute"]
+code = "`date_part` of the field, read as a time, in an open zone; compared as a number."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#time-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["hour"]
+code = "`date_part` of the field, read as a time, in an open zone; compared as a number."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#time-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["day"]
+code = "`date_part` of the field, read as a time, in an open zone; compared as a number."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#time-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["month"]
+code = "`date_part` of the field, read as a time, in an open zone; compared as a number."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#time-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["year"]
+code = "`date_part` of the field, read as a time, in an open zone; compared as a number."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#time-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["week"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "open"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#time-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["cidr"]
+code = "A `cidr` test."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#ip-internet-protocol-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["expand"]
+code = "Nothing, when no value has a placeholder. One that has makes the entry a box, `why: unresolved`: what the pipeline puts there (a value, a list, a query) is not in the rule."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#placeholders"
+
+[[row]]
+of = "modifier"
+names = ["fieldref"]
+code = "The same test with the other field for its value."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#specific-modifiers"
+
+[[row]]
+of = "modifier"
+names = ["version"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "open"
+source = "https://github.com/opentidehq/specifications/blob/main/specs/platforms/harfanglab-1.0.md#modifiers"
+
+[[row]]
+of = "value"
+names = ["text"]
+code = "The text, compared with the whole field."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#general"
+
+[[row]]
+of = "value"
+names = ["*"]
+code = "Any run of characters. At an end of the value alone it makes a `prefix`, `suffix` or `contains` test, else a `glob`."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#string-wildcard"
+
+[[row]]
+of = "value"
+names = ["?"]
+code = "One character, in a `glob`."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#string-wildcard"
+
+[[row]]
+of = "value"
+names = ["\\"]
+code = "Before `*`, `?` or `\\` it makes that character a plain one; before any other it is itself."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#escape-character"
+
+[[row]]
+of = "value"
+names = ["number"]
+code = "The number as a text."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#general"
+
+[[row]]
+of = "value"
+names = ["boolean"]
+code = "`true` or `false` as a text."
+status = "documented"
+source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/types.py"
+
+[[row]]
+of = "value"
+names = ["null"]
+code = "That the field is not there, or also that it is an empty text: open."
+status = "open"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#special-field-values"
+
+[[row]]
+of = "value"
+names = ["''"]
+code = "An `eq` test with the empty text, whose missing outcome is open."
+status = "open"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#special-field-values"
+
+[[row]]
+of = "value"
+names = ["list"]
+code = "One test with several `values`: one of them. A null or an empty text among them has a test of its own."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#lists"
+
+[[row]]
+of = "search"
+names = ["map"]
+code = "`all` of its entries."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#maps"
+
+[[row]]
+of = "search"
+names = ["list of maps"]
+code = "`any` of its maps."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#lists"
+
+[[row]]
+of = "search"
+names = ["keywords"]
+code = "Open between a text anywhere in a value of the row, a word of one, and a match of the log's own text, which a module has not (a box). With `|all`, every keyword."
+status = "open"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#keywords-search"
+
+[[row]]
+of = "condition"
+names = ["and"]
+code = "`all`."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#condition"
+
+[[row]]
+of = "condition"
+names = ["or"]
+code = "`any`."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#condition"
+
+[[row]]
+of = "condition"
+names = ["not"]
+code = "`not`. That it is of two values where a product's is follows from `missing`."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#condition"
+
+[[row]]
+of = "condition"
+names = ["1 of", "any of"]
+code = "`any` of the search identifiers that the pattern matches, in the order the rule has them."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#condition"
+
+[[row]]
+of = "condition"
+names = ["all of"]
+code = "`all` of them."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#condition"
+
+[[row]]
+of = "condition"
+names = ["them"]
+code = "Every search identifier whose name does not start with `_`."
+status = "documented"
+source = "https://github.com/opentidehq/specifications/blob/main/specs/languages/sigma-1.0.md#condition-grammar"
+
+[[row]]
+of = "condition"
+names = ["list"]
+code = "A `union` of one filter for each condition: each is a query of its own."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#condition"
+
+[[row]]
+of = "condition"
+names = ["| count()", "| near"]
+code = "A box around the events that the expression finds: Sigma 2 removed the aggregations of Sigma 1 and defines them no more."
+status = "open"
+source = "https://github.com/opentidehq/specifications/blob/main/specs/languages/sigma-1.0.md#condition-grammar"
+
+[[row]]
+of = "detection"
+names = ["title", "related", "related[].id", "related[].type", "status", "description", "license", "author", "references", "date", "modified", "fields", "falsepositives", "level", "tags", "scope"]
+nothing = "It says something of the rule to its readers, and nothing of the events it finds."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md"
+
+[[row]]
+of = "detection"
+names = ["id", "name"]
+code = "What a correlation or a filter calls the rule."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#related-rules"
+
+[[row]]
+of = "detection"
+names = ["taxonomy"]
+nothing = "It says whose names the fields are. The module has them as written, whichever they are."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#taxonomy"
+
+[[row]]
+of = "detection"
+names = ["logsource", "logsource.category", "logsource.product", "logsource.service"]
+code = "The `source` node: `product::category::service`, with `*` for a part the rule leaves out. The category `registry_event` of Windows is also the four that the taxonomy cuts it into. One that names none of the three is a box over every event, and the condition is above it."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-taxonomy.md"
+
+[[row]]
+of = "detection"
+names = ["logsource.definition"]
+nothing = "What has to be configured for the log to exist, in words: left out, and said to be."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#logsource"
+
+[[row]]
+of = "detection"
+names = ["detection"]
+code = "The search identifiers, each expanded where a condition names it. One that no condition names is left out, and said to be."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#detection"
+
+[[row]]
+of = "detection"
+names = ["detection.condition"]
+code = "A `filter` over the source."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#condition"
+
+[[row]]
+of = "correlation"
+names = ["title", "status", "description", "author", "references", "date", "modified", "falsepositives", "level"]
+nothing = "It says something of the rule to its readers, and nothing of the events it finds."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md"
+
+[[row]]
+of = "correlation"
+names = ["id", "name"]
+code = "What another correlation calls this one."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#related-rules"
+
+[[row]]
+of = "correlation"
+names = ["taxonomy"]
+nothing = "It says whose names the fields are. The module has them as written, whichever they are."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#taxonomy"
+
+[[row]]
+of = "correlation"
+names = ["correlation", "correlation.type"]
+code = "The nodes of its type: the rows `correlation type`."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#correlation-type"
+
+[[row]]
+of = "correlation"
+names = ["correlation.rules"]
+code = "A plan with a name for each rule, `rule::<name>`. One that nobody supplied is a box of that name over every event."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#related-rules"
+
+[[row]]
+of = "correlation"
+names = ["correlation.aliases"]
+code = "The key is the field the alias gives for each rule. A rule that an alias of the key leaves out makes the correlation a box."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#aliases"
+
+[[row]]
+of = "correlation"
+names = ["correlation.group-by"]
+code = "The keys, as texts. Without it all events are together."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#grouping"
+
+[[row]]
+of = "correlation"
+names = ["correlation.timespan"]
+code = "The time frame. pySigma also takes `w`, `M` and `y`: a week, and a mean month and year of 2,629,746 and 31,556,952 seconds."
+status = "documented"
+source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/correlations.py"
+
+[[row]]
+of = "correlation"
+names = ["correlation.condition"]
+code = "A `filter` over the counted rows, `all` of its comparisons. For a `temporal`, a count of the rules that matched."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#condition"
+
+[[row]]
+of = "correlation"
+names = ["correlation.condition.gt"]
+code = "An `gt` test of the count."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#condition"
+
+[[row]]
+of = "correlation"
+names = ["correlation.condition.gte"]
+code = "An `ge` test of the count."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#condition"
+
+[[row]]
+of = "correlation"
+names = ["correlation.condition.lt"]
+code = "An `lt` test of the count."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#condition"
+
+[[row]]
+of = "correlation"
+names = ["correlation.condition.lte"]
+code = "An `le` test of the count."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#condition"
+
+[[row]]
+of = "correlation"
+names = ["correlation.condition.eq"]
+code = "An `eq` test of the count."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#condition"
+
+[[row]]
+of = "correlation"
+names = ["correlation.condition.neq"]
+code = "An `eq` test of the count, `negated`."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#condition"
+
+[[row]]
+of = "correlation"
+names = ["correlation.condition.field"]
+code = "The field whose values are counted or added up."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count"
+
+[[row]]
+of = "correlation"
+names = ["generate"]
+code = "When true, the rows of the rules it names are rows of the module as well."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#generate"
+
+[[row]]
+of = "correlation type"
+names = ["event_count"]
+code = "The number of different events (`distinct` of `$id`) of the rules in the time frame around each event, and a filter on it. The rows are the events at which it holds. Over a rule that is a correlation itself it is a box: nobody says what one event of it is."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#event-count-event_count"
+
+[[row]]
+of = "correlation type"
+names = ["value_count"]
+code = "The same with `distinct` of the field."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count"
+
+[[row]]
+of = "correlation type"
+names = ["value_sum"]
+code = "The same with `sum` of the field as a number."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum"
+
+[[row]]
+of = "correlation type"
+names = ["value_avg"]
+code = "The same with `avg` of the field as a number."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-average-value_avg"
+
+[[row]]
+of = "correlation type"
+names = ["value_percentile"]
+code = "The same with `percentile`, where the condition gives the `percentile` that pySigma reads. Without it a box: the specification's text and its example are of two different things."
+status = "open"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-percentile-value_percentile"
+
+[[row]]
+of = "correlation type"
+names = ["value_median"]
+code = "`percentile` 50. pySigma has the type, and the specification calls the median that."
+status = "documented"
+source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/correlations.py"
+
+[[row]]
+of = "correlation type"
+names = ["temporal"]
+code = "A `sequence` in any order with a step for each rule, in which one event may stand for several. With a `condition` that less than all rules meet, the number of different rules in the time frame before each event."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#temporal-proximity-temporal"
+
+[[row]]
+of = "correlation type"
+names = ["temporal_ordered"]
+code = "A `sequence` in the order of `rules`. With a `condition` that less than all rules meet it is a box: nobody says which order is left."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#ordered-temporal-proximity-temporal_ordered"
+
+[[row]]
+of = "filter"
+names = ["title", "description", "date", "modified"]
+nothing = "It says something of the rule to its readers, and nothing of the events it finds."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-filters-specification.md"
+
+[[row]]
+of = "filter"
+names = ["id"]
+nothing = "Nothing refers to a filter."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-filters-specification.md#identification"
+
+[[row]]
+of = "filter"
+names = ["taxonomy"]
+nothing = "It says whose names the fields are. The module has them as written, whichever they are."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-filters-specification.md#taxonomy"
+
+[[row]]
+of = "filter"
+names = ["logsource", "logsource.category", "logsource.product", "logsource.service"]
+code = "The filter is for the rules whose log source has the same value for each part it names."
+status = "documented"
+source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/filters.py"
+
+[[row]]
+of = "filter"
+names = ["filter", "filter.selection", "filter.condition"]
+code = "A `filter` above that of the rule: both conditions hold."
+status = "documented"
+source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/filters.py"
+
+[[row]]
+of = "filter"
+names = ["filter.rules"]
+code = "The rules it is for, by id or name, or `any`. A correlation is never one; the rules it names are."
+status = "documented"
+source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-filters-specification.md#relative-rules"

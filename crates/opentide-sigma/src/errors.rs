@@ -31,7 +31,7 @@ pub(crate) fn diagnostic(
 
 /// The message and span of a syntax error: the token the parser stopped at, or the end of the
 /// last one before it.
-fn describe(root: &SyntaxNode, error: &SyntaxError, source: &str) -> (String, ByteSpan) {
+pub(crate) fn describe(root: &SyntaxNode, error: &SyntaxError, source: &str) -> (String, ByteSpan) {
     let next =
         token_over(root, error.gap.end()).filter(|t| t.text_range().start() == error.gap.end());
     // A document that ends too early (an unclosed `[`) ends before the marker that follows it, as
