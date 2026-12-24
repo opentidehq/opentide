@@ -1,6 +1,6 @@
 # Line-coverage gates per workspace crate: plan §5.4 "Strength" (UC-X.2, #844),
 # as `cargo xtask coverage gate` enforces them in the `coverage` workflow
-# (.github/workflows/coverage.yml) on every pull request and push.
+# (.github/workflows/coverage.yml), nightly and on Run workflow.
 #
 # One cargo-llvm-cov build (`show-env`) runs the workspace's Rust tests
 # (`cargo nextest run --workspace --profile ci`), the Python suite, which

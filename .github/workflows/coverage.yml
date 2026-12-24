@@ -5,7 +5,7 @@
 #
 # A workflow of its own, not a job of ci.yml: an instrumented build of the whole
 # workspace takes a target directory of its own (target/llvm-cov-target) and a
-# cache of its own, and ci.yml is being restructured by UC-0.3 (#801).
+# cache of its own.
 #
 # In the nightly set (ci.yml's header): nightly and on Run workflow only. Not
 # a required check: it runs on no pull request.
