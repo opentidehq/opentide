@@ -22,7 +22,7 @@ pub struct Known {
 
 /// The bugs the model knows. When one is fixed its history keeps the laws,
 /// `known_failures_still_fail` fails, and the entry moves to [`FIXED`].
-pub const KNOWN: [Known; 6] = [
+pub const KNOWN: [Known; 4] = [
     Known {
         bug: "A deploy replaces a saved search a person made under the rule's name, and says it \
           updated it (#4653): Splunk is written by name, whoever's the search is \
@@ -36,42 +36,6 @@ pub const KNOWN: [Known; 6] = [
         says: &[
             "the rule a person made changed",
             "\"description\":\"Finds a process.",
-        ],
-    },
-    Known {
-        bug: "A pull request that renames a rule is never staged on Splunk once an earlier pull \
-              request staged the rule and merged (#4694): the merged one stays listed on the copy, and \
-              `decide` in crates/opentide-cli/src/commands/deploy_send/splunk_rename.rs takes it \
-              for another open one. The row says `skipped` (docs/cli/deploy.md: \"when the \
-              record's binding also lists another open change\").",
-        platforms: &[&SPLUNK],
-        layout: Layout::Separate,
-        history: "push 1: new a
-                  merge 1
-                  push 2: rename 2 a",
-        says: &[
-            "is not there as an open pull request has it",
-            "(skipped)",
-            "which another open pull or merge request also holds",
-        ],
-    },
-    Known {
-        bug: "Turning off a rule a person deleted makes it again, turned off, where opentide \
-              should say `external_id_missing` and forget the id (#4695; deployment-state 1.22, \"Deploy \
-              decisions\", row 3b): `sentinel_one_request` in \
-              crates/opentide-connectors/src/deploy.rs sends an update whatever the rule's \
-              status.",
-        platforms: &[&SENTINEL_ONE],
-        layout: Layout::Separate,
-        history: "push 1: new a
-                  merge 1
-                  a person deletes a on tenant 1
-                  push 1: disable a
-                  merge 1",
-        says: &[
-            "(Some(Disabled)) is not as a first deploy leaves it",
-            "(off, ",
-            "expected: nothing",
         ],
     },
     Known {
@@ -139,7 +103,7 @@ pub struct Fixed {
 }
 
 /// Fixed bugs, each with the history it came down to. The random histories
-/// found the first five themselves. The other five were put back by hand,
+/// found the first seven themselves. The other five were put back by hand,
 /// alone, to see that a pull request's histories find them. To put one of
 /// those back again, in their order:
 ///
@@ -149,7 +113,7 @@ pub struct Fixed {
 /// - revert #4631;
 /// - answer SentinelOne's lookup by marker with an empty listing (`find` in
 ///   its `Deployer::deploy`).
-pub const FIXED: [Fixed; 10] = [
+pub const FIXED: [Fixed; 12] = [
     Fixed {
         bug: "The daily cleanup deleted a merged rule whose production job had failed (#4643).",
         platforms: &[&ELASTIC, &SPLUNK],
@@ -198,6 +162,25 @@ pub const FIXED: [Fixed; 10] = [
                   a person deletes a on tenant 0
                   push 2: edit a
                   close 2",
+    },
+    Fixed {
+        bug: "A pull request that renamed a rule was never staged once an earlier one had staged \
+              the rule and merged (#4694).",
+        platforms: &[&SPLUNK],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  merge 1
+                  push 2: rename 2 a",
+    },
+    Fixed {
+        bug: "Turning off a rule a person had deleted made it again, turned off (#4695).",
+        platforms: &[&SENTINEL_ONE],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  merge 1
+                  a person deletes a on tenant 1
+                  push 1: disable a
+                  merge 1",
     },
     Fixed {
         bug: "Every deploy of a new rule failed: the lookup by marker read a member of the \
