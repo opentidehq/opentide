@@ -267,7 +267,7 @@ Required success:
 
 | Check | Notes |
 |-------|--------|
-| Unit matrix Python 3.11–3.15 | 3.11–3.13 and 3.15 run in CI's nightly set: Run workflow on `development` before a release if the last nightly is not green |
+| Unit matrix Python 3.11–3.15 | 3.11–3.13 and 3.15 run in `release-check.yml`: on a release pull request, in the nightly, and by Run workflow |
 | lint | ruff + ty |
 | CLI E2E | Do **not** treat a skipped job (because unit tests failed) as success |
 | docs | ci.yml's `docs` job: on every pull request that changes `docs/`, and in a release pull request's checks |

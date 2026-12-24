@@ -18,8 +18,8 @@ This repository's workflows follow these rules:
   group on a workflow whose pending runs deploy — scope it to the job that needs it.
 - **uv everywhere:** `astral-sh/setup-uv` with cache, then `uv sync --group dev`; run tools
   with `uv run`.
-- **Every job feeds `PR gate`**, the one required check: the gate needs every job but the
-  nightly's and fails unless each needed one passed, a skipped one counting as passed (`tests/test_ci/test_workflows.py`, with pinned
+- **Every job feeds `PR gate`**, the one required check: the gate needs every job of
+  `ci.yml` but `throughput` and fails unless each needed one passed, a skipped one counting as passed (`tests/test_ci/test_workflows.py`, with pinned
   actions, least privilege and concurrency). The tiers and the jobs: [`.github/AGENTS.md`](../../../.github/AGENTS.md).
 - **CodeQL action stays on v4** (see [`codeql`](../codeql/SKILL.md)).
 - Workflows opentide *generates* for client repos (`opentide setup ci`) are minijinja

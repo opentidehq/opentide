@@ -1,7 +1,7 @@
 # Rust line coverage per crate, against the gates of xtask/coverage.toml (plan
 # §5.4 "Strength", UC-X.2 #844): 90% for opentide-schema, -workspace, -compile
 # and -cli once they exist, 80% for every other workspace member. Python's gate
-# (85%) stays in ci.yml's `test` job.
+# (85%) stays in ci.yml's `python` job.
 #
 # A workflow of its own, not a job of ci.yml: an instrumented build of the whole
 # workspace takes a target directory of its own (target/llvm-cov-target) and a

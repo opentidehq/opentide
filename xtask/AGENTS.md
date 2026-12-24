@@ -73,7 +73,7 @@ The last column says who runs a command: `rust-tests`, `lint`, … are jobs of `
 | `coverage gate` | Holds each crate's line coverage, or its fuzz reach (`--fuzz`), to [`coverage.toml`](coverage.toml) | nightly, `engine-fuzz.yml` |
 | `coverage fuzz`, `coverage gaps` | Measures the fuzz reach; lists what the tests reach and the fuzzing does not ([`test-strength.md`](../docs/internal/test-strength.md)) | `engine-fuzz.yml`; by hand |
 | `fuzz` | The coverage-guided engine, Linux only: `build`, `run`, `replay`, `cmin`, `triage`, `list`, `smoke` ([ADR 0020](../docs/internal/adr/0020-fuzzing-engine.md)) | `engine-fuzz.yml`; `smoke` in full |
-| `throughput` | Counts instructions and allocations against `tests/bench/instructions.toml` ([`THROUGHPUT.md`](../docs/engine/THROUGHPUT.md)) | `throughput`, nightly |
+| `throughput` | Counts instructions and allocations against `tests/bench/instructions.toml` ([`THROUGHPUT.md`](../docs/engine/THROUGHPUT.md)) | `throughput`; the nightly reads its results |
 | `bench` | Times each command against its budgets ([below](#bench)) | nightly |
 
 The proof commands live in a package of their own, `xtask-verus` ([`verus/`](verus/)), so that CI's

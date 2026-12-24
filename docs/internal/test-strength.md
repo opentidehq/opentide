@@ -29,7 +29,7 @@ coverage.yml sets `ARBTEST_BUDGET_MS=0`: coverage does not move with random inpu
 | Workflow | [`.github/workflows/coverage.yml`](https://github.com/opentidehq/opentide/blob/development/.github/workflows/coverage.yml), job **Rust coverage gates**, in CI's nightly set: nightly and on demand |
 | Policy | [`xtask/coverage.toml`](https://github.com/opentidehq/opentide/blob/development/xtask/coverage.toml) |
 | Check | `cargo xtask coverage gate --report target/coverage.json` |
-| Python | unchanged: 85% (`fail_under` in `pyproject.toml`), ci.yml's `test` job on Python 3.14 |
+| Python | unchanged: 85% (`fail_under` in `pyproject.toml`), ci.yml's `python` job on Python 3.14 |
 
 One instrumented build ([cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov)) is measured by
 two suites: every Rust test of the workspace (`cargo nextest run --workspace --profile ci`), and the

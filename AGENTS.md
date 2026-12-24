@@ -118,7 +118,7 @@ uv sync --group dev                             # this worktree's .venv; _native
   `touch` brings deleted files back empty.
 - **`CARGO_TARGET_DIR` is absolute.** Cargo resolves a relative one against each command's directory.
 - **Keep a pool's environment the same** (`RUSTFLAGS`, `CARGO_PROFILE_*`): a change rebuilds the
-  workspace. CI's Rust jobs set `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.
+  workspace.
 - sccache does not bridge pools: its key includes `CARGO_TARGET_DIR`.
 - A warm pool is several GB. When done: `git worktree remove ../wt/slug`, and delete a pool nothing
   uses any more.

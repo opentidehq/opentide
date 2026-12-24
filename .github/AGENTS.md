@@ -14,9 +14,9 @@ workflow.
 - Nothing publishes from a pull request or a tag. Only `publish.yml` publishes, from Run workflow or its
   resume dispatch.
 - A step must fail when its tool is missing. An `if` that takes "missing" for "no match" hides it.
-- Every job that runs cargo sets `RUSTFLAGS=-Dwarnings`, the fuzzing engine's build aside. Rust comes
-  from [`actions/rust-setup`](actions/rust-setup/action.yml), at the release `rust-toolchain.toml`
-  pins, never a floating `stable`.
+- A job of `ci.yml` that runs cargo sets `RUSTFLAGS=-Dwarnings`, `verify` aside, and takes Rust from
+  [`actions/rust-setup`](actions/rust-setup/action.yml). Everywhere Rust is the release
+  `rust-toolchain.toml` pins, never a floating `stable`.
 - A comment says what holds now, in a few lines: no history, and an issue number only where the reader
   needs the issue.
 - `tests/test_ci/` holds what actionlint cannot see, in few tests: never one that restates a
@@ -327,7 +327,9 @@ settings, in [`publishing.md`](../docs/internal/publishing.md#the-release-train)
 ```bash
 scripts/ci-local.sh --quick    # lint, types, crate layers, engine checks, docs, uv build
 scripts/ci-local.sh            # the same, then cargo test and pytest
-scripts/ci-local.sh --full     # everything a pull request runs, before you push
+scripts/ci-local.sh --full     # and doctests, crate packages, licences, WebAssembly, a fuzzing smoke
 ```
 
-`--full` says which optional step it skipped, and what to install for it.
+`--full` says which optional step it skipped, and what to install for it. Only CI runs the proofs
+(`cargo xtask verify`), the facade's breaking changes, the Python stubs, `cargo deny`, clippy for
+Windows and macOS, and the throughput budgets.

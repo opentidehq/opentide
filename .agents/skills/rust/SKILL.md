@@ -105,7 +105,7 @@ cargo clippy --workspace --all-targets -- -D warnings
   leaves the workspace table, or when `bindings/node`'s copy of it drifts.
 - `missing_docs` holds for every new crate. Inaccurate docs are worse than none.
 - Code under `cfg(target_arch = "wasm32")` is linted only for that target:
-  `bash scripts/engine/build-wasm.sh clippy` (CI's `engine-lint` job, when `wasm` runs).
+  `bash scripts/engine/build-wasm.sh clippy` (CI's `engine-lint-wasm` job).
 
 ## nextest
 

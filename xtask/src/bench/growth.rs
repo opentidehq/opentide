@@ -33,7 +33,7 @@ pub struct Growth {
 
 impl Growth {
     /// Whether the command grew no faster than its workspace, within
-    /// [`SLACK`].
+    /// `SLACK`.
     pub fn passed(&self) -> bool {
         self.large_s <= self.limit_s
     }

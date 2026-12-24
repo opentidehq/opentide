@@ -84,8 +84,8 @@ tree_unchanged() {
   fi
 }
 
-# CI's Rust jobs (engine-lint, build, release-build's crate-packages, wasm,
-# engine-fuzz.yml, briefly) for --full; rustfmt, clippy and the layers ran above.
+# CI's Rust jobs (engine-lint, rust-tests, wasm, release-pipeline.yml's crate
+# packages, engine-fuzz.yml, briefly) for --full; rustfmt, clippy and the layers ran above.
 rust_jobs() {
   echo "==> Cargo workspace: nextest (profile ci)"
   if ! cargo nextest --version >/dev/null 2>&1; then
