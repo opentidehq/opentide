@@ -27,9 +27,10 @@ use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
 use crate::words::{Depends, Truth};
 
-/// How deep a condition and the macros in it may nest before the rest is a box:
-/// a module may nest 400 deep, and each level here takes several of those.
-const MAX_NEST: usize = 48;
+/// How many levels of predicates a condition and the macros in it may make before
+/// the rest is a box. A module may nest 400 deep, but checking one recurses for
+/// each level, and a 1 MB stack of a debug build holds about 24 of these.
+const MAX_NEST: usize = 20;
 
 /// How many macros one condition may expand. Macros that call each other twice
 /// double with each level.
@@ -250,7 +251,8 @@ impl<'q> Work<'q> {
             }
             Expr::Not(part, _) => {
                 let inner_at = text.span(part.span());
-                let inner = self.predicate(part, text, depth + 1);
+                // A `not` is two levels of the module: it and its `settle`.
+                let inner = self.predicate(part, text, depth + 2);
                 let inner =
                     Predicate::settle(inner).at(self.session.place(inner_at), self.session.via());
                 Predicate::not(inner)
@@ -370,7 +372,7 @@ impl<'q> Work<'q> {
                         text: &written,
                         shift: 0,
                     };
-                    self.predicate(&ast, text, 1)
+                    self.predicate(&ast, text, 3)
                 }
                 // Falco refuses the rule.
                 _ => {
