@@ -12,29 +12,15 @@
     reason = "test helpers: every workspace here is written to a fresh folder"
 )]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
+use cli::Cli;
 
-use opentide_cli::env::Env;
 use opentide_cli::json::Json;
-use opentide_cli::logging::Sink;
-use opentide_cli::{Host, run};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
 
 struct Ran {
     exit_code: i32,
@@ -111,31 +97,11 @@ fn workspace(rules: usize, limit: Option<usize>) -> PathBuf {
 }
 
 fn deploy(ws: &Path, args: &[&str], env: &[(&str, &str)]) -> Ran {
-    let mut words: Vec<String> = vec!["--json".to_owned()];
-    words.extend(args.iter().map(|arg| (*arg).to_owned()));
-    let env = Env::from_pairs(
-        isolate::env()
-            .into_iter()
-            .chain(env.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))),
-    );
-    let stderr = Buffer::default();
-    let sink: Sink = Arc::new(Mutex::new(stderr.clone()));
-    let host = Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: sink,
-        cwd: Some(ws.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let mut out = Vec::new();
-    let mut err = stderr.clone();
-    let exit_code = run(&words, &env, &host, &mut out, &mut err);
+    let ran = Cli::at(ws).envs(env).run(&[&["--json"], args].concat());
     Ran {
-        exit_code,
-        stdout: String::from_utf8(out).unwrap(),
-        stderr: String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap(),
+        exit_code: ran.code,
+        stdout: ran.stdout,
+        stderr: ran.stderr,
     }
 }
 

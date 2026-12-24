@@ -14,45 +14,21 @@
     reason = "a test helper: a broken fixture is a failure"
 )]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
 #[path = "common/replay.rs"]
 mod replay;
+use cli::Cli;
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-
-use opentide_cli::env::Env;
-use opentide_cli::logging::Sink;
-use opentide_cli::{Host, run};
 
 /// `opentide <words>` in plain mode from `cwd`: the exit code, stdout and
 /// stderr.
 fn opentide(cwd: &Path, words: &[&str]) -> (i32, String, String) {
-    let host = Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: Arc::new(Mutex::new(replay::Buffer::default())) as Sink,
-        cwd: Some(cwd.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
-    let home = cwd.with_file_name("home");
-    std::fs::create_dir_all(&home).unwrap();
-    let env = Env::from_pairs(
-        isolate::env()
-            .into_iter()
-            .chain([("HOME".to_owned(), home.display().to_string())]),
-    );
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    let code = run(&argv, &env, &host, &mut out, &mut err);
-    (
-        code,
-        String::from_utf8(out).unwrap(),
-        String::from_utf8(err).unwrap(),
-    )
+    let ran = Cli::at(cwd).home().without_log().run(words);
+    (ran.code, ran.stdout, ran.stderr)
 }
 
 fn tide_corpus() -> (tempfile::TempDir, std::path::PathBuf) {
