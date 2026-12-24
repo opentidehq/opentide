@@ -208,6 +208,16 @@ secrets = ["DEFENDER_CLIENT_SECRET"]
 cwd = "repo"
 
 [[scenario]]
+name = "golden/drift-exclusion-expired"
+description = "opentide drift on Sentinel's stand-in, the golden cases' cassette: sign in, then the one rule, which the stand-in holds as a deploy made before its exclusion ended sent it (that deploy not recorded)."
+client = ["{oracle}/opentide", "--repo", "tests/golden/fixtures/drift-exclusion", "--json", "drift"]
+tenant = ["{python}", "tests/cassettes/sentinel/tenant.py"]
+routes = ["login.microsoftonline.com", "management.azure.com", "api.loganalytics.io"]
+secrets = ["AZURE_CLIENT_SECRET"]
+cwd = "repo"
+exit = 1
+
+[[scenario]]
 name = "golden/query-sentinel-one"
 description = "opentide query on SentinelOne's stand-in, the golden cases' cassette: a PowerQuery that finishes at once."
 client = ["{oracle}/opentide", "--repo", "tests/golden/fixtures/tenants", "--json", "query", "--platform", "sentinel_one", "--from", "2099-01-01T00:00:00Z", "--to", "2099-01-01T01:00:00Z", "src.process.name = 'cmd.exe'"]

@@ -24,6 +24,7 @@ use opentide_connectors::connector::{
     Audit, AuditError, AuditRequest, AuditState, Auditor, BoxFuture, DeployError, DeployOutcome,
     DeployRequest, Deployer, Operation, Platform, TenantContext, deploying,
 };
+use opentide_connectors::drift::{Difference, Kind};
 use opentide_connectors::{ConnectorError, Registry};
 
 const ONE: &str = "00000000-0000-4000-8047-0000000000a1";
@@ -38,6 +39,8 @@ struct Scripted {
     missing: Option<&'static str>,
     /// The deploy of this rule is refused.
     refused: Option<&'static str>,
+    /// Every held rule has another query than the repository's.
+    drifted: bool,
 }
 
 impl Auditor for Scripted {
@@ -48,6 +51,16 @@ impl Auditor for Scripted {
     ) -> BoxFuture<'a, Result<Audit, AuditError>> {
         let audit = if self.missing == Some(request.rule_id.as_str()) {
             Ok(Audit::without_held(AuditState::Missing, Vec::new()))
+        } else if self.drifted {
+            Ok(Audit::without_held(
+                AuditState::Drifted,
+                vec![Difference {
+                    path: "properties.query".into(),
+                    kind: Kind::Changed,
+                    expected: None,
+                    observed: None,
+                }],
+            ))
         } else {
             Ok(Audit::without_held(AuditState::InSync, Vec::new()))
         };
@@ -102,6 +115,7 @@ fn scripted() -> (Scripted, Sent) {
             sent: Arc::clone(&sent),
             missing: None,
             refused: None,
+            drifted: false,
         },
         sent,
     )
@@ -507,4 +521,72 @@ fn remove_expired_edits_the_rules_and_the_file_and_keeps_the_rest() {
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     let removed = data(&report, "removed").as_array().unwrap();
     assert_eq!(removed.len(), 2);
+}
+
+/// `opentide drift` at `now`, over a tenant whose query differs: per rule, the
+/// finding's notes and whether its query is expressible.
+fn drift_at(ws: &Path, now: &str) -> Vec<(String, Vec<String>, bool)> {
+    use opentide_cli::commands::drift;
+    let (mut platform, _) = scripted();
+    platform.drifted = true;
+    let mut registry = Registry::new();
+    registry.register(Box::new(platform)).unwrap();
+    let env = env();
+    let never = || false;
+    let repo = ws.to_string_lossy().into_owned();
+    let report = output_schema::checked(drift::run_with(
+        &drift::Args::default(),
+        &drift::Context {
+            repo: Some(&repo),
+            env: &env,
+            cwd: ws,
+            proxy: None,
+            version: "9.9.9",
+            interrupted: &never,
+            now: now.parse().unwrap(),
+        },
+        &registry,
+    ));
+    let mut found: Vec<(String, Vec<String>, bool)> = data(&report, "findings")
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| {
+            let notes = finding
+                .get("notes")
+                .and_then(Json::as_array)
+                .unwrap()
+                .iter()
+                .map(|note| note.as_str().unwrap().to_owned())
+                .collect();
+            let difference = &finding.get("differences").and_then(Json::as_array).unwrap()[0];
+            (
+                finding.get("name").and_then(Json::as_str).unwrap().into(),
+                notes,
+                difference.get("expressible").is_some_and(Json::is_true),
+            )
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn drift_notes_an_exclusion_that_expired_on_the_runs_date() {
+    let ws = workspace();
+    let (platform, _) = scripted();
+    hygiene(ws.path(), &rearm(), platform);
+    let found = |notes: &[&str]| {
+        let notes: Vec<String> = notes.iter().map(|note| (*note).to_owned()).collect();
+        vec![
+            ("One".to_owned(), notes, false),
+            ("Two".to_owned(), Vec::new(), false),
+        ]
+    };
+    // The last day of `scanner`, then the day after.
+    assert_eq!(drift_at(ws.path(), "2027-01-10T23:59:59Z"), found(&[]));
+    assert_eq!(
+        drift_at(ws.path(), "2027-01-11T00:00:00Z"),
+        found(&["exclusion_expired"])
+    );
 }

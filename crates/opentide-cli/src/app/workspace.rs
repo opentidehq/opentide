@@ -270,6 +270,7 @@ impl Run<'_> {
                 proxy: self.globals.proxy.as_deref(),
                 version: &self.host.version,
                 interrupted: &interrupted,
+                now: jiff::Timestamp::now(),
             },
         )
     }

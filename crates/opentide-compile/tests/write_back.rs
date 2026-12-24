@@ -2888,3 +2888,42 @@ fn a_splunk_macro_entry_without_an_app_is_in_the_tenants_app() {
         assert_eq!(codes(&write_back), ["no_entry"], "{key}");
     }
 }
+
+#[test]
+fn a_query_that_may_hold_a_compiled_exclusion_is_not_written_back() {
+    let file = format!(
+        "[[exclusions]]\nname = \"noise\"\nreason = \"r\"\nowner = \"soc\"\nexpires = 2001-01-01\n\
+         [exclusions.conditions]\nrules = [\"{DEFENDER_UUID}\"]\n\
+         [[exclusions.match.microsoft_defender]]\nfield = \"DeviceName\"\nis = \"a\"\n"
+    );
+    let record = format!(
+        "{{\"object_uuid\": \"{DEFENDER_UUID}\", \"platforms\": {{\"microsoft_defender\": \
+         {{\"prod\": [{{\"digest\": \"sha256:{}\", \"expires\": \"2001-01-01\", \
+         \"name\": \"gone\", \"source\": \"rule\"}}]}}}}, \"schema\": \"exclusions.state::1.0\"}}\n",
+        "0".repeat(64)
+    );
+    let record_path = format!("/ws/.opentide/states/exclusions/{DEFENDER_UUID}.json");
+    let held = r#"{"queryCondition":{"queryText":"DeviceProcessEvents | take 2"}}"#;
+    // An entry of the file, expired and so compiled no more; then an entry the
+    // rule no longer has, which only the record says the tenant was sent.
+    for extra in [
+        (
+            "/ws/.opentide/configurations/exclusions.toml",
+            file.as_str(),
+        ),
+        (record_path.as_str(), record.as_str()),
+    ] {
+        let (ws, _) = workspace_with(&[], &[extra]);
+        let mut finding = rule(
+            "microsoft_defender",
+            DEFENDER_UUID,
+            State::Drifted,
+            json(held),
+            &["queryCondition.queryText"],
+        );
+        "prod".clone_into(&mut finding.tenant);
+        let write_back = plan(&ws, &[finding], &options());
+        assert_eq!(codes(&write_back), ["compiled_from_parts"], "{}", extra.0);
+        assert!(write_back.files().is_empty(), "{}", extra.0);
+    }
+}

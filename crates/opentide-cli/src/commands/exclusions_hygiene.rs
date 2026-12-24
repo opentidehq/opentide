@@ -587,6 +587,7 @@ fn rearm(
             proxy: cx.proxy,
             version: cx.version,
             interrupted: cx.interrupted,
+            now: cx.now,
         },
         registry,
     )

@@ -1,0 +1,32 @@
+name: Encoded PowerShell
+metadata:
+  uuid: 00000000-0000-4000-8047-0000000000e1
+  schema: rule::1.0
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+description: A released rule the tenant still runs with an exclusion that has expired since.
+response:
+  alert_severity: High
+configurations:
+  sentinel:
+    status: PRODUCTION
+    query: |
+      SecurityEvent
+      | where EventID == 4688
+    scheduling:
+      frequency: PT1H
+      lookback: PT2H
+    alert:
+      title: Encoded PowerShell
+    grouping:
+      event: SingleAlert
+      alert:
+        enabled: false
+    exclusions:
+      - name: build-agents
+        reason: The build agents run encoded PowerShell on purpose.
+        owner: detection-engineering
+        expires: 2001-01-01
+        match: [{field: Computer, is: build-01}]

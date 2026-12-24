@@ -270,6 +270,7 @@ fn run_failing(ws: &Path, held: &[(&str, &str)], args: &Args, second_fails: Opti
             proxy: None,
             version: "9.9.9",
             interrupted: &never,
+            now: jiff::Timestamp::now(),
         },
         &registry,
     );
@@ -865,6 +866,7 @@ fn findings_of(ws: &Path, held: &[(&str, &str)]) -> Vec<opentide_cli::commands::
             proxy: None,
             version: "9.9.9",
             interrupted: &never,
+            now: jiff::Timestamp::now(),
         },
         &registry,
     )

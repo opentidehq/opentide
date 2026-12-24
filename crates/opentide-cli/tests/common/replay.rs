@@ -151,6 +151,7 @@ pub const FIXTURES: &[&str] = &[
     "deploy-tenants",
     "deploy-bodies",
     "deploy-bodies-bad-config",
+    "drift-exclusion",
     "drift-unbound",
     "drift-inflight",
     "drift-not-compiled",
@@ -264,6 +265,7 @@ pub fn fixture(name: &str, ws: &Path) {
         "defender-output" => copy_tree(&repo().join("tests/golden/fixtures/defender-output"), ws),
         "deploy-tenants" => copy_tree(&repo().join("tests/golden/fixtures/deploy-tenants"), ws),
         "deploy-bodies" => copy_tree(&repo().join("tests/golden/fixtures/deploy-bodies"), ws),
+        "drift-exclusion" => copy_tree(&repo().join("tests/golden/fixtures/drift-exclusion"), ws),
         "drift-unbound" => copy_tree(&repo().join("tests/golden/fixtures/drift-unbound"), ws),
         "drift-inflight" => copy_tree(&repo().join("tests/golden/fixtures/drift-inflight"), ws),
         // #3647: `backtest`'s workspace, and as a push and with a bad file.

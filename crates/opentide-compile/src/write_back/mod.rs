@@ -42,6 +42,7 @@ use std::path::{Path, PathBuf};
 use opentide_workspace::Workspace;
 
 use crate::Json;
+use opentide_schema::platforms::PlatformId;
 
 pub use gate::{Applied, ApplyError, GateOptions, Validated, Verdict, apply, apply_to_copy};
 
@@ -537,6 +538,13 @@ pub fn expressible(kind: Kind, platform: &str, path: &str) -> bool {
         // A field with a mapping refuses only for want of a value.
         Kind::SplunkSearchMacro => matches!(splunk::reverse(path, None), Err(("not_held", _))),
     }
+}
+
+/// Whether exclusions compile into the field of a `platform` rule at `path`.
+#[must_use]
+pub fn compiles_exclusions(platform: &str, path: &str) -> bool {
+    reverse::lookup(platform, path)
+        .is_some_and(|(field, _)| field.parts.iter().any(|part| *part == ["exclusions"]))
 }
 
 /// Plans the write-back of `findings` into the workspace `ws`.
@@ -1301,10 +1309,47 @@ impl Planner<'_> {
         context: (&Path, &Json, Option<&Json>),
         path: &str,
     ) {
-        match Self::field_intent(index, finding, context, path) {
+        let planned = match self.compiled_exclusion(finding, context.1, path) {
+            Some(refusal) => Err(refusal),
+            None => Self::field_intent(index, finding, context, path),
+        };
+        match planned {
             Ok(intent) => self.out.intents.push(intent),
             Err((code, reason)) => self.refuse(index, Some(path), code, reason),
         }
+    }
+
+    /// Why the held value of `path` is never written back when the tenant may
+    /// hold a compiled exclusion in it: the block's own entries are a part of
+    /// the field ([`reverse::Field::parts`]); this adds those of
+    /// `exclusions.toml` and of the record of what the tenant was sent.
+    fn compiled_exclusion(
+        &self,
+        finding: &Finding,
+        data: &Json,
+        path: &str,
+    ) -> Option<(&'static str, String)> {
+        let platform = PlatformId::parse(&finding.platform)?;
+        (compiles_exclusions(&finding.platform, path)
+            && crate::exclusions::may_be_held_compiled(
+                &self.ws.configuration().resolved.exclusions,
+                self.ws.fs().as_ref(),
+                self.ws.root(),
+                data,
+                finding.uuid.as_deref().unwrap_or_default(),
+                platform,
+                &finding.tenant,
+            ))
+        .then(|| {
+            (
+                "compiled_from_parts",
+                format!(
+                    "`{path}` may hold compiled exclusions (the rule, `exclusions.toml` or the \
+                     record of applied exclusions names one): writing it back would put them into \
+                     the rule, so it is fixed toward the tenant"
+                ),
+            )
+        })
     }
 
     /// The edit that writes the held value of `path` back, or why it cannot be.

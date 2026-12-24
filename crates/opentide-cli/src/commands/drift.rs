@@ -23,6 +23,7 @@ use std::path::Path;
 
 use indexmap::IndexMap;
 use opentide_compile::dry_run::{self, Request};
+use opentide_compile::exclusions as compiled_exclusions;
 use opentide_compile::{Owned, Rule, preview, write_back};
 use opentide_connectors::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, Auditor, Expect, Held, TenantContext,
@@ -31,7 +32,7 @@ use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::drift::Difference;
 use opentide_connectors::drift::policy::{Direction, Policy};
 use opentide_connectors::{Environment, Registry};
-use opentide_schema::platforms::PlatformKey;
+use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::state::shard::StateError;
 use opentide_workspace::{OsFs, Workspace};
@@ -124,6 +125,9 @@ pub struct Context<'a> {
     pub version: &'a str,
     /// Whether Ctrl-C was pressed.
     pub interrupted: &'a (dyn Fn() -> bool + Sync),
+    /// The run's time: its UTC date, read once here, is the one the expected
+    /// bodies compile their exclusions for.
+    pub now: jiff::Timestamp,
 }
 
 impl Context<'_> {
@@ -210,6 +214,9 @@ pub struct Finding {
     /// reads. It can hold a secret, so it is never part of a report
     /// ([`Held`] prints a placeholder and does not serialise).
     pub held: Option<Held>,
+    /// The tenant's query may hold compiled exclusions, so no field they
+    /// compile into is written back toward the repository.
+    pub compiled_exclusions: bool,
 }
 
 impl Finding {
@@ -250,8 +257,10 @@ impl Finding {
     /// repository for this finding's kind and platform (a difference's
     /// `expressible`).
     pub fn expressible(&self, path: &str) -> bool {
-        write_back::Kind::parse(self.expected.kind)
-            .is_some_and(|kind| write_back::expressible(kind, &self.expected.platform, path))
+        !(self.compiled_exclusions
+            && write_back::compiles_exclusions(&self.expected.platform, path))
+            && write_back::Kind::parse(self.expected.kind)
+                .is_some_and(|kind| write_back::expressible(kind, &self.expected.platform, path))
     }
 
     /// The finding as the document holds it.
@@ -736,7 +745,7 @@ pub fn compare(
         Err(refused) => return Err(Box::new(not_a_comparison(*refused))),
     };
     let policy = load_policy(&workspace)?;
-    let owned = owned_of(&workspace)?;
+    let owned = owned_of(&workspace)?.with_today(compiled_exclusions::day(cx.now));
     let platforms = distinct(&args.platforms);
     check_tenants(args, &owned, registry)?;
     // No `cwd`: the plan reads it to resolve a selection's relative `--file`
@@ -781,7 +790,7 @@ pub fn compare(
         request: &request,
         scope: &changed,
         is_set: &is_set,
-        now: jiff::Timestamp::now(),
+        now: cx.now,
         max_age: max_age(args, &policy),
     };
     let shards = read_shards(args, &plan, &expected, registry, &versions);
@@ -835,6 +844,7 @@ pub fn compare(
         }
         findings.extend(kinds::audit(&others, &owned, cx, registry));
     }
+    note_exclusions(&mut findings, &workspace, &owned, &mut warnings);
     crate::app::release(workspace);
     warnings.extend(shards.warnings);
     Ok(Comparison {
@@ -842,6 +852,75 @@ pub fn compare(
         warnings,
         policy,
     })
+}
+
+/// What exclusions say of each rule's finding (drift, "The expectation"):
+/// whether the tenant's query may hold compiled ones, and the note
+/// `exclusion_expired` on a drifted rule whose record holds an entry that no
+/// longer applies on the run's date.
+fn note_exclusions(
+    findings: &mut [Finding],
+    workspace: &Workspace,
+    owned: &Owned,
+    warnings: &mut Vec<String>,
+) {
+    use compiled_exclusions::hygiene;
+    let index = workspace.index();
+    let cx = owned.context(index);
+    for finding in findings.iter_mut().filter(|f| f.expected.kind == RULE) {
+        let (platform, tenant) = (&finding.expected.platform, &finding.expected.tenant);
+        let Some(id) = PlatformId::parse(platform).filter(|id| compiled_exclusions::compiles(*id))
+        else {
+            continue;
+        };
+        let Some((object, root)) = index
+            .get("rule", &finding.expected.uuid)
+            .and_then(|object| Some((object, object.root()?)))
+        else {
+            continue;
+        };
+        finding.compiled_exclusions = compiled_exclusions::may_be_held_compiled(
+            &owned.config.exclusions,
+            workspace.fs().as_ref(),
+            workspace.root(),
+            &Json::from_node(root),
+            &finding.expected.uuid,
+            id,
+            tenant,
+        );
+        if finding.state != "drifted" {
+            continue;
+        }
+        let recorded = match compiled_exclusions::recorded(
+            workspace.fs().as_ref(),
+            workspace.root(),
+            &finding.expected.uuid,
+            platform,
+            tenant,
+        ) {
+            Ok(recorded) => recorded,
+            Err(error) => {
+                warnings.push(format!(
+                    "{}: its record of applied exclusions does not read: {error}",
+                    finding.expected.name
+                ));
+                continue;
+            }
+        };
+        let rule = Rule::new(root, Some(object.path.to_string_lossy().into_owned()));
+        // A block that does not compile has no drifted finding.
+        let Ok(now) = compiled_exclusions::compiled_block(&cx, &rule, id, tenant) else {
+            continue;
+        };
+        let gone = hygiene::differences(&recorded, &hygiene::applied(now), owned.today)
+            .iter()
+            .any(|(_, change)| {
+                matches!(change, hygiene::Change::Expired | hygiene::Change::Removed)
+            });
+        if gone {
+            finding.info.push(opentide_core::codes::EXCLUSION_EXPIRED);
+        }
+    }
 }
 
 /// A rule only a shard holds (a new rule of an open pull request) has the
@@ -1389,6 +1468,7 @@ pub(crate) fn unsupported(rule: &Expected) -> Finding {
         inflight: None,
         held: None,
         reason: None,
+        compiled_exclusions: false,
     }
 }
 
@@ -1418,6 +1498,7 @@ pub(crate) fn unchecked(rules: &[&Expected], state: &'static str, reason: &str) 
             inflight: None,
             held: None,
             reason: Some(reason.to_owned()),
+            compiled_exclusions: false,
         })
         .collect()
 }
@@ -1570,6 +1651,7 @@ pub(crate) fn read_tenant(opened: &Opened, reads: &Reads<'_>, rules: &[&Expected
                 inflight: None,
                 held: None,
                 reason: None,
+                compiled_exclusions: false,
             });
             continue;
         };
@@ -1594,6 +1676,7 @@ pub(crate) fn read_tenant(opened: &Opened, reads: &Reads<'_>, rules: &[&Expected
                 inflight: None,
                 held: None,
                 reason: Some(reason.clone()),
+                compiled_exclusions: false,
             });
             continue;
         }
@@ -1649,6 +1732,7 @@ fn read_rule(
         inflight: None,
         held,
         reason: None,
+        compiled_exclusions: false,
     };
     // A tenant that compared something and rejected the committed object
     // (`drifted`, `missing` or `lingering`) may hold the pull request's
@@ -1751,6 +1835,7 @@ fn unread(
         inflight: None,
         held: None,
         reason: Some(reason.clone()),
+        compiled_exclusions: false,
     };
     (finding, stop.then_some(reason))
 }
@@ -2255,6 +2340,7 @@ mod finding_tests {
             info: Vec::new(),
             inflight: None,
             held: None,
+            compiled_exclusions: false,
         }
     }
 

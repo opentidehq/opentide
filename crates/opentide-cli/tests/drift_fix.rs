@@ -1019,6 +1019,7 @@ fn drift_reports_each_difference_under_the_policy() {
             proxy: None,
             version: "9.9.9",
             interrupted: &never,
+            now: jiff::Timestamp::now(),
         },
         &registry(platform),
     );
@@ -1097,6 +1098,7 @@ fn tenant_finding(
         info: Vec::new(),
         inflight: None,
         held: held.map(Held::new),
+        compiled_exclusions: false,
     }
 }
 

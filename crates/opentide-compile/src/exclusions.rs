@@ -5,11 +5,15 @@
 //!
 //! Verus: out of scope (rule 3): lays out a plan's rows and picks a run's entries by name
 
+use std::path::Path;
+
 use opentide_core::codes;
 use opentide_schema::configuration::exclusions::WorkspaceExclusions;
 use opentide_schema::objects::platform::Exclusion;
 use opentide_schema::objects::platform::exclusion;
 use opentide_schema::platforms::PlatformId;
+use opentide_workspace::FileSystem;
+use opentide_workspace::state::exclusions::{self as state, Applied, Record};
 
 pub use opentide_workspace::exclusions::{
     FileEntry, Finding, RULE_SOURCE, Status, WORKSPACE_SOURCE, applies, compile, compile_with,
@@ -263,6 +267,53 @@ fn block_written(rule: &crate::rule::Rule, platform: PlatformId) -> Option<&Json
     rule.block(platform.as_str())
         .and_then(|block| block.get("exclusions"))
         .filter(|written| !written.is_null())
+}
+
+/// What the record of applied exclusions holds of the rule `uuid` on `tenant`
+/// of `platform`, under the workspace `root`: nothing when there is no record.
+///
+/// # Errors
+///
+/// The record is there and does not read.
+pub fn recorded(
+    fs: &dyn FileSystem,
+    root: &Path,
+    uuid: &str,
+    platform: &str,
+    tenant: &str,
+) -> Result<Vec<Applied>, String> {
+    match fs.read(&state::path(root, uuid)) {
+        Ok(bytes) => {
+            Record::parse(&bytes, uuid).map(|record| record.get(platform, tenant).to_vec())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Whether the query `tenant` holds for `rule` may hold a compiled exclusion,
+/// so that it must not be written back into the rule (drift, "The
+/// expectation"): the rule's block or an entry of `file` that targets it has
+/// one, in force or not, or the record under `root` says the tenant was sent
+/// one. A file or a record that does not read may hold one.
+pub fn may_be_held_compiled(
+    file: &WorkspaceExclusions,
+    fs: &dyn FileSystem,
+    root: &Path,
+    rule: &Json,
+    uuid: &str,
+    platform: PlatformId,
+    tenant: &str,
+) -> bool {
+    written(rule, platform).is_some()
+        || !targeting(
+            file,
+            uuid,
+            block_of(rule, platform.as_str()),
+            platform.as_str(),
+        )
+        .is_ok_and(|entries| entries.is_empty())
+        || !recorded(fs, root, uuid, platform.as_str(), tenant).is_ok_and(|held| held.is_empty())
 }
 
 /// The text of an entry that its digest covers. `serde_json`'s map holds its
