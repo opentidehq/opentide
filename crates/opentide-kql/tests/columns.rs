@@ -11,7 +11,7 @@
     reason = "test helpers outside #[test] functions: a panic fails the test"
 )]
 
-use opentide_core::{Position, Severity, codes};
+use opentide_core::{CompletionKind, Position, Severity, codes};
 use opentide_kql::schema::Known;
 use opentide_kql::{Dialect, analyze, columns, completions, hover, signature_help};
 
@@ -882,7 +882,7 @@ fn offered(marked: &str) -> Vec<(String, String)> {
     let src = marked.replacen('^', "", 1);
     completions(&src, at, Dialect::Sentinel)
         .into_iter()
-        .filter(|i| i.kind == "column")
+        .filter(|i| i.kind == CompletionKind::Column)
         .map(|i| (i.label, i.detail.unwrap_or_default()))
         .collect()
 }
