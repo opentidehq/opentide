@@ -14,6 +14,10 @@ use vstd::prelude::*;
 #[verus_verify]
 const BOUNDED_MAX: usize = 48;
 
+/// The cells of a row of its table: one for each length up to the longest.
+#[verus_verify]
+const CELLS: usize = BOUNDED_MAX + 1;
+
 /// Whether `one` and `other` are within `limit` edits of each other, the optimal string alignment
 /// distance over characters (`strsim::osa_distance(one, other) <= limit`).
 ///
@@ -83,7 +87,7 @@ pub(crate) fn within(one: &str, other: &str, limit: usize) -> bool {
         }
         return left.len() == 2 && right.len() == 2 && left[0] == right[1] && left[1] == right[0];
     }
-    if left.len() > BOUNDED_MAX || right.len() > BOUNDED_MAX {
+    if left.len() >= CELLS || right.len() >= CELLS {
         return osa_distance(one, other) <= limit;
     }
     bounded_osa(left, right, limit)
@@ -121,8 +125,8 @@ fn bounded_osa(left: &[u8], right: &[u8], limit: usize) -> bool {
         reason = "`bound` is at most `BOUNDED_MAX`"
     )]
     let over = (bound + 1) as u8;
-    let mut two_back = [over; BOUNDED_MAX + 1];
-    let mut one_back = [over; BOUNDED_MAX + 1];
+    let mut two_back = [over; CELLS];
+    let mut one_back = [over; CELLS];
     let mut col = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -155,7 +159,7 @@ fn bounded_osa(left: &[u8], right: &[u8], limit: usize) -> bool {
         decreases rows + 1 - row,
     ))]
     while row <= rows {
-        let mut current = [over; BOUNDED_MAX + 1];
+        let mut current = [over; CELLS];
         current[0] = cap(row, over);
         let mut smallest = current[0];
         let first = if row > bound { row - bound } else { 1 };
