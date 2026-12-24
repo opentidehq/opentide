@@ -109,7 +109,7 @@ pub(crate) fn visits() -> usize {
 
 #[expect(
     clippy::too_many_lines,
-    reason = "kept whole while #1612 moves the Falco checks onto the tree; split there"
+    reason = "Falco's checks of one condition in its order: a refusal returns the findings before it"
 )]
 fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<Diagnostic> {
     let mut out = Vec::new();
@@ -663,7 +663,7 @@ const OUTPUT_PLACEHOLDERS: &[&str] = &["container.info"];
 )]
 #[expect(
     clippy::too_many_lines,
-    reason = "kept whole while #1612 moves the Falco checks onto the tree; split there"
+    reason = "one scan of the output: each `%` token is compiled, reported and highlighted before the next"
 )]
 pub(crate) fn analyze_output_lines(text: &str, ctx: &Context) -> AnalyzeResult {
     let spec = HighlightSpec::shared().expect("highlight spec");

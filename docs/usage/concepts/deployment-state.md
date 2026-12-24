@@ -40,8 +40,9 @@ last line of the saved search's description, `opentide rule <uuid>`, names the
 rule. After writing or retiring a rule, a deploy deletes the other saved
 searches of the tenant's app that end with that line, which an earlier name of
 the rule left ([Splunk's renamed rules](../../cli/deploy.md#splunks-renamed-rules)).
-A saved search deployed by 0.28.1 or earlier has no such line until it is
-deployed again: delete it in Splunk if the rule was renamed before then.
+A saved search without that line is a person's: a deploy never replaces or
+deletes it. One deployed by 0.28.1 or earlier has no such line: add it in
+Splunk, or delete the saved search and deploy again.
 
 ```json
 {

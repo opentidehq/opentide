@@ -97,9 +97,11 @@ pub(super) enum WarningLine {
     ElasticChecks,
     /// The message as `detail`, no rule.
     Detail,
-    /// The message as `name` (the saved search Splunk deleted).
+    /// The message as `name` (the saved search Splunk deleted); a warning
+    /// that raises the run's reads as [`WarningLine::Rule`].
     Name,
-    /// The message as `report` (Carbon Black Cloud's).
+    /// The message as `report` (Carbon Black Cloud's); a warning that raises
+    /// the run's reads as [`WarningLine::Rule`].
     Report,
     /// Not logged here (the request's own warnings were).
     Silent,
@@ -563,7 +565,14 @@ impl Sender<'_, '_> {
                 continue;
             }
             let detail = message.as_str();
-            match rendering.warning {
+            // A line that is only a name (a saved search's, a report's) says
+            // what was done. A warning that raises the run's is a sentence
+            // that needs its rule and tenant (#4653).
+            let line = match rendering.warning {
+                WarningLine::Name | WarningLine::Report if warning.raised => WarningLine::Rule,
+                line => line,
+            };
+            match line {
                 WarningLine::Silent => {}
                 WarningLine::ElasticChecks => {
                     if code == opentide_connectors::elastic::CHECK_WARNING {

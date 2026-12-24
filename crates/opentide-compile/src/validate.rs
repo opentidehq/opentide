@@ -17,6 +17,7 @@ use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::Workspace;
 use opentide_workspace::validate::backtest::BacktestFinding;
 use opentide_workspace::validate::{CompileCheck, CompileFailure, CompileRule};
+use rayon::prelude::*;
 
 use crate::harfanglab;
 use crate::json::Json;
@@ -60,7 +61,7 @@ impl CompileCheck for Compilers {
         // Two HarfangLab rules of one YARA name refuse together (#3267): a
         // finding only a pass over all of the rules gives.
         let compiled: Vec<Rule> = rules
-            .iter()
+            .par_iter()
             .map(|rule| Rule::new(rule.root, Some(rule.path.to_string_lossy().into_owned())))
             .collect();
         let mut clashes = if enabled.contains(harfanglab::PLATFORM) {
@@ -73,19 +74,19 @@ impl CompileCheck for Compilers {
         } else {
             HashMap::new()
         };
-        rules
-            .iter()
-            .zip(&compiled)
-            .map(|(rule, compiled)| {
-                let mut found = failures(&cx, rule, enabled);
-                if let Some(error) = clashes.remove(&compiled.uuid) {
-                    found.push(failure(harfanglab::PLATFORM, error));
-                    // By identifier, as the findings are reported.
-                    found.sort_by(|a, b| a.platform.cmp(&b.platform));
-                }
-                found
-            })
-            .collect()
+        // On every core, as `validate`'s other checks of an object are.
+        let mut found: Vec<Vec<CompileFailure>> = compiled
+            .par_iter()
+            .map(|rule| failures(&cx, rule, enabled))
+            .collect();
+        for (rule, found) in compiled.iter().zip(&mut found) {
+            if let Some(error) = clashes.remove(&rule.uuid) {
+                found.push(failure(harfanglab::PLATFORM, error));
+                // By identifier, as the findings are reported.
+                found.sort_by(|a, b| a.platform.cmp(&b.platform));
+            }
+        }
+        found
     }
 
     fn reference_date(&self, ws: &Workspace) -> Option<jiff::civil::Date> {
@@ -134,12 +135,7 @@ fn failure(platform: &str, error: CompileError) -> CompileFailure {
 }
 
 /// The failures of one rule, by platform name.
-pub fn failures(
-    cx: &Context<'_>,
-    rule: &CompileRule<'_>,
-    enabled: &BTreeSet<String>,
-) -> Vec<CompileFailure> {
-    let compiled = Rule::new(rule.root, Some(rule.path.to_string_lossy().into_owned()));
+fn failures(cx: &Context<'_>, rule: &Rule, enabled: &BTreeSet<String>) -> Vec<CompileFailure> {
     let mut platforms: Vec<PlatformId> = preview::offline()
         .into_iter()
         .filter(|platform| enabled.contains(platform.as_str()))
@@ -148,13 +144,13 @@ pub fn failures(
     platforms.sort_unstable_by_key(|platform| platform.as_str());
     let mut found = Vec::new();
     for platform in platforms {
-        if !deploys(cx, compiled.block(platform.as_str())) {
+        if !deploys(cx, rule.block(platform.as_str())) {
             continue;
         }
-        if let Some(Err(error)) = preview::compile_offline(cx, platform, &compiled) {
+        if let Some(Err(error)) = preview::compile_offline(cx, platform, rule) {
             found.push(failure(platform.as_str(), error));
         } else if platform == PlatformId::Sysdig {
-            found.extend(sysdig_policies(cx, &compiled));
+            found.extend(sysdig_policies(cx, rule));
         }
     }
     found

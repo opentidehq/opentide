@@ -299,6 +299,12 @@ fn the_rule_marker_is_the_last_line() {
         Some(UUID)
     );
     assert_eq!(splunk::marked_rule("opentide rule "), None);
+    // A person's own words after it are not a rule's UUID (#4653).
+    assert_eq!(splunk::marked_rule("opentide rule tuning copy"), None);
+    assert_eq!(
+        splunk::marked_rule(&format!("opentide rule {UUID} (copy)")),
+        None
+    );
     assert_eq!(splunk::marked_rule(" \n"), None);
 }
 

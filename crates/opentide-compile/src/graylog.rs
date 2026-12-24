@@ -1240,9 +1240,6 @@ pub fn default_streams(own: Vec<String>, setup: Option<&Json>) -> Vec<String> {
     setup_list(setup.and_then(|setup| setup.get("streams")))
 }
 
-/// The code of an alias a tenant does not define.
-pub const ALIAS_UNKNOWN: &str = CompileCode::GraylogAliasUnknown.as_str();
-
 /// What to do about an unknown alias.
 pub const ALIAS_HINT: &str = "add the alias to the tenant's stream_ids or notification_ids table, \
                               or change the block's streams or notifications";

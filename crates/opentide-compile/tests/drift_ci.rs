@@ -13,6 +13,9 @@
     reason = "a test helper: a broken case is a failure"
 )]
 
+#[path = "../../testdata/git.rs"]
+mod git;
+
 use indexmap::IndexMap;
 use opentide_compile::Json;
 use opentide_compile::ci::{
@@ -1076,18 +1079,12 @@ impl FixWorkspace {
         self.dir.path().join("work")
     }
 
+    /// `git <args>` in `at`: its stdout to the last newline, as a file's text
+    /// is compared.
     fn git(&self, args: &[&str], at: &std::path::Path) -> String {
-        let output = std::process::Command::new("git")
-            .args(args)
-            .current_dir(at)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8_lossy(&output.stdout).into_owned()
+        let output = git::git_output(at, args, None);
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
     }
 
     /// Runs `script` with `shell -e` in the clone: its exit code, the calls
@@ -1098,7 +1095,7 @@ impl FixWorkspace {
         let work = self.work();
         std::fs::create_dir_all(work.join("opentide-reports")).unwrap();
         let mut command = std::process::Command::new(shell);
-        command
+        git::command(&mut command)
             .current_dir(&work)
             .env(
                 "PATH",

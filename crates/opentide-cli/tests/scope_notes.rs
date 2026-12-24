@@ -11,27 +11,14 @@
     reason = "test helpers: every workspace here is written to a fresh folder"
 )]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
+use cli::Cli;
+use isolate::git;
 
-use opentide_cli::env::Env;
-use opentide_cli::logging::Sink;
-use opentide_cli::{Host, run};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
 
 struct Ran {
     exit_code: i32,
@@ -64,17 +51,6 @@ fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
-}
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = isolate::command(&mut std::process::Command::new("git"))
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "git {args:?}");
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
 /// A repository on disk, removed when dropped.
@@ -124,32 +100,11 @@ fn repository() -> Repo {
 }
 
 fn opentide(ws: &Path, args: &[&str], env: &[(&str, String)]) -> Ran {
-    let words: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-    let mut pairs: Vec<(String, String)> = vec![(
-        "GIT_CEILING_DIRECTORIES".into(),
-        ws.parent().unwrap().to_string_lossy().into_owned(),
-    )];
-    pairs.extend(env.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
-    let env = Env::from_pairs(pairs);
-    let stderr = Buffer::default();
-    let sink: Sink = Arc::new(Mutex::new(stderr.clone()));
-    let host = Host {
-        version: "1.0.0".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: sink,
-        cwd: Some(ws.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let mut out = Vec::new();
-    let mut err = stderr.clone();
-    let exit_code = run(&words, &env, &host, &mut out, &mut err);
-    let stderr = String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap();
+    let ran = Cli::at(ws).envs(env).run(args);
     Ran {
-        exit_code,
-        stdout: String::from_utf8(out).unwrap(),
-        stderr,
+        exit_code: ran.code,
+        stdout: ran.stdout,
+        stderr: ran.stderr,
     }
 }
 

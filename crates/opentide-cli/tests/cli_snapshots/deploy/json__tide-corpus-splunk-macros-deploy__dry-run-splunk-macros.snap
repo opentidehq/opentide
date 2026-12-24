@@ -66,6 +66,7 @@ exit: 0
         "api_request": [
           {
             "body": {
+              "description": "Simulated Splunk rule for CLI E2E corpus.\n\nopentide rule 00000000-0000-4000-8003-000000000003",
               "name": "Splunk SPL Rule",
               "search": "index=main | head 1"
             },
@@ -96,6 +97,7 @@ exit: 0
           "prod": [
             {
               "body": {
+                "description": "Simulated Splunk rule for CLI E2E corpus.\n\nopentide rule 00000000-0000-4000-8003-000000000003",
                 "name": "Splunk SPL Rule",
                 "search": "index=main | head 1"
               },

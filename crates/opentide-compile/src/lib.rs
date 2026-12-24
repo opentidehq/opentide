@@ -32,6 +32,7 @@
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
 pub mod attack;
 pub mod backend;

@@ -55,6 +55,7 @@ exit: 0
         "api_request": [
           {
             "body": {
+              "description": "A rule the splunk stand-in tenant receives in a deploy that sends.\n\nopentide rule 00000000-0000-4000-8047-000000000041",
               "name": "Splunk create rule",
               "search": "index=main EventCode=4688\n| search NOT ((dest=\"scanner.lab\") OR (src_ip=\"10.20.0.0/24\" AND user=\"svc_*\"))"
             },
@@ -85,6 +86,7 @@ exit: 0
           "lab": [
             {
               "body": {
+                "description": "A rule the splunk stand-in tenant receives in a deploy that sends.\n\nopentide rule 00000000-0000-4000-8047-000000000041",
                 "name": "Splunk create rule",
                 "search": "index=main EventCode=4688\n| search NOT ((dest=\"scanner.lab\") OR (src_ip=\"10.20.0.0/24\" AND user=\"svc_*\"))"
               },

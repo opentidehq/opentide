@@ -11,6 +11,10 @@
     reason = "a test helper: a broken case is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+use isolate::{git, git_output};
+
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -161,22 +165,6 @@ fn job(first: Output, publish: Output) -> Output {
     output.stdout = [first.stdout, publish.stdout].concat();
     output.stderr = [first.stderr, publish.stderr].concat();
     output
-}
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let done = Command::new("git")
-        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .output()
-        .unwrap();
-    assert!(done.status.success(), "{args:?}: {done:?}");
-    String::from_utf8(done.stdout).unwrap().trim().to_owned()
 }
 
 fn put(root: &Path, path: &str, text: &str) {
@@ -518,11 +506,7 @@ impl Scene {
 
     /// *path* on `origin`'s default branch, `None` when it holds none.
     fn main(&self, path: &str) -> Option<String> {
-        let done = Command::new("git")
-            .args(["show", &format!("main:{path}")])
-            .current_dir(&self.origin)
-            .output()
-            .unwrap();
+        let done = git_output(&self.origin, &["show", &format!("main:{path}")], None);
         done.status
             .success()
             .then(|| String::from_utf8(done.stdout).unwrap())

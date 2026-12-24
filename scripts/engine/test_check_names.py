@@ -107,6 +107,16 @@ class LineageGuardTest(unittest.TestCase):
                 self.write("crates/a/src/lib.rs", f"{phrase}\n")
                 self.assertEqual(self.run_check().returncode, 1)
 
+    def test_a_guides_relative_link_is_read_from_the_root(self) -> None:
+        self.write("crates/a/AGENTS.md", "The [plan](../../scripts/ci/plan.py).\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("crates/a/AGENTS.md:1:../../scripts/ci/plan.py", result.stdout)
+        self.write("scripts/ci/plan.py", "")
+        subprocess.run(["git", "-C", str(self.root), "add", "scripts/ci/plan.py"], check=True)
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_true_statements_about_python_pass(self) -> None:
         self.write(
             "crates/a/src/python.rs",
@@ -127,11 +137,15 @@ class LineageGuardTest(unittest.TestCase):
         self.assertIn("xtask/src/vocab.rs:1:", result.stdout)
 
     def test_xtask_live_python_baseline_is_not_scanned(self) -> None:
-        # The benchmarks and the fault corpus run a pinned Python CLI release.
-        for path in ("xtask/src/bench/mod.rs", "xtask/src/corpus/cli.rs"):
-            self.write(path, "/// The baseline: the Python CLI at the frozen tag.\n")
+        # The benchmarks hold the recorded medians of a pinned Python CLI release.
+        phrase = "/// The baseline: the Python CLI at the frozen tag.\n"
+        self.write("xtask/src/bench/mod.rs", phrase)
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.write("xtask/src/corpus/cli.rs", phrase)
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("xtask/src/corpus/cli.rs:1:", result.stdout)
 
     def test_a_word_ending_in_ported_passes(self) -> None:
         self.write(

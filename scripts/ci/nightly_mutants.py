@@ -1,20 +1,22 @@
-"""Mutation testing of each night's new code (nightly.yml's `mutants` jobs).
+"""Mutation testing of each night's new code (mutants.yml).
 
-The nightly runs cargo-mutants on the Rust lines that changed since the last
+The workflow runs cargo-mutants on the Rust lines that changed since the last
 night it tested, never on the whole workspace, and files an issue for each
 survivor nobody has reported yet. Nothing here runs on a pull request.
 
     plan    The base (the commit the last night tested, from its `mutants-state`
             artifact; without one, the last commit a day before the head), the
-            diff base..head of the `.rs` files (a file whose mutants an earlier
-            night's time box did not reach, from that night's base, for up to
-            CARRY_DAYS), its mutants (`cargo mutants --list`) and the shards to
-            split them into, by each package's measured cost per mutant (the
-            last night's `costs`, else SEED_SECONDS): a package that needs more
-            than one shard's time gets shards of its own (`--package P --shard
-            k/n`), the others share shards. Writes the diff, `bases.json`,
-            `shards.json` and `costs.json` to --out and its outputs to
-            GITHUB_OUTPUT. A state it cannot read fails it.
+            diff base..head of the `.rs` files (a file an earlier night did not
+            finish, from that night's base), and its mutants (`cargo mutants
+            --list`). The night takes the whole files that fit its shards, those
+            that waited for days first (in half of them), then tonight's, and
+            leaves the others to the next. The shards are cut by each package's
+            measured cost per mutant (the last night's `costs`, else
+            SEED_SECONDS): a package that needs more than one shard's time gets
+            shards of its own (`--package P --shard k/n`), the others share
+            shards. Writes the diff, `bases.json`, `planned.json`,
+            `deferred.json`, `shards.json` and `costs.json` to --out and its
+            outputs to GITHUB_OUTPUT. A state it cannot read fails it.
     shard-args
             One shard's arguments for cargo-mutants (`--package`, `--shard`),
             one a line, from the plan's `shards.json`.
@@ -31,9 +33,10 @@ survivor nobody has reported yet. Nothing here runs on a pull request.
             per survivor: its file, function and description, not its line),
             groups the rest by the pull request that wrote their line (git
             blame) and files one issue per group (`--file-issues`). Writes
-            `state.json`, the next night's base, the files to carry and each
+            `state.json`, the next night's base, the files to carry (those with a
+            planned mutant no shard tested, and the plan's deferred ones) and each
             package's cost per mutant (the plan's, updated with the night's
-            measurements), when every shard reported.
+            measurements), unless no shard reported.
 
 The spec-gap night (`plan --kind spec`, `report --kind spec`, #4122) is the same
 machinery on the other side of that line: cargo-mutants on the proved functions only,
@@ -43,8 +46,8 @@ package's tests is a spec gap: the contract says too little about the code. It h
 own base (`spec-gaps-state`), shards and report, and files issues labelled `mutants`
 titled "Spec gap", with their own hidden marker.
 
-Survivors never fail the nightly: only an error of this script or of a shard
-does, and the nightly's report then files it as any other failure.
+Survivors never fail the workflow: only an error of this script or of a shard
+does.
 
 Environment: ``GITHUB_REPOSITORY``, ``GH_TOKEN`` for the gh command line,
 ``BASE_BRANCH`` (default ``development``), ``GITHUB_SERVER_URL``,
@@ -56,6 +59,7 @@ The standard library only.
 from __future__ import annotations
 
 import argparse
+import bisect
 import hashlib
 import json
 import math
@@ -64,21 +68,29 @@ import re
 import subprocess
 import sys
 import tomllib
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 #: The artifact the report leaves for the next night: the commit it tested, and
-#: the files whose mutants the time box did not reach, with the base they were
-#: diffed from (they are diffed from it again).
+#: the files it did not finish, with the base they were diffed from (they are
+#: diffed from it again).
 STATE_ARTIFACT = "mutants-state"  # TESTS.state_artifact
 STATE_FILE = "state.json"
 STATE_SCHEMA = 2
 #: The plan's record of the base each carried file was diffed from.
 BASES_FILE = "bases.json"
-#: How long a file's unreached mutants are carried over before they are dropped.
-CARRY_DAYS = 7
+#: The plan's mutants, their names by file, and the files it left to the next night, each with
+#: its base.
+PLANNED_FILE = "planned.json"
+DEFERRED_FILE = "deferred.json"
+#: The days after which a carried file goes before the night's own, in half its shards: the
+#: largest never fit behind them.
+FIRST_DAYS = 4
+#: The days after which it is late: it takes the room the others leave, and one issue names it.
+LATE_DAYS = 7
 #: The label of every issue this files; its hidden keys are the ones already reported.
 LABEL = "mutants"
 
@@ -96,6 +108,8 @@ class Kind:
     shard_prefix: str
     #: The hidden marker of its issues: `<!-- NAME: key key -->`.
     marker: str
+    #: The title of its one issue on late files, by which the next night finds it.
+    late_title: str
 
     @property
     def pattern(self) -> re.Pattern[str]:
@@ -104,11 +118,13 @@ class Kind:
 
 
 #: The tests' night: the unproved code, killed by the package's tests.
-TESTS = Kind("tests", "mutants-state", "mutants-shard", "mutants-keys")
+TESTS = Kind("tests", "mutants-state", "mutants-shard", "mutants-keys",
+             "Mutation testing: files no night has finished")  # fmt: skip
 #: The spec-gap night: the proved code, killed by the proof or by the tests.
-SPEC = Kind("spec", "spec-gaps-state", "spec-shard", "spec-gap-keys")
+SPEC = Kind("spec", "spec-gaps-state", "spec-shard", "spec-gap-keys",
+            "Spec gaps: files no night has finished")  # fmt: skip
 KINDS = {kind.name: kind for kind in (TESTS, SPEC)}
-#: The time a shard's mutants are planned to take, in seconds: nightly.yml's
+#: The time a shard's mutants are planned to take, in seconds: mutants.yml's
 #: 100-minute box (MUTANTS_MINUTES), less 15 minutes for the build and the
 #: baseline (an `opentide-cli` shard's took 10), less 15% for the estimate's error.
 BOX_MINUTES = 100
@@ -125,7 +141,7 @@ SEED_SECONDS: dict[str, float] = {
     "opentide-kql": 23.8, "opentide-kuery": 2.2, "opentide-lsp": 38.0,
     "opentide-lucene": 51.1, "opentide-parse": 9.3, "opentide-schema": 33.9,
     "opentide-spl": 27.9, "opentide-workspace": 20.9, "opentide-yara": 5.1,
-    "opentide-yaral": 7.8, "xtask": 37.7,
+    "opentide-yaral": 7.8,
 }  # fmt: skip
 #: The cost of a package nothing has measured: above most packages' (a guess too
 #: high only costs a shard; one too low loses mutants to the box).
@@ -140,12 +156,14 @@ SEED_WEIGHT = 20
 #: The plan's shards and the costs it used, for the shards and the report.
 SHARDS_FILE = "shards.json"
 COSTS_FILE = "costs.json"
-#: The most shards a night runs (nightly.yml's matrix runs 12 at once).
+#: The most shards a kind runs in a night, all at once.
 MAX_SHARDS = 16
 #: How far back the base goes without a state: one night.
 FALLBACK_HOURS = 24
 #: The most issues a night files; the other groups go into one more issue.
 MAX_ISSUES = 10
+#: The most late files the issue on them lists.
+LATE_ROWS = 200
 #: More new survivors than this in one night is a sign of a broken run (a test
 #: suite that stopped running, a build without tests): one issue says so.
 MAX_NEW = 300
@@ -284,6 +302,14 @@ def read_shard(folder: Path, index: int) -> Shard:
     flaky = flaky_path.read_text(encoding="utf-8").split("\n") if flaky_path.is_file() else []
     return Shard(index, listed, outcomes, int(text) if text.isdigit() else None, seconds, baseline,
                  [name.strip() for name in flaky if name.strip()])  # fmt: skip
+
+
+def read_shards(root: Path, prefix: str, count: int) -> list[Shard]:
+    """The shards' artifacts under `root`, each in its folder `<prefix>-<index>`, or in `root`
+    itself when it is the only one (download-artifact puts a single match there)."""
+    if count == 1 and not (root / f"{prefix}-0").is_dir():
+        return [read_shard(root, 0)]
+    return [read_shard(root / f"{prefix}-{index}", index) for index in range(count)]
 
 
 def read_durations(path: Path) -> tuple[dict[str, float], float]:
@@ -666,42 +692,66 @@ def choose_base(
     return (before or None), f"{reason}: the last commit {hours} h before the head"
 
 
-def carried_files(
-    pending: Mapping[str, str], head: str, git: Run, days: int = CARRY_DAYS
-) -> tuple[dict[str, str], list[str]]:
-    """The carried files still due, each with its base, and those dropped.
+def days_since(bases: Iterable[str], head: str, git: Run) -> dict[str, float]:
+    """How many days before the head each base was committed."""
+    stamps = {
+        commit: int(git("git", "show", "-s", "--format=%ct", commit).strip())
+        for commit in {head, *bases}
+    }
+    return {base: (stamps[head] - stamps[base]) / 86400 for base in bases}
 
-    A file is dropped when its base is no longer behind the head, is more than
-    `days` older than the head, or the file is gone.
+
+def carried_files(
+    pending: Mapping[str, str], last: str, head: str, git: Run
+) -> tuple[dict[str, str], list[str]]:
+    """The carried files still due, the oldest base first, each with its base, and those dropped.
+
+    A file renamed since the `last` night is carried under its new name. One is dropped when it
+    is gone or its base is no longer behind the head, never for its age.
     """
-    stamp = int(git("git", "show", "-s", "--format=%ct", head).strip())
-    due: dict[str, str] = {}
+    names = git("git", "diff", "-M", "--diff-filter=R", "--name-status", last, head, "--", "*.rs")
+    renamed = dict(line.split("\t")[1:] for line in names.splitlines())
+    due: list[tuple[int, str, str]] = []
     dropped: list[str] = []
     for file, base in sorted(pending.items()):
+        name = renamed.get(file, file)
         try:
             git("git", "merge-base", "--is-ancestor", base, head)
-            git("git", "cat-file", "-e", f"{head}:{file}")
+            git("git", "cat-file", "-e", f"{head}:{name}")
             when = int(git("git", "show", "-s", "--format=%ct", base).strip())
         except subprocess.CalledProcessError:
             dropped.append(file)
             continue
-        if stamp - when > days * 86400:
-            dropped.append(file)
-        else:
-            due[file] = base
-    return due, dropped
+        due.append((when, name, base))
+    return {name: base for _, name, base in sorted(due)}, dropped
+
+
+def cut(diff: str) -> dict[str, str]:
+    """A diff by file (its path at the head, or the path it had), without the files it changes no
+    line of."""
+    files: dict[str, str] = {}
+    for section in re.split(r"^(?=diff --git )", diff, flags=re.MULTILINE):
+        header = section.split("\n@@ ", 1)[0]
+        for path in re.findall(r"^(?:--- a|\+\+\+ b)/(.+)$", header, re.MULTILINE)[-1:]:
+            files[path] = section
+    return files
 
 
 def night_diff(base: str, head: str, carried: Mapping[str, str], git: Run) -> str:
-    """The `.rs` changes base..head, each carried file from its own base instead."""
-
-    def diff(since: str, *paths: str) -> str:
-        # -M: a moved file's unchanged lines are not new code.
-        return git("git", "diff", "--no-ext-diff", "--no-color", "-M", since, head, "--", *paths)
-
-    parts = [diff(base, "*.rs", *(f":(exclude){file}" for file in carried))]
-    parts += [diff(since, file) for file, since in carried.items()]
-    return "".join(part for part in parts if part.strip())
+    """The `.rs` changes base..head, each carried file from its own, older base instead."""
+    # -M: a moved file's unchanged lines are not new code. The whole diff from each base, because
+    # git sees a rename only with both names in it.
+    diff = ("git", "diff", "--no-ext-diff", "--no-color", "-M")
+    changes = {
+        since: cut(git(*diff, since, head, "--", "*.rs"))
+        for since in dict.fromkeys([*carried.values(), base])
+    }
+    return "".join(
+        text
+        for since, files in changes.items()
+        for file, text in files.items()
+        if carried.get(file, base) == since
+    )
 
 
 # --- Proved code -------------------------------------------------------------------
@@ -714,6 +764,7 @@ _FN = re.compile(
     r"fn\s+(?P<name>[A-Za-z_]\w*)"
 )
 _IMPL = re.compile(r"(?:unsafe\s+)?impl\b")
+_PROOF = re.compile(r"\bverus_(?:spec|verify)\b")
 _MOD = re.compile(r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+\w+\s*\{")
 
 
@@ -1021,6 +1072,53 @@ def plan_shards(
     return shards
 
 
+def whole_files(
+    listed: Sequence[Mapping[str, Any]],
+    changed: Iterable[str],
+    waited: Mapping[str, float],
+    costs: Mapping[str, Mapping[str, float]],
+) -> list[str]:
+    """The files the night takes: whole ones, as many as its shards finish, and always one.
+
+    First those that `waited` more than FIRST_DAYS, the oldest and then the largest first, or a
+    large file would never be taken: in half the shards, or a busy week's would keep the night from
+    all new code. Then those that changed since the last night, the cheapest first, so that new
+    code is tested while its author remembers it; the other carried ones, the oldest first; and
+    last the late ones (LATE_DAYS): on busy weeks something has to give way.
+    """
+    counts: dict[str, Counter[str]] = {}
+    for mutant in listed:
+        counts.setdefault(str(mutant["file"]), Counter())[str(mutant["package"])] += 1
+    seconds = {
+        file: sum(n * cost_of(costs, package) for package, n in packages.items())
+        for file, packages in counts.items()
+    }
+    tonight = set(changed)
+
+    def turn(file: str) -> tuple[int, float, float, str]:
+        days = waited.get(file, 0.0)
+        if days > LATE_DAYS:
+            return 2, -days, seconds[file], file
+        if days > FIRST_DAYS:
+            return 1, -days, -seconds[file], file
+        if file in tonight or file not in waited:
+            return 0, 0.0, seconds[file], file
+        return 1, -days, seconds[file], file
+
+    order = sorted(counts, key=turn)
+    waiting = [file for file in order if FIRST_DAYS < waited.get(file, 0.0) <= LATE_DAYS]
+    taken: list[str] = []
+    total: Counter[str] = Counter()
+    for room, files in ((MAX_SHARDS // 2, waiting), (MAX_SHARDS, order)):
+        for file in files:
+            if file not in taken and (
+                not taken or len(pack(total + counts[file], costs, SHARD_SECONDS)) <= room
+            ):
+                taken.append(file)
+                total += counts[file]
+    return taken
+
+
 def measured_costs(
     planned: Mapping[str, Mapping[str, float]], shards: Sequence[Shard]
 ) -> dict[str, dict[str, float]]:
@@ -1094,44 +1192,59 @@ def plan(
             kind.state_artifact,
         )
     base, reason = choose_base(state["sha"] if state else None, head, git)
-    carried, dropped = carried_files((state or {}).get("pending", {}), head, git)
-    if base is None:
-        carried = {}
-    count = 0
-    counts: dict[str, int] = {}
+    carried: dict[str, str] = {}
+    dropped: list[str] = []
+    planned: dict[str, list[str]] = {}
+    deferred: dict[str, str] = {}
+    counts: Counter[str] = Counter()
     seeds = SEED_SECONDS if kind is TESTS else spec_seeds(root)
     costs = costs_from((state or {}).get("costs", {}), seeds)
     # The tests' night mutates all but the proved functions; the spec-gap night only those,
     # and with none proved an empty `--re` would select everything: it lists nothing.
     selection = night_args(kind, root)
-    (out / BASES_FILE).write_text(json.dumps(carried, indent=2) + "\n", encoding="utf-8")
     if base is not None:
+        carried, dropped = carried_files((state or {}).get("pending", {}), base, head, git)
         diff = night_diff(base, head, carried, git)
         (out / "mutants.diff").write_text(diff, encoding="utf-8")
         if diff.strip() and (selection or kind is TESTS):
-            listed = cargo(
-                "cargo",
-                "mutants",
-                "--list",
-                "--json",
-                *selection,
-                "--in-diff",
-                str(out / "mutants.diff"),
+            listed = json.loads(
+                cargo(
+                    "cargo",
+                    "mutants",
+                    "--list",
+                    "--json",
+                    *selection,
+                    "--in-diff",
+                    str(out / "mutants.diff"),
+                )
+                or "[]"
             )
             ours = in_the_night(kind, selection)
-            for mutant in json.loads(listed or "[]"):
-                if not ours(str(mutant["name"])):
-                    continue
-                package = str(mutant.get("package") or "")
-                if not package:
+            listed = [mutant for mutant in listed if ours(str(mutant["name"]))]
+            for mutant in listed:
+                if not mutant.get("package"):
                     raise ValueError(f"a mutant without a package: {mutant.get('name')!r}")
-                counts[package] = counts.get(package, 0) + 1
-            count = sum(counts.values())
+            changed = git("git", "diff", "--name-only", base, head, "--", "*.rs").splitlines()
+            days = days_since(carried.values(), head, git)
+            waited = {file: days[since] for file, since in carried.items()}
+            taken = whole_files(listed, changed, waited, costs)
+            planned = {f: [str(m["name"]) for m in listed if m["file"] == f] for f in taken}
+            deferred = {
+                f: carried.get(f, base) for f in sorted({str(m["file"]) for m in listed} - {*taken})
+            }
+            counts.update(str(m["package"]) for m in listed if m["file"] in planned)
+            sections = cut(diff)
+            (out / "mutants.diff").write_text("".join(sections[f] for f in taken), "utf-8")
+    count = sum(counts.values())
     shards = plan_shards(counts, costs)
-    (out / SHARDS_FILE).write_text(
-        json.dumps([s.to_json() for s in shards], indent=2) + "\n", encoding="utf-8"
-    )
-    (out / COSTS_FILE).write_text(json.dumps(costs, indent=2) + "\n", encoding="utf-8")
+    for name, value in {
+        BASES_FILE: carried,
+        PLANNED_FILE: planned,
+        DEFERRED_FILE: deferred,
+        SHARDS_FILE: [s.to_json() for s in shards],
+        COSTS_FILE: costs,
+    }.items():
+        (out / name).write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
     write_outputs(
         {
             "base": base or "",
@@ -1142,22 +1255,16 @@ def plan(
         }
     )
     window = f"{base[:12]}..{head[:12]}" if base else f"none..{head[:12]}"
-    late = [s for s in shards if s.seconds > SHARD_SECONDS]
     over = (
-        f" More than the {MAX_SHARDS} shards' time boxes reach: "
-        + ", ".join(sorted({p for s in late for p in s.packages}))
-        + " need(s) more shards than the cap allows. Each shard tests a random sample of its "
-        "share, and the files of the rest are carried to the next night."
-        if late
+        f" `{next(iter(planned))}` alone needs more than the {MAX_SHARDS} shards' time boxes: each "
+        "tests a random sample of its share, and the file is carried to the next night."
+        if any(s.seconds > SHARD_SECONDS for s in shards)
         else ""
     )
+    left = f" {len(deferred)} file(s) that do not fit are left to the next." if deferred else ""
     carry = f" {len(carried)} file(s) carried from earlier nights." if carried else ""
     if dropped:
-        carry += (
-            f" Dropped, after {CARRY_DAYS} days or gone: "
-            + ", ".join(f"`{file}`" for file in dropped)
-            + "."
-        )
+        carry += f" Gone: {', '.join(f'`{file}`' for file in dropped)}."
     table = "".join(
         f"| {i} | {', '.join(f'`{p}`' for p in s.packages)} | "
         f"{f'{s.part + 1} of {s.parts}' if s.parts > 1 else 'all'} | {s.mutants} | "
@@ -1172,8 +1279,8 @@ def plan(
     heading = "Mutants plan" if kind is TESTS else "Spec-gap mutants plan"
     summarise(
         f"## {heading}\n\nBase {window} ({reason}).{carry} {count} mutants in the changed "
-        f"Rust lines, {len(shards)} shard(s) planned by each package's cost per mutant, "
-        f"{round(SHARD_SECONDS / 60)} minutes each at most.{over}\n{table}"
+        f"Rust lines of {len(planned)} file(s), {len(shards)} shard(s) planned by each package's "
+        f"cost per mutant, {round(SHARD_SECONDS / 60)} minutes each at most.{left}{over}\n{table}"
     )
     return 0
 
@@ -1230,17 +1337,27 @@ def file_keys(survivors: Sequence[Mutant], root: Path, cargo: Run) -> dict[str, 
 
 
 def group_by_origin(
-    mutants: Sequence[Mutant], base: str, head: str, repo: str, git: Run, run_gh: Run
+    mutants: Sequence[Mutant],
+    base: str,
+    head: str,
+    repo: str,
+    git: Run,
+    run_gh: Run,
+    bases: Mapping[str, str],
 ) -> list[Group]:
-    """The survivors grouped by the pull request that last wrote their line."""
-    window = set(git("git", "rev-list", f"{base}..{head}").split())
+    """The survivors grouped by the pull request that last wrote their line, since the night's
+    base or, in a carried file, since its own (`bases`)."""
+    windows = {
+        since: set(git("git", "rev-list", f"{since}..{head}").split())
+        for since in {base, *bases.values()}
+    }
     groups: dict[str, Group] = {}
     pulls: dict[str, tuple[str, str]] = {}
     for mutant in mutants:
         blame = git("git", "blame", "--porcelain", "-L", f"{mutant.line},{mutant.line}", head,
                     "--", mutant.file)  # fmt: skip
         commit = blame.split(maxsplit=1)[0] if blame else ""
-        if commit not in window:
+        if commit not in windows[bases.get(mutant.file, base)]:
             key, origin = "window", ("the night's changes", f"{base[:12]}..{head[:12]}")
         elif commit in pulls:
             key, origin = pulls[commit][0], pulls[commit]
@@ -1306,8 +1423,8 @@ def render_issue(
 ) -> tuple[str, str]:
     """The title and body of the issue for one group's survivors.
 
-    The body holds every survivor's key in one marker; past about half the
-    limit (some 1,700 keys) the rest are left out, and said to be.
+    The body holds the key of each survivor it lists, in one marker. Those past `limit` are
+    counted, not listed, and stay unreported (`shown_keys`).
     """
     count = len(group.mutants)
     plural = "s" if count != 1 else ""
@@ -1337,43 +1454,40 @@ def render_issue(
     )
     if wording is not None:
         intro, advice = wording.intro(group, count, context), wording.advice
-    lines = [
-        intro,
-        "",
-        advice,
-        "",
-        "| Mutant | Line | Package |",
-        "|---|---|---|",
-    ]
-    lines += [_row(m, context["repo"], context["head"], context["server"]) for m in group.mutants]
-    files = sorted({m.file for m in group.mutants})
-    packages = sorted({m.package for m in group.mutants})
-    reproduce = " ".join(f"-p {p}" for p in packages) + " " + " ".join(f"-f {f}" for f in files)
-    command = f"cargo mutants --in-place {reproduce}"
-    if wording is not None:
-        command = wording.reproduce(group)
-    lines += ["", "Run them again:", "", _fenced(command, "sh")]
-    survivor_keys = list(dict.fromkeys(new_keys[m.name] for m in group.mutants))
-    room = (limit // 2) // 17
-    kept = survivor_keys[:room]
     marker = wording.marker if wording is not None else "mutants-keys"
-    tail = f"\n\n<!-- {marker}: {' '.join(kept)} -->\n"
-    if len(kept) < len(survivor_keys):
-        tail = (
-            f"\n\n({len(survivor_keys) - len(kept)} of the keys did not fit: those survivors "
-            "can be filed again if their lines change.)" + tail
+
+    def body_of(shown: Sequence[Mutant]) -> str:
+        """The body with these survivors' rows and keys, and no other's."""
+        rows = [_row(m, context["repo"], context["head"], context["server"]) for m in shown]
+        part = Group(group.title, group.reference, list(shown))
+        files, packages = sorted({m.file for m in shown}), sorted({m.package for m in shown})
+        command = "cargo mutants --in-place " + " ".join(
+            [*(f"-p {p}" for p in packages), *(f"-f {f}" for f in files)]
         )
-    body = "\n".join(lines)
-    diffs = [_fenced(m.diff.strip(), "diff") for m in group.mutants if m.diff.strip()]
+        if wording is not None:
+            command = wording.reproduce(part)
+        lines = [intro, "", advice, "", "| Mutant | Line | Package |", "|---|---|---|", *rows]
+        if len(shown) < count:
+            lines += ["", f"(The first {len(shown)} of {count}: the others do not fit. No issue "
+                      "holds them, so the next run that finds them files them.)"]  # fmt: skip
+        lines += ["", "Run them again:", "", _fenced(command, "sh")]
+        held = " ".join(dict.fromkeys(new_keys[m.name] for m in shown))
+        return "\n".join(lines) + f"\n\n<!-- {marker}: {held} -->\n"
+
+    # A key says "reported": only a survivor whose row the issue shows has one.
+    fits = bisect.bisect_right(
+        range(1, count + 1), limit, key=lambda n: len(body_of(group.mutants[:n]))
+    )
+    shown = group.mutants[:fits]
+    body = body_of(shown)
+    diffs = [_fenced(m.diff.strip(), "diff") for m in shown if m.diff.strip()]
     if diffs:
         details = "\n\n<details><summary>The mutants' diffs</summary>\n\n" + "\n\n".join(diffs)
         details += "\n\n</details>"
-        if len(body) + len(details) + len(tail) <= limit:
-            body += details
-    if len(body) + len(tail) > limit:
-        note = "\n\n(The list is cut short: the run's summary and artifacts hold all of them.)"
-        body = body[: limit - len(tail) - len(note)].rsplit("\n", 1)[0] + note
-    return title, body + tail
+        if len(body) + len(details) <= limit:
+            text, tail = body.rsplit("\n\n<!-- ", 1)
+            body = f"{text}{details}\n\n<!-- {tail}"
+    return title, body
 
 
 def _spec_title(group: Group, count: int) -> str:
@@ -1439,6 +1553,11 @@ def ensure_label(
                stdin=json.dumps(payload))  # fmt: skip
 
 
+def shown_keys(body: str, marker: re.Pattern[str]) -> set[str]:
+    """The keys an issue's body holds: the survivors it lists."""
+    return {key for held in marker.findall(body) for key in held.split()}
+
+
 def file_issue(
     run_gh: Run, repo: str, title: str, body: str, labels: Sequence[str] = (LABEL,)
 ) -> str:
@@ -1448,6 +1567,38 @@ def file_issue(
         "api", "-X", "POST", f"repos/{repo}/issues", "--input", "-", "--jq", ".html_url",
         stdin=payload,
     ).strip()  # fmt: skip
+
+
+def keep_late_issue(
+    kind: Kind, late: Mapping[str, str], run_gh: Run, repo: str, run_url: str
+) -> str:
+    """The kind's one issue on the late files (each with its base): opened, edited in place, and
+    closed when no file is late. A line for the summary; empty when there is nothing to say."""
+    found = run_gh(
+        "api", "--paginate", f"repos/{repo}/issues?labels={LABEL}&state=open&per_page=100",
+        "--jq", f".[] | select(.title == {json.dumps(kind.late_title)}) | .number",
+    ).split()  # fmt: skip
+    if not late and not found:
+        return ""
+    rows = [f"| `{file}` | {base} |" for file, base in sorted(late.items())]
+    more = [f"\nAnd {len(rows) - LATE_ROWS} more."] if len(rows) > LATE_ROWS else []
+    body = "\n".join([
+        f"No night has finished testing what these files changed since the commit beside them, "
+        f"more than {LATE_DAYS} days ago ([last run]({run_url})). A night with room to spare takes "
+        "them, the oldest first. Each night edits this list, and closes the issue when it is "
+        "empty. To test one by hand (the `mutants` skill has the spec gaps' own command):", "",
+        _fenced("git diff -M <since> HEAD -- <file> > late.diff\n"
+                "cargo mutants --in-place --in-diff late.diff", "sh"), "",
+        "| File | Since |", "|---|---|", *rows[:LATE_ROWS], *more, "",
+    ])  # fmt: skip
+    if not found:
+        ensure_label(run_gh, repo)
+        url = file_issue(run_gh, repo, kind.late_title, body)
+        return f"\n[{len(late)} file(s) no night has finished]({url})."
+    change = {"body": body} if late else {"state": "closed", "state_reason": "completed"}
+    run_gh("api", "-X", "PATCH", f"repos/{repo}/issues/{found[0]}", "--input", "-",
+           stdin=json.dumps(change))  # fmt: skip
+    return f"\n{len(late)} file(s) no night has finished: #{found[0]}."
 
 
 def flaky_baselines(
@@ -1520,11 +1671,10 @@ def shard_times(shards: Sequence[Shard], plan_path: Path) -> list[str]:
     return rows
 
 
-def next_pending(
-    unreached: Sequence[Mutant], base: str, bases: Mapping[str, str]
-) -> dict[str, str]:
-    """The files whose mutants the time box did not reach, each with the base it used."""
-    return {m.file: bases.get(m.file, base) for m in sorted(unreached, key=lambda m: m.file)}
+def read_plan(folder: Path, name: str) -> dict[str, Any]:
+    """One of the plan's files by name; empty when the plan left none."""
+    path = folder / name
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
 def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Run = run) -> int:
@@ -1534,36 +1684,31 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
     root: Path = args.root
     kind = KINDS[getattr(args, "kind", TESTS.name)]
     base, head = args.base, args.head
-    shards = [
-        read_shard(args.shards / f"{kind.shard_prefix}-{i}", i) for i in range(args.shard_count)
-    ]
+    shards = read_shards(args.shards, kind.shard_prefix, args.shard_count)
     ours = in_the_night(kind, night_args(kind, root))
     for shard in shards:
         shard.listed = [m for m in shard.listed if ours(m.name)]
         shard.outcomes = {name: o for name, o in shard.outcomes.items() if ours(name)}
     missing = [s.index for s in shards if not s.reported]
     listed = [m for s in shards for m in s.listed]
-    outcomes = {name: o for s in shards for name, o in s.outcomes.items()}
+    # A shard that failed may have counted wrongly what it reached: its files are tested again.
+    outcomes = {name: o for s in shards if s.reported for name, o in s.outcomes.items()}
     counts = {o: sum(1 for v in outcomes.values() if v == o) for o in OUTCOMES}
-    unreached = [m for s in shards for m in s.unreached]
-    bases_path = args.plan / BASES_FILE
-    bases = json.loads(bases_path.read_text(encoding="utf-8")) if bases_path.is_file() else {}
-    pending = next_pending(unreached, base, bases)
-    costs_path = args.plan / COSTS_FILE
-    planned = json.loads(costs_path.read_text(encoding="utf-8")) if costs_path.is_file() else {}
-    if not missing:
-        args.state_dir.mkdir(parents=True, exist_ok=True)
-        state = {"schema": STATE_SCHEMA, "sha": head, "base": base, "pending": pending,
-                 "costs": measured_costs(planned, shards), "run": run_url}  # fmt: skip
-        (args.state_dir / STATE_FILE).write_text(json.dumps(state, indent=2) + "\n", "utf-8")
+    planned = read_plan(args.plan, PLANNED_FILE)
+    # A shard that did not report leaves its mutants without an outcome too.
+    unreached = {f: n for f, names in planned.items() if (n := len({*names} - outcomes.keys()))}
+    deferred = read_plan(args.plan, DEFERRED_FILE)
+    bases = read_plan(args.plan, BASES_FILE)
+    pending = {file: bases.get(file, base) for file in unreached} | deferred
     window = f"{base[:12]}..{head[:12]}"
     title = "Mutants" if kind is TESTS else "Spec-gap mutants"
     lines = [
         f"## {title} {window}\n",
-        f"{len(listed)} mutants listed in {args.shard_count} shard(s): "
+        f"{sum(map(len, planned.values()))} mutants planned in {args.shard_count} shard(s): "
         + ", ".join(f"{counts[o]} {o}" for o in OUTCOMES)
-        + f", {len(unreached)} not reached in the time box"
-        + (f" (their {len(pending)} file(s) are carried to the next night)." if pending else "."),
+        + f", {sum(unreached.values())} not reached. {len(planned) - len(unreached)} file(s) "
+        f"finished; {len(unreached)} unfinished and {len(deferred)} that did not fit are carried "
+        "to the next night.",
     ]
     empty = [s.index for s in shards if s.reported and s.listed and not s.outcomes]
     if empty:
@@ -1573,12 +1718,18 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
         )
     if missing:
         lines.append(
-            f"\nShard(s) {', '.join(map(str, missing))} did not report: the next night "
-            "tests this window again (its base stays where it was)."
+            f"\nShard(s) {', '.join(map(str, missing))} did not report: "
+            + (
+                "their files are carried."
+                if len(missing) < len(shards)
+                else "the next night tests this window again (its base stays where it was)."
+            )
         )
     lines += shard_times(shards, args.plan / SHARDS_FILE)
     lines += flaky_baselines(sorted({n for s in shards for n in s.flaky}), run_gh, repo, run_url,
                              args.file_issues, args.known)  # fmt: skip
+    #: The files with a survivor no issue has room for: the next night finds it again.
+    cramped: set[str] = set()
     survivors = [m for m in listed if outcomes.get(m.name) == "missed"]
     if survivors and base:
         metadata = json.loads(
@@ -1604,7 +1755,7 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
             f"reported, {len(new)} new."
         )
         if new:
-            groups = group_by_origin(new, base, head, repo, git, run_gh)
+            groups = group_by_origin(new, base, head, repo, git, run_gh, bases)
             if len(new) > MAX_NEW:
                 groups = [Group(title="", reference=window, mutants=new)]
                 lines.append(
@@ -1621,6 +1772,8 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
                 title, body = render_issue(
                     group, all_keys, context, wording=None if kind is TESTS else SPEC_WORDING
                 )
+                shown = shown_keys(body, kind.pattern)
+                cramped |= {m.file for m in group.mutants if all_keys[m.name] not in shown}
                 if args.file_issues:
                     url = file_issue(run_gh, repo, title, body)
                     lines.append(f"- [{title}]({url})")
@@ -1634,6 +1787,21 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
                         )
         for mutant in gated:
             lines.append(f"- left out by a `cfg`: `{mutant.name}`")
+    if cramped:
+        lines.append(f"\nThe issues have no room for every survivor: {len(cramped)} file(s) with "
+                     "one left out are tested again the next night.")  # fmt: skip
+        pending |= {file: bases.get(file, base) for file in cramped}
+    # Last: a night whose issues GitHub refused leaves no state, and the next one tests it again.
+    if len(missing) < len(shards) or not shards:
+        if args.file_issues:
+            days = days_since(pending.values(), head, git)
+            late = {file: since for file, since in pending.items() if days[since] > LATE_DAYS}
+            lines.append(keep_late_issue(kind, late, run_gh, repo, run_url))
+        args.state_dir.mkdir(parents=True, exist_ok=True)
+        costs = measured_costs(read_plan(args.plan, COSTS_FILE), shards)
+        state = {"schema": STATE_SCHEMA, "sha": head, "base": base, "pending": pending,
+                 "costs": costs, "run": run_url}  # fmt: skip
+        (args.state_dir / STATE_FILE).write_text(json.dumps(state, indent=2) + "\n", "utf-8")
     summarise("\n".join(lines) + "\n")
     return 0
 

@@ -1,0 +1,3 @@
+- **`validate`, `lint`, `deploy --dry-run` and `generate docs` are faster** ([#4696](https://github.com/opentidehq/opentide/pull/4696)). They print and write what they did before. Measured on four cores:
+  - With 500 rules, `opentide validate query`, which now uses every core, takes 0.10 seconds (0.24 before), `opentide validate` 0.14 (0.18) and `opentide lint` 0.16 (0.20).
+  - With 5,000 rules, `opentide validate query` takes 0.9 seconds (2.0 before), `opentide validate` 1.1 (1.6), `opentide lint` 1.1 (1.5), `opentide deploy --dry-run` 1.8 (2.2) and `opentide generate docs` 6 (12).

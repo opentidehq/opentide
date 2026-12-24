@@ -6,8 +6,11 @@
     reason = "test helpers outside #[test] functions: crates/AGENTS.md, Lints"
 )]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
+use cli::Cli;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1303,18 +1306,6 @@ fn lint_run(text: &str, words: &[&str]) -> Value {
 /// [`lint_run`] with `lint_toml`, when given, as the workspace's
 /// `.opentide/configurations/lint.toml`.
 fn lint_run_with(text: &str, lint_toml: Option<&str>, words: &[&str]) -> Value {
-    use std::sync::Mutex;
-    #[derive(Clone, Default)]
-    struct Sink(Arc<Mutex<Vec<u8>>>);
-    impl std::io::Write for Sink {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
     let scratch = tempfile::tempdir().unwrap();
     let ws = std::fs::canonicalize(scratch.path()).unwrap().join("ws");
     std::fs::create_dir_all(ws.join(".opentide/configurations")).unwrap();
@@ -1323,30 +1314,10 @@ fn lint_run_with(text: &str, lint_toml: Option<&str>, words: &[&str]) -> Value {
     if let Some(lint_toml) = lint_toml {
         std::fs::write(ws.join(".opentide/configurations/lint.toml"), lint_toml).unwrap();
     }
-    let home = scratch.path().join("home");
-    std::fs::create_dir_all(&home).unwrap();
-    let host = opentide_cli::Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: Arc::new(Mutex::new(Sink::default())),
-        cwd: Some(ws),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let argv: Vec<String> = ["--json", "lint"]
-        .iter()
-        .chain(words)
-        .map(|word| (*word).to_owned())
-        .collect();
-    let env = opentide_cli::env::Env::from_pairs(
-        isolate::env()
-            .into_iter()
-            .chain([("HOME".to_owned(), home.display().to_string())]),
-    );
-    let (mut out, mut err) = (Vec::new(), Sink::default());
-    opentide_cli::run(&argv, &env, &host, &mut out, &mut err);
-    serde_json::from_slice(&out).unwrap()
+    Cli::at(&ws)
+        .home()
+        .run(&[&["--json", "lint"], words].concat())
+        .json()
 }
 
 #[test]

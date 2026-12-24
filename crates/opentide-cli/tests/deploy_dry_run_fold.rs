@@ -8,8 +8,12 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
+use cli::{Buffer, Cli};
+use isolate::git;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -18,10 +22,8 @@ use std::sync::{Arc, Mutex};
 use opentide_cli::commands::deploy_send::{self, Args, Context, Lines};
 use opentide_cli::env::Env;
 use opentide_cli::json::Json;
-use opentide_cli::logging::Sink;
 use opentide_cli::render::outcome::Console;
 use opentide_cli::render::text::Colour;
-use opentide_cli::{Host, run};
 use opentide_connectors::Registry;
 use opentide_connectors::connector::{
     BoxFuture, DeployError, DeployOutcome, DeployRequest, Deployer, Operation, Platform,
@@ -133,34 +135,6 @@ fn merged(forge: &Path) -> String {
     path.to_str().unwrap().to_owned()
 }
 
-/// Runs git in *ws*, with no user configuration and none of its background
-/// maintenance, whose files [`copy`] would find and lose (#4622).
-fn git(ws: &Path, args: &[&str]) -> String {
-    let output = isolate::command(&mut std::process::Command::new("git"))
-        .args([
-            "-c",
-            "init.defaultBranch=main",
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "maintenance.auto=false",
-            "-c",
-            "gc.auto=0",
-        ])
-        .args(args)
-        .current_dir(ws)
-        .envs([
-            ("GIT_AUTHOR_NAME", "t"),
-            ("GIT_AUTHOR_EMAIL", "t@opentide.invalid"),
-            ("GIT_COMMITTER_NAME", "t"),
-            ("GIT_COMMITTER_EMAIL", "t@opentide.invalid"),
-        ])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
-}
-
 /// A `RELEASE` push in GitHub Actions of *ws*'s last commit.
 fn push(ws: &Path) -> Vec<(String, String)> {
     [
@@ -178,25 +152,6 @@ fn push(ws: &Path) -> Vec<(String, String)> {
     .collect()
 }
 
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl Buffer {
-    fn text(&self) -> String {
-        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
-    }
-}
-
 /// What a dry run printed: its exit code, its `--json` document, its log.
 struct Dry {
     exit_code: i32,
@@ -206,29 +161,14 @@ struct Dry {
 
 /// `opentide --json deploy --dry-run` with *args* in *ws*, in *env*.
 fn dry_run(ws: &Path, args: &[&str], env: &[(String, String)]) -> Dry {
-    let mut words: Vec<String> = vec!["--json".into(), "deploy".into(), "--dry-run".into()];
-    words.extend(args.iter().map(|arg| (*arg).to_owned()));
-    let env = Env::from_pairs(isolate::env().into_iter().chain(env.iter().cloned()));
-    let stderr = Buffer::default();
-    let sink: Sink = Arc::new(Mutex::new(stderr.clone()));
-    let host = Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: sink,
-        cwd: Some(ws.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let mut out = Vec::new();
-    let mut err = stderr.clone();
-    let exit_code = run(&words, &env, &host, &mut out, &mut err);
-    let stdout = String::from_utf8(out).unwrap();
-    let document = Json::parse(&stdout).unwrap_or_else(|_| panic!("{stdout}{}", stderr.text()));
+    let ran = Cli::at(ws)
+        .envs(env)
+        .run(&[&["--json", "deploy", "--dry-run"], args].concat());
+    let document = Json::parse(&ran.stdout).unwrap_or_else(|_| panic!("{ran:?}"));
     Dry {
-        exit_code,
+        exit_code: ran.code,
         document,
-        stderr: stderr.text(),
+        stderr: ran.stderr,
     }
 }
 

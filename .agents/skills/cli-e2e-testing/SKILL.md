@@ -105,7 +105,7 @@ review` in the same pull request ([golden](../golden/SKILL.md)).
 
 ### Author-shaped YAML (do not sanitize timestamps)
 
-`metadata.created` / `modified` in **tutorial fences**, **tide_corpus objects**, and **documentation fixtures** must be unquoted `YYYY-MM-DD` (the format templates emit and authors write). Issue #178 shipped because every first-user simulation quoted dates.
+`metadata.created` / `modified` in **tutorial fences** and **tide_corpus objects** must be unquoted `YYYY-MM-DD` (the format templates emit and authors write). Issue #178 shipped because every first-user simulation quoted dates.
 
 Guard: `tests/test_cli/test_simulation_yaml_shape.py` (unit matrix). Do not re-quote dates to make a test pass.
 

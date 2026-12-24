@@ -5,7 +5,7 @@ description: "Callgrind call-tree summaries and the server's timing trace for th
 
 # Profiles: where the editor's time goes
 
-Call-tree summaries from `valgrind --tool=callgrind` of the release `opentide-lsp` (line tables kept, LTO as shipped), a scripted session on the 1,200-object workspace (`scripts/perf/lsp-script.mjs`). Inclusive instruction counts (Ir), the biggest frames first; frames that only wrap others (threads, runtime entry points, once-cells) are left out. Instructions are not time (valgrind runs the server 30 to 60 times slower), but their shares are the shares of the CPU time.
+Call-tree summaries from `valgrind --tool=callgrind` of the release `opentide-lsp` (line tables kept, LTO as shipped), a scripted session on the 1,200-object workspace ([`lsp-script.mjs`](https://github.com/opentidehq/opentide/blob/67b05e59630ae6f8c61f28a31e867753fe4cbdb0/scripts/perf/lsp-script.mjs)). Inclusive instruction counts (Ir), the biggest frames first; frames that only wrap others (threads, runtime entry points, once-cells) are left out. Instructions are not time (valgrind runs the server 30 to 60 times slower), but their shares are the shares of the CPU time.
 
 A script piped to stdin is one batch, which the server coalesces (twenty queued edits are one analysis), so these sessions show the pulls and the start-up, not per-keystroke costs; those are in the timing trace below.
 

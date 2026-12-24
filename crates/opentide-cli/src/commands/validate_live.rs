@@ -2048,9 +2048,8 @@ fn validating(rule: &opentide_compile::Rule, tenant: &str) {
 /// *stops* the run, the futures after it are dropped, started or not, and
 /// *emit* gets nothing after it.
 ///
-/// [`opentide_connectors::runtime::fan_out`]'s bound and order for work that
-/// borrows the command's context: the futures are polled here, in this
-/// task, not spawned, so they need be neither `'static` nor `Send`.
+/// The work may borrow the command's context: the futures are polled here, in
+/// this task, not spawned, so they need be neither `'static` nor `Send`.
 async fn in_order<T, F: std::future::Future<Output = T>>(
     work: Vec<F>,
     limit: usize,
