@@ -15,6 +15,7 @@ use serde::Serialize;
 
 use crate::fs::{EntryKind, FileSystem};
 
+pub mod delete;
 pub mod fold;
 pub mod fold_named;
 pub mod inflight;

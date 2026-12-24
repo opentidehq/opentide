@@ -12,7 +12,15 @@ use opentide_connectors::ConnectorError;
 use opentide_connectors::connector::QueryRequest;
 use opentide_connectors::runtime::block_on;
 use opentide_connectors::sentinel_one::{self, QueryValidation, SentinelOne, SentinelOneError};
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use support::{Replayed, fixture, items, text, window};
+
+/// The permit to delete the rule *id*, on this caller's word.
+fn permit(id: &str) -> DeletePermit {
+    Clearance::by_caller()
+        .permit(id, Identity::Recorded)
+        .unwrap()
+}
 
 const SETUP: &str = r#"
 url = "https://s1.invalid"
@@ -67,7 +75,10 @@ fn sentinel_one_deploy_sends_the_documented_requests() {
             "{missing:?}"
         );
         connector.disable_rule(cx, first).await.unwrap();
-        connector.delete_rule(cx, first).await.unwrap();
+        connector
+            .delete_rule(cx, permit(&first.to_string()))
+            .await
+            .unwrap();
         let mut validations = Vec::new();
         for query in items(deploy.get("validations").unwrap()) {
             validations.push(

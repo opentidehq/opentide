@@ -28,6 +28,7 @@ use opentide_compile::graylog::{
     delete_path, update_body, update_path, validate_body,
 };
 use opentide_compile::json::Object;
+use opentide_workspace::state::delete::DeletePermit;
 use regex::Regex;
 use serde::Deserialize;
 
@@ -868,8 +869,8 @@ impl<'a> Client<'a> {
 
     /// `DELETE /api/events/definitions/{id}`: any 2xx, 204 for an id Graylog
     /// does not have (`delete`).
-    pub async fn delete(&self, definition_id: &str) -> Result<Result<(), ApiError>, CodedError> {
-        let path = delete_path(definition_id);
+    pub async fn delete(&self, permit: DeletePermit) -> Result<Result<(), ApiError>, CodedError> {
+        let path = delete_path(&permit.spend());
         Ok(self
             .send(crate::transport::Method::DELETE, &path, None, None)
             .await?
@@ -1240,7 +1241,7 @@ pub enum Action {
     /// The recorded id: update it (or unschedule it).
     Update(String),
     /// The recorded id, under a DELETION status: delete it.
-    Delete(String),
+    Delete(DeletePermit),
 }
 
 /// One rule to deploy to one tenant.
@@ -1562,7 +1563,8 @@ async fn run(
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     let definition_id = match &rule.action {
-        Action::Delete(definition_id) => {
+        Action::Delete(permit) => {
+            let definition_id = &permit.id().to_owned();
             // Graylog answers the `DELETE` of an id it does not have with
             // `204`, so only a read tells a definition gone already from one
             // deleted (#3849). Only Graylog's own "doesn't exist", which
@@ -1580,7 +1582,7 @@ async fn run(
                 }
                 Err(error) => return Err(Failure::Rule(error)),
             }
-            client.delete(definition_id).await??;
+            client.delete(permit.clone()).await??;
             outcome.state = IdChange::Forget;
             outcome.event = Some(("graylog_definition_deleted", definition_id.clone()));
             return Ok(());
@@ -2305,14 +2307,12 @@ impl Deployer for Graylog {
             let apply = |target: Target| async {
                 let first = !sent.swap(true, std::sync::atomic::Ordering::Relaxed);
                 let target_is_create = target == Target::Create;
-                let target_id = match &target {
-                    Target::Create => String::new(),
-                    Target::Existing(id) => id.clone(),
-                };
+                let target_id = target.id().unwrap_or_default().to_owned();
                 let (action, rule_id) = match target {
                     Target::Create => (Action::Create, request.rule_id.clone()),
-                    Target::Existing(id) if request.operation == Operation::Delete => {
-                        (Action::Delete(id.clone()), id)
+                    Target::Delete(permit) => {
+                        let id = permit.id().to_owned();
+                        (Action::Delete(permit), id)
                     }
                     Target::Existing(id) => (Action::Update(id.clone()), id),
                 };
@@ -2368,7 +2368,7 @@ impl Deployer for Graylog {
             };
             // A DISABLEMENT whose definition is gone and found nowhere else
             // is the seam's `external_id_missing`, its id forgotten.
-            crate::deploy::adopt::deploy(&ADOPTION, request, find, apply).await
+            crate::deploy::adopt::deploy(&ADOPTION, (tenant, request), find, apply).await
         })
     }
 
@@ -2479,7 +2479,11 @@ impl Graylog {
                 )));
             }
         }
-        let retired = match client.delete(id).await.map_err(tenant_failure)? {
+        let permit = match request.permit(&format!("Graylog definition {id}"), tenant) {
+            Ok(permit) => permit,
+            Err(left) => return Ok(left),
+        };
+        let retired = match client.delete(permit).await.map_err(tenant_failure)? {
             Ok(()) => Retired::Deleted,
             Err(error) if error.definition_missing(id) => Retired::Gone,
             Err(error) => return Err(failed(&error)),

@@ -20,6 +20,7 @@ use std::sync::OnceLock;
 
 use opentide_compile::Rule;
 use opentide_compile::config::Tenant as TenantTable;
+use opentide_compile::delete_facts::{Address, Asked};
 use opentide_compile::derived::derived_address;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::Operation;
@@ -28,6 +29,7 @@ use opentide_connectors::deploy::outcome::RuleOutcome;
 use opentide_schema::platforms::PlatformKey;
 use opentide_workspace::Workspace;
 use opentide_workspace::fs::OsFs;
+use opentide_workspace::state::delete::{Clearance, Reason};
 use opentide_workspace::state::inflight::DeploymentRecord;
 use opentide_workspace::state::{
     inflight_deleted, inflight_derived, inflight_superseded, stores_ids,
@@ -153,7 +155,7 @@ impl Tip {
 pub(crate) type Deployed = HashMap<(String, String), HashSet<String>>;
 
 /// The platforms whose address a deploy derives.
-const DERIVED: [&str; 6] = [
+pub(super) const DERIVED: [&str; 6] = [
     "sentinel",
     "microsoft_defender",
     "splunk",
@@ -375,6 +377,71 @@ impl Sender<'_, '_> {
                             self.production_deploys(platform, table, (uuid, address)) == Some(false)
                         })
                 })
+    }
+
+    /// The addresses production deploys on *tenant* of *platform* that a delete
+    /// for the rule *uuid* could name: any rule's, for the delete facts
+    /// ([`Address::Derived`](opentide_compile::delete_facts::Address::Derived)).
+    /// Every platform but Splunk derives them from the rule's uuid alone, so
+    /// only this rule's are its concern there.
+    ///
+    /// # Errors
+    ///
+    /// Why the tip cannot tell: it does not read, or a file there that names
+    /// the rule does not load.
+    fn production_addresses(
+        &self,
+        uuid: &str,
+        (platform, tenant): (&str, &str),
+    ) -> Result<Vec<String>, String> {
+        let deployed = self.tip.deployed.get_or_init(|| self.read_tip());
+        let deployed = deployed.as_ref().map_err(Clone::clone)?;
+        self.tip
+            .files(self.workspace, self.cx.env)?
+            .unread_naming(uuid)?;
+        let addresses = deployed.get(&(platform.to_owned(), tenant.to_owned()));
+        Ok(addresses
+            .into_iter()
+            .flatten()
+            .filter(|address| platform == "splunk" || address.contains(uuid))
+            .cloned()
+            .collect())
+    }
+
+    /// What this run knows of the rule *uuid* on the tenant of *at* (its
+    /// platform, its name, whether it accepts `RELEASE`), for any delete the
+    /// request sends, one inside an update included (#4756).
+    /// *derived*: opentide derives the rule's address there. *others*: the
+    /// ids other rules bind there, `None` when a state file does not read.
+    pub(super) fn clearance(
+        &self,
+        (platform, tenant, release_tenant): (&str, &str, bool),
+        (uuid, derived): (&str, bool),
+        operation: Operation,
+        others: Option<Vec<String>>,
+    ) -> Clearance {
+        let deployed = |tenant: &str| self.production_addresses(uuid, (platform, tenant));
+        self.with_planning(|planning| {
+            planning.clearance(
+                &OsFs,
+                Asked {
+                    uuid,
+                    platform,
+                    tenant,
+                    release_tenant,
+                    reason: match operation {
+                        Operation::Delete | Operation::Disable => Reason::Asked,
+                        Operation::Create | Operation::Update => Reason::Replaced,
+                    },
+                    address: if derived {
+                        Address::Derived(&deployed)
+                    } else {
+                        Address::Given
+                    },
+                    others,
+                },
+            )
+        })
     }
 
     /// What production deploys, from every rule file at the tip of the

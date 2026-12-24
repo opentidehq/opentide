@@ -138,9 +138,10 @@ impl Auditor for Fake {
 impl Deployer for Fake {
     fn deploy<'a>(
         &'a self,
-        _cx: TenantContext<'a>,
+        cx: TenantContext<'a>,
         request: &'a DeployRequest,
     ) -> BoxFuture<'a, Result<DeployOutcome, DeployError>> {
+        let tenant = cx.tenant.label.tenant.as_str();
         let seen = &self.seen;
         seen.calls.fetch_add(1, Ordering::SeqCst);
         seen.marked
@@ -157,26 +158,27 @@ impl Deployer for Fake {
                     .unwrap_or_else(|| Ok(Listing::Complete(Vec::new())))
             };
             let apply = |target: Target| async move {
+                // The rule addressed: what is done to it is the operation's.
+                let addressed =
+                    (target.id()).map_or(Target::Create, |id| Target::Existing(id.to_owned()));
                 seen.applied.lock().unwrap().push((
-                    target.clone(),
+                    addressed,
                     (request.rule_id.clone(), request.operation, request.adopt),
                 ));
                 Ok(match target {
-                    Target::Existing(id) if id == DOWN => {
+                    target if target.id() == Some(DOWN) => {
                         return Err(DeployError::tenant(DeployFailure::new(
                             "sentinel_one_unreachable",
                             "the console went away",
                         )));
                     }
-                    Target::Existing(id) if id == GONE => {
+                    target if target.id() == Some(GONE) => {
                         Answer::Gone(DeployOutcome::new(None, request.operation))
                     }
                     Target::Create => {
                         Answer::Done(DeployOutcome::new(Some(CREATED.into()), Operation::Create))
                     }
-                    Target::Existing(_) if request.operation == Operation::Delete => {
-                        Answer::Done(DeployOutcome::new(None, Operation::Delete))
-                    }
+                    Target::Delete(_) => Answer::Done(DeployOutcome::new(None, Operation::Delete)),
                     // A create applied to a rule found is an update of it.
                     Target::Existing(id) if request.operation == Operation::Create => {
                         Answer::Done(DeployOutcome::new(Some(id), Operation::Update))
@@ -186,7 +188,7 @@ impl Deployer for Fake {
                     }
                 })
             };
-            adopt::deploy(&CODES, request, find, apply).await
+            adopt::deploy(&CODES, (tenant, request), find, apply).await
         })
     }
 }

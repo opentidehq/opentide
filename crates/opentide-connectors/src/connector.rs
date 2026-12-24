@@ -25,6 +25,8 @@ use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
 use vstd::utf8::encode_utf8;
 
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity, Refusal};
+
 use crate::deploy::outcome::IdChange;
 use crate::error::ConnectorError;
 use crate::{HttpClient, Tenant};
@@ -323,6 +325,13 @@ pub struct DeployRequest {
     /// in a message (`#41`): a rule of this change they also hold is theirs
     /// too, and is not retired (sysdig-1.1 1.28). Empty when none.
     pub shared_with: Vec<String>,
+    /// What the run knows of the rule on this tenant, for any delete the
+    /// deployer sends for the request, one inside an update included (#4756):
+    /// a rename, a change of type, a report the rule moved out of.
+    /// [`Clearance::permit`] decides each. `None` for a caller with no
+    /// workspace to read it from (the SDK, a plugin's): it answers for the
+    /// deletes it asks, as [`Clearance::by_caller`] says.
+    pub clearance: Option<Clearance>,
     /// What [`Deployer::begin`] returned for the tenant: a platform that
     /// read something of the tenant once (Graylog's version) uses it instead
     /// of reading it again. None when the caller did not begin the tenant.
@@ -361,6 +370,7 @@ impl DeployRequest {
             rename_cleanup: RenameCleanup::All,
             record_bound: None,
             shared_with: Vec::new(),
+            clearance: None,
             state: TenantState::none(),
         }
     }
@@ -493,6 +503,21 @@ impl DeployRequest {
     pub fn with_shared_with(mut self, changes: Vec<String>) -> Self {
         self.shared_with = changes;
         self
+    }
+
+    /// The same request with what the run knows of the rule, which its
+    /// deletes are decided on ([`DeployRequest::clearance`]).
+    #[must_use]
+    pub fn with_clearance(mut self, clearance: Clearance) -> Self {
+        self.clearance = Some(clearance);
+        self
+    }
+
+    /// What the deletes of this request are decided on: its
+    /// [`clearance`](DeployRequest::clearance), else the caller's word.
+    pub(crate) fn cleared(&self) -> Clearance {
+        let clearance = self.clearance.clone();
+        clearance.unwrap_or_else(Clearance::by_caller)
     }
 
     /// The same request with the `body` of the create it falls back to
@@ -991,6 +1016,95 @@ pub const ADOPTED_SUFFIX: &str = "_rule_adopted";
 /// a retirement the tenant answers `404`, and forgets the rule's binding.
 #[verus_verify]
 pub const RULE_GONE: &str = "rule_gone";
+
+/// Why a delete that had no permit was not sent, as the message about *what*
+/// (the rule or its object, as a sentence begins with it) on *tenant* says it.
+pub(crate) fn refused_delete(what: &str, tenant: &str, why: Refusal) -> String {
+    let why = match why {
+        Refusal::Unidentified => "is not known to be this rule's",
+        Refusal::OtherRule => "is bound to another rule in the deployment state",
+        Refusal::OthersUnread => {
+            "may be bound to another rule or change: a deployment state file does not read"
+        }
+        Refusal::Production => {
+            "is production's, or may be, and this run cannot persist state. The production run \
+             (--strategy RELEASE on the default branch) finishes after merge"
+        }
+        Refusal::Shared => {
+            "is also another pull or merge request's in the inflight id record, and this run \
+             cannot persist state"
+        }
+    };
+    format!(
+        "{what} on tenant {:?} was not deleted: it {why}.",
+        tenant.trim()
+    )
+}
+
+/// [`refused_delete`] as the warning of a deploy that keeps what it did not
+/// delete ([`SHARD_KEPT`](opentide_compile::state_plan::SHARD_KEPT)).
+pub(crate) fn kept_undeleted(what: &str, tenant: &str, why: Refusal) -> DeployWarning {
+    DeployWarning::new(
+        opentide_compile::state_plan::SHARD_KEPT,
+        refused_delete(what, tenant, why),
+    )
+}
+
+/// The answer to the delete of the rule *id* that had no permit, for *why*:
+/// nothing was sent. A rule that is production's, or another change's, is kept:
+/// so is its row ([`RULE_KEPT`]), and state keeps its id. *rule* is what the
+/// message calls it (`Datadog rule`).
+///
+/// # Errors
+///
+/// [`DELETE_UNDECIDED`] when deployment state does not say whose the rule is:
+/// nothing will delete it until somebody repairs that, so the run says it
+/// failed. *unread* names what does not read, when known.
+pub(crate) fn kept_delete(
+    rule: &str,
+    id: &str,
+    (tenant, unread): (&str, Option<&str>),
+    why: Refusal,
+) -> Result<DeployOutcome, DeployError> {
+    let what = format!("nothing was sent: {rule} {id}");
+    if undecided(why) {
+        return Err(DeployError::rule(DeployFailure::new(
+            DELETE_UNDECIDED,
+            refused_naming(&what, (tenant, unread), why),
+        )));
+    }
+    Ok(DeployOutcome {
+        id_change: Some(IdChange::Keep),
+        ..DeployOutcome::new(None, Operation::Delete)
+    }
+    .with_warnings(vec![kept_undeleted(&what, tenant, why)])
+    .with_events(vec![DeployEvent::new(RULE_KEPT).with_field("rule_id", id)]))
+}
+
+/// [`refused_delete`], and *unread*, what does not read, when that is why.
+pub(crate) fn refused_naming(
+    what: &str,
+    (tenant, unread): (&str, Option<&str>),
+    why: Refusal,
+) -> String {
+    let message = refused_delete(what, tenant, why);
+    match unread.filter(|_| why == Refusal::OthersUnread) {
+        Some(unread) => format!("{message} {unread}. Repair or remove it, then deploy again."),
+        None => message,
+    }
+}
+
+/// The code of a delete that was not sent because deployment state does not
+/// say whose the rule is.
+pub(crate) const DELETE_UNDECIDED: &str = "deployment_state_delete_undecided";
+
+/// Whether a refusal is for want of an answer, not because the rule is to stay.
+pub(crate) const fn undecided(why: Refusal) -> bool {
+    matches!(
+        why,
+        Refusal::Unidentified | Refusal::OtherRule | Refusal::OthersUnread
+    )
+}
 
 /// The event of a rule to disable or delete that row 3c kept, nothing written
 /// for it (deployment-state, Deploy decisions): `opentide deploy` reports its
@@ -2051,6 +2165,25 @@ impl StagedDelete {
     #[must_use]
     pub fn uuid(&self) -> &str {
         &self.uuid
+    }
+
+    /// What the delete of the copy is decided on: the caller read its facts
+    /// (`state::retire`) before it named the copy.
+    #[expect(
+        clippy::unused_self,
+        reason = "the copy carries its clearance once state::retire hands it over (#4756)"
+    )]
+    pub(crate) fn cleared(&self) -> Clearance {
+        Clearance::decided_by_cleanup()
+    }
+
+    /// The permit to delete the copy, for a connector that has read it and
+    /// proved it the rule's; else it is left, *what* (as a sentence begins
+    /// with it) saying which.
+    pub(crate) fn permit(&self, what: &str, tenant: &str) -> Result<DeletePermit, Retired> {
+        self.cleared()
+            .permit(&self.id, Identity::Proven)
+            .map_err(|why| Retired::Left(refused_delete(what, tenant, why)))
     }
 
     /// Whether the copy must carry the marker: every id but a `displaced`

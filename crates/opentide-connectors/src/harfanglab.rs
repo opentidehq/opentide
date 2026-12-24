@@ -32,13 +32,14 @@ use compare::Compared;
 
 use opentide_compile::Json;
 use opentide_compile::json::Object;
+use opentide_workspace::state::delete::{DeletePermit, Identity};
 use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
     BoxFuture, Completeness, DeployOutcome, DeployRequest, Deployer, Operation, Platform, Prober,
     QueryOutcome, QueryRequest, QueryRunner, Retired, Row, SetupFinding, StagedDelete,
-    TenantContext, TimeWindow, columns_of, flatten, probe_verdict,
+    TenantContext, TimeWindow, columns_of, flatten, kept_delete, probe_verdict,
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
@@ -886,13 +887,26 @@ impl<'a> Client<'a> {
         )
     }
 
-    /// Deletes the rule *rule_id* of *kind*: `true` for a 200 or 204 (it was
+    /// The `DELETE` of the rule of *kind* *permit* is for.
+    async fn send_delete(
+        &self,
+        kind: Kind,
+        permit: DeletePermit,
+    ) -> Result<Answer, ConnectorError> {
+        let url = self.rule_url(kind, &permit.spend())?;
+        self.send(self.request(crate::transport::Method::DELETE, &url)?)
+            .await
+    }
+
+    /// Deletes the rule of *kind* *permit* is for: `true` for a 200 or 204 (it was
     /// deleted), `false` for the vendor's own 404 (the tenant does not hold it).
-    pub async fn delete_rule(&self, kind: Kind, rule_id: &str) -> Result<bool, ConnectorError> {
-        let url = self.rule_url(kind, rule_id)?;
-        let answer = self
-            .send(self.request(crate::transport::Method::DELETE, &url)?)
-            .await?;
+    pub async fn delete_rule(
+        &self,
+        kind: Kind,
+        permit: DeletePermit,
+    ) -> Result<bool, ConnectorError> {
+        let rule_id = permit.id().to_owned();
+        let answer = self.send_delete(kind, permit).await?;
         if matches!(answer.status, 200 | 204) {
             return Ok(true);
         }
@@ -1565,7 +1579,16 @@ impl Deployer for HarfangLab {
             let mut warnings = Vec::new();
             let mut left = Vec::new();
             if request.operation == Operation::Delete {
-                gone = !client.delete_rule(kind, &request.rule_id).await?;
+                // A Sigma rule's id is the rule's uuid, the address opentide derives.
+                let id = request.rule_id.as_str();
+                let permit = match request.cleared().permit(id, Identity::Proven) {
+                    Ok(permit) => permit,
+                    Err(why) => {
+                        let tenant = &cx.tenant.label.tenant;
+                        return kept_delete("HarfangLab rule", id, (tenant, None), why);
+                    }
+                };
+                gone = !client.delete_rule(kind, permit).await?;
             } else {
                 client.put_sigma_rule(&request.rule_id, &rule).await?;
                 // A YARA file of this uuid in the run's listing (harfanglab-1.0 1.23, #4369).

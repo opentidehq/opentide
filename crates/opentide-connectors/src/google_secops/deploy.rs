@@ -25,6 +25,7 @@ use crate::connector::{CodedError, TenantContext};
 use crate::deploy::adopt::Listing;
 use crate::deploy::listing::{Listings, Shown, shown};
 use crate::error::ConnectorError;
+use opentide_workspace::state::delete::DeletePermit;
 
 use super::auth::Authorizer;
 use super::client::{ApiError, Client, Failure};
@@ -37,8 +38,8 @@ pub enum Action {
     Create,
     /// The recorded id: update the rule, or disable it.
     Update(String),
-    /// The recorded id, under a DELETION status: archive or delete it.
-    Delete(String),
+    /// The recorded rule, under a DELETION status: archive or delete it.
+    Delete(DeletePermit),
 }
 
 /// One rule to deploy to one instance.
@@ -414,7 +415,7 @@ pub(crate) async fn deploy_traced(
         missing: false,
     };
     let run = match &rule.action {
-        Action::Delete(rule_id) => retire(&client, rule, rule_id, &mut outcome).await,
+        Action::Delete(permit) => retire(&client, rule, permit, &mut outcome).await,
         Action::Create => create(&client, rule, &mut outcome).await,
         Action::Update(rule_id) => update(&client, rule, rule_id, &mut outcome).await,
     };
@@ -991,13 +992,14 @@ pub fn deletion_found_gone(outcome: &RuleOutcome) -> bool {
 async fn retire(
     client: &Client<'_>,
     rule: &RuleDeploy,
-    rule_id: &str,
+    permit: &DeletePermit,
     outcome: &mut Traced,
 ) -> Result<(), CodedError> {
+    let rule_id = permit.id();
     if !rule.delete {
         return archive(client, rule_id, outcome).await;
     }
-    if let Err(failure) = client.delete(rule_id).await {
+    if let Err(failure) = client.delete(permit.clone()).await {
         let error = api(failure)?;
         if error.refused_delete() {
             outcome.warn(

@@ -30,10 +30,18 @@ use opentide_connectors::graylog::{
 };
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Tenant};
 use opentide_schema::vocab::Vocabularies;
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{body_json, body_partial_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
+
+/// The permit to delete the rule *id*, on this caller's word.
+fn permit(id: &str) -> DeletePermit {
+    Clearance::by_caller()
+        .permit(id, Identity::Recorded)
+        .unwrap()
+}
 
 const TOKEN: &str = "GRAYLOG_TOKEN";
 const SECRET: &str = "graylog-test-token-only";
@@ -875,7 +883,7 @@ fn a_delete_forgets_the_id_and_asks_no_verdict() {
         &runtime,
         &server,
         &step(
-            Action::Delete(DEFINITION_ID.to_owned()),
+            Action::Delete(permit(DEFINITION_ID)),
             false,
             Version(7, 2, 0),
         ),
@@ -903,7 +911,7 @@ fn a_delete_of_a_definition_graylog_does_not_have_sends_nothing() {
         &runtime,
         &server,
         &step(
-            Action::Delete(DEFINITION_ID.to_owned()),
+            Action::Delete(permit(DEFINITION_ID)),
             false,
             Version(7, 2, 0),
         ),
@@ -976,7 +984,7 @@ fn a_delete_whose_read_fails_keeps_the_id_and_deletes_nothing() {
             &runtime,
             &server,
             &step(
-                Action::Delete(DEFINITION_ID.to_owned()),
+                Action::Delete(permit(DEFINITION_ID)),
                 false,
                 Version(7, 2, 0),
             ),
@@ -1175,7 +1183,7 @@ fn a_delete_another_definition_depends_on_is_in_use() {
         &runtime,
         &server,
         &step(
-            Action::Delete(DEFINITION_ID.to_owned()),
+            Action::Delete(permit(DEFINITION_ID)),
             false,
             Version(7, 2, 0),
         ),
@@ -4835,7 +4843,7 @@ fn graylog_deploy_calls_send_the_recorded_requests() {
                 let updated = client.update(DEFINITION_ID, &body, enabled).await.unwrap();
                 assert_eq!(updated, Ok(()));
             }
-            assert_eq!(client.delete(DEFINITION_ID).await.unwrap(), Ok(()));
+            assert_eq!(client.delete(permit(DEFINITION_ID)).await.unwrap(), Ok(()));
         }
 
         // The failure table, on the 7.2 tenant.
@@ -4878,7 +4886,7 @@ fn graylog_deploy_calls_send_the_recorded_requests() {
             let error = client.update(id, &body, true).await.unwrap().unwrap_err();
             assert_eq!((error.status, error.code()), (status, code), "{title}");
         }
-        let in_use = client.delete(IN_USE_ID).await.unwrap().unwrap_err();
+        let in_use = client.delete(permit(IN_USE_ID)).await.unwrap().unwrap_err();
         assert_eq!(
             (in_use.status, in_use.code()),
             (409, "graylog_definition_in_use")

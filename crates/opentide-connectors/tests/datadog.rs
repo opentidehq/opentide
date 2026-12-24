@@ -28,11 +28,19 @@ use opentide_connectors::datadog::{
 use opentide_connectors::pace::Clock;
 use opentide_connectors::transport::Method;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Platform, Tenant};
+use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{body_json, body_partial_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use shared::Recorded;
+
+/// The permit to delete the rule *id*, on this caller's word.
+fn permit(id: &str) -> DeletePermit {
+    Clearance::by_caller()
+        .permit(id, Identity::Recorded)
+        .unwrap()
+}
 
 const RULES: &str = "/api/v2/security_monitoring/rules";
 const VALIDATION: &str = "/api/v2/security_monitoring/rules/validation";
@@ -655,7 +663,7 @@ async fn an_invalid_body_fails_with_datadog_s_errors_before_any_write() {
 
 #[tokio::test]
 async fn a_default_rule_is_never_changed_nor_deleted() {
-    for action in [Action::Update(ID.to_owned()), Action::Delete(ID.to_owned())] {
+    for action in [Action::Update(ID.to_owned()), Action::Delete(permit(ID))] {
         let stand = Stand::start().await;
         let mut default = stored(1);
         default["isDefault"] = true.into();
@@ -792,7 +800,7 @@ async fn read_404(stand: &Stand) {
 async fn disabling_or_deleting_a_rule_gone_forgets_it() {
     for (action, disable) in [
         (Action::Update(ID.to_owned()), true),
-        (Action::Delete(ID.to_owned()), false),
+        (Action::Delete(permit(ID)), false),
     ] {
         let stand = Stand::start().await;
         read_404(&stand).await;
@@ -825,7 +833,7 @@ async fn disabling_or_deleting_a_rule_gone_forgets_it() {
 async fn disabling_or_deleting_a_marked_rule_gone_reports_it_gone() {
     for (action, disable) in [
         (Action::Update(ID.to_owned()), true),
-        (Action::Delete(ID.to_owned()), false),
+        (Action::Delete(permit(ID)), false),
     ] {
         let stand = Stand::start().await;
         read_404(&stand).await;
@@ -860,7 +868,7 @@ async fn a_read_refused_other_than_404_fails_the_rule_and_keeps_the_id() {
     for (action, disable) in [
         (Action::Update(ID.to_owned()), false),
         (Action::Update(ID.to_owned()), true),
-        (Action::Delete(ID.to_owned()), false),
+        (Action::Delete(permit(ID)), false),
     ] {
         let stand = Stand::start().await;
         Mock::given(method("GET"))
@@ -903,7 +911,7 @@ async fn a_deletion_of_a_rule_read_deleted_is_gone_without_a_listing() {
         .stored(serde_json::json!({"id": ID, "isDeleted": true, "version": 3}))
         .await;
     stand.no_writes().await;
-    let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(permit(ID))))
         .await
         .unwrap();
     assert_eq!(
@@ -975,7 +983,7 @@ async fn a_404_the_listing_does_not_confirm_fails_and_keeps_the_id() {
                     ..update()
                 }
             } else {
-                rule(Action::Delete(ID.to_owned()))
+                rule(Action::Delete(permit(ID)))
             };
             let outcome = deploy_rule(&stand.session(), &deploy).await.unwrap();
             let failure = outcome.failure.as_ref().unwrap();
@@ -1013,7 +1021,7 @@ async fn a_deletion_answered_404_deleted_nothing() {
             rules.push(listed(ID, &[]));
         }
         stand.page(0, rules).await;
-        let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
+        let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(permit(ID))))
             .await
             .unwrap();
         assert_eq!(outcome.calls, ["GET", "DELETE", "GET rules"]);
@@ -1086,7 +1094,7 @@ async fn a_404_to_a_delete_resent_after_a_gateway_answer_is_a_delete() {
             rules.push(listed(ID, &[]));
         }
         stand.page(0, rules).await;
-        let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
+        let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(permit(ID))))
             .await
             .unwrap();
         assert_eq!(
@@ -1126,7 +1134,7 @@ async fn a_404_to_a_delete_resent_after_a_gateway_answer_is_a_delete() {
         .mount(&stand.server)
         .await;
     stand.page(0, other_rule()).await;
-    let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(permit(ID))))
         .await
         .unwrap();
     assert_eq!(
@@ -1183,7 +1191,7 @@ async fn a_deletion_reads_the_rule_then_deletes_it() {
         .expect(1)
         .mount(&stand.server)
         .await;
-    let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(ID.to_owned())))
+    let outcome = deploy_rule(&stand.session(), &rule(Action::Delete(permit(ID))))
         .await
         .unwrap();
     assert_eq!(outcome.done, Some(("datadog_rule_deleted", ID.to_owned())));
