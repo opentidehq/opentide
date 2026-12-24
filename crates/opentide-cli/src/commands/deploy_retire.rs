@@ -1104,6 +1104,7 @@ fn staged_copy(
     (platform, tenant): (&str, &plan::Tenant),
     request: &Request,
 ) -> Result<Option<Staged>, StateError> {
+    use opentide_compile::backend::{Holds, staging_peers};
     let Request::Delete { rule_id, .. } = request else {
         return Ok(None);
     };
@@ -1115,27 +1116,41 @@ fn staged_copy(
         Err(_) if release => return Ok(None),
         Err(error) => return Err(error),
     };
-    let address = record.get(platform, &tenant.name);
-    if release && address.is_none() {
-        return Ok(None);
-    }
-    let holds = |held: &&opentide_workspace::state::inflight::Change| {
-        !held.merged && change != Some((held.forge, held.number))
-    };
-    let holder = record.changes_of(platform, &tenant.name).iter().find(holds);
-    Ok(holder.map(|held| {
-        let name = &tenant.name;
-        let holder = if held.url.is_empty() {
+    let holder = |tenant: &str| {
+        let mut changes = record.changes_of(platform, tenant).iter();
+        let held =
+            changes.find(|held| !held.merged && change != Some((held.forge, held.number)))?;
+        Some(if held.url.is_empty() {
             format!("#{}", held.number)
         } else {
             held.url.clone()
-        };
-        if release && let Some(address) = address.filter(|address| address != rule_id) {
-            return Staged::Beside(Spared {
-                address: address.to_owned(),
-                holder,
-            });
-        }
+        })
+    };
+    // The copy under another address, on this tenant or on one of the same
+    // backend that pull requests deploy to.
+    let beside = |tenant: &str| {
+        let address = record.get(platform, tenant)?;
+        (address != rule_id).then_some(())?;
+        Some(Staged::Beside(Spared {
+            address: address.to_owned(),
+            holder: holder(tenant)?,
+        }))
+    };
+    if release && record.get(platform, &tenant.name) != Some(rule_id) {
+        let env = |name: &str| search.env.get(name).map(str::to_owned);
+        let peers = staging_peers(
+            &search.owned.config,
+            platform,
+            &tenant.name,
+            Holds::Rules,
+            &env,
+        );
+        return Ok(std::iter::once(&tenant.name)
+            .chain(&peers)
+            .find_map(|tenant| beside(tenant)));
+    }
+    Ok(holder(&tenant.name).map(|holder| {
+        let name = &tenant.name;
         Staged::Left(format!(
             "rule {} {} and the inflight id record binds it on {platform} tenant {name:?} for \
              {holder}, which is open, so this run does not retire it there: opentide deploy \

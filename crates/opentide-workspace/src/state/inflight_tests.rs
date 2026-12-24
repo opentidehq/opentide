@@ -117,6 +117,27 @@ fn the_second_valid_fixture_keeps_its_merged_change_and_displaced_id() {
     assert!(!record.is_empty());
 }
 
+/// Production deployed a rule whole (#4781): no entry of the tenant names a
+/// policy it left any more, and another rule's entries stay as they are.
+#[test]
+fn a_settled_sysdig_rule_is_in_no_policy_production_left() {
+    let held = |id: &str, policies: &[i64]| json!({"id": id, "name": "A", "policies": policies});
+    let mut record =
+        DeploymentRecord::load(&crate::MemoryFs::new(), Path::new("/ws"), UUID).expect("empty");
+    let lists = vec![held("42", &[7, 8]), held("43", &[8])];
+    record.set_displaced("sysdig", "t", lists.clone()).unwrap();
+    record.set_duplicates("sysdig", "t", lists.clone()).unwrap();
+    record.set_joined("t", lists).unwrap();
+    record.set_joined("other", vec![held("42", &[8])]).unwrap();
+    assert!(record.settle_sysdig(" t ", "42", &[7]).unwrap());
+    let left = [held("42", &[7]), held("43", &[8])];
+    assert_eq!(record.displaced["sysdig"]["t"], left);
+    assert_eq!(record.duplicates["sysdig"]["t"], left);
+    assert_eq!(record.joined["sysdig"]["t"], [held("43", &[8])]);
+    assert_eq!(record.joined["sysdig"]["other"], [held("42", &[8])]);
+    assert!(!record.settle_sysdig("t", "42", &[7]).unwrap());
+}
+
 /// `joined` (#4780): a record may hold nothing else, what it says of a rule
 /// is known with the rest, and clearing it empties the record.
 #[test]

@@ -665,10 +665,10 @@ fn keep_live_joined(
     Ok(())
 }
 
-/// Whether *shard* (its Sysdig bindings, by tenant) binds the rule *id*, or
-/// *record* names it.
+/// Whether *shard* (its Sysdig bindings, by tenant) binds the rule *id* or
+/// still replaces it, or *record* names it.
 fn named(shard: &serde_json::Map<String, Value>, record: &DeploymentRecord, id: &str) -> bool {
-    shard.values().any(|bound| id_of(bound) == id) || record.names_sysdig(id)
+    shard.values().any(|bound| sysdig::names(bound, id)) || record.names_sysdig(id)
 }
 
 /// *retirements* without the listed ids a production run is about to take
