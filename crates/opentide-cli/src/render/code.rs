@@ -8,6 +8,8 @@
 //! Only styles are added. The text stays as written, so a stream without
 //! colour reads the same, and each [`Text`] neutralises the control
 //! characters a file or a tenant's answer may hold.
+//!
+//! Verus: out of scope (rule 2): decides colours only; `Text` holds the words, cut by the proved `cut`.
 
 use super::text::Text;
 use anstyle::{AnsiColor, Style};
