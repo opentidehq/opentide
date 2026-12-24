@@ -17,6 +17,8 @@
 //!   is of a text that parses. It is asked under an item of one bare word
 //!   ([`BARE_ITEM`]) and under one that holds spaces ([`ITEM`]), a syntax error
 //!   if it is written without its quotes.
+//! - `ast`: an `and` or `or` of the AST has two operands or more: libsinsp's
+//!   parser gives a lone operand back as it is.
 //! - `order`: under two block lists that name each other, the condition's first
 //!   and [`OTHER`], whose name sorts before any word, the expansion leaves
 //!   [`OTHER`] (#4294): each list is read in block order, and an item names a
@@ -47,6 +49,15 @@ const OTHER: &str = "0_opentide_fuzz_list";
 pub fn exercise(text: &str, tokens: &[HighlightToken]) {
     if let Some(fault) = fields_fault(text, tokens, &opentide_falco::fields(text)) {
         known::fail("falco_fields", &format!("falco_fields: {fault}"));
+    }
+    if let Some(fault) = opentide_falco::debug_lower(text, true)
+        .ok()
+        .and_then(|ast| lone_operand(&ast))
+    {
+        known::fail(
+            "falco_ast",
+            &format!("falco_ast: {fault}: `{}`", text.escape_debug()),
+        );
     }
     // Each expansion under a block list of the text's own name flattens every
     // default list again: a corpus file that big is a list of conditions the
@@ -94,6 +105,19 @@ pub fn exercise(text: &str, tokens: &[HighlightToken]) {
                 ),
             );
         }
+    }
+}
+
+/// The first `and` or `or` of `e` with fewer than two operands, if there is
+/// one.
+fn lone_operand(e: &Expr) -> Option<String> {
+    match e {
+        Expr::And(c, _) | Expr::Or(c, _) if c.len() < 2 => {
+            Some(format!("an `and` or `or` of {} operands", c.len()))
+        }
+        Expr::And(c, _) | Expr::Or(c, _) => c.iter().find_map(lone_operand),
+        Expr::Not(c, _) => lone_operand(c),
+        _ => None,
     }
 }
 
