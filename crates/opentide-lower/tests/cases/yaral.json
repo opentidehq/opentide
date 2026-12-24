@@ -2344,30 +2344,6 @@
   ]
  },
  {
-  "name": "round to two digits",
-  "query": "rule r {\n  events:\n    math.round($e.network.sent_bytes, 2) = 1.23\n  condition:\n    $e\n}",
-  "covers": [
-   "function::math.round"
-  ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
-  "events": [
-   {
-    "fields": {
-     "network.sent_bytes": 1.2345
-    }
-   },
-   {
-    "fields": {
-     "network.sent_bytes": 1.3
-    }
-   }
-  ],
-  "ids": [
-   "a"
-  ]
- },
- {
   "name": "is increasing",
   "query": "rule r {\n  events:\n    math.is_increasing(0-1, 0, $e.network.sent_bytes)\n  condition:\n    $e\n}",
   "covers": [
@@ -2905,7 +2881,14 @@
   ],
   "ids": [
    "a"
-  ]
+  ],
+  "environment": {
+   "open": {
+    "yaral:bad_time": {
+     "value": 0
+    }
+   }
+  }
  },
  {
   "name": "seconds of a text in a zone",
@@ -2939,7 +2922,14 @@
   ],
   "ids": [
    "a"
-  ]
+  ],
+  "environment": {
+   "open": {
+    "yaral:bad_time": {
+     "value": 0
+    }
+   }
+  }
  },
  {
   "name": "now is after the event",
@@ -5945,6 +5935,229 @@
   ],
   "ids": [
    "b"
+  ]
+ },
+ {
+  "name": "length of a path with two repeated fields is the total",
+  "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    arrays.length($e.intermediary.ip) = 3\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.length"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "intermediary": [
+      {
+       "ip": [
+        "1.1.1.1",
+        "2.2.2.2"
+       ]
+      },
+      {
+       "ip": [
+        "3.3.3.3"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "intermediary": [
+      {
+       "ip": [
+        "1.1.1.1",
+        "2.2.2.2"
+       ]
+      },
+      {
+       "hostname": "x"
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "intermediary": [
+      {
+       "ip": [
+        "1.1.1.1",
+        "2.2.2.2",
+        "3.3.3.3"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "an element of numbers as a text",
+  "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    strings.concat(\"n\", arrays.index_to_str([1, 3, 2], 2)) = \"n2\" and arrays.index_to_str([1, 3, 2], 2) = \"2\"\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.index_to_str"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "target.port": 1
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "ceil and floor of what does not fit are zero",
+  "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    math.ceil(184467440737095516160.0) = 0 and math.floor(184467440737095516160.0) = 0\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "target.port": 1
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "round to two digits may cut, as the page's example does",
+  "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    math.round(1.2567, 2) = 1.25\n  condition:\n    $e\n}",
+  "covers": [
+   "function::math.round"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "target.port": 1
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:round_digits": 1
+   }
+  }
+ },
+ {
+  "name": "round to two digits may round",
+  "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    math.round(1.2567, 2) = 1.26\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "target.port": 1
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:round_digits": 0
+   }
+  }
+ },
+ {
+  "name": "a timestamp to the granularities",
+  "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    timestamp.get_timestamp(1708598631, \"SECOND\", \"GMT\") = \"2024-02-22 10:43:51\"\n    timestamp.get_timestamp(1708598631, \"MINUTE\", \"GMT\") = \"2024-02-22 10:43\"\n    timestamp.get_timestamp(1708598631, \"HOUR\", \"GMT\") = \"2024-02-22 10\"\n    timestamp.get_timestamp(1708598631, \"DATE\", \"GMT\") = \"2024-02-22\"\n    timestamp.get_timestamp(1708598631, \"WEEK\", \"GMT\") = \"2024-02-18\"\n    timestamp.get_timestamp(1708598631, \"MONTH\", \"GMT\") = \"2024-02\"\n    timestamp.get_timestamp(1708598631, \"YEAR\", \"GMT\") = \"2024\"\n  condition:\n    $e\n}",
+  "covers": [
+   "function::timestamp.get_timestamp"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "target.port": 1
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "trim may leave white space it is not told of",
+  "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    strings.trim($e.principal.hostname, \"x\") = \" web\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "x web"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:trimmed_space": 0
+   }
+  }
+ },
+ {
+  "name": "trim may take white space it is not told of",
+  "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    strings.trim($e.principal.hostname, \"x\") = \"web\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "x web"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:trimmed_space": 1
+   }
+  }
+ },
+ {
+  "name": "concat of what a function gives",
+  "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    strings.concat(math.abs($e.target.port), \"/\", strings.length($e.principal.hostname)) = \"22/3\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "web",
+     "target.port": 22
+    }
+   }
+  ],
+  "ids": [
+   "a"
   ]
  }
 ]

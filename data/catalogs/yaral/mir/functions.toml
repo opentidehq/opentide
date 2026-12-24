@@ -127,12 +127,12 @@ of = "function"
 names = ["arrays.contains"]
 test = '{"some": {"arg": 0}, "as": "$item", "where": {"test": {"element": "$item"}, "op": "eq", "values": [{"arg": 1}], "missing": false, "case": "exact"}}'
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
 
 [[row]]
 of = "function"
 names = ["arrays.index_to_str"]
-term = '{"call": "coalesce", "args": [{"call": "get", "args": [{"arg": 0}, {"arg": 1}]}, {"const": ""}]}'
+term = '{"call": "coalesce", "args": [{"call": "cast", "args": [{"call": "get", "args": [{"arg": 0}, {"arg": 1}]}], "to": "string"}, {"const": ""}]}'
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 
@@ -159,7 +159,14 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 
 [[row]]
 of = "function"
-names = ["arrays.length", "arrays.size"]
+names = ["arrays.length"]
+code = "The `size` of the list, or the sum of the sizes over the levels of a path with several."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+
+[[row]]
+of = "function"
+names = ["arrays.size"]
 term = '{"call": "coalesce", "args": [{"call": "size", "args": [{"arg": 0}]}, {"const": 0}]}'
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
@@ -211,7 +218,7 @@ of = "function"
 names = ["cast.as_uint"]
 box = { why = "unsupported" }
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
+source = "https://docs.cloud.google.com/chronicle/docs/detection/yara-l-issues"
 
 [[row]]
 of = "function"
@@ -258,7 +265,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 [[row]]
 of = "function"
 names = ["strings.extract_domain", "strings.extract_hostname"]
-box = { why = "unsupported", reads = "args", same_answer = "always" }
+box = { why = "unsupported", reads = "args", same_answer = "run" }
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 
@@ -272,14 +279,14 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 [[row]]
 of = "function"
 names = ["math.ceil"]
-term = '{"call": "coalesce", "args": [{"call": "ceil", "args": [{"arg": 0}]}, {"const": 0}]}'
+term = '{"call": "coalesce", "args": [{"call": "cast", "args": [{"call": "ceil", "args": [{"arg": 0}]}], "to": "int"}, {"const": 0}]}'
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 
 [[row]]
 of = "function"
 names = ["math.floor"]
-term = '{"call": "coalesce", "args": [{"call": "floor", "args": [{"arg": 0}]}, {"const": 0}]}'
+term = '{"call": "coalesce", "args": [{"call": "cast", "args": [{"call": "floor", "args": [{"arg": 0}]}], "to": "int"}, {"const": 0}]}'
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 
@@ -335,7 +342,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 [[row]]
 of = "function"
 names = ["optimization.sample_rate"]
-box = { why = "unsupported", reads = "args" }
+box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 
@@ -426,21 +433,21 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 [[row]]
 of = "function"
 names = ["strings.trim"]
-term = '{"call": "trim", "args": [{"arg": 0}], "chars": {"bare": 1}, "side": "both"}'
+code = "A `trim` of the characters from both ends, and maybe of white space."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 
 [[row]]
 of = "function"
 names = ["strings.ltrim"]
-term = '{"call": "trim", "args": [{"arg": 0}], "chars": {"bare": 1}, "side": "start"}'
+code = "A `trim` of the characters from the start, and maybe of white space."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 
 [[row]]
 of = "function"
 names = ["strings.rtrim"]
-term = '{"call": "trim", "args": [{"arg": 0}], "chars": {"bare": 1}, "side": "end"}'
+code = "A `trim` of the characters from the end, and maybe of white space."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 

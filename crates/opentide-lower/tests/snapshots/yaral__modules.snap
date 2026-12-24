@@ -417,7 +417,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,78],"input":{"at":[0,100],"input":{"at":[0,100],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[51,72],"field":"principal.hostname"},{"const":""}],"at":[51,72],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,78],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[51,72],"field":"principal.hostname"},{"at":[37,73],"const":","}],"at":[37,73],"call":"split"}],"call":"size"},{"const":0}],"at":[23,74],"call":"coalesce"},"values":[{"at":[77,78],"const":4}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,78],"input":{"at":[0,100],"input":{"at":[0,100],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[51,72],"field":"principal.hostname"},{"const":""}],"at":[51,72],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,78],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[51,72],"field":"principal.hostname"},{"at":[37,73],"const":","}],"at":[37,73],"call":"split"}],"at":[23,74],"call":"size"},{"at":[23,74],"const":0}],"at":[23,74],"call":"coalesce"},"values":[{"at":[77,78],"const":4}]}}},"profile":"yaral/1"}
 
 ## capture takes the first match
 rule r {
@@ -444,7 +444,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,90],"input":{"at":[0,112],"input":{"at":[0,112],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[52,73],"field":"principal.hostname"},{"const":""}],"at":[52,73],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,90],"missing":false,"op":"eq","test":{"args":[{"args":[{"all":true,"args":[{"at":[52,73],"field":"principal.hostname"}],"at":[37,85],"call":"capture","case":"exact","dialect":"re2","group":0,"no_match":"empty","pattern":"a+[1-9]"}],"call":"size"},{"const":0}],"at":[23,86],"call":"coalesce"},"values":[{"at":[89,90],"const":2}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,90],"input":{"at":[0,112],"input":{"at":[0,112],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[52,73],"field":"principal.hostname"},{"const":""}],"at":[52,73],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,90],"missing":false,"op":"eq","test":{"args":[{"args":[{"all":true,"args":[{"at":[52,73],"field":"principal.hostname"}],"at":[37,85],"call":"capture","case":"exact","dialect":"re2","group":0,"no_match":"empty","pattern":"a+[1-9]"}],"at":[23,86],"call":"size"},{"at":[23,86],"const":0}],"at":[23,86],"call":"coalesce"},"values":[{"at":[89,90],"const":2}]}}},"profile":"yaral/1"}
 
 ## capture all takes the group of every match
 rule r {
@@ -453,7 +453,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,104],"input":{"at":[0,126],"input":{"at":[0,126],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[58,79],"field":"principal.hostname"},{"const":""}],"at":[58,79],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,104],"missing":false,"op":"eq","test":{"args":[{"args":[{"all":true,"args":[{"at":[58,79],"field":"principal.hostname"}],"at":[43,93],"call":"capture","case":"exact","dialect":"re2","group":1,"no_match":"empty","pattern":"(a+)[1-9]"},{"at":[95,96],"const":1}],"call":"get"},{"const":""}],"at":[23,97],"call":"coalesce"},"values":[{"at":[100,104],"const":"aa"}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,104],"input":{"at":[0,126],"input":{"at":[0,126],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[58,79],"field":"principal.hostname"},{"const":""}],"at":[58,79],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,104],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"all":true,"args":[{"at":[58,79],"field":"principal.hostname"}],"at":[43,93],"call":"capture","case":"exact","dialect":"re2","group":1,"no_match":"empty","pattern":"(a+)[1-9]"},{"at":[95,96],"const":1}],"call":"get"}],"call":"cast","to":"string"},{"const":""}],"at":[23,97],"call":"coalesce"},"values":[{"at":[100,104],"const":"aa"}]}}},"profile":"yaral/1"}
 
 ## capture without a match is empty
 rule r {
@@ -543,7 +543,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,72],"input":{"at":[0,94],"input":{"at":[0,94],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[36,57],"field":"principal.hostname"},{"const":""}],"at":[36,57],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,72],"missing":false,"op":"eq","test":{"args":[{"at":[36,57],"field":"principal.hostname"}],"at":[23,64],"call":"trim","chars":" a","side":"both"},"values":[{"at":[67,72],"const":"str"}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,72],"input":{"at":[0,94],"input":{"at":[0,94],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[36,57],"field":"principal.hostname"},{"const":""}],"at":[36,57],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,72],"missing":false,"op":"eq","test":{"at":[23,64],"id":"yaral:trimmed_space","open":[{"args":[{"at":[36,57],"field":"principal.hostname"}],"at":[23,64],"call":"trim","chars":" a","side":"both"},{"args":[{"at":[36,57],"field":"principal.hostname"}],"at":[23,64],"call":"trim","chars":" a \t\r\n","side":"both"}],"reason":"The page says that the trim functions remove white space and the characters of the second argument, and no example has white space that the argument does not name."},"values":[{"at":[67,72],"const":"str"}]}}},"profile":"yaral/1"}
 
 ## ltrim takes them from the start
 rule r {
@@ -552,7 +552,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,72],"input":{"at":[0,94],"input":{"at":[0,94],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[37,58],"field":"principal.hostname"},{"const":""}],"at":[37,58],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,72],"missing":false,"op":"eq","test":{"args":[{"at":[37,58],"field":"principal.hostname"}],"at":[23,64],"call":"trim","chars":"a","side":"start"},"values":[{"at":[67,72],"const":"bca"}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,72],"input":{"at":[0,94],"input":{"at":[0,94],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[37,58],"field":"principal.hostname"},{"const":""}],"at":[37,58],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,72],"missing":false,"op":"eq","test":{"at":[23,64],"id":"yaral:trimmed_space","open":[{"args":[{"at":[37,58],"field":"principal.hostname"}],"at":[23,64],"call":"trim","chars":"a","side":"start"},{"args":[{"at":[37,58],"field":"principal.hostname"}],"at":[23,64],"call":"trim","chars":"a \t\r\n","side":"start"}],"reason":"The page says that the trim functions remove white space and the characters of the second argument, and no example has white space that the argument does not name."},"values":[{"at":[67,72],"const":"bca"}]}}},"profile":"yaral/1"}
 
 ## rtrim takes them from the end
 rule r {
@@ -561,7 +561,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,72],"input":{"at":[0,94],"input":{"at":[0,94],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[37,58],"field":"principal.hostname"},{"const":""}],"at":[37,58],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,72],"missing":false,"op":"eq","test":{"args":[{"at":[37,58],"field":"principal.hostname"}],"at":[23,64],"call":"trim","chars":"a","side":"end"},"values":[{"at":[67,72],"const":"abc"}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,72],"input":{"at":[0,94],"input":{"at":[0,94],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[37,58],"field":"principal.hostname"},{"const":""}],"at":[37,58],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,72],"missing":false,"op":"eq","test":{"at":[23,64],"id":"yaral:trimmed_space","open":[{"args":[{"at":[37,58],"field":"principal.hostname"}],"at":[23,64],"call":"trim","chars":"a","side":"end"},{"args":[{"at":[37,58],"field":"principal.hostname"}],"at":[23,64],"call":"trim","chars":"a \t\r\n","side":"end"}],"reason":"The page says that the trim functions remove white space and the characters of the second argument, and no example has white space that the argument does not name."},"values":[{"at":[67,72],"const":"abc"}]}}},"profile":"yaral/1"}
 
 ## count substrings without overlap
 rule r {
@@ -687,7 +687,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,59],"input":{"at":[0,81],"input":{"at":[0,81],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[33,54],"field":"network.sent_bytes"},{"const":0}],"at":[33,54],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,59],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[33,54],"field":"network.sent_bytes"}],"call":"ceil"},{"const":0}],"at":[23,55],"call":"coalesce"},"values":[{"at":[58,59],"const":3}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,59],"input":{"at":[0,81],"input":{"at":[0,81],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[33,54],"field":"network.sent_bytes"},{"const":0}],"at":[33,54],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,59],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[33,54],"field":"network.sent_bytes"}],"call":"ceil"}],"call":"cast","to":"int"},{"const":0}],"at":[23,55],"call":"coalesce"},"values":[{"at":[58,59],"const":3}]}}},"profile":"yaral/1"}
 
 ## floor
 rule r {
@@ -696,7 +696,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,60],"input":{"at":[0,82],"input":{"at":[0,82],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[34,55],"field":"network.sent_bytes"},{"const":0}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,60],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[34,55],"field":"network.sent_bytes"}],"call":"floor"},{"const":0}],"at":[23,56],"call":"coalesce"},"values":[{"at":[59,60],"const":2}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,60],"input":{"at":[0,82],"input":{"at":[0,82],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[34,55],"field":"network.sent_bytes"},{"const":0}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,60],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[34,55],"field":"network.sent_bytes"}],"call":"floor"}],"call":"cast","to":"int"},{"const":0}],"at":[23,56],"call":"coalesce"},"values":[{"at":[59,60],"const":2}]}}},"profile":"yaral/1"}
 
 ## sqrt
 rule r {
@@ -734,15 +734,6 @@ rule r {
 }
 {"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,60],"input":{"at":[0,82],"input":{"at":[0,82],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[34,55],"field":"network.sent_bytes"},{"const":0}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,60],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[34,55],"field":"network.sent_bytes"}],"at":[23,56],"call":"round","half":{"id":"yaral:round_half","open":["away","even"],"reason":"No page says which way `math.round` takes a half."}},{"at":[23,56],"const":0}],"at":[23,56],"call":"coalesce"},"values":[{"at":[59,60],"const":3}]}}},"profile":"yaral/1"}
 
-## round to two digits
-rule r {
-  events:
-    math.round($e.network.sent_bytes, 2) = 1.23
-  condition:
-    $e
-}
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,66],"input":{"at":[0,88],"input":{"at":[0,88],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[34,55],"field":"network.sent_bytes"},{"const":0}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,66],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[34,55],"field":"network.sent_bytes"}],"at":[23,59],"call":"round","digits":2,"half":{"id":"yaral:round_half","open":["away","even"],"reason":"No page says which way `math.round` takes a half."}},{"at":[23,59],"const":0}],"at":[23,59],"call":"coalesce"},"values":[{"at":[62,66],"const":1.23,"type":"real"}]}}},"profile":"yaral/1"}
-
 ## is increasing
 rule r {
   events:
@@ -759,7 +750,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,57],"input":{"at":[0,79],"input":{"at":[0,79],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[37,52],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[37,52],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,57],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[37,52],"field":"principal.ip"}],"call":"size"},{"const":0}],"at":[23,53],"call":"coalesce"},"values":[{"at":[56,57],"const":2}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,57],"input":{"at":[0,79],"input":{"at":[0,79],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[23,53],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[23,53],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,57],"missing":false,"op":"eq","test":{"args":[{"at":[23,53],"field":"principal.ip"}],"at":[23,53],"call":"size"},"values":[{"at":[56,57],"const":2}]}}},"profile":"yaral/1"}
 
 ## the size of no list is zero
 rule r {
@@ -786,7 +777,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,70],"input":{"at":[0,92],"input":{"at":[0,92],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[43,58],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[43,58],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,70],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[43,58],"field":"principal.ip"},{"args":[{"at":[60,61],"const":0},{"at":[62,63],"const":1}],"at":[60,63],"call":"subtract"}],"call":"get"},{"const":""}],"at":[23,64],"call":"coalesce"},"values":[{"at":[67,70],"const":"b"}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,70],"input":{"at":[0,92],"input":{"at":[0,92],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[43,58],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[43,58],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,70],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[43,58],"field":"principal.ip"},{"args":[{"at":[60,61],"const":0},{"at":[62,63],"const":1}],"at":[60,63],"call":"subtract"}],"call":"get"}],"call":"cast","to":"string"},{"const":""}],"at":[23,64],"call":"coalesce"},"values":[{"at":[67,70],"const":"b"}]}}},"profile":"yaral/1"}
 
 ## an element past the end is empty
 rule r {
@@ -795,7 +786,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,67],"input":{"at":[0,89],"input":{"at":[0,89],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[43,58],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[43,58],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,67],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[43,58],"field":"principal.ip"},{"at":[60,61],"const":6}],"call":"get"},{"const":""}],"at":[23,62],"call":"coalesce"},"values":[{"at":[65,67],"const":""}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,67],"input":{"at":[0,89],"input":{"at":[0,89],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[43,58],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[43,58],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,67],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[43,58],"field":"principal.ip"},{"at":[60,61],"const":6}],"call":"get"}],"call":"cast","to":"string"},{"const":""}],"at":[23,62],"call":"coalesce"},"values":[{"at":[65,67],"const":""}]}}},"profile":"yaral/1"}
 
 ## an element as a number
 rule r {
@@ -822,7 +813,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,86],"input":{"at":[0,108],"input":{"at":[0,108],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[51,66],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[51,66],"call":"coalesce"}],["target.ip",{"args":[{"at":[68,80],"field":"target.ip"},{"args":[],"call":"list"}],"at":[68,80],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,86],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[51,66],"field":"principal.ip"},{"at":[68,80],"field":"target.ip"}],"at":[37,81],"call":"list_concat"}],"call":"size"},{"const":0}],"at":[23,82],"call":"coalesce"},"values":[{"at":[85,86],"const":3}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,86],"input":{"at":[0,108],"input":{"at":[0,108],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[51,66],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[51,66],"call":"coalesce"}],["target.ip",{"args":[{"at":[68,80],"field":"target.ip"},{"args":[],"call":"list"}],"at":[68,80],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,86],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[51,66],"field":"principal.ip"},{"at":[68,80],"field":"target.ip"}],"at":[37,81],"call":"list_concat"}],"at":[23,82],"call":"size"},{"at":[23,82],"const":0}],"at":[23,82],"call":"coalesce"},"values":[{"at":[85,86],"const":3}]}}},"profile":"yaral/1"}
 
 ## the hour
 rule r {
@@ -912,7 +903,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,96],"input":{"at":[0,118],"input":{"at":[0,118],"name":"events","node":"source"},"node":"map","set":[["metadata.ingestion_labels[\"v\"]",{"args":[{"args":[{"args":[{"args":[{"at":[49,82],"field":"metadata.ingestion_labels"}],"as":"$label","at":[49,82],"call":"list_filter","where":{"at":[49,82],"missing":false,"op":"eq","test":{"args":[{"element":"$label"},{"const":"key"}],"at":[49,82],"call":"get"},"values":[{"const":"v"}]}},{"const":"value"}],"at":[49,82],"call":"get"},{"const":0}],"at":[49,82],"call":"get"},{"const":""}],"at":[49,82],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,96],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[49,82],"field":"metadata.ingestion_labels[\"v\"]"}],"at":[23,83],"call":"parse_time","format":"%Y-%m-%d %H:%M:%S","zone":"UTC"}],"at":[23,83],"call":"cast","to":"int","unit":"1s"},"values":[{"at":[86,96],"const":1708598580}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,96],"input":{"at":[0,118],"input":{"at":[0,118],"name":"events","node":"source"},"node":"map","set":[["metadata.ingestion_labels[\"v\"]",{"args":[{"args":[{"args":[{"args":[{"at":[49,82],"field":"metadata.ingestion_labels"}],"as":"$label","at":[49,82],"call":"list_filter","where":{"at":[49,82],"missing":false,"op":"eq","test":{"args":[{"element":"$label"},{"const":"key"}],"at":[49,82],"call":"get"},"values":[{"const":"v"}]}},{"const":"value"}],"at":[49,82],"call":"get"},{"const":0}],"at":[49,82],"call":"get"},{"const":""}],"at":[49,82],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,96],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[49,82],"field":"metadata.ingestion_labels[\"v\"]"}],"at":[23,83],"call":"parse_time","format":"%Y-%m-%d %H:%M:%S","zone":"UTC"}],"at":[23,83],"call":"cast","to":"int","unit":"1s"},{"at":[23,83],"id":"yaral:bad_time","open":"any","reason":"No page says what `timestamp.as_unix_seconds` gives for a text that is not a time."}],"at":[23,83],"call":"coalesce"},"values":[{"at":[86,96],"const":1708598580}]}}},"profile":"yaral/1"}
 
 ## seconds of a text in a zone
 rule r {
@@ -921,7 +912,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,116],"input":{"at":[0,138],"input":{"at":[0,138],"name":"events","node":"source"},"node":"map","set":[["metadata.ingestion_labels[\"v\"]",{"args":[{"args":[{"args":[{"args":[{"at":[49,82],"field":"metadata.ingestion_labels"}],"as":"$label","at":[49,82],"call":"list_filter","where":{"at":[49,82],"missing":false,"op":"eq","test":{"args":[{"element":"$label"},{"const":"key"}],"at":[49,82],"call":"get"},"values":[{"const":"v"}]}},{"const":"value"}],"at":[49,82],"call":"get"},{"const":0}],"at":[49,82],"call":"get"},{"const":""}],"at":[49,82],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,116],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[49,82],"field":"metadata.ingestion_labels[\"v\"]"}],"at":[23,103],"call":"parse_time","format":"%Y-%m-%d %H:%M:%S","zone":"America/New_York"}],"at":[23,103],"call":"cast","to":"int","unit":"1s"},"values":[{"at":[106,116],"const":1708616580}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,116],"input":{"at":[0,138],"input":{"at":[0,138],"name":"events","node":"source"},"node":"map","set":[["metadata.ingestion_labels[\"v\"]",{"args":[{"args":[{"args":[{"args":[{"at":[49,82],"field":"metadata.ingestion_labels"}],"as":"$label","at":[49,82],"call":"list_filter","where":{"at":[49,82],"missing":false,"op":"eq","test":{"args":[{"element":"$label"},{"const":"key"}],"at":[49,82],"call":"get"},"values":[{"const":"v"}]}},{"const":"value"}],"at":[49,82],"call":"get"},{"const":0}],"at":[49,82],"call":"get"},{"const":""}],"at":[49,82],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,116],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[49,82],"field":"metadata.ingestion_labels[\"v\"]"}],"at":[23,103],"call":"parse_time","format":"%Y-%m-%d %H:%M:%S","zone":"America/New_York"}],"at":[23,103],"call":"cast","to":"int","unit":"1s"},{"at":[23,103],"id":"yaral:bad_time","open":"any","reason":"No page says what `timestamp.as_unix_seconds` gives for a text that is not a time."}],"at":[23,103],"call":"coalesce"},"values":[{"at":[106,116],"const":1708616580}]}}},"profile":"yaral/1"}
 
 ## now is after the event
 rule r {
@@ -1875,3 +1866,99 @@ order:
 limit:
   1
 {"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[75,85],"input":{"at":[34,57],"input":{"at":[0,22],"input":{"at":[0,85],"input":{"at":[0,85],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[0,18],"field":"network.sent_bytes"},{"const":0}],"at":[0,18],"call":"coalesce"}]]},"node":"filter","where":{"at":[0,22],"missing":false,"op":"gt","test":{"at":[0,18],"field":"network.sent_bytes"},"values":[{"at":[21,22],"const":0}]}},"node":"map","set":[["b",{"at":[39,57],"field":"network.sent_bytes"}]]},"n":1,"node":"keep","order":[{"by":{"at":[67,69],"field":"b"},"dir":"desc","missing":"last"}],"per":[]}},"profile":"yaral/1"}
+
+## length of a path with two repeated fields is the total
+rule r {
+  events:
+    $e.metadata.id != ""
+    arrays.length($e.intermediary.ip) = 3
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[48,85],"input":{"at":[23,43],"input":{"at":[0,107],"input":{"at":[0,107],"name":"events","node":"source"},"node":"map","set":[["intermediary",{"args":[{"at":[48,81],"field":"intermediary"},{"args":[],"call":"list"}],"at":[48,81],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,43],"missing":true,"negated":true,"op":"eq","test":{"at":[23,37],"field":"$id"},"values":[{"at":[41,43],"const":""}]}},"node":"filter","where":{"at":[48,85],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[48,81],"field":"intermediary"}],"as":"$m1","at":[48,81],"call":"list_map","do":{"args":[{"args":[{"args":[{"element":"$m1"},{"const":"ip"}],"at":[48,81],"call":"get"},{"args":[],"call":"list"}],"at":[48,81],"call":"coalesce"}],"at":[48,81],"call":"size"}}],"at":[48,81],"call":"list_sum"},"values":[{"at":[84,85],"const":3}]}}},"profile":"yaral/1"}
+
+## an element of numbers as a text
+rule r {
+  events:
+    $e.metadata.id != ""
+    strings.concat("n", arrays.index_to_str([1, 3, 2], 2)) = "n2" and arrays.index_to_str([1, 3, 2], 2) = "2"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[114,153],"input":{"at":[48,109],"input":{"at":[23,43],"input":{"at":[0,175],"name":"events","node":"source"},"node":"filter","where":{"at":[23,43],"missing":true,"negated":true,"op":"eq","test":{"at":[23,37],"field":"$id"},"values":[{"at":[41,43],"const":""}]}},"node":"filter","where":{"at":[48,109],"missing":false,"op":"eq","test":{"args":[{"at":[63,66],"const":"n"},{"args":[{"args":[{"args":[{"args":[{"at":[89,90],"const":1},{"at":[92,93],"const":3},{"at":[95,96],"const":2}],"at":[88,97],"call":"list"},{"at":[99,100],"const":2}],"call":"get"}],"call":"cast","to":"string"},{"const":""}],"at":[68,101],"call":"coalesce"}],"at":[48,102],"call":"concat"},"values":[{"at":[105,109],"const":"n2"}]}},"node":"filter","where":{"at":[114,153],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"args":[{"at":[135,136],"const":1},{"at":[138,139],"const":3},{"at":[141,142],"const":2}],"at":[134,143],"call":"list"},{"at":[145,146],"const":2}],"call":"get"}],"call":"cast","to":"string"},{"const":""}],"at":[114,147],"call":"coalesce"},"values":[{"at":[150,153],"const":"2"}]}}},"profile":"yaral/1"}
+
+## ceil and floor of what does not fit are zero
+rule r {
+  events:
+    $e.metadata.id != ""
+    math.ceil(184467440737095516160.0) = 0 and math.floor(184467440737095516160.0) = 0
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[91,130],"input":{"at":[48,86],"input":{"at":[23,43],"input":{"at":[0,152],"name":"events","node":"source"},"node":"filter","where":{"at":[23,43],"missing":true,"negated":true,"op":"eq","test":{"at":[23,37],"field":"$id"},"values":[{"at":[41,43],"const":""}]}},"node":"filter","where":{"at":[48,86],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[58,81],"const":1.844674407370955e+20,"type":"real"}],"call":"ceil"}],"call":"cast","to":"int"},{"const":0}],"at":[48,82],"call":"coalesce"},"values":[{"at":[85,86],"const":0}]}},"node":"filter","where":{"at":[91,130],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[102,125],"const":1.844674407370955e+20,"type":"real"}],"call":"floor"}],"call":"cast","to":"int"},{"const":0}],"at":[91,126],"call":"coalesce"},"values":[{"at":[129,130],"const":0}]}}},"profile":"yaral/1"}
+
+## round to two digits may cut, as the page's example does
+rule r {
+  events:
+    $e.metadata.id != ""
+    math.round(1.2567, 2) = 1.25
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[48,76],"input":{"at":[23,43],"input":{"at":[0,98],"name":"events","node":"source"},"node":"filter","where":{"at":[23,43],"missing":true,"negated":true,"op":"eq","test":{"at":[23,37],"field":"$id"},"values":[{"at":[41,43],"const":""}]}},"node":"filter","where":{"at":[48,76],"missing":false,"op":"eq","test":{"args":[{"at":[48,69],"id":"yaral:round_digits","open":[{"args":[{"at":[59,65],"const":1.2567,"type":"real"}],"at":[48,69],"call":"round","digits":2,"half":{"id":"yaral:round_half","open":["away","even"],"reason":"No page says which way `math.round` takes a half."}},{"args":[{"args":[{"args":[{"at":[59,65],"const":1.2567,"type":"real"},{"at":[48,69],"const":100.0,"type":"real"}],"at":[48,69],"call":"multiply"}],"at":[48,69],"call":"cast","fraction":"cut","to":"int"},{"at":[48,69],"const":100.0,"type":"real"}],"at":[48,69],"call":"divide","result":"real"}],"reason":"`math.round(1.2567, 2)` is 1.25 in the page's example, which cuts, and the text beside it says that it rounds."},{"at":[48,69],"const":0}],"at":[48,69],"call":"coalesce"},"values":[{"at":[72,76],"const":1.25,"type":"real"}]}}},"profile":"yaral/1"}
+
+## round to two digits may round
+rule r {
+  events:
+    $e.metadata.id != ""
+    math.round(1.2567, 2) = 1.26
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[48,76],"input":{"at":[23,43],"input":{"at":[0,98],"name":"events","node":"source"},"node":"filter","where":{"at":[23,43],"missing":true,"negated":true,"op":"eq","test":{"at":[23,37],"field":"$id"},"values":[{"at":[41,43],"const":""}]}},"node":"filter","where":{"at":[48,76],"missing":false,"op":"eq","test":{"args":[{"at":[48,69],"id":"yaral:round_digits","open":[{"args":[{"at":[59,65],"const":1.2567,"type":"real"}],"at":[48,69],"call":"round","digits":2,"half":{"id":"yaral:round_half","open":["away","even"],"reason":"No page says which way `math.round` takes a half."}},{"args":[{"args":[{"args":[{"at":[59,65],"const":1.2567,"type":"real"},{"at":[48,69],"const":100.0,"type":"real"}],"at":[48,69],"call":"multiply"}],"at":[48,69],"call":"cast","fraction":"cut","to":"int"},{"at":[48,69],"const":100.0,"type":"real"}],"at":[48,69],"call":"divide","result":"real"}],"reason":"`math.round(1.2567, 2)` is 1.25 in the page's example, which cuts, and the text beside it says that it rounds."},{"at":[48,69],"const":0}],"at":[48,69],"call":"coalesce"},"values":[{"at":[72,76],"const":1.26,"type":"real"}]}}},"profile":"yaral/1"}
+
+## a timestamp to the granularities
+rule r {
+  events:
+    $e.metadata.id != ""
+    timestamp.get_timestamp(1708598631, "SECOND", "GMT") = "2024-02-22 10:43:51"
+    timestamp.get_timestamp(1708598631, "MINUTE", "GMT") = "2024-02-22 10:43"
+    timestamp.get_timestamp(1708598631, "HOUR", "GMT") = "2024-02-22 10"
+    timestamp.get_timestamp(1708598631, "DATE", "GMT") = "2024-02-22"
+    timestamp.get_timestamp(1708598631, "WEEK", "GMT") = "2024-02-18"
+    timestamp.get_timestamp(1708598631, "MONTH", "GMT") = "2024-02"
+    timestamp.get_timestamp(1708598631, "YEAR", "GMT") = "2024"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[488,547],"input":{"at":[420,483],"input":{"at":[350,415],"input":{"at":[280,345],"input":{"at":[207,275],"input":{"at":[129,202],"input":{"at":[48,124],"input":{"at":[23,43],"input":{"at":[0,569],"name":"events","node":"source"},"node":"filter","where":{"at":[23,43],"missing":true,"negated":true,"op":"eq","test":{"at":[23,37],"field":"$id"},"values":[{"at":[41,43],"const":""}]}},"node":"filter","where":{"at":[48,124],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[72,82],"const":1708598631}],"at":[48,100],"call":"cast","to":"time","unit":"1s"}],"at":[48,100],"call":"format_time","format":"%F %T","zone":"GMT"},"values":[{"at":[103,124],"const":"2024-02-22 10:43:51"}]}},"node":"filter","where":{"at":[129,202],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[153,163],"const":1708598631}],"at":[129,181],"call":"cast","to":"time","unit":"1s"}],"at":[129,181],"call":"format_time","format":"%F %H:%M","zone":"GMT"},"values":[{"at":[184,202],"const":"2024-02-22 10:43"}]}},"node":"filter","where":{"at":[207,275],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[231,241],"const":1708598631}],"at":[207,257],"call":"cast","to":"time","unit":"1s"}],"at":[207,257],"call":"format_time","format":"%F %H","zone":"GMT"},"values":[{"at":[260,275],"const":"2024-02-22 10"}]}},"node":"filter","where":{"at":[280,345],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[304,314],"const":1708598631}],"at":[280,330],"call":"cast","to":"time","unit":"1s"}],"at":[280,330],"call":"format_time","format":"%F","zone":"GMT"},"values":[{"at":[333,345],"const":"2024-02-22"}]}},"node":"filter","where":{"at":[350,415],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[374,384],"const":1708598631}],"at":[350,400],"call":"cast","to":"time","unit":"1s"},{"args":[{"args":[{"args":[{"args":[{"at":[374,384],"const":1708598631}],"at":[350,400],"call":"cast","to":"time","unit":"1s"}],"at":[350,400],"call":"date_part","part":"weekday","zone":"GMT"},{"at":[350,400],"const":7}],"at":[350,400],"call":"modulo","result":"truncate"},{"at":[350,400],"const":"1d","type":"duration"}],"at":[350,400],"call":"multiply"}],"at":[350,400],"call":"subtract"}],"at":[350,400],"call":"format_time","format":"%F","zone":"GMT"},"values":[{"at":[403,415],"const":"2024-02-18"}]}},"node":"filter","where":{"at":[420,483],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[444,454],"const":1708598631}],"at":[420,471],"call":"cast","to":"time","unit":"1s"}],"at":[420,471],"call":"format_time","format":"%Y-%m","zone":"GMT"},"values":[{"at":[474,483],"const":"2024-02"}]}},"node":"filter","where":{"at":[488,547],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[512,522],"const":1708598631}],"at":[488,538],"call":"cast","to":"time","unit":"1s"}],"at":[488,538],"call":"format_time","format":"%Y","zone":"GMT"},"values":[{"at":[541,547],"const":"2024"}]}}},"profile":"yaral/1"}
+
+## trim may leave white space it is not told of
+rule r {
+  events:
+    $e.metadata.id != ""
+    strings.trim($e.principal.hostname, "x") = " web"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[48,97],"input":{"at":[23,43],"input":{"at":[0,119],"input":{"at":[0,119],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[61,82],"field":"principal.hostname"},{"const":""}],"at":[61,82],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,43],"missing":true,"negated":true,"op":"eq","test":{"at":[23,37],"field":"$id"},"values":[{"at":[41,43],"const":""}]}},"node":"filter","where":{"at":[48,97],"missing":false,"op":"eq","test":{"at":[48,88],"id":"yaral:trimmed_space","open":[{"args":[{"at":[61,82],"field":"principal.hostname"}],"at":[48,88],"call":"trim","chars":"x","side":"both"},{"args":[{"at":[61,82],"field":"principal.hostname"}],"at":[48,88],"call":"trim","chars":"x \t\r\n","side":"both"}],"reason":"The page says that the trim functions remove white space and the characters of the second argument, and no example has white space that the argument does not name."},"values":[{"at":[91,97],"const":" web"}]}}},"profile":"yaral/1"}
+
+## trim may take white space it is not told of
+rule r {
+  events:
+    $e.metadata.id != ""
+    strings.trim($e.principal.hostname, "x") = "web"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[48,96],"input":{"at":[23,43],"input":{"at":[0,118],"input":{"at":[0,118],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[61,82],"field":"principal.hostname"},{"const":""}],"at":[61,82],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,43],"missing":true,"negated":true,"op":"eq","test":{"at":[23,37],"field":"$id"},"values":[{"at":[41,43],"const":""}]}},"node":"filter","where":{"at":[48,96],"missing":false,"op":"eq","test":{"at":[48,88],"id":"yaral:trimmed_space","open":[{"args":[{"at":[61,82],"field":"principal.hostname"}],"at":[48,88],"call":"trim","chars":"x","side":"both"},{"args":[{"at":[61,82],"field":"principal.hostname"}],"at":[48,88],"call":"trim","chars":"x \t\r\n","side":"both"}],"reason":"The page says that the trim functions remove white space and the characters of the second argument, and no example has white space that the argument does not name."},"values":[{"at":[91,96],"const":"web"}]}}},"profile":"yaral/1"}
+
+## concat of what a function gives
+rule r {
+  events:
+    $e.metadata.id != ""
+    strings.concat(math.abs($e.target.port), "/", strings.length($e.principal.hostname)) = "22/3"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[48,141],"input":{"at":[23,43],"input":{"at":[0,163],"input":{"at":[0,163],"name":"events","node":"source"},"node":"map","set":[["target.port",{"args":[{"at":[72,86],"field":"target.port"},{"const":0}],"at":[72,86],"call":"coalesce"}],["principal.hostname",{"args":[{"at":[109,130],"field":"principal.hostname"},{"const":""}],"at":[109,130],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,43],"missing":true,"negated":true,"op":"eq","test":{"at":[23,37],"field":"$id"},"values":[{"at":[41,43],"const":""}]}},"node":"filter","where":{"at":[48,141],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"args":[{"at":[72,86],"field":"target.port"}],"call":"abs"},{"const":0}],"at":[63,87],"call":"coalesce"}],"at":[48,132],"call":"cast","to":"string"},{"at":[89,92],"const":"/"},{"args":[{"args":[{"at":[109,130],"field":"principal.hostname"}],"at":[94,131],"call":"length","unit":"char"}],"at":[48,132],"call":"cast","to":"string"}],"at":[48,132],"call":"concat"},"values":[{"at":[135,141],"const":"22/3"}]}}},"profile":"yaral/1"}

@@ -144,6 +144,18 @@ reason = "Of two middle values `window.median` picks one, and the engine chooses
 name = "round_half"
 reason = "No page says which way `math.round` takes a half."
 
+[[open]]
+name = "round_digits"
+reason = "`math.round(1.2567, 2)` is 1.25 in the page's example, which cuts, and the text beside it says that it rounds."
+
+[[open]]
+name = "trimmed_space"
+reason = "The page says that the trim functions remove white space and the characters of the second argument, and no example has white space that the argument does not name."
+
+[[open]]
+name = "bad_time"
+reason = "No page says what `timestamp.as_unix_seconds` gives for a text that is not a time."
+
 # Operators.
 
 [[row]]

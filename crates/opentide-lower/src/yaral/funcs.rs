@@ -13,7 +13,7 @@ use opentide_yaral::ast::{self, Expr};
 
 use super::expr::{regex_literal, unparen};
 use super::fields::Source;
-use super::kinds::put_case;
+use super::kinds::{Typed, put_case};
 use super::{Ctx, Lowering, NEST, decode, span};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Json, Limit, Order,
@@ -119,6 +119,21 @@ fn groups(pattern: &str) -> usize {
         }
     }
     count
+}
+
+/// Whether GoogleSQL and `strftime` read each element of a format alike.
+fn plain_format(format: &str) -> bool {
+    let mut chars = format.chars();
+    while let Some(c) = chars.next() {
+        if c == '%'
+            && !chars
+                .next()
+                .is_some_and(|c| "aAbBdeFHIjmMpRSTuUwWyY%".contains(c))
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// A YARA-L replacement as the core's: `\1` is `${1}`, and `$` is itself.
@@ -427,21 +442,66 @@ impl Lowering<'_, '_> {
                     .with("dialect", "re2")
                     .with("case", case)
             }
+            "arrays.length" => {
+                let [(_, of)] = args.as_slice() else {
+                    return None;
+                };
+                // The page: the elements of all the levels of the path.
+                let levels = self
+                    .locate(&unparen(of.clone()))
+                    .filter(|(_, path)| path.list)
+                    .and_then(|(input, path)| self.levels(input, &path, place, ctx))
+                    .map(|made| made.levels);
+                let Some(mut levels) = levels else {
+                    let of = self.listed(of, ctx, depth);
+                    return Some(call_of("coalesce", vec![call_of("size", vec![of]), int(0)]));
+                };
+                let mut count = call_of("size", vec![levels.pop()?.0]);
+                while let Some((list, element)) = levels.pop() {
+                    count = call_of("list_map", vec![list])
+                        .with("as", element.as_str())
+                        .with("do", count);
+                    count = call_of("list_sum", vec![count]);
+                }
+                count
+            }
+            "strings.trim" | "strings.ltrim" | "strings.rtrim" => {
+                let [(_, of), (_, cut)] = args.as_slice() else {
+                    return None;
+                };
+                let cut = string_of(cut)?;
+                let of = self.value(of, ctx, depth + 1);
+                let side = match name {
+                    "strings.trim" => "both",
+                    "strings.ltrim" => "start",
+                    _ => "end",
+                };
+                let without = |chars: &str| {
+                    if chars.is_empty() {
+                        return of.again();
+                    }
+                    call_of("trim", vec![of.again()])
+                        .with("chars", chars)
+                        .with("side", side)
+                };
+                let spaces = " \t\r\n";
+                if spaces.chars().all(|c| cut.contains(c)) {
+                    without(&cut)
+                } else {
+                    Term::open(
+                        &self.profile.unknown("trimmed_space"),
+                        without(&cut),
+                        without(&format!("{cut}{spaces}")),
+                    )
+                }
+            }
             "strings.concat" => {
                 let parts = args
                     .iter()
                     .take(32)
                     .map(|(_, a)| {
+                        let number = self.typed(a) == Typed::Plain;
                         let value = self.value(a, ctx, depth + 1);
-                        let number = match unparen(a.clone()) {
-                            Expr::Literal(l) => {
-                                l.integer_token().is_some() || l.float_token().is_some()
-                            }
-                            Expr::UdmField(_) | Expr::BareField(_) => self
-                                .locate(a)
-                                .is_some_and(|(_, p)| !matches!(p.zero, super::fields::Zero::Text)),
-                            _ => false,
-                        };
                         if number {
                             call_of("cast", vec![value]).with("to", "string")
                         } else {
@@ -532,13 +592,26 @@ impl Lowering<'_, '_> {
                 let mut all = values(self).into_iter();
                 let of = all.next()?;
                 let digits = all.next();
-                let mut made = call_of("round", vec![of]).with(
+                let mut made = call_of("round", vec![of.again()]).with(
                     "half",
                     Choice::open(&self.profile.unknown("round_half"), Half::Away, Half::Even),
                 );
                 if let Some(digits) = digits {
                     let (value, _) = digits.as_constant()?;
+                    let opentide_mir::Kind::Int(places @ 0..=15) = value.kind else {
+                        return None;
+                    };
                     made = made.with("digits", crate::form::copy(value));
+                    // The page's example gives 1.25 for two digits of 1.2567.
+                    let tens = (0..places).fold(1.0, |tens, _| tens * 10.0);
+                    let tens = || Term::constant(Constant::Real(tens)).at(place, &[]);
+                    let whole = call_of("multiply", vec![of, tens()]);
+                    let whole = call_of("cast", vec![whole])
+                        .with("to", "int")
+                        .with("fraction", "cut");
+                    let cut = call_of("divide", vec![whole, tens()]).with("result", "real");
+                    made =
+                        Term::open(&self.profile.unknown("round_digits"), made, cut).at(place, &[]);
                 }
                 call_of("coalesce", vec![made, int(0)])
             }
@@ -558,9 +631,11 @@ impl Lowering<'_, '_> {
                 let time = call_of("parse_time", vec![of])
                     .with("format", "%Y-%m-%d %H:%M:%S")
                     .with("zone", zone.as_str());
-                call_of("cast", vec![time])
+                let seconds = call_of("cast", vec![time])
                     .with("to", "int")
-                    .with("unit", "1s")
+                    .with("unit", "1s");
+                let bad = Term::any(&self.profile.unknown("bad_time")).at(place, &[]);
+                call_of("coalesce", vec![seconds, bad])
             }
             _ => return None,
         })
@@ -622,8 +697,25 @@ impl Lowering<'_, '_> {
             _ => match format?.as_str() {
                 "DATE" => written("%F"),
                 "YEAR" => written("%Y"),
-                "SECOND" | "MINUTE" | "HOUR" | "WEEK" | "MONTH" => return None,
-                other => written(other),
+                "SECOND" => written("%F %T"),
+                "MINUTE" => written("%F %H:%M"),
+                "HOUR" => written("%F %H"),
+                "MONTH" => written("%Y-%m"),
+                // The Sunday its week starts on, by the zone's own calendar.
+                "WEEK" => {
+                    if !matches!(zone.as_str(), "UTC" | "GMT") {
+                        return None;
+                    }
+                    let day = Term::constant(Constant::Duration(Duration::seconds(86_400)));
+                    let days =
+                        call_of("modulo", vec![part("weekday"), int(7)]).with("result", "truncate");
+                    let past = call_of("multiply", vec![days, day.at(place, &[])]);
+                    call_of("format_time", vec![call_of("subtract", vec![time, past])])
+                        .with("format", "%F")
+                        .with("zone", zone.as_str())
+                }
+                other if plain_format(other) => written(other),
+                _ => return None,
             },
         })
     }

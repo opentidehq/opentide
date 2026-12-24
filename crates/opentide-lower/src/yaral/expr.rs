@@ -601,23 +601,8 @@ impl Lowering<'_, '_> {
         let (input, path) = self.locate(&path)?;
         let at = span(&found);
         let place = self.session.place(at);
-        let one = self.inputs.get_mut(input)?;
-        let made = one.quantified(self.profile, &path, place);
-        if made.levels.is_empty() {
-            return None;
-        }
-        // The column of the outermost list is where the join reads it.
-        let mut levels = made.levels;
-        if let Some((list_term, _)) = levels.first_mut() {
-            let outer =
-                crate::form::under(list_term.draft(), "field").and_then(|f| match &f.kind {
-                    opentide_mir::Kind::Str(name) => Some(name.clone()),
-                    _ => None,
-                });
-            if let Some(outer) = outer {
-                *list_term = self.named(input, &outer, ctx).at(place, self.session.via());
-            }
-        }
+        let made = self.levels(input, &path, place, ctx)?;
+        let levels = made.levels;
         let saved = self.quantified.replace((found.clone(), made.leaf));
         let body = self.test_of(expr, ctx, depth);
         self.quantified = saved;
@@ -664,6 +649,28 @@ impl Lowering<'_, '_> {
             plain,
             padded,
         ))
+    }
+
+    /// The repeated levels of a path, or nothing where it has none.
+    pub(super) fn levels(
+        &mut self,
+        input: usize,
+        path: &fields::Path,
+        place: ByteSpan,
+        ctx: Ctx,
+    ) -> Option<fields::Quantified> {
+        let one = self.inputs.get_mut(input)?;
+        let mut made = one.quantified(self.profile, path, place);
+        // The column of the outermost list is where the join reads it.
+        let (list_term, _) = made.levels.first_mut()?;
+        let outer = crate::form::under(list_term.draft(), "field").and_then(|f| match &f.kind {
+            opentide_mir::Kind::Str(name) => Some(name.clone()),
+            _ => None,
+        });
+        if let Some(outer) = outer {
+            *list_term = self.named(input, &outer, ctx).at(place, self.session.via());
+        }
+        Some(made)
     }
 
     /// The test a comparison, a list test or a call makes, with the quantified
