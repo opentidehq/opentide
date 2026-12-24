@@ -1,1 +1,0 @@
-- **The Carbon Black Cloud `query` is described as a Lucene process search** ([#4495](https://github.com/opentidehq/opentide/pull/4495)). The rule schemas, the field reference and the SDK models now describe `configurations.carbon_black_cloud.query` as the platform specification does: "Lucene process search (Query language). Multiline in YAML. Deploy joins lines with spaces."

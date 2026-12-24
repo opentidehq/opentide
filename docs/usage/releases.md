@@ -7,6 +7,116 @@ description: Public package versions of opentide on PyPI.
 
 Every version of the [`opentide`](https://pypi.org/project/opentide/) package, newest first. Each opens with what it does for you, then the steps to take after upgrading, then what changed, under the same headings every time: Breaking, Added, Changed, Deprecated, Removed, Fixed and Security. Pin a version in CI. [`CHANGELOG.md`](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md) records every change in full; GitHub Releases are tagged `v*` and publish to PyPI.
 
+## 1.5.0 — 24 December 2026
+
+Sigma support, offline checks for SentinelOne queries, pull-request staging on every platform, and deploys that leave other people's rules alone.
+
+**Install**
+
+```bash
+pip install opentide==1.5.0
+export OPENTIDE_REPO_ROOT=/path/to/detection-repo
+opentide validate --strict
+```
+
+**Upgrade**
+
+1. If you deploy HarfangLab Sigma rules, run `opentide validate` and fix each `sigma_unknown_identifier`, `sigma_pattern_matches_none`, `sigma_unknown_modifier` and `sigma_duplicate_key` it reports (they replace `harfanglab_sigma_condition` and `harfanglab_sigma_modifier`; a rule with one fails `validate`). Fix each `sigma_unknown_field` and `sigma_unknown_logsource` too: a field HarfangLab's catalogue lists for another category, or a category the product lacks, is an error, since the tenant refuses the rule. Then read the ones `opentide lint` still reports as warnings, on names the tenant is not known to refuse. A `--strict` run fails on them.
+2. If `opentide validate` reports `s1ql_legacy_operator` or another `s1ql_*` error on a SentinelOne rule, rewrite its query in S1QL 2.0: `event.type = 'Process Creation' AND src.process.name contains:anycase 'x'` for `EventType = "Process Create" AND SrcProcName ContainsCIS "x"`. `opentide explain <code>` says what each code means and how to fix it.
+3. If you deploy Sigma rules to HarfangLab, run `opentide validate`. Rewrite without them each rule it now fails for `exists`, `cased`, `windash`, `wide`, `utf16` or `expand`, and give each bare `version` a comparison (`AgentVersion|gte|version: '3.2.1'`). HarfangLab's tenant refuses those rules, so they were never deployed.
+4. If you deploy Sigma rules to HarfangLab, run `opentide validate` and rewrite each rule it now fails with `sigma_modifier_unsupported` or `sigma_aggregation`: HarfangLab's tenant refuses those rules, so they were never deployed.
+5. If you use the Rust SDK and build a `HarfangLabSigmaSelection` with a struct literal, add `group: None` ([#4204](https://github.com/opentidehq/opentide/issues/4204)).
+6. If you use the Rust SDK and read `HarfangLabSigmaLogSource.category`, handle `None` (a log source that sets only `service`); if you build the struct, set `service` (`None` for none) ([#4205](https://github.com/opentidehq/opentide/issues/4205)).
+7. If a HarfangLab tenant sets `source_id`, set `sigma_source_id` to the id of the source that takes Sigma rules and `yara_source_id` to the id of the source that takes YARA files (either one alone if the tenant deploys one kind), then delete `source_id`. `opentide validate` warns with `harfanglab_source_id_deprecated` until you do; nothing breaks meanwhile, as `source_id` stays the fallback for both kinds.
+8. If you have deployed HarfangLab Sigma rules, redeploy them. The Sigma document now carries the rule's references and dates, so `opentide drift` reports each rule deployed by an earlier version as `drifted` on `content` until it is redeployed.
+9. If you use the Rust SDK and match on `SelectionValue` or `Shape`, add the `Null` arm, and wrap list strings in `SelectionItem::Text` ([#4220](https://github.com/opentidehq/opentide/issues/4220)).
+10. If your default branch is protected and you use the generated staging job, allow the credential it pushes with (the workflow's `GITHUB_TOKEN`, GitLab's write-back credential, Azure's `OPENTIDE_PUSH_URL`) to push `[skip ci]` commits of `.opentide/inflight/` to it before you regenerate the pipeline with `opentide setup ci <forge> --yes`, as `inflight_shards` already needs: otherwise every pull request's staging job fails with `staging_record_unpublished`.
+11. If you set a HarfangLab rule's confidence or level override by hand in the console, set `confidence` or `response.alert_severity` in the rule's block: the next deploy of a rule that sets neither clears the override ([#4297](https://github.com/opentidehq/opentide/issues/4297)).
+12. If a HarfangLab rule's decomposed YARA block sets `meta.os`, spell each system `Windows`, `MacOS` or `Linux`, and write several as a list (`os: [Windows, Linux]`) or joined with commas and no blanks (`os: 'Windows,Linux'`) ([#4372](https://github.com/opentidehq/opentide/issues/4372)).
+13. If a CI job of yours deploys to Sysdig or Splunk on a push without `--strategy RELEASE` (a `PREVIEW` run on a branch), know that it now creates a Falco base or a Splunk search macro it used to refuse with `deployment_state_unpersisted`, and records it nowhere ([#4383](https://github.com/opentidehq/opentide/issues/4383)). Its next run finds the entry by name and fails `sysdig_falco_name_taken` or `splunk_macro_name_taken`; delete it on the tenant, or deploy from a pull request, which records it in the inflight record. A Falco append is still refused in such a run, since nothing could find it again.
+14. If you write a platform plugin in Rust and build an `Audit`, an `AuditError` or an `AuditRequest` with a struct literal, add `found: None` to the `Audit`, `code: None` to the `AuditError` (or build a coded one with `AuditError::coded`), and `uuid` to the `AuditRequest` (the rule's `metadata.uuid`, or `None`) ([#4389](https://github.com/opentidehq/opentide/issues/4389)).
+15. If `opentide validate` or `opentide deploy` reports `carbon_black_tenant_watchlist_shared`, two of your Carbon Black Cloud tenants are one organization (the same console `url` and `org_key`) and a rule deploys to the same watchlist on both: give one of them its own watchlist (its `setup.watchlist`, or a modifier that sets the block's `watchlist` there), or limit the rule's `tenants` to one. Until then, deploy refuses that rule on both tenants.
+16. To have the production job ask the forge which pull or merge requests merged before it folds the inflight records, regenerate the pipeline with `opentide setup ci <github|gitlab|azure> --yes`. A pipeline generated earlier keeps guessing from the rule versions, which can fold a change that closed without merging as merged. On GitHub the regenerated `deploy_production` job grants `pull-requests: read`. On GitLab, if the job token may not read merge requests, set the masked variable `OPENTIDE_FORGE_TOKEN` to a `read_api` project access token, as for the staging cleanup. An Azure pipeline that builds a GitHub repository needs the secret variable `OPENTIDE_FORGE_TOKEN` (a GitHub token with **Pull requests: Read**). Without either, the job still deploys, prints `change_states_unanswered` and keeps the version guess.
+17. Once the production job passes the forge's answers, a Sysdig Falco macro or list, or a Splunk search macro, that only a closed pull request's staging run created on a tenant that accepts `RELEASE` is the staging cleanup's (`opentide deploy retire-staging`) to delete. If the default branch defines the same macro (it reached the branch another way), the cleanup leaves it on the tenant and hands it to production, and the next production deploy takes it as its own and writes it into the tenant's state file: nothing to do by hand.
+18. If your Graylog token's user has only the `Event Definition Creator` role, or definitions shared one by one, add a role with `eventdefinitions:read`: deploy no longer creates rules without it. Check with `opentide doctor --live`.
+19. If CI runs `opentide validate query`, run it once before you upgrade the pipeline and fix the hunts it rejects ([#4487](https://github.com/opentidehq/opentide/issues/4487)). To let rejected queries pass while you fix them, run `opentide validate --queries warn` instead.
+20. If you use the Rust SDK and build a `ResponseSearch`, set `language` (`None` for none) ([#4490](https://github.com/opentidehq/opentide/issues/4490)).
+21. Before you deploy Splunk rules, look for saved searches of yours whose description does not end with `opentide rule <uuid>`, and add that line with the rule's UUID ([#4653](https://github.com/opentidehq/opentide/issues/4653)). Two kinds lack it: those last deployed with 0.28.1 or earlier, and those whose first deploy, with 1.0.0 to 1.4.1, failed right after creating the search. Without the line the rule fails with `splunk_saved_search_name_taken`, because opentide can't tell the search from one a person made.
+22. **If two `[[tenants]]` of a platform file share a name, or a name starts or ends with white space, rename them** ([#4684](https://github.com/opentidehq/opentide/issues/4684)). Give each `[[tenants]]` of a platform file its own `name`, with no white space at either end, and use that name in rules' `tenants` lists and `[[modifiers]]` conditions. `opentide validate` names the tables to change, those of a disabled platform included. A run that reads the configuration of another commit (`backtest --changed`'s base) needs the change there too: merge it first.
+23. If you deploy Splunk rules with a `scheduling.schedule.frequency`, run `opentide validate` after you upgrade ([#4689](https://github.com/opentidehq/opentide/issues/4689)). A frequency Splunk refuses, such as `90m`, is now an error, so a workspace that passes today can fail. Write the schedule as `cron` instead. No rule that deploys today is refused.
+24. If you deploy Splunk rules with `scheduling.type: Real Time`, check them before you upgrade ([#4701](https://github.com/opentidehq/opentide/issues/4701)). They never ran. Those that don't set `earliest` or `latest` start running with the next deploy: each holds one search slot for as long as it is enabled, and raises an alert for each matching event. Set `status: DISABLED` on a rule you don't want to start, or give it a `schedule` instead of the type.
+
+**Breaking**
+
+- **A HarfangLab `sigma` block is checked by the Sigma engine, and the two checks the schema made are gone** ([#1561](https://github.com/opentidehq/opentide/issues/1561)). `opentide validate`, `opentide lint` and the editor assemble the block into the Sigma document deploy sends and check it under the `harfanglab` dialect, so each finding lands on the block field it is about. The codes are renamed, and they moved from the `schema` check to the `queries` check, so a run's JSON reports them under `queries` (and `--queries warn` reports an error as a warning):
+  - `harfanglab_sigma_condition`, an error at `condition`, is `sigma_unknown_identifier` (a selection the condition names and the block lacks) or `sigma_pattern_matches_none` (a `1 of` or `all of` pattern that matches none), still an error at `condition`.
+  - `harfanglab_sigma_modifier`, a warning at `modifiers[j]`, is `sigma_unknown_modifier`, now an error: a word the Sigma specification does not define. A modifier the specification has and HarfangLab's list lacks (`neq`, `i`, `m`, `s`, the time modifiers) is `sigma_modifier_unsupported`, an error too.
+  - New: `sigma_unknown_field` and `sigma_unknown_logsource` (against HarfangLab's catalogue of fields per category: errors where the tenant refuses the name, warnings where that is not known), `sigma_duplicate_key` (the same field with the same modifiers twice in one selection, an error), `sigma_unused_identifier`, `sigma_aggregation` and the other `sigma_*` codes.
+- **`validate` refuses a SentinelOne rule body that SentinelOne refuses or never matches** ([#1562](https://github.com/opentidehq/opentide/issues/1562)). A rule's `single_event.query` and `sub_queries[].query` that pass `validate` today fail it when they hold an S1QL 1.0 operator (`ContainsCIS`, `StartsWithCIS`, `EndsWithCIS`, `RegExp`), `= null`, a bare `*`, a `|` pipeline, a `#name` shortcut field, a backtick name, a bracketed key or an indexed array. SentinelOne accepts the 1.0 operators and never matches them; it refuses the rest on deploy or disables the rule.
+- **`validate` and `validate query` refuse a SentinelOne hunt that SentinelOne refuses** ([#4106](https://github.com/opentidehq/opentide/issues/4106)). A `system: sentinel_one` search was not checked: one that holds an unknown command, `sort x desc`, `columns *` or another form SentinelOne answers with HTTP 400 passes them today and fails them now. `opentide explain <code>` says how to write it.
+- **HarfangLab Sigma modifiers a 6.3.25 tenant refuses now fail `opentide validate`** ([#4196](https://github.com/opentidehq/opentide/issues/4196)). Recorded on a HarfangLab 6.3.25 tenant: `exists`, `cased`, `windash`, `wide`, `utf16` and `expand`, which HarfangLab's documentation lists, are refused as unknown, so each is now `sigma_modifier_unsupported`, an error; the dialect accepts 16 modifiers, not 22. HarfangLab's `version` alone (`AgentVersion|version`) is now `sigma_modifier_combination` as an error, since the tenant refuses it; with `lt`, `lte`, `gt` or `gte` it passes as before, and its other misuses stay warnings.
+- **HarfangLab Sigma rules the tenant refuses now fail `opentide validate`** ([#4196](https://github.com/opentidehq/opentide/issues/4196)). Under the HarfangLab dialect, a modifier outside HarfangLab's list (`neq`, `i`, `m`, `s`, `minute`, `hour`, `day`, `week`, `month`, `year`) is `sigma_modifier_unsupported` as an error, and a Sigma 1 `| count()` after the condition is `sigma_aggregation` as an error; both were warnings, so `validate` passed rules HarfangLab would not store. Other aggregations stay warnings.
+- **Rust: `HarfangLabSigmaSelection` has a `group` field** ([#4204](https://github.com/opentidehq/opentide/issues/4204)). Code that builds the struct sets `group` (`None` for an entry without an OR group). The JSON schema and the Python model follow: `group` is an optional string.
+- **Rust: `HarfangLabSigmaLogSource.category` is an `Option<String>`, and the struct has a `service` field** ([#4205](https://github.com/opentidehq/opentide/issues/4205)). Code that reads `category` handles `None` (a log source with a `service` alone), and code that builds the struct sets `service` (`None` for none). The JSON schema and the Python model follow: `category` is no longer required, and `service` is an optional string.
+- **HarfangLab: a rule needs a source of its kind on its tenant** ([#4207](https://github.com/opentidehq/opentide/issues/4207)). A Sigma rule or YARA file whose tenant sets neither its kind's key (`sigma_source_id`, `yara_source_id`) nor `source_id` now fails to compile with `compile_missing_field`, naming the key to set (a deletion, which addresses the rule by its id, needs none); before, it was sent with `source_id: null`. `opentide validate` reports `missing_field` for a tenant that sets none of the three keys, and an empty or blank key counts as unset. Set the key in the tenant's `[tenants.setup]`.
+- **The Rust SDK's `SelectionValue` and `Shape` enums change for HarfangLab's selection values** ([#4220](https://github.com/opentidehq/opentide/issues/4220)). `SelectionValue` gains `Null`, and `SelectionValue::List` holds `SelectionItem`s (a string, an integer, a float or `null`) instead of `String`s. `Shape::Null` names a YAML null in conversion errors. A `match` on either enum without a wildcard arm needs the new arm, and code that reads a list's items as strings matches `SelectionItem::Text`.
+- **HarfangLab: a decomposed YARA `meta.os` other than `Windows`, `MacOS` or `Linux` is refused** ([#4372](https://github.com/opentidehq/opentide/issues/4372)). A rule that deployed with `os: windows`, `os: ''`, `os: Plan9` or `os: 'Windows, Linux'` (a blank beside the comma) now fails `opentide validate` and the deploy with `harfanglab_yara_os`.
+- **A platform plugin's auditor types gain fields** ([#4389](https://github.com/opentidehq/opentide/issues/4389)). Through `opentide::plugins::Platform::auditor`, the facade reaches three structs that each gain a field: `AuditRequest.uuid` (the rule's `metadata.uuid`, which `opentide drift` sets), `Audit.found` (the tenant's id of a rule found with no binding, which drift reports as `remote_id`) and `AuditError.code` (a platform's code, which drift prints as the reason; `AuditError::coded` builds one). A plugin that builds any of them with a struct literal no longer compiles; add the field, `None` where there is nothing to give.
+- **Carbon Black Cloud refuses one watchlist on two tenants of one organization** ([#4434](https://github.com/opentidehq/opentide/issues/4434)). Two tenants with an equal console `url` (scheme and host compared case-insensitively; a trailing `/`, surrounding white space, the default port and a host's trailing `.` ignored) and `org_key` reach one organization, and a rule that resolves to one watchlist on both would write one report there: a pull-request run on the staging tenant would overwrite production's report, and retiring its copy would delete it. `opentide validate` reports `carbon_black_tenant_watchlist_shared` on the rule, and deploy refuses it on both tenants before any write.
+- **`opentide validate query` checks hunts** ([#4487](https://github.com/opentidehq/opentide/issues/4487)). Offline, each `response.procedure.searches[]` entry whose `system` is a platform is checked as a search, as `opentide validate` already did and the documentation said. A rejected hunt now fails the run, `--platform` selects hunts by their `system`, and `queries_validated` counts them. Hunts on HarfangLab, Sysdig and Bitdefender, and Elastic ones that name no `language`, are still not checked.
+- **Rust: `ResponseSearch` has a `language` field** ([#4490](https://github.com/opentidehq/opentide/issues/4490)). Code that builds the struct sets it (`None` for none). The Python model takes it as an optional keyword.
+
+**Added**
+
+- **Sigma support.** `.sigma` files and HarfangLab Sigma rules are checked by `validate`, `validate query`, MCP and the editor, with highlighting, hover and completion ([#1561](https://github.com/opentidehq/opentide/issues/1561)).
+- **SentinelOne queries are checked offline.** Rule bodies are read as S1QL 2.0 and hunts as PowerQuery, so `validate query` no longer needs `--live` ([#1562](https://github.com/opentidehq/opentide/issues/1562)).
+- **Pull requests stage rules on every platform.** A staging run creates, finds and updates its own copies, also where the vendor assigns the rule id, and records them in `.opentide/inflight/deployment/` ([#4228](https://github.com/opentidehq/opentide/issues/4228)).
+- **`opentide deploy retire-staging` cleans up after a pull request.** It deletes the staging copies of a change that closed without merging. `opentide setup ci` writes the job that runs it.
+- **Field names and values are checked against vendor schemas.** A misspelt name gets a suggestion: ECS values in Elastic, ASIM in Sentinel, OCSF in Datadog and SentinelOne, CIM in Splunk, the Graylog Schema, CrowdStrike event fields, and every Defender hunting table.
+- **`visibility.toml` declares the custom fields of your Graylog messages** ([#4143](https://github.com/opentidehq/opentide/issues/4143)).
+- **HarfangLab Sigma blocks take more.** Selections take OR groups, `null` and lists of numbers, and `logsource` takes a `service`.
+- **`opentide doctor --live` checks each HarfangLab source the tenant setup names.**
+- **The query inside ES|QL's `KQL("…")` and `QSTR("…")` is checked**, and an Elastic hunt can name its `language` ([#4490](https://github.com/opentidehq/opentide/issues/4490)).
+- **`opentide validate` checks Splunk frequencies and Microsoft's limits on a Sentinel rule.**
+
+**Changed**
+
+- **HarfangLab's Sigma catalogue is what a 6.3.25 tenant accepts** ([#4197](https://github.com/opentidehq/opentide/issues/4197)).
+- **`deploy --persist-state-externally` describes what it does now** ([#4229](https://github.com/opentidehq/opentide/issues/4229)).
+- **A pull-request run no longer deletes a rule production deploys** ([#4228](https://github.com/opentidehq/opentide/issues/4228)).
+- **A misused HarfangLab `version` modifier is a warning** ([#4303](https://github.com/opentidehq/opentide/issues/4303)).
+- **Sysdig: a delete or replacement no longer detaches another rule of the same name** ([#4420](https://github.com/opentidehq/opentide/issues/4420)).
+- **The Carbon Black Cloud `query` is described as a Lucene process search** ([#4495](https://github.com/opentidehq/opentide/pull/4495)).
+- **`validate`, `lint`, `deploy --dry-run` and `generate docs` are faster** ([#4696](https://github.com/opentidehq/opentide/pull/4696)).
+- **Large workspaces are faster in the editor** ([#4697](https://github.com/opentidehq/opentide/issues/4697)).
+
+**Deprecated**
+
+- **HarfangLab `source_id`** ([#4207](https://github.com/opentidehq/opentide/issues/4207)).
+
+**Fixed**
+
+- **A pull request no longer deletes, disables or renames production's rule.** This closes every way found on Splunk, Sysdig, CrowdStrike, Carbon Black Cloud and tenants that share a backend.
+- **Deploys leave rules people made alone.** Splunk saved searches and Carbon Black Cloud reports without the opentide marker are never replaced or deleted.
+- **A deploy no longer creates the same rule twice** when a tenant's answer is incomplete, or when the rule was made just before the tenant failed.
+- **`deploy --prune` no longer deletes a rule whose file was moved or is only missing from the work tree.**
+- **Removing a platform or a tenant from a rule file retires the rule there.**
+- **Splunk `Real Time` rules run**, and `opentide backtest` replays the schedule a deploy sends.
+- **Queries the platform refuses no longer pass validation**, in KQL, Kibana KQL, Lucene, ES|QL, EQL and Sigma.
+- **Large workspaces are fast again**, on the command line and in the editor.
+
+**Security**
+
+- **Generated GitHub workflows give tenant secrets only to the steps that use them** ([#4480](https://github.com/opentidehq/opentide/issues/4480)).
+
+See the [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md#150--2026-12-24) for every change. It lists all 177 fixes.
+
+**Links**
+
+- [PyPI](https://pypi.org/project/opentide/1.5.0/)
+- [GitHub Release](https://github.com/opentidehq/opentide/releases/tag/v1.5.0)
+- [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md)
+
 ## 1.4.1 — 19 December 2026
 
 Browser language server answers `workspace/diagnostic` again: the VS Code extension's web host no longer stops on a workspace check.

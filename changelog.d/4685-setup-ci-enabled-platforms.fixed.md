@@ -1,3 +1,0 @@
-- **`opentide setup ci` keeps a platform whose `enabled = true` has a comment after it** ([#4685](https://github.com/opentidehq/opentide/issues/4685)). The generated pipeline had no credentials and no live query step for a platform whose file enabled it in a form other than a plain `enabled = true` line under `[platform]`: a comment, an indented key or an inline table. If yours is written that way, run `opentide setup ci` again.
-  - A platform file, or `sharing.toml` with `--sharing`, that cannot be read or is not TOML now stops `setup ci` with `config_parse` and its line; the pipeline there is not replaced
-  - `opentide doctor` finds the GitLab `resource_group` of the pipeline when it is quoted or has a comment after it

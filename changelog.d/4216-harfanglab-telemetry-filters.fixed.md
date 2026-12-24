@@ -1,5 +1,0 @@
-- **HarfangLab: `opentide query` no longer runs a filter the tenant ignores unreported** ([#4216](https://github.com/opentidehq/opentide/issues/4216)). HarfangLab answers unfiltered rows for a filter it does not know, a misspelled one included. As recorded on a HarfangLab 6.3.25 tenant:
-  - A text lookup the tenant ignores (`__icontains`, `__contains`, `__startswith`, `__in`, `__regex`) is refused by name before any search. Give the exact value, or `__exact`.
-  - A filter missing from the tenant's `filters.wildcard` list, by its own name, or by its field's for an `__exact`, `__gte`, `__lte`, `__gt` or `__lt` lookup, keeps the rows with a warning naming it. The list is not every filter the tenant takes (`pid` works unlisted), so a missing filter is not refused. When the answer lists no filters, the warning names every filter given.
-  - A `binary` search reads the window on `first_seen` and orders by it: a binary record has no event date, so the window filtered nothing
-  - A field given twice is refused: only its last value was sent
