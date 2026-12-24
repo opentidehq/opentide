@@ -198,7 +198,7 @@ accessors! {
         LookupOperator => [lookup_token, operator_options, tabular_source, on_token, exprs, comma_token],
         TakeOperator => [take_token, count],
         LimitOperator => [limit_token, count],
-        TopOperator => [top_token, hint_options, count, by_token, sort_items, comma_token],
+        TopOperator => [top_token, hint_options, count, by_token, sort_item],
         CountOperator => [count_token],
         MvExpandOperator => [name, mv_options, mv_expand_items, comma_token, limit_token, limit],
         MvApplyOperator => [keyword, mv_options, mv_expand_items, comma_token, limit_token, limit, on_token, l_paren_token, subquery, r_paren_token],

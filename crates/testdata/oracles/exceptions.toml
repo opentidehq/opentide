@@ -9,7 +9,12 @@
 # - A listed path or name that no longer disagrees fails CI too. Delete it
 #   in the change that fixes it.
 #
-# Every entry has an `id`, a `reason`, and exactly one of `paths` or `names`.
+# Every entry has an `id`, a `reason`, and exactly one of `paths` or `names`, or `short` alone.
+#
+# `short` lists regular expressions for scripts/engine/oracles/short.py, which compares every short
+# query: a query one of them matches is known to disagree, with `ours` (`accepts` or `rejects`) the
+# engine's verdict. An expression fails when it matches no disagreement, and when it matches a query
+# both sides accept.
 #
 # An entry may also list a class of disagreement for the weekly fuzz differentials
 # (scripts/ci/weekly_fuzz.py): `codes`, a list of diagnostic codes, and `ours`, `accepts` or
@@ -47,6 +52,37 @@ paths = ["crates/testdata/corpus/kql/number__invalid.kql"]
 id = "kql-control-command-arguments"
 reason = "Kusto.Language parses the whole `.create table X (a:string)` command; our grammar parses only enough of a control command to report kql_control_command_unsupported, which still fires."
 paths = ["crates/testdata/corpus/kql/control_command__invalid.kql"]
+
+# Every short query (short.py).
+
+[[kql]]
+id = "kql-short-named-operand"
+reason = "Kept on purpose. Kusto.Language parses a name before the operand of `where` and `take` (`where a = 1`), which does nothing there. In a detection it is a `==` typed as `=`, so ours refuses it."
+ours = "rejects"
+short = ['\| (where|take) \S+ = ']
+
+[[kql]]
+id = "kql-short-not-indexed"
+reason = "Kept on purpose. Kusto.Language reads `not ['a']` as an index into a column named `not`. In a detection it is a negation without its parentheses, so ours says how to write one."
+ours = "rejects"
+short = ['\bnot \[']
+
+[[kql]]
+id = "kql-short-bracketed-call"
+reason = "A gap in ours: a function called by its bracketed name, `['strlen'](a)` (#4879)."
+ours = "rejects"
+short = ['\[.a.\] \( \)']
+
+[[kql]]
+id = "kql-short-unknown-words"
+reason = "Kept on purpose. Kusto.Language parses any word as the chart of `render` and the type of `typeof`; ours names the ones that exist. `null` and `typeof` are no function names in ours, and `evaluate` and `invoke` find none in Kusto either."
+ours = "rejects"
+short = [
+  '\| render (all|matches|none|not|plainname|has_\w+)$',
+  'to typeof\((all|matches|none|not|plainname|has_\w+)\)$',
+  '\| (evaluate|invoke) typeof\(a\)$',
+  '\| invoke null\(',
+]
 
 # Names: data/catalogs/kql/core against Kusto.Language GlobalState.Default.
 
@@ -150,6 +186,33 @@ paths = [
   "crates/testdata/corpus/eql/subquery__invalid.eql",
   "crates/testdata/corpus/eql/term_option__invalid.eql",
 ]
+
+[[esql]]
+id = "esql-short-like-number"
+reason = "@elastic/esql reads any constant after `LIKE`. Elasticsearch's pattern is a string or a parameter, so `LIKE -1` is an error in ours."
+ours = "rejects"
+short = [' like - 1$']
+
+[[eql]]
+id = "eql-short-pipe-argument"
+reason = "EqlBase.g4 accepts a pipe with no argument; Elasticsearch's LogicalPlanBuilder then refuses `| head` without its count, and so does ours."
+ours = "rejects"
+short = ['\| head( [^1]\S*)?$']
+
+[[lucene]]
+id = "lucene-short-fuzziness"
+reason = "As lucene-elasticsearch-fuzziness: Lucene's QueryParser reads any text after the `~` of a term, and Elasticsearch 9.5.5 fails on one that is no number and not `AUTO` (`fuzziness cannot be [a]`). After a wildcard term neither reads it."
+ours = "rejects"
+short = [
+  '(?<![\\\w~*^])(\w|\\.)([\w-]|\\.)*(\^2)? ?~[a-zA-Z\\-]',
+  '[-!] ~[a-zA-Z\\-]',
+]
+
+[[lucene]]
+id = "lucene-short-blank"
+reason = "Lucene's QueryParser fails on a blank query. Elasticsearch never asks it: `QueryStringQueryParser.parse` answers a blank query string with no documents."
+ours = "accepts"
+short = ['^ +$']
 
 [[lucene]]
 id = "lucene-elasticsearch-fuzziness"

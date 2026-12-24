@@ -14101,6 +14101,16 @@ kql_parse_error error 0:79-0:91 KQL syntax error: unexpected input after the que
 79..91 variable
 91..92 operator
 92..94 variable
+== oracles/kql/has_any_empty.broken.kql
+kql_parse_error error 0:21-0:22 KQL syntax error: expected an expression
+kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..1 type
+2..3 operator.pipe
+4..9 keyword
+10..11 variable
+12..19 operator
+20..21 punctuation.bracket
+21..22 punctuation.bracket
 == oracles/kql/has_any_list.kql
 0..13 type
 14..15 operator.pipe
@@ -14182,6 +14192,16 @@ kql_parse_error error 0:79-0:91 KQL syntax error: unexpected input after the que
 42..43 punctuation.delimiter
 44..59 string
 59..60 punctuation.bracket
+== oracles/kql/in_empty.broken.kql
+kql_parse_error error 0:16-0:17 KQL syntax error: expected an expression
+kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..1 type
+2..3 operator.pipe
+4..9 keyword
+10..11 variable
+12..14 operator
+15..16 punctuation.bracket
+16..17 punctuation.bracket
 == oracles/kql/in_list.kql
 0..13 type
 14..15 operator.pipe
@@ -15735,6 +15755,17 @@ kql_parse_error error 0:28-0:30 KQL syntax error: expected `of`
 50..55 function.builtin
 55..56 punctuation.bracket
 56..57 punctuation.bracket
+== oracles/kql/top_two_keys.broken.kql
+kql_parse_error error 0:14-0:15 KQL syntax error: unexpected input after the query; expected `|`, `+`, `-`, `*`, `/`, `%`, `nulls`, `and`, or `or`
+kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..1 type
+2..3 operator.pipe
+4..7 keyword
+8..9 number
+10..12 keyword
+13..14 variable
+14..15 punctuation.delimiter
+16..17 variable
 == oracles/kql/top_without_by.broken.kql
 kql_parse_error error 0:17-0:19 KQL syntax error: expected `by`
 0..10 type

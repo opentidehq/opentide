@@ -84,6 +84,9 @@ jobs:
           OPENTIDE_ORACLE_FEED: ${{ inputs.feed != '' && format('{0}/oracle-feed', github.workspace) || '' }}
           OPENTIDE_ORACLE_FEED_REPORT: ${{ github.workspace }}/oracle-feed-reports
         run: bash scripts/engine/ci-oracle.sh kql
+      - name: Every short query
+        if: inputs.feed == '' && !cancelled()
+        run: python3 scripts/engine/oracles/short.py kql
       - name: Upload the feed's report
         if: inputs.feed != '' && !cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -468,6 +471,9 @@ jobs:
           OPENTIDE_ORACLE_FEED: ${{ inputs.feed != '' && format('{0}/oracle-feed', github.workspace) || '' }}
           OPENTIDE_ORACLE_FEED_REPORT: ${{ github.workspace }}/oracle-feed-reports
         run: bash scripts/engine/ci-oracle.sh esql eql kuery lucene ${{ inputs.feed == '' && 'regexp' || '' }}
+      - name: Every short query
+        if: inputs.feed == '' && !cancelled()
+        run: python3 scripts/engine/oracles/short.py esql eql kuery lucene
       - name: Upload the feed's report
         if: inputs.feed != '' && !cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

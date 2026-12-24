@@ -537,25 +537,25 @@ def unknown_names(language: str, diagnostics: dict[str, list[dict]]) -> dict[str
 # --- Kusto.Language ---------------------------------------------------------
 
 
-def kusto(*args: str) -> str:
+def kusto_command(*args: str) -> list[str]:
+    """The command that runs scripts/engine/oracles/kusto, built once."""
     out = KUSTO / "bin/oracle"
-    if not kusto.built:
+    if not kusto_command.built:
         subprocess.run(
             ["dotnet", "build", str(KUSTO), "-c", "Release", "-o", str(out), "--nologo", "-v", "q"],
             check=True,
             stdout=sys.stderr,
         )
-        kusto.built = True
-    run = subprocess.run(
-        ["dotnet", str(out / "KustoOracle.dll"), *args],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+        kusto_command.built = True
+    return ["dotnet", str(out / "KustoOracle.dll"), *args]
+
+
+kusto_command.built = False
+
+
+def kusto(*args: str) -> str:
+    run = subprocess.run(kusto_command(*args), check=True, capture_output=True, text=True)
     return run.stdout
-
-
-kusto.built = False
 
 
 def kql_reference(queries: list[Query], scratch: pathlib.Path) -> dict[str, list[str]]:
@@ -1044,6 +1044,8 @@ def ledger(language: str, ids: set[str], errors: list[str]) -> Ledger:
         if not ident or not entry.get("reason"):
             errors.append(f"[[{language}]] exception {ident!r} needs an id and a reason")
             continue
+        if "short" in entry and "paths" not in entry and "names" not in entry:
+            continue  # short.py's alone
         if ("paths" in entry) == ("names" in entry):
             errors.append(
                 f"[[{language}]] exception {ident}: give exactly one of `paths` or `names`"

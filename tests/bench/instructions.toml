@@ -137,13 +137,13 @@ parse_external = 467252
 parse_external_allocations = 1367
 
 [lucene]
-analyze_corpus = 633939
-analyze_corpus_allocations = 2451
-analyze_external = 6250536
-analyze_external_allocations = 25004
-parse_corpus = 279458
+analyze_corpus = 634739
+analyze_corpus_allocations = 2457
+analyze_external = 6254560
+analyze_external_allocations = 25034
+parse_corpus = 279377
 parse_corpus_allocations = 779
-parse_external = 3216293
+parse_external = 3216478
 parse_external_allocations = 8701
 
 [modifiers]
