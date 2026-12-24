@@ -1,16 +1,16 @@
 """Catch slow drift in the throughput counts (nightly.yml's `throughput-drift`, #2507).
 
 `cargo xtask throughput --check` holds each count to its budget within
-`DRIFT_TOLERANCE` (xtask/src/throughput.rs), over and under, where the budgets
-were recorded. A gain or a creep must be recorded in the pull request that
-made it, so on the pinned image this finds nothing; it is the backstop for what
-the gate cannot see: two pull requests that each pass against the base and
-together do not, a push straight to the base branch, a budget file that went
-stale after a change to the runner image, or the gate's 3% band on an
-environment other than the one the budgets name. It looks at what gets
-through: a count more than THRESHOLD_PERCENT away from its budget, on the same
-side, in each of the last RUNS counted pushes to the base branch (#2507). The
-threshold is the gate's: tests/test_ci/test_throughput_drift.py holds them equal.
+`DRIFT_TOLERANCE` (xtask/src/throughput.rs) where the budgets were recorded: a
+count over it fails, one under it is a notice. This is the backstop for what
+the gate lets through or cannot see: a gain nobody recorded (a warning here),
+two pull requests that each pass against the base and together do not, a push
+straight to the base branch, a budget file that went stale after a change to
+the runner image, or the gate's 3% band on an environment other than the one
+the budgets name. It looks at what gets through: a count more than
+THRESHOLD_PERCENT away from its budget, on the same side, in each of the last
+RUNS counted pushes to the base branch (#2507). The threshold is the gate's:
+tests/test_ci/test_throughput_drift.py holds them equal.
 
 Each push whose throughput job ran leaves ``counts.json`` (xtask's
 ``counts_json``: every count beside the budget it was held to) as the

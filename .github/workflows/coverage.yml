@@ -75,7 +75,7 @@ jobs:
           enable-cache: true
 
       # The tests that compare the engine with the Pydantic models run .venv's
-      # interpreter (crates/AGENTS.md, "Tests"), as in ci.yml's `engine` job.
+      # interpreter (crates/AGENTS.md, "Tests"), as in ci.yml's `rust-tests` job.
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -138,7 +138,7 @@ jobs:
       #
       # - Every Rust test of the workspace, as nextest's `ci` profile runs them.
       #   Doctests are not measured (cargo-llvm-cov needs nightly for them);
-      #   ci.yml's `engine` job runs them.
+      #   ci.yml's `rust-tests` job runs them.
       # - The whole Python suite, unit and end-to-end: the binding's functions
       #   are wrappers that only Python calls (directly, or through
       #   opentide.analysis and the CLI), so Rust tests alone measure a
