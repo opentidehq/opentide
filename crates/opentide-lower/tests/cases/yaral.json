@@ -1423,6 +1423,65 @@
   ]
  },
  {
+  "name": "capture all takes every match",
+  "query": "rule r {\n  events:\n    arrays.length(re.capture_all($e.principal.hostname, \"a+[1-9]\")) = 2\n  condition:\n    $e\n}",
+  "covers": [
+   "function::re.capture_all"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "aaa1bbaa2"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "bbaa2"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "bb"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "capture all takes the group of every match",
+  "query": "rule r {\n  events:\n    arrays.index_to_str(re.capture_all($e.principal.hostname, \"(a+)[1-9]\"), 1) = \"aa\"\n  condition:\n    $e\n}",
+  "covers": [
+   "function::re.capture_all"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "aaa1bbaa2"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "bbaa2"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "capture without a match is empty",
   "query": "rule r {\n  events:\n    re.capture($e.principal.hostname, \"@(.*)\") = \"\"\n  condition:\n    $e\n}",
   "covers": [
@@ -3840,6 +3899,67 @@
     "window_end": "2026-01-01T01:00:00Z",
     "m": 98.5,
     "z": 394.0
+   }
+  ]
+ },
+ {
+  "name": "the range is the least and the greatest",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $u = $e.principal.user.userid\n  match:\n    $u by 1h\n  outcome:\n    $r = window.range($e.network.sent_bytes)\n    $z = window.range($e.network.sent_bytes, true)\n  condition:\n    $e\n}",
+  "covers": [
+   "function::window.range"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "network.sent_bytes": 0
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "network.sent_bytes": 0
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "network.sent_bytes": 0
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "network.sent_bytes": 394
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "network.sent_bytes": 1
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "u",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z",
+    "r": [
+     0,
+     394
+    ],
+    "z": [
+     1,
+     394
+    ]
    }
   ]
  },

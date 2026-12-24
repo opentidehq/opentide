@@ -104,7 +104,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 [[row]]
 of = "function"
 names = ["window.range"]
-box = { why = "unsupported", reads = "group" }
+code = "A list of the `min` and the `max`, which skip zeros where asked."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 
@@ -363,7 +363,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 [[row]]
 of = "function"
 names = ["re.capture_all"]
-box = { why = "unsupported", reads = "args", same_answer = "always" }
+code = "Every match, or every first group, as a `capture` with `all`."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 

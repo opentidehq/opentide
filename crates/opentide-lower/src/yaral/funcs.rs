@@ -35,6 +35,7 @@ pub(super) const AGGREGATES: &[&str] = &[
     "window.first",
     "window.last",
     "window.median",
+    "window.range",
     "window.stddev",
     "window.variance",
 ];
@@ -368,7 +369,7 @@ impl Lowering<'_, '_> {
                 .at(place, &[])
         };
         Some(match name {
-            "re.capture" => {
+            "re.capture" | "re.capture_all" => {
                 let [(_, of), (_, pattern)] = args.as_slice() else {
                     return None;
                 };
@@ -387,12 +388,17 @@ impl Lowering<'_, '_> {
                 } else {
                     Choice::of(Case::Exact)
                 };
-                call_of("capture", vec![of])
+                let found = call_of("capture", vec![of])
                     .with("pattern", pattern.as_str())
                     .with("dialect", "re2")
                     .with("case", case)
                     .with("group", u32::try_from(count).unwrap_or(0))
-                    .with("no_match", "empty")
+                    .with("no_match", "empty");
+                if name == "re.capture_all" {
+                    found.with("all", true)
+                } else {
+                    found
+                }
             }
             "re.replace" => {
                 let [(_, of), (_, pattern), (_, with)] = args.as_slice() else {
@@ -664,6 +670,10 @@ impl Lowering<'_, '_> {
         if let Some(all) = &mut self.aggregating {
             all.push(aggregate);
         }
+        // `window.range` answers with the least and the greatest.
+        let greatest = (name == "window.range")
+            .then(|| self.greatest(&args, place, depth))
+            .flatten();
         let mut made = Term::field(&column, None).at(place, self.session.via());
         if name == "window.median"
             && let Some(upper) = self.upper_median(&args, place, depth)
@@ -671,12 +681,41 @@ impl Lowering<'_, '_> {
             let one = self.profile.unknown("median_pick");
             made = Term::open(&one, made, upper).at(place, self.session.via());
         }
-        if ignores {
+        let zeroed = |this: &Self, made: Term| {
+            if !ignores {
+                return made;
+            }
             // What is left of a group of zeros alone is zero.
-            let zero = Term::constant(Constant::Int(0)).at(place, self.session.via());
-            made = Term::call("coalesce", vec![made, zero]).at(place, self.session.via());
+            let zero = Term::constant(Constant::Int(0)).at(place, this.session.via());
+            Term::call("coalesce", vec![made, zero]).at(place, this.session.via())
+        };
+        made = zeroed(self, made);
+        if let Some(greatest) = greatest {
+            made = Term::call("list", vec![made, zeroed(self, greatest)])
+                .at(place, self.session.via());
         }
         made
+    }
+
+    /// The greatest value, beside the least one.
+    fn greatest(
+        &mut self,
+        args: &[(Option<String>, Expr)],
+        place: ByteSpan,
+        depth: u32,
+    ) -> Option<Term> {
+        let (_, of) = args.first()?;
+        let held = self.aggregating.take();
+        let of = self.value(of, Ctx::Above, depth + 1);
+        self.aggregating = held;
+        let column = format!("$agg.{}", self.made);
+        self.made += 1;
+        let mut aggregate = Aggregate::new(&column, Agg::Max(of)).at(place, self.session.via());
+        if let Some(where_) = self.ignoring_zeros("window.range", args, place) {
+            aggregate = aggregate.only(where_);
+        }
+        self.aggregating.as_mut()?.push(aggregate);
+        Some(Term::field(&column, None).at(place, self.session.via()))
     }
 
     /// The other of the two middle values: the first past the half.
@@ -712,7 +751,7 @@ impl Lowering<'_, '_> {
         args: &[(Option<String>, Expr)],
         place: ByteSpan,
     ) -> Option<Predicate> {
-        if !matches!(name, "window.avg" | "window.median") {
+        if !matches!(name, "window.avg" | "window.median" | "window.range") {
             return None;
         }
         let [(_, of), (_, flag)] = args else {
@@ -749,7 +788,7 @@ impl Lowering<'_, '_> {
             "count_distinct" => Agg::Distinct(first),
             "sum" => Agg::Sum(first),
             "avg" | "window.avg" => Agg::Avg(first),
-            "min" | "earliest" => Agg::Min(first),
+            "min" | "earliest" | "window.range" => Agg::Min(first),
             "max" | "latest" => Agg::Max(first),
             "stddev" | "window.stddev" => Agg::Stdev(first, Over::Sample, OfOne::Missing),
             "window.variance" => Agg::Variance(first, Over::Sample, OfOne::Missing),

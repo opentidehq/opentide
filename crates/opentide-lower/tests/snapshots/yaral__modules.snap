@@ -437,6 +437,24 @@ rule r {
 }
 {"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,80],"input":{"at":[0,102],"input":{"at":[0,102],"name":"events","node":"source"},"node":"map","set":[["network.email.from",{"args":[{"at":[49,70],"field":"network.email.from"},{"const":""}],"at":[49,70],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,80],"missing":false,"op":"eq","test":{"args":[{"at":[49,70],"field":"network.email.from"}],"at":[38,80],"call":"capture","case":"exact","dialect":"re2","group":1,"no_match":"empty","pattern":"@(.*)"},"values":[{"at":[23,35],"const":"google.com"}]}}},"profile":"yaral/1"}
 
+## capture all takes every match
+rule r {
+  events:
+    arrays.length(re.capture_all($e.principal.hostname, "a+[1-9]")) = 2
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,90],"input":{"at":[0,112],"input":{"at":[0,112],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[52,73],"field":"principal.hostname"},{"const":""}],"at":[52,73],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,90],"missing":false,"op":"eq","test":{"args":[{"args":[{"all":true,"args":[{"at":[52,73],"field":"principal.hostname"}],"at":[37,85],"call":"capture","case":"exact","dialect":"re2","group":0,"no_match":"empty","pattern":"a+[1-9]"}],"call":"size"},{"const":0}],"at":[23,86],"call":"coalesce"},"values":[{"at":[89,90],"const":2}]}}},"profile":"yaral/1"}
+
+## capture all takes the group of every match
+rule r {
+  events:
+    arrays.index_to_str(re.capture_all($e.principal.hostname, "(a+)[1-9]"), 1) = "aa"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,104],"input":{"at":[0,126],"input":{"at":[0,126],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[58,79],"field":"principal.hostname"},{"const":""}],"at":[58,79],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,104],"missing":false,"op":"eq","test":{"args":[{"args":[{"all":true,"args":[{"at":[58,79],"field":"principal.hostname"}],"at":[43,93],"call":"capture","case":"exact","dialect":"re2","group":1,"no_match":"empty","pattern":"(a+)[1-9]"},{"at":[95,96],"const":1}],"call":"get"},{"const":""}],"at":[23,97],"call":"coalesce"},"values":[{"at":[100,104],"const":"aa"}]}}},"profile":"yaral/1"}
+
 ## capture without a match is empty
 rule r {
   events:
@@ -1254,6 +1272,21 @@ rule r {
     $e
 }
 {"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[{"agg":"avg","at":[128,161],"name":"m","of":{"at":[139,160],"field":"network.sent_bytes"}},{"agg":"avg","at":[171,210],"name":"z","of":{"at":[182,203],"field":"network.sent_bytes"},"where":{"at":[171,210],"missing":false,"negated":true,"op":"eq","test":{"at":[182,203],"field":"network.sent_bytes"},"values":[{"at":[171,210],"const":0}]}}],"at":[88,107],"input":{"at":[102,107],"input":{"at":[88,107],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,232],"input":{"at":[0,232],"name":"events","node":"source"},"node":"map","set":[["principal.user.userid",{"args":[{"at":[61,85],"field":"principal.user.userid"},{"const":""}],"at":[61,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}],["network.sent_bytes",{"args":[{"at":[139,160],"field":"network.sent_bytes"},{"const":0}],"at":[139,160],"call":"coalesce"}]]},"node":"map","set":[["$ph.u",{"at":[61,85],"field":"principal.user.userid"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,107],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,107],"field":"$ph.u"},"values":[{"at":[88,107],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[102,107],"field":"$time"}],"at":[102,107],"call":"bin","origin":{"at":[102,107],"const":"1970-01-01T00:00:00Z","type":"time"},"width":"1h"}]]},"keys":[["u",{"at":[88,107],"field":"$ph.u"}],["window_start",{"at":[102,107],"field":"$ws"}],["window_end",{"args":[{"at":[102,107],"field":"$ws"},{"at":[102,107],"const":"1h","type":"duration"}],"at":[102,107],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## the range is the least and the greatest
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $u = $e.principal.user.userid
+  match:
+    $u by 1h
+  outcome:
+    $r = window.range($e.network.sent_bytes)
+    $z = window.range($e.network.sent_bytes, true)
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[123,163],"input":{"aggs":[{"agg":"min","at":[128,163],"name":"$agg.0","of":{"at":[141,162],"field":"network.sent_bytes"}},{"agg":"max","at":[128,163],"name":"$agg.1","of":{"at":[141,162],"field":"network.sent_bytes"}},{"agg":"min","at":[173,214],"name":"$agg.2","of":{"at":[186,207],"field":"network.sent_bytes"},"where":{"at":[173,214],"missing":false,"negated":true,"op":"eq","test":{"at":[186,207],"field":"network.sent_bytes"},"values":[{"at":[173,214],"const":0}]}},{"agg":"max","at":[173,214],"name":"$agg.3","of":{"at":[186,207],"field":"network.sent_bytes"},"where":{"at":[173,214],"missing":false,"negated":true,"op":"eq","test":{"at":[186,207],"field":"network.sent_bytes"},"values":[{"at":[173,214],"const":0}]}}],"at":[88,107],"input":{"at":[102,107],"input":{"at":[88,107],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,236],"input":{"at":[0,236],"name":"events","node":"source"},"node":"map","set":[["principal.user.userid",{"args":[{"at":[61,85],"field":"principal.user.userid"},{"const":""}],"at":[61,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}],["network.sent_bytes",{"args":[{"at":[141,162],"field":"network.sent_bytes"},{"const":0}],"at":[141,162],"call":"coalesce"}]]},"node":"map","set":[["$ph.u",{"at":[61,85],"field":"principal.user.userid"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,107],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,107],"field":"$ph.u"},"values":[{"at":[88,107],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[102,107],"field":"$time"}],"at":[102,107],"call":"bin","origin":{"at":[102,107],"const":"1970-01-01T00:00:00Z","type":"time"},"width":"1h"}]]},"keys":[["u",{"at":[88,107],"field":"$ph.u"}],["window_start",{"at":[102,107],"field":"$ws"}],["window_end",{"args":[{"at":[102,107],"field":"$ws"},{"at":[102,107],"const":"1h","type":"duration"}],"at":[102,107],"call":"add"}]],"missing_key":"same","node":"group"},"node":"map","set":[["r",{"args":[{"at":[128,163],"field":"$agg.0"},{"at":[128,163],"field":"$agg.1"}],"at":[128,163],"call":"list"}],["z",{"args":[{"args":[{"at":[173,214],"field":"$agg.2"},{"at":[173,214],"const":0}],"at":[173,214],"call":"coalesce"},{"args":[{"at":[173,214],"field":"$agg.3"},{"at":[173,214],"const":0}],"at":[173,214],"call":"coalesce"}],"at":[173,214],"call":"list"}]]}},"profile":"yaral/1"}
 
 ## the greatest of the values
 rule r {
