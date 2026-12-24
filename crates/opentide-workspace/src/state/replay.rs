@@ -468,6 +468,29 @@ fn list_lost(
     Ok(())
 }
 
+/// Sets *tip*'s `displaced` and `duplicates` on the tenant, neither holding
+/// the id *tip* binds. Only a list that changed is set: a platform that keeps
+/// no id has no `displaced` to clear.
+fn set_lists(
+    tip: &mut DeploymentRecord,
+    (platform, tenant): (&str, &str),
+    displaced: Vec<Value>,
+    duplicates: Vec<Value>,
+) -> Result<(), StateError> {
+    let bound = tip.get(platform, tenant);
+    let displaced: Vec<Value> = displaced
+        .into_iter()
+        .filter(|item| Some(id_of(item)) != bound)
+        .collect();
+    if displaced != ids(&tip.displaced, platform, tenant) {
+        tip.set_displaced(platform, tenant, displaced)?;
+    }
+    if duplicates != ids(&tip.duplicates, platform, tenant) {
+        tip.set_duplicates(platform, tenant, duplicates)?;
+    }
+    Ok(())
+}
+
 /// The rule only the tip says the *kept* Sysdig rule replaces: this run bound
 /// the same rule before the rename's record was published, and neither its
 /// base nor its own binding names the other. The kept binding takes the
@@ -527,9 +550,12 @@ pub fn replay_deployment(
         // not set aside again, whoever binds it at the tip.
         let retired =
             |id: &str| names(base, platform, tenant, id) && !names(ours, platform, tenant, id);
+        // A displaced id stays under `displaced`: one that a side holds there
+        // is no duplicate, and goes back below when the merge took it out.
         let listed = |duplicates: &[Value], id: &str| {
-            displaced
-                .iter()
+            (displaced.iter())
+                .chain(ids(&ours.displaced, platform, tenant))
+                .chain(ids(&before.displaced, platform, tenant))
                 .chain(duplicates)
                 .any(|item| id_of(item) == id)
         };
@@ -553,13 +579,7 @@ pub fn replay_deployment(
                         &aside.id,
                     ));
                 }
-                // A displaced id stays under `displaced`: one that a side
-                // holds there goes back below.
-                let displaced = [ours, &*tip]
-                    .iter()
-                    .flat_map(|side| ids(&side.displaced, platform, tenant))
-                    .any(|item| id_of(item) == aside.id);
-                if !displaced && !listed(&duplicates, &aside.id) {
+                if !listed(&duplicates, &aside.id) {
                     duplicates.push(aside.duplicate());
                 }
             }
@@ -593,19 +613,7 @@ pub fn replay_deployment(
                 tip.sysdig.insert(tenant.clone(), object.clone());
             }
         }
-        let bound_id = merged.slot.as_ref().map(|(value, _)| value.id.clone());
-        let displaced: Vec<Value> = displaced
-            .into_iter()
-            .filter(|item| Some(id_of(item)) != bound_id.as_deref())
-            .collect();
-        // Only a list that changed is set: a platform that keeps no id has
-        // no `displaced` to clear.
-        if displaced != ids(&tip.displaced, platform, tenant) {
-            tip.set_displaced(platform, tenant, displaced)?;
-        }
-        if duplicates != ids(&tip.duplicates, platform, tenant) {
-            tip.set_duplicates(platform, tenant, duplicates)?;
-        }
+        set_lists(tip, (platform, tenant), displaced, duplicates)?;
         list_lost(base, ours, &before, tip, (platform, tenant))?;
         replay_joined(base, ours, tip, (platform, tenant))?;
     }

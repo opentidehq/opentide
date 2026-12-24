@@ -1061,7 +1061,10 @@ fn a_displaced_id_already_listed_takes_the_rule_the_shards_binding_replaces() {
             let entry = &record.displaced[sysdig::PLATFORM][T][0];
             if unfinished.is_some() {
                 assert_eq!(*entry, listed);
-                assert_eq!(record.duplicates[sysdig::PLATFORM][T], [old.clone()]);
+                assert_eq!(
+                    record.duplicates[sysdig::PLATFORM][T],
+                    std::slice::from_ref(&old)
+                );
             } else {
                 assert_eq!(
                     (&entry["id"], &entry["replaces"]),

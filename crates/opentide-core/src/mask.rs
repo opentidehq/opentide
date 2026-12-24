@@ -695,7 +695,6 @@ pub fn scrub(text: &[u8], secrets: &[&[u8]], mask: &[u8]) -> Vec<u8> {
 
 /// The end of the longest identifier that starts at byte `i` of `text` as a
 /// whole word, or `i` when none does.
-#[expect(clippy::len_zero, reason = "Verus reasons about `len`, not `is_empty`")]
 #[verus_spec(r =>
     requires
         i < text.len(),
@@ -1579,8 +1578,8 @@ pub open spec fn covers_word(
     word_at: Seq<bool>,
     p: nat,
 ) -> bool {
-    exists|a: nat, e: nat|
-        #[trigger] ident_run(text, ids, word_before, word_at, a, e) && a <= p && p < e
+    exists|a: nat, e: nat| #[trigger]
+        ident_run(text, ids, word_before, word_at, a, e) && a <= p && p < e
 }
 
 /// `end` is the end of the longest identifier that starts at `i` as a whole
@@ -1619,7 +1618,8 @@ pub open spec fn word_runs(
 ) -> bool {
     &&& runs_ok(runs, text.len())
     &&& out == render(text, runs, mask, text.len())
-    &&& forall|p: nat| #[trigger] in_run(runs, p) ==> covers_word(text, ids, word_before, word_at, p)
+    &&& forall|p: nat| #[trigger]
+        in_run(runs, p) ==> covers_word(text, ids, word_before, word_at, p)
     &&& forall|p: nat|
         p < text.len() && !in_run(runs, p) ==> !#[trigger] covers_word(
             text,

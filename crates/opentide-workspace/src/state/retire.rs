@@ -523,6 +523,24 @@ fn pruned(facts: &Facts<'_>, shard: &Shard, platform: &str, tenant: &str) -> Ans
     Ok(!(facts.tip_targets)(platform, tenant)?)
 }
 
+/// Adds *retirement* to *retirements*. An id the record holds twice is retired
+/// once, for the first place, and waits for the rule each place says it
+/// replaces (#4753).
+fn add(retirements: &mut Vec<Retirement>, retirement: Retirement) {
+    let Some(first) = retirements
+        .iter_mut()
+        .find(|first| at(first) == at(&retirement))
+    else {
+        retirements.push(retirement);
+        return;
+    };
+    for replaces in retirement.replaces {
+        if !first.replaces.contains(&replaces) {
+            first.replaces.push(replaces);
+        }
+    }
+}
+
 /// Plans the retire of *record*, the inflight id record of the rule whose
 /// shard is *shard*, as *facts* say. *shard* is the rule's shard at the
 /// fetched default-branch tip, as every fact is.
@@ -553,22 +571,6 @@ pub fn plan(
     let mut next = with_live_joined(shard, record)?;
     let mut retirements = Vec::new();
     let mut merged = Vec::new();
-    // An id the record holds twice is retired once, for the first place, and
-    // waits for the rule each place says it replaces (#4753).
-    let add = |retirement: Retirement, retirements: &mut Vec<Retirement>| {
-        let Some(first) = retirements
-            .iter_mut()
-            .find(|first| at(first) == at(&retirement))
-        else {
-            retirements.push(retirement);
-            return;
-        };
-        for replaces in retirement.replaces {
-            if !first.replaces.contains(&replaces) {
-                first.replaces.push(replaces);
-            }
-        }
-    };
     for (platform, tenants) in &record.changes {
         for (tenant, list) in tenants {
             let (closed, kept): (Vec<Change>, Vec<Change>) = list
@@ -616,12 +618,13 @@ pub fn plan(
                 &binding,
                 Held::Binding,
             )? {
-                add(retirement, &mut retirements);
+                add(&mut retirements, retirement);
             }
             let action = action(facts, shard, record, (platform, tenant, &id), Held::Binding)?;
             let replaces = replaced(&binding).map(|(replaces, _)| replaces);
             let replaces = replaces.into_iter().collect();
             add(
+                &mut retirements,
                 Retirement {
                     platform: platform.clone(),
                     tenant: tenant.clone(),
@@ -633,12 +636,11 @@ pub fn plan(
                     action,
                     replaces,
                 },
-                &mut retirements,
             );
         }
     }
     let lists = listed(facts, shard, record)?.into_iter();
-    lists.for_each(|retirement| add(retirement, &mut retirements));
+    lists.for_each(|retirement| add(&mut retirements, retirement));
     let mut retirements = without_staying(facts, shard, record, retirements)?;
     list_guarded(shard, &mut next, &mut retirements)?;
     Ok(Plan {

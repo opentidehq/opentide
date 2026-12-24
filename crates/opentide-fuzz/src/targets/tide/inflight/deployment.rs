@@ -1049,7 +1049,7 @@ fn nothing_left(
             for again in &plan.retirements {
                 let at = |id| (&again.platform, &again.tenant, id);
                 let waiting = again.action == Action::Leave(Left::Unfinished)
-                    || (again.replaces.as_ref()).is_some_and(|old| waits.contains(&at(old)));
+                    || (again.replaces.iter()).any(|old| waits.contains(&at(old)));
                 if waiting {
                     waits.insert(at(&again.id));
                 }
@@ -1127,25 +1127,25 @@ fn stays(
         ) == Some(true)
 }
 
-/// The binding of the record `retirement` is of, `None` for a replaced rule,
-/// which the record holds no entry for.
-fn entry<'r>(record: &'r DeploymentRecord, retirement: &Retirement) -> Option<&'r Value> {
+/// The rules the record's Sysdig entries of `retirement`'s id replace: the
+/// binding it retires, then its entry under each list, a rule once.
+fn replacings<'r>(record: &'r DeploymentRecord, retirement: &Retirement) -> Vec<&'r str> {
     let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
-    let list = match retirement.held {
-        Held::Binding => {
-            return record
-                .sysdig
-                .get(tenant)
-                .filter(|_| platform == sysdig::PLATFORM);
-        }
-        Held::Replaced => return None,
-        Held::Displaced => List::Displaced,
-        Held::Duplicate => List::Duplicates,
-    };
-    listed(record, list)
+    let binding = (retirement.held == Held::Binding && platform == sysdig::PLATFORM)
+        .then(|| record.sysdig.get(tenant))
+        .flatten();
+    let lists = [List::Displaced, List::Duplicates]
         .into_iter()
-        .find(|(p, t, binding)| *p == platform && *t == tenant && id_of(binding) == retirement.id)
-        .map(|(_, _, binding)| binding)
+        .flat_map(|list| listed(record, list))
+        .filter(|(p, t, binding)| *p == platform && *t == tenant && id_of(binding) == retirement.id)
+        .map(|(_, _, binding)| binding);
+    let mut out = Vec::new();
+    for replaces in binding.into_iter().chain(lists).filter_map(replaces_of) {
+        if !out.contains(&replaces) {
+            out.push(replaces);
+        }
+    }
+    out
 }
 
 /// The rule's shard or another record holds `id`, or a list of `record` names
@@ -1173,7 +1173,7 @@ fn source(record: &DeploymentRecord, plan: &Plan, place: (&str, &str, &str)) -> 
     let binding = plan.retirements.iter().any(|retirement| {
         retirement.held == Held::Binding
             && (retirement.platform.as_str(), retirement.tenant.as_str()) == (platform, tenant)
-            && retirement.replaces.as_deref() == Some(id)
+            && retirement.replaces.iter().any(|old| old == id)
     });
     // Or the binding the plan moved to `duplicates`.
     let moved = plan.record.get(platform, tenant).is_none()
@@ -1473,14 +1473,18 @@ fn in_order(record: &DeploymentRecord, plan: &Plan) -> Verdict {
             format!("retired twice: {retirement:?}")
         })?;
     }
-    let next = |retirement: &Retirement| -> Option<usize> {
-        let replaces = replaces_of(entry(record, retirement)?)?;
-        at.get(&triple(&retirement.platform, &retirement.tenant, replaces))
-            .copied()
+    let next = |retirement: &Retirement| -> Vec<usize> {
+        replacings(record, retirement)
+            .into_iter()
+            .filter_map(|replaces| {
+                at.get(&triple(&retirement.platform, &retirement.tenant, replaces))
+                    .copied()
+            })
+            .collect()
     };
     for (index, retirement) in plan.retirements.iter().enumerate() {
-        let expected = entry(record, retirement).and_then(replaces_of);
-        ensure(retirement.replaces.as_deref() == expected, || {
+        let expected = replacings(record, retirement);
+        ensure(retirement.replaces == expected, || {
             format!("replaces {expected:?}: {retirement:?}")
         })?;
         ensure(
@@ -1489,19 +1493,19 @@ fn in_order(record: &DeploymentRecord, plan: &Plan) -> Verdict {
                 .all(|key| retirement.binding.get(key).is_none()),
             || format!("the binding to delete names another rule: {retirement:?}"),
         )?;
-        let Some(first) = next(retirement) else {
-            continue;
-        };
-        // Following the links: do they come back here?
-        let mut probe = Some(first);
-        let mut hops = 0;
-        while probe.is_some_and(|probe| probe != index) && hops < plan.retirements.len() {
-            probe = probe.and_then(|probe| next(&plan.retirements[probe]));
-            hops += 1;
+        for first in next(retirement) {
+            // Following the links: do they come back here?
+            let mut reached = BTreeSet::new();
+            let mut todo = vec![first];
+            while let Some(probe) = todo.pop() {
+                if reached.insert(probe) {
+                    todo.extend(next(&plan.retirements[probe]));
+                }
+            }
+            ensure(first < index || reached.contains(&index), || {
+                format!("retired before the rule it replaces: {retirement:?}\nin {plan:?}")
+            })?;
         }
-        ensure(first < index || probe == Some(index), || {
-            format!("retired before the rule it replaces: {retirement:?}\nin {plan:?}")
-        })?;
     }
     Ok(())
 }
@@ -1526,8 +1530,8 @@ fn settles(
         };
         let waits = retirement
             .replaces
-            .as_deref()
-            .is_some_and(|replaces| kept.contains(&triple(platform, tenant, replaces)));
+            .iter()
+            .any(|replaces| kept.contains(&triple(platform, tenant, replaces)));
         retired.insert(triple(platform, tenant, id));
         let bound = settled.get(platform, tenant) == Some(id);
         let displaced = lists(settled, List::Displaced, (platform, tenant, id));
@@ -2196,7 +2200,7 @@ mod tests {
         twice.retirements.push(plan.retirements[0].clone());
         assert!(in_order(&chain, &twice).is_err());
         let mut unlinked = plan.clone();
-        unlinked.retirements[2].replaces = None;
+        unlinked.retirements[2].replaces.clear();
         assert!(in_order(&chain, &unlinked).is_err());
         let mut whole = plan;
         whole.retirements[2].binding = object("42", "41");

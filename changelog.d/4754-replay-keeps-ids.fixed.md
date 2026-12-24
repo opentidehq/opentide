@@ -1,0 +1,1 @@
+- **`opentide deploy replay-state` keeps every rule id** ([#4754](https://github.com/opentidehq/opentide/issues/4754)). Merging two runs' records could drop an id that both still listed, or the rule that a Sysdig rename replaced, and no cleanup would look for it.
