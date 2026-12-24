@@ -212,7 +212,7 @@ pub enum Said {
     /// The rule is gone: forget its id.
     Forget,
     /// Production's rule was kept, whatever was asked of it
-    /// ([`DeployOutcome::kept`], #4725): its id is not forgotten.
+    /// (`DeployOutcome::kept`, #4725): its id is not forgotten.
     Kept,
 }
 
