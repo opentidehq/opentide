@@ -152,7 +152,7 @@ def query() -> None:
     built = service("Sigma")
     for text, kwargs in (
         (
-            r"Processes process_name=cmd.exe 'commandline__icontains=a b' "
+            r"Processes process_name=cmd.exe 'commandline__exact=a b' "
             r'image_name="C:\Windows\System32\cmd.exe" parent_name=*~x@y',
             {"limit": 1},
         ),

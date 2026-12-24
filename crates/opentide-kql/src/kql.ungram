@@ -384,7 +384,6 @@ UnknownOperator = name:'ident' args:Expr?
 Expr =
   OrExpr
 | AndExpr
-| NotExpr
 | ComparisonExpr
 | InExpr
 | BetweenExpr
@@ -405,7 +404,7 @@ Expr =
 
 OrExpr = Expr ('or' Expr)*
 AndExpr = Expr ('and' Expr)*
-NotExpr = 'not' operand:Expr
+// `not(a)` is a `FunctionCall`: KQL has no `not` operator.
 // `a == b`, `a has "x"`, `a matches regex "x"`, `a !~ b`.
 ComparisonExpr = lhs:Expr (op:('cmp_op' | ':') | 'matches' 'regex') rhs:Expr
 // `a in (1, 2)`, `a !in~ (T | project x)`, `a has_any (...)`.

@@ -2102,15 +2102,20 @@ fn create_body(body: &[u8]) -> Vec<u8> {
 }
 
 /// The warning for the rule *id* of *tenant*, updated but for the stop bound
-/// its block no longer sets.
-fn stop_kept(tenant: &str, id: &str) -> DeployWarning {
+/// its block no longer sets; whether the deployment shard names it (*bound*).
+fn stop_kept(tenant: &str, id: &str, bound: bool) -> DeployWarning {
+    let whose = if bound {
+        "the deployment shard binds this id for production"
+    } else {
+        "no deployment shard says it is not production's"
+    };
     DeployWarning::new(
         opentide_compile::state_plan::SHARD_KEPT,
         format!(
             "rule {id} on tenant {:?} keeps its stop bound: removing one takes deleting the rule \
-             and creating it again, the deployment shard binds this id for production, and this \
-             run cannot persist state. The rest of the update was sent; the production run \
-             (--strategy RELEASE on the default branch) creates the rule again after merge.",
+             and creating it again, {whose}, and this run cannot persist state. The rest of the \
+             update was sent; the next production run (--strategy RELEASE on the default branch) \
+             creates the rule again.",
             tenant.trim()
         ),
     )
@@ -2165,13 +2170,15 @@ async fn apply(
             let body = update_body(&request.body, &id);
             let recreated = held.as_ref().and_then(|held| recreation(&body, held));
             // Row 3c (deployment-state 1.45): the rule production's binding
-            // names keeps its id in a run that cannot persist state. The
-            // rest of the update is sent; the stop bound stays.
+            // names keeps its id in a run that cannot persist state, as does
+            // any rule while production's binding is not written. The rest of
+            // the update is sent; the stop bound stays.
             let kept = recreated.is_some()
                 && request.keep_bound.is_some()
-                && request.shard_bound.as_deref() == Some(id.as_str());
+                && (request.shard_bound.as_deref()).is_none_or(|bound| bound == id);
             if kept {
-                warnings.push(stop_kept(&session.cx.tenant.label.tenant, &id));
+                let tenant = &session.cx.tenant.label.tenant;
+                warnings.push(stop_kept(tenant, &id, request.shard_bound.is_some()));
             }
             if let Some(create) = recreated.filter(|_| !kept) {
                 // A stop bound the block no longer sets cannot be cleared by
