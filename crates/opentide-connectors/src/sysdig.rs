@@ -2844,10 +2844,51 @@ fn taking_back(
         .map(|kept| kept.id.clone())
 }
 
+/// Joins the rule taken back, *back*, which deployment state knows to be in
+/// the policies *held*, to those the block names (*targets*), then takes it out
+/// of the others, as an update of the rule does: another open change may have
+/// put it there (#4855). A tuning is in no policy. What holds the rule is kept
+/// in [`RuleOutcome::beside`] after every write, and is the answer.
+async fn rejoin(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    (back, mut held): (&str, BTreeSet<i64>),
+    targets: &[(i64, String)],
+    steps: &mut Steps,
+    outcome: &mut RuleOutcome,
+) -> Result<BTreeSet<i64>, Failure> {
+    let mut record = |held: &BTreeSet<i64>| {
+        outcome.beside =
+            (!rule.tuning).then(|| SysdigBinding::new(back, binding(rule, held.clone())));
+    };
+    for (id, policy) in targets {
+        let joined = client
+            .edit_policy(&id.to_string(), policy, Edit::Join(&rule.name))
+            .await;
+        // One that held it already and no state names was a person's: it is
+        // production's to adopt, as for an update of the shard's rule.
+        if client.has_put_in(*id, &rule.name) {
+            held.insert(*id);
+            record(&held);
+        }
+        joined?;
+        steps.next();
+    }
+    if rule.tuning || rule.disable {
+        return Ok(held);
+    }
+    let wanted: BTreeSet<i64> = targets.iter().map(|(target, _)| *target).collect();
+    let known = &held | &wanted;
+    leave(client, rule, &held - &wanted, &mut held, record).await?;
+    unrecorded(client, rule, &known, outcome).await?;
+    Ok(held)
+}
+
 /// A block back under the name of the rule the shard binds, *back*, in a run
 /// that keeps it, whose record binding, *own*, is a rule of this change with
 /// `replaces` *back* (sysdig-1.1 1.28, #4534): *back* is taken again, updated
-/// (or disabled) and joined to the desired policies (or out of them), then
+/// (or disabled) and joined to the desired policies, and out of the others
+/// deployment state names for it (or out of them all), then
 /// *own* is retired as a replacement's old rule is (out of every policy that
 /// holds its name, then deleted; a tuning only deleted), and the record's
 /// binding released ([`RuleOutcome::released`]): the shard binds the rule. A rule
@@ -2855,7 +2896,11 @@ fn taking_back(
 /// [`RULE_SHARED`], and only this change leaves the binding. While the
 /// shard's own binding still replaces a rule, *own* may be the one that runs:
 /// it is left where it is, in its policies, with [`SHARD_KEPT`] (sysdig-1.1
-/// 1.31), and the record lists it unless the shard names it. A step that
+/// 1.31), and the record lists it unless the shard names it. While no shard
+/// binds the rule ([`Client::unwritten`]), the record binds *back* in the
+/// place of *own*, with the policies it is in. If *own* may be production's
+/// there (a merged change lists it too), it is left as well, for the staging
+/// cleanup to decide on by what production deploys ([`either_kept`]). A step that
 /// fails leaves the binding as it was, so the rerun comes back here.
 async fn take_back(
     client: &Client<'_>,
@@ -2868,9 +2913,15 @@ async fn take_back(
     let unfinished = client.shard_replaces.as_deref();
     let left = shared || unfinished.is_some();
     // Asked before the first write.
-    if !left {
-        client.may_replace(&own.id)?;
-    }
+    let productions = match client.may_replace(&own.id) {
+        _ if left => false,
+        Err(Failure::Rule(why)) if client.unwritten() && why.code == SHARD_KEPT => true,
+        asked => {
+            asked?;
+            false
+        }
+    };
+    let retires = !left && !productions;
     let targets = if rule.disable {
         Vec::new()
     } else {
@@ -2880,7 +2931,7 @@ async fn take_back(
         .iter()
         .map(|(id, name)| format!("add rule {back} to policy '{name}' ({id})"))
         .collect();
-    if !left {
+    if retires {
         todo.extend(retire_steps(own));
     }
     let mut steps = Steps::new(todo);
@@ -2896,9 +2947,6 @@ async fn take_back(
             update_copy(client, rule, back).await?;
         }
         let mut held = known_policies(client, back, &rule.name);
-        let beside = |held: &BTreeSet<i64>| {
-            (!rule.tuning).then(|| SysdigBinding::new(back, binding(rule, held.clone())))
-        };
         if rule.disable && !rule.tuning {
             let recorded: Vec<i64> = rule
                 .recorded
@@ -2911,27 +2959,32 @@ async fn take_back(
             left?;
             held = BTreeSet::new();
         }
-        for (id, policy) in &targets {
-            let joined = client
-                .edit_policy(&id.to_string(), policy, Edit::Join(&rule.name))
-                .await;
-            if client.has_put_in(*id, &rule.name) {
-                held.insert(*id);
-                outcome.beside = beside(&held);
-            }
-            joined?;
-            steps.next();
-        }
-        if !left {
+        let held = rejoin(client, rule, (back, held), &targets, &mut steps, outcome).await?;
+        if retires {
             retire_replaced(client, rule, own, &rule.name, false, &mut steps, outcome).await?;
         }
-        Ok(())
+        Ok(held)
     }
     .await;
     // The binding stays as recorded until the take back ends: a failure
     // leaves it for the rerun.
     outcome.binding = None;
-    taken.map_err(|failure| steps.unfinished(failure, client.has_landed()))?;
+    let held = taken.map_err(|failure| steps.unfinished(failure, client.has_landed()))?;
+    if client.unwritten() && !left {
+        // No shard binds the rule, and nothing else would name it or the
+        // policies it is in: the record binds it, as for any rule taken over
+        // before production wrote its shard.
+        outcome.state = IdChange::Record(back.to_owned());
+        outcome.binding = Some(binding(rule, held));
+        outcome.beside = None;
+        outcome.replaces = None;
+        if productions {
+            outcome.warnings.push(either_kept(rule, own, None));
+        } else {
+            outcome.ended.retired.push(own.id.clone());
+        }
+        return Ok(());
+    }
     outcome.warnings.extend(own_left(client, back, own));
     outcome.released = Some(back.to_owned());
     Ok(())
@@ -3320,7 +3373,11 @@ async fn undo(
 /// each desired policy that still lacks it, and only when every join has
 /// landed is the old rule retired (sysdig-1.1, Replacement). A *tuning* joins
 /// none, whatever the block is now: its name is the tuned rule's, which would
-/// start to run (#4626). Nothing is done without one pending.
+/// start to run (#4626). Nor does a rule the block has another name or kind
+/// than, in a run that keeps it (row 3c): [`replace`] follows, whose rule joins
+/// them, and nothing is retired between the two. The rule may be production's,
+/// and the binding of the rule that takes its place would not say where it was
+/// put. Nothing is done without one pending.
 async fn finish(
     client: &Client<'_>,
     rule: &RuleDeploy,
@@ -3343,7 +3400,8 @@ async fn finish(
     let targets = async {
         let wanted = policy_refs(joins(rule))?;
         check_policies(client, rule, &wanted, outcome).await?;
-        if tuning {
+        let renamed = name != rule.name || tuning != rule.tuning;
+        if tuning || (client.kept.is_some() && renamed) {
             return Ok(Vec::new());
         }
         replacement_targets(client, rule).await
@@ -3596,23 +3654,40 @@ async fn reconcile(
         }
         recorded.difference(&desired_ids).copied().collect()
     };
-    if !leaving.is_empty() {
-        let listed = client.listed_policies().await?;
-        for id in leaving {
-            // A policy the tenant no longer lists was deleted: it counts as
-            // left, as one that answers `404` does.
-            if let Some(name) = policy_named(&listed, id) {
-                client
-                    .edit_policy(&id.to_string(), &name, Edit::Leave(&rule.name))
-                    .await?;
-            }
-            held.remove(&id);
-            outcome.binding = Some(binding(rule, held.clone()));
-        }
-    }
+    leave(client, rule, leaving, &mut held, |held| {
+        outcome.binding = Some(binding(rule, held.clone()));
+    })
+    .await?;
     if !rule.tuning {
         let known: BTreeSet<i64> = recorded.union(&desired_ids).copied().collect();
         unrecorded(client, rule, &known, outcome).await?;
+    }
+    Ok(())
+}
+
+/// Takes the rule out of the policies *leaving*, and each out of *held*, which
+/// *record* is told after every one.
+async fn leave(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    leaving: BTreeSet<i64>,
+    held: &mut BTreeSet<i64>,
+    mut record: impl FnMut(&BTreeSet<i64>),
+) -> Result<(), Failure> {
+    if leaving.is_empty() {
+        return Ok(());
+    }
+    let listed = client.listed_policies().await?;
+    for id in leaving {
+        // A policy the tenant no longer lists was deleted: it counts as left,
+        // as one that answers `404` does.
+        if let Some(name) = policy_named(&listed, id) {
+            client
+                .edit_policy(&id.to_string(), &name, Edit::Leave(&rule.name))
+                .await?;
+        }
+        held.remove(&id);
+        record(held);
     }
     Ok(())
 }
